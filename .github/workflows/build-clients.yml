@@ -50,6 +50,17 @@ jobs:
           mkdir -p "dist/client-${{ matrix.platform }}"
           cp "target/release/euv-example${{ matrix.ext }}" "dist/client-${{ matrix.platform }}/"
           cp "target/release/euv${{ matrix.ext }}" "dist/client-${{ matrix.platform }}/"
+          case "${{ matrix.platform }}" in
+            macos)
+              python3 scripts/env/generate-icon.py --icns "dist/client-${{ matrix.platform }}/euv.icns"
+              ;;
+            windows)
+              python scripts/env/generate-icon.py --ico "dist/client-${{ matrix.platform }}/euv.ico"
+              ;;
+            linux)
+              python3 scripts/env/generate-icon.py "dist/client-${{ matrix.platform }}/euv.png" 512
+              ;;
+          esac
           ls -lh "dist/client-${{ matrix.platform }}"
 
       - name: Upload ${{ matrix.platform }} client artifact
@@ -79,6 +90,8 @@ jobs:
           cargo build --release --target wasm32-unknown-unknown --lib -p euv-example
           mkdir -p dist/web
           cp target/wasm32-unknown-unknown/release/euv_example.wasm dist/web/euv_example.wasm
+          python3 scripts/env/generate-icon.py dist/web/favicon.png 64
+          python3 scripts/env/generate-icon.py dist/web/apple-touch-icon.png 180
           cargo run -p euv-cli -- build --target web --release --plan > dist/web/build-plan.json
           ls -lh dist/web
 

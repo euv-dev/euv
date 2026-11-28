@@ -62,7 +62,7 @@ pub(crate) const SITEMAP_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\
 pub(crate) const SITEMAP_FOOTER: &str = "</urlset>\n";
 pub(crate) const SITEMAP_URL_OPEN: &str = "  <url><loc>";
 pub(crate) const SITEMAP_URL_CLOSE: &str = "</loc></url>\n";
-pub(crate) const HTML_DOCTYPE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318181b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='sans-serif' font-weight='800' font-size='18' fill='%23fafafa'%3EE%3C/text%3E%3C/svg%3E\"><script>(function(){try{var k='euv-docs-theme',s=localStorage.getItem(k);if(s==='dark'||(!s&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}})();</script><title>";
+pub(crate) const HTML_DOCTYPE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" type=\"image/png\" href=\"https://devhub.vip/pages/docs/img/euv.png\"><link rel=\"apple-touch-icon\" href=\"https://devhub.vip/pages/docs/img/euv.png\"><script>(function(){try{var k='euv-docs-theme',s=localStorage.getItem(k);if(s==='dark'||(!s&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}})();</script><title>";
 pub(crate) const HTML_TITLE_SEP: &str = " - ";
 pub(crate) const HTML_STYLES_AND_HEAD_END: &str = r#"</title><style>
 :root{--bg:#ffffff;--fg:#09090b;--muted:#f4f4f5;--muted-fg:#71717a;--card:#ffffff;--border:#e4e4e7;--accent:#18181b;--accent-fg:#fafafa;--code-bg:#EBEEF5;--code-head:#E1E4EB;--code-border:#CED1D7;--code-fg:#5D5D5F;--code-ln:#B3B3B4;--inline-code-bg:#E5E8EF;--inline-code-fg:#53A053;--tok-kw:#7C4DFF;--tok-ctrl:#C838C6;--tok-op:#00BEC4;--tok-fn:#437AED;--tok-ty:#00BEC4;--tok-prim:#EF8ED8;--tok-str:#53A053;--tok-num:#FF6D12;--tok-cmt:#A9A9AA;--tok-mac:#437AED;--tok-prop:#CD6069;--tok-const:#C838C6;--tok-punc:#A0A1A7;--tok-add:#44C145;--tok-del:#F14C4C;--link:#2563eb;--radius:10px;--shadow:0 1px 2px rgba(0,0,0,.05);--tip:#16a34a;--warn:#d97706;--danger:#dc2626;--info:#2563eb;--important:#7c3aed}
@@ -73,6 +73,7 @@ a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;color:var(--fg);text-decoration:none;min-width:0}
 .brand:hover{text-decoration:none}
 .brand-mark{width:26px;height:26px;flex:0 0 26px;border-radius:7px;background:var(--accent);color:var(--accent-fg);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+.brand-logo{width:26px;height:26px;flex:0 0 26px;border-radius:7px;object-fit:contain;display:block}
 .brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .search-wrap{position:relative;width:240px;max-width:44vw}
@@ -163,6 +164,8 @@ footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);font-
 pub(crate) const HTML_TOPBAR_START: &str = "<header class=\"topbar\"><a class=\"brand\" href=\"";
 pub(crate) const HTML_TOPBAR_MARK_OPEN: &str = "\"><span class=\"brand-mark\">";
 pub(crate) const HTML_TOPBAR_MARK_CLOSE: &str = "</span><span class=\"brand-name\">";
+pub(crate) const HTML_TOPBAR_LOGO_IMG: &str = "\"><img class=\"brand-logo\" src=\"https://devhub.vip/pages/docs/img/euv.png\" alt=\"Euv logo\" width=\"26\" height=\"26\"><span class=\"brand-name\">";
+pub(crate) const BRAND_PREFIX_EUV: &str = "euv";
 pub(crate) const HTML_TOPBAR_END: &str = "</span></a><div class=\"top-actions\"><div class=\"search-wrap\"><input id=\"euv-search\" class=\"search-input\" type=\"search\" placeholder=\"Search... (/)\" autocomplete=\"off\" aria-label=\"Search documentation\"><div id=\"euv-search-res\" class=\"search-results\" role=\"listbox\"></div></div><button id=\"euv-theme\" class=\"btn\" type=\"button\" aria-label=\"Toggle theme\">Theme</button><button id=\"euv-menu\" class=\"btn menu-btn\" type=\"button\" aria-expanded=\"false\" aria-controls=\"euv-sidebar\">Menu</button></div></header><div id=\"euv-backdrop\" class=\"backdrop\"></div>";
 pub(crate) const HTML_SHELL_OPEN: &str = "<div class=\"shell\">";
 pub(crate) const HTML_SHELL_NO_TOC_OPEN: &str = "<div class=\"shell no-toc\">";

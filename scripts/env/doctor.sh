@@ -171,3 +171,17 @@ if [ -d "/Applications/DevEco-Studio.app" ]; then
 else
   printf '  DevEco Studio     : not installed (proprietary Huawei Developer login required)\n'
 fi
+
+printf '\n[7] Wearable & vivo BlueOS Studio Tooling\n'
+if [ -d "/Applications/BlueOS Studio.app" ]; then
+  printf '  BlueOS Studio     : /Applications/BlueOS Studio.app\n'
+elif [ -d "${HOME}/Applications/BlueOS Studio.app" ]; then
+  printf '  BlueOS Studio     : %s/Applications/BlueOS Studio.app\n' "${HOME}"
+else
+  printf '  BlueOS Studio     : not installed (optional vivo BlueOS Watch IDE)\n'
+fi
+if command -v blueos >/dev/null 2>&1; then
+  printf '  blueos CLI        : %s (%s)\n' "$(blueos --version 2>/dev/null | head -n 1 || echo present)" "$(command -v blueos)"
+else
+  printf '  blueos CLI        : missing (optional; use build-wearable.sh --vendor vivo-watch)\n'
+fi

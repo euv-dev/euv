@@ -2,7 +2,7 @@
 
 # Euv-core
 
-<img src="https://ltpp.vip/github/pages/docs-pages/pages/img/euv.png" alt="Euv-core logo" height="160">
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="Euv-core logo" height="160">
 
 **Cross-Platform Native Runtime, Direct GPU, 3D Engine & 13 Platform Backends**
 
@@ -30,7 +30,7 @@ Core cross-platform native runtime for `euv`: generation-indexed reactive arena,
 - `layout` — Deterministic Flexbox, Grid, Absolute/Fixed positioning, SafeArea insets, hit-testing, O(1) clean-subtree translation caching, `LayoutTelemetry`, and surgical partial-layout conservative bounds diffing
 - `font` — Native OS proportional, monospace, bold, and italic glyph rasterization paired with decoupled `TextShapingCache` and fence-reclaimed `GlyphAtlas`
 - `render` — `DisplayList`, GPU direct-draw (`RenderConfig::hardware_direct`, `GpuResourceRing`, non-degrading `FallbackPolicyEngine`), order-preserving opaque occlusion culling, adaptive software parallelism, `DrawCommand::BackdropBlur`, and double-buffered `TerminalRenderer` (O(1) idle short-circuit, grapheme clusters, piped CLI)
-- `app` & `platform` — `FrameTelemetry`, `RoutePrewarmer`, `ResourceAccountant`, `SystemEvent` lifecycle & 0% CPU/GPU background freeze across 13 targets (`Web`, `Android`, `iOS`, `iPadOS`, `macOS`, `Windows`, `Linux`, `HarmonyOs`, `Wearable`, `MiniApp`, `QuickApp`, `Terminal`, `TerminalCli`)
+- `app` & `platform` — `FrameTelemetry`, `RoutePrewarmer`, `ResourceAccountant`, `SystemEvent` lifecycle & 0% CPU/GPU background freeze across 13 targets (`Web`, `Android`, `iOS`, `iPadOS`, `macOS`, `Windows`, `Linux`, `HarmonyOs`, `Wearable` across 9 smartwatch ecosystems incl. vivo BlueOS Watch Round/GT presets, `MiniApp`, `QuickApp`, `Terminal`, `TerminalCli`)
 - `game` & `media` — Double-buffered `DoubleBufferedSnapshot` interpolation, `RenderBufferPool`/`GpuCompositeTarget`, split static/dynamic 3D BVH ray tracing, pure-Rust LZW GIF87a/89a (`GifDecoder`/`GifStreamPlayer`), and ISOBMFF MP4 + hardware zero-copy video pipeline (`Mp4Demuxer`/`VideoPlaybackPipeline`)
 - `dynamic` — FIPS 180-4 SHA-256 / RFC 4231 HMAC-SHA256 signed `ReleaseManifest`, per-route pinned `DynamicReleaseRuntime`, host-owned `BusinessStateStore`, `DynamicComponentContract`, and background `UpdateWorker` (SSE + incremental blob resume)
 

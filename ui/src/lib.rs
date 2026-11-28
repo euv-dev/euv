@@ -4,6 +4,7 @@
 //! rendering pixel-consistently across Web, Android, iOS, iPadOS, macOS,
 //! Windows, and Linux with zero CSS runtime overhead.
 
+mod brand;
 mod component;
 mod hook;
 mod overlay_stack;
@@ -14,7 +15,7 @@ mod theme;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {component::*, hook::*, overlay_stack::*, router::*, theme::*};
+pub use {brand::*, component::*, hook::*, overlay_stack::*, router::*, theme::*};
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
@@ -23,6 +24,7 @@ use std::{
     f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU},
     mem::{replace, take},
     rc::Rc,
+    sync::OnceLock,
 };
 
 use {

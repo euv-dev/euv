@@ -369,6 +369,149 @@ fn wearable_all_vendors_round_safe_area_crown_aod_and_gestures() {
 }
 
 #[test]
+fn wearable_vendor_from_str_id_and_vivo_blueos_round_and_gt_parity() {
+    let cases: [(&str, WearableVendor); 21] = [
+        ("vivo", WearableVendor::VivoBlueOsWatch),
+        ("vivo-watch", WearableVendor::VivoBlueOsWatch),
+        ("blueos", WearableVendor::VivoBlueOsWatch),
+        ("blueos-watch", WearableVendor::VivoBlueOsWatch),
+        ("vivo-blueos", WearableVendor::VivoBlueOsWatch),
+        ("  BlueOS-Watch  ", WearableVendor::VivoBlueOsWatch),
+        ("oppo", WearableVendor::OppoColorOsWatch),
+        ("oppo-watch", WearableVendor::OppoColorOsWatch),
+        ("coloros-watch", WearableVendor::OppoColorOsWatch),
+        ("wearos", WearableVendor::WearOs),
+        ("watchos", WearableVendor::WatchOs),
+        ("harmony-watch", WearableVendor::HarmonyWatch),
+        ("harmony-wearable", WearableVendor::HarmonyWatch),
+        ("vela", WearableVendor::HyperOsVela),
+        ("hyperos-vela", WearableVendor::HyperOsVela),
+        ("garmin", WearableVendor::GarminConnectIq),
+        ("zeppos", WearableVendor::AmazfitZeppOs),
+        ("amazfit", WearableVendor::AmazfitZeppOs),
+        ("generic", WearableVendor::GenericWearable),
+        ("generic-wearable", WearableVendor::GenericWearable),
+        ("VIVO", WearableVendor::VivoBlueOsWatch),
+    ];
+    for (raw, expected) in cases {
+        assert_eq!(WearableVendor::from_str_id(raw), Some(expected));
+    }
+    assert_eq!(WearableVendor::from_str_id("unknown-watch"), None);
+    for vendor in WearableVendor::all_vendors() {
+        assert_eq!(WearableVendor::from_str_id(vendor.as_str()), Some(vendor));
+        assert!(!vendor.runtime_ecosystem().is_empty());
+    }
+    assert!(
+        WearableVendor::VivoBlueOsWatch
+            .runtime_ecosystem()
+            .contains("BlueOS")
+    );
+    let round_profile: WearableProfile = WearableProfile::vivo_watch_round();
+    assert_eq!(round_profile.get_vendor(), WearableVendor::VivoBlueOsWatch);
+    assert_eq!(round_profile.get_shape(), WearableShape::Round);
+    assert_eq!(round_profile.get_logical_width(), 233);
+    assert_eq!(round_profile.get_logical_height(), 233);
+    assert!((round_profile.get_scale_factor() - 2.0).abs() < 0.001);
+    assert!(round_profile.get_has_rotary_crown());
+    assert!(round_profile.get_supports_aod());
+    let mut round_host: WearablePlatform = WearablePlatform::vivo_blueos();
+    assert_eq!(round_host.kind(), PlatformKind::Wearable);
+    assert_eq!(round_host.host_vendor_name(), WEARABLE_VENDOR_VIVO_WATCH);
+    let round_state: WindowState = round_host
+        .create_window(&WindowConfig::default())
+        .expect("vivo blueos round window");
+    let round_wid: WindowId = round_state.get_id();
+    assert_eq!(round_state.get_physical_width(), 466);
+    assert_eq!(round_state.get_physical_height(), 466);
+    assert_eq!(
+        round_host.raw_window_handle(round_wid),
+        RawWindowHandle::WearableSurface {
+            native_handle: 0,
+            vendor_tag: 6,
+        }
+    );
+    let round_safe: SafeAreaInsets = round_state.get_safe_area();
+    let expected_round_margin: f32 = 233.0 * (1.0 - FRAC_1_SQRT_2) * 0.5;
+    assert!((round_safe.get_top() - expected_round_margin).abs() < 0.25);
+    assert!((round_safe.get_left() - expected_round_margin).abs() < 0.25);
+    let round_scale: f32 = round_profile.compact_scale();
+    assert!((WEARABLE_MIN_COMPACT_SCALE..=WEARABLE_MAX_COMPACT_SCALE).contains(&round_scale));
+    let crown_scroll: Vec<WindowEvent> = round_host.handle_crown_input(WearableCrownInput::new(
+        1.5,
+        3.0,
+        WearableCrownMode::Scroll,
+        true,
+    ));
+    assert!(crown_scroll.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::Scroll(id, p) if *id == round_wid && p.get_y() > 0.0
+    )));
+    let crown_focus: Vec<WindowEvent> = round_host.handle_crown_input(WearableCrownInput::new(
+        1.0,
+        2.0,
+        WearableCrownMode::FocusStep,
+        true,
+    ));
+    assert!(crown_focus.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::KeyDown(id, k) if *id == round_wid && k.get_code() == KeyCode::Tab
+    )));
+    assert_eq!(round_host.get_haptic_detent_count(), 2);
+    let aod_evs: Vec<WindowEvent> = round_host.enter_ambient();
+    assert!(round_host.is_frame_pump_paused());
+    assert_eq!(
+        round_host.get_ambient_mode(),
+        WearableAmbientMode::AlwaysOnAmbient
+    );
+    assert!((round_host.display_refresh_rate_hz() - WEARABLE_AOD_REFRESH_HZ).abs() < 0.001);
+    assert!(aod_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::System(SystemEvent::LowPowerModeChanged(true))
+    )));
+    let ambient_pulse: Option<WindowEvent> = round_host.pulse_ambient_tick();
+    assert!(matches!(
+        ambient_pulse,
+        Some(WindowEvent::RedrawRequested(id)) if id == round_wid
+    ));
+    let palm_evs: Vec<WindowEvent> =
+        round_host.handle_hardware_gesture(WearableHardwareGesture::PalmCover);
+    assert!(round_host.is_frame_pump_paused());
+    assert_eq!(
+        round_host.get_ambient_mode(),
+        WearableAmbientMode::ScreenOff
+    );
+    assert!(
+        palm_evs
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Background)))
+    );
+    let gt_profile: WearableProfile = WearableProfile::vivo_watch_gt();
+    assert_eq!(gt_profile.get_vendor(), WearableVendor::VivoBlueOsWatch);
+    assert_eq!(gt_profile.get_shape(), WearableShape::Squircle);
+    assert_eq!(gt_profile.get_logical_width(), 195);
+    assert_eq!(gt_profile.get_logical_height(), 225);
+    let mut gt_host: WearablePlatform = WearablePlatform::from_profile(gt_profile);
+    let gt_state: WindowState = gt_host
+        .create_window(&WindowConfig::default())
+        .expect("vivo blueos gt window");
+    let gt_wid: WindowId = gt_state.get_id();
+    assert_eq!(gt_state.get_physical_width(), 390);
+    assert_eq!(gt_state.get_physical_height(), 450);
+    assert_eq!(
+        gt_host.raw_window_handle(gt_wid),
+        RawWindowHandle::WearableSurface {
+            native_handle: 0,
+            vendor_tag: 6,
+        }
+    );
+    let gt_safe: SafeAreaInsets = gt_state.get_safe_area();
+    assert!(gt_safe.get_top() > 0.0);
+    assert!(gt_safe.get_left() > 0.0);
+    let gt_scale: f32 = gt_profile.compact_scale();
+    assert!((WEARABLE_MIN_COMPACT_SCALE..=WEARABLE_MAX_COMPACT_SCALE).contains(&gt_scale));
+}
+
+#[test]
 fn harmony_all_7_device_types_avoid_area_xcomponent_and_lifecycle() {
     let devices: [HarmonyDeviceType; 7] = HarmonyDeviceType::all_device_types();
     assert_eq!(devices.len(), 7);

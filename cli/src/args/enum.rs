@@ -1,6 +1,6 @@
 use super::*;
 
-/// CLI target selector covering all 23 supported euv platforms plus `native` and `all`.
+/// CLI target selector covering all 27 supported euv platforms plus `native` and `all`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 pub enum TargetArg {
     /// Browser WebAssembly target (`wasm32-unknown-unknown`).
@@ -30,7 +30,19 @@ pub enum TargetArg {
     HarmonyWearable,
     /// Xiaomi HyperOS / Vela Watch wearable target.
     Vela,
-    /// Generic smart wearable target (OPPO / vivo / Garmin / ZeppOS).
+    /// vivo BlueOS Watch smartwatch target (`blueos` / `vivo`).
+    #[value(name = "vivo-watch", alias = "blueos", alias = "vivo")]
+    VivoWatch,
+    /// OPPO ColorOS Watch / Wear OS dual-engine smartwatch target.
+    #[value(name = "oppo-watch", alias = "oppo")]
+    OppoWatch,
+    /// Garmin Connect IQ smartwatch target.
+    #[value(name = "garmin")]
+    Garmin,
+    /// Amazfit Zepp OS smartwatch target.
+    #[value(name = "zeppos", alias = "amazfit")]
+    Zeppos,
+    /// Generic smart wearable target building all supported smartwatch ecosystems.
     Wearable,
     /// HarmonyOS / OpenHarmony multi-form-factor native target (phone/tablet/pc/foldable/tv/car).
     Harmony,

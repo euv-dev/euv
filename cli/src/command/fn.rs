@@ -354,6 +354,10 @@ fn dev_target_for_run(target: TargetArg) -> DevTargetArg {
         | TargetArg::Watchos
         | TargetArg::HarmonyWearable
         | TargetArg::Vela
+        | TargetArg::VivoWatch
+        | TargetArg::OppoWatch
+        | TargetArg::Garmin
+        | TargetArg::Zeppos
         | TargetArg::Wearable => DevTargetArg::Wearable,
         TargetArg::Wechat
         | TargetArg::Alipay
@@ -442,7 +446,7 @@ fn run_docs_dev_args(build: &DocsBuildArgs, server: &ServerBindArgs) -> io::Resu
     serialize_json(&report)
 }
 
-/// Inspects the local Rust toolchain, installed cross-platform targets, and SDKs across all 23 targets.
+/// Inspects the local Rust toolchain, installed cross-platform targets, and SDKs across all 27 targets.
 ///
 /// # Returns
 ///
@@ -585,6 +589,10 @@ pub fn resolve_run_step_with_form_factor(
         || name == NAME_WATCHOS
         || name == NAME_HARMONY_WEARABLE
         || name == NAME_VELA
+        || name == NAME_VIVO_WATCH
+        || name == NAME_OPPO_WATCH
+        || name == NAME_GARMIN
+        || name == NAME_ZEPPOS
         || name == NAME_WEARABLE
         || name == NAME_WECHAT
         || name == NAME_ALIPAY
@@ -720,7 +728,7 @@ pub fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Result<Pat
     let cleaned_loader: String = cleaned_lines.join("\n");
     let safe_title: String = escape_html_text(title);
     let html: String = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\n<title>{safe_title}</title>\n<style>html,body{{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:#09090b;}}</style>\n</head>\n<body>\n<script type=\"module\">\n{cleaned_loader}\n__wbg_init({{ module_or_path: './{wasm_file}' }});\n</script>\n</body>\n</html>\n"
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\n<link rel=\"icon\" type=\"image/png\" href=\"{EUV_BRAND_LOGO_URL}\"/>\n<link rel=\"apple-touch-icon\" href=\"{EUV_BRAND_LOGO_URL}\"/>\n<title>{safe_title}</title>\n<style>html,body{{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:#09090b;}}</style>\n</head>\n<body>\n<script type=\"module\">\n{cleaned_loader}\n__wbg_init({{ module_or_path: './{wasm_file}' }});\n</script>\n</body>\n</html>\n"
     );
     let index_path: PathBuf = out_dir.join(INDEX_HTML_NAME);
     fs::write(&index_path, html)?;

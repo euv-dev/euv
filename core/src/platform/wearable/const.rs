@@ -57,3 +57,60 @@ pub(crate) const WEARABLE_SQUIRCLE_RADIUS_RATIO: f32 = 0.22;
 
 /// Default initial route path for wearable host sessions.
 pub(crate) const WEARABLE_DEFAULT_ROUTE: &str = "/";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for vivo BlueOS Watch.
+pub(crate) const WEARABLE_ALIAS_VIVO: &str = "vivo";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for vivo BlueOS Watch.
+pub(crate) const WEARABLE_ALIAS_BLUEOS: &str = "blueos";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for vivo BlueOS Watch.
+pub(crate) const WEARABLE_ALIAS_BLUEOS_WATCH: &str = "blueos-watch";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for vivo BlueOS Watch.
+pub(crate) const WEARABLE_ALIAS_VIVO_BLUEOS: &str = "vivo-blueos";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for OPPO ColorOS Watch.
+pub(crate) const WEARABLE_ALIAS_OPPO: &str = "oppo";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for OPPO ColorOS Watch.
+pub(crate) const WEARABLE_ALIAS_COLOROS_WATCH: &str = "coloros-watch";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for Huawei HarmonyOS Watch.
+pub(crate) const WEARABLE_ALIAS_HARMONY_WEARABLE: &str = "harmony-wearable";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for Xiaomi HyperOS / Vela Watch.
+pub(crate) const WEARABLE_ALIAS_VELA: &str = "vela";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for Amazfit Zepp OS Watch.
+pub(crate) const WEARABLE_ALIAS_AMAZFIT: &str = "amazfit";
+
+/// Vendor alias accepted by `WearableVendor::from_str_id` for generic wrist wearables.
+pub(crate) const WEARABLE_ALIAS_GENERIC: &str = "generic";
+
+/// Runtime ecosystem descriptor for Google Wear OS.
+pub(crate) const WEARABLE_RUNTIME_WEAR_OS: &str = "Android NDK / Wear OS";
+
+/// Runtime ecosystem descriptor for Apple watchOS.
+pub(crate) const WEARABLE_RUNTIME_WATCH_OS: &str = "SwiftUI / WatchKit / Metal";
+
+/// Runtime ecosystem descriptor for Huawei HarmonyOS Watch.
+pub(crate) const WEARABLE_RUNTIME_HARMONY_WATCH: &str = "HarmonyOS Stage Model / XComponent";
+
+/// Runtime ecosystem descriptor for Xiaomi HyperOS / Vela Watch.
+pub(crate) const WEARABLE_RUNTIME_HYPEROS_VELA: &str = "Xiaomi HyperOS Vela / NuttX / QuickApp .ux";
+
+/// Runtime ecosystem descriptor for OPPO ColorOS Watch.
+pub(crate) const WEARABLE_RUNTIME_OPPO_WATCH: &str = "OPPO ColorOS Watch / Wear OS Hybrid";
+
+/// Runtime ecosystem descriptor for vivo BlueOS Watch.
+pub(crate) const WEARABLE_RUNTIME_VIVO_WATCH: &str = "vivo BlueOS / Rust-WASM / QuickApp .ux";
+
+/// Runtime ecosystem descriptor for Garmin Connect IQ.
+pub(crate) const WEARABLE_RUNTIME_GARMIN: &str = "Garmin Connect IQ / Monkey C";
+
+/// Runtime ecosystem descriptor for Amazfit Zepp OS.
+pub(crate) const WEARABLE_RUNTIME_ZEPP_OS: &str = "Amazfit Zepp OS / Mini Program";
+
+/// Runtime ecosystem descriptor for generic wrist wearables.
+pub(crate) const WEARABLE_RUNTIME_GENERIC: &str = "Generic Embedded Wearable";

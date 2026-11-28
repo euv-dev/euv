@@ -265,6 +265,11 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
     let base: &str = options.get_base_url().trim_end_matches('/');
     let has_toc: bool = !page.get_toc().is_empty();
     let brand_char: char = brand_monogram(site.get_title());
+    let is_euv_brand: bool = site
+        .get_title()
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with(BRAND_PREFIX_EUV);
     let mut out: String = String::with_capacity(
         16384 + ctx.get_search_json_compact().len() + page.get_markdown_body().len() * 2,
     );
@@ -275,9 +280,13 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
     out.push_str(HTML_STYLES_AND_HEAD_END);
     out.push_str(HTML_TOPBAR_START);
     out.push_str(ctx.get_home_href_escaped());
-    out.push_str(HTML_TOPBAR_MARK_OPEN);
-    out.push(brand_char);
-    out.push_str(HTML_TOPBAR_MARK_CLOSE);
+    if is_euv_brand {
+        out.push_str(HTML_TOPBAR_LOGO_IMG);
+    } else {
+        out.push_str(HTML_TOPBAR_MARK_OPEN);
+        out.push(brand_char);
+        out.push_str(HTML_TOPBAR_MARK_CLOSE);
+    }
     out.push_str(ctx.get_site_title_escaped());
     out.push_str(HTML_TOPBAR_END);
     if has_toc {

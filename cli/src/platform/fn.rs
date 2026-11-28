@@ -35,6 +35,8 @@ pub const fn host_native_target() -> TargetArg {
 pub const fn target_triple_for_host(target: TargetArg) -> &'static str {
     match target {
         TargetArg::Web
+        | TargetArg::VivoWatch
+        | TargetArg::Zeppos
         | TargetArg::Wechat
         | TargetArg::Alipay
         | TargetArg::Douyin
@@ -43,11 +45,11 @@ pub const fn target_triple_for_host(target: TargetArg) -> &'static str {
         | TargetArg::Kuaishou
         | TargetArg::HarmonyAtomic
         | TargetArg::Quickapp => TRIPLE_WEB,
-        TargetArg::Android | TargetArg::Wearos => TRIPLE_ANDROID,
+        TargetArg::Android | TargetArg::Wearos | TargetArg::OppoWatch => TRIPLE_ANDROID,
         TargetArg::Ios | TargetArg::Ipad => TRIPLE_IOS,
         TargetArg::Watchos => TRIPLE_WATCHOS,
         TargetArg::Harmony | TargetArg::HarmonyWearable => TRIPLE_HARMONY,
-        TargetArg::Vela | TargetArg::Wearable => TRIPLE_VELA,
+        TargetArg::Vela | TargetArg::Garmin | TargetArg::Wearable => TRIPLE_VELA,
         TargetArg::Macos => HOST_MACOS_TRIPLE,
         TargetArg::Windows => HOST_WINDOWS_TRIPLE,
         TargetArg::Linux => HOST_LINUX_TRIPLE,
@@ -65,7 +67,7 @@ pub const fn target_triple_for_host(target: TargetArg) -> &'static str {
 ///
 /// # Returns
 ///
-/// - `Vec<TargetSpec>` - One or all 23 resolved platform target specifications.
+/// - `Vec<TargetSpec>` - One or all 27 resolved platform target specifications.
 #[must_use]
 pub fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
     match target {
@@ -83,6 +85,10 @@ pub fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
             spec_for_platform(TargetArg::Watchos),
             spec_for_platform(TargetArg::HarmonyWearable),
             spec_for_platform(TargetArg::Vela),
+            spec_for_platform(TargetArg::VivoWatch),
+            spec_for_platform(TargetArg::OppoWatch),
+            spec_for_platform(TargetArg::Garmin),
+            spec_for_platform(TargetArg::Zeppos),
             spec_for_platform(TargetArg::Wearable),
             spec_for_platform(TargetArg::Harmony),
             spec_for_platform(TargetArg::Wechat),
@@ -171,6 +177,34 @@ pub fn spec_for_platform(target: TargetArg) -> TargetSpec {
             GPU_GLES3,
         ),
         TargetArg::Vela => (NAME_VELA, API_VELA, ARTIFACT_VELA, KIND_VELA, GPU_SOFTWARE),
+        TargetArg::VivoWatch => (
+            NAME_VIVO_WATCH,
+            API_VIVO_WATCH,
+            ARTIFACT_VIVO_WATCH,
+            KIND_VIVO_WATCH,
+            GPU_SOFTWARE,
+        ),
+        TargetArg::OppoWatch => (
+            NAME_OPPO_WATCH,
+            API_OPPO_WATCH,
+            ARTIFACT_OPPO_WATCH,
+            KIND_OPPO_WATCH,
+            GPU_GLES3,
+        ),
+        TargetArg::Garmin => (
+            NAME_GARMIN,
+            API_GARMIN,
+            ARTIFACT_GARMIN,
+            KIND_GARMIN,
+            GPU_SOFTWARE,
+        ),
+        TargetArg::Zeppos => (
+            NAME_ZEPPOS,
+            API_ZEPPOS,
+            ARTIFACT_ZEPPOS,
+            KIND_ZEPPOS,
+            GPU_SOFTWARE,
+        ),
         TargetArg::Wearable => (
             NAME_WEARABLE,
             API_WEARABLE,
@@ -353,6 +387,10 @@ fn build_steps_for_target_spec(
         || name == NAME_WATCHOS
         || name == NAME_HARMONY_WEARABLE
         || name == NAME_VELA
+        || name == NAME_VIVO_WATCH
+        || name == NAME_OPPO_WATCH
+        || name == NAME_GARMIN
+        || name == NAME_ZEPPOS
         || name == NAME_WEARABLE
     {
         let mut args: Vec<String> = vec![

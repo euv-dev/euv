@@ -464,6 +464,11 @@ EOF
 EOF
   fi
 
+  if [ -f "${REPO_ROOT}/scripts/env/generate-icon.py" ]; then
+    python3 "${REPO_ROOT}/scripts/env/generate-icon.py" \
+      "${out_dir}/assets/logo.png" 192 "${EUV_APP_ICON:-}" || true
+  fi
+
   if [ "${HAS_WASM}" -eq 1 ]; then
     cp "${WASM_STAGE}/euv_example_bg.wasm" "${out_dir}/runtime/euv_app.wasm"
   fi
@@ -512,6 +517,10 @@ struct AtomicIndex {
   }
 }
 EOF
+  if [ -f "${REPO_ROOT}/scripts/env/generate-icon.py" ]; then
+    python3 "${REPO_ROOT}/scripts/env/generate-icon.py" \
+      "${out_dir}/entry/src/main/resources/base/media/app_icon.png" 192 "${EUV_APP_ICON:-}" || true
+  fi
   log_info "Generated HarmonyOS Atomic Service host shell (installationFree=true) in ${out_dir}"
 }
 

@@ -26,6 +26,64 @@ impl WearableVendor {
         }
     }
 
+    /// Parses a canonical wearable vendor identifier or ecosystem alias into a `WearableVendor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Wearable vendor identifier or alias (case-insensitive).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching `WearableVendor`, if recognized.
+    #[must_use]
+    pub fn from_str_id(name: &str) -> Option<Self> {
+        let lower: String = name.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            WEARABLE_VENDOR_WEAR_OS => Some(Self::WearOs),
+            WEARABLE_VENDOR_WATCH_OS => Some(Self::WatchOs),
+            WEARABLE_VENDOR_HARMONY_WATCH | WEARABLE_ALIAS_HARMONY_WEARABLE => {
+                Some(Self::HarmonyWatch)
+            }
+            WEARABLE_VENDOR_HYPEROS_VELA | WEARABLE_ALIAS_VELA => Some(Self::HyperOsVela),
+            WEARABLE_VENDOR_OPPO_WATCH | WEARABLE_ALIAS_OPPO | WEARABLE_ALIAS_COLOROS_WATCH => {
+                Some(Self::OppoColorOsWatch)
+            }
+            WEARABLE_VENDOR_VIVO_WATCH
+            | WEARABLE_ALIAS_VIVO
+            | WEARABLE_ALIAS_BLUEOS
+            | WEARABLE_ALIAS_BLUEOS_WATCH
+            | WEARABLE_ALIAS_VIVO_BLUEOS => Some(Self::VivoBlueOsWatch),
+            WEARABLE_VENDOR_GARMIN => Some(Self::GarminConnectIq),
+            WEARABLE_VENDOR_ZEPP_OS | WEARABLE_ALIAS_AMAZFIT => Some(Self::AmazfitZeppOs),
+            WEARABLE_VENDOR_GENERIC | WEARABLE_ALIAS_GENERIC => Some(Self::GenericWearable),
+            _ => None,
+        }
+    }
+
+    /// Returns the target runtime and host ecosystem description for this smartwatch vendor.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable vendor variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Runtime ecosystem descriptor string.
+    #[must_use]
+    pub const fn runtime_ecosystem(&self) -> &'static str {
+        match *self {
+            Self::WearOs => WEARABLE_RUNTIME_WEAR_OS,
+            Self::WatchOs => WEARABLE_RUNTIME_WATCH_OS,
+            Self::HarmonyWatch => WEARABLE_RUNTIME_HARMONY_WATCH,
+            Self::HyperOsVela => WEARABLE_RUNTIME_HYPEROS_VELA,
+            Self::OppoColorOsWatch => WEARABLE_RUNTIME_OPPO_WATCH,
+            Self::VivoBlueOsWatch => WEARABLE_RUNTIME_VIVO_WATCH,
+            Self::GarminConnectIq => WEARABLE_RUNTIME_GARMIN,
+            Self::AmazfitZeppOs => WEARABLE_RUNTIME_ZEPP_OS,
+            Self::GenericWearable => WEARABLE_RUNTIME_GENERIC,
+        }
+    }
+
     /// Returns a compact ABI tag byte identifying this vendor inside `RawWindowHandle::WearableSurface`.
     ///
     /// # Arguments
@@ -140,17 +198,7 @@ impl WearableProfile {
                 has_rotary_crown: true,
                 supports_aod: true,
             },
-            WearableVendor::VivoBlueOsWatch => Self {
-                vendor,
-                shape: WearableShape::Round,
-                logical_width: 233,
-                logical_height: 233,
-                scale_factor: 2.0,
-                chin_height_dp: 0.0,
-                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
-                has_rotary_crown: true,
-                supports_aod: true,
-            },
+            WearableVendor::VivoBlueOsWatch => Self::vivo_watch_round(),
             WearableVendor::GarminConnectIq => Self {
                 vendor,
                 shape: WearableShape::Round,
@@ -184,6 +232,46 @@ impl WearableProfile {
                 has_rotary_crown: false,
                 supports_aod: true,
             },
+        }
+    }
+
+    /// Returns the hardware display profile for circular vivo BlueOS Watch models (vivo Watch 3 / 5, 466x466px @ 2.0x).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Preconfigured circular vivo BlueOS Watch profile.
+    #[must_use]
+    pub const fn vivo_watch_round() -> Self {
+        Self {
+            vendor: WearableVendor::VivoBlueOsWatch,
+            shape: WearableShape::Round,
+            logical_width: 233,
+            logical_height: 233,
+            scale_factor: 2.0,
+            chin_height_dp: 0.0,
+            refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+            has_rotary_crown: true,
+            supports_aod: true,
+        }
+    }
+
+    /// Returns the hardware display profile for squircle vivo BlueOS Watch GT models (390x450px @ 2.0x).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Preconfigured squircle vivo BlueOS Watch GT profile.
+    #[must_use]
+    pub const fn vivo_watch_gt() -> Self {
+        Self {
+            vendor: WearableVendor::VivoBlueOsWatch,
+            shape: WearableShape::Squircle,
+            logical_width: 195,
+            logical_height: 225,
+            scale_factor: 2.0,
+            chin_height_dp: 0.0,
+            refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+            has_rotary_crown: true,
+            supports_aod: true,
         }
     }
 
@@ -250,6 +338,16 @@ impl WearablePlatform {
     #[must_use]
     pub fn for_vendor(vendor: WearableVendor) -> Self {
         Self::from_profile(WearableProfile::for_vendor(vendor))
+    }
+
+    /// Creates a `WearablePlatform` preconfigured for vivo BlueOS Watch (466x466 round dial).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured vivo BlueOS Watch platform backend.
+    #[must_use]
+    pub fn vivo_blueos() -> Self {
+        Self::from_profile(WearableProfile::vivo_watch_round())
     }
 
     /// Creates a `WearablePlatform` from a custom `WearableProfile`.

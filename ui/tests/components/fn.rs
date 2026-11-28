@@ -4332,3 +4332,33 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
     assert!(long_scroll_sig.get_untracked() >= 118.0);
     assert!(page_y(&app, page_id) >= 140.0);
 }
+
+#[test]
+fn canonical_euv_brand_logo_image_decodes_valid_rgba_dimensions_and_pixels() {
+    assert_eq!(
+        EUV_BRAND_LOGO_URL,
+        "https://devhub.vip/pages/docs/img/euv.png"
+    );
+    let logo: ImageBuffer = euv_brand_logo_image();
+    assert_eq!(logo.get_width(), EUV_BRAND_LOGO_SIZE);
+    assert_eq!(logo.get_height(), EUV_BRAND_LOGO_SIZE);
+    let expected_bytes: usize = (EUV_BRAND_LOGO_SIZE as usize) * (EUV_BRAND_LOGO_SIZE as usize) * 4;
+    assert_eq!(logo.get_pixels().len(), expected_bytes);
+    let (rgba_chunks, remainder): (&[[u8; 4]], &[u8]) = logo.get_pixels().as_chunks::<4>();
+    assert!(remainder.is_empty());
+    let opaque_count: usize = rgba_chunks
+        .iter()
+        .filter(|px: &&[u8; 4]| px[3] > 200)
+        .count();
+    let transparent_count: usize = rgba_chunks
+        .iter()
+        .filter(|px: &&[u8; 4]| px[3] == 0)
+        .count();
+    let colorful_count: usize = rgba_chunks
+        .iter()
+        .filter(|px: &&[u8; 4]| px[3] > 200 && px[0] > 180 && px[1] > 100)
+        .count();
+    assert!(opaque_count > 1000);
+    assert!(transparent_count > 1000);
+    assert!(colorful_count > 500);
+}

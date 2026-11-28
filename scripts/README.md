@@ -14,16 +14,16 @@ scripts/
 │   ├── build-ios-sim.sh           # Release iOS Simulator .app build & launch
 │   ├── build-android-apk.sh       # Release Android & Wear OS (--wearos) native APK build & adb install
 │   ├── build-harmony.sh           # HarmonyOS / OpenHarmony Stage-Model XComponent host & native .so build
-│   ├── build-wearable.sh          # Smart wearable host generator (Wear OS, watchOS, HarmonyOS, Vela, Zepp)
+│   ├── build-wearable.sh          # Smart wearable host generator (Wear OS, watchOS, HarmonyOS, Vela, vivo BlueOS, OPPO, Garmin, Zepp OS)
 │   ├── build-miniapp.sh           # Super-app MiniApp host generator (WeChat, Alipay, Douyin, Baidu, QQ, Kuaishou)
 │   ├── build-quickapp.sh          # QuickApp Alliance & Huawei QuickApp host generator
 │   ├── build-theme-variants.sh    # Builds all 17 theme-feature WebAssembly showcase variants
 │   └── write-release-manifest.py  # Generates deterministic SHA-256 release inventory manifests
 ├── env/
 │   ├── common.sh                  # Shared logging, OS/arch detection, and env loader
-│   ├── doctor.sh                  # Multi-platform toolchain, VM, OpenHarmony & device diagnostics
+│   ├── doctor.sh                  # Multi-platform toolchain, VM, OpenHarmony, vivo BlueOS Studio & device diagnostics
 │   ├── env.sh                     # Local environment exports (gitignored SDK/NDK/OHOS/WASM paths)
-│   ├── generate-icon.py           # Cross-platform app icon generator
+│   ├── generate-icon.py           # Cross-platform PNG/ICO/ICNS app icon generator from img/euv.png
 │   ├── setup-all.sh               # Full cross-platform environment bootstrap
 │   ├── setup-rust.sh              # Rust targets (16 triples incl. OHOS/watchOS) & WASM tools
 │   ├── setup-web.sh               # WebAssembly, Playwright & browser prerequisites

@@ -21,7 +21,7 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
     assert!(json.contains(target_triple_for_host(TargetArg::Windows)));
     assert!(json.contains(target_triple_for_host(TargetArg::Linux)));
     let plans: Vec<BuildPlan> = resolve_build_plans(TargetArg::All, RenderArg::Hybrid, true);
-    assert_eq!(plans.len(), 23);
+    assert_eq!(plans.len(), 27);
     let check_steps: Vec<BuildStep> = resolve_check_steps(TargetArg::All, Some("euv-core"));
     assert_eq!(check_steps.len(), 9);
     let run_step: BuildStep = resolve_run_step(
@@ -41,12 +41,16 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
 #[test]
 fn cli_doctor_and_project_scaffolding_work_end_to_end() {
     let report: DoctorReport = collect_doctor_report();
-    assert_eq!(report.get_targets().len(), 23);
+    assert_eq!(report.get_targets().len(), 27);
     assert!(report.get_rustc_version().contains("rustc"));
     let formatted: String = format_doctor_report(&report);
     assert!(formatted.contains("macos"));
     assert!(formatted.contains("harmony"));
     assert!(formatted.contains("wearos"));
+    assert!(formatted.contains("vivo-watch"));
+    assert!(formatted.contains("oppo-watch"));
+    assert!(formatted.contains("garmin"));
+    assert!(formatted.contains("zeppos"));
     assert!(formatted.contains("wechat"));
     assert!(formatted.contains("quickapp"));
     assert!(formatted.contains("tui"));
@@ -85,6 +89,7 @@ fn cli_web_bundler_emits_zero_js_files_and_valid_html_wasm_bundle() {
     assert!(index_path.exists());
     let html: String = fs::read_to_string(&index_path).unwrap();
     assert!(html.contains("<title>Zero &lt;JS&gt; App</title>"));
+    assert!(html.contains("https://devhub.vip/pages/docs/img/euv.png"));
     assert!(html.contains("__wbg_init({ module_or_path: './app_bg.wasm' })"));
     assert!(!html.contains("import.meta.url"));
     assert!(!html.contains("export {"));
@@ -395,13 +400,17 @@ fn http_get_string(addr: SocketAddr, path: &str) -> String {
 
 #[test]
 fn cli_parses_and_plans_all_extended_multi_platform_targets() {
-    let extended_targets: [&str; 16] = [
+    let extended_targets: [&str; 20] = [
         "tui",
         "cli",
         "wearos",
         "watchos",
         "harmony-wearable",
         "vela",
+        "vivo-watch",
+        "oppo-watch",
+        "garmin",
+        "zeppos",
         "wearable",
         "harmony",
         "wechat",
@@ -460,6 +469,24 @@ fn cli_parses_and_plans_all_extended_multi_platform_targets() {
         Cli::try_parse_from(["euv", "build", "--target", "wearos", "--plan"]).unwrap();
     let wearos_json: String = execute_cli(&wearos_cli).unwrap();
     assert!(wearos_json.contains("scripts/build/build-wearable.sh"));
+    for (alias, expected_name) in [
+        ("blueos", "vivo-watch"),
+        ("vivo", "vivo-watch"),
+        ("oppo", "oppo-watch"),
+        ("amazfit", "zeppos"),
+    ] {
+        let alias_cli: Cli =
+            Cli::try_parse_from(["euv", "build", "--target", alias, "--release", "--plan"])
+                .unwrap();
+        let alias_json: String = execute_cli(&alias_cli).unwrap();
+        assert!(alias_json.contains(expected_name));
+        assert!(alias_json.contains("scripts/build/build-wearable.sh"));
+        assert!(alias_json.contains("--release"));
+    }
+    let blueos_watch_cli: Cli =
+        Cli::try_parse_from(["euv", "run", "--target", "blueos", "--watch", "--plan"]).unwrap();
+    let blueos_watch_json: String = execute_cli(&blueos_watch_cli).unwrap();
+    assert!(blueos_watch_json.contains("\"target\": \"Wearable\""));
     for dev_target in ["tui", "cli", "harmony", "wearable", "miniapp", "quickapp"] {
         let dev_cli: Cli =
             Cli::try_parse_from(["euv", "dev", "--target", dev_target, "--plan"]).unwrap();

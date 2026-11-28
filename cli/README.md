@@ -39,7 +39,7 @@ locales:
 
 # Euv-cli
 
-<img src="https://ltpp.vip/github/pages/docs-pages/pages/img/euv.png" alt="Euv-cli logo" height="160">
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="Euv-cli logo" height="160">
 
 **Multi-Platform Build CLI, Hyperlane OTA Update Server & Layered Formatter**
 
@@ -58,13 +58,13 @@ locales:
 
 ## Overview
 
-Official CLI for the `euv` native Rust UI framework: 23-target build orchestration (Desktop, Mobile, Web, HarmonyOS, Wearables, MiniApps, QuickApps, TUI/CLI), embedded Hyperlane HTTP + SSE dynamic update server (`euv update serve|stage|publish|rollback|status`), live SSE hot-reload dev server, zero-JS WebAssembly & static docs bundling, project scaffolding, toolchain doctor, and deterministic `euv fmt` (running `crate-cli` Prettier-aligned multi-format formatting first, then normalizing `view!`/`style!`/`design_tokens!`/`state!` macro blocks and workspace `cargo fmt`).
+Official CLI for the `euv` native Rust UI framework: 27-target build orchestration (Desktop, Mobile, Web, HarmonyOS, 9-ecosystem Wearables incl. `vivo-watch`/`blueos`, `oppo-watch`, `garmin`, `zeppos`, MiniApps, QuickApps, TUI/CLI), embedded Hyperlane HTTP + SSE dynamic update server (`euv update serve|stage|publish|rollback|status`), live SSE hot-reload dev server, zero-JS WebAssembly & static docs bundling, project scaffolding, toolchain doctor, and deterministic `euv fmt` (running `crate-cli` Prettier-aligned multi-format formatting first, then normalizing `view!`/`style!`/`design_tokens!`/`state!` macro blocks and workspace `cargo fmt`).
 
 ## Responsibilities & Module Layout
 
 - `fmt` — Layered formatter invoking `crate_cli::execute_unified_fmt` (`.md`, `.yml`/`.yaml`, `.json`, `.toml`, derives, `cargo fmt`) followed by `euv` macro indentation normalization
 - `update_server` — Embedded Hyperlane HTTP + SSE dynamic update server (default feature `update-server`; opt out via `--no-default-features`) serving manifest negotiation, HTTP `Range` content-addressed blobs, and `Last-Event-ID` SSE replay
-- `build` / `dev` / `docs` — 23-target platform orchestration (`harmony`, `wearos`, `watchos`, `vela`, `wechat`, `alipay`, `douyin`, `quickapp`, `tui`, `cli`, etc.), live SSE hot-reload server, and zero-JS static documentation bundling
+- `build` / `dev` / `docs` — 27-target platform orchestration (`harmony`, `wearos`, `watchos`, `harmony-wearable`, `vela`, `vivo-watch`/`blueos`/`vivo`, `oppo-watch`/`oppo`, `garmin`, `zeppos`/`amazfit`, `wearable`, `wechat`, `alipay`, `douyin`, `quickapp`, `tui`, `cli`, etc.), live SSE hot-reload server, and zero-JS static documentation bundling
 - `doctor` / `new` — Cross-platform toolchain verification and project scaffolding
 
 ## Installation & Usage

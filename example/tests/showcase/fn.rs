@@ -2367,3 +2367,34 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
         assert!(after_y >= before_y + 100.0);
     }
 }
+
+#[test]
+fn showcase_mounts_canonical_euv_brand_logo_image_and_window_icon() {
+    reset_reactive_runtime();
+    let (mut app, _state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let icon: ImageBuffer = app
+        .get_config()
+        .get_window()
+        .icon_value()
+        .expect("showcase window icon must be set");
+    assert_eq!(icon.get_width(), EUV_BRAND_LOGO_SIZE);
+    assert_eq!(icon.get_height(), EUV_BRAND_LOGO_SIZE);
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(stats.get_frame_hash(), 0);
+    let has_brand_image_node: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(
+                        node.get_kind(),
+                        NodeKind::Image(buf)
+                            if buf.get_width() == EUV_BRAND_LOGO_SIZE
+                                && buf.get_height() == EUV_BRAND_LOGO_SIZE
+                    )
+            })
+        },
+        false,
+    );
+    assert!(has_brand_image_node);
+}
