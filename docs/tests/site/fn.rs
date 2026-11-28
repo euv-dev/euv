@@ -51,6 +51,7 @@ fn markdown_html_preserves_inline_rich_syntax_unicode_slugs_and_blocks_xss() {
     assert!(home_html.contains("<code>inline_code()</code>"));
     assert!(home_html.contains("href=\"/docs/guide/features/\""));
     assert!(home_html.contains("target=\"_blank\" rel=\"noopener noreferrer\""));
+    assert!(home_html.contains("https://devhub.vip/pages/docs/img/euv.png"));
     assert!(home_html.contains("<span class=\"brand-mark\">H</span>"));
     assert!(!home_html.contains("<p class=\"lead\">"));
     let feat_html: String = fs::read_to_string(out.join("guide/features/index.html")).unwrap();
@@ -78,6 +79,11 @@ fn markdown_html_preserves_inline_rich_syntax_unicode_slugs_and_blocks_xss() {
     assert!(!readme_html.contains("<h2 id=\"euv\">"));
     assert!(!readme_html.contains("<p class=\"lead\">"));
     assert!(readme_html.contains("<h2 id=\"highlights\">"));
+    assert!(
+        readme_html.contains(
+            "<img class=\"brand-logo\" src=\"https://devhub.vip/pages/docs/img/euv.png\""
+        )
+    );
     assert!(!feat_html.contains("href=\"javascript:"));
     assert!(!feat_html.contains("<script>alert('xss')</script>"));
     assert!(feat_html.contains("&lt;script&gt;alert('xss')&lt;/script&gt;"));

@@ -98,7 +98,7 @@ cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 
 [package]
 name = "euv-android-host"
-version = "0.46.0"
+version = "0.46.1"
 edition = "2024"
 
 [lib]
@@ -3603,8 +3603,8 @@ cat > "${BUILD_DIR}/AndroidManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vip.ltpp.euv.showcase"
-    android:versionCode="9"
-    android:versionName="0.46.0">
+    android:versionCode="10"
+    android:versionName="0.46.1">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
 ${WEAROS_FEATURE_XML}
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -3671,7 +3671,7 @@ log_info "Generating app icon resources and packaging EuvShowcase.apk..."
 RES_DIR="${BUILD_DIR}/res"
 RES_ZIP="${BUILD_DIR}/res.zip"
 rm -rf "${RES_DIR}" "${RES_ZIP}"
-mkdir -p "${RES_DIR}/mipmap-xxhdpi" "${RES_DIR}/mipmap-xxxhdpi" \
+mkdir -p "${RES_DIR}/mipmap-mdpi" "${RES_DIR}/mipmap-hdpi" "${RES_DIR}/mipmap-xhdpi" "${RES_DIR}/mipmap-xxhdpi" "${RES_DIR}/mipmap-xxxhdpi" \
   "${RES_DIR}/values" "${RES_DIR}/values-night" "${RES_DIR}/values-v31" "${RES_DIR}/values-night-v31"
 cat > "${RES_DIR}/values/styles.xml" <<'EOF'
 <?xml version="1.0" encoding="utf-8"?>
@@ -3717,6 +3717,9 @@ cat > "${RES_DIR}/values-night-v31/styles.xml" <<'EOF'
     </style>
 </resources>
 EOF
+python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${RES_DIR}/mipmap-mdpi/ic_launcher.png" 48 "${EUV_APP_ICON:-}"
+python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${RES_DIR}/mipmap-hdpi/ic_launcher.png" 72 "${EUV_APP_ICON:-}"
+python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${RES_DIR}/mipmap-xhdpi/ic_launcher.png" 96 "${EUV_APP_ICON:-}"
 python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${RES_DIR}/mipmap-xxhdpi/ic_launcher.png" 144 "${EUV_APP_ICON:-}"
 python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${RES_DIR}/mipmap-xxxhdpi/ic_launcher.png" 192 "${EUV_APP_ICON:-}"
 "${AAPT2}" compile --dir "${RES_DIR}" -o "${RES_ZIP}"

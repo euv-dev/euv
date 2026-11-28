@@ -213,7 +213,8 @@ pub fn render_docs_app(
     window_cfg
         .set_title(DOCS_WINDOW_TITLE.to_string())
         .set_size(DOCS_WINDOW_WIDTH, DOCS_WINDOW_HEIGHT)
-        .set_render(RenderConfig::software());
+        .set_render(RenderConfig::software())
+        .set_icon(Some(euv_brand_logo_image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let mut app: App = if headless {

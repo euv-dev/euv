@@ -281,6 +281,17 @@ jobs:
           mkdir -p "${STAGE}" "${OUT_DIR}"
           cp "target/release/euv-example${{ matrix.ext }}" "${STAGE}/"
           cp "target/release/euv${{ matrix.ext }}" "${STAGE}/"
+          case "${{ matrix.platform }}" in
+            macos)
+              python3 scripts/env/generate-icon.py --icns "${STAGE}/euv.icns"
+              ;;
+            windows)
+              python scripts/env/generate-icon.py --ico "${STAGE}/euv.ico"
+              ;;
+            linux)
+              python3 scripts/env/generate-icon.py "${STAGE}/euv.png" 512
+              ;;
+          esac
           if [ "${{ matrix.archive_ext }}" = "zip" ]; then
             pwsh -NoProfile -Command "Compress-Archive -Path '${STAGE}/*' -DestinationPath '${OUT_DIR}/${ASSET_NAME}' -Force"
           else
@@ -317,6 +328,8 @@ jobs:
           cargo build --release --target wasm32-unknown-unknown --lib -p euv-example
           mkdir -p dist/web dist/release-assets
           cp target/wasm32-unknown-unknown/release/euv_example.wasm dist/web/euv_example.wasm
+          python3 scripts/env/generate-icon.py dist/web/favicon.png 64
+          python3 scripts/env/generate-icon.py dist/web/apple-touch-icon.png 180
           cargo run -p euv-cli -- build --target web --release --plan > dist/web/build-plan.json
           tar -czf "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz" -C dist/web .
           ls -lh "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"

@@ -183,6 +183,12 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
         pub extern "C" fn euv_miniapp_entry() {
             __euv_launch();
         }
+        /// WebAssembly vivo BlueOS Watch host entry point.
+        #[cfg(target_arch = #arch_wasm32)]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn euv_blueos_entry() {
+            __euv_launch();
+        }
         /// WebAssembly WASI CLI/TUI entry point.
         #[cfg(all(target_arch = #arch_wasm32, target_os = #os_wasi))]
         fn main() {

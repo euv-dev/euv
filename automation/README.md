@@ -2,6 +2,8 @@
 
 # Euv-automation
 
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="Euv-automation logo" height="160">
+
 **Dev-Only Async AI Schema v2 Bridge, `euv.ui-e2e.v1` & Programmatic UI Automation**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-automation)](https://crates.io/crates/euv-automation)

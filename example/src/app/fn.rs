@@ -27,7 +27,8 @@ pub fn create_showcase_app(
     window_cfg
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
         .set_size(SHOWCASE_WINDOW_WIDTH, SHOWCASE_WINDOW_HEIGHT)
-        .set_render(render_cfg);
+        .set_render(render_cfg)
+        .set_icon(Some(euv_brand_logo_image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let mut app: App = if headless {
@@ -86,7 +87,8 @@ pub fn create_showcase_app_for_platform(
     window_cfg
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
         .set_size(SHOWCASE_WINDOW_WIDTH, SHOWCASE_WINDOW_HEIGHT)
-        .set_render(render_cfg);
+        .set_render(render_cfg)
+        .set_icon(Some(euv_brand_logo_image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::emulating(
@@ -193,7 +195,8 @@ pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformErr
     window_cfg
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
         .set_size(1200, 800)
-        .set_render(RenderConfig::software());
+        .set_render(RenderConfig::software())
+        .set_icon(Some(euv_brand_logo_image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::emulating(

@@ -34,6 +34,7 @@ pub(crate) const EXPORT_DEFAULT_PREFIX: &str = "export default ";
 pub(crate) const EXPORT_PREFIX: &str = "export ";
 pub(crate) const FALLBACK_WBG_INIT: &str = "async function __wbg_init(p){var u=typeof p==='string'?p:p.module_or_path;await WebAssembly.instantiateStreaming(fetch(u));}";
 pub(crate) const WEB_BUNDLE_TITLE: &str = "euv Native WebAssembly App";
+pub(crate) const EUV_BRAND_LOGO_URL: &str = "https://devhub.vip/pages/docs/img/euv.png";
 pub(crate) const ERR_WEB_WASM_MISSING: &str = "No .wasm artifact found in web output directory";
 pub(crate) const ERR_STEP_FAILED: &str = "External command exited with non-zero status";
 pub(crate) const HTML_ESC_AMP: &str = "&amp;";

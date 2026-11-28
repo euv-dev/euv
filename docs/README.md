@@ -31,7 +31,7 @@ locales:
 
 # Euv-docs
 
-<img src="https://ltpp.vip/github/pages/docs-pages/pages/img/euv.png" alt="Euv-docs logo" height="160">
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="Euv-docs logo" height="160">
 
 **Zero-JS Static Documentation Site Generator Powered by euv + euv-ui**
 

@@ -2,7 +2,7 @@
 
 # Euv-macros
 
-<img src="https://ltpp.vip/github/pages/docs-pages/pages/img/euv.png" alt="Euv-macros logo" height="160">
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="Euv-macros logo" height="160">
 
 **Zero-Overhead Declarative UI, Style, Lifecycle & Reactive Proc Macros**
 
@@ -31,7 +31,7 @@ Zero-overhead procedural macros for `euv`, compiling declarative UI (`view!`), n
 - `#[component(retention = Freeze)]` — Splits `impl MyComp` into `Lifecycle` + `Component` with configurable retention (`Freeze`, `Destroy`, `Alive`)
 - `#[event]` / `emit!` / `on_event!` — Typed cross-component `EventBus` declarations, dispatching, and scope-owned subscriptions
 - `#[state_store]` / `state!` — Unified scoped local state (`state!(init)`) and typed app-wide global state (`state!(global Type)` / `state!(global Type = init)`)
-- `watch!` / `computed!` / `design_tokens!` / `#[euv]` — Concise reactive effects, memos, typed design tokens, and unified cross-platform entry points
+- `watch!` / `computed!` / `design_tokens!` / `#[euv]` — Concise reactive effects, memos, typed design tokens, and unified cross-platform entry points (incl. `euv_web_start`, `euv_miniapp_entry`, `euv_blueos_entry`, `euv_android_entry`, `euv_ios_entry`, `euv_harmony_entry`, `euv_wearable_entry`)
 
 ## Installation & Usage
 

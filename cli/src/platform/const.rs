@@ -49,6 +49,10 @@ pub(crate) const NAME_WEAROS: &str = "wearos";
 pub(crate) const NAME_WATCHOS: &str = "watchos";
 pub(crate) const NAME_HARMONY_WEARABLE: &str = "harmony-wearable";
 pub(crate) const NAME_VELA: &str = "vela";
+pub(crate) const NAME_VIVO_WATCH: &str = "vivo-watch";
+pub(crate) const NAME_OPPO_WATCH: &str = "oppo-watch";
+pub(crate) const NAME_GARMIN: &str = "garmin";
+pub(crate) const NAME_ZEPPOS: &str = "zeppos";
 pub(crate) const NAME_WEARABLE: &str = "wearable";
 pub(crate) const NAME_HARMONY: &str = "harmony";
 pub(crate) const NAME_WECHAT: &str = "wechat";
@@ -74,6 +78,12 @@ pub(crate) const API_WATCHOS: &str = "watchOS / Digital Crown / Metal / Always-O
 pub(crate) const API_HARMONY_WEARABLE: &str =
     "HarmonyOS Watch XComponent / OHNativeWindow / Rotary Crown";
 pub(crate) const API_VELA: &str = "Xiaomi HyperOS Vela / Native Framebuffer / Rotary Bezel";
+pub(crate) const API_VIVO_WATCH: &str =
+    "vivo BlueOS / Rust-WASM / QuickApp .ux / Rotary Crown / AOD";
+pub(crate) const API_OPPO_WATCH: &str =
+    "OPPO ColorOS Watch / Wear OS Hybrid / Rotary Crown / GLES3";
+pub(crate) const API_GARMIN: &str = "Garmin Connect IQ / Monkey C / 30Hz Low-Power Display";
+pub(crate) const API_ZEPPOS: &str = "Amazfit Zepp OS / Mini Program Canvas / Spin Crown";
 pub(crate) const API_WEARABLE: &str = "Generic Smart Wearable / Round Safe-Area / Ambient AOD";
 pub(crate) const API_HARMONY: &str =
     "HarmonyOS ArkUI XComponent / OHNativeWindow / NAPI / GLES3-Vulkan";
@@ -99,6 +109,10 @@ pub(crate) const ARTIFACT_WEAROS: &str = "dist/wearable/wearos/euv-wearos.apk";
 pub(crate) const ARTIFACT_WATCHOS: &str = "dist/wearable/watchos/EuvWatch.app";
 pub(crate) const ARTIFACT_HARMONY_WEARABLE: &str = "dist/wearable/harmony-wearable/euv-watch.hap";
 pub(crate) const ARTIFACT_VELA: &str = "dist/wearable/vela/euv-vela.rpk";
+pub(crate) const ARTIFACT_VIVO_WATCH: &str = "dist/wearable/vivo-watch/src/manifest.json";
+pub(crate) const ARTIFACT_OPPO_WATCH: &str = "dist/wearable/oppo-watch/AndroidManifest.xml";
+pub(crate) const ARTIFACT_GARMIN: &str = "dist/wearable/garmin/manifest.xml";
+pub(crate) const ARTIFACT_ZEPPOS: &str = "dist/wearable/zeppos/app.json";
 pub(crate) const ARTIFACT_WEARABLE: &str = "dist/wearable/generic/euv-wearable.bundle";
 pub(crate) const ARTIFACT_HARMONY: &str = "dist/harmony/euv-harmony.hap";
 pub(crate) const ARTIFACT_WECHAT: &str = "dist/miniapp/wechat/app.json";
@@ -116,6 +130,10 @@ pub(crate) const KIND_WEAROS: &str = "WearOs";
 pub(crate) const KIND_WATCHOS: &str = "WatchOs";
 pub(crate) const KIND_HARMONY_WEARABLE: &str = "HarmonyWearable";
 pub(crate) const KIND_VELA: &str = "VelaWearable";
+pub(crate) const KIND_VIVO_WATCH: &str = "VivoBlueOsWatch";
+pub(crate) const KIND_OPPO_WATCH: &str = "OppoColorOsWatch";
+pub(crate) const KIND_GARMIN: &str = "GarminConnectIq";
+pub(crate) const KIND_ZEPPOS: &str = "AmazfitZeppOs";
 pub(crate) const KIND_WEARABLE: &str = "GenericWearable";
 pub(crate) const KIND_HARMONY: &str = "HarmonyOs";
 pub(crate) const KIND_MINIAPP: &str = "MiniApp";

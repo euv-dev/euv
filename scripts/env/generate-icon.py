@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Generate Euv Studio multi-size RGBA PNG app icons from the canonical README logo URL.
+"""Generate cross-platform Euv app icons from the canonical img/euv.png logo.
+
+Supports PNG, Windows ICO, macOS ICNS, and complete multi-platform icon suites
+with zero external Python dependencies (optional Pillow/sips acceleration).
 
 Usage:
-    generate-icon.py <output_png> <size_px> [custom_source_png_or_url]
+    generate-icon.py <output_png_or_ico_or_icns> <size_px> [custom_source_png_or_url]
     generate-icon.py --all [--output-dir <dir>] [--source <png>] [--url <url>]
-    generate-icon.py --svg <output_svg>
+    generate-icon.py --icns <output_icns> [--source <png>] [--url <url>]
+    generate-icon.py --ico <output_ico> [--source <png>] [--url <url>]
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
-import math
+import json
 import os
 import shutil
 import struct
@@ -24,585 +28,58 @@ import zlib
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
-# Canonical README logo URL shared with README.md and all crate READMEs.
-DEFAULT_LOGO_URL: str = "https://ltpp.vip/github/pages/docs-pages/pages/img/euv.png"
+# Canonical brand logo URL shared across READMEs, docs, web bundles, and icon downloads.
+DEFAULT_LOGO_URL: str = "https://devhub.vip/pages/docs/img/euv.png"
 
-# Official Euv Studio branding export dimensions (square RGBA transparent PNGs).
+# Standard square RGBA transparent PNG export dimensions.
 BRANDING_SIZES: tuple[int, ...] = (1024, 512, 256, 192, 180, 128, 64, 32)
 
-# Canonical 1024x1024 coordinate constants.
-CANVAS_SIZE: float = 1024.0
-CANVAS_CENTER: float = 512.0
+# Windows ICO embedded PNG frame dimensions.
+ICO_SIZES: tuple[int, ...] = (16, 32, 48, 64, 128, 256)
 
-# Optical subject fill ratio when normalizing padding from a raw transparent source PNG (~89%).
-SOURCE_FILL_RATIO: float = 0.89
-
-# Official Emperor-Armor Cybernetic Chinese Dragon palette.
-COLOR_SOLAR_BRIGHT: str = "#FFF2A6"
-COLOR_IMPERIAL_GOLD: str = "#FFD24D"
-COLOR_ROYAL_GOLD: str = "#EAB308"
-COLOR_AMBER_GLOW: str = "#F59E0B"
-COLOR_BURNISHED_GOLD: str = "#B45309"
-COLOR_OBSIDIAN_TOP: str = "#222736"
-COLOR_OBSIDIAN_DEEP: str = "#11141C"
-COLOR_CRIMSON_BRIGHT: str = "#FF3B5C"
-COLOR_CRIMSON_RUBY: str = "#E6192E"
-COLOR_CRIMSON_DEEP: str = "#991122"
-COLOR_SILVER_BRIGHT: str = "#F8FAFC"
-COLOR_SILVER_MID: str = "#CBD5E1"
-COLOR_SILVER_STEEL: str = "#64748B"
-
-
-def _hex_to_rgb01(hex_color: str) -> tuple[float, float, float]:
-    h = hex_color.lstrip("#")
-    return (
-        int(h[0:2], 16) / 255.0,
-        int(h[2:4], 16) / 255.0,
-        int(h[4:6], 16) / 255.0,
-    )
-
-
-def write_png(path: str, width: int, height: int, rgba: bytes) -> None:
-    """Write an 8-bit RGBA PNG file deterministically with zero external dependencies."""
-    parent = os.path.dirname(os.path.abspath(path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return (
-            struct.pack(">I", len(data))
-            + tag
-            + data
-            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-        )
-
-    raw = bytearray()
-    stride = width * 4
-    for y in range(height):
-        raw.append(0)
-        raw.extend(rgba[y * stride : (y + 1) * stride])
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    with open(path, "wb") as f:
-        f.write(
-            b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-            + chunk(b"IEND", b"")
-        )
-
-
-def generate_logo_svg() -> str:
-    """Return the canonical 1024x1024 transparent-background Euv Studio Emperor-Armor Dragon SVG."""
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
-  <title>Euv Studio</title>
-  <defs>
-    <linearGradient id="euvGoldArmor" x1="260" y1="140" x2="760" y2="860" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="{COLOR_SOLAR_BRIGHT}" />
-      <stop offset="28%" stop-color="{COLOR_IMPERIAL_GOLD}" />
-      <stop offset="68%" stop-color="{COLOR_ROYAL_GOLD}" />
-      <stop offset="100%" stop-color="{COLOR_BURNISHED_GOLD}" />
-    </linearGradient>
-    <linearGradient id="euvGoldHoriz" x1="180" y1="512" x2="860" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="{COLOR_IMPERIAL_GOLD}" />
-      <stop offset="50%" stop-color="{COLOR_SOLAR_BRIGHT}" />
-      <stop offset="100%" stop-color="{COLOR_ROYAL_GOLD}" />
-    </linearGradient>
-    <linearGradient id="euvWingSolarL" x1="72" y1="112" x2="430" y2="500" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="{COLOR_SOLAR_BRIGHT}" stop-opacity="0.96" />
-      <stop offset="48%" stop-color="{COLOR_IMPERIAL_GOLD}" stop-opacity="0.90" />
-      <stop offset="100%" stop-color="{COLOR_AMBER_GLOW}" stop-opacity="0.88" />
-    </linearGradient>
-    <linearGradient id="euvWingSolarR" x1="952" y1="100" x2="540" y2="520" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="{COLOR_SOLAR_BRIGHT}" stop-opacity="0.96" />
-      <stop offset="48%" stop-color="{COLOR_IMPERIAL_GOLD}" stop-opacity="0.90" />
-      <stop offset="100%" stop-color="{COLOR_AMBER_GLOW}" stop-opacity="0.88" />
-    </linearGradient>
-    <linearGradient id="euvObsidian" x1="360" y1="220" x2="720" y2="820" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="{COLOR_OBSIDIAN_TOP}" />
-      <stop offset="55%" stop-color="#171B26" />
-      <stop offset="100%" stop-color="{COLOR_OBSIDIAN_DEEP}" />
-    </linearGradient>
-    <linearGradient id="euvRubyGem" x1="320" y1="180" x2="620" y2="700" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="{COLOR_CRIMSON_BRIGHT}" />
-      <stop offset="48%" stop-color="{COLOR_CRIMSON_RUBY}" />
-      <stop offset="100%" stop-color="{COLOR_CRIMSON_DEEP}" />
-    </linearGradient>
-    <linearGradient id="euvSilverTalon" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="{COLOR_SILVER_BRIGHT}" />
-      <stop offset="52%" stop-color="{COLOR_SILVER_MID}" />
-      <stop offset="100%" stop-color="{COLOR_SILVER_STEEL}" />
-    </linearGradient>
-    <filter id="euvSolarGlow" x="20" y="20" width="984" height="984" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#11141C" flood-opacity="0.28" />
-    </filter>
-  </defs>
-
-  <g filter="url(#euvSolarGlow)">
-    <!-- Sweeping luminous golden tail plume behind right wing -->
-    <path d="M 744 630 C 858 626 942 544 926 426 C 910 326 838 258 764 214 C 796 150 842 104 888 68 C 824 94 762 146 728 214 C 700 272 710 344 760 402 C 836 456 876 520 844 584 C 814 632 764 646 712 634 Z" fill="url(#euvWingSolarR)" stroke="{COLOR_BURNISHED_GOLD}" stroke-width="5" stroke-linejoin="round" />
-    <path d="M 784 212 C 818 158 848 122 874 96 M 756 266 C 798 228 842 184 870 144" stroke="#FFFBEB" stroke-width="4.5" stroke-linecap="round" opacity="0.82" />
-
-    <!-- Grand Left Solar-Gold Holographic Circuit Wing -->
-    <path d="M 384 446 L 176 206 L 78 118 C 72 174 98 232 148 272 L 90 226 C 94 282 128 334 186 368 L 122 336 C 142 390 192 430 256 448 L 182 436 C 216 480 282 504 358 494 Z" fill="url(#euvWingSolarL)" stroke="{COLOR_AMBER_GLOW}" stroke-width="5" stroke-linejoin="round" />
-    <!-- Left Wing Holographic Circuit Traces -->
-    <path d="M 134 186 L 236 298 L 280 298 M 162 282 L 244 352 L 308 352 M 204 374 L 274 424 L 344 424" stroke="#FFFBEB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.86" />
-    <circle cx="284" cy="298" r="7" fill="#FFFBEB" />
-    <circle cx="312" cy="352" r="7" fill="#FFFBEB" />
-    <circle cx="348" cy="424" r="6" fill="#FFFBEB" />
-    <!-- Left Mechanical Wing Spar & Crimson Ruby Leading Beacon -->
-    <path d="M 392 456 L 204 222 L 228 202 L 418 424 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 206 216 L 94 102 C 86 94 98 80 108 88 L 222 198 Z" fill="url(#euvRubyGem)" stroke="{COLOR_CRIMSON_DEEP}" stroke-width="4" stroke-linejoin="round" />
-    <path d="M 110 96 L 206 192" stroke="#FFC2CE" stroke-width="4" stroke-linecap="round" opacity="0.85" />
-
-    <!-- Grand Right Solar-Gold Holographic Circuit Wing -->
-    <path d="M 520 510 L 796 226 L 944 106 C 948 168 914 232 856 276 L 930 214 C 920 278 874 342 806 384 L 892 330 C 864 396 806 446 732 468 L 818 446 C 768 504 686 544 584 548 Z" fill="url(#euvWingSolarR)" stroke="{COLOR_AMBER_GLOW}" stroke-width="5" stroke-linejoin="round" />
-    <!-- Right Wing Holographic Circuit Traces -->
-    <path d="M 886 184 L 764 304 L 704 304 M 844 294 L 732 384 L 664 384 M 784 394 L 688 456 L 614 456" stroke="#FFFBEB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.86" />
-    <circle cx="700" cy="304" r="7" fill="#FFFBEB" />
-    <circle cx="660" cy="384" r="7" fill="#FFFBEB" />
-    <circle cx="610" cy="456" r="7" fill="#FFFBEB" />
-    <!-- Right Mechanical Wing Spar & Crimson Ruby Leading Beacon -->
-    <path d="M 518 518 L 784 226 L 808 248 L 548 544 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 786 222 L 908 92 C 916 84 930 98 922 106 L 804 238 Z" fill="url(#euvRubyGem)" stroke="{COLOR_CRIMSON_DEEP}" stroke-width="4" stroke-linejoin="round" />
-    <path d="M 906 102 L 802 214" stroke="#FFC2CE" stroke-width="4" stroke-linecap="round" opacity="0.85" />
-
-    <!-- Armored S-Curve Tail, Torso & Hind Legs (Obsidian Core + Imperial Gold Plates) -->
-    <path d="M 550 568 C 626 510 714 510 784 568 C 858 628 914 612 918 524 C 920 468 892 430 858 394 C 896 416 946 474 944 548 C 940 644 858 696 762 652 C 708 626 654 606 600 632 Z" fill="url(#euvObsidian)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 624 548 C 674 528 730 536 776 574 C 836 624 898 620 924 556 C 918 614 868 656 798 642 C 742 630 690 594 636 594 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" />
-
-    <!-- Hind Armored Legs with Muscular Sculpted Curves & Mirror-Silver Talons -->
-    <path d="M 672 598 C 636 638 624 684 646 724 C 668 756 694 748 708 776 L 686 824 L 722 828 L 750 750 C 756 722 726 694 714 676 C 718 648 730 622 742 604 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 684 824 L 664 872 L 692 848 L 696 882 L 716 846 L 732 874 L 726 826 Z" fill="url(#euvSilverTalon)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" stroke-linejoin="round" />
-    <path d="M 784 584 C 774 640 784 696 814 736 C 836 764 844 794 846 838 L 882 838 C 890 782 882 732 854 688 C 844 652 842 616 836 584 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 842 836 L 826 884 L 852 860 L 864 894 L 876 858 L 896 884 L 884 836 Z" fill="url(#euvSilverTalon)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" stroke-linejoin="round" />
-
-    <!-- Powerful Obsidian & Gold Chest / Neck / Shoulder Chassis -->
-    <path d="M 412 362 C 378 446 330 518 334 612 C 338 692 414 744 494 726 C 562 710 618 646 618 574 C 618 524 576 488 520 486 L 516 368 Z" fill="url(#euvObsidian)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="7" stroke-linejoin="round" />
-    <path d="M 416 368 L 496 368 L 510 478 C 460 512 406 544 374 606 C 350 540 374 446 416 368 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="5" stroke-linejoin="round" />
-    <path d="M 346 576 C 380 518 452 482 526 486 C 578 490 610 526 602 586 C 594 646 522 706 446 710 C 376 714 334 646 346 576 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" />
-    <path d="M 416 616 C 454 584 514 586 558 624 C 534 676 470 704 416 686 Z" fill="url(#euvObsidian)" />
-
-    <!-- Raised Left Forearm & Dynamic Splayed Five-Clawed Silver Talons -->
-    <path d="M 348 594 L 240 652 L 166 572 L 194 544 L 258 606 L 342 558 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" stroke-linejoin="round" />
-    <circle cx="176" cy="560" r="34" fill="url(#euvObsidian)" stroke="{COLOR_ROYAL_GOLD}" stroke-width="5" />
-    <path d="M 156 542 L 106 492 L 72 510 L 122 528 L 146 558 Z" fill="url(#euvSilverTalon)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" stroke-linejoin="round" />
-    <path d="M 176 528 L 156 468 L 116 472 L 154 494 L 166 534 Z" fill="url(#euvSilverTalon)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" stroke-linejoin="round" />
-    <path d="M 154 576 L 104 608 L 138 624 L 166 592 Z" fill="url(#euvSilverTalon)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" stroke-linejoin="round" />
-
-    <!-- Grounded Front-Right Armored Foreleg & Bold Silver Talons -->
-    <path d="M 526 578 L 604 694 L 560 806 L 516 792 L 552 702 L 486 608 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 520 792 L 456 856 L 444 926 L 490 868 L 532 824 Z" fill="url(#euvSilverTalon)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" stroke-linejoin="round" />
-    <path d="M 538 806 L 520 886 L 518 952 L 554 888 L 562 820 Z" fill="url(#euvSilverTalon)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" stroke-linejoin="round" />
-    <path d="M 562 802 L 578 874 L 564 934 L 598 870 L 584 804 Z" fill="url(#euvSilverTalon)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="4" stroke-linejoin="round" />
-
-    <!-- Shoulder Pauldron & Vivid Crimson Ruby Shoulder Crystal -->
-    <path d="M 484 532 C 524 510 578 524 596 566 C 608 598 594 636 562 648 C 526 658 492 630 482 590 C 474 562 474 542 484 532 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" />
-    <polygon points="534,554 568,574 576,612 552,626 522,604 518,570" fill="url(#euvRubyGem)" stroke="{COLOR_SOLAR_BRIGHT}" stroke-width="3.5" stroke-linejoin="round" />
-    <polygon points="534,562 554,576 544,598 528,582" fill="#FF8FA3" opacity="0.65" />
-
-    <!-- Iconic Central Hexagonal Crimson Ruby Chest Crystal -->
-    <polygon points="362,566 392,584 398,632 372,664 342,638 338,592" fill="url(#euvRubyGem)" stroke="{COLOR_SOLAR_BRIGHT}" stroke-width="4.5" stroke-linejoin="round" />
-    <polygon points="362,576 382,592 372,624 352,604" fill="#FF8FA3" opacity="0.72" />
-
-    <!-- Solar-Gold Flowing Dragon Mane -->
-    <path d="M 454 216 C 510 186 580 188 626 226 C 594 246 576 266 594 282 C 556 292 536 312 556 336 C 518 342 496 356 492 384 C 464 340 448 280 454 216 Z" fill="url(#euvWingSolarR)" stroke="{COLOR_AMBER_GLOW}" stroke-width="4" stroke-linejoin="round" />
-
-    <!-- Long Sinuous Multi-Branched Imperial Gold Antlers with Crimson Veins -->
-    <path d="M 402 238 C 392 178 398 134 424 88 C 430 132 426 174 426 226 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="5" stroke-linejoin="round" />
-    <path d="M 454 236 C 518 176 588 122 686 56 C 642 122 612 162 560 200 C 608 192 646 174 684 134 C 654 196 604 222 534 226 L 474 256 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="5" stroke-linejoin="round" />
-    <path d="M 484 224 C 542 174 602 126 658 84 M 544 206 C 594 202 632 184 662 156" stroke="{COLOR_CRIMSON_BRIGHT}" stroke-width="6" stroke-linecap="round" />
-
-    <!-- Noble Heroic Imperial Dragon Head & Forehead Crimson Gem -->
-    <path d="M 358 264 C 378 228 430 212 478 226 L 534 226 L 496 276 C 498 314 476 348 440 364 L 382 372 L 352 346 L 340 314 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 426 224 L 476 224 L 528 228 L 486 266 L 434 254 Z" fill="url(#euvObsidian)" />
-    <!-- Crown Crimson Ruby Forehead Jewel -->
-    <polygon points="396,226 420,236 416,262 392,268 378,248" fill="url(#euvRubyGem)" stroke="{COLOR_SOLAR_BRIGHT}" stroke-width="3.5" stroke-linejoin="round" />
-    <!-- Regal Snout & Noble Jaw -->
-    <path d="M 332 306 C 350 288 386 286 416 302 L 424 334 C 392 346 356 344 334 328 Z" fill="url(#euvGoldArmor)" stroke="{COLOR_OBSIDIAN_DEEP}" stroke-width="5" stroke-linejoin="round" />
-    <!-- Piercing Blazing Solar-Gold Eye -->
-    <polygon points="398,286 436,274 446,292 412,302" fill="{COLOR_OBSIDIAN_DEEP}" />
-    <ellipse cx="424" cy="288" rx="14" ry="8" fill="{COLOR_CRIMSON_RUBY}" />
-    <ellipse cx="424" cy="288" rx="9" ry="5" fill="{COLOR_SOLAR_BRIGHT}" />
-    <!-- Sweeping Long Golden Whiskers -->
-    <path d="M 398 326 C 452 368 518 374 562 328 C 594 294 624 268 666 266" stroke="url(#euvGoldHoriz)" stroke-width="8" stroke-linecap="round" fill="none" />
-    <path d="M 342 324 C 314 338 308 370 330 392" stroke="url(#euvGoldHoriz)" stroke-width="7" stroke-linecap="round" fill="none" />
-  </g>
-</svg>
-"""
-
-
-# Analytical fallback Emperor-Armor Dragon polygon primitives (used only when no master PNG is available).
-_LEFT_WING_VERTS: tuple[tuple[float, float], ...] = (
-    (-128.0, -66.0),
-    (-336.0, -306.0),
-    (-434.0, -394.0),
-    (-414.0, -240.0),
-    (-390.0, -144.0),
-    (-326.0, -64.0),
-    (-246.0, -18.0),
-    (-154.0, -18.0),
+# macOS ICNS modern PNG chunk tags paired with square pixel dimensions.
+ICNS_SPECS: tuple[tuple[bytes, int], ...] = (
+    (b"icp4", 16),
+    (b"icp5", 32),
+    (b"icp6", 64),
+    (b"ic07", 128),
+    (b"ic08", 256),
+    (b"ic09", 512),
+    (b"ic10", 1024),
 )
 
-_RIGHT_WING_VERTS: tuple[tuple[float, float], ...] = (
-    (8.0, -2.0),
-    (284.0, -286.0),
-    (432.0, -406.0),
-    (418.0, -236.0),
-    (380.0, -128.0),
-    (306.0, -44.0),
-    (174.0, 22.0),
-    (72.0, 36.0),
+# Android & Wear OS mipmap launcher icon densities.
+ANDROID_MIPMAP_SPECS: tuple[tuple[str, int], ...] = (
+    ("mipmap-mdpi", 48),
+    ("mipmap-hdpi", 72),
+    ("mipmap-xhdpi", 96),
+    ("mipmap-xxhdpi", 144),
+    ("mipmap-xxxhdpi", 192),
 )
 
-_CHEST_ARMOR_VERTS: tuple[tuple[float, float], ...] = (
-    (-100.0, -150.0),
-    (4.0, -144.0),
-    (106.0, 48.0),
-    (82.0, 166.0),
-    (-18.0, 214.0),
-    (-144.0, 174.0),
-    (-178.0, 88.0),
-    (-156.0, -34.0),
+# iOS & iPadOS AppIcon.appiconset image descriptors.
+IOS_ICON_SPECS: tuple[tuple[str, int, str, str, str], ...] = (
+    ("AppIcon-60@2x.png", 120, "60x60", "iphone", "2x"),
+    ("AppIcon-60@3x.png", 180, "60x60", "iphone", "3x"),
+    ("AppIcon-76@2x.png", 152, "76x76", "ipad", "2x"),
+    ("AppIcon-83.5@2x.png", 167, "83.5x83.5", "ipad", "2x"),
+    ("AppIcon-1024.png", 1024, "1024x1024", "ios-marketing", "1x"),
 )
 
-_HEAD_CREST_VERTS: tuple[tuple[float, float], ...] = (
-    (-154.0, -248.0),
-    (-96.0, -296.0),
-    (-14.0, -286.0),
-    (22.0, -244.0),
-    (-36.0, -162.0),
-    (-130.0, -140.0),
-    (-178.0, -196.0),
-)
-
-_CHEST_RUBY_VERTS: tuple[tuple[float, float], ...] = (
-    (-150.0, 54.0),
-    (-120.0, 72.0),
-    (-114.0, 120.0),
-    (-140.0, 152.0),
-    (-170.0, 126.0),
-    (-174.0, 80.0),
-)
-
-_SHOULDER_RUBY_VERTS: tuple[tuple[float, float], ...] = (
-    (22.0, 42.0),
-    (56.0, 62.0),
-    (64.0, 100.0),
-    (40.0, 114.0),
-    (10.0, 92.0),
-    (6.0, 58.0),
-)
-
-_FOREHEAD_RUBY_VERTS: tuple[tuple[float, float], ...] = (
-    (-116.0, -286.0),
-    (-92.0, -276.0),
-    (-96.0, -250.0),
-    (-120.0, -244.0),
-    (-134.0, -264.0),
+# Apple watchOS AppIcon.appiconset image descriptors.
+WATCHOS_ICON_SPECS: tuple[tuple[str, int, str, str], ...] = (
+    ("AppIcon-88.png", 88, "44x44", "2x"),
+    ("AppIcon-100.png", 100, "50x50", "2x"),
+    ("AppIcon-1024.png", 1024, "1024x1024", "1x"),
 )
 
 
-def _sd_segment_scalar(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
-    pax, pay = px - ax, py - ay
-    bax, bay = bx - ax, by - ay
-    denom = bax * bax + bay * bay
-    h = max(0.0, min(1.0, (pax * bax + pay * bay) / max(denom, 1e-12)))
-    return math.hypot(pax - bax * h, pay - bay * h)
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
 
 
-def _sd_poly_scalar(x: float, y: float, verts: Sequence[tuple[float, float]]) -> float:
-    n = len(verts)
-    d2 = 1e18
-    sign = 1.0
-    for i in range(n):
-        x1, y1 = verts[i]
-        x2, y2 = verts[(i + 1) % n]
-        ex = x2 - x1
-        ey = y2 - y1
-        wx = x - x1
-        wy = y - y1
-        denom = ex * ex + ey * ey
-        t = max(0.0, min(1.0, (wx * ex + wy * ey) / max(denom, 1e-12)))
-        bx = wx - ex * t
-        by = wy - ey * t
-        dist2 = bx * bx + by * by
-        if dist2 < d2:
-            d2 = dist2
-        c1 = y >= y1
-        c2 = y < y2
-        c3 = ex * wy > ey * wx
-        if (c1 and c2 and c3) or ((not c1) and (not c2) and (not c3)):
-            sign = -sign
-    return sign * math.sqrt(d2)
-
-
-def _render_dragon_numpy(size: int) -> bytes:
-    """Render the fallback Emperor-Armor Cybernetic Chinese Dragon icon at `size x size` RGBA with NumPy SDF."""
-    import numpy as np
-
-    ss = 2 if size >= 512 else 4
-    w = size * ss
-    coords = (np.arange(w, dtype=np.float64) + 0.5) * (CANVAS_SIZE / w)
-    gx, gy = np.meshgrid(coords, coords)
-    px = gx - CANVAS_CENTER
-    py = gy - CANVAS_CENTER
-    aa = CANVAS_SIZE / w
-
-    def sd_poly(x: np.ndarray, y: np.ndarray, verts: Sequence[tuple[float, float]]) -> np.ndarray:
-        count = len(verts)
-        d2 = np.full_like(x, 1e18, dtype=np.float64)
-        sign = np.ones_like(x, dtype=np.float64)
-        for i in range(count):
-            x1, y1 = verts[i]
-            x2, y2 = verts[(i + 1) % count]
-            ex, ey = x2 - x1, y2 - y1
-            wx, wy = x - x1, y - y1
-            denom = max(ex * ex + ey * ey, 1e-12)
-            t = np.clip((wx * ex + wy * ey) / denom, 0.0, 1.0)
-            bx, by = wx - ex * t, wy - ey * t
-            d2 = np.minimum(d2, bx * bx + by * by)
-            c1 = y >= y1
-            c2 = y < y2
-            c3 = ex * wy > ey * wx
-            sign = np.where((c1 & c2 & c3) | ((~c1) & (~c2) & (~c3)), -sign, sign)
-        return sign * np.sqrt(d2)
-
-    def sd_seg(
-        x: np.ndarray, y: np.ndarray, ax: float, ay: float, bx: float, by: float
-    ) -> np.ndarray:
-        pax, pay = x - ax, y - ay
-        bax, bay = bx - ax, by - ay
-        denom = max(bax * bax + bay * bay, 1e-12)
-        h = np.clip((pax * bax + pay * bay) / denom, 0.0, 1.0)
-        return np.hypot(pax - bax * h, pay - bay * h)
-
-    def cov(d: np.ndarray) -> np.ndarray:
-        return np.clip(0.5 - d / (aa * 1.05), 0.0, 1.0)
-
-    def over(dst: np.ndarray, src_rgb: np.ndarray, src_a: np.ndarray) -> np.ndarray:
-        da = dst[..., 3:4]
-        sa = src_a[..., None]
-        out_a = sa + da * (1.0 - sa)
-        safe_a = np.maximum(out_a, 1e-8)
-        out_rgb = (src_rgb * sa + dst[..., :3] * da * (1.0 - sa)) / safe_a
-        out = np.empty_like(dst)
-        out[..., :3] = np.where(out_a > 1e-8, out_rgb, 0.0)
-        out[..., 3:4] = out_a
-        return out
-
-    def lerp_rgb(
-        c1: tuple[float, float, float], c2: tuple[float, float, float], t: np.ndarray
-    ) -> np.ndarray:
-        tc = np.clip(t, 0.0, 1.0)[..., None]
-        a = np.array(c1, dtype=np.float64)[None, None, :]
-        b = np.array(c2, dtype=np.float64)[None, None, :]
-        return a * (1.0 - tc) + b * tc
-
-    canvas = np.zeros((w, w, 4), dtype=np.float64)
-    c_solar = _hex_to_rgb01(COLOR_SOLAR_BRIGHT)
-    c_gold = _hex_to_rgb01(COLOR_IMPERIAL_GOLD)
-    c_royal = _hex_to_rgb01(COLOR_ROYAL_GOLD)
-    c_amber = _hex_to_rgb01(COLOR_AMBER_GLOW)
-    c_obs = _hex_to_rgb01(COLOR_OBSIDIAN_DEEP)
-    c_ruby = _hex_to_rgb01(COLOR_CRIMSON_RUBY)
-    c_ruby_hi = _hex_to_rgb01(COLOR_CRIMSON_BRIGHT)
-    c_silver = _hex_to_rgb01(COLOR_SILVER_MID)
-
-    # 1. Twin wide solar-gold holographic wings.
-    d_wings = np.minimum(sd_poly(px, py, _LEFT_WING_VERTS), sd_poly(px, py, _RIGHT_WING_VERTS))
-    wing_t = np.clip((py + 400.0) / 460.0, 0.0, 1.0)
-    wing_rgb = lerp_rgb(c_solar, c_amber, wing_t)
-    canvas = over(canvas, wing_rgb, cov(d_wings) * 0.94)
-
-    # 2. Crimson ruby wingtip leading-edge beacons.
-    d_beacons = np.minimum(
-        sd_seg(px, py, -418.0, -418.0, -296.0, -304.0) - 18.0,
-        sd_seg(px, py, 404.0, -412.0, 282.0, -284.0) - 18.0,
-    )
-    canvas = over(canvas, lerp_rgb(c_ruby_hi, c_ruby, wing_t), cov(d_beacons))
-
-    # 3. Obsidian chassis + imperial gold armored body, head, and antlers.
-    d_body = np.minimum(sd_poly(px, py, _CHEST_ARMOR_VERTS), sd_poly(px, py, _HEAD_CREST_VERTS))
-    d_antlers = np.minimum(
-        sd_seg(px, py, -110.0, -274.0, -88.0, -424.0) - 14.0,
-        sd_seg(px, py, -58.0, -276.0, 174.0, -456.0) - 16.0,
-    )
-    d_tail = sd_seg(px, py, 80.0, 110.0, 390.0, 90.0) - 34.0
-    d_chassis = np.minimum(np.minimum(d_body, d_antlers), d_tail)
-    canvas = over(canvas, np.broadcast_to(np.array(c_obs), (w, w, 3)), cov(d_chassis - 8.0))
-    gold_t = np.clip((py + 420.0) / 720.0, 0.0, 1.0)
-    canvas = over(canvas, lerp_rgb(c_gold, c_royal, gold_t), cov(d_chassis + 4.0))
-
-    # 4. Splayed mirror-silver talon accents.
-    d_claws = np.minimum(
-        sd_seg(px, py, -330.0, 40.0, -420.0, -10.0) - 14.0,
-        sd_seg(px, py, 20.0, 300.0, 10.0, 430.0) - 16.0,
-    )
-    canvas = over(canvas, np.broadcast_to(np.array(c_silver), (w, w, 3)), cov(d_claws))
-
-    # 5. Vivid crimson ruby forehead, chest, and shoulder gems.
-    d_gems = np.minimum(
-        np.minimum(sd_poly(px, py, _CHEST_RUBY_VERTS), sd_poly(px, py, _SHOULDER_RUBY_VERTS)),
-        sd_poly(px, py, _FOREHEAD_RUBY_VERTS),
-    )
-    canvas = over(canvas, lerp_rgb(c_ruby_hi, c_ruby, gold_t), cov(d_gems))
-
-    # Premultiplied-alpha downsample for crisp anti-aliased edges.
-    pm = np.empty_like(canvas)
-    pm[..., :3] = canvas[..., :3] * canvas[..., 3:4]
-    pm[..., 3:4] = canvas[..., 3:4]
-    pm = pm.reshape(size, ss, size, ss, 4).mean(axis=(1, 3))
-    out = np.zeros((size, size, 4), dtype=np.float64)
-    a = pm[..., 3:4]
-    out[..., :3] = np.where(a > 1e-8, pm[..., :3] / np.maximum(a, 1e-8), 0.0)
-    out[..., 3:4] = a
-    return np.clip(np.round(out * 255.0), 0, 255).astype(np.uint8).tobytes()
-
-
-def _render_dragon_pure_python(size: int) -> bytes:
-    """Zero-dependency pure-Python fallback rendering the Emperor-Armor Cybernetic Chinese Dragon."""
-    buf = bytearray(size * size * 4)
-    scale = CANVAS_SIZE / float(size)
-    aa = scale * 1.05
-    c_solar = _hex_to_rgb01(COLOR_SOLAR_BRIGHT)
-    c_gold = _hex_to_rgb01(COLOR_IMPERIAL_GOLD)
-    c_obs = _hex_to_rgb01(COLOR_OBSIDIAN_DEEP)
-    c_ruby = _hex_to_rgb01(COLOR_CRIMSON_RUBY)
-
-    def cov_s(d: float) -> float:
-        return max(0.0, min(1.0, 0.5 - d / aa))
-
-    def over_s(
-        dr: float, dg: float, db: float, da: float, sr: float, sg: float, sb: float, sa: float
-    ) -> tuple[float, float, float, float]:
-        oa = sa + da * (1.0 - sa)
-        if oa <= 1e-8:
-            return (0.0, 0.0, 0.0, 0.0)
-        inv = 1.0 / oa
-        return (
-            (sr * sa + dr * da * (1.0 - sa)) * inv,
-            (sg * sa + dg * da * (1.0 - sa)) * inv,
-            (sb * sa + db * da * (1.0 - sa)) * inv,
-            oa,
-        )
-
-    for y in range(size):
-        py = (y + 0.5) * scale - CANVAS_CENTER
-        row = y * size * 4
-        for x in range(size):
-            px = (x + 0.5) * scale - CANVAS_CENTER
-            r, g, b, a = 0.0, 0.0, 0.0, 0.0
-            mw = cov_s(min(_sd_poly_scalar(px, py, _LEFT_WING_VERTS), _sd_poly_scalar(px, py, _RIGHT_WING_VERTS)))
-            if mw > 0.0:
-                r, g, b, a = over_s(r, g, b, a, c_solar[0], c_solar[1], c_solar[2], mw * 0.94)
-            mb = cov_s(
-                min(
-                    _sd_segment_scalar(px, py, -418.0, -418.0, -296.0, -304.0) - 18.0,
-                    _sd_segment_scalar(px, py, 404.0, -412.0, 282.0, -284.0) - 18.0,
-                )
-            )
-            if mb > 0.0:
-                r, g, b, a = over_s(r, g, b, a, c_ruby[0], c_ruby[1], c_ruby[2], mb)
-            d_core = min(
-                _sd_poly_scalar(px, py, _CHEST_ARMOR_VERTS),
-                _sd_poly_scalar(px, py, _HEAD_CREST_VERTS),
-                _sd_segment_scalar(px, py, -58.0, -276.0, 174.0, -456.0) - 16.0,
-            )
-            mo = cov_s(d_core - 8.0)
-            if mo > 0.0:
-                r, g, b, a = over_s(r, g, b, a, c_obs[0], c_obs[1], c_obs[2], mo)
-            mg = cov_s(d_core + 4.0)
-            if mg > 0.0:
-                r, g, b, a = over_s(r, g, b, a, c_gold[0], c_gold[1], c_gold[2], mg)
-            mr = cov_s(
-                min(
-                    _sd_poly_scalar(px, py, _CHEST_RUBY_VERTS),
-                    _sd_poly_scalar(px, py, _SHOULDER_RUBY_VERTS),
-                    _sd_poly_scalar(px, py, _FOREHEAD_RUBY_VERTS),
-                )
-            )
-            if mr > 0.0:
-                r, g, b, a = over_s(r, g, b, a, c_ruby[0], c_ruby[1], c_ruby[2], mr)
-            if a > 0.0:
-                idx = row + x * 4
-                buf[idx] = int(max(0, min(255, round(r * 255.0))))
-                buf[idx + 1] = int(max(0, min(255, round(g * 255.0))))
-                buf[idx + 2] = int(max(0, min(255, round(b * 255.0))))
-                buf[idx + 3] = int(max(0, min(255, round(a * 255.0))))
-    return bytes(buf)
-
-
-def render_fallback_icon(size: int) -> bytes:
-    """Render the fallback Emperor-Armor Cybernetic Chinese Dragon icon at `size x size` RGBA."""
-    try:
-        import numpy  # noqa: F401
-
-        return _render_dragon_numpy(size)
-    except ImportError:
-        return _render_dragon_pure_python(size)
-
-
-def _premult_lanczos(rgba_img: object, size: int) -> object:
-    """Resize a PIL RGBA image using premultiplied-alpha Lanczos to eliminate edge haloing."""
-    from PIL import Image
-
-    try:
-        import numpy as np
-
-        arr = np.asarray(rgba_img, dtype=np.float32) / 255.0
-        pm = np.empty_like(arr)
-        pm[..., :3] = arr[..., :3] * arr[..., 3:4]
-        pm[..., 3:4] = arr[..., 3:4]
-        pm_img = Image.fromarray(np.clip(np.round(pm * 255.0), 0, 255).astype(np.uint8))
-        pm_res = pm_img.resize((size, size), Image.Resampling.LANCZOS)
-        pr = np.asarray(pm_res, dtype=np.float32) / 255.0
-        out = np.zeros_like(pr)
-        a = pr[..., 3:4]
-        out[..., :3] = np.where(a > 1e-4, np.clip(pr[..., :3] / np.maximum(a, 1e-4), 0.0, 1.0), 0.0)
-        out[..., 3:4] = np.where(a > 1.0 / 255.0, a, 0.0)
-        return Image.fromarray(np.clip(np.round(out * 255.0), 0, 255).astype(np.uint8))
-    except ImportError:
-        return rgba_img.resize((size, size), Image.Resampling.LANCZOS)
-
-
-def _pad_and_resize_rgba_png(
-    src_path: str, out_path: str, size: int, normalize_padding: bool = False
-) -> None:
-    """Resize a transparent RGBA PNG with premultiplied Lanczos resampling and optional optical padding."""
-    parent = os.path.dirname(os.path.abspath(out_path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    try:
-        from PIL import Image
-
-        with Image.open(src_path) as img:
-            rgba = img.convert("RGBA")
-            if normalize_padding:
-                bbox = rgba.getbbox()
-                if bbox is not None:
-                    cropped = rgba.crop(bbox)
-                    cw, ch = cropped.size
-                    side = int(round(max(cw, ch) / SOURCE_FILL_RATIO))
-                    side = max(side, max(cw, ch))
-                    canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-                    dx = (side - cw) // 2
-                    dy = (side - ch) // 2
-                    canvas.paste(cropped, (dx, dy))
-                    rgba = canvas
-            resized = _premult_lanczos(rgba, size)
-            resized.save(out_path, format="PNG", optimize=True)
-            return
-    except ImportError:
-        pass
-    if shutil.which("sips"):
-        subprocess.run(
-            ["sips", "-z", str(size), str(size), "-s", "format", "png", src_path, "--out", out_path],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        return
-    shutil.copyfile(src_path, out_path)
+def _canonical_local_logo() -> Path:
+    return _repo_root() / "img" / "euv.png"
 
 
 def _is_valid_png_file(path: Path) -> bool:
@@ -614,7 +91,7 @@ def _is_valid_png_file(path: Path) -> bool:
 
 
 def _icon_cache_dir() -> Path:
-    repo_target = Path(__file__).resolve().parents[2] / "target" / "euv-icon-cache"
+    repo_target = _repo_root() / "target" / "euv-icon-cache"
     try:
         repo_target.mkdir(parents=True, exist_ok=True)
         return repo_target
@@ -680,56 +157,467 @@ def _download_remote_logo(url: str) -> Optional[Path]:
     return None
 
 
+def resolve_source_png(
+    explicit_source: Optional[str] = None,
+    explicit_url: Optional[str] = None,
+) -> Path:
+    """Resolve the canonical RGBA PNG logo from explicit source, repo img/euv.png, or URL."""
+    if explicit_source:
+        src_path = Path(explicit_source)
+        if src_path.is_file() and _is_valid_png_file(src_path):
+            return src_path
+        if explicit_source.startswith(("http://", "https://")):
+            downloaded = _download_remote_logo(explicit_source)
+            if downloaded is not None:
+                return downloaded
+
+    env_icon = os.environ.get("EUV_APP_ICON", "").strip()
+    if env_icon:
+        env_path = Path(env_icon)
+        if env_path.is_file() and _is_valid_png_file(env_path):
+            return env_path
+        if env_icon.startswith(("http://", "https://")):
+            downloaded = _download_remote_logo(env_icon)
+            if downloaded is not None:
+                return downloaded
+
+    local_logo = _canonical_local_logo()
+    if local_logo.is_file() and _is_valid_png_file(local_logo):
+        return local_logo
+
+    remote_url = explicit_url or os.environ.get("EUV_APP_ICON_URL", DEFAULT_LOGO_URL)
+    if remote_url:
+        downloaded = _download_remote_logo(remote_url)
+        if downloaded is not None:
+            return downloaded
+
+    raise RuntimeError(
+        f"Unable to locate canonical Euv logo at {local_logo} or download from {remote_url}"
+    )
+
+
+def _encode_png_bytes(width: int, height: int, rgba: bytes) -> bytes:
+    """Encode an 8-bit RGBA PNG byte buffer deterministically using only Python stdlib."""
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    raw = bytearray()
+    stride = width * 4
+    for y in range(height):
+        raw.append(0)
+        raw.extend(rgba[y * stride : (y + 1) * stride])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def write_png(path: str, width: int, height: int, rgba: bytes) -> None:
+    """Write an 8-bit RGBA PNG file deterministically with zero external dependencies."""
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(_encode_png_bytes(width, height, rgba))
+
+
+def _decode_png_rgba_stdlib(path: Path) -> tuple[int, int, bytes]:
+    """Decode an 8-bit non-interlaced PNG (RGBA/RGB/Indexed/Grayscale) using stdlib only."""
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"Not a PNG file: {path}")
+    pos = 8
+    width = height = bit_depth = color_type = interlace = 0
+    plte = b""
+    trns = b""
+    idat = bytearray()
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        ctype = data[pos + 4 : pos + 8]
+        cdata = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", cdata)
+        elif ctype == b"PLTE":
+            plte = cdata
+        elif ctype == b"tRNS":
+            trns = cdata
+        elif ctype == b"IDAT":
+            idat.extend(cdata)
+        elif ctype == b"IEND":
+            break
+    if bit_depth != 8 or interlace != 0:
+        raise ValueError(f"Unsupported PNG format (bit_depth={bit_depth}, interlace={interlace})")
+    bpp_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+    if color_type not in bpp_map:
+        raise ValueError(f"Unsupported PNG color_type={color_type}")
+    bpp = bpp_map[color_type]
+    raw = zlib.decompress(bytes(idat))
+    stride = width * bpp
+    recon = bytearray(height * stride)
+    for y in range(height):
+        row_in_base = y * (stride + 1)
+        ftype = raw[row_in_base]
+        row_out = y * stride
+        prev_out = (y - 1) * stride
+        for x in range(stride):
+            a = recon[row_out + x - bpp] if x >= bpp else 0
+            b = recon[prev_out + x] if y > 0 else 0
+            c = recon[prev_out + x - bpp] if (y > 0 and x >= bpp) else 0
+            v = raw[row_in_base + 1 + x]
+            if ftype == 0:
+                p = v
+            elif ftype == 1:
+                p = (v + a) & 0xFF
+            elif ftype == 2:
+                p = (v + b) & 0xFF
+            elif ftype == 3:
+                p = (v + ((a + b) >> 1)) & 0xFF
+            elif ftype == 4:
+                pa = abs(b - c)
+                pb = abs(a - c)
+                pc = abs(a + b - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                p = (v + pr) & 0xFF
+            else:
+                raise ValueError(f"Invalid PNG filter type {ftype}")
+            recon[row_out + x] = p
+
+    if color_type == 6:
+        return width, height, bytes(recon)
+
+    rgba = bytearray(width * height * 4)
+    if color_type == 3:
+        for i, idx in enumerate(recon):
+            p = i * 4
+            rgba[p] = plte[idx * 3]
+            rgba[p + 1] = plte[idx * 3 + 1]
+            rgba[p + 2] = plte[idx * 3 + 2]
+            rgba[p + 3] = trns[idx] if idx < len(trns) else 255
+    elif color_type == 2:
+        for i in range(width * height):
+            p = i * 4
+            s = i * 3
+            rgba[p] = recon[s]
+            rgba[p + 1] = recon[s + 1]
+            rgba[p + 2] = recon[s + 2]
+            rgba[p + 3] = 255
+    elif color_type == 4:
+        for i in range(width * height):
+            p = i * 4
+            s = i * 2
+            g = recon[s]
+            rgba[p] = g
+            rgba[p + 1] = g
+            rgba[p + 2] = g
+            rgba[p + 3] = recon[s + 1]
+    elif color_type == 0:
+        for i, g in enumerate(recon):
+            p = i * 4
+            rgba[p] = g
+            rgba[p + 1] = g
+            rgba[p + 2] = g
+            rgba[p + 3] = 255
+    return width, height, bytes(rgba)
+
+
+def _resample_rgba_premult_stdlib(w: int, h: int, rgba: bytes, dst_size: int) -> bytes:
+    """Premultiplied-alpha box/bilinear resampler in pure Python (zero dependencies)."""
+    if w == dst_size and h == dst_size:
+        return rgba
+    out = bytearray(dst_size * dst_size * 4)
+    scale_x = w / float(dst_size)
+    scale_y = h / float(dst_size)
+    if dst_size <= w and dst_size <= h:
+        for dy in range(dst_size):
+            y0 = int(dy * scale_y)
+            y1 = max(y0 + 1, min(h, int((dy + 1) * scale_y)))
+            for dx in range(dst_size):
+                x0 = int(dx * scale_x)
+                x1 = max(x0 + 1, min(w, int((dx + 1) * scale_x)))
+                sr = sg = sb = sa = 0.0
+                cnt = 0
+                for sy in range(y0, y1):
+                    row = sy * w * 4
+                    for sx in range(x0, x1):
+                        p = row + sx * 4
+                        a = rgba[p + 3] / 255.0
+                        sr += rgba[p] * a
+                        sg += rgba[p + 1] * a
+                        sb += rgba[p + 2] * a
+                        sa += a
+                        cnt += 1
+                di = (dy * dst_size + dx) * 4
+                if sa > 1e-6:
+                    out[di] = min(255, int(round(sr / sa)))
+                    out[di + 1] = min(255, int(round(sg / sa)))
+                    out[di + 2] = min(255, int(round(sb / sa)))
+                    out[di + 3] = min(255, int(round((sa / cnt) * 255.0)))
+    else:
+        for dy in range(dst_size):
+            fy = (dy + 0.5) * scale_y - 0.5
+            y0 = max(0, min(h - 1, int(fy)))
+            y1 = min(h - 1, y0 + 1)
+            wy = max(0.0, min(1.0, fy - y0))
+            for dx in range(dst_size):
+                fx = (dx + 0.5) * scale_x - 0.5
+                x0 = max(0, min(w - 1, int(fx)))
+                x1 = min(w - 1, x0 + 1)
+                wx = max(0.0, min(1.0, fx - x0))
+                p00 = (y0 * w + x0) * 4
+                p10 = (y0 * w + x1) * 4
+                p01 = (y1 * w + x0) * 4
+                p11 = (y1 * w + x1) * 4
+                weights = (
+                    (p00, (1.0 - wx) * (1.0 - wy)),
+                    (p10, wx * (1.0 - wy)),
+                    (p01, (1.0 - wx) * wy),
+                    (p11, wx * wy),
+                )
+                sr = sg = sb = sa = 0.0
+                for p, wt in weights:
+                    a = (rgba[p + 3] / 255.0) * wt
+                    sr += rgba[p] * a
+                    sg += rgba[p + 1] * a
+                    sb += rgba[p + 2] * a
+                    sa += a
+                di = (dy * dst_size + dx) * 4
+                if sa > 1e-6:
+                    out[di] = min(255, int(round(sr / sa)))
+                    out[di + 1] = min(255, int(round(sg / sa)))
+                    out[di + 2] = min(255, int(round(sb / sa)))
+                    out[di + 3] = min(255, int(round(sa * 255.0)))
+    return bytes(out)
+
+
+def _premult_lanczos_pil(rgba_img: object, size: int) -> object:
+    from PIL import Image
+
+    try:
+        import numpy as np
+
+        arr = np.asarray(rgba_img, dtype=np.float32) / 255.0
+        pm = np.empty_like(arr)
+        pm[..., :3] = arr[..., :3] * arr[..., 3:4]
+        pm[..., 3:4] = arr[..., 3:4]
+        pm_img = Image.fromarray(np.clip(np.round(pm * 255.0), 0, 255).astype(np.uint8))
+        pm_res = pm_img.resize((size, size), Image.Resampling.LANCZOS)
+        pr = np.asarray(pm_res, dtype=np.float32) / 255.0
+        out = np.zeros_like(pr)
+        a = pr[..., 3:4]
+        out[..., :3] = np.where(a > 1e-4, np.clip(pr[..., :3] / np.maximum(a, 1e-4), 0.0, 1.0), 0.0)
+        out[..., 3:4] = np.where(a > 1.0 / 255.0, a, 0.0)
+        return Image.fromarray(np.clip(np.round(out * 255.0), 0, 255).astype(np.uint8))
+    except ImportError:
+        return rgba_img.resize((size, size), Image.Resampling.LANCZOS)
+
+
+class _SourceRasterCache:
+    """Caches decoded source RGBA pixels and rendered PNG bytes per size during multi-icon exports."""
+
+    def __init__(self, source_png: Path) -> None:
+        self.source_png = source_png
+        self._decoded: Optional[tuple[int, int, bytes]] = None
+        self._png_cache: dict[int, bytes] = {}
+
+    def png_bytes_for_size(self, size: int) -> bytes:
+        cached = self._png_cache.get(size)
+        if cached is not None:
+            return cached
+
+        # Fast path 1: Pillow premultiplied-Lanczos.
+        try:
+            from io import BytesIO
+            from PIL import Image
+
+            with Image.open(self.source_png) as img:
+                rgba = img.convert("RGBA")
+                resized = _premult_lanczos_pil(rgba, size)
+                buf = BytesIO()
+                resized.save(buf, format="PNG", optimize=True)
+                data = buf.getvalue()
+                self._png_cache[size] = data
+                return data
+        except ImportError:
+            pass
+
+        # Fast path 2: macOS sips native CoreGraphics resampler.
+        if shutil.which("sips"):
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                tmp_out = tf.name
+            try:
+                subprocess.run(
+                    [
+                        "sips",
+                        "-z",
+                        str(size),
+                        str(size),
+                        "-s",
+                        "format",
+                        "png",
+                        str(self.source_png),
+                        "--out",
+                        tmp_out,
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                data = Path(tmp_out).read_bytes()
+                if data[:8] == b"\x89PNG\r\n\x1a\n":
+                    self._png_cache[size] = data
+                    return data
+            except Exception:
+                pass
+            finally:
+                if os.path.exists(tmp_out):
+                    os.unlink(tmp_out)
+
+        # Portable zero-dependency pure-Python PNG decoder + premultiplied resampler.
+        if self._decoded is None:
+            self._decoded = _decode_png_rgba_stdlib(self.source_png)
+        w, h, rgba = self._decoded
+        resized_rgba = _resample_rgba_premult_stdlib(w, h, rgba, size)
+        data = _encode_png_bytes(size, size, resized_rgba)
+        self._png_cache[size] = data
+        return data
+
+    def write_resized_png(self, out_path: Path, size: int) -> None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(self.png_bytes_for_size(size))
+
+
+def write_ico(out_path: Path, cache: _SourceRasterCache, sizes: Sequence[int] = ICO_SIZES) -> None:
+    """Write a multi-resolution Windows .ico file embedding lossless PNG frames."""
+    frames: list[tuple[int, bytes]] = [(sz, cache.png_bytes_for_size(sz)) for sz in sizes]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    header = struct.pack("<HHH", 0, 1, len(frames))
+    offset = 6 + 16 * len(frames)
+    entries = bytearray()
+    payload = bytearray()
+    for sz, png_bytes in frames:
+        dim = 0 if sz >= 256 else sz
+        entries.extend(
+            struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(png_bytes), offset)
+        )
+        payload.extend(png_bytes)
+        offset += len(png_bytes)
+    out_path.write_bytes(header + bytes(entries) + bytes(payload))
+
+
+def write_icns(
+    out_path: Path,
+    cache: _SourceRasterCache,
+    specs: Sequence[tuple[bytes, int]] = ICNS_SPECS,
+) -> None:
+    """Write a multi-resolution macOS .icns file embedding PNG icon chunks (cross-OS)."""
+    chunks = bytearray()
+    for tag, sz in specs:
+        png_bytes = cache.png_bytes_for_size(sz)
+        chunks.extend(tag)
+        chunks.extend(struct.pack(">I", 8 + len(png_bytes)))
+        chunks.extend(png_bytes)
+    total_len = 8 + len(chunks)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(b"icns" + struct.pack(">I", total_len) + bytes(chunks))
+
+
 def export_branding_suite(
     output_dir: Path,
     sizes: Iterable[int] = BRANDING_SIZES,
     source_png: Optional[Path] = None,
     source_url: Optional[str] = None,
 ) -> None:
-    """Export Euv Studio SVG + multi-resolution transparent PNG icons into `output_dir`."""
+    """Export complete all-platform icon suite from the canonical img/euv.png source."""
+    resolved = resolve_source_png(
+        explicit_source=str(source_png) if source_png is not None else None,
+        explicit_url=source_url,
+    )
+    cache = _SourceRasterCache(resolved)
     output_dir.mkdir(parents=True, exist_ok=True)
-    svg_path = output_dir / "euv-studio-logo.svg"
-    svg_path.write_text(generate_logo_svg(), encoding="utf-8")
 
-    resolved_source: Optional[Path] = None
-    normalize = False
-    if source_png is not None and source_png.is_file():
-        resolved_source = source_png
-        normalize = True
-    else:
-        url = source_url or os.environ.get("EUV_APP_ICON_URL", DEFAULT_LOGO_URL)
-        if url:
-            resolved_source = _download_remote_logo(url)
-            normalize = True
+    # 1. Root multi-size PNGs.
+    for size in sizes:
+        cache.write_resized_png(output_dir / f"euv-studio-logo-{size}.png", size)
 
-    if resolved_source is not None:
-        for size in sizes:
-            png_path = output_dir / f"euv-studio-logo-{size}.png"
-            _pad_and_resize_rgba_png(str(resolved_source), str(png_path), size, normalize_padding=normalize)
-    else:
-        for size in sizes:
-            png_path = output_dir / f"euv-studio-logo-{size}.png"
-            rgba = render_fallback_icon(size)
-            write_png(str(png_path), size, size, rgba)
+    # 2. Desktop native icons (macOS .icns, Windows .ico, Linux PNGs).
+    write_icns(output_dir / "macos" / "AppIcon.icns", cache)
+    write_ico(output_dir / "windows" / "euv.ico", cache)
+    cache.write_resized_png(output_dir / "linux" / "euv.png", 512)
+    cache.write_resized_png(output_dir / "linux" / "euv-256.png", 256)
+    cache.write_resized_png(output_dir / "linux" / "euv-128.png", 128)
+
+    # 3. Web favicons and Apple touch icon.
+    cache.write_resized_png(output_dir / "web" / "favicon.png", 64)
+    cache.write_resized_png(output_dir / "web" / "favicon-32.png", 32)
+    cache.write_resized_png(output_dir / "web" / "apple-touch-icon.png", 180)
+
+    # 4. Android & Wear OS mipmap launcher icons.
+    for density_dir, sz in ANDROID_MIPMAP_SPECS:
+        cache.write_resized_png(output_dir / "android" / density_dir / "ic_launcher.png", sz)
+
+    # 5. iOS & iPadOS AppIcon.appiconset.
+    ios_dir = output_dir / "ios" / "AppIcon.appiconset"
+    ios_images = []
+    for filename, sz, pt_size, idiom, scale in IOS_ICON_SPECS:
+        cache.write_resized_png(ios_dir / filename, sz)
+        ios_images.append(
+            {"filename": filename, "idiom": idiom, "scale": scale, "size": pt_size}
+        )
+    (ios_dir / "Contents.json").write_text(
+        json.dumps({"images": ios_images, "info": {"author": "euv", "version": 1}}, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # 6. Apple watchOS AppIcon.appiconset.
+    watch_dir = output_dir / "watchos" / "AppIcon.appiconset"
+    watch_images = []
+    for filename, sz, pt_size, scale in WATCHOS_ICON_SPECS:
+        cache.write_resized_png(watch_dir / filename, sz)
+        watch_images.append(
+            {"filename": filename, "idiom": "watch", "scale": scale, "size": pt_size}
+        )
+    (watch_dir / "Contents.json").write_text(
+        json.dumps({"images": watch_images, "info": {"author": "euv", "version": 1}}, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # 7. HarmonyOS, Wearables (vivo BlueOS / Vela / OPPO / Garmin / Zepp OS), MiniApp & QuickApp.
+    cache.write_resized_png(output_dir / "harmony" / "app_icon.png", 192)
+    cache.write_resized_png(output_dir / "wearable" / "logo.png", 192)
+    cache.write_resized_png(output_dir / "miniapp" / "logo.png", 192)
+    cache.write_resized_png(output_dir / "quickapp" / "logo.png", 192)
 
 
 def _default_export_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "target" / "euv-icon-export"
+    return _repo_root() / "target" / "euv-icon-export"
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
 
-    # Support --all / --svg / --source / --url flags while preserving 100% backward compatibility
-    # with positional invocations: generate-icon.py <output_png> <size_px> [custom_source_png_or_url]
-    if any(arg in ("--all", "--svg", "--output-dir", "--source", "--url", "-h", "--help") for arg in args_list):
+    if any(
+        arg in ("--all", "--icns", "--ico", "--output-dir", "--source", "--url", "-h", "--help")
+        for arg in args_list
+    ):
         parser = argparse.ArgumentParser(
-            description="Generate Euv Studio transparent PNG and SVG app icons from the canonical README logo URL."
+            description="Generate cross-platform Euv icons (PNG/ICO/ICNS) from img/euv.png."
         )
         parser.add_argument(
             "--all",
             action="store_true",
-            help="Export euv-studio-logo.svg and all official PNG sizes into --output-dir.",
+            help="Export complete multi-platform icon suite into --output-dir.",
         )
         parser.add_argument(
             "--output-dir",
@@ -741,61 +629,68 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "--source",
             type=Path,
             default=None,
-            help="Optional local master high-resolution transparent RGBA PNG source.",
+            help="Optional local master transparent RGBA PNG source (default: img/euv.png).",
         )
         parser.add_argument(
             "--url",
             type=str,
             default=None,
-            help=f"Remote PNG logo URL (default: EUV_APP_ICON_URL or {DEFAULT_LOGO_URL}).",
+            help=f"Remote fallback PNG logo URL (default: {DEFAULT_LOGO_URL}).",
         )
         parser.add_argument(
-            "--svg",
+            "--icns",
             type=Path,
             default=None,
-            help="Write the master 1024x1024 vector SVG to the specified path.",
+            help="Write a multi-resolution macOS .icns bundle to the specified path.",
+        )
+        parser.add_argument(
+            "--ico",
+            type=Path,
+            default=None,
+            help="Write a multi-resolution Windows .ico file to the specified path.",
         )
         parsed = parser.parse_args(args_list)
         if parsed.all:
-            export_branding_suite(parsed.output_dir, source_png=parsed.source, source_url=parsed.url)
-        if parsed.svg is not None:
-            parsed.svg.parent.mkdir(parents=True, exist_ok=True)
-            parsed.svg.write_text(generate_logo_svg(), encoding="utf-8")
-        if not parsed.all and parsed.svg is None:
+            export_branding_suite(
+                parsed.output_dir,
+                source_png=parsed.source,
+                source_url=parsed.url,
+            )
+        if parsed.icns is not None or parsed.ico is not None:
+            resolved = resolve_source_png(
+                explicit_source=str(parsed.source) if parsed.source is not None else None,
+                explicit_url=parsed.url,
+            )
+            cache = _SourceRasterCache(resolved)
+            if parsed.icns is not None:
+                write_icns(parsed.icns, cache)
+            if parsed.ico is not None:
+                write_ico(parsed.ico, cache)
+        if not parsed.all and parsed.icns is None and parsed.ico is None:
             parser.print_help(sys.stderr)
             return 2
         return 0
 
     if len(args_list) < 2:
         sys.stderr.write(
-            "Usage: generate-icon.py <output_png> <size_px> [custom_source_png_or_url]\n"
+            "Usage: generate-icon.py <output_png_or_ico_or_icns> <size_px> [custom_source_png_or_url]\n"
             "       generate-icon.py --all [--output-dir <dir>] [--source <png>] [--url <url>]\n"
+            "       generate-icon.py --icns <output_icns> | --ico <output_ico>\n"
         )
         return 2
 
-    out_path = args_list[0]
+    out_path = Path(args_list[0])
     size = max(16, min(2048, int(args_list[1])))
-    custom_src = args_list[2] if len(args_list) > 2 and args_list[2] else os.environ.get("EUV_APP_ICON", "")
-    if custom_src:
-        if os.path.isfile(custom_src):
-            _pad_and_resize_rgba_png(custom_src, out_path, size, normalize_padding=False)
-            return 0
-        if custom_src.startswith(("http://", "https://")):
-            downloaded = _download_remote_logo(custom_src)
-            if downloaded is not None:
-                _pad_and_resize_rgba_png(str(downloaded), out_path, size, normalize_padding=True)
-                return 0
-
-    # Download and cache the canonical README logo PNG, falling back gracefully when offline.
-    remote_url = os.environ.get("EUV_APP_ICON_URL", DEFAULT_LOGO_URL)
-    if remote_url:
-        downloaded = _download_remote_logo(remote_url)
-        if downloaded is not None:
-            _pad_and_resize_rgba_png(str(downloaded), out_path, size, normalize_padding=True)
-            return 0
-
-    rgba = render_fallback_icon(size)
-    write_png(out_path, size, size, rgba)
+    custom_src = args_list[2] if len(args_list) > 2 and args_list[2] else None
+    resolved = resolve_source_png(explicit_source=custom_src)
+    cache = _SourceRasterCache(resolved)
+    suffix = out_path.suffix.lower()
+    if suffix == ".ico":
+        write_ico(out_path, cache)
+    elif suffix == ".icns":
+        write_icns(out_path, cache)
+    else:
+        cache.write_resized_png(out_path, size)
     return 0
 
 

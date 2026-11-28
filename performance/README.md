@@ -2,6 +2,8 @@
 
 # Euv-performance
 
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="Euv-performance logo" height="160">
+
 **Reproducible CPU, Layout, Reactivity, Virtual List & 3D Benchmark Harness**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-performance)](https://crates.io/crates/euv-performance)

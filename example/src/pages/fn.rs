@@ -910,6 +910,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let on_open_window = move |_: &UiEvent| {
         let _: bool = route_sig.set_if_changed(ROUTE_WINDOW.to_string());
     };
+    let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
     view! {
         EuvPage {
             title: OVERVIEW_TITLE.to_string()
@@ -932,39 +933,63 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 row {
                     style: {
                         width: Length::Percent(100.0)
-                        flex_wrap: FlexWrap::Wrap
                         align: AlignItems::Center
-                        gap: SPACE_XS
+                        gap: SPACE_MD
                     }
-                    EuvBadge {
-                        label: HERO_BADGE_VER.to_string()
-                        tone: EuvTone::Primary
-                        tokens: tokens
+                    image {
+                        source: hero_brand_logo
+                        style: {
+                            width: Length::Px(56.0)
+                            height: Length::Px(56.0)
+                            flex_shrink: 0.0
+                        }
                     }
-                    EuvBadge {
-                        label: HERO_BADGE_ZERO_WV.to_string()
-                        tone: EuvTone::Success
-                        tokens: tokens
+                    column {
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            gap: SPACE_XS
+                            overflow: Overflow::Hidden
+                        }
+                        row {
+                            style: {
+                                width: Length::Percent(100.0)
+                                flex_wrap: FlexWrap::Wrap
+                                align: AlignItems::Center
+                                gap: SPACE_XS
+                            }
+                            EuvBadge {
+                                label: HERO_BADGE_VER.to_string()
+                                tone: EuvTone::Primary
+                                tokens: tokens
+                            }
+                            EuvBadge {
+                                label: HERO_BADGE_ZERO_WV.to_string()
+                                tone: EuvTone::Success
+                                tokens: tokens
+                            }
+                            EuvBadge {
+                                label: HERO_BADGE_EVA.to_string()
+                                tone: EuvTone::Neutral
+                                tokens: tokens
+                            }
+                            EuvBadge {
+                                label: HERO_BADGE_FREEZE.to_string()
+                                tone: EuvTone::Warning
+                                tokens: tokens
+                            }
+                        }
+                        text {
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 20.0
+                                font_weight: FontWeight::Bold
+                                color: p.get_foreground()
+                            }
+                            { HERO_HEADLINE }
+                        }
                     }
-                    EuvBadge {
-                        label: HERO_BADGE_EVA.to_string()
-                        tone: EuvTone::Neutral
-                        tokens: tokens
-                    }
-                    EuvBadge {
-                        label: HERO_BADGE_FREEZE.to_string()
-                        tone: EuvTone::Warning
-                        tokens: tokens
-                    }
-                }
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 20.0
-                        font_weight: FontWeight::Bold
-                        color: p.get_foreground()
-                    }
-                    { HERO_HEADLINE }
                 }
                 text {
                     style: {
