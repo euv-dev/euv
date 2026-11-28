@@ -25,13 +25,13 @@ Zero-overhead procedural macros for `euv`, compiling declarative UI (`view!`), n
 
 ## Responsibilities & Module Layout
 
-- `view! { ... }` — Zero-context declarative scene construction requiring named component props (`Component { prop: value }`) with IDE Go-to-Definition on built-in tags (`euv::view_elements`), properties, component structs, and prop fields
+- `view! { ... }` — Zero-context declarative scene construction requiring strict `style: { ... }` / `style: expr` encapsulation and named component props (`Component { prop: value }`) with IDE Go-to-Definition on exported schema structs (`euv::ViewElement`, `euv::ColumnElement`, `euv::TextElement`, etc.), properties, component structs, and prop fields
 - `#[derive(Props)]` — Implements `ComponentProps` and span-preserving fluent named-prop setters (with `#[prop(custom)]` and `#[prop(default = expr)]`)
-- `style! { ... }` — Compile-time newline-separated `Style` builder (one rule per line, no `;`) with IDE Go-to-Definition via `euv::style_props`
+- `style! { ... }` — Compile-time newline-separated `Style` builder (one rule per line, no `;`) with IDE Go-to-Definition via `euv::StyleProps`
 - `#[component(retention = Freeze)]` — Splits `impl MyComp` into `Lifecycle` + `Component` with configurable retention (`Freeze`, `Destroy`, `Alive`)
 - `#[event]` / `emit!` / `on_event!` — Typed cross-component `EventBus` declarations, dispatching, and scope-owned subscriptions
-- `#[global_state_store]` / `global_state!` / `local_state!` — App-wide typed global state and scope-owned reactive local state
-- `watch!` / `computed!` / `tokens!` / `euv_main!` — Concise reactive effects, memos, typed design tokens, and 7-platform app entry points
+- `#[state_store]` / `state!` — Unified scoped local state (`state!(init)`) and typed app-wide global state (`state!(global Type)` / `state!(global Type = init)`)
+- `watch!` / `computed!` / `design_tokens!` / `#[euv]` — Concise reactive effects, memos, typed design tokens, and unified cross-platform entry points
 
 ## Installation & Usage
 

@@ -69,4 +69,16 @@ pub struct Renderer {
     /// Telemetry from the most recent frame.
     #[get(type(copy))]
     pub(crate) last_stats: FrameStats,
+    /// Non-degrading runtime fallback policy engine (never downgrades shadows, blur, AA, clipping, or resolution).
+    pub(crate) fallback_policy: FallbackPolicyEngine,
+    /// Cumulative frames executed via the composite-only fast path without relayout or full repaint.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) composite_fast_path_frames: u64,
+    /// Cumulative frames routed to full CPU reference rasterization by `FallbackPolicyEngine`.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cpu_fallback_frames: u64,
 }

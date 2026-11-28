@@ -1115,3 +1115,56 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
     );
     assert_pixel_parity("sibling_resize", &app_p, &app_f);
 }
+
+#[test]
+fn layout_telemetry_separates_invalidations_passes_changed_passes_and_composite_only() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let box_id: NodeId = tree.create_view(
+        Style::default()
+            .width(Length::Px(120.0))
+            .height(Length::Px(60.0))
+            .background(Color::rgb(59, 130, 246)),
+    );
+    tree.append_child(root, box_id);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(400.0, 300.0);
+    let s1: LayoutStats = engine.compute(&mut tree, vp);
+    assert!(s1.get_nodes_changed() >= 2);
+    let t1: LayoutTelemetry = engine.layout_telemetry();
+    assert_eq!(t1.get_passes(), 1);
+    assert_eq!(t1.get_changed_passes(), 1);
+    assert_eq!(t1.get_changed_nodes_total(), s1.get_nodes_changed() as u64);
+    let inv_after_init: u64 = t1.get_invalidations();
+    assert!(inv_after_init >= 1);
+    let _: DamageRegion = tree.collect_paint_damage(1.0);
+    let _: bool = tree.mutate_style(box_id, |st: &mut Style| {
+        let _: &mut PaintStyle = st
+            .get_mut_paint()
+            .set_transform(Transform2D::new(24.0, 8.0, 1.0, 1.0, 0.0));
+    });
+    assert_eq!(tree.get_layout_invalidations(), inv_after_init);
+    let bits_comp: u16 = tree.get_node(box_id).unwrap().get_dirty().get_bits();
+    assert_ne!(bits_comp & DIRTY_COMPOSITE, 0);
+    assert_eq!(bits_comp & DIRTY_PAINT, 0);
+    let _: DamageRegion = tree.collect_paint_damage(1.0);
+    assert!(tree.get_last_collect_composite_only());
+    let s2: LayoutStats = engine.compute(&mut tree, vp);
+    assert_eq!(s2.get_nodes_computed(), 0);
+    assert_eq!(s2.get_nodes_changed(), 0);
+    let t2: LayoutTelemetry = engine.layout_telemetry();
+    assert_eq!(t2.get_invalidations(), inv_after_init);
+    assert_eq!(t2.get_passes(), 2);
+    assert_eq!(t2.get_changed_passes(), 1);
+    assert_eq!(t2.get_changed_nodes_total(), t1.get_changed_nodes_total());
+    let _: bool = tree.mutate_style(box_id, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_width(Length::Px(220.0));
+    });
+    assert!(tree.get_layout_invalidations() > inv_after_init);
+    let s3: LayoutStats = engine.compute(&mut tree, vp);
+    assert!(s3.get_nodes_changed() >= 1);
+    let t3: LayoutTelemetry = engine.layout_telemetry();
+    assert_eq!(t3.get_passes(), 3);
+    assert_eq!(t3.get_changed_passes(), 2);
+    assert!(t3.get_changed_nodes_total() > t2.get_changed_nodes_total());
+}

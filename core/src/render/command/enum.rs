@@ -34,6 +34,15 @@ pub enum DrawCommand {
         /// Shadow parameters.
         shadow: Shadow,
     },
+    /// Applies a backdrop blur sampling the previously rendered pixels beneath `rect`.
+    BackdropBlur {
+        /// Output bounds in logical pixels.
+        rect: Rect,
+        /// Corner radii mask in logical pixels.
+        radius: CornerRadius,
+        /// Gaussian blur radius in logical pixels.
+        blur_radius: f32,
+    },
     /// Draws a laid-out text run using the shared deterministic glyph atlas.
     TextRun {
         /// Bounding rectangle in logical pixels.

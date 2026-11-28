@@ -11,6 +11,10 @@ pub fn detect_current_platform() -> PlatformKind {
     {
         PlatformKind::Web
     }
+    #[cfg(target_env = "ohos")]
+    {
+        PlatformKind::HarmonyOs
+    }
     #[cfg(target_os = "android")]
     {
         PlatformKind::Android
@@ -27,7 +31,7 @@ pub fn detect_current_platform() -> PlatformKind {
     {
         PlatformKind::Windows
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     {
         PlatformKind::Linux
     }
@@ -48,6 +52,10 @@ pub fn create_native_platform() -> Box<dyn PlatformBackend> {
     {
         Box::new(WebPlatform::default())
     }
+    #[cfg(target_env = "ohos")]
+    {
+        Box::new(HarmonyPlatform::default())
+    }
     #[cfg(target_os = "android")]
     {
         Box::new(AndroidPlatform::default())
@@ -64,12 +72,49 @@ pub fn create_native_platform() -> Box<dyn PlatformBackend> {
     {
         Box::new(WindowsPlatform::default())
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     {
         Box::new(LinuxPlatform::default())
     }
     #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
     {
         Box::new(HeadlessPlatform::default())
+    }
+}
+
+/// Instantiates a ready-to-use `PlatformBackend` for any explicit `PlatformKind` uniformly across all hosts.
+///
+/// # Arguments
+///
+/// - `PlatformKind` - Target execution platform kind.
+///
+/// # Returns
+///
+/// - `Box<dyn PlatformBackend>` - Concrete native, adaptive, or emulated platform backend.
+#[must_use]
+pub fn create_platform_for_kind(kind: PlatformKind) -> Box<dyn PlatformBackend> {
+    match kind {
+        PlatformKind::Terminal => Box::new(TerminalPlatform::with_mode(
+            TerminalHostMode::InteractiveTui,
+        )),
+        PlatformKind::TerminalCli => {
+            Box::new(TerminalPlatform::with_mode(TerminalHostMode::StaticCli))
+        }
+        PlatformKind::Wearable => Box::new(WearablePlatform::default()),
+        PlatformKind::HarmonyOs => Box::new(HarmonyPlatform::default()),
+        PlatformKind::MiniApp => Box::new(MiniAppPlatform::default()),
+        PlatformKind::QuickApp => Box::new(QuickAppPlatform::default()),
+        PlatformKind::Headless => Box::new(HeadlessPlatform::default()),
+        other => {
+            if other == detect_current_platform() {
+                create_native_platform()
+            } else {
+                Box::new(HeadlessPlatform::emulating(
+                    other,
+                    1.0,
+                    SafeAreaInsets::default(),
+                ))
+            }
+        }
     }
 }

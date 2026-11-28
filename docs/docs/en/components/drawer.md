@@ -19,10 +19,14 @@ let on_close = move |_: &UiEvent| {
 };
 let drawer_body: NodeId = view! {
     column {
-        width: Length::Percent(100.0)
-        gap: SPACE_MD
-        text {
+        style: {
             width: Length::Percent(100.0)
+            gap: SPACE_MD
+        }
+        text {
+            style: {
+                width: Length::Percent(100.0)
+            }
             "Drag the left grabber bar inward to expand or outward to dismiss."
         }
         EuvButton {

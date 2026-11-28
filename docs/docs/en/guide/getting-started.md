@@ -47,10 +47,12 @@ pub fn run() -> Result<(), PlatformError> {
             view {
                 style: container_style
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 18.0
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_foreground()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 18.0
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_foreground()
+                    }
                     { count_text }
                 }
                 EuvButton {
@@ -68,5 +70,5 @@ pub fn run() -> Result<(), PlatformError> {
 
 ## IDE Go-to-Definition & Formatting
 
-- **`Cmd+Click` / `F12` in `view!` & `style!`**: Built-in element tags (`column`, `row`, `text`, `input`, `canvas`, etc.) and properties jump directly to their schema docs in `euv::view_elements` / `euv::style_props`. Custom component names (`EuvButton`, `EuvCard`, etc.) jump directly to the component struct definition.
-- **Formatting**: Run `cargo run -p euv-cli -- fmt` followed by `cargo fmt --all` to normalize both Rust code and all `view!` / `style!` / `tokens!` macro blocks idempotently.
+- **`Cmd+Click` / `F12` in `view!` & `style!`**: Built-in element tags (`column`, `row`, `text`, `input`, `canvas`, etc.) and properties jump directly to their re-exported schema docs (`euv::ColumnElement`, `euv::TextElement`, `euv::StyleProps`). Custom component names (`EuvButton`, `EuvCard`, etc.) jump directly to the component struct definition.
+- **Formatting**: Run `cargo run -p euv-cli -- fmt` followed by `cargo fmt --all` to normalize both Rust code and all `view!` / `style!` / `design_tokens!` / `state!` macro blocks idempotently.

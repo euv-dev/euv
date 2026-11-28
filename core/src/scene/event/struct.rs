@@ -62,3 +62,40 @@ pub struct EventHandlers {
     #[get(skip)]
     pub(crate) on_blur: Option<UiEventHandler>,
 }
+
+/// Normalized scroll bounds and current offsets for a single scene node across standard and virtualized scroll views.
+#[derive(Clone, Copy, Debug, Default, Getter, New, PartialEq)]
+pub(crate) struct ScrollAxisMetrics {
+    /// Whether the node is an `Overflow::Scroll` container.
+    #[get(type(copy))]
+    pub(crate) is_scroll_box: bool,
+    /// Whether the node carries virtualized vertical scroll metrics.
+    #[get(type(copy))]
+    pub(crate) is_virtual: bool,
+    /// Current clamped horizontal scroll offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) cur_x: f32,
+    /// Maximum horizontal scroll extent in logical pixels.
+    #[get(type(copy))]
+    pub(crate) max_x: f32,
+    /// Current clamped vertical scroll offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) cur_y: f32,
+    /// Maximum vertical scroll extent in logical pixels.
+    #[get(type(copy))]
+    pub(crate) max_y: f32,
+    /// Full virtualized content height in logical pixels when `is_virtual` is `true`.
+    #[get(type(copy))]
+    pub(crate) total_virtual_h: f32,
+}
+
+/// Result of dispatching a scroll delta across an ancestor scroll chain.
+#[derive(Clone, Copy, Debug, Default, Getter, New, PartialEq)]
+pub(crate) struct ScrollDispatchOutcome {
+    /// Whether any container in the chain consumed non-zero scroll delta.
+    #[get(type(copy))]
+    pub(crate) moved: bool,
+    /// Outermost container that most recently consumed delta during chaining for gesture/smooth-scroll handoff.
+    #[get(skip)]
+    pub(crate) active_target: Option<NodeId>,
+}

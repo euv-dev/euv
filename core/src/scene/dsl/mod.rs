@@ -1,2 +1,6 @@
-pub mod style_props;
-pub mod view_elements;
+mod style_props;
+mod view_elements;
+
+pub use {style_props::*, view_elements::*};
+
+use super::*;

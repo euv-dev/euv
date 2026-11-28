@@ -22,6 +22,24 @@ pub const PLATFORM_NAME_LINUX: &str = "linux";
 /// Canonical name string for Headless offscreen platform.
 pub const PLATFORM_NAME_HEADLESS: &str = "headless";
 
+/// Canonical name string for interactive PTY Terminal TUI platform.
+pub const PLATFORM_NAME_TERMINAL: &str = "terminal";
+
+/// Canonical name string for non-interactive static/pipe CLI platform.
+pub const PLATFORM_NAME_TERMINAL_CLI: &str = "terminal-cli";
+
+/// Canonical name string for Smartwatch / Wearable platforms.
+pub const PLATFORM_NAME_WEARABLE: &str = "wearable";
+
+/// Canonical name string for HarmonyOS / OpenHarmony platforms.
+pub const PLATFORM_NAME_HARMONY_OS: &str = "harmonyos";
+
+/// Canonical name string for Mini-Program host platforms.
+pub const PLATFORM_NAME_MINIAPP: &str = "miniapp";
+
+/// Canonical name string for QuickApp host platforms.
+pub const PLATFORM_NAME_QUICKAPP: &str = "quickapp";
+
 /// Minimum supported display refresh rate in Hertz.
 pub const MIN_REFRESH_RATE_HZ: f32 = 24.0;
 
@@ -57,3 +75,18 @@ pub const FULLSCREEN_ACTION_ON: &str = "on";
 
 /// Native action argument exiting OS immersive fullscreen mode.
 pub const FULLSCREEN_ACTION_OFF: &str = "off";
+
+/// Short alias accepted by `PlatformKind::from_str_id` for HarmonyOS / OpenHarmony.
+pub(crate) const PLATFORM_ALIAS_OHOS: &str = "ohos";
+
+/// Short alias accepted by `PlatformKind::from_str_id` for OpenHarmony.
+pub(crate) const PLATFORM_ALIAS_OPENHARMONY: &str = "openharmony";
+
+/// Short alias accepted by `PlatformKind::from_str_id` for Wearables / Smartwatches.
+pub(crate) const PLATFORM_ALIAS_WATCH: &str = "watch";
+
+/// Short alias accepted by `PlatformKind::from_str_id` for interactive Terminal TUI.
+pub(crate) const PLATFORM_ALIAS_TUI: &str = "tui";
+
+/// Short alias accepted by `PlatformKind::from_str_id` for static/pipe Terminal CLI.
+pub(crate) const PLATFORM_ALIAS_CLI: &str = "cli";

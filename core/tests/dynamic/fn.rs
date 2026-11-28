@@ -692,3 +692,639 @@ fn http_wasm_fetcher_downloads_real_wasm_over_local_tcp_and_renders_natively() {
     let _: Result<(), Box<dyn Any + Send>> = handle.join();
     let _: FrameStats = app.step_frame().unwrap();
 }
+
+fn make_card_release_manifest(
+    release_seq: u64,
+    mode: DeliveryChannelMode,
+    card_a: (&str, &[u8]),
+    card_b: (&str, &[u8]),
+    pages: (&[u8], &[u8]),
+    signing_key: &[u8],
+) -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
+    let (card_a_ver, card_a_bytes): (&str, &[u8]) = card_a;
+    let (card_b_ver, card_b_bytes): (&str, &[u8]) = card_b;
+    let (page_a_bytes, page_b_bytes): (&[u8], &[u8]) = pages;
+    let art_kind: ArtifactKind = match mode {
+        DeliveryChannelMode::WasmComponent => ArtifactKind::WasmComponent,
+        DeliveryChannelMode::DeclarativeData => ArtifactKind::DeclarativeSpec,
+    };
+    let page_a_sha: String = sha256_hex(page_a_bytes);
+    let page_b_sha: String = sha256_hex(page_b_bytes);
+    let card_a_sha: String = sha256_hex(card_a_bytes);
+    let card_b_sha: String = sha256_hex(card_b_bytes);
+    let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let _: Option<Vec<u8>> = blobs.insert(page_a_sha.clone(), page_a_bytes.to_vec());
+    let _: Option<Vec<u8>> = blobs.insert(page_b_sha.clone(), page_b_bytes.to_vec());
+    let _: Option<Vec<u8>> = blobs.insert(card_a_sha.clone(), card_a_bytes.to_vec());
+    let _: Option<Vec<u8>> = blobs.insert(card_b_sha.clone(), card_b_bytes.to_vec());
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "shop".to_string(),
+        "prod".to_string(),
+        default_track_for(DYNAMIC_HOST_ABI_V1, mode),
+        release_seq,
+        mode,
+    );
+    manifest
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+    let _: &mut ReleaseManifest = manifest
+        .insert_artifact(
+            BlobArtifact::new(
+                "page-a".to_string(),
+                "1.0.0".to_string(),
+                page_a_sha,
+                page_a_bytes.len() as u64,
+                art_kind,
+            )
+            .with_contract("euv:page-a/v1", 1, 1, 1, 1),
+        )
+        .insert_artifact(
+            BlobArtifact::new(
+                "page-b".to_string(),
+                "1.0.0".to_string(),
+                page_b_sha,
+                page_b_bytes.len() as u64,
+                art_kind,
+            )
+            .with_contract("euv:page-b/v1", 1, 1, 1, 1),
+        )
+        .insert_artifact(
+            BlobArtifact::new(
+                "card".to_string(),
+                card_a_ver.to_string(),
+                card_a_sha,
+                card_a_bytes.len() as u64,
+                art_kind,
+            )
+            .with_contract(PRODUCT_CARD_INTERFACE_ID, 1, 1, 1, 1),
+        );
+    if card_b_ver != card_a_ver {
+        let _: &mut ReleaseManifest = manifest.insert_artifact(
+            BlobArtifact::new(
+                "card".to_string(),
+                card_b_ver.to_string(),
+                card_b_sha,
+                card_b_bytes.len() as u64,
+                art_kind,
+            )
+            .with_contract(PRODUCT_CARD_INTERFACE_ID, 1, 1, 1, 1),
+        );
+    }
+    let route_a: RouteManifest =
+        RouteManifest::new("/route-a".to_string(), "page-a@1.0.0".to_string())
+            .with_slot("product-card".to_string(), format!("card@{card_a_ver}"));
+    let route_b: RouteManifest =
+        RouteManifest::new("/route-b".to_string(), "page-b@1.0.0".to_string())
+            .with_slot("product-card".to_string(), format!("card@{card_b_ver}"));
+    let _: &mut ReleaseManifest = manifest.insert_route(route_a).unwrap();
+    let _: &mut ReleaseManifest = manifest.insert_route(route_b).unwrap();
+    let _: &mut ReleaseManifest = manifest.sign(signing_key).unwrap();
+    (manifest, blobs)
+}
+
+#[test]
+fn sha256_hmac_sha256_and_constant_time_eq_match_fips_and_rfc4231_vectors() {
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+    let key_case1: [u8; 20] = [0x0b; 20];
+    assert_eq!(
+        hmac_sha256_hex(&key_case1, b"Hi There"),
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    );
+    assert_eq!(
+        hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    );
+    let key_case3: [u8; 20] = [0xaa; 20];
+    let data_case3: [u8; 50] = [0xdd; 50];
+    assert_eq!(
+        hmac_sha256_hex(&key_case3, &data_case3),
+        "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
+    );
+    let key_case6: [u8; 131] = [0xaa; 131];
+    assert_eq!(
+        hmac_sha256_hex(
+            &key_case6,
+            b"Test Using Larger Than Block-Size Key - Hash Key First"
+        ),
+        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+    );
+    assert!(constant_time_eq(b"secret-token", b"secret-token"));
+    assert!(!constant_time_eq(b"secret-token", b"secret-tokeN"));
+    assert!(!constant_time_eq(b"short", b"longer-slice"));
+    let sig: String = sign_release_payload(b"canonical-release-payload", b"release-signing-key");
+    assert!(verify_release_signature(
+        b"canonical-release-payload",
+        &sig,
+        b"release-signing-key"
+    ));
+    assert!(!verify_release_signature(
+        b"tampered-release-payload",
+        &sig,
+        b"release-signing-key"
+    ));
+    assert!(!verify_release_signature(
+        b"canonical-release-payload",
+        &sig,
+        b"wrong-key"
+    ));
+}
+
+#[test]
+fn route_a_hot_swaps_card_v1_to_v2_while_route_b_stays_pinned_and_gc_reclaims_old_generation() {
+    reset_reactive_runtime();
+    let mut app: App = make_headless_app();
+    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    let store: BusinessStateStore = BusinessStateStore::default();
+    let mut runtime: DynamicReleaseRuntime =
+        DynamicReleaseRuntime::new(hub.clone(), store.clone(), WasmSandboxConfig::default());
+    let key: &[u8] = b"unit-test-release-key";
+    let page_a_wasm: Vec<u8> = build_partial_widget_wasm("Page A Shell", 1, 0x1D4ED8);
+    let page_b_wasm: Vec<u8> = build_partial_widget_wasm("Page B Shell", 1, 0x0F766E);
+    let card_v1_wasm: Vec<u8> = build_partial_widget_wasm("Product Card v1", 1, 0x2563EB);
+    let card_v2_wasm: Vec<u8> = build_partial_widget_wasm("Product Card v2", 2, 0x7C3AED);
+    let (m101, blobs101): (ReleaseManifest, BTreeMap<String, Vec<u8>>) = make_card_release_manifest(
+        101,
+        DeliveryChannelMode::WasmComponent,
+        ("1.0.0", &card_v1_wasm),
+        ("1.0.0", &card_v1_wasm),
+        (&page_a_wasm, &page_b_wasm),
+        key,
+    );
+    assert_eq!(
+        runtime
+            .install_initial_release(m101.clone(), &blobs101, DYNAMIC_HOST_ABI_V1)
+            .unwrap(),
+        101
+    );
+    let captured_events: Rc<RefCell<Vec<ProductCardEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let events_a: Rc<RefCell<Vec<ProductCardEvent>>> = captured_events.clone();
+    let _: NodeId = app.mount(move || {
+        let mut cx: Context = current_context();
+        let root: NodeId = cx.view(Style::default().column().width(Length::Percent(100.0)));
+        let slot_a: NodeId = cx.mount_dynamic::<ProductCardContract, _>(
+            SlotKey::new(SlotKey::from_str_key("product-card").scoped_for_route("/route-a")),
+            ProductCardProps::new("sku-42".to_string(), 3),
+            move |ev: ProductCardEvent| {
+                if let Ok(mut list) = events_a.try_borrow_mut() {
+                    list.push(ev);
+                }
+            },
+        );
+        let slot_b: NodeId = cx.mount_dynamic::<ProductCardContract, _>(
+            SlotKey::new(SlotKey::from_str_key("product-card").scoped_for_route("/route-b")),
+            ProductCardProps::new("sku-42".to_string(), 3),
+            |_: ProductCardEvent| {},
+        );
+        cx.append(root, slot_a);
+        cx.append(root, slot_b);
+        root
+    });
+    let pin_a: RoutePinHandle = runtime.open_route("A#tab-1", "/route-a").unwrap();
+    let pin_b: RoutePinHandle = runtime.open_route("B#tab-1", "/route-b").unwrap();
+    assert_eq!(pin_a.get_generation_id(), 101);
+    assert_eq!(pin_b.get_generation_id(), 101);
+    assert_eq!(
+        runtime
+            .pinned_slot_artifact("A#tab-1", "product-card")
+            .as_deref(),
+        Some("card@1.0.0")
+    );
+    assert_eq!(
+        runtime
+            .pinned_slot_artifact("B#tab-1", "product-card")
+            .as_deref(),
+        Some("card@1.0.0")
+    );
+    let f101: FrameStats = app.step_frame().unwrap();
+    let (m102, blobs102): (ReleaseManifest, BTreeMap<String, Vec<u8>>) = make_card_release_manifest(
+        102,
+        DeliveryChannelMode::WasmComponent,
+        ("2.0.0", &card_v2_wasm),
+        ("1.0.0", &card_v1_wasm),
+        (&page_a_wasm, &page_b_wasm),
+        key,
+    );
+    let mut warmed102: BTreeMap<String, WarmedArtifact> = BTreeMap::new();
+    for (art_key, art) in m102.get_artifacts().iter() {
+        let bytes: &Vec<u8> = blobs102.get(art.get_sha256()).unwrap();
+        let parsed: WasmParsedModule =
+            parse_wasm_binary(bytes, &WasmSandboxConfig::default()).unwrap();
+        let _: Option<WarmedArtifact> =
+            warmed102.insert(art_key.clone(), WarmedArtifact::Wasm(Arc::new(parsed)));
+    }
+    let cand102: PreparedReleaseCandidate = PreparedReleaseCandidate {
+        manifest: m102.clone(),
+        manifest_sha256: m102.manifest_sha256().unwrap(),
+        warmed_artifacts: warmed102,
+        affected_routes: m102.affected_routes_since(Some(&m101)),
+        newly_fetched_hashes: vec![sha256_hex(&card_v2_wasm)],
+        reused_cached_hashes: vec![
+            sha256_hex(&page_a_wasm),
+            sha256_hex(&page_b_wasm),
+            sha256_hex(&card_v1_wasm),
+        ],
+        migrated_ui_states: BTreeMap::new(),
+        snapshot_business_revision: 0,
+        snapshot_entity_revisions: BTreeMap::new(),
+        prepared_on_thread: UPDATE_WORKER_THREAD_NAME.to_string(),
+    };
+    let report102: ActivationReport = runtime
+        .activate_release(cand102, &InteractionSafePoint::default())
+        .unwrap();
+    assert!(!report102.get_deferred());
+    assert_eq!(report102.get_swapped_routes(), &vec!["A#tab-1".to_string()]);
+    assert_eq!(
+        report102.get_unchanged_pinned_routes(),
+        &vec!["B#tab-1".to_string()]
+    );
+    assert_eq!(runtime.pinned_generation_for_route("A#tab-1"), Some(102));
+    assert_eq!(runtime.pinned_generation_for_route("B#tab-1"), Some(101));
+    assert_eq!(
+        runtime
+            .pinned_slot_artifact("A#tab-1", "product-card")
+            .as_deref(),
+        Some("card@2.0.0")
+    );
+    assert_eq!(
+        runtime
+            .pinned_slot_artifact("B#tab-1", "product-card")
+            .as_deref(),
+        Some("card@1.0.0")
+    );
+    assert_eq!(runtime.retained_generation_count(), 2);
+    let f102: FrameStats = app.step_frame().unwrap();
+    assert_ne!(f102.get_frame_hash(), f101.get_frame_hash());
+    let denied_action: CrossRouteAction = CrossRouteAction::new(
+        "/route-b".to_string(),
+        "forbidden_nav".to_string(),
+        json!({}),
+        102,
+        Arc::new(AtomicBool::new(false)),
+    );
+    assert!(matches!(
+        runtime.dispatch_cross_route_action(
+            &denied_action,
+            &["open_detail".to_string()],
+            "B#tab-2"
+        ),
+        Err(DynamicReleaseError::MissingCapability(_))
+    ));
+    let cancelled_token: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+    let stale_action: CrossRouteAction = CrossRouteAction::new(
+        "/route-b".to_string(),
+        "open_detail".to_string(),
+        json!({}),
+        101,
+        cancelled_token,
+    );
+    assert!(matches!(
+        runtime.dispatch_cross_route_action(&stale_action, &["open_detail".to_string()], "B#tab-2"),
+        Err(DynamicReleaseError::UnsafeSwapPoint(_))
+    ));
+    let reclaimed: usize = runtime.close_route("B#tab-1");
+    assert_eq!(reclaimed, 1);
+    assert_eq!(runtime.retained_generation_count(), 1);
+}
+
+#[test]
+fn host_business_state_survives_hot_swap_and_rollback_with_nested_safe_point_recovery() {
+    reset_reactive_runtime();
+    let app: App = make_headless_app();
+    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    let store: BusinessStateStore = BusinessStateStore::default();
+    let mut runtime: DynamicReleaseRuntime =
+        DynamicReleaseRuntime::new(hub, store.clone(), WasmSandboxConfig::default());
+    let key: &[u8] = b"state-recovery-test-key";
+    let page_a_spec: Vec<u8> = to_string(&DynamicNodeSpec::card("Page A Data".to_string()))
+        .unwrap()
+        .into_bytes();
+    let page_b_spec: Vec<u8> = to_string(&DynamicNodeSpec::card("Page B Data".to_string()))
+        .unwrap()
+        .into_bytes();
+    let card_v1_spec: Vec<u8> = to_string(&DynamicNodeSpec::card("Data Card v1".to_string()))
+        .unwrap()
+        .into_bytes();
+    let card_v2_spec: Vec<u8> = to_string(&DynamicNodeSpec::card("Data Card v2".to_string()))
+        .unwrap()
+        .into_bytes();
+    let (m101, blobs101): (ReleaseManifest, BTreeMap<String, Vec<u8>>) = make_card_release_manifest(
+        101,
+        DeliveryChannelMode::DeclarativeData,
+        ("1.0.0", &card_v1_spec),
+        ("1.0.0", &card_v1_spec),
+        (&page_a_spec, &page_b_spec),
+        key,
+    );
+    let wasm_manifest: ReleaseManifest = make_card_release_manifest(
+        101,
+        DeliveryChannelMode::WasmComponent,
+        (
+            "1.0.0",
+            &build_partial_widget_wasm("Wasm Blocked", 1, 0x2563EB),
+        ),
+        (
+            "1.0.0",
+            &build_partial_widget_wasm("Wasm Blocked", 1, 0x2563EB),
+        ),
+        (
+            &build_partial_widget_wasm("Page A", 1, 0x2563EB),
+            &build_partial_widget_wasm("Page B", 1, 0x2563EB),
+        ),
+        key,
+    )
+    .0;
+    assert!(matches!(
+        wasm_manifest.validate_for_host(
+            DYNAMIC_HOST_ABI_V1,
+            &[],
+            DeliveryChannelMode::DeclarativeData,
+            DEFAULT_MAX_ARTIFACT_BYTES
+        ),
+        Err(DynamicReleaseError::UnsupportedDeliveryMode { .. })
+    ));
+    assert_eq!(
+        runtime
+            .install_initial_release(m101.clone(), &blobs101, DYNAMIC_HOST_ABI_V1)
+            .unwrap(),
+        101
+    );
+    let _: RoutePinHandle = runtime.open_route("A#tab-1", "/route-a").unwrap();
+    assert_eq!(
+        store
+            .seed_entity("order:42", json!({ "quantity": 3, "saved": false }))
+            .unwrap(),
+        1
+    );
+    let sub_old: u64 = store
+        .subscribe_entity("order:42", 101, vec!["quantity".to_string()])
+        .unwrap();
+    let begin: CommandOutcome = store
+        .begin_operation(
+            BusinessCommand::new(
+                "order:42".to_string(),
+                "SaveOrder".to_string(),
+                json!({ "quantity": 5 }),
+            )
+            .with_expected_revision(1)
+            .with_idempotency_key("save-order-42-v1".to_string())
+            .with_origin_generation(101),
+        )
+        .unwrap();
+    let in_flight_op: OperationId = match begin {
+        CommandOutcome::Pending { operation_id, .. } => operation_id,
+        other => panic!("expected Pending outcome, got {other:?}"),
+    };
+    let addr: StableAddress = StableAddress::new(
+        "A#tab-1".to_string(),
+        vec!["order:42".to_string(), "editor".to_string()],
+        "address".to_string(),
+        None,
+    );
+    assert_eq!(addr.canonical(), "A#tab-1/order:42/editor/address");
+    assert_eq!(StableAddress::parse(&addr.canonical()).unwrap(), addr);
+    let ui_snap_v1: ComponentUiStateSnapshot = ComponentUiStateSnapshot::new(addr.clone(), 1)
+        .with_scroll("item-10".to_string(), 144.5)
+        .with_focus("street_input".to_string())
+        .with_draft_field("street".to_string(), "123 Main St".to_string());
+    let mut ui_map: BTreeMap<String, ComponentUiStateSnapshot> = BTreeMap::new();
+    let _: Option<ComponentUiStateSnapshot> = ui_map.insert(addr.canonical(), ui_snap_v1.clone());
+    let nested_snap: NestedStateSnapshot = runtime.capture_nested_snapshot("/route-a", ui_map);
+    let mut migrator: DefaultStateMigrator = DefaultStateMigrator::default();
+    let _: &mut DefaultStateMigrator =
+        migrator.add_field_rename(1, 2, "street".to_string(), "street_line_1".to_string());
+    let migrated_v2: ComponentUiStateSnapshot = migrator.migrate(1, 2, &ui_snap_v1).unwrap();
+    assert_eq!(
+        migrated_v2
+            .get_form_draft()
+            .get("street_line_1")
+            .map(String::as_str),
+        Some("123 Main St")
+    );
+    assert!(matches!(
+        migrator.migrate(1, 5, &ui_snap_v1),
+        Err(DynamicReleaseError::StateMigrationFailed(_))
+    ));
+    let completed: CommandOutcome = store
+        .complete_operation(
+            in_flight_op,
+            json!({ "quantity": 5, "saved": true }),
+            vec!["quantity".to_string(), "saved".to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        completed,
+        CommandOutcome::Committed {
+            revision: 2,
+            deduplicated: false,
+            ..
+        }
+    ));
+    let replay_idem: CommandOutcome = store
+        .commit_command(
+            BusinessCommand::new(
+                "order:42".to_string(),
+                "SaveOrder".to_string(),
+                json!({ "quantity": 5 }),
+            )
+            .with_idempotency_key("save-order-42-v1".to_string()),
+            json!({ "quantity": 99 }),
+            vec!["quantity".to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        replay_idem,
+        CommandOutcome::Committed {
+            revision: 2,
+            deduplicated: true,
+            ..
+        }
+    ));
+    let conflict: CommandOutcome = store
+        .commit_command(
+            BusinessCommand::new(
+                "order:42".to_string(),
+                "SetQuantity".to_string(),
+                json!({ "quantity": 4 }),
+            )
+            .with_expected_revision(1),
+            json!({ "quantity": 4 }),
+            vec!["quantity".to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        conflict,
+        CommandOutcome::RejectedRevisionConflict {
+            expected: 1,
+            actual: 2,
+            ..
+        }
+    ));
+    let (m102, _): (ReleaseManifest, BTreeMap<String, Vec<u8>>) = make_card_release_manifest(
+        102,
+        DeliveryChannelMode::DeclarativeData,
+        ("2.0.0", &card_v2_spec),
+        ("1.0.0", &card_v1_spec),
+        (&page_a_spec, &page_b_spec),
+        key,
+    );
+    let mut warmed102: BTreeMap<String, WarmedArtifact> = BTreeMap::new();
+    let _: Option<WarmedArtifact> = warmed102.insert(
+        "card@2.0.0".to_string(),
+        WarmedArtifact::Declarative(DynamicNodeSpec::card("Data Card v2".to_string())),
+    );
+    let mut migrated_map: BTreeMap<String, ComponentUiStateSnapshot> = BTreeMap::new();
+    let _: Option<ComponentUiStateSnapshot> = migrated_map.insert(addr.canonical(), migrated_v2);
+    let mut snap_revs: BTreeMap<String, u64> = BTreeMap::new();
+    for (eid, (erev, _)) in nested_snap.get_entity_snapshots().iter() {
+        let _: Option<u64> = snap_revs.insert(eid.clone(), *erev);
+    }
+    let cand102: PreparedReleaseCandidate = PreparedReleaseCandidate {
+        manifest: m102.clone(),
+        manifest_sha256: m102.manifest_sha256().unwrap(),
+        warmed_artifacts: warmed102,
+        affected_routes: vec!["/route-a".to_string()],
+        newly_fetched_hashes: Vec::new(),
+        reused_cached_hashes: Vec::new(),
+        migrated_ui_states: migrated_map,
+        snapshot_business_revision: nested_snap.get_business_revision(),
+        snapshot_entity_revisions: snap_revs,
+        prepared_on_thread: UPDATE_WORKER_THREAD_NAME.to_string(),
+    };
+    let mut unsafe_gesture: InteractionSafePoint = InteractionSafePoint::default();
+    unsafe_gesture.set_active_gesture(true);
+    let deferred: ActivationReport = runtime
+        .activate_release(cand102.clone(), &unsafe_gesture)
+        .unwrap();
+    assert!(deferred.get_deferred());
+    assert!(runtime.has_deferred_candidate());
+    assert_eq!(runtime.active_release_seq(), 101);
+    let safe_report: ActivationReport = runtime
+        .activate_release(cand102, &InteractionSafePoint::default())
+        .unwrap();
+    assert!(!safe_report.get_deferred());
+    assert_eq!(safe_report.get_caught_up_deltas(), 1);
+    assert_eq!(runtime.pinned_generation_for_route("A#tab-1"), Some(102));
+    assert_eq!(
+        runtime
+            .restored_ui_state(&addr.canonical())
+            .and_then(|s: &ComponentUiStateSnapshot| s.get_form_draft().get("street_line_1"))
+            .map(String::as_str),
+        Some("123 Main St")
+    );
+    assert_eq!(store.delivered_revisions(sub_old), vec![2]);
+    let (mut m103, _): (ReleaseManifest, BTreeMap<String, Vec<u8>>) = make_card_release_manifest(
+        103,
+        DeliveryChannelMode::DeclarativeData,
+        ("1.0.0", &card_v1_spec),
+        ("1.0.0", &card_v1_spec),
+        (&page_a_spec, &page_b_spec),
+        key,
+    );
+    m103.set_rollback_of(Some(101));
+    let _: &mut ReleaseManifest = m103.sign(key).unwrap();
+    let mut warmed103: BTreeMap<String, WarmedArtifact> = BTreeMap::new();
+    let _: Option<WarmedArtifact> = warmed103.insert(
+        "card@1.0.0".to_string(),
+        WarmedArtifact::Declarative(DynamicNodeSpec::card("Data Card v1".to_string())),
+    );
+    let cand103: PreparedReleaseCandidate = PreparedReleaseCandidate {
+        manifest: m103.clone(),
+        manifest_sha256: m103.manifest_sha256().unwrap(),
+        warmed_artifacts: warmed103,
+        affected_routes: vec!["/route-a".to_string()],
+        newly_fetched_hashes: Vec::new(),
+        reused_cached_hashes: Vec::new(),
+        migrated_ui_states: BTreeMap::new(),
+        snapshot_business_revision: store.global_revision(),
+        snapshot_entity_revisions: BTreeMap::new(),
+        prepared_on_thread: UPDATE_WORKER_THREAD_NAME.to_string(),
+    };
+    let rb_report: ActivationReport = runtime
+        .activate_release(cand103, &InteractionSafePoint::default())
+        .unwrap();
+    assert!(!rb_report.get_deferred());
+    assert_eq!(
+        runtime
+            .pinned_slot_artifact("A#tab-1", "product-card")
+            .as_deref(),
+        Some("card@1.0.0")
+    );
+    let (live_rev, live_state): (u64, Value) = store.read_entity("order:42").unwrap();
+    assert_eq!(live_rev, 2);
+    assert_eq!(live_state["quantity"], json!(5));
+    assert_eq!(live_state["saved"], json!(true));
+}
+
+#[test]
+fn steady_state_scroll_frames_perform_zero_dynamic_calls_serializations_or_manifest_lookups() {
+    reset_reactive_runtime();
+    let mut app: App = make_headless_app();
+    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    let store: BusinessStateStore = BusinessStateStore::default();
+    let mut runtime: DynamicReleaseRuntime =
+        DynamicReleaseRuntime::new(hub, store, WasmSandboxConfig::default());
+    let key: &[u8] = b"steady-scroll-key";
+    let page_a_wasm: Vec<u8> = build_partial_widget_wasm("Page A", 1, 0x1D4ED8);
+    let page_b_wasm: Vec<u8> = build_partial_widget_wasm("Page B", 1, 0x0F766E);
+    let card_v1_wasm: Vec<u8> = build_partial_widget_wasm("Scrollable Dynamic Card", 1, 0x2563EB);
+    let (m101, blobs101): (ReleaseManifest, BTreeMap<String, Vec<u8>>) = make_card_release_manifest(
+        101,
+        DeliveryChannelMode::WasmComponent,
+        ("1.0.0", &card_v1_wasm),
+        ("1.0.0", &card_v1_wasm),
+        (&page_a_wasm, &page_b_wasm),
+        key,
+    );
+    let _: u64 = runtime
+        .install_initial_release(m101, &blobs101, DYNAMIC_HOST_ABI_V1)
+        .unwrap();
+    let _: NodeId = app.mount(move || {
+        let mut cx: Context = current_context();
+        let scroller: NodeId = cx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(300.0)),
+        );
+        let dyn_slot: NodeId = cx.mount_dynamic::<ProductCardContract, _>(
+            SlotKey::new(SlotKey::from_str_key("product-card").scoped_for_route("/route-a")),
+            ProductCardProps::new("sku-scroll".to_string(), 1),
+            |_: ProductCardEvent| {},
+        );
+        cx.append(scroller, dyn_slot);
+        for idx in 0..30 {
+            let item: NodeId = cx.text(
+                format!("Row item {idx}"),
+                Style::default().height(Length::Px(32.0)),
+            );
+            cx.append(scroller, item);
+        }
+        scroller
+    });
+    let _: RoutePinHandle = runtime.open_route("A#scroll", "/route-a").unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let before: DynamicFrameMetrics = DynamicFrameMetrics::snapshot();
+    let wid: WindowId = app.get_window_state().get_id();
+    for step in 0..20 {
+        let delta_y: f32 = if step % 2 == 0 { 24.0 } else { 16.0 };
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, delta_y)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let after: DynamicFrameMetrics = DynamicFrameMetrics::snapshot();
+    let delta: DynamicFrameMetrics = after.delta_since(before);
+    assert_eq!(delta.get_dynamic_module_calls(), 0);
+    assert_eq!(delta.get_boundary_serializations(), 0);
+    assert_eq!(delta.get_manifest_lookups(), 0);
+}

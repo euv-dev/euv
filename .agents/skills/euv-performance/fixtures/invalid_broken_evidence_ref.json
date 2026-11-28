@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "windows",
+    "os": "Windows 11 24H2",
+    "device": "x86_64-desktop",
+    "backend": "d3d12",
+    "mode": "native"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols"
+  },
+  "tools": [
+    {
+      "name": "WPR",
+      "version": "10.0",
+      "scope": "native_heap"
+    }
+  ],
+  "workload": {
+    "fixture": "orders-route-lifecycle@1",
+    "cycles": 30,
+    "checkpoint": "after_drain"
+  },
+  "status": "fail",
+  "coverage": [
+    {
+      "scope": "native_heap",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "metrics": [
+    {
+      "id": "heap.live_bytes",
+      "scope": "native_heap",
+      "unit": "bytes",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 16000000,
+      "after_drain": 18000000,
+      "slope_per_cycle": 66666.0,
+      "threshold": null
+    }
+  ],
+  "findings": [
+    {
+      "classification": "unexpected_leak",
+      "owner": "orders/editor_page",
+      "evidence_refs": ["e999"]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "artifact": "artifacts/windows-wpa.json"
+    }
+  ]
+}

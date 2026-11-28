@@ -30,6 +30,9 @@ pub struct RenderConfig {
     /// Whether high dynamic range presentation is requested when supported.
     #[get(type(copy))]
     pub(crate) hdr: bool,
+    /// When `true` on `Hardware` mode, skips steady-state CPU RGBA readback mirroring and draws directly via GPU commands.
+    #[get(type(copy))]
+    pub(crate) direct_gpu_present: bool,
 }
 
 /// Per-frame performance and rendering telemetry snapshot.
@@ -62,4 +65,16 @@ pub struct FrameStats {
     /// Deterministic 64-bit FNV-1a hash of the rendered framebuffer (when software/readback active).
     #[get(type(copy))]
     pub(crate) frame_hash: u64,
+    /// True when the frame took the composite-only fast path (scroll/transform/opacity with zero relayout/repaint).
+    #[get(type(copy))]
+    pub(crate) composite_only: bool,
+    /// True when the frame executed on the GPU direct-draw path with zero CPU RGBA mirror generation.
+    #[get(type(copy))]
+    pub(crate) gpu_direct_draw: bool,
+    /// Total full-frame CPU RGBA bytes generated/uploaded on this frame (`0` on steady-state GPU direct-draw).
+    #[get(type(copy))]
+    pub(crate) cpu_rgba_upload_bytes: usize,
+    /// Explicit submission outcome separating idle skip, successful submit, and retryable submit failure.
+    #[get(type(copy))]
+    pub(crate) submit_outcome: FrameSubmitOutcome,
 }

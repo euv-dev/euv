@@ -4,8 +4,16 @@ pub const DEV_AI_INSPECTOR_ADDR: &str = "127.0.0.1:4174";
 pub const DEV_BRIDGE_QUEUE_CAPACITY: usize = 16;
 /// Structured backpressure error code emitted with HTTP `429 Too Many Requests` when the bounded control queue is saturated.
 pub const DEV_BRIDGE_ERR_BACKPRESSURE: &str = "BACKPRESSURE";
+/// Structured error code emitted with HTTP `403 Forbidden` when an action is attempted on a read-only session.
+pub const DEV_BRIDGE_ERR_ACTION_FORBIDDEN: &str = "ACTION_FORBIDDEN";
+/// Structured error code emitted with HTTP `401 Unauthorized` when a session token is missing or invalid.
+pub const DEV_BRIDGE_ERR_UNAUTHORIZED: &str = "SESSION_UNAUTHORIZED";
+/// Structured error code emitted with HTTP `401 Unauthorized` when a short-lived session token has expired.
+pub const DEV_BRIDGE_ERR_SESSION_EXPIRED: &str = "SESSION_EXPIRED";
 /// Default UI-thread frame budget in microseconds for `DevAutomationBridge::poll`.
 pub const DEV_BRIDGE_DEFAULT_BUDGET_US: u64 = 2_000;
+/// HTTP header carrying a short-lived dev automation capability session token.
+pub const DEV_BRIDGE_HEADER_SESSION_TOKEN: &str = "x-euv-session-token";
 
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const HTTP_METHOD_OPTIONS: &str = "OPTIONS";
@@ -19,6 +27,8 @@ pub(crate) const HTTP_PATH_SNAPSHOT: &str = "/snapshot";
 pub(crate) const HTTP_PATH_AI_SNAPSHOT: &str = "/ai/snapshot";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_SNAPSHOT_V2: &str = "/ai/snapshot/v2";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const HTTP_PATH_AI_OBSERVATION: &str = "/ai/observation";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const HTTP_PATH_AI_A11Y: &str = "/ai/a11y";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
@@ -36,11 +46,19 @@ pub(crate) const HTTP_PATH_AI_E2E: &str = "/ai/e2e";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const HTTP_HEADER_CONTENT_LENGTH: &str = "content-length";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const HTTP_HEADER_AUTHORIZATION: &str = "authorization";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const HTTP_BEARER_PREFIX: &str = "Bearer ";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const HTTP_HEADER_SEP_BYTES: &[u8] = b"\r\n\r\n";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_OK: &str = "200 OK";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_BAD_REQUEST: &str = "400 Bad Request";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const HTTP_STATUS_UNAUTHORIZED: &str = "401 Unauthorized";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const HTTP_STATUS_FORBIDDEN: &str = "403 Forbidden";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const HTTP_STATUS_TOO_MANY_REQUESTS: &str = "429 Too Many Requests";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
@@ -62,7 +80,15 @@ pub(crate) const BRIDGE_WORKER_NAME: &str = "euv-dev-bridge";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const BRIDGE_IDLE_SLEEP_US: u64 = 250;
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-pub(crate) const HTTP_OPTIONS_RESPONSE: &str = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+pub(crate) const DEFAULT_APP_SCOPE: &str = "euv-dev-app";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const LOOPBACK_IPV4_PREFIX: &str = "127.";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const LOOPBACK_LOCALHOST: &str = "localhost";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const LOOPBACK_IPV6_BRACKET: &str = "[::1]";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const HTTP_OPTIONS_RESPONSE: &str = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Euv-Session-Token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const ERR_INVALID_ACTION_JSON: &str = "Invalid AI action JSON";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
@@ -76,6 +102,15 @@ pub(crate) const ERR_BRIDGE_SHUTDOWN: &str = "Dev automation bridge is shutting 
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const ERR_UI_TIMEOUT: &str = "UI thread did not respond within timeout";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const ERR_ACTION_FORBIDDEN: &str = "Action request denied: read-only capability session";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const ERR_SESSION_UNAUTHORIZED: &str =
+    "Action request requires an active ReadAndAct session token";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const ERR_SESSION_EXPIRED: &str = "Session capability token has expired";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const ERR_NO_OBSERVATION: &str = "No observation frame has been published yet";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const ERR_CODE_INVALID_JSON: &str = "INVALID_JSON";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const ERR_CODE_BRIDGE_SHUTDOWN: &str = "BRIDGE_SHUTDOWN";
@@ -83,3 +118,5 @@ pub(crate) const ERR_CODE_BRIDGE_SHUTDOWN: &str = "BRIDGE_SHUTDOWN";
 pub(crate) const HEALTH_STATUS_OK: &str = "ok";
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) const ERR_CODE_UI_TIMEOUT: &str = "UI_TIMEOUT";
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub(crate) const ERR_CODE_NO_OBSERVATION: &str = "NO_OBSERVATION";

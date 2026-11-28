@@ -181,3 +181,69 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
     assert_eq!(filtered.get_entries().len(), 1);
     assert!(filtered.partial_damage_ab().is_none());
 }
+
+#[test]
+fn observability_report_v1_emits_validates_in_process_and_passes_python_schema_validator() {
+    let (ab_entry, ab_summary): (StressMatrixEntry, PartialDamageAbSummary) =
+        stress_partial_single_row_update_ab(4);
+    let stress: StressMatrixReport = StressMatrixReport::new(vec![ab_entry], Some(ab_summary));
+    let obs: ObservabilityReportV1 =
+        emit_stress_observability_report(&stress, "test-commit-sha", "release");
+    assert_eq!(
+        obs.get_schema_version().as_str(),
+        OBSERVABILITY_SCHEMA_VERSION_V1
+    );
+    assert_eq!(obs.get_status(), ObservabilityStatus::Pass);
+    assert!(validate_observability_report(&obs).is_ok());
+    let json_text: String = observability_report_to_json(&obs);
+    assert!(json_text.contains("layout.invalidations"));
+    assert!(json_text.contains("layout.passes"));
+    assert!(json_text.contains("layout.changed_passes"));
+    assert!(json_text.contains("layout.changed_nodes_total"));
+    assert!(json_text.contains("destroyed_owner.live_objects"));
+    let mut bad_obs: ObservabilityReportV1 = obs.clone();
+    bad_obs.metrics.push(
+        ObservabilityMetric::measured_common(
+            "gpu.util_pct",
+            "gpu_resources",
+            ObservabilityUnit::Percent,
+            "stress",
+            ObservabilityStatistic::Mean,
+            0.0,
+        )
+        .with_evidence_refs(vec!["missing-ev-id".to_string()]),
+    );
+    let errs: Vec<String> = validate_observability_report(&bad_obs).unwrap_err();
+    assert!(errs.len() >= 2);
+    let validator_script: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(".agents")
+        .join("skills")
+        .join("euv-performance")
+        .join("scripts")
+        .join("validate_report.py");
+    let self_test_out: Output = Command::new("python3")
+        .arg(&validator_script)
+        .arg("--self-test")
+        .output()
+        .unwrap();
+    assert!(
+        self_test_out.status.success(),
+        "validate_report.py --self-test failed: {}",
+        String::from_utf8_lossy(&self_test_out.stderr)
+    );
+    let tmp_path: PathBuf = temp_dir().join("euv_obs_report_v1_test.json");
+    write(&tmp_path, json_text.as_bytes()).unwrap();
+    let val_out: Output = Command::new("python3")
+        .arg(&validator_script)
+        .arg(&tmp_path)
+        .output()
+        .unwrap();
+    let _: Result<(), Error> = remove_file(&tmp_path);
+    assert!(
+        val_out.status.success(),
+        "validate_report.py rejected emitted report: stdout={} stderr={}",
+        String::from_utf8_lossy(&val_out.stdout),
+        String::from_utf8_lossy(&val_out.stderr)
+    );
+}

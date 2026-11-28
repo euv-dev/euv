@@ -9,12 +9,23 @@ pub(crate) type ClippedTriangle3D = [ClipVertex3D; 3];
 /// Four precomputed `(dir, inv_dir)` ray tuples for 2x2 soft-shadow or Lumen GI/AO patterns.
 pub(crate) type GiRayQuad = [(Vec3, Vec3); 4];
 
-/// Read-only depth, G-Buffer triangle IDs, shading records, precomputed GI rays, and SAH BVH consumed by `Renderer3D::trace_probe_band`.
+/// Read-only depth, G-Buffer triangle IDs, shading records, precomputed GI rays, static BVH, and dynamic BVH consumed by `Renderer3D::trace_probe_band`.
 pub(crate) type ProbeTraceInputs<'a> = (
     &'a [f32],
     &'a [u32],
     &'a [GShadeTri],
     &'a [GiRayQuad],
+    &'a Bvh3D,
+    &'a Bvh3D,
+);
+
+/// Read-only depth, G-Buffer triangle IDs, shading records, coarse RT probes, static BVH, and dynamic BVH consumed by `Renderer3D::shade_deferred_band`.
+pub(crate) type ShadeBandInputs<'a> = (
+    &'a [f32],
+    &'a [u32],
+    &'a [GShadeTri],
+    &'a [RtProbeSample],
+    &'a Bvh3D,
     &'a Bvh3D,
 );
 

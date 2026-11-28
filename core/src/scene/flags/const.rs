@@ -22,6 +22,12 @@ pub const DIRTY_SUBTREE_LAYOUT: u16 = 1 << 5;
 /// A descendant requires repainting.
 pub const DIRTY_SUBTREE_PAINT: u16 = 1 << 6;
 
+/// Composite-only property mutated (transform, opacity, or scroll offset) requiring neither layout nor repaint.
+pub const DIRTY_COMPOSITE: u16 = 1 << 7;
+
+/// A descendant requires composite-only update.
+pub const DIRTY_SUBTREE_COMPOSITE: u16 = 1 << 8;
+
 /// All dirty flags combined for freshly mounted nodes.
 pub const DIRTY_ALL: u16 = DIRTY_LAYOUT
     | DIRTY_PAINT
@@ -29,7 +35,9 @@ pub const DIRTY_ALL: u16 = DIRTY_LAYOUT
     | DIRTY_CHILDREN
     | DIRTY_SCROLL
     | DIRTY_SUBTREE_LAYOUT
-    | DIRTY_SUBTREE_PAINT;
+    | DIRTY_SUBTREE_PAINT
+    | DIRTY_COMPOSITE
+    | DIRTY_SUBTREE_COMPOSITE;
 
 pub(crate) const DIRTY_LAYOUT_PASS_MASK: u16 =
     DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_TEXT + DIRTY_CHILDREN;
@@ -43,9 +51,12 @@ pub(crate) const DIRTY_ANCESTOR_LAYOUT_TRIGGER: u16 = DIRTY_LAYOUT + DIRTY_TEXT 
 pub(crate) const DIRTY_ANCESTOR_PAINT_TRIGGER: u16 =
     DIRTY_PAINT + DIRTY_SCROLL + DIRTY_LAYOUT + DIRTY_CHILDREN;
 
+pub(crate) const DIRTY_ANCESTOR_COMPOSITE_TRIGGER: u16 = DIRTY_COMPOSITE + DIRTY_SCROLL;
+
 pub(crate) const DIRTY_FULL_DAMAGE_MASK: u16 = DIRTY_LAYOUT + DIRTY_CHILDREN + DIRTY_TEXT;
 
-pub(crate) const DIRTY_PAINT_CLEAR_MASK: u16 = DIRTY_PAINT + DIRTY_SUBTREE_PAINT + DIRTY_SCROLL;
+pub(crate) const DIRTY_PAINT_CLEAR_MASK: u16 =
+    DIRTY_PAINT + DIRTY_SUBTREE_PAINT + DIRTY_SCROLL + DIRTY_COMPOSITE + DIRTY_SUBTREE_COMPOSITE;
 
 /// Maximum per-frame surgical dirty paint nodes tracked before promoting to full viewport damage.
 pub(crate) const DIRTY_PAINT_FULL_THRESHOLD: usize = 64;

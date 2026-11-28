@@ -465,6 +465,31 @@ pub struct SoftwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) parallel_dispatches: u64,
+    /// Cumulative number of fully occluded draw commands culled without reordering translucent layers.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) culled_occluded_commands: u64,
+    /// Current adaptive pixel-area threshold separating serial execution from multi-threaded band dispatch.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) adaptive_parallel_threshold_pixels: usize,
+    /// Optional explicit pixel-area override for parallel band dispatch (`0` selects adaptive auto-tuning).
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) adaptive_threshold_override: usize,
+    /// Most recently observed serial band rasterization duration in microseconds.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_serial_us: u64,
+    /// Most recently observed parallel band rasterization duration in microseconds.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_parallel_us: u64,
 }
 
 /// Compact 16-byte hot per-column cache entry reused across every vertical shadow strip scanline.

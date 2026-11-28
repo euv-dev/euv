@@ -215,7 +215,7 @@ impl MarkdownStudioPage {
     }
 
     fn render(&self) -> NodeId {
-        let count: LocalState<i32> = local_state!(42);
+        let count: LocalState<i32> = state!(42);
         let long_pipeline_description: &str = "Zero-WebView retained scene graph with coupled 1:1 edge-to-edge route transitions, O(1) clean-subtree caching, and 2D/3D hardware + software rendering";
         let box_style: Style = style! {
             AlignItems::Center
@@ -385,7 +385,7 @@ $$x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}, \quad \sum_{k=1}^{\infty} \frac{1}{k^2
 | **Windows & Linux** | `DX12 / Vulkan` | Freeze | Native Clipboard |
 
 ```rust
-let global: Signal<ShowcaseGlobalBanner> = global_state!(ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
+let global: Signal<ShowcaseGlobalBanner> = state!(global ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
 let _sub: Effect = on_event!(ShowcasePulseEvent => move |ev: &ShowcasePulseEvent| {
     let _: bool = global.update(|g: &mut ShowcaseGlobalBanner| g.set_pulses(g.get_pulses() + ev.get_seq()));
 });

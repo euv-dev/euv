@@ -9,6 +9,9 @@ pub struct LayoutEngine {
     /// Statistics captured from the most recent layout pass.
     #[get(type(copy))]
     pub(crate) last_stats: LayoutStats,
+    /// Cumulative layout invalidation, pass, and changed-node telemetry counters.
+    #[get(type(copy))]
+    pub(crate) telemetry: LayoutTelemetry,
     /// Reusable flat stack storing copied child handles across recursive `layout_node` frames.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

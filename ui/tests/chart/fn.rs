@@ -858,8 +858,10 @@ fn euv_echart_widget_mounts_reactively_in_headless_app() {
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 EuvEChart {
                     option_signal: opt_sig
                     tokens: tokens
@@ -996,15 +998,19 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
         };
         let main_col: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 EuvButton {
                     label: "ChartUnderlyingPing".to_string()
                     tokens: tokens
                     on_click: on_ping
                 }
                 column {
-                    width: Length::Percent(100.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
                     bind_children: build_chart_slot
                 }
             }

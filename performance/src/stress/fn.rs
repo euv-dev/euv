@@ -457,15 +457,19 @@ pub fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrixEntry {
             let row_label: String = format!("{BENCH_ROW_LABEL} #{idx:06}");
             view! {
                 row {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(36.0)
-                    padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                    align: AlignItems::Center
-                    justify: JustifyContent::SpaceBetween
-                    border: (g.get_border_width(), p.get_border())
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(36.0)
+                        padding: Edges::symmetric(SPACE_XS, SPACE_MD)
+                        align: AlignItems::Center
+                        justify: JustifyContent::SpaceBetween
+                        border: (g.get_border_width(), p.get_border())
+                    }
                     text {
-                        font_size: 13.0
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 13.0
+                            color: p.get_foreground()
+                        }
                         { row_label }
                     }
                 }
@@ -533,40 +537,50 @@ pub fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntry {
     let shell_node: NodeId = app.mount(|| {
         view! {
             column {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_SM
-                overflow: Overflow::Hidden
-                background: p.get_background()
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                    overflow: Overflow::Hidden
+                    background: p.get_background()
+                }
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
                     tokens: tokens
                 }
                 grid {
-                    columns: 3
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        columns: 3
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     for idx in 0..12usize {
                         column {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_SM)
-                            gap: SPACE_XS
-                            overflow: Overflow::Hidden
-                            background: p.get_card()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
-                            text {
+                            style: {
                                 width: Length::Percent(100.0)
-                                font_size: 13.0
-                                color: p.get_foreground()
+                                padding: Edges::all(SPACE_SM)
+                                gap: SPACE_XS
+                                overflow: Overflow::Hidden
+                                background: p.get_card()
+                                border: (g.get_border_width(), p.get_border())
+                                radius: g.get_radius_md()
+                            }
+                            text {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 13.0
+                                    color: p.get_foreground()
+                                }
                                 { format!("{BENCH_CELL_LABEL} #{idx:02} — Responsive Card") }
                             }
                             text {
-                                width: Length::Percent(100.0)
-                                font_size: 11.0
-                                color: p.get_muted_foreground()
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 11.0
+                                    color: p.get_muted_foreground()
+                                }
                                 { BENCH_CARD_WRAP_COPY }
                             }
                         }

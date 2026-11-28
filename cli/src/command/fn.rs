@@ -21,11 +21,13 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
         }
         Commands::Build {
             target,
+            form_factor,
             render,
             release,
             plan,
         } => {
-            let plans: Vec<BuildPlan> = resolve_build_plans(*target, *render, *release);
+            let plans: Vec<BuildPlan> =
+                resolve_build_plans_with_form_factor(*target, *form_factor, *render, *release);
             if *plan {
                 serialize_json(&plans)
             } else {
@@ -64,6 +66,7 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
         }
         Commands::Run {
             target,
+            form_factor,
             render,
             release,
             package,
@@ -72,17 +75,14 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             plan,
         } => {
             if *watch {
-                let dev_target: DevTargetArg = match target {
-                    TargetArg::Web => DevTargetArg::Web,
-                    _ => DevTargetArg::Native,
-                };
+                let dev_target: DevTargetArg = dev_target_for_run(*target);
                 let src_dir: PathBuf = env::current_dir()?;
                 let mut cfg: DevServerConfig = DevServerConfig::default();
                 cfg.set_target(dev_target)
                     .set_render(*render)
                     .set_release(*release)
                     .set_src_dir(src_dir)
-                    .set_out_dir(PathBuf::from(OUT_DIR_WEB))
+                    .set_out_dir(default_out_dir_for_dev(dev_target))
                     .set_package(package.clone())
                     .set_port(*port)
                     .set_enable_ota(true);
@@ -92,7 +92,13 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 let report: DevServerReport = run_dev_blocking(cfg)?;
                 return serialize_json(&report);
             }
-            let step: BuildStep = resolve_run_step(*target, *render, *release, package.as_deref());
+            let step: BuildStep = resolve_run_step_with_form_factor(
+                *target,
+                *form_factor,
+                *render,
+                *release,
+                package.as_deref(),
+            );
             if *plan {
                 serialize_json(&step)
             } else {
@@ -117,10 +123,7 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             };
             let out_dir: PathBuf = match out {
                 Some(o) => o.clone(),
-                None => match target {
-                    DevTargetArg::Docs => PathBuf::from(DEFAULT_DOCS_OUT_DIR),
-                    DevTargetArg::Web | DevTargetArg::Native => PathBuf::from(OUT_DIR_WEB),
-                },
+                None => default_out_dir_for_dev(*target),
             };
             let mut cfg: DevServerConfig = DevServerConfig::default();
             cfg.set_target(*target)
@@ -141,6 +144,7 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 serialize_json(&report)
             }
         }
+        Commands::Update { action } => execute_update_action(action),
         Commands::Docs {
             action,
             build,
@@ -210,6 +214,182 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
     }
 }
 
+/// Dispatches `euv update {serve, stage, publish, rollback, status}` subcommands.
+///
+/// # Arguments
+///
+/// - `&UpdateAction` - Parsed update subcommand.
+///
+/// # Returns
+///
+/// - `io::Result<String>` - JSON output report or error.
+fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
+    match action {
+        UpdateAction::Serve {
+            store,
+            host,
+            port,
+            heartbeat_ms,
+            poll_ms,
+            once,
+            plan,
+        } => {
+            let mut cfg: UpdateServerConfig = UpdateServerConfig::default();
+            cfg.set_store_root(store.clone())
+                .set_host(host.clone())
+                .set_port(*port)
+                .set_heartbeat_ms(*heartbeat_ms)
+                .set_watch_poll_ms(*poll_ms)
+                .set_once(*once);
+            if *plan {
+                return serialize_json(&cfg);
+            }
+            let report: UpdateServerReport = run_update_server_blocking(cfg)?;
+            serialize_json(&report)
+        }
+        UpdateAction::Stage {
+            store,
+            project,
+            channel,
+            stage_id,
+            manifest,
+            blobs_dir,
+        } => {
+            let raw: String = fs::read_to_string(manifest)?;
+            let parsed: ReleaseManifest = match from_str::<ReleaseManifest>(&raw) {
+                Ok(val) => val,
+                Err(err) => return Err(Error::new(ErrorKind::InvalidData, err.to_string())),
+            };
+            let mut update_store: UpdateStore = UpdateStore::new(store.clone());
+            update_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
+            let report: StageReport =
+                update_store.stage_release(project, channel, stage_id, &parsed, blobs_dir)?;
+            serialize_json(&report)
+        }
+        UpdateAction::Publish {
+            store,
+            project,
+            channel,
+            stage_id,
+            signing_key,
+            signing_key_env,
+        } => {
+            let secret: String = resolve_signing_secret(signing_key.as_deref(), signing_key_env)?;
+            let mut update_store: UpdateStore = UpdateStore::new(store.clone());
+            update_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
+            let report: PublishReport =
+                update_store.publish_stage(project, channel, stage_id, secret.as_bytes())?;
+            serialize_json(&report)
+        }
+        UpdateAction::Rollback {
+            store,
+            project,
+            channel,
+            to_release,
+            signing_key,
+            signing_key_env,
+        } => {
+            let secret: String = resolve_signing_secret(signing_key.as_deref(), signing_key_env)?;
+            let mut update_store: UpdateStore = UpdateStore::new(store.clone());
+            update_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
+            let report: PublishReport =
+                update_store.rollback_release(project, channel, *to_release, secret.as_bytes())?;
+            serialize_json(&report)
+        }
+        UpdateAction::Status {
+            store,
+            project,
+            channel,
+        } => {
+            let update_store: UpdateStore = UpdateStore::new(store.clone());
+            let status: UpdateStoreStatus =
+                update_store.status(project.as_deref(), channel.as_deref())?;
+            serialize_json(&status)
+        }
+    }
+}
+
+/// Resolves an offline signing secret from an explicit CLI flag or named environment variable.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Direct `--signing-key` value if provided.
+/// - `&str` - Environment variable name fallback.
+///
+/// # Returns
+///
+/// - `io::Result<String>` - Non-empty signing secret or `InvalidInput`.
+fn resolve_signing_secret(explicit: Option<&str>, env_name: &str) -> io::Result<String> {
+    if let Some(val) = explicit
+        && !val.trim().is_empty()
+    {
+        return Ok(val.to_string());
+    }
+    match env::var(env_name) {
+        Ok(val) if !val.trim().is_empty() => Ok(val),
+        _ => Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("missing signing secret: pass --signing-key or set {env_name}"),
+        )),
+    }
+}
+
+/// Maps a `TargetArg` to the corresponding `DevTargetArg` when running with `--watch`.
+///
+/// # Arguments
+///
+/// - `TargetArg` - Target platform argument.
+///
+/// # Returns
+///
+/// - `DevTargetArg` - Matching dev pipeline target.
+#[must_use]
+fn dev_target_for_run(target: TargetArg) -> DevTargetArg {
+    match target {
+        TargetArg::Web => DevTargetArg::Web,
+        TargetArg::Tui => DevTargetArg::Tui,
+        TargetArg::Cli => DevTargetArg::Cli,
+        TargetArg::Harmony => DevTargetArg::Harmony,
+        TargetArg::Wearos
+        | TargetArg::Watchos
+        | TargetArg::HarmonyWearable
+        | TargetArg::Vela
+        | TargetArg::Wearable => DevTargetArg::Wearable,
+        TargetArg::Wechat
+        | TargetArg::Alipay
+        | TargetArg::Douyin
+        | TargetArg::Baidu
+        | TargetArg::Qq
+        | TargetArg::Kuaishou
+        | TargetArg::HarmonyAtomic => DevTargetArg::Miniapp,
+        TargetArg::Quickapp => DevTargetArg::Quickapp,
+        _ => DevTargetArg::Native,
+    }
+}
+
+/// Resolves the default build output directory for a `DevTargetArg`.
+///
+/// # Arguments
+///
+/// - `DevTargetArg` - Dev server target.
+///
+/// # Returns
+///
+/// - `PathBuf` - Default output directory path.
+#[must_use]
+fn default_out_dir_for_dev(target: DevTargetArg) -> PathBuf {
+    match target {
+        DevTargetArg::Docs => PathBuf::from(DEFAULT_DOCS_OUT_DIR),
+        DevTargetArg::Harmony => PathBuf::from(OUT_DIR_HARMONY),
+        DevTargetArg::Wearable => PathBuf::from(OUT_DIR_WEARABLE),
+        DevTargetArg::Miniapp => PathBuf::from(OUT_DIR_MINIAPP),
+        DevTargetArg::Quickapp => PathBuf::from(OUT_DIR_QUICKAPP),
+        DevTargetArg::Web | DevTargetArg::Native | DevTargetArg::Tui | DevTargetArg::Cli => {
+            PathBuf::from(OUT_DIR_WEB)
+        }
+    }
+}
+
 /// Builds static Markdown documentation from shared `DocsBuildArgs` and serializes the JSON report.
 ///
 /// # Arguments
@@ -262,7 +442,7 @@ fn run_docs_dev_args(build: &DocsBuildArgs, server: &ServerBindArgs) -> io::Resu
     serialize_json(&report)
 }
 
-/// Inspects the local Rust toolchain, installed 7-platform targets, and SDKs.
+/// Inspects the local Rust toolchain, installed cross-platform targets, and SDKs across all 23 targets.
 ///
 /// # Returns
 ///
@@ -275,6 +455,10 @@ pub fn collect_doctor_report() -> DoctorReport {
     let apple_sdk_path: String = probe_command(BIN_XCRUN, &[ARG_SHOW_SDK]);
     let android_ndk_home: String =
         env::var(ENV_ANDROID_NDK).unwrap_or_else(|_: VarError| STATUS_MISSING.to_string());
+    let harmony_sdk_path: String = env::var(ENV_OHOS_SDK)
+        .or_else(|_: VarError| env::var(ENV_DEVECO_SDK))
+        .unwrap_or_else(|_: VarError| STATUS_MISSING.to_string());
+    let node_version: String = probe_command(BIN_NODE, &[ARG_VERSION]);
     let installed_raw: String =
         probe_command(BIN_RUSTUP, &[ARG_TARGET_SUB, ARG_LIST, ARG_INSTALLED]);
     let installed_set: Vec<&str> = installed_raw.lines().map(str::trim).collect();
@@ -292,14 +476,18 @@ pub fn collect_doctor_report() -> DoctorReport {
             )
         })
         .collect();
-    DoctorReport::new(
+    let mut report: DoctorReport = DoctorReport::new(
         rustc_version,
         cargo_version,
         wasm_pack_version,
         apple_sdk_path,
         android_ndk_home,
         targets,
-    )
+    );
+    report
+        .set_harmony_sdk_path(harmony_sdk_path)
+        .set_node_version(node_version);
+    report
 }
 
 /// Builds deduplicated `cargo check --target <triple>` steps for `target`.
@@ -341,7 +529,7 @@ pub fn resolve_check_steps(target: TargetArg, package: Option<&str>) -> Vec<Buil
     steps
 }
 
-/// Builds a single `cargo run` step for `target` and `render`.
+/// Builds a single run command step for `target` and `render`.
 ///
 /// # Arguments
 ///
@@ -360,7 +548,63 @@ pub fn resolve_run_step(
     release: bool,
     package: Option<&str>,
 ) -> BuildStep {
+    resolve_run_step_with_form_factor(
+        target,
+        HarmonyFormFactorArg::Phone,
+        render,
+        release,
+        package,
+    )
+}
+
+/// Builds a single run command step for `target` with explicit HarmonyOS form factor forwarding.
+///
+/// # Arguments
+///
+/// - `TargetArg` - Target platform to launch.
+/// - `HarmonyFormFactorArg` - Form factor when launching HarmonyOS.
+/// - `RenderArg` - Selected render pipeline mode.
+/// - `bool` - Whether release mode is requested.
+/// - `Option<&str>` - Optional Cargo package name.
+///
+/// # Returns
+///
+/// - `BuildStep` - Concrete run command step.
+#[must_use]
+pub fn resolve_run_step_with_form_factor(
+    target: TargetArg,
+    form_factor: HarmonyFormFactorArg,
+    render: RenderArg,
+    release: bool,
+    package: Option<&str>,
+) -> BuildStep {
     let spec: TargetSpec = spec_for_platform(target);
+    let name: &str = spec.get_name().as_str();
+    if name == NAME_HARMONY
+        || name == NAME_WEAROS
+        || name == NAME_WATCHOS
+        || name == NAME_HARMONY_WEARABLE
+        || name == NAME_VELA
+        || name == NAME_WEARABLE
+        || name == NAME_WECHAT
+        || name == NAME_ALIPAY
+        || name == NAME_DOUYIN
+        || name == NAME_BAIDU
+        || name == NAME_QQ
+        || name == NAME_KUAISHOU
+        || name == NAME_HARMONY_ATOMIC
+        || name == NAME_QUICKAPP
+    {
+        let plans: Vec<BuildPlan> =
+            resolve_build_plans_with_form_factor(target, form_factor, render, release);
+        if let Some(step) = plans
+            .into_iter()
+            .next()
+            .and_then(|p: BuildPlan| p.get_steps().first().cloned())
+        {
+            return step;
+        }
+    }
     let mut args: Vec<String> = vec![ARG_RUN.to_string()];
     if let Some(pkg) = package {
         args.push(ARG_PACKAGE.to_string());
@@ -370,7 +614,13 @@ pub fn resolve_run_step(
         args.push(ARG_RELEASE.to_string());
     }
     args.push(ARG_DOUBLE_DASH.to_string());
-    args.push(render.as_flag().to_string());
+    if name == NAME_TUI {
+        args.push(ARG_TUI_FLAG.to_string());
+    } else if name == NAME_CLI {
+        args.push(ARG_CLI_FLAG.to_string());
+    } else {
+        args.push(render.as_flag().to_string());
+    }
     BuildStep::new(
         format!("Run {} ({})", spec.get_name(), spec.get_rust_triple()),
         BIN_CARGO.to_string(),
@@ -492,12 +742,14 @@ pub fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Result<Pat
 #[must_use]
 pub fn format_doctor_report(report: &DoctorReport) -> String {
     let mut out: String = format!(
-        "rustc: {}\ncargo: {}\nwasm-pack: {}\napple-sdk: {}\nandroid-ndk: {}\ntargets:\n",
+        "rustc: {}\ncargo: {}\nwasm-pack: {}\napple-sdk: {}\nandroid-ndk: {}\nharmony-sdk: {}\nnode: {}\ntargets:\n",
         report.get_rustc_version(),
         report.get_cargo_version(),
         report.get_wasm_pack_version(),
         report.get_apple_sdk_path(),
-        report.get_android_ndk_home()
+        report.get_android_ndk_home(),
+        report.get_harmony_sdk_path(),
+        report.get_node_version()
     );
     for t in report.get_targets().iter() {
         let mark: &str = if t.get_installed() {
@@ -506,7 +758,7 @@ pub fn format_doctor_report(report: &DoctorReport) -> String {
             STATUS_MISSING
         };
         out.push_str(&format!(
-            "  - {:8} {:28} [{}]\n",
+            "  - {:16} {:28} [{}]\n",
             t.get_name(),
             t.get_triple(),
             mark

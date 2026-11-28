@@ -57,15 +57,19 @@ impl EuvBreadcrumb {
                 };
                 let item: NodeId = view! {
                     row {
-                        padding: Edges::symmetric(2.0, 6.0)
-                        radius: g.get_radius_sm()
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            padding: Edges::symmetric(2.0, 6.0)
+                            radius: g.get_radius_sm()
+                            cursor: CursorIcon::Pointer
+                        }
                         on_click: on_pick
                         text {
                             node_ref: txt_id
-                            font_size: 13.0
-                            font_weight: if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
-                            color: if is_cur { fg_active } else { fg_muted }
+                            style: {
+                                font_size: 13.0
+                                font_weight: if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
+                                color: if is_cur { fg_active } else { fg_muted }
+                            }
                             { seg.as_str() }
                         }
                     }
@@ -75,8 +79,10 @@ impl EuvBreadcrumb {
             } else {
                 row_items.push(view! {
                     text {
-                        font_size: 13.0
-                        color: if idx == last_idx { fg_active } else { fg_muted }
+                        style: {
+                            font_size: 13.0
+                            color: if idx == last_idx { fg_active } else { fg_muted }
+                        }
                         { seg.as_str() }
                     }
                 });
@@ -84,8 +90,10 @@ impl EuvBreadcrumb {
             if idx < last_idx {
                 row_items.push(view! {
                     text {
-                        font_size: 12.0
-                        color: fg_muted
+                        style: {
+                            font_size: 12.0
+                            color: fg_muted
+                        }
                         { BREADCRUMB_SEP }
                     }
                 });
@@ -93,10 +101,12 @@ impl EuvBreadcrumb {
         }
         let root: NodeId = view! {
             row {
-                flex_wrap: FlexWrap::Wrap
-                width: Length::Percent(100.0)
-                align: AlignItems::Center
-                gap: SPACE_XS
+                style: {
+                    flex_wrap: FlexWrap::Wrap
+                    width: Length::Percent(100.0)
+                    align: AlignItems::Center
+                    gap: SPACE_XS
+                }
             }
         };
         if !row_items.is_empty() {
@@ -170,9 +180,11 @@ impl EuvPagination {
         let total: usize = self.get_total_pages();
         view! {
             row {
-                flex_wrap: FlexWrap::Wrap
-                align: AlignItems::Center
-                gap: SPACE_SM
+                style: {
+                    flex_wrap: FlexWrap::Wrap
+                    align: AlignItems::Center
+                    gap: SPACE_SM
+                }
                 EuvButton {
                     label: PAGE_PREV_LABEL.to_string()
                     tokens: tokens
@@ -183,9 +195,11 @@ impl EuvPagination {
                     }
                 }
                 text {
-                    font_size: 13.0
-                    font_weight: FontWeight::Medium
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 13.0
+                        font_weight: FontWeight::Medium
+                        color: p.get_foreground()
+                    }
                     { move || format!("{} / {total}", current.get()) }
                 }
                 EuvButton {
@@ -237,31 +251,39 @@ impl EuvSteps {
             };
             let item: NodeId = view! {
                 row {
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    cursor: CursorIcon::Pointer
+                    style: {
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                        cursor: CursorIcon::Pointer
+                    }
                     on_click: on_pick
                     row {
                         node_ref: circle_id
-                        width: Length::Px(24.0)
-                        height: Length::Px(24.0)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        radius: 12.0
-                        border: (if done { 0.0 } else { 1.0 }, border_col)
-                        background: if done { done_bg } else { todo_bg }
+                        style: {
+                            width: Length::Px(24.0)
+                            height: Length::Px(24.0)
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            radius: 12.0
+                            border: (if done { 0.0 } else { 1.0 }, border_col)
+                            background: if done { done_bg } else { todo_bg }
+                        }
                         text {
                             node_ref: num_id
-                            font_size: 12.0
-                            font_weight: FontWeight::Bold
-                            color: if done { done_fg } else { todo_fg }
+                            style: {
+                                font_size: 12.0
+                                font_weight: FontWeight::Bold
+                                color: if done { done_fg } else { todo_fg }
+                            }
                             { (idx + 1).to_string() }
                         }
                     }
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_foreground()
+                        }
                         { lbl.as_str() }
                     }
                 }
@@ -271,9 +293,11 @@ impl EuvSteps {
         }
         let root: NodeId = view! {
             row {
-                flex_wrap: FlexWrap::Wrap
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    flex_wrap: FlexWrap::Wrap
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
             }
         };
         if !row_items.is_empty() {
@@ -366,31 +390,41 @@ impl EuvAccordion {
             };
             let card: NodeId = view! {
                 column {
-                    width: Length::Percent(100.0)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                    row {
+                    style: {
                         width: Length::Percent(100.0)
-                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                        cursor: CursorIcon::Pointer
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        overflow: Overflow::Hidden
+                    }
+                    row {
+                        style: {
+                            width: Length::Percent(100.0)
+                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                            cursor: CursorIcon::Pointer
+                        }
                         on_click: on_toggle
                         text {
-                            font_size: 14.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
+                            style: {
+                                font_size: 14.0
+                                font_weight: FontWeight::SemiBold
+                                color: p.get_foreground()
+                            }
                             { item.get_title().as_str() }
                         }
                     }
                     column {
                         node_ref: body_id
-                        display: if is_open { Display::Flex } else { Display::None }
-                        width: Length::Percent(100.0)
-                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                        style: {
+                            display: if is_open { Display::Flex } else { Display::None }
+                            width: Length::Percent(100.0)
+                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                        }
                         text {
-                            font_size: 13.0
-                            color: p.get_muted_foreground()
+                            style: {
+                                font_size: 13.0
+                                color: p.get_muted_foreground()
+                            }
                             { item.get_content().as_str() }
                         }
                     }
@@ -401,8 +435,10 @@ impl EuvAccordion {
         }
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_XS
+                }
             }
         };
         if !cards.is_empty() {
@@ -482,15 +518,19 @@ impl EuvToc {
             };
             row_nodes.push(view! {
                 row {
-                    width: Length::Percent(100.0)
-                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                    radius: g.get_radius_sm()
-                    background: if is_cur { accent_bg } else { COLOR_TRANSPARENT }
-                    cursor: CursorIcon::Pointer
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::symmetric(SPACE_XS, SPACE_SM)
+                        radius: g.get_radius_sm()
+                        background: if is_cur { accent_bg } else { COLOR_TRANSPARENT }
+                        cursor: CursorIcon::Pointer
+                    }
                     on_click: on_pick
                     text {
-                        font_size: 13.0
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 13.0
+                            color: p.get_foreground()
+                        }
                         { h.as_str() }
                     }
                 }
@@ -498,17 +538,21 @@ impl EuvToc {
         }
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_XS
-                background: p.get_muted()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_XS
+                    background: p.get_muted()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
                 text {
-                    font_size: 12.0
-                    font_weight: FontWeight::Bold
-                    color: p.get_muted_foreground()
+                    style: {
+                        font_size: 12.0
+                        font_weight: FontWeight::Bold
+                        color: p.get_muted_foreground()
+                    }
                     { TOC_HEADING_DEFAULT }
                 }
             }

@@ -257,3 +257,229 @@ fn terminal_session_guard_restores_on_normal_drop_and_panic_unwind() {
     assert!(unwind_log.contains(ANSI_SHOW_CURSOR));
     assert!(unwind_log.contains(ANSI_LEAVE_ALT_SCREEN));
 }
+
+struct CountingWriter {
+    buf: Vec<u8>,
+    write_calls: usize,
+    flush_calls: usize,
+}
+
+impl Write for CountingWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.write_calls += 1;
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flush_calls += 1;
+        Ok(())
+    }
+}
+
+struct FailingWriter {
+    kind: io::ErrorKind,
+}
+
+impl Write for FailingWriter {
+    fn write(&mut self, _data: &[u8]) -> io::Result<usize> {
+        Err(io::Error::new(self.kind, "simulated write failure"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::new(self.kind, "simulated flush failure"))
+    }
+}
+
+#[test]
+fn terminal_idle_short_circuit_and_non_text_state_invalidation() {
+    let (mut tree, _, _, _, _, _): (SceneTree, NodeId, NodeId, NodeId, NodeId, Rc<Cell<u32>>) =
+        build_sample_terminal_scene();
+    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let (_, first_stats): (String, TerminalDiffStats) =
+        renderer.render_tree(&tree, 40, 14, TerminalRenderMode::InteractiveTui);
+    assert!(first_stats.get_full_sync());
+    assert!(renderer.get_last_projected_rows() > 0);
+    let (idle_out, idle_stats): (String, TerminalDiffStats) =
+        renderer.render_tree(&tree, 40, 14, TerminalRenderMode::InteractiveTui);
+    assert!(idle_out.is_empty());
+    assert!(idle_stats.get_is_idle());
+    assert_eq!(renderer.get_skipped_idle_frames(), 1);
+    assert_eq!(renderer.get_last_projected_rows(), 0);
+    let tab_ev: KeyEvent = KeyEvent::new(KeyCode::Tab, Modifiers::default(), false);
+    let _: TerminalNavAction = renderer.handle_key(&mut tree, tab_ev);
+    let (focus_out, focus_stats): (String, TerminalDiffStats) =
+        renderer.render_tree(&tree, 40, 14, TerminalRenderMode::InteractiveTui);
+    assert!(!focus_stats.get_is_idle());
+    assert!(!focus_out.is_empty());
+    let _: TerminalNavAction = renderer.handle_key(&mut tree, tab_ev);
+    let (_, inp_focused_stats): (String, TerminalDiffStats) =
+        renderer.render_tree(&tree, 40, 14, TerminalRenderMode::InteractiveTui);
+    assert!(!inp_focused_stats.get_is_idle());
+    tree.set_caret_visible(false);
+    let (caret_out, caret_stats): (String, TerminalDiffStats) =
+        renderer.render_tree(&tree, 40, 14, TerminalRenderMode::InteractiveTui);
+    assert!(!caret_stats.get_is_idle());
+    assert!(!caret_out.is_empty());
+    let down_ev: KeyEvent = KeyEvent::new(KeyCode::ArrowDown, Modifiers::default(), false);
+    let _: TerminalNavAction = renderer.handle_key(&mut tree, down_ev);
+    let (scroll_out, scroll_stats): (String, TerminalDiffStats) =
+        renderer.render_tree(&tree, 40, 14, TerminalRenderMode::InteractiveTui);
+    assert!(!scroll_stats.get_is_idle());
+    assert!(!scroll_out.is_empty());
+}
+
+#[test]
+fn terminal_double_buffer_swap_and_write_failure_full_sync_fallback() {
+    let (mut tree, status, _, _, _, _): (SceneTree, NodeId, NodeId, NodeId, NodeId, Rc<Cell<u32>>) =
+        build_sample_terminal_scene();
+    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    renderer.set_sync_output_mode(true);
+    let mut ok_writer: CountingWriter = CountingWriter {
+        buf: Vec::new(),
+        write_calls: 0,
+        flush_calls: 0,
+    };
+    let first: TerminalWriteResult = renderer.render_tree_to_writer(
+        &tree,
+        40,
+        14,
+        TerminalRenderMode::InteractiveTui,
+        &mut ok_writer,
+    );
+    assert_eq!(first.get_status(), CliWriteStatus::Written);
+    assert!(first.get_swapped());
+    assert_eq!(ok_writer.write_calls, 1);
+    assert_eq!(ok_writer.flush_calls, 1);
+    let payload_str: String = String::from_utf8(ok_writer.buf.clone()).unwrap();
+    assert!(payload_str.starts_with(ANSI_SYNC_UPDATE_BEGIN));
+    assert!(payload_str.ends_with(ANSI_SYNC_UPDATE_END));
+    tree.set_text(status, "Status: Broken".to_string());
+    let mut failing: FailingWriter = FailingWriter {
+        kind: io::ErrorKind::WriteZero,
+    };
+    let failed_res: TerminalWriteResult = renderer.render_tree_to_writer(
+        &tree,
+        40,
+        14,
+        TerminalRenderMode::InteractiveTui,
+        &mut failing,
+    );
+    assert_eq!(failed_res.get_status(), CliWriteStatus::IoError);
+    assert!(!failed_res.get_swapped());
+    assert!(!renderer.has_previous_frame());
+    let recovered: TerminalWriteResult = renderer.render_tree_to_writer(
+        &tree,
+        40,
+        14,
+        TerminalRenderMode::InteractiveTui,
+        &mut ok_writer,
+    );
+    assert_eq!(recovered.get_status(), CliWriteStatus::Written);
+    assert!(recovered.get_stats().get_full_sync());
+    assert!(recovered.get_swapped());
+}
+
+#[test]
+fn terminal_unicode_grapheme_clusters_combining_zwj_and_wrapped_reflow() {
+    let family: &str = "👨\u{200D}👩\u{200D}👧\u{200D}👦";
+    let accent: &str = "cafe\u{0301}";
+    let flag: &str = "🇯🇵";
+    let thumb_tone: &str = "👍🏽";
+    assert_eq!(grapheme_display_width(family), 2);
+    assert_eq!(grapheme_display_width(flag), 2);
+    assert_eq!(grapheme_display_width(thumb_tone), 2);
+    assert_eq!(terminal_str_width(accent), 4);
+    assert_eq!(terminal_str_width(family), 2);
+    let mut grid: TerminalCellGrid = TerminalCellGrid::allocate(12, 2);
+    let w1: u16 = grid.write_text(0, 0, 12, &format!("{accent} {family} {flag}"));
+    assert_eq!(w1, 10);
+    let plain: String = grid.to_plain_text();
+    assert!(plain.contains(accent));
+    assert!(plain.contains(family));
+    assert!(plain.contains(flag));
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let txt: NodeId = tree.create_text(format!("A中{family}B{accent}"), Style::default());
+    tree.append_child(root, txt);
+    let wrapped_plain: String = render_static_plain_text(&tree, 5, 4);
+    assert!(wrapped_plain.contains('中'));
+    assert!(wrapped_plain.contains(family));
+    assert!(wrapped_plain.contains(accent));
+    assert!(wrapped_plain.lines().count() >= 2);
+}
+
+#[test]
+fn terminal_scroll_view_visible_range_virtualization_and_cli_pipe_mode() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let scroll: NodeId = tree.create_scroll_view(Style::default().column());
+    for i in 0..1000usize {
+        let item: NodeId = tree.create_text(format!("LogEntry-{i:04}"), Style::default());
+        tree.append_child(scroll, item);
+    }
+    tree.append_child(root, scroll);
+    let mut renderer: TerminalRenderer = TerminalRenderer::new();
+    let (plain_top, _): (String, TerminalDiffStats) =
+        renderer.render_tree(&tree, 32, 8, TerminalRenderMode::StaticPlainText);
+    assert!(!renderer.has_previous_frame());
+    assert!(!plain_top.contains('\x1b'));
+    assert!(renderer.get_last_projected_rows() <= 8);
+    assert!(plain_top.contains("LogEntry-0000"));
+    assert!(!plain_top.contains("LogEntry-0500"));
+    tree.set_scroll_offset(scroll, Point::new(0.0, 500.0 * 24.0));
+    let (plain_mid, _): (String, TerminalDiffStats) =
+        renderer.render_tree(&tree, 32, 8, TerminalRenderMode::StaticPlainText);
+    assert!(!renderer.has_previous_frame());
+    assert!(plain_mid.contains("LogEntry-0500"));
+    assert_eq!(
+        resolve_cli_render_mode(false, None, false, false),
+        TerminalRenderMode::StaticPlainText
+    );
+    assert_eq!(
+        resolve_cli_render_mode(true, None, true, false),
+        TerminalRenderMode::StaticPlainText
+    );
+    assert_eq!(
+        resolve_cli_render_mode(true, None, false, true),
+        TerminalRenderMode::StaticPlainText
+    );
+    assert_eq!(
+        resolve_cli_render_mode(true, None, false, false),
+        TerminalRenderMode::InteractiveTui
+    );
+    assert_eq!(
+        resolve_cli_render_mode(false, Some(true), true, true),
+        TerminalRenderMode::InteractiveTui
+    );
+    let mut stdout_buf: Vec<u8> = Vec::new();
+    let mut stderr_buf: Vec<u8> = Vec::new();
+    let cli_status: CliWriteStatus = write_cli_streams(
+        &tree,
+        32,
+        8,
+        Some("diag: rendered 8 visible rows"),
+        &mut stdout_buf,
+        &mut stderr_buf,
+    );
+    assert_eq!(cli_status, CliWriteStatus::Written);
+    let stdout_text: String = String::from_utf8(stdout_buf).unwrap();
+    let stderr_text: String = String::from_utf8(stderr_buf).unwrap();
+    assert!(!stdout_text.contains('\x1b'));
+    assert!(stdout_text.contains("LogEntry-0500"));
+    assert!(!stdout_text.contains("diag:"));
+    assert!(stderr_text.contains("diag: rendered 8 visible rows"));
+    let mut broken_stdout: FailingWriter = FailingWriter {
+        kind: io::ErrorKind::BrokenPipe,
+    };
+    let mut err_sink: Vec<u8> = Vec::new();
+    let broken_status: CliWriteStatus = write_cli_streams(
+        &tree,
+        32,
+        8,
+        Some("ignored on broken pipe"),
+        &mut broken_stdout,
+        &mut err_sink,
+    );
+    assert_eq!(broken_status, CliWriteStatus::BrokenPipe);
+}

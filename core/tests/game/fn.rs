@@ -441,3 +441,365 @@ fn engine3d_ue5_animation_physics_spatial_audio_camera_lens_and_meshlets_work() 
     assert!(cmds[0].get_pan() > 0.5);
     assert!(cmds[0].get_volume() > 0.0 && cmds[0].get_volume() < 0.9);
 }
+
+struct EdgeCounterScene {
+    steps: Rc<Cell<u32>>,
+    jump_edges: Rc<Cell<u32>>,
+    mouse_edges: Rc<Cell<u32>>,
+}
+
+impl GameScene for EdgeCounterScene {
+    fn fixed_update(&mut self, _dt: f32, input: &InputState) {
+        self.steps.set(self.steps.get() + 1);
+        if input.is_key_just_pressed(KeyCode::Space) {
+            self.jump_edges.set(self.jump_edges.get() + 1);
+        }
+        if input.is_button_just_pressed(PointerButton::Primary) {
+            self.mouse_edges.set(self.mouse_edges.get() + 1);
+        }
+    }
+
+    fn render(&mut self, _alpha: f32, _ctx: &mut GameRenderContext<'_>) {}
+}
+
+#[test]
+fn game_double_buffered_snapshots_interpolate_continuously_and_skip_discontinuities() {
+    let mut world: GameWorld = GameWorld::with_capacity(16);
+    let smooth_id: EntityId = world.spawn(EntityTag::Player, Point::new(10.0, 20.0));
+    let tele_id: EntityId = world.spawn(EntityTag::Enemy, Point::new(0.0, 0.0));
+    let despawn_id: EntityId = world.spawn(EntityTag::Projectile, Point::new(50.0, 50.0));
+    if let Some(ent) = world.get_entity_mut(smooth_id) {
+        ent.get_mut_transform().set_rotation_rad(3.0);
+    }
+    let cam0: Camera2D = Camera2D::at(Point::new(0.0, 0.0), 1.0);
+    let snap0: World2DSnapshot = World2DSnapshot::capture(&world, cam0, false, Vec::new());
+    let mut buf2d: DoubleBufferedSnapshot<World2DSnapshot> = DoubleBufferedSnapshot::new(snap0);
+    world.set_tick(1);
+    if let Some(ent) = world.get_entity_mut(smooth_id) {
+        ent.get_mut_transform().set_position(Point::new(50.0, 60.0));
+        ent.get_mut_transform().set_rotation_rad(-3.0);
+    }
+    let _: bool = world.teleport_entity(tele_id, Point::new(300.0, 400.0));
+    let _: bool = world.despawn(despawn_id);
+    let fresh_id: EntityId = world.spawn(EntityTag::Pickup, Point::new(90.0, 10.0));
+    let cam1: Camera2D = Camera2D::at(Point::new(100.0, 200.0), 2.0);
+    let events: Vec<DiscreteGameEvent> = vec![
+        DiscreteGameEvent::new(DiscreteGameEventKind::Hit, 1, smooth_id.get_index()),
+        DiscreteGameEvent::new(DiscreteGameEventKind::Teleport, 1, tele_id.get_index()),
+    ];
+    let snap1: World2DSnapshot = World2DSnapshot::capture(&world, cam1, false, events);
+    buf2d.commit(snap1);
+    let mid: World2DSnapshot = buf2d.sample(0.5);
+    assert!((mid.get_camera().get_position().get_x() - 50.0).abs() < 0.01);
+    assert!((mid.get_camera().get_zoom() - 1.5).abs() < 0.01);
+    let smooth_pose: EntityPose2D = mid
+        .get_entities()
+        .iter()
+        .copied()
+        .find(|p: &EntityPose2D| p.get_id() == smooth_id)
+        .unwrap();
+    assert!((smooth_pose.get_transform().get_position().get_x() - 30.0).abs() < 0.01);
+    assert!((smooth_pose.get_transform().get_position().get_y() - 40.0).abs() < 0.01);
+    assert!(smooth_pose.get_transform().get_rotation_rad().abs() > 3.0);
+    let tele_pose: EntityPose2D = mid
+        .get_entities()
+        .iter()
+        .copied()
+        .find(|p: &EntityPose2D| p.get_id() == tele_id)
+        .unwrap();
+    assert!((tele_pose.get_transform().get_position().get_x() - 300.0).abs() < 0.01);
+    let fresh_pose: EntityPose2D = mid
+        .get_entities()
+        .iter()
+        .copied()
+        .find(|p: &EntityPose2D| p.get_id() == fresh_id)
+        .unwrap();
+    assert!((fresh_pose.get_transform().get_position().get_x() - 90.0).abs() < 0.01);
+    assert!(
+        !mid.get_entities()
+            .iter()
+            .any(|p: &EntityPose2D| p.get_id() == despawn_id && p.get_alive())
+    );
+    assert_eq!(mid.get_discrete_events().len(), 2);
+    let mut cam_cut: World2DSnapshot = buf2d.get_curr_state().clone();
+    cam_cut.set_tick(2);
+    cam_cut.set_camera(Camera2D::at(Point::new(500.0, 500.0), 3.0));
+    cam_cut.set_camera_cut(true);
+    buf2d.commit(cam_cut);
+    let after_cut: World2DSnapshot = buf2d.sample(0.25);
+    assert!((after_cut.get_camera().get_position().get_x() - 500.0).abs() < 0.01);
+    let mut world3d: World3D = World3D::create_open_world_city();
+    let v_idx: usize = world3d.vehicle_index().unwrap();
+    let mut rig: SkeletonRig3D = SkeletonRig3D::default();
+    let rj: usize = rig.add_joint("root", None, Transform3D::default());
+    let aj: usize = rig.add_joint(
+        "arm",
+        Some(rj),
+        Transform3D::new(Vec3::new(0.0, 1.0, 0.0), 0.0, Vec3::splat(1.0)),
+    );
+    let clip: AnimationClip3D =
+        AnimationClip3D::new("swing", 1.0, false).with_track(JointTrack3D::new(
+            aj,
+            vec![
+                Keyframe3D::new(
+                    0.0,
+                    Transform3D::new(Vec3::new(0.0, 1.0, 0.0), 0.0, Vec3::splat(1.0)),
+                ),
+                Keyframe3D::new(
+                    1.0,
+                    Transform3D::new(Vec3::new(4.0, 1.0, 0.0), 1.0, Vec3::splat(1.0)),
+                ),
+            ],
+        ));
+    let pose0: SkeletonPoseSnapshot = rig.sample_pose_snapshot(&clip, 0.0, false);
+    let pose1: SkeletonPoseSnapshot = rig.sample_pose_snapshot(&clip, 1.0, false);
+    let snap3d_0: World3DSnapshot =
+        World3DSnapshot::capture(&world3d, 0, false, vec![pose0], Vec::new());
+    let mut buf3d: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(snap3d_0);
+    let orig_pos: Vec3 = world3d.get_objects()[v_idx].get_transform().get_position();
+    world3d.get_mut_objects()[v_idx]
+        .get_mut_transform()
+        .set_position(Vec3::new(
+            orig_pos.get_x() + 10.0,
+            orig_pos.get_y(),
+            orig_pos.get_z(),
+        ));
+    let snap3d_1: World3DSnapshot =
+        World3DSnapshot::capture(&world3d, 1, false, vec![pose1], Vec::new());
+    buf3d.commit(snap3d_1);
+    let mid3d: World3DSnapshot = buf3d.sample(0.5);
+    assert!(
+        (mid3d.get_objects()[v_idx]
+            .get_transform()
+            .get_position()
+            .get_x()
+            - (orig_pos.get_x() + 5.0))
+            .abs()
+            < 0.01
+    );
+    let mid_joint_x: f32 = mid3d.get_skeletons()[0].get_joint_transforms()[1]
+        .get_position()
+        .get_x();
+    assert!((mid_joint_x - 2.0).abs() < 0.01);
+    let _: bool = world3d.teleport_object(
+        v_idx,
+        Transform3D::new(Vec3::new(99.0, 0.0, -40.0), 0.0, Vec3::splat(1.0)),
+    );
+    let snap3d_2: World3DSnapshot =
+        World3DSnapshot::capture(&world3d, 2, false, Vec::new(), Vec::new());
+    buf3d.commit(snap3d_2);
+    let tele3d: World3DSnapshot = buf3d.sample(0.25);
+    assert!(
+        (tele3d.get_objects()[v_idx]
+            .get_transform()
+            .get_position()
+            .get_x()
+            - 99.0)
+            .abs()
+            < 0.01
+    );
+}
+
+#[test]
+fn game_input_edges_consume_once_across_multi_substep_and_latch_across_zero_step() {
+    let steps: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let jump_edges: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let mouse_edges: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let host: GameEngineHost = GameEngineHost::new(
+        EdgeCounterScene {
+            steps: Rc::clone(&steps),
+            jump_edges: Rc::clone(&jump_edges),
+            mouse_edges: Rc::clone(&mouse_edges),
+        },
+        1.0 / 60.0,
+    );
+    let wid: WindowId = WindowId::new(1);
+    host.ingest_event(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
+    host.ingest_event(&WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(10.0, 10.0),
+    ));
+    assert_eq!(host.step(0.004), 0);
+    assert_eq!(jump_edges.get(), 0);
+    assert_eq!(mouse_edges.get(), 0);
+    let multi_steps: u32 = host.step(0.050);
+    assert_eq!(multi_steps, 3);
+    assert_eq!(steps.get(), 3);
+    assert_eq!(jump_edges.get(), 1);
+    assert_eq!(mouse_edges.get(), 1);
+    assert_eq!(host.step(0.020), 1);
+    assert_eq!(jump_edges.get(), 1);
+    assert_eq!(mouse_edges.get(), 1);
+    let mut input_state: InputState = InputState::new();
+    input_state.ingest(&WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Space, Modifiers::default(), false),
+    ));
+    assert!(input_state.has_pending_edges());
+    assert!(input_state.is_key_just_pressed(KeyCode::Space));
+    let no_edges: InputState = input_state.without_edges();
+    assert!(!no_edges.is_key_just_pressed(KeyCode::Space));
+    assert!(no_edges.is_key_down(KeyCode::Space));
+    input_state.begin_frame();
+    assert!(!input_state.has_pending_edges());
+}
+
+#[test]
+fn game_gpu_composite_target_and_render_buffer_pool_zero_alloc_reuse() {
+    let tex: GpuTextureHandle = GpuTextureHandle::new(
+        42,
+        7,
+        1,
+        (1920, 1080),
+        GpuTextureFormat::Rgba8Unorm,
+        1,
+        true,
+    );
+    let mut target: GpuCompositeTarget = GpuCompositeTarget::default();
+    target.attach_handle(tex, Rect::new(0.0, 0.0, 320.0, 180.0));
+    assert_eq!(
+        target.resolve_present_path(7),
+        ViewportPresentPath::GpuDirectComposite
+    );
+    assert_eq!(
+        target.resolve_present_path(9),
+        ViewportPresentPath::CpuPooledFallback
+    );
+    assert!(target.needs_world_render());
+    let desc1: GpuCompositeDescriptor = target.record_composite_present(1).unwrap();
+    assert_eq!(desc1.get_handle().get_texture_id(), 42);
+    assert!(!target.needs_world_render());
+    target.mark_hud_dirty();
+    assert!(target.is_hud_only_dirty());
+    let _: GpuCompositeDescriptor = target.record_composite_present(2).unwrap();
+    assert_eq!(target.get_hud_only_reuses(), 1);
+    let mut list: DisplayList = DisplayList::default();
+    list.reset(Size::new(320.0, 180.0), 1.0);
+    let mut ctx: GameRenderContext<'_> =
+        GameRenderContext::new(Rect::new(0.0, 0.0, 320.0, 180.0), &mut list);
+    ctx.composite_gpu_texture(Rect::new(0.0, 0.0, 320.0, 180.0), tex);
+    let desc: GpuCompositeDescriptor = ctx.gpu_composite_target().unwrap();
+    assert_eq!(desc.get_handle(), tex);
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(2);
+    let mut lease_a: PooledFrameLease = pool.acquire(8, 8, 10).unwrap();
+    lease_a.get_mut_pixels().resize(8 * 8 * 4, 200);
+    let img_a: ImageBuffer = lease_a.to_image_buffer_copy();
+    assert_eq!(img_a.get_pixels()[0], 200);
+    lease_a.submit_in_flight();
+    let lease_b: PooledFrameLease = pool.acquire(8, 8, 11).unwrap();
+    lease_b.submit_in_flight();
+    assert!(pool.acquire(8, 8, 12).is_none());
+    let stats_full: RenderBufferPoolStats = pool.stats();
+    assert_eq!(stats_full.get_backing_allocations(), 2);
+    assert_eq!(stats_full.get_backpressure_rejections(), 1);
+    assert_eq!(pool.retire_fence(10), 1);
+    let lease_c: PooledFrameLease = pool.acquire(8, 8, 12).unwrap();
+    ctx.blit_pooled_frame(Rect::new(0.0, 0.0, 32.0, 32.0), &lease_c);
+    drop(lease_c);
+    let stats_reused: RenderBufferPoolStats = pool.stats();
+    assert_eq!(stats_reused.get_backing_allocations(), 2);
+    assert_eq!(stats_reused.get_reuse_hits(), 1);
+}
+
+#[test]
+fn game_engine3d_split_static_dynamic_bvh_refit_and_hud_dirty_taa_isolation() {
+    let mut world: World3D = World3D::create_open_world_city();
+    world.ensure_bvh();
+    let initial_static_rebuilds: u64 = world.get_static_bvh_rebuilds();
+    let initial_dynamic_refits: u64 = world.get_dynamic_bvh_refits();
+    let v_idx: usize = world.vehicle_index().unwrap();
+    assert!(world.get_objects()[v_idx].get_is_dynamic());
+    assert!(!world.get_dynamic_bvh().is_empty());
+    let mut input: InputState = InputState::new();
+    input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    for _ in 0..8 {
+        world.step_simulation(0.05, &input, &ActionMap::default());
+        world.ensure_bvh();
+    }
+    assert_eq!(world.get_static_bvh_rebuilds(), initial_static_rebuilds);
+    assert!(world.get_dynamic_bvh_refits() > initial_dynamic_refits);
+    let moved_pos: Vec3 = world.get_objects()[v_idx].get_transform().get_position();
+    let ray_origin: Vec3 = Vec3::new(
+        moved_pos.get_x(),
+        moved_pos.get_y() + 8.0,
+        moved_pos.get_z(),
+    );
+    let ray_dir: Vec3 = Vec3::new(0.0, -1.0, 0.0);
+    let ray_inv: Vec3 = Vec3::new(1e30, -1.0, 1e30);
+    let hit: Option<(f32, bool, usize)> = World3D::trace_closest_split(
+        (world.get_bvh(), world.get_dynamic_bvh()),
+        (ray_origin, ray_dir, ray_inv),
+        (0.001, 30.0),
+    );
+    assert!(hit.is_some());
+    assert!(hit.unwrap().1);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Medium);
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(2);
+    let lease: PooledFrameLease = renderer
+        .render_world_into_pool(&mut world, 240, 144, &cfg, &pool, 1)
+        .unwrap();
+    assert!(lease.get_width() >= 240);
+    assert!(lease.get_height() >= 144);
+    drop(lease);
+    let rev_before: u64 = world.get_world_revision();
+    let (_, reused_first): (&[u8], bool) =
+        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &cfg);
+    assert!(!reused_first);
+    let taa_before: u32 = renderer.get_taa_accumulated_frames();
+    let (_, reused_hud_only): (&[u8], bool) =
+        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &cfg);
+    assert!(reused_hud_only);
+    assert_eq!(renderer.get_taa_accumulated_frames(), taa_before);
+    assert_eq!(world.get_world_revision(), rev_before);
+    world.bump_world_revision();
+    let (_, reused_after_world_change): (&[u8], bool) =
+        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &cfg);
+    assert!(!reused_after_world_change);
+}
+
+#[test]
+fn game_frame_pacing_controller_eliminates_double_gating_and_defers_non_vsync_events() {
+    let mut pacer: FramePacingController = FramePacingController::new(144.0, true, None, 2);
+    assert!(pacer.should_bypass_software_gate());
+    let first: PacingDecision = pacer.evaluate(FramePacingTrigger::LifecycleFirstFrame, 1_000_000);
+    assert_eq!(first.get_action(), PacingAction::RenderWithoutSimAdvance);
+    assert_eq!(first.get_sim_dt_secs(), 0.0);
+    let input_dec: PacingDecision = pacer.evaluate(FramePacingTrigger::InputEvent, 2_000_000);
+    assert_eq!(input_dec.get_action(), PacingAction::DeferToNextVsync);
+    assert_eq!(input_dec.get_sim_dt_secs(), 0.0);
+    let safe_dec: PacingDecision = pacer.evaluate(FramePacingTrigger::SafeAreaChanged, 3_000_000);
+    assert_eq!(safe_dec.get_action(), PacingAction::DeferToNextVsync);
+    let fs_dec: PacingDecision = pacer.evaluate(FramePacingTrigger::FullscreenChanged, 4_000_000);
+    assert_eq!(fs_dec.get_action(), PacingAction::DeferToNextVsync);
+    let period_ns: u64 = pacer.display_period_ns();
+    let t1: u64 = 10_000_000;
+    let vsync1: PacingDecision = pacer.evaluate(FramePacingTrigger::Vsync, t1);
+    assert_eq!(vsync1.get_action(), PacingAction::StepAndRender);
+    assert!((vsync1.get_sim_dt_secs() - (1.0 / 144.0)).abs() < 0.001);
+    let vsync2: PacingDecision = pacer.evaluate(FramePacingTrigger::Vsync, t1 + period_ns);
+    assert_eq!(vsync2.get_action(), PacingAction::StepAndRender);
+    let backpressure: PacingDecision =
+        pacer.evaluate(FramePacingTrigger::Vsync, t1 + period_ns * 2);
+    assert_eq!(backpressure.get_action(), PacingAction::WaitInFlight);
+    pacer.notify_present_completed();
+    pacer.notify_present_completed();
+    pacer.set_user_fps_cap(Some(60));
+    assert!(!pacer.should_bypass_software_gate());
+    let capped_skip: PacingDecision =
+        pacer.evaluate(FramePacingTrigger::Vsync, t1 + period_ns + 4_000_000);
+    assert_eq!(capped_skip.get_action(), PacingAction::SkipUserCap);
+    let capped_go: PacingDecision =
+        pacer.evaluate(FramePacingTrigger::Vsync, t1 + period_ns + 20_000_000);
+    assert_eq!(capped_go.get_action(), PacingAction::StepAndRender);
+    let stats: FramePacingStats = pacer.get_stats();
+    assert_eq!(stats.get_deferred_non_vsync_events(), 3);
+    assert_eq!(stats.get_in_flight_waits(), 1);
+    assert_eq!(stats.get_user_cap_skips(), 1);
+}

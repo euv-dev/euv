@@ -21,7 +21,7 @@
 
 ## Overview
 
-Adaptive native Rust UI component library featuring 60+ shadcn/ui-aligned `#[derive(Props)]` components, 17 zero-CSS compiled Light & Dark design schemes, lazy `PageRetention::Freeze` routing with directional dual-layer cross-slide transitions, floating horizontally-centered capsule `EuvBottomNav` + tuned horizontal swipe routing, live native-Hz navbar FPS telemetry, gesture-draggable zero-overshoot `EuvDrawer` & `EuvSheet`, unified 1:1 width dropdowns, and native `EuvMarkdown` + VS Code Eva Light/Dark Bold `EuvCodeBlock`.
+Adaptive native Rust UI component library featuring 60+ shadcn/ui-aligned `#[derive(Props)]` components, 17 zero-CSS compiled Light & Dark design schemes, lazy `PageRetention::Freeze` routing with directional dual-layer cross-slide transitions, zero-drift percentage-flex floating `EuvBottomNav` + tuned horizontal swipe routing, universal scroll chaining & overscroll pass-through, live native-Hz navbar FPS telemetry, gesture-draggable zero-overshoot `EuvDrawer` & `EuvSheet`, unified 1:1 width dropdowns, and native `EuvMarkdown` + VS Code Eva Light/Dark Bold `EuvCodeBlock`.
 
 ## Responsibilities & Module Layout
 

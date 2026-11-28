@@ -36,63 +36,75 @@ impl EuvDrawer {
         let mut drawer_scroll: NodeId = NodeId::default();
         let scrim: NodeId = view! {
             portal {
-                style: Style::default().row()
-                display: if init_open { Display::Flex } else { Display::None }
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                justify: JustifyContent::End
-                background: p.get_overlay()
-                pointer_events: if init_open { PointerEvents::Auto } else { PointerEvents::None }
-                stop_scroll_propagation: true
-                z_index: Z_INDEX_DRAWER
+                style: {
+                    Style::default().row()
+                    display: if init_open { Display::Flex } else { Display::None }
+                    position: Position::Fixed
+                    inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    justify: JustifyContent::End
+                    background: p.get_overlay()
+                    pointer_events: if init_open { PointerEvents::Auto } else { PointerEvents::None }
+                    stop_scroll_propagation: true
+                    z_index: Z_INDEX_DRAWER
+                }
                 row {
                     node_ref: panel
-                    width: Length::Px(340.0)
-                    max_width: Length::Percent(94.0)
-                    height: Length::Percent(100.0)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    shadow: g.get_shadow_lg()
-                    overflow: Overflow::Hidden
+                    style: {
+                        width: Length::Px(340.0)
+                        max_width: Length::Percent(94.0)
+                        height: Length::Percent(100.0)
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        shadow: g.get_shadow_lg()
+                        overflow: Overflow::Hidden
+                    }
                     row {
                         node_ref: grabber
-                        width: Length::Px(22.0)
-                        height: Length::Percent(100.0)
-                        flex_shrink: 0.0
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        cursor: CursorIcon::EwResize
-                        stop_scroll_propagation: true
-                        stop_event_propagation: true
+                        style: {
+                            width: Length::Px(22.0)
+                            height: Length::Percent(100.0)
+                            flex_shrink: 0.0
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            cursor: CursorIcon::EwResize
+                            stop_scroll_propagation: true
+                            stop_event_propagation: true
+                        }
                         view {
-                            width: Length::Px(4.0)
-                            height: Length::Px(46.0)
-                            radius: 99.0
-                            background: p.get_muted_foreground().with_alpha(128)
+                            style: {
+                                width: Length::Px(4.0)
+                                height: Length::Px(46.0)
+                                radius: 99.0
+                                background: p.get_muted_foreground().with_alpha(128)
+                            }
                         }
                     }
                     scroll {
                         node_ref: drawer_scroll
-                        style: Style::default().column()
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        height: Length::Percent(100.0)
-                        padding: Edges::new(
-                            SPACE_XL + init_safe.get_top(),
-                            SPACE_XL + init_safe.get_right(),
-                            SPACE_XL + init_safe.get_bottom(),
-                            SPACE_SM
-                        )
-                        gap: SPACE_MD
-                        stop_scroll_propagation: true
+                        style: {
+                            Style::default().column()
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            height: Length::Percent(100.0)
+                            padding: Edges::new(
+                                SPACE_XL + init_safe.get_top(),
+                                SPACE_XL + init_safe.get_right(),
+                                SPACE_XL + init_safe.get_bottom(),
+                                SPACE_SM
+                            )
+                            gap: SPACE_MD
+                            stop_scroll_propagation: true
+                        }
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: g.get_font_heading()
-                            font_weight: FontWeight::Bold
-                            color: p.get_card_foreground()
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: g.get_font_heading()
+                                font_weight: FontWeight::Bold
+                                color: p.get_card_foreground()
+                            }
                             { title_owned }
                         }
                         { body }
@@ -290,6 +302,9 @@ impl EuvDrawer {
                         let changed: bool = if let Some(n) = tree.get_node_mut(panel) {
                             if n.style_ref().get_layout().get_width() != next_len {
                                 n.get_mut_style().get_mut_layout().set_width(next_len);
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_transform(Transform2D::default());
                                 true
                             } else {
                                 false
@@ -298,6 +313,7 @@ impl EuvDrawer {
                             false
                         };
                         if changed {
+                            tree.cancel_subtree_transitions(panel);
                             let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
                         }
@@ -433,62 +449,74 @@ impl EuvSheet {
             .set_radius(CornerRadius::new(sheet_r, sheet_r, 0.0, 0.0));
         let scrim: NodeId = view! {
             portal {
-                style: Style::default().column()
-                display: if init_open { Display::Flex } else { Display::None }
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                justify: JustifyContent::End
-                background: p.get_overlay()
-                pointer_events: if init_open { PointerEvents::Auto } else { PointerEvents::None }
-                stop_scroll_propagation: true
-                z_index: Z_INDEX_DRAWER
+                style: {
+                    Style::default().column()
+                    display: if init_open { Display::Flex } else { Display::None }
+                    position: Position::Fixed
+                    inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    justify: JustifyContent::End
+                    background: p.get_overlay()
+                    pointer_events: if init_open { PointerEvents::Auto } else { PointerEvents::None }
+                    stop_scroll_propagation: true
+                    z_index: Z_INDEX_DRAWER
+                }
                 column {
                     node_ref: panel
-                    style: sheet_panel_base
-                    width: Length::Percent(100.0)
-                    height: Length::Px(300.0)
-                    max_height: Length::Percent(90.0)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    shadow: g.get_shadow_lg()
-                    overflow: Overflow::Hidden
+                    style: {
+                        sheet_panel_base
+                        width: Length::Percent(100.0)
+                        height: Length::Px(300.0)
+                        max_height: Length::Percent(90.0)
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        shadow: g.get_shadow_lg()
+                        overflow: Overflow::Hidden
+                    }
                     row {
                         node_ref: grabber
-                        width: Length::Percent(100.0)
-                        height: Length::Px(28.0)
-                        flex_shrink: 0.0
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        cursor: CursorIcon::NsResize
-                        stop_scroll_propagation: true
-                        stop_event_propagation: true
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(28.0)
+                            flex_shrink: 0.0
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            cursor: CursorIcon::NsResize
+                            stop_scroll_propagation: true
+                            stop_event_propagation: true
+                        }
                         view {
-                            width: Length::Px(46.0)
-                            height: Length::Px(5.0)
-                            radius: 99.0
-                            background: p.get_muted_foreground().with_alpha(128)
+                            style: {
+                                width: Length::Px(46.0)
+                                height: Length::Px(5.0)
+                                radius: 99.0
+                                background: p.get_muted_foreground().with_alpha(128)
+                            }
                         }
                     }
                     scroll {
                         node_ref: sheet_scroll
-                        style: Style::default().column()
-                        flex_grow: 1.0
-                        width: Length::Percent(100.0)
-                        padding: Edges::new(
-                            SPACE_XS,
-                            SPACE_XL + init_safe.get_right(),
-                            SPACE_XL + init_safe.get_bottom(),
-                            SPACE_XL + init_safe.get_left()
-                        )
-                        gap: SPACE_MD
-                        stop_scroll_propagation: true
-                        text {
+                        style: {
+                            Style::default().column()
+                            flex_grow: 1.0
                             width: Length::Percent(100.0)
-                            font_size: g.get_font_heading()
-                            font_weight: FontWeight::Bold
-                            color: p.get_card_foreground()
+                            padding: Edges::new(
+                                SPACE_XS,
+                                SPACE_XL + init_safe.get_right(),
+                                SPACE_XL + init_safe.get_bottom(),
+                                SPACE_XL + init_safe.get_left()
+                            )
+                            gap: SPACE_MD
+                            stop_scroll_propagation: true
+                        }
+                        text {
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: g.get_font_heading()
+                                font_weight: FontWeight::Bold
+                                color: p.get_card_foreground()
+                            }
                             { title_owned }
                         }
                         { body }
@@ -686,6 +714,9 @@ impl EuvSheet {
                         let changed: bool = if let Some(n) = tree.get_node_mut(panel) {
                             if n.style_ref().get_layout().get_height() != next_len {
                                 n.get_mut_style().get_mut_layout().set_height(next_len);
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_transform(Transform2D::default());
                                 true
                             } else {
                                 false
@@ -694,6 +725,7 @@ impl EuvSheet {
                             false
                         };
                         if changed {
+                            tree.cancel_subtree_transitions(panel);
                             let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
                         }
@@ -812,18 +844,22 @@ impl EuvPopover {
         let mut card: NodeId = NodeId::default();
         let wrap: NodeId = view! {
             column {
-                align: AlignItems::Start
-                gap: SPACE_XS
+                style: {
+                    align: AlignItems::Start
+                    gap: SPACE_XS
+                }
                 { trigger }
                 column {
                     node_ref: card
-                    display: if init_open { Display::Flex } else { Display::None }
-                    padding: Edges::all(SPACE_MD)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    shadow: g.get_shadow_md()
-                    z_index: Z_INDEX_FLOATING
+                    style: {
+                        display: if init_open { Display::Flex } else { Display::None }
+                        padding: Edges::all(SPACE_MD)
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        shadow: g.get_shadow_md()
+                        z_index: Z_INDEX_FLOATING
+                    }
                     { content }
                 }
             }
@@ -943,21 +979,27 @@ impl EuvTooltip {
         let mut tip: NodeId = NodeId::default();
         let wrap: NodeId = view! {
             column {
-                align: AlignItems::Start
-                gap: SPACE_XS
+                style: {
+                    align: AlignItems::Start
+                    gap: SPACE_XS
+                }
                 { trigger }
                 row {
                     node_ref: tip
-                    display: if pinned { Display::Flex } else { Display::None }
-                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                    background: p.get_foreground()
-                    radius: g.get_radius_sm()
-                    shadow: g.get_shadow_md()
-                    pointer_events: PointerEvents::None
-                    z_index: Z_INDEX_TOOLTIP
+                    style: {
+                        display: if pinned { Display::Flex } else { Display::None }
+                        padding: Edges::symmetric(SPACE_XS, SPACE_SM)
+                        background: p.get_foreground()
+                        radius: g.get_radius_sm()
+                        shadow: g.get_shadow_md()
+                        pointer_events: PointerEvents::None
+                        z_index: Z_INDEX_TOOLTIP
+                    }
                     text {
-                        font_size: 11.0
-                        color: p.get_background()
+                        style: {
+                            font_size: 11.0
+                            color: p.get_background()
+                        }
                         { text_owned }
                     }
                 }
@@ -1105,21 +1147,25 @@ impl EuvDropdown {
                 };
                 view! {
                     row {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(g.get_control_sm())
-                        padding: Edges::symmetric(0.0, SPACE_MD)
-                        align: AlignItems::Center
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(g.get_control_sm())
+                            padding: Edges::symmetric(0.0, SPACE_MD)
+                            align: AlignItems::Center
+                            radius: g.get_radius_sm()
+                            overflow: Overflow::Hidden
+                            cursor: CursorIcon::Pointer
+                        }
                         role: A11yRole::MenuItem
                         a11y_label: item_label.clone()
                         on_click: on_pick
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            color: p.get_foreground()
-                            text_overflow: TextOverflow::Ellipsis
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 13.0
+                                color: p.get_foreground()
+                                text_overflow: TextOverflow::Ellipsis
+                            }
                             { item_label.clone() }
                         }
                     }
@@ -1128,52 +1174,62 @@ impl EuvDropdown {
             .collect();
         let wrap: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
-                row {
+                style: {
                     width: Length::Percent(100.0)
-                    height: Length::Px(g.get_control_md())
-                    padding: Edges::symmetric(0.0, SPACE_MD)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: p.get_background()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
+                    gap: SPACE_XS
+                }
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(g.get_control_md())
+                        padding: Edges::symmetric(0.0, SPACE_MD)
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        overflow: Overflow::Hidden
+                        cursor: CursorIcon::Pointer
+                    }
                     role: A11yRole::Button
                     a11y_label: label_owned.clone()
                     on_click: on_toggle
                     text {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 14.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
-                        text_overflow: TextOverflow::Ellipsis
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            font_size: 14.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_foreground()
+                            text_overflow: TextOverflow::Ellipsis
+                        }
                         { label_owned }
                     }
                     canvas {
-                        width: Length::Px(12.0)
-                        height: Length::Px(12.0)
-                        flex_shrink: 0.0
+                        style: {
+                            width: Length::Px(12.0)
+                            height: Length::Px(12.0)
+                            flex_shrink: 0.0
+                        }
                         painter: paint_chevron
                     }
                 }
                 column {
                     node_ref: menu
-                    display: if init_open { Display::Flex } else { Display::None }
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_XS)
-                    gap: 2.0
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    shadow: g.get_shadow_md()
-                    overflow: Overflow::Hidden
-                    z_index: Z_INDEX_FLOATING
+                    style: {
+                        display: if init_open { Display::Flex } else { Display::None }
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_XS)
+                        gap: 2.0
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        shadow: g.get_shadow_md()
+                        overflow: Overflow::Hidden
+                        z_index: Z_INDEX_FLOATING
+                    }
                     role: A11yRole::Menu
                     ..menu_items
                 }
@@ -1293,37 +1349,43 @@ impl EuvNotification {
         let init_safe: SafeAreaInsets = safe_sig.get_untracked();
         let card: NodeId = view! {
             portal {
-                style: Style::default().column()
-                display: if init_vis { Display::Flex } else { Display::None }
-                position: Position::Fixed
-                inset: (
-                    Some(SPACE_LG + init_safe.get_top()),
-                    Some(SPACE_LG + init_safe.get_right()),
-                    None,
-                    None
-                )
-                width: Length::Percent(90.0)
-                max_width: Length::Px(340.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_XS
-                background: p.get_card()
-                border: (g.get_border_width(), accent)
-                radius: g.get_radius_lg()
-                shadow: g.get_shadow_lg()
-                overflow: Overflow::Hidden
-                pointer_events: if init_vis { PointerEvents::Auto } else { PointerEvents::None }
-                z_index: Z_INDEX_TOAST
+                style: {
+                    Style::default().column()
+                    display: if init_vis { Display::Flex } else { Display::None }
+                    position: Position::Fixed
+                    inset: (
+                        Some(SPACE_LG + init_safe.get_top()),
+                        Some(SPACE_LG + init_safe.get_right()),
+                        None,
+                        None
+                    )
+                    width: Length::Percent(90.0)
+                    max_width: Length::Px(340.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_XS
+                    background: p.get_card()
+                    border: (g.get_border_width(), accent)
+                    radius: g.get_radius_lg()
+                    shadow: g.get_shadow_lg()
+                    overflow: Overflow::Hidden
+                    pointer_events: if init_vis { PointerEvents::Auto } else { PointerEvents::None }
+                    z_index: Z_INDEX_TOAST
+                }
                 role: A11yRole::Alert
                 a11y_label: title_owned.clone()
                 text {
-                    font_size: 14.0
-                    font_weight: FontWeight::Bold
-                    color: p.get_card_foreground()
+                    style: {
+                        font_size: 14.0
+                        font_weight: FontWeight::Bold
+                        color: p.get_card_foreground()
+                    }
                     { title_owned }
                 }
                 text {
-                    font_size: 12.0
-                    color: p.get_muted_foreground()
+                    style: {
+                        font_size: 12.0
+                        color: p.get_muted_foreground()
+                    }
                     { message_owned }
                 }
             }
@@ -1434,26 +1496,30 @@ impl EuvLoading {
         let init_active: bool = active.get_untracked();
         let portal: NodeId = view! {
             portal {
-                style: Style::default().column()
-                display: if init_active { Display::Flex } else { Display::None }
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                justify: JustifyContent::Center
-                align: AlignItems::Center
-                gap: SPACE_MD
-                background: p.get_overlay()
-                stop_scroll_propagation: true
-                z_index: Z_INDEX_MODAL
+                style: {
+                    Style::default().column()
+                    display: if init_active { Display::Flex } else { Display::None }
+                    position: Position::Fixed
+                    inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    justify: JustifyContent::Center
+                    align: AlignItems::Center
+                    gap: SPACE_MD
+                    background: p.get_overlay()
+                    stop_scroll_propagation: true
+                    z_index: Z_INDEX_MODAL
+                }
                 EuvSpinner {
                     size: 32.0
                     tokens: tokens
                 }
                 text {
-                    font_size: 14.0
-                    font_weight: FontWeight::Medium
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 14.0
+                        font_weight: FontWeight::Medium
+                        color: p.get_foreground()
+                    }
                     { label_owned }
                 }
             }

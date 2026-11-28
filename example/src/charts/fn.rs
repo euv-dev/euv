@@ -1213,20 +1213,26 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: CHARTS_FILTER_SUBTITLE
                 column {
-                    width: Length::Percent(100.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
                     bind_children: build_filter_bar
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 12.5
-                    font_weight: FontWeight::Medium
-                    color: p.get_primary()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.5
+                        font_weight: FontWeight::Medium
+                        color: p.get_primary()
+                    }
                     { status_text }
                 }
             }
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 bind_children: build_gallery
             }
         }

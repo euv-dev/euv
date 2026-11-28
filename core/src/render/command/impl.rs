@@ -115,6 +115,14 @@ impl DisplayList {
                     Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
                     Self::mix_hash(&mut hash, shadow.get_blur_radius().to_bits() as u64);
                 }
+                DrawCommand::BackdropBlur {
+                    rect, blur_radius, ..
+                } => {
+                    Self::mix_hash(&mut hash, 15);
+                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
+                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
+                    Self::mix_hash(&mut hash, blur_radius.to_bits() as u64);
+                }
                 DrawCommand::TextRun { rect, text, style } => {
                     Self::mix_hash(&mut hash, 5);
                     Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
@@ -291,6 +299,19 @@ impl DisplayList {
                         &mut hash,
                         u32::from_le_bytes(shadow.get_color().to_rgba_bytes()) as u64,
                     );
+                }
+                DrawCommand::BackdropBlur {
+                    rect,
+                    radius,
+                    blur_radius,
+                } => {
+                    Self::mix_hash(&mut hash, 15);
+                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
+                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
+                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
+                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
+                    Self::mix_hash(&mut hash, radius.max_radius().to_bits() as u64);
+                    Self::mix_hash(&mut hash, blur_radius.to_bits() as u64);
                 }
                 DrawCommand::TextRun { rect, text, style } => {
                     Self::mix_hash(&mut hash, 5);
@@ -639,7 +660,10 @@ impl PaintPass {
         selection_node: Option<NodeId>,
     ) -> Option<(u64, u64)> {
         let children: &[NodeId] = node.get_children().as_slice();
-        if children.is_empty() || children.len() > PAINT_FRAGMENT_MAX_CHILDREN {
+        if children.is_empty()
+            || children.len() > PAINT_FRAGMENT_MAX_CHILDREN
+            || tree.backdrop_blur_radius(node_id) > 0.0
+        {
             return None;
         }
         let style: &Style = node.style_ref();
@@ -665,7 +689,10 @@ impl PaintPass {
             ((node_id.get_index() as u64) << 32) | (node_id.get_generation() as u64);
         Self::fx_fold_paint(&mut style_h, &style.paint);
         for &cid in children.iter() {
-            if active_hover_target == Some(cid) || selection_node == Some(cid) {
+            if active_hover_target == Some(cid)
+                || selection_node == Some(cid)
+                || tree.backdrop_blur_radius(cid) > 0.0
+            {
                 return None;
             }
             let child: &SceneNode = tree.get_node(cid)?;
@@ -782,6 +809,20 @@ impl PaintPass {
                 ),
                 radius: *radius,
                 shadow: *shadow,
+            },
+            DrawCommand::BackdropBlur {
+                rect,
+                radius,
+                blur_radius,
+            } => DrawCommand::BackdropBlur {
+                rect: Rect::new(
+                    rect.get_x() + dx,
+                    rect.get_y() + dy,
+                    rect.get_width(),
+                    rect.get_height(),
+                ),
+                radius: *radius,
+                blur_radius: *blur_radius,
             },
             DrawCommand::TextRun { rect, text, style } => DrawCommand::TextRun {
                 rect: Rect::new(
@@ -1618,6 +1659,14 @@ impl PaintPass {
             }
         }
         if self_visible {
+            let blur_r: f32 = tree.backdrop_blur_radius(node_id);
+            if blur_r > 0.0 {
+                display_list.push(DrawCommand::BackdropBlur {
+                    rect: bounds,
+                    radius: paint.get_radius(),
+                    blur_radius: blur_r,
+                });
+            }
             if let Some(mut shadow) = paint.box_shadow() {
                 shadow.set_color(shadow.get_color().multiply_alpha(opacity));
                 display_list.push(DrawCommand::BoxShadow {

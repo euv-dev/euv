@@ -174,7 +174,43 @@ impl LayoutEngine {
         debug_assert!(self.get_flex_lines_scratch().is_empty());
         debug_assert!(self.get_mut_translate_scratch().is_empty());
         self.set_last_stats(stats);
+        let invalidations: u64 = tree.get_layout_invalidations();
+        let changed_now: u64 = stats.get_nodes_changed() as u64;
+        let telemetry: &mut LayoutTelemetry = self.get_mut_telemetry();
+        telemetry.set_invalidations(invalidations);
+        telemetry.set_passes(telemetry.get_passes().saturating_add(1));
+        if changed_now > 0 {
+            telemetry.set_changed_passes(telemetry.get_changed_passes().saturating_add(1));
+            telemetry.set_changed_nodes_total(
+                telemetry
+                    .get_changed_nodes_total()
+                    .saturating_add(changed_now),
+            );
+        }
         stats
+    }
+
+    /// Returns cumulative `LayoutTelemetry` counters (`invalidations`, `passes`, `changed_passes`, `changed_nodes_total`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout engine reference.
+    ///
+    /// # Returns
+    ///
+    /// - `LayoutTelemetry` - Cumulative layout telemetry snapshot.
+    #[must_use]
+    pub fn layout_telemetry(&self) -> LayoutTelemetry {
+        self.get_telemetry()
+    }
+
+    /// Resets cumulative `LayoutTelemetry` counters to zero.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable layout engine.
+    pub fn reset_telemetry(&mut self) {
+        self.set_telemetry(LayoutTelemetry::default());
     }
 
     /// Records the first pre-layout geometry snapshot of `node_id` when surgical damage tracking is active.
@@ -330,6 +366,9 @@ impl LayoutEngine {
                 let dx: f32 = space.get_origin_x() - prev_space.get_origin_x();
                 let dy: f32 = space.get_origin_y() - prev_space.get_origin_y();
                 self.translate_subtree(tree, node_id, dx, dy);
+                if dx.abs() > 0.001 || dy.abs() > 0.001 {
+                    stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
+                }
             }
             stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
             return cached_size;
@@ -348,6 +387,10 @@ impl LayoutEngine {
                 if let Some(hid) = self.get_mut_children_scratch().pop() {
                     self.record_layout_snapshot(tree, hid);
                     if let Some(hidden_node) = tree.get_node_mut(hid) {
+                        let old_b: Rect = hidden_node.get_layout_box().get_bounds();
+                        if !Self::rect_approx_eq(old_b, Rect::default()) {
+                            stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
+                        }
                         hidden_node.get_mut_layout_box().set_bounds(Rect::default());
                         hidden_node
                             .get_mut_layout_box()
@@ -547,6 +590,13 @@ impl LayoutEngine {
         );
         self.record_layout_snapshot(tree, node_id);
         if let Some(node) = tree.get_node_mut(node_id) {
+            let prev_box: LayoutBox = node.get_layout_box();
+            let changed: bool = !Self::rect_approx_eq(prev_box.get_bounds(), bounds)
+                || !Self::rect_approx_eq(prev_box.get_content_bounds(), content_bounds)
+                || !Self::size_approx_eq(prev_box.get_content_size(), content_size);
+            if changed {
+                stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
+            }
             node.get_mut_layout_box().set_bounds(bounds);
             node.get_mut_layout_box().set_content_bounds(content_bounds);
             node.get_mut_layout_box().set_content_size(content_size);

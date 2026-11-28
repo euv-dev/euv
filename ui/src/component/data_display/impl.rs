@@ -150,8 +150,10 @@ impl EuvIcon {
             };
             return view! {
                 canvas {
-                    width: Length::Px(sz)
-                    height: Length::Px(sz)
+                    style: {
+                        width: Length::Px(sz)
+                        height: Length::Px(sz)
+                    }
                     painter: paint_icon
                 }
             };
@@ -310,26 +312,34 @@ impl EuvEmpty {
         } = self;
         view! {
             column {
-                width: Length::Percent(100.0)
-                align: AlignItems::Center
-                padding: Edges::all(SPACE_2XL)
-                gap: SPACE_SM
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_lg()
+                style: {
+                    width: Length::Percent(100.0)
+                    align: AlignItems::Center
+                    padding: Edges::all(SPACE_2XL)
+                    gap: SPACE_SM
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_lg()
+                }
                 text {
-                    font_size: 20.0
-                    color: p.get_muted_foreground()
+                    style: {
+                        font_size: 20.0
+                        color: p.get_muted_foreground()
+                    }
                     { EMPTY_ICON_GLYPH }
                 }
                 text {
-                    font_size: 15.0
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 15.0
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_foreground()
+                    }
                     { title.as_str() }
                 }
                 text {
-                    font_size: 13.0
-                    color: p.get_muted_foreground()
+                    style: {
+                        font_size: 13.0
+                        color: p.get_muted_foreground()
+                    }
                     { description.as_str() }
                 }
             }
@@ -357,11 +367,13 @@ impl EuvSkeleton {
         let h: f32 = self.get_height();
         view! {
             view {
-                width: Length::Px(w)
-                max_width: Length::Percent(100.0)
-                height: Length::Px(h)
-                background: p.get_secondary()
-                radius: g.get_radius_sm()
+                style: {
+                    width: Length::Px(w)
+                    max_width: Length::Percent(100.0)
+                    height: Length::Px(h)
+                    background: p.get_secondary()
+                    radius: g.get_radius_sm()
+                }
             }
         }
     }
@@ -401,8 +413,10 @@ impl EuvSpinner {
         };
         view! {
             canvas {
-                width: Length::Px(sz)
-                height: Length::Px(sz)
+                style: {
+                    width: Length::Px(sz)
+                    height: Length::Px(sz)
+                }
                 painter: paint_spinner
             }
         }
@@ -427,35 +441,49 @@ impl EuvTimeline {
         let Self { items, .. } = self;
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 for item in items.iter() {
                     row {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_MD
+                        style: {
+                            width: Length::Percent(100.0)
+                            gap: SPACE_MD
+                        }
                         view {
-                            width: Length::Px(10.0)
-                            height: Length::Px(10.0)
-                            background: p.get_primary()
-                            radius: 5.0
+                            style: {
+                                width: Length::Px(10.0)
+                                height: Length::Px(10.0)
+                                background: p.get_primary()
+                                radius: 5.0
+                            }
                         }
                         column {
-                            flex_grow: 1.0
-                            gap: 2.0
+                            style: {
+                                flex_grow: 1.0
+                                gap: 2.0
+                            }
                             text {
-                                font_size: 14.0
-                                font_weight: FontWeight::SemiBold
-                                color: p.get_foreground()
+                                style: {
+                                    font_size: 14.0
+                                    font_weight: FontWeight::SemiBold
+                                    color: p.get_foreground()
+                                }
                                 { item.get_title().as_str() }
                             }
                             text {
-                                font_size: 11.0
-                                color: p.get_muted_foreground()
+                                style: {
+                                    font_size: 11.0
+                                    color: p.get_muted_foreground()
+                                }
                                 { item.get_timestamp().as_str() }
                             }
                             text {
-                                font_size: 13.0
-                                color: p.get_muted_foreground()
+                                style: {
+                                    font_size: 13.0
+                                    color: p.get_muted_foreground()
+                                }
                                 { item.get_detail().as_str() }
                             }
                         }
@@ -486,25 +514,33 @@ impl EuvList {
         let Self { items, .. } = self;
         view! {
             column {
-                width: Length::Percent(100.0)
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
+                style: {
+                    width: Length::Percent(100.0)
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
                 for (idx, item) in items.iter().enumerate() {
                     if idx > 0 {
                         view {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(g.get_border_width().max(1.0))
-                            background: p.get_border()
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Px(g.get_border_width().max(1.0))
+                                background: p.get_border()
+                            }
                         }
                     }
                     row {
-                        width: Length::Percent(100.0)
-                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                        style: {
+                            width: Length::Percent(100.0)
+                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                        }
                         text {
-                            font_size: 13.0
-                            color: p.get_foreground()
+                            style: {
+                                font_size: 13.0
+                                color: p.get_foreground()
+                            }
                             { item.as_str() }
                         }
                     }
@@ -580,9 +616,11 @@ impl EuvTree {
                 };
                 view! {
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: palette.get_foreground()
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::Medium
+                            color: palette.get_foreground()
+                        }
                         { branch_label }
                     }
                 }
@@ -590,19 +628,23 @@ impl EuvTree {
                 let leaf_label: String = format!("{TREE_LEAF_PREFIX}{label_str}");
                 view! {
                     text {
-                        font_size: 13.0
-                        color: palette.get_foreground()
+                        style: {
+                            font_size: 13.0
+                            color: palette.get_foreground()
+                        }
                         { leaf_label }
                     }
                 }
             };
             let row: NodeId = view! {
                 row {
-                    width: Length::Percent(100.0)
-                    padding: Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM + indent)
-                    radius: geom.get_radius_sm()
-                    background: COLOR_TRANSPARENT
-                    cursor: CursorIcon::Pointer
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM + indent)
+                        radius: geom.get_radius_sm()
+                        background: COLOR_TRANSPARENT
+                        cursor: CursorIcon::Pointer
+                    }
                     on_click: on_row_click
                     { label_node }
                 }
@@ -666,12 +708,14 @@ impl EuvTree {
             Self::build_branch(roots, 0, (p, g), *selected, &mut bound_rows);
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_SM)
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_SM)
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
                 ..branch_nodes
             }
         };

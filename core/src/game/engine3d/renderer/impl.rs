@@ -217,7 +217,9 @@ impl Renderer3D {
         inputs: ProbeTraceInputs<'_>,
         band: (usize, &mut [RtProbeSample]),
     ) -> usize {
-        let (depth_buf, g_tri_idx, shaded_tris, gi_rays, bvh): ProbeTraceInputs<'_> = inputs;
+        let (depth_buf, g_tri_idx, shaded_tris, gi_rays, static_bvh, dynamic_bvh): ProbeTraceInputs<
+            '_,
+        > = inputs;
         let (gy_start, out_probes): (usize, &mut [RtProbeSample]) = band;
         let gw: usize = fctx.gw;
         let step: usize = fctx.rt_step;
@@ -228,7 +230,8 @@ impl Renderer3D {
         let use_soft_shadows: bool = fctx.rt_mode == RayTracingMode::FullPathTracedGi;
         let multi_bounce_refl: bool = fctx.reflection_bounces >= 2;
         let mut rays: usize = 0;
-        let mut shadow_cache: u32 = u32::MAX;
+        let mut static_shadow_cache: u32 = u32::MAX;
+        let mut dynamic_shadow_cache: u32 = u32::MAX;
         let band_rows: usize = out_probes.len() / gw.max(1);
         for local_gy in 0..band_rows {
             let gy: usize = gy_start + local_gy;
@@ -258,13 +261,11 @@ impl Renderer3D {
                     } else {
                         (sun_dir, inv_sun)
                     };
-                    if bvh.trace_any_shadow_cached(
-                        origin,
-                        s_dir,
-                        s_inv,
-                        0.05,
-                        140.0,
-                        &mut shadow_cache,
+                    if World3D::trace_any_shadow_split(
+                        (static_bvh, dynamic_bvh),
+                        (origin, s_dir, s_inv),
+                        (0.05, 140.0),
+                        (&mut static_shadow_cache, &mut dynamic_shadow_cache),
                     ) {
                         shadow = 0.22;
                     }
@@ -278,13 +279,21 @@ impl Renderer3D {
                     } else {
                         let inv_refl: Vec3 = Ray3D::safe_inv_vec(refl_dir);
                         rays += 1;
-                        refl = match bvh.trace_closest_raw(origin, refl_dir, inv_refl, 0.08, 100.0)
-                        {
-                            Some((hit_t, hit_idx)) => {
-                                let mut hit_rad: Vec3 =
-                                    Self::shade_bvh_hit(bvh, hit_idx, &fctx.sun, use_soft_shadows);
+                        refl = match World3D::trace_closest_split(
+                            (static_bvh, dynamic_bvh),
+                            (origin, refl_dir, inv_refl),
+                            (0.08, 100.0),
+                        ) {
+                            Some((hit_t, is_dyn, hit_idx)) => {
+                                let hit_bvh: &Bvh3D = if is_dyn { dynamic_bvh } else { static_bvh };
+                                let mut hit_rad: Vec3 = Self::shade_bvh_hit(
+                                    hit_bvh,
+                                    hit_idx,
+                                    &fctx.sun,
+                                    use_soft_shadows,
+                                );
                                 if multi_bounce_refl && hit_t < 30.0 && depth < 32.0 {
-                                    let hit_tri: &BvhTriangle = &bvh.get_triangles()[hit_idx];
+                                    let hit_tri: &BvhTriangle = &hit_bvh.get_triangles()[hit_idx];
                                     let hit_mat: PbrMaterial = hit_tri.get_material();
                                     if hit_mat.get_reflectivity() > 0.55 {
                                         let p2: Vec3 = origin
@@ -294,11 +303,17 @@ impl Renderer3D {
                                             refl_dir.reflect(hit_tri.get_normal()).normalize();
                                         let inv_r2: Vec3 = Ray3D::safe_inv_vec(r2);
                                         rays += 1;
-                                        let bounce2: Vec3 = match bvh
-                                            .trace_closest_raw(p2, r2, inv_r2, 0.08, 56.0)
-                                        {
-                                            Some((_, idx2)) => {
-                                                Self::shade_bvh_hit(bvh, idx2, &fctx.sun, false)
+                                        let bounce2: Vec3 = match World3D::trace_closest_split(
+                                            (static_bvh, dynamic_bvh),
+                                            (p2, r2, inv_r2),
+                                            (0.08, 56.0),
+                                        ) {
+                                            Some((_, is_dyn2, idx2)) => {
+                                                let hit_bvh2: &Bvh3D =
+                                                    if is_dyn2 { dynamic_bvh } else { static_bvh };
+                                                Self::shade_bvh_hit(
+                                                    hit_bvh2, idx2, &fctx.sun, false,
+                                                )
                                             }
                                             None => Self::sample_sky(r2, &fctx.sun),
                                         };
@@ -323,10 +338,15 @@ impl Renderer3D {
                     } else {
                         let (gi_dir, inv_gi): (Vec3, Vec3) = gi_rays[tri_idx][pattern];
                         rays += 1;
-                        match bvh.trace_closest_raw(origin, gi_dir, inv_gi, 0.06, 20.0) {
-                            Some((dist, hit_idx)) => {
+                        match World3D::trace_closest_split(
+                            (static_bvh, dynamic_bvh),
+                            (origin, gi_dir, inv_gi),
+                            (0.06, 20.0),
+                        ) {
+                            Some((dist, is_dyn, hit_idx)) => {
+                                let hit_bvh: &Bvh3D = if is_dyn { dynamic_bvh } else { static_bvh };
                                 let bounce: Vec3 =
-                                    Self::shade_bvh_hit(bvh, hit_idx, &fctx.sun, true);
+                                    Self::shade_bvh_hit(hit_bvh, hit_idx, &fctx.sun, true);
                                 let falloff: f32 = (1.0 - dist / 20.0).clamp(0.14, 1.0);
                                 gi_col = bounce.scale(0.36 * falloff);
                                 ao = 0.42 + 0.58 * (dist / 14.0).clamp(0.0, 1.0);
@@ -626,7 +646,7 @@ impl Renderer3D {
     /// # Arguments
     ///
     /// - `&DeferredFrameCtx` - Shared per-frame camera, sun, and RT settings.
-    /// - `(&[f32], &[u32], &[GShadeTri], &[RtProbeSample], &Bvh3D)` - Read-only scene, G-Buffer, and probe slices.
+    /// - `ShadeBandInputs<'_>` - Read-only scene, G-Buffer, probe, static BVH, and dynamic BVH slices.
     /// - `(usize, &mut [u8], &mut [u8], &mut [[f32; 3]])` - `(py_start, color band, luma band, bloom band)`.
     ///
     /// # Returns
@@ -634,16 +654,12 @@ impl Renderer3D {
     /// - `(usize, bool)` - `(edge_rays_traced, band_emitted_nonzero_bloom)`.
     fn shade_deferred_band(
         fctx: &DeferredFrameCtx,
-        inputs: (&[f32], &[u32], &[GShadeTri], &[RtProbeSample], &Bvh3D),
+        inputs: ShadeBandInputs<'_>,
         outputs: (usize, &mut [u8], &mut [u8], &mut [[f32; 3]]),
     ) -> (usize, bool) {
-        let (depth_buf, g_tri_idx, shaded_tris, probes, bvh): (
-            &[f32],
-            &[u32],
-            &[GShadeTri],
-            &[RtProbeSample],
-            &Bvh3D,
-        ) = inputs;
+        let (depth_buf, g_tri_idx, shaded_tris, probes, static_bvh, dynamic_bvh): ShadeBandInputs<
+            '_,
+        > = inputs;
         let (py_start, color_band, luma_band, bloom_band): (
             usize,
             &mut [u8],
@@ -679,7 +695,8 @@ impl Renderer3D {
         let ndc_x0: f32 = fctx.inv_w_f - 1.0;
         let mut edge_rays: usize = 0;
         let mut bloom_emitted: bool = false;
-        let mut shadow_cache: u32 = u32::MAX;
+        let mut static_shadow_cache: u32 = u32::MAX;
+        let mut dynamic_shadow_cache: u32 = u32::MAX;
         for local_y in 0..band_rows {
             let py: usize = py_start + local_y;
             let row_off: usize = py * w;
@@ -871,13 +888,11 @@ impl Renderer3D {
                     if need_exact_shadow {
                         let origin: Vec3 = world_p_px.add(tri.shade_n.scale(0.08));
                         edge_rays += 1;
-                        shadow = if bvh.trace_any_shadow_cached(
-                            origin,
-                            sun_dir,
-                            inv_sun,
-                            0.05,
-                            140.0,
-                            &mut shadow_cache,
+                        shadow = if World3D::trace_any_shadow_split(
+                            (static_bvh, dynamic_bvh),
+                            (origin, sun_dir, inv_sun),
+                            (0.05, 140.0),
+                            (&mut static_shadow_cache, &mut dynamic_shadow_cache),
                         ) {
                             0.22
                         } else {
@@ -895,11 +910,15 @@ impl Renderer3D {
                                 raw_ray.normalize().reflect(tri.shade_n).normalize();
                             let inv_refl: Vec3 = Ray3D::safe_inv_vec(refl_dir);
                             edge_rays += 1;
-                            refl = match bvh
-                                .trace_closest_raw(origin, refl_dir, inv_refl, 0.08, 96.0)
-                            {
-                                Some((_, hit_idx)) => {
-                                    Self::shade_bvh_hit(bvh, hit_idx, &fctx.sun, gi_active)
+                            refl = match World3D::trace_closest_split(
+                                (static_bvh, dynamic_bvh),
+                                (origin, refl_dir, inv_refl),
+                                (0.08, 96.0),
+                            ) {
+                                Some((_, is_dyn, hit_idx)) => {
+                                    let hit_bvh: &Bvh3D =
+                                        if is_dyn { dynamic_bvh } else { static_bvh };
+                                    Self::shade_bvh_hit(hit_bvh, hit_idx, &fctx.sun, gi_active)
                                 }
                                 None => Self::sample_sky(refl_dir, &fctx.sun),
                             };
@@ -1534,7 +1553,11 @@ impl Renderer3D {
         let mut lod_simplified_objects: usize = 0;
         let mut meshlets_drawn: usize = 0;
         let mut meshlets_culled: usize = 0;
-        let bvh: &Bvh3D = world.get_bvh();
+        let static_bvh: &Bvh3D = world.get_bvh();
+        let dynamic_bvh: &Bvh3D = world.get_dynamic_bvh();
+        let total_bvh_nodes: usize = world.total_bvh_nodes();
+        let world_rev: u64 = world.get_world_revision();
+        let quality_fp: u64 = Self::quality_fingerprint(viewport_w, viewport_h, quality);
         let objects: &[SceneObject3D] = world.get_objects().as_slice();
         let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
         let cam_pos: Vec3 = cam.get_position();
@@ -1944,7 +1967,14 @@ impl Renderer3D {
                 };
                 let r: usize = Self::trace_probe_band(
                     &fctx,
-                    (depth_ref, gtri_ref, stri_ref, gi_rays_ref, bvh),
+                    (
+                        depth_ref,
+                        gtri_ref,
+                        stri_ref,
+                        gi_rays_ref,
+                        static_bvh,
+                        dynamic_bvh,
+                    ),
                     (gy0, slice),
                 );
                 if r > 0 {
@@ -2021,7 +2051,14 @@ impl Renderer3D {
                 };
                 let (r, has_bloom_band): (usize, bool) = Self::shade_deferred_band(
                     &fctx,
-                    (depth_ref, gtri_ref, stri_ref, active_probes, bvh),
+                    (
+                        depth_ref,
+                        gtri_ref,
+                        stri_ref,
+                        active_probes,
+                        static_bvh,
+                        dynamic_bvh,
+                    ),
                     (y0, c_band, l_band, b_band),
                 );
                 if r > 0 {
@@ -2110,13 +2147,268 @@ impl Renderer3D {
             instanced_batches,
             triangles_drawn,
             rays_traced,
-            bvh_nodes: bvh.get_nodes().len(),
+            bvh_nodes: total_bvh_nodes,
             lod_simplified_objects,
             meshlets_drawn,
             meshlets_culled,
         };
+        let same_world_and_cfg: bool = self.get_last_world_revision() == world_rev && {
+            let Self {
+                last_quality_fingerprint,
+                ..
+            } = self;
+            *last_quality_fingerprint == quality_fp
+        };
+        let next_taa_count: u32 = if aa_mode == AntiAliasingMode::Taa {
+            if same_world_and_cfg {
+                self.get_taa_accumulated_frames().saturating_add(1).min(8)
+            } else {
+                1
+            }
+        } else {
+            0
+        };
+        self.set_taa_accumulated_frames(next_taa_count);
+        self.set_last_world_revision(world_rev);
+        let Self {
+            last_quality_fingerprint,
+            ..
+        } = self;
+        *last_quality_fingerprint = quality_fp;
         self.set_last_stats(stats);
         (w, h)
+    }
+
+    /// Computes a stable configuration fingerprint covering viewport dimensions and visual quality knobs.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Target viewport width.
+    /// - `u32` - Target viewport height.
+    /// - `&RenderQualityConfig` - Active quality settings.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Combined configuration fingerprint.
+    #[must_use]
+    fn quality_fingerprint(viewport_w: u32, viewport_h: u32, quality: &RenderQualityConfig) -> u64 {
+        let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+        let parts: [u64; 8] = [
+            viewport_w as u64,
+            viewport_h as u64,
+            quality.get_resolution_scale().to_bits() as u64,
+            quality.get_draw_distance().to_bits() as u64,
+            quality.get_lod_bias().to_bits() as u64,
+            quality.get_reflection_bounces() as u64,
+            (quality.get_ray_tracing() as u64)
+                | ((quality.get_anti_aliasing() as u64) << 8)
+                | ((quality.get_preset() as u64) << 16),
+            u64::from(quality.get_volumetric_fog())
+                | (u64::from(quality.get_frustum_culling()) << 1)
+                | (u64::from(quality.get_chunk_streaming()) << 2),
+        ];
+        for p in parts.into_iter() {
+            h ^= p;
+            h = h.wrapping_mul(0x0100_0000_01B3);
+        }
+        h
+    }
+
+    /// Explicitly resets temporal anti-aliasing history on camera cuts or world teleports without touching unrelated HUD state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D renderer.
+    pub fn invalidate_taa_history(&mut self) {
+        let Self {
+            has_taa_history, ..
+        } = self;
+        *has_taa_history = false;
+        self.set_taa_accumulated_frames(0);
+    }
+
+    /// Returns `true` when the cached 3D framebuffer can be reused across a HUD-only dirty frame without re-running 3D rasterization or starving TAA accumulation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - 3D renderer reference.
+    /// - `&World3D` - Active 3D world.
+    /// - `u32` - Viewport width in pixels.
+    /// - `u32` - Viewport height in pixels.
+    /// - `&RenderQualityConfig` - Active quality settings.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the cached 3D frame is valid and TAA accumulation does not require another sample.
+    #[must_use]
+    pub fn can_reuse_cached_world(
+        &self,
+        world: &World3D,
+        viewport_w: u32,
+        viewport_h: u32,
+        quality: &RenderQualityConfig,
+    ) -> bool {
+        let Self {
+            rgba_scratch,
+            last_quality_fingerprint,
+            ..
+        } = self;
+        if rgba_scratch.is_empty() {
+            return false;
+        }
+        let fp: u64 = Self::quality_fingerprint(viewport_w, viewport_h, quality);
+        if self.get_last_world_revision() != world.get_world_revision()
+            || *last_quality_fingerprint != fp
+        {
+            return false;
+        }
+        if quality.get_anti_aliasing() == AntiAliasingMode::Taa {
+            self.get_taa_accumulated_frames() >= 8
+        } else {
+            true
+        }
+    }
+
+    /// Renders `world` into `rgba_scratch` only when 3D state changed or TAA needs another temporal sample, otherwise reusing the cached 3D buffer across HUD-only dirty updates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D renderer.
+    /// - `&mut World3D` - Open-world 3D scene graph.
+    /// - `u32` - Target viewport width in logical pixels.
+    /// - `u32` - Target viewport height in logical pixels.
+    /// - `&RenderQualityConfig` - Runtime quality settings.
+    ///
+    /// # Returns
+    ///
+    /// - `(&[u8], bool)` - Borrowed RGBA8 pixel slice and `true` if satisfied from cache without re-rasterization.
+    #[must_use]
+    pub fn render_world_or_reuse_cached(
+        &mut self,
+        world: &mut World3D,
+        viewport_w: u32,
+        viewport_h: u32,
+        quality: &RenderQualityConfig,
+    ) -> (&[u8], bool) {
+        if self.can_reuse_cached_world(world, viewport_w, viewport_h, quality) {
+            let next_reuses: u64 = self.get_cached_world_reuses().saturating_add(1);
+            self.set_cached_world_reuses(next_reuses);
+            let Self { rgba_scratch, .. } = self;
+            return (rgba_scratch.as_slice(), true);
+        }
+        let pixels: &[u8] = self.render_world_rgba(world, viewport_w, viewport_h, quality);
+        (pixels, false)
+    }
+
+    /// Renders `world` directly into a bounded zero-allocation `RenderBufferPool` slot tagged with `fence_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D renderer.
+    /// - `&mut World3D` - Open-world 3D scene graph.
+    /// - `u32` - Target viewport width in logical pixels.
+    /// - `u32` - Target viewport height in logical pixels.
+    /// - `&RenderQualityConfig` - Runtime quality settings.
+    /// - `&RenderBufferPool` - Bounded CPU output buffer pool.
+    /// - `u64` - Submission fence value guarding reclamation.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PooledFrameLease>` - Populated pooled RGBA8 lease, or `None` if all bounded pool slots are in flight.
+    #[must_use]
+    pub fn render_world_into_pool(
+        &mut self,
+        world: &mut World3D,
+        viewport_w: u32,
+        viewport_h: u32,
+        quality: &RenderQualityConfig,
+        pool: &RenderBufferPool,
+        fence_id: u64,
+    ) -> Option<PooledFrameLease> {
+        let scale: f32 = quality.get_resolution_scale().clamp(0.40, 4.0);
+        let w: u32 = ((viewport_w as f32 * scale).round() as u32).clamp(240, 3840);
+        let h: u32 = ((viewport_h as f32 * scale).round() as u32).clamp(144, 2160);
+        let mut lease: PooledFrameLease = pool.acquire(w, h, fence_id)?;
+        let (rw, rh): (u32, u32) = self.render_world_into_vec(
+            world,
+            viewport_w,
+            viewport_h,
+            quality,
+            lease.get_mut_pixels(),
+        );
+        lease.set_dimensions(rw, rh);
+        Some(lease)
+    }
+
+    /// Renders `world` using a discontinuity-safe interpolated `World3DSnapshot` sampled at `alpha` without mutating authoritative simulation transforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D renderer.
+    /// - `&mut World3D` - 3D world holding shared mesh library, lighting, and BVH acceleration structures.
+    /// - `&DoubleBufferedSnapshot<World3DSnapshot>` - Immutable `(prev_state, curr_state)` snapshot buffer.
+    /// - `f32` - Normalized interpolation alpha in `[0.0, 1.0]`.
+    /// - `(u32, u32)` - Target viewport `(width, height)` in logical pixels.
+    /// - `&RenderQualityConfig` - Runtime quality settings.
+    /// - `(&RenderBufferPool, u64)` - Bounded CPU output buffer pool and submission fence value.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PooledFrameLease>` - Rendered interpolated frame lease, or `None` under pool backpressure.
+    #[must_use]
+    pub fn render_world_interpolated_into_pool(
+        &mut self,
+        world: &mut World3D,
+        snapshots: &DoubleBufferedSnapshot<World3DSnapshot>,
+        alpha: f32,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        target_pool: (&RenderBufferPool, u64),
+    ) -> Option<PooledFrameLease> {
+        let (viewport_w, viewport_h): (u32, u32) = viewport;
+        let (pool, fence_id): (&RenderBufferPool, u64) = target_pool;
+        let interp: World3DSnapshot = snapshots.sample(alpha);
+        if interp.get_camera_cut() {
+            self.invalidate_taa_history();
+        }
+        let saved_cam: Camera3D = world.get_camera();
+        let saved_objs: Vec<(usize, Transform3D, Aabb3D)> = interp
+            .get_objects()
+            .iter()
+            .filter_map(|pose: &ObjectPose3D| {
+                let idx: usize = pose.get_object_index();
+                let obj: &SceneObject3D = world.get_objects().get(idx)?;
+                Some((idx, obj.get_transform(), obj.get_world_bounds()))
+            })
+            .collect();
+        world.set_camera(interp.get_camera());
+        for pose in interp.get_objects().iter() {
+            let idx: usize = pose.get_object_index();
+            let Some(mesh_id) = world.get_objects().get(idx).map(SceneObject3D::get_mesh_id) else {
+                continue;
+            };
+            let local_bounds: Aabb3D = world
+                .get_mesh_library()
+                .get(mesh_id)
+                .and_then(|c: &MeshLodChain| c.get_levels().first())
+                .map(Mesh3D::get_bounds)
+                .unwrap_or_else(|| Aabb3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+            let world_b: Aabb3D = pose.get_transform().transform_aabb(local_bounds);
+            if let Some(obj_mut) = world.get_mut_objects().get_mut(idx) {
+                obj_mut.set_transform(pose.get_transform());
+                obj_mut.set_world_bounds(world_b);
+            }
+        }
+        let result: Option<PooledFrameLease> =
+            self.render_world_into_pool(world, viewport_w, viewport_h, quality, pool, fence_id);
+        world.set_camera(saved_cam);
+        for (idx, tr, wb) in saved_objs.into_iter() {
+            if let Some(obj_mut) = world.get_mut_objects().get_mut(idx) {
+                obj_mut.set_transform(tr);
+                obj_mut.set_world_bounds(wb);
+            }
+        }
+        result
     }
 
     /// Renders `world` at runtime-configured `quality` into an `ImageBuffer` without zero-filling output memory.

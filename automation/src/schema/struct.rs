@@ -1,6 +1,6 @@
 use super::*;
 
-/// Serializable rectangle geometry `(x, y, width, height)` in logical pixels.
+/// Serializable rectangle geometry `(x, y, width, height)` in logical or physical pixels.
 #[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 pub struct AiRect {
     /// Left coordinate.
@@ -15,6 +15,340 @@ pub struct AiRect {
     /// Height.
     #[get(type(copy))]
     pub(crate) height: f32,
+}
+
+/// Serializable four-sided inset values `(top, right, bottom, left)` for margin and padding diagnostics.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiEdgesSummary {
+    /// Top inset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) top: f32,
+    /// Right inset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) right: f32,
+    /// Bottom inset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) bottom: f32,
+    /// Left inset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) left: f32,
+}
+
+/// Serializable 2D paint transform summary exported per `AiLayoutNode`.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiTransformSummary {
+    /// Horizontal translation in logical pixels.
+    #[get(type(copy))]
+    pub(crate) translate_x: f32,
+    /// Vertical translation in logical pixels.
+    #[get(type(copy))]
+    pub(crate) translate_y: f32,
+    /// Horizontal scale factor (`1.0` = identity).
+    #[get(type(copy))]
+    pub(crate) scale_x: f32,
+    /// Vertical scale factor (`1.0` = identity).
+    #[get(type(copy))]
+    pub(crate) scale_y: f32,
+    /// Clockwise rotation in radians.
+    #[get(type(copy))]
+    pub(crate) rotation_rad: f32,
+}
+
+/// Serializable typography and text wrapping metadata exported per `AiLayoutNode`.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiFontSummary {
+    /// Semantic font family label (`"Sans"`, `"Monospace"`, `"Serif"`).
+    pub(crate) family: String,
+    /// Font size in logical pixels.
+    #[get(type(copy))]
+    pub(crate) font_size: f32,
+    /// Font weight label (`"Light"`, `"Normal"`, `"Medium"`, `"SemiBold"`, `"Bold"`).
+    pub(crate) font_weight: String,
+    /// Line height multiplier.
+    #[get(type(copy))]
+    pub(crate) line_height: f32,
+    /// Extra character tracking in logical pixels.
+    #[get(type(copy))]
+    pub(crate) letter_spacing: f32,
+    /// Horizontal text alignment (`"Left"`, `"Center"`, `"Right"`).
+    pub(crate) align: String,
+    /// Text wrapping or truncation mode (`"Wrap"`, `"Clip"`, `"Ellipsis"`).
+    pub(crate) overflow: String,
+    /// Whether italic style is enabled.
+    #[get(type(copy))]
+    pub(crate) italic: bool,
+}
+
+/// Serializable layout constraints, flex/grid track config, spacing, and DPR-scaled physical bounds.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiLayoutConstraints {
+    /// Authored width specification (`"Auto"`, `"120px"`, `"100%"`, etc.).
+    pub(crate) width: String,
+    /// Authored height specification.
+    pub(crate) height: String,
+    /// Minimum width constraint.
+    pub(crate) min_width: String,
+    /// Minimum height constraint.
+    pub(crate) min_height: String,
+    /// Maximum width constraint.
+    pub(crate) max_width: String,
+    /// Maximum height constraint.
+    pub(crate) max_height: String,
+    /// Outer margin insets.
+    #[get(type(copy))]
+    pub(crate) margin: AiEdgesSummary,
+    /// Inner padding insets.
+    #[get(type(copy))]
+    pub(crate) padding: AiEdgesSummary,
+    /// Vertical gap between flex/grid rows.
+    #[get(type(copy))]
+    pub(crate) row_gap: f32,
+    /// Horizontal gap between flex/grid columns.
+    #[get(type(copy))]
+    pub(crate) column_gap: f32,
+    /// Flex main-axis direction.
+    pub(crate) flex_direction: String,
+    /// Flex line wrapping mode.
+    pub(crate) flex_wrap: String,
+    /// Main-axis justification.
+    pub(crate) justify_content: String,
+    /// Cross-axis alignment for children.
+    pub(crate) align_items: String,
+    /// Per-item cross-axis alignment override.
+    pub(crate) align_self: String,
+    /// Flex grow weight.
+    #[get(type(copy))]
+    pub(crate) flex_grow: f32,
+    /// Flex shrink weight.
+    #[get(type(copy))]
+    pub(crate) flex_shrink: f32,
+    /// Explicit grid column track count.
+    #[get(type(copy))]
+    pub(crate) grid_columns: u16,
+    /// Physical framebuffer pixel bounds (`screen_bounds * scale_factor`).
+    #[get(type(copy))]
+    pub(crate) physical_bounds: AiRect,
+}
+
+/// Virtualized scroll container metadata exposing logical scroll height and mounted child count.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiVirtualListMeta {
+    /// Virtual scroll offset Y in logical pixels.
+    #[get(type(copy))]
+    pub(crate) virtual_scroll_y: f32,
+    /// Full logical content height across mounted and unmounted virtual rows.
+    #[get(type(copy))]
+    pub(crate) total_content_height: f32,
+    /// Number of currently mounted child row nodes.
+    #[get(type(copy))]
+    pub(crate) rendered_children: usize,
+}
+
+/// Auditable record of a sensitive region masked out of both snapshot text and screenshot pixels.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiRedactedRegion {
+    /// Arena index of the redacted node.
+    #[get(type(copy))]
+    pub(crate) node_index: u32,
+    /// Stable semantic key if present.
+    #[get(skip)]
+    pub(crate) stable_key: Option<String>,
+    /// Author `test_id` if present.
+    #[get(skip)]
+    pub(crate) test_id: Option<String>,
+    /// Logical screen-space bounding rectangle masked out.
+    #[get(type(copy))]
+    pub(crate) logical_bounds: AiRect,
+    /// Physical pixel bounding rectangle masked out in the captured framebuffer.
+    #[get(type(copy))]
+    pub(crate) physical_bounds: AiRect,
+    /// Auditable redaction classification reason (`"password_input"` or `"sensitive_identifier"`).
+    pub(crate) reason: String,
+}
+
+/// Lightweight logical/semantic tree entry separated from computed layout and paint layers.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiLogicalNode {
+    /// Retained scene node arena index.
+    #[get(type(copy))]
+    pub(crate) node_index: u32,
+    /// Retained scene node generation.
+    #[get(type(copy))]
+    pub(crate) generation: u32,
+    /// Parent arena index (`None` for root).
+    #[get(skip)]
+    pub(crate) parent_index: Option<u32>,
+    /// Stable semantic key independent of arena index.
+    #[get(skip)]
+    pub(crate) stable_key: Option<String>,
+    /// Author-declared test identifier.
+    #[get(skip)]
+    pub(crate) test_id: Option<String>,
+    /// Author or framework component identifier.
+    #[get(skip)]
+    pub(crate) component_key: Option<String>,
+    /// Business row key for virtualized/keyed list rows.
+    #[get(skip)]
+    pub(crate) row_key: Option<String>,
+    /// Semantic role label.
+    pub(crate) role: String,
+    /// Optional dev-only `file:line` component source location.
+    #[get(skip)]
+    pub(crate) source_location: Option<String>,
+    /// Layout measurement status (`Measured` vs `Unmeasured`).
+    #[get(type(copy))]
+    pub(crate) layout_state: AiLayoutState,
+    /// Ordered child arena indices.
+    pub(crate) children_indices: Vec<u32>,
+}
+
+/// Lightweight paint-layer entry recording stacking order, clip chain, visibility, and redaction.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiPaintNode {
+    /// Retained scene node arena index.
+    #[get(type(copy))]
+    pub(crate) node_index: u32,
+    /// Pre-order paint sequence number within the captured frame.
+    #[get(type(copy))]
+    pub(crate) paint_order: u32,
+    /// Stacking z-index.
+    #[get(type(copy))]
+    pub(crate) z_index: i32,
+    /// Whether this node renders in the top-layer portal/fixed pass.
+    #[get(type(copy))]
+    pub(crate) is_top_layer: bool,
+    /// Logical screen-space bounds.
+    #[get(type(copy))]
+    pub(crate) screen_bounds: AiRect,
+    /// Effective ancestor clip rectangle if clipped by `Overflow::Hidden`/`Scroll`.
+    #[get(skip)]
+    pub(crate) clip_bounds: Option<AiRect>,
+    /// Whether the node remains visible after ancestor clipping.
+    #[get(type(copy))]
+    pub(crate) visible_after_clip: bool,
+    /// Opacity in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) opacity: f32,
+    /// Pointer events policy (`"Auto"` or `"None"`).
+    pub(crate) pointer_events: String,
+    /// Whether this node's content/pixels were redacted.
+    #[get(type(copy))]
+    pub(crate) redacted: bool,
+}
+
+/// Result returned by partial subtree queries (`AiSchemaRequest::QuerySubtree`).
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiSubtreeResult {
+    /// Captured frame identifier.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Captured scene revision.
+    #[get(type(copy))]
+    pub(crate) scene_revision: u64,
+    /// Total nodes emitted inside `root`.
+    #[get(type(copy))]
+    pub(crate) node_count: usize,
+    /// Whether traversal stopped early due to `max_depth`.
+    #[get(type(copy))]
+    pub(crate) truncated: bool,
+    /// Optional projected JSON representation of the matched subtree root.
+    #[get(skip)]
+    pub(crate) root: Option<Value>,
+}
+
+/// Compact per-node change digest retained by `AiDeltaTracker` for incremental revision diffs.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiNodeDigest {
+    /// Arena index of the node.
+    #[get(type(copy))]
+    pub(crate) node_index: u32,
+    /// Arena generation of the node.
+    #[get(type(copy))]
+    pub(crate) generation: u32,
+    /// Logical screen bounds fingerprint.
+    #[get(type(copy))]
+    pub(crate) screen_bounds: AiRect,
+    /// Visibility flag.
+    #[get(type(copy))]
+    pub(crate) visible: bool,
+    /// Measurement status.
+    #[get(type(copy))]
+    pub(crate) layout_state: AiLayoutState,
+    /// Deterministic FNV-1a digest of redacted text/value/identity/style summary.
+    #[get(type(copy))]
+    pub(crate) content_hash: u64,
+}
+
+/// Incremental scene delta computed between `from_revision` and `to_revision`.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiRevisionDelta {
+    /// Caller's baseline scene revision.
+    #[get(type(copy))]
+    pub(crate) from_revision: u64,
+    /// Current scene revision.
+    #[get(type(copy))]
+    pub(crate) to_revision: u64,
+    /// Current frame identifier.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// True when the baseline revision was absent or stale so the caller must request a full snapshot.
+    #[get(type(copy))]
+    pub(crate) requires_full_snapshot: bool,
+    /// Projected JSON objects for newly added nodes.
+    pub(crate) added: Vec<Value>,
+    /// Projected JSON objects for modified nodes.
+    pub(crate) updated: Vec<Value>,
+    /// Arena indices of removed nodes.
+    pub(crate) removed: Vec<u32>,
+}
+
+/// Stateful per-session delta tracker computing added/updated/removed node diffs without resending full trees.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct AiDeltaTracker {
+    /// Scene revision of the cached baseline digest map (`0` when uninitialized).
+    #[get(type(copy))]
+    pub(crate) last_revision: u64,
+    /// Per-node compact digests captured at `last_revision`.
+    pub(crate) digests: HashMap<u32, AiNodeDigest>,
+}
+
+/// Strict pre-action actionability verification report including real hit-test occlusion diagnostics.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiActionabilityReport {
+    /// True when exactly one visible node matched the selector.
+    #[get(type(copy))]
+    pub(crate) unique: bool,
+    /// True when the matched node is measured and visible with positive bounds.
+    #[get(type(copy))]
+    pub(crate) visible: bool,
+    /// True when the matched node is not disabled.
+    #[get(type(copy))]
+    pub(crate) enabled: bool,
+    /// True when live `hit_test` at `(center_x, center_y)` hits the target node or its descendant.
+    #[get(type(copy))]
+    pub(crate) hit_test_passed: bool,
+    /// True when another unrelated node or top-layer overlay intercepts clicks at `(center_x, center_y)`.
+    #[get(type(copy))]
+    pub(crate) occluded: bool,
+    /// Target node arena index when uniquely resolved.
+    #[get(skip)]
+    pub(crate) target_node_index: Option<u32>,
+    /// Actual topmost node hit at `(center_x, center_y)`.
+    #[get(skip)]
+    pub(crate) hit_node_index: Option<u32>,
+    /// Resolved `test_id` of the occluding/hit node when available.
+    #[get(skip)]
+    pub(crate) hit_test_id: Option<String>,
+    /// Evaluated logical hit-test X coordinate.
+    #[get(type(copy))]
+    pub(crate) center_x: f32,
+    /// Evaluated logical hit-test Y coordinate.
+    #[get(type(copy))]
+    pub(crate) center_y: f32,
+    /// Stable actionability code (`"OK"`, `"LOCATOR_NOT_FOUND"`, `"AMBIGUOUS_LOCATOR"`, `"DISABLED"`, `"OCCLUDED"`, `"UNMEASURED"`).
+    pub(crate) code: String,
+    /// Human- and AI-readable diagnostic detail.
+    pub(crate) detail: String,
 }
 
 /// Serializable window and viewport state exported to AI agents.
@@ -258,6 +592,18 @@ pub struct AiLayoutNode {
     #[serde(default)]
     #[get(skip)]
     pub(crate) test_id: Option<String>,
+    /// Author or framework component identifier resolved from `component:` hint.
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) component_key: Option<String>,
+    /// Stable business row identifier resolved from `row_key:` hint or `orders.row.*` key.
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) row_key: Option<String>,
+    /// Optional dev-only `file:line` source location resolved from `src:` hint.
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) source_location: Option<String>,
     /// Whether sensitive text or input value on this node was masked with `[REDACTED]`.
     #[serde(default)]
     #[get(type(copy))]
@@ -316,6 +662,35 @@ pub struct AiLayoutNode {
     /// Whether this node is actively pressed.
     #[get(type(copy))]
     pub(crate) pressed: bool,
+    /// Pre-order paint sequence number within the frame.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) paint_order: u32,
+    /// Pointer hit-testing participation policy (`"Auto"` or `"None"`).
+    #[serde(default)]
+    pub(crate) pointer_events: String,
+    /// Whether this node is visible, non-clipped, and accepts pointer hit-testing.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) hit_testable: bool,
+    /// Effective ancestor clip intersection rectangle if clipped.
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) clip_bounds: Option<AiRect>,
+    /// 2D visual paint transform applied to this node.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) transform: AiTransformSummary,
+    /// Detailed layout constraints, flex/grid tracks, spacing, and DPR-scaled physical bounds.
+    #[serde(default)]
+    pub(crate) layout_constraints: AiLayoutConstraints,
+    /// Detailed typography and wrapping metadata.
+    #[serde(default)]
+    pub(crate) font: AiFontSummary,
+    /// Virtualized list scroll metrics when this node hosts virtualized rows.
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) virtual_list: Option<AiVirtualListMeta>,
     /// Compact visual style summary.
     pub(crate) style: AiStyleSummary,
     /// Ordered child layout nodes.
@@ -381,7 +756,7 @@ pub struct AiRuntimeSnapshot {
     pub(crate) anomalies: Vec<AiLayoutAnomaly>,
 }
 
-/// Same-frame diagnostic bundle pairing `frame_id`, `scene_revision`, AI Schema v2 snapshot, and optional RGBA FNV-1a digest.
+/// Same-frame diagnostic bundle pairing `frame_id`, `scene_revision`, asset version, logical/layout/paint/a11y trees, masked screenshot regions, and optional redacted RGBA FNV-1a digest.
 #[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
 pub struct AiSameFrameCapture {
     /// Monotonic frame identifier shared across snapshot and pixel capture.
@@ -390,16 +765,33 @@ pub struct AiSameFrameCapture {
     /// Scene mutation revision shared across snapshot and pixel capture.
     #[get(type(copy))]
     pub(crate) scene_revision: u64,
+    /// Deterministic asset/font/scale version bound to this captured frame.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) asset_version: u64,
     /// AI Schema v2 runtime & layout snapshot captured at the same frame boundary.
     pub(crate) snapshot: AiRuntimeSnapshot,
-    /// Optional deterministic FNV-1a hash of the RGBA8 framebuffer captured at the same frame boundary.
+    /// Optional deterministic FNV-1a hash of the redacted RGBA8 framebuffer captured at the same frame boundary.
     #[get(skip)]
     pub(crate) rgba_fnv1a: Option<u64>,
-    /// Source of the pixel digest (`"software-framebuffer"`, `"hybrid-framebuffer"`, `"hardware-readback"`, or `"none"`).
+    /// Source of the pixel digest (`"software_buffer"`, `"gpu_readback"`, `"os_window"`, or `"unsynced"`).
     pub(crate) capture_source: String,
+    /// Strongly typed capture source classification.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) capture_source_kind: AiCaptureSource,
     /// Whether pixel state and scene tree revision are verified synchronized on the same rendered frame.
     #[get(type(copy))]
     pub(crate) synced: bool,
+    /// Auditable regions masked out of both snapshot values and captured screenshot pixels.
+    #[serde(default)]
+    pub(crate) masked_regions: Vec<AiRedactedRegion>,
+    /// Separated logical/semantic tree bound to this frame.
+    #[serde(default)]
+    pub(crate) logical_tree: Vec<AiLogicalNode>,
+    /// Separated paint/clip/z-order tree bound to this frame.
+    #[serde(default)]
+    pub(crate) paint_tree: Vec<AiPaintNode>,
 }
 
 /// Optional host-application telemetry and interactive control hooks bound to `AiSchemaProtocol` or `DevAutomationBridge`.

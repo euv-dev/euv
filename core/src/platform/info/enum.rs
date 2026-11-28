@@ -1,4 +1,4 @@
-/// All supported execution targets across Web, Mobile, Tablet, Desktop, and Headless.
+/// All supported execution targets across Web, Mobile, Tablet, Desktop, HarmonyOS, Wearables, Mini-Programs, QuickApps, Terminal, and Headless.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum PlatformKind {
     /// Browser WebAssembly platform using HTML5 Canvas / WebGL2 / WebGPU.
@@ -15,6 +15,18 @@ pub enum PlatformKind {
     Windows,
     /// Linux desktop native platform using X11 / Wayland / Vulkan.
     Linux,
+    /// HarmonyOS / OpenHarmony native platform using ArkUI XComponent / `OHNativeWindow` / NAPI / EGL / Vulkan.
+    HarmonyOs,
+    /// Smart wearable / smartwatch platform (Wear OS, watchOS, HarmonyOS Watch, HyperOS/Vela, ZeppOS).
+    Wearable,
+    /// Super-app Mini-Program runtime (WeChat, Alipay, Douyin, Baidu, QQ, Kuaishou, HarmonyOS Atomic Service).
+    MiniApp,
+    /// QuickApp Alliance and Huawei QuickApp native-like runtime.
+    QuickApp,
+    /// Interactive PTY Terminal TUI platform using character cell grid and ANSI/VT escapes.
+    Terminal,
+    /// Non-interactive static/pipe CLI platform writing clean UTF-8 output with exit code propagation.
+    TerminalCli,
     /// Deterministic offscreen headless platform for automated parity tests and benchmarks.
     #[default]
     Headless,
@@ -23,15 +35,27 @@ pub enum PlatformKind {
 /// Physical device form factor used for adaptive layout and input affordances.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum DeviceFormFactor {
-    /// Multi-window desktop workstation.
+    /// Multi-window desktop workstation or 2-in-1 PC.
     #[default]
     Desktop,
-    /// Large-screen touch + stylus + optional keyboard tablet (e.g. iPadOS).
+    /// Large-screen touch + stylus + optional keyboard tablet (e.g. iPadOS, HarmonyOS Tablet).
     Tablet,
-    /// Compact handheld phone (iOS / Android).
+    /// Compact handheld phone (iOS / Android / HarmonyOS Phone).
     Phone,
+    /// Dual-state foldable mobile/tablet display with hinge transition support.
+    Foldable,
+    /// Compact wrist wearable / smartwatch display (round, squircle, or rectangular).
+    Watch,
+    /// Living-room Smart TV / Vision display driven by 10-foot focus and remote D-pad.
+    Tv,
+    /// In-vehicle cockpit / automotive infotainment display.
+    Automotive,
+    /// Super-app Mini-Program or QuickApp container with capsule navigation chrome.
+    MiniProgram,
     /// Web browser viewport.
     Browser,
+    /// Interactive PTY terminal or non-interactive CLI pipe.
+    Terminal,
     /// Offscreen headless test host.
     Headless,
 }
@@ -85,10 +109,38 @@ pub enum RawWindowHandle {
         /// Pointer to `ANativeWindow`.
         native_window: usize,
     },
+    /// HarmonyOS / OpenHarmony ArkUI XComponent surface carrying `(OHNativeWindow*, OH_NativeXComponent*)`.
+    HarmonyXComponent {
+        /// Pointer to `OHNativeWindow`.
+        native_window: usize,
+        /// Pointer to `OH_NativeXComponent`.
+        xcomponent: usize,
+    },
+    /// Smartwatch native surface handle carrying `(native_handle, vendor_tag)`.
+    WearableSurface {
+        /// Opaque vendor surface handle pointer.
+        native_handle: usize,
+        /// Encoded `WearableVendor` discriminant tag.
+        vendor_tag: u8,
+    },
     /// Web browser canvas element identifier.
     WebCanvas {
         /// Canvas registration identifier.
         canvas_id: u32,
+    },
+    /// Mini-Program or QuickApp canvas handle carrying `(canvas_id, vendor_tag)`.
+    MiniAppCanvas {
+        /// Host canvas registration identifier.
+        canvas_id: u32,
+        /// Encoded host vendor tag.
+        vendor_tag: u8,
+    },
+    /// Terminal PTY file descriptor or console handle.
+    TerminalPty {
+        /// Underlying terminal file descriptor (`0`/`1` on Unix, console handle low bits on Windows).
+        fd: i32,
+        /// True when attached to an interactive TTY/PTY rather than a pipe.
+        is_tty: bool,
     },
     /// Offscreen headless surface with no OS window handle.
     #[default]

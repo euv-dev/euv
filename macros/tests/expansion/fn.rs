@@ -1,6 +1,6 @@
 use super::*;
 
-tokens! {
+design_tokens! {
     const TEST_BG: Color = Color::hex(0x0F172A);
     const TEST_FG: Color = Color::hex(0xF8FAFC);
 }
@@ -30,11 +30,15 @@ style! {
 fn demo_badge() -> NodeId {
     view! {
         row {
-            padding: Edges::symmetric(4.0, 8.0)
-            background: TEST_BG
-            radius: 6.0
+            style: {
+                padding: Edges::symmetric(4.0, 8.0)
+                background: TEST_BG
+                radius: 6.0
+            }
             text {
-                color: TEST_FG
+                style: {
+                    color: TEST_FG
+                }
                 "Native"
             }
         }
@@ -62,10 +66,14 @@ fn view_style_tokens_watch_and_computed_macros_work_end_to_end() {
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                style: c_card()
-                width: Length::Px(300.0)
+                style: {
+                    c_card()
+                    width: Length::Px(300.0)
+                }
                 text {
-                    color: TEST_FG
+                    style: {
+                        color: TEST_FG
+                    }
                     { move || format!("Value: {}", doubled.get()) }
                 }
                 demo_badge {}
@@ -91,10 +99,14 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
     let _: NodeId = app_macro.mount(|| {
         view! {
             column {
-                style: c_panel()
-                width: Length::Px(240.0)
+                style: {
+                    c_panel()
+                    width: Length::Px(240.0)
+                }
                 text {
-                    color: TEST_FG
+                    style: {
+                        color: TEST_FG
+                    }
                     "Native Macro Parity"
                 }
             }
@@ -138,19 +150,25 @@ fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: 8.0
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: 8.0
+                }
                 slot {
                     id: "macro_banner"
                     text {
-                        color: TEST_FG
+                        style: {
+                            color: TEST_FG
+                        }
                         "Macro Fallback Banner"
                     }
                 }
                 page_slot {
                     route: "/macro-page"
                     text {
-                        color: TEST_FG
+                        style: {
+                            color: TEST_FG
+                        }
                         "Macro Fallback Page"
                     }
                 }
@@ -217,16 +235,20 @@ fn reactive_shorthand_and_extended_view_style_macros_work() {
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                style: c_extended()
-                min_width: Length::Px(160.0)
-                flex_shrink: 0.0
-                cursor: CursorIcon::Pointer
+                style: {
+                    c_extended()
+                    min_width: Length::Px(160.0)
+                    flex_shrink: 0.0
+                    cursor: CursorIcon::Pointer
+                }
                 on_hover: |_ev: &UiEvent| {}
                 on_key: |_ev: &UiEvent| {}
                 text {
-                    font_family: FontFamily::Monospace
-                    text_align: TextAlign::Center
-                    color: TEST_FG
+                    style: {
+                        font_family: FontFamily::Monospace
+                        text_align: TextAlign::Center
+                        color: TEST_FG
+                    }
                     "Shorthand Ready"
                 }
             }
@@ -291,17 +313,23 @@ impl Component for MockCard {
         let children: Vec<NodeId> = self.children.clone();
         view! {
             column {
-                padding: Edges::all(12.0)
-                gap: 6.0
-                background: TEST_BG
-                radius: if elevated { 12.0 } else { 6.0 }
+                style: {
+                    padding: Edges::all(12.0)
+                    gap: 6.0
+                    background: TEST_BG
+                    radius: if elevated { 12.0 } else { 6.0 }
+                }
                 text {
-                    color: TEST_FG
+                    style: {
+                        color: TEST_FG
+                    }
                     { title }
                 }
                 if let Some(sub) = subtitle {
                     text {
-                        color: TEST_FG
+                        style: {
+                            color: TEST_FG
+                        }
                         { sub }
                     }
                 }
@@ -336,13 +364,17 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
         let mode: u8 = 2;
         let extra: Vec<NodeId> = vec![view! {
             text {
-                color: TEST_FG
+                style: {
+                    color: TEST_FG
+                }
                 "SpreadItem"
             }
         }];
         let sibling_after_bare_comp: NodeId = view! {
             text {
-                color: TEST_FG
+                style: {
+                    color: TEST_FG
+                }
                 "AfterBareComp"
             }
         };
@@ -350,8 +382,10 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
         let mut local_card: NodeId = NodeId::default();
         let root: NodeId = view! {
             column {
-                width: Length::Px(340.0)
-                gap: 8.0
+                style: {
+                    width: Length::Px(340.0)
+                    gap: 8.0
+                }
                 MockCard {
                     title: "Bare Sibling"
                 }
@@ -366,18 +400,20 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
                         row {
                             style: c_param_pill(TEST_BG, 8.0)
                             text {
-                                color: TEST_FG
+                                style: {
+                                    color: TEST_FG
+                                }
                                 { label }
                             }
                         }
                     }
                     match mode {
-                        1 => text { color: TEST_FG "Mode1" },
+                        1 => text { style: { color: TEST_FG } "Mode1" },
                         2 => fragment {
-                            text { color: TEST_FG "Mode2A" }
-                            text { color: TEST_FG "Mode2B" }
+                            text { style: { color: TEST_FG } "Mode2A" }
+                            text { style: { color: TEST_FG } "Mode2B" }
                         },
-                        _ => text { color: TEST_FG "Other" },
+                        _ => text { style: { color: TEST_FG } "Other" },
                     }
                     if true {
                         ..extra
@@ -397,7 +433,9 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
                         .map(|label: &str| {
                             view! {
                                 text {
-                                    color: TEST_FG
+                                    style: {
+                                        color: TEST_FG
+                                    }
                                     { label }
                                 }
                             }
@@ -449,12 +487,14 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
     let _: NodeId = app_in_ctx.mount(|| {
         view! {
             row {
-                padding: Edges::all(8.0)
-                gap: 6.0
-                background: TEST_BG
-                inset: (Some(0.0), None, None, Some(0.0))
-                text { color: TEST_FG "A" }
-                text { color: TEST_FG "B" }
+                style: {
+                    padding: Edges::all(8.0)
+                    gap: 6.0
+                    background: TEST_BG
+                    inset: (Some(0.0), None, None, Some(0.0))
+                }
+                text { style: { color: TEST_FG } "A" }
+                text { style: { color: TEST_FG } "B" }
             }
         }
     });
@@ -486,7 +526,7 @@ struct MacroTestEvent {
     value: u32,
 }
 
-#[global_state_store]
+#[state_store]
 #[derive(Debug, Default, PartialEq)]
 struct MacroTestStore {
     total: u32,
@@ -526,7 +566,9 @@ impl MacroFreezeCard {
             view {
                 style: card_style
                 text {
-                    color: TEST_FG
+                    style: {
+                        color: TEST_FG
+                    }
                     "Macro Component"
                 }
             }
@@ -551,7 +593,9 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
     );
     assert_eq!(inline_st.get_layout().get_width(), Length::Px(120.0));
     let store_sig: Signal<MacroTestStore> =
-        global_state!(MacroTestStore = MacroTestStore { total: 5 });
+        state!(global MacroTestStore = MacroTestStore { total: 5 });
+    let looked_up_store: Option<Signal<MacroTestStore>> = state!(global MacroTestStore);
+    assert_eq!(looked_up_store, Some(store_sig));
     let watched_total: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let watched_total_c: Rc<Cell<u32>> = watched_total.clone();
     let _g_watch: Option<Effect> = watch!(global MacroTestStore => move |_prev: &MacroTestStore, next: &MacroTestStore| {
@@ -560,7 +604,7 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
     let _ev_sub: Effect = on_event!(MacroTestEvent => move |ev: &MacroTestEvent| {
         let _: bool = store_sig.update(|s: &mut MacroTestStore| s.total += ev.value);
     });
-    let local_num: LocalState<u32> = local_state!(10_u32);
+    let local_num: LocalState<u32> = state!(10_u32);
     emit!(MacroTestEvent {
         value: local_num.get_untracked(),
     });
@@ -612,11 +656,15 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
         let mut txt_id: NodeId = NodeId::default();
         let root: NodeId = view! {
             column {
-                selectable: true
-                selection_color: tint
+                style: {
+                    selectable: true
+                    selection_color: tint
+                }
                 text {
                     node_ref: txt_id
-                    color: TEST_FG
+                    style: {
+                        color: TEST_FG
+                    }
                     "Selectable Macro Text"
                 }
             }
@@ -679,9 +727,13 @@ impl MacroSystemLifecycleCard {
     fn render(&self) -> NodeId {
         view! {
             column {
-                width: Length::Px(200.0)
+                style: {
+                    width: Length::Px(200.0)
+                }
                 text {
-                    color: TEST_FG
+                    style: {
+                        color: TEST_FG
+                    }
                     "System Lifecycle Component"
                 }
             }
@@ -742,4 +794,75 @@ fn component_macro_wires_system_lifecycle_hooks_and_subtree_visibility() {
             "terminate".to_string(),
         ]
     );
+}
+
+#[test]
+fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
+    reset_reactive_runtime();
+    let _: fn() = StyleProps::width;
+    let _: fn() = StyleProps::columns;
+    let _: fn() = ViewElement::element;
+    let _: fn() = ColumnElement::style;
+    let _: fn() = RowElement::on_click;
+    let _: fn() = GridElement::bind_children;
+    let _: fn() = ScrollElement::style;
+    let _: fn() = PortalElement::style;
+    let _: fn() = FragmentElement::node_ref;
+    let _: fn() = TextElement::style;
+    let _: fn() = InputElement::value;
+    let _: fn() = ImageElement::source;
+    let _: fn() = CanvasElement::painter;
+    let _: fn() = SlotElement::id;
+    let _: fn() = PageSlotElement::route;
+    {
+        #[euv(
+            title = "Macro Entry",
+            width = 320,
+            height = 200,
+            render = software,
+            headless = true,
+            fullscreen = false
+        )]
+        fn app() -> NodeId {
+            view! {
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(8.0)
+                    }
+                    text {
+                        style: {
+                            color: TEST_FG
+                        }
+                        "Entry Macro Ready"
+                    }
+                }
+            }
+        }
+        main();
+    }
+    {
+        #[euv(headless = true, render = software)]
+        fn main() -> NodeId {
+            view! {
+                text {
+                    "Main Node Entry"
+                }
+            }
+        }
+        main();
+    }
+    {
+        #[euv]
+        fn bootstrap() -> Result<App, PlatformError> {
+            let mut win: WindowConfig = WindowConfig::default();
+            win.set_size(240, 120).set_render(RenderConfig::software());
+            let mut cfg: AppConfig = AppConfig::default();
+            cfg.set_window(win);
+            let mut app: App = App::headless(cfg)?;
+            let _: NodeId = app.mount(|| view! { text { "Bootstrap Entry" } });
+            Ok(app)
+        }
+        main();
+    }
 }

@@ -54,11 +54,17 @@ impl PlatformServiceHub {
         match platform {
             PlatformKind::Ios => IslandPresentationMode::Compact,
             PlatformKind::IpadOs => IslandPresentationMode::LockScreen,
-            PlatformKind::Android => IslandPresentationMode::FallbackNotification,
+            PlatformKind::Android | PlatformKind::HarmonyOs | PlatformKind::Wearable => {
+                IslandPresentationMode::FallbackNotification
+            }
             PlatformKind::MacOs
             | PlatformKind::Windows
             | PlatformKind::Linux
             | PlatformKind::Web
+            | PlatformKind::MiniApp
+            | PlatformKind::QuickApp
+            | PlatformKind::Terminal
+            | PlatformKind::TerminalCli
             | PlatformKind::Headless => IslandPresentationMode::FallbackStatusBar,
         }
     }
@@ -175,10 +181,16 @@ impl PlatformServiceHub {
         match self.get_platform() {
             PlatformKind::Ios | PlatformKind::IpadOs => BiometricKind::FaceId,
             PlatformKind::MacOs => BiometricKind::TouchId,
-            PlatformKind::Android => BiometricKind::Fingerprint,
+            PlatformKind::Android | PlatformKind::HarmonyOs => BiometricKind::Fingerprint,
             PlatformKind::Windows => BiometricKind::WindowsHello,
             PlatformKind::Web => BiometricKind::Passkey,
-            PlatformKind::Linux | PlatformKind::Headless => BiometricKind::None,
+            PlatformKind::Linux
+            | PlatformKind::Wearable
+            | PlatformKind::MiniApp
+            | PlatformKind::QuickApp
+            | PlatformKind::Terminal
+            | PlatformKind::TerminalCli
+            | PlatformKind::Headless => BiometricKind::None,
         }
     }
 
@@ -261,6 +273,11 @@ impl PlatformServiceHub {
             PlatformKind::Ios | PlatformKind::IpadOs => "UIActivityViewController",
             PlatformKind::MacOs => "NSSharingServicePicker",
             PlatformKind::Android => "android.content.Intent.ACTION_SEND",
+            PlatformKind::HarmonyOs => SHARE_API_HARMONY,
+            PlatformKind::Wearable => SHARE_API_WEARABLE,
+            PlatformKind::MiniApp => SHARE_API_MINIAPP,
+            PlatformKind::QuickApp => SHARE_API_QUICKAPP,
+            PlatformKind::Terminal | PlatformKind::TerminalCli => SHARE_API_TERMINAL,
             PlatformKind::Windows => "Windows.ApplicationModel.DataTransfer.DataTransferManager",
             PlatformKind::Linux => "org.freedesktop.portal.OpenURI",
             PlatformKind::Web | PlatformKind::Headless => "navigator.share",

@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "linux",
+    "os": "Ubuntu 24.04",
+    "device": "x86_64-workstation",
+    "backend": "vulkan",
+    "mode": "native"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols"
+  },
+  "tools": [
+    {
+      "name": "heaptrack",
+      "version": "1.5.0",
+      "scope": "native_heap"
+    }
+  ],
+  "workload": {
+    "fixture": "orders-route-lifecycle@1",
+    "cycles": 20,
+    "checkpoint": "after_drain"
+  },
+  "status": "fail",
+  "coverage": [
+    {
+      "scope": "native_heap",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "metrics": [
+    {
+      "id": "heap.live_bytes",
+      "scope": "native_heap",
+      "unit": "ms",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 1000,
+      "after_drain": 1000,
+      "slope_per_cycle": 0,
+      "threshold": null
+    }
+  ],
+  "findings": [],
+  "evidence": []
+}

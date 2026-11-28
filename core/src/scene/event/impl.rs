@@ -108,3 +108,21 @@ impl EventHandlers {
         }
     }
 }
+
+/// Accessor helper for `ScrollDispatchOutcome`.
+impl ScrollDispatchOutcome {
+    /// Returns the active scroll container that most recently consumed delta during this dispatch, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Dispatch outcome reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Scroll container handle eligible for gesture or smooth-scroll handoff.
+    #[must_use]
+    pub(crate) fn active_target(&self) -> Option<NodeId> {
+        let Self { active_target, .. } = self;
+        *active_target
+    }
+}

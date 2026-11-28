@@ -13,7 +13,7 @@ pub struct TargetReadiness {
 }
 
 /// Complete environment readiness report produced by `euv doctor`.
-#[derive(Clone, Debug, Deserialize, Eq, Getter, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct DoctorReport {
     /// Host `rustc --version` output.
     pub(crate) rustc_version: String,
@@ -25,7 +25,13 @@ pub struct DoctorReport {
     pub(crate) apple_sdk_path: String,
     /// Detected `ANDROID_NDK_HOME` path, or `"missing"`.
     pub(crate) android_ndk_home: String,
-    /// Readiness status across all seven euv platforms.
+    /// Detected HarmonyOS / OpenHarmony SDK path, or `"missing"`.
+    #[new(skip)]
+    pub(crate) harmony_sdk_path: String,
+    /// Installed `node --version` output for MiniApp / QuickApp / Web tooling, or `"missing"`.
+    #[new(skip)]
+    pub(crate) node_version: String,
+    /// Readiness status across all supported euv platforms.
     pub(crate) targets: Vec<TargetReadiness>,
 }
 

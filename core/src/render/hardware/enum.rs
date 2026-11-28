@@ -18,4 +18,6 @@ pub enum GpuPrimitiveKind {
     Line = 6,
     /// Filled triangle primitive quad.
     Triangle = 7,
+    /// Backdrop blur sampling region quad.
+    BackdropBlur = 8,
 }

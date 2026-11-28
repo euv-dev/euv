@@ -1,0 +1,1106 @@
+use super::*;
+
+/// Canonical `module.json5` metadata and form-factor mapping for `HarmonyDeviceType`.
+impl HarmonyDeviceType {
+    /// Returns the canonical HarmonyOS `module.json5` `deviceTypes` identifier string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS device type.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical `deviceType` string.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match *self {
+            Self::Phone => HARMONY_DEVICE_PHONE,
+            Self::Tablet => HARMONY_DEVICE_TABLET,
+            Self::Pc2In1 => HARMONY_DEVICE_PC_2IN1,
+            Self::Foldable => HARMONY_DEVICE_FOLDABLE,
+            Self::Watch => HARMONY_DEVICE_WATCH,
+            Self::Tv => HARMONY_DEVICE_TV,
+            Self::Automotive => HARMONY_DEVICE_AUTOMOTIVE,
+        }
+    }
+
+    /// Maps this HarmonyOS device category onto the unified cross-platform `DeviceFormFactor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS device type.
+    ///
+    /// # Returns
+    ///
+    /// - `DeviceFormFactor` - Normalized EUV device form factor.
+    #[must_use]
+    pub const fn form_factor(&self) -> DeviceFormFactor {
+        match *self {
+            Self::Phone => DeviceFormFactor::Phone,
+            Self::Tablet => DeviceFormFactor::Tablet,
+            Self::Pc2In1 => DeviceFormFactor::Desktop,
+            Self::Foldable => DeviceFormFactor::Foldable,
+            Self::Watch => DeviceFormFactor::Watch,
+            Self::Tv => DeviceFormFactor::Tv,
+            Self::Automotive => DeviceFormFactor::Automotive,
+        }
+    }
+
+    /// Returns all 7 supported HarmonyOS / OpenHarmony device form factors.
+    ///
+    /// # Returns
+    ///
+    /// - `[Self; 7]` - Array covering Phone, Tablet, PC/2-in-1, Foldable, Watch, TV, and Automotive.
+    #[must_use]
+    pub const fn all_device_types() -> [Self; 7] {
+        [
+            Self::Phone,
+            Self::Tablet,
+            Self::Pc2In1,
+            Self::Foldable,
+            Self::Watch,
+            Self::Tv,
+            Self::Automotive,
+        ]
+    }
+}
+
+/// Hardware presets for `HarmonyDeviceProfile`.
+impl HarmonyDeviceProfile {
+    /// Returns the canonical viewport, density, refresh rate, and graphics API profile for `device_type`.
+    ///
+    /// # Arguments
+    ///
+    /// - `HarmonyDeviceType` - Target HarmonyOS device category.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Preconfigured HarmonyOS device profile.
+    #[must_use]
+    pub const fn for_device_type(device_type: HarmonyDeviceType) -> Self {
+        match device_type {
+            HarmonyDeviceType::Phone => Self {
+                device_type,
+                logical_width: 390,
+                logical_height: 844,
+                density: 3.0,
+                refresh_rate_hz: 120.0,
+                graphics_api: HarmonyGraphicsApi::OpenGlEs3,
+            },
+            HarmonyDeviceType::Tablet => Self {
+                device_type,
+                logical_width: 960,
+                logical_height: 640,
+                density: 2.0,
+                refresh_rate_hz: 120.0,
+                graphics_api: HarmonyGraphicsApi::Vulkan,
+            },
+            HarmonyDeviceType::Pc2In1 => Self {
+                device_type,
+                logical_width: 1440,
+                logical_height: 900,
+                density: 2.0,
+                refresh_rate_hz: 120.0,
+                graphics_api: HarmonyGraphicsApi::Vulkan,
+            },
+            HarmonyDeviceType::Foldable => Self {
+                device_type,
+                logical_width: 712,
+                logical_height: 800,
+                density: 3.0,
+                refresh_rate_hz: 120.0,
+                graphics_api: HarmonyGraphicsApi::Vulkan,
+            },
+            HarmonyDeviceType::Watch => Self {
+                device_type,
+                logical_width: 233,
+                logical_height: 233,
+                density: 2.0,
+                refresh_rate_hz: 60.0,
+                graphics_api: HarmonyGraphicsApi::OpenGlEs3,
+            },
+            HarmonyDeviceType::Tv => Self {
+                device_type,
+                logical_width: 1920,
+                logical_height: 1080,
+                density: 2.0,
+                refresh_rate_hz: 120.0,
+                graphics_api: HarmonyGraphicsApi::Vulkan,
+            },
+            HarmonyDeviceType::Automotive => Self {
+                device_type,
+                logical_width: 1920,
+                logical_height: 720,
+                density: 1.5,
+                refresh_rate_hz: 60.0,
+                graphics_api: HarmonyGraphicsApi::OpenGlEs3,
+            },
+        }
+    }
+}
+
+/// Default `HarmonyPlatform` configured for `HarmonyDeviceType::Phone`.
+impl Default for HarmonyPlatform {
+    /// Creates a default HarmonyOS smartphone platform backend.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `HarmonyPlatform`.
+    fn default() -> Self {
+        Self::for_device_type(HarmonyDeviceType::Phone)
+    }
+}
+
+/// ArkUI XComponent binding, `avoidArea` safe-area, foldable transition, touch/key/IME, and UIAbility lifecycle hooks for `HarmonyPlatform`.
+impl HarmonyPlatform {
+    /// Creates a `HarmonyPlatform` configured for any of the 7 HarmonyOS device form factors.
+    ///
+    /// # Arguments
+    ///
+    /// - `HarmonyDeviceType` - Target HarmonyOS device category.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured HarmonyOS platform backend.
+    #[must_use]
+    pub fn for_device_type(device_type: HarmonyDeviceType) -> Self {
+        let profile: HarmonyDeviceProfile = HarmonyDeviceProfile::for_device_type(device_type);
+        let safe_area: SafeAreaInsets = resolve_harmony_avoid_area(
+            device_type,
+            HarmonyAvoidArea::default(),
+            profile.get_density(),
+            profile.get_logical_width(),
+            profile.get_logical_height(),
+            false,
+        );
+        Self {
+            profile,
+            fold_state: HarmonyFoldState::Expanded,
+            attached_native_window: 0,
+            attached_xcomponent: 0,
+            safe_area,
+            lifecycle: MobileSessionLifecycle::default(),
+            next_id: 1,
+            primary_window: None,
+            windows: HashMap::new(),
+            pending_events: Vec::new(),
+            clipboard: None,
+            storage: HashMap::new(),
+            route_stack: vec![HARMONY_DEFAULT_ROUTE.to_string()],
+            theme: ThemeMode::Light,
+            pump_paused: false,
+        }
+    }
+
+    /// Returns the primary XComponent `WindowId`, if created.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowId>` - Primary window handle.
+    #[must_use]
+    pub fn primary_window_id(&self) -> Option<WindowId> {
+        let Self { primary_window, .. } = self;
+        *primary_window
+    }
+
+    /// Attaches live ArkUI `OHNativeWindow*` and `OH_NativeXComponent*` handles received from `OnSurfaceCreatedCB`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `usize` - Raw `OHNativeWindow*` pointer.
+    /// - `usize` - Raw `OH_NativeXComponent*` pointer.
+    /// - `u32` - Physical surface width in pixels.
+    /// - `u32` - Physical surface height in pixels.
+    pub fn attach_xcomponent(
+        &mut self,
+        native_window: usize,
+        xcomponent: usize,
+        phys_width: u32,
+        phys_height: u32,
+    ) {
+        self.set_attached_native_window(native_window);
+        self.set_attached_xcomponent(xcomponent);
+        self.get_mut_lifecycle().on_surface_created();
+        let scale: f32 = self.get_profile().get_density().max(0.75);
+        let pw: u32 = phys_width.max(1);
+        let ph: u32 = phys_height.max(1);
+        let lw: u32 = ((pw as f32) / scale).round().max(1.0) as u32;
+        let lh: u32 = ((ph as f32) / scale).round().max(1.0) as u32;
+        let mut resized: Vec<WindowId> = Vec::with_capacity(self.get_windows().len());
+        for (&wid, rec) in self.get_mut_windows().iter_mut() {
+            rec.set_native_window(native_window);
+            rec.set_xcomponent(xcomponent);
+            rec.set_surface_width(pw);
+            rec.set_surface_height(ph);
+            rec.get_mut_state()
+                .set_physical_width(pw)
+                .set_physical_height(ph)
+                .set_logical_width(lw as f32)
+                .set_logical_height(lh as f32)
+                .set_scale_factor(scale);
+            resized.push(wid);
+        }
+        for wid in resized.into_iter() {
+            self.get_mut_pending_events()
+                .push(WindowEvent::Resized(wid, lw, lh, scale));
+        }
+    }
+
+    /// Detaches ArkUI `OHNativeWindow*` safely on `OnSurfaceDestroyedCB` and cancels dangling touches.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    pub fn detach_xcomponent(&mut self) {
+        self.set_attached_native_window(0);
+        self.set_attached_xcomponent(0);
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        for rec in self.get_mut_windows().values_mut() {
+            rec.set_native_window(0);
+            rec.set_xcomponent(0);
+            rec.set_surface_width(0);
+            rec.set_surface_height(0);
+        }
+        let cancels: Vec<WindowEvent> = self.get_mut_lifecycle().on_surface_destroyed(wid);
+        self.get_mut_pending_events().extend(cancels);
+    }
+
+    /// Updates HarmonyOS `window.AvoidArea` insets and emits `SafeAreaChanged` plus `KeyboardVisibilityChanged`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `HarmonyAvoidArea` - Physical-pixel avoid area from `@ohos.window`.
+    pub fn update_avoid_area(&mut self, avoid: HarmonyAvoidArea) {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        let scale: f32 = self.get_profile().get_density().max(0.75);
+        let (lw, lh, immersive): (u32, u32, bool) = self
+            .get_windows()
+            .get(&wid)
+            .map(|rec: &HarmonyWindowRecord| {
+                (
+                    rec.get_state().get_logical_width().round().max(1.0) as u32,
+                    rec.get_state().get_logical_height().round().max(1.0) as u32,
+                    rec.get_state().get_fullscreen() != FullscreenMode::Windowed,
+                )
+            })
+            .unwrap_or((
+                self.get_profile().get_logical_width(),
+                self.get_profile().get_logical_height(),
+                false,
+            ));
+        let insets: SafeAreaInsets = resolve_harmony_avoid_area(
+            self.get_profile().get_device_type(),
+            avoid,
+            scale,
+            lw,
+            lh,
+            immersive,
+        );
+        self.set_safe_area(insets);
+        for rec in self.get_mut_windows().values_mut() {
+            rec.get_mut_state().set_safe_area(insets);
+        }
+        self.get_mut_pending_events()
+            .push(WindowEvent::SafeAreaChanged(wid, insets));
+        self.get_mut_pending_events()
+            .push(WindowEvent::System(SystemEvent::SafeAreaChanged(insets)));
+        let kb_h: f32 = (avoid.get_keyboard_px() as f32) / scale;
+        self.get_mut_pending_events().push(WindowEvent::System(
+            SystemEvent::KeyboardVisibilityChanged {
+                visible: avoid.get_keyboard_px() > 0,
+                height: kb_h,
+            },
+        ));
+    }
+
+    /// Translates a Stage-Model `HarmonyLifecycleHook` into canonical EUV `SystemEvent`s and Freeze/Resume/Destroy transitions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `HarmonyLifecycleHook` - Native ArkTS UIAbility / WindowStage callback payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized events also enqueued for `poll_events()`.
+    pub fn handle_lifecycle_hook(&mut self, hook: HarmonyLifecycleHook) -> Vec<WindowEvent> {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        let mut emitted: Vec<WindowEvent> = Vec::new();
+        match hook {
+            HarmonyLifecycleHook::OnCreate { want_uri } => {
+                let _: u64 = self
+                    .get_mut_lifecycle()
+                    .begin_session(wid.get_value().max(1));
+                if let Some(uri) = want_uri
+                    && !uri.is_empty()
+                {
+                    emitted.push(WindowEvent::System(SystemEvent::DeepLink(uri)));
+                }
+            }
+            HarmonyLifecycleHook::OnWindowStageCreate {
+                native_window,
+                xcomponent,
+            } => {
+                self.set_attached_native_window(native_window);
+                self.set_attached_xcomponent(xcomponent);
+                self.get_mut_lifecycle().on_surface_created();
+                emitted.push(WindowEvent::System(SystemEvent::Appear));
+            }
+            HarmonyLifecycleHook::OnForeground => {
+                let _: u64 = self.get_mut_lifecycle().on_resume();
+                self.set_pump_paused(false);
+                emitted.push(WindowEvent::System(SystemEvent::Appear));
+                emitted.push(WindowEvent::System(SystemEvent::Foreground));
+            }
+            HarmonyLifecycleHook::OnWindowActive => {
+                if let Some(rec) = self.get_mut_windows().get_mut(&wid) {
+                    rec.get_mut_state().set_focused(true);
+                }
+                emitted.push(WindowEvent::Focused(wid, true));
+                emitted.push(WindowEvent::System(SystemEvent::FocusChanged(true)));
+            }
+            HarmonyLifecycleHook::OnWindowInactive => {
+                if let Some(rec) = self.get_mut_windows().get_mut(&wid) {
+                    rec.get_mut_state().set_focused(false);
+                }
+                let cancels: Vec<WindowEvent> = self.get_mut_lifecycle().on_pause(wid);
+                emitted.extend(cancels);
+                emitted.push(WindowEvent::Focused(wid, false));
+                emitted.push(WindowEvent::System(SystemEvent::FocusChanged(false)));
+                emitted.push(WindowEvent::System(SystemEvent::Inactive));
+            }
+            HarmonyLifecycleHook::OnBackground => {
+                let cancels: Vec<WindowEvent> = self.get_mut_lifecycle().on_pause(wid);
+                self.get_mut_lifecycle().on_background();
+                self.set_pump_paused(true);
+                emitted.extend(cancels);
+                emitted.push(WindowEvent::System(SystemEvent::Disappear));
+                emitted.push(WindowEvent::System(SystemEvent::Background));
+            }
+            HarmonyLifecycleHook::OnWindowStageDestroy => {
+                self.set_attached_native_window(0);
+                self.set_attached_xcomponent(0);
+                let cancels: Vec<WindowEvent> = self.get_mut_lifecycle().on_surface_destroyed(wid);
+                self.set_pump_paused(true);
+                emitted.extend(cancels);
+                emitted.push(WindowEvent::System(SystemEvent::Disappear));
+            }
+            HarmonyLifecycleHook::OnDestroy => {
+                self.set_attached_native_window(0);
+                self.set_attached_xcomponent(0);
+                self.get_mut_lifecycle().on_terminate();
+                self.set_pump_paused(true);
+                emitted.push(WindowEvent::System(SystemEvent::Terminate));
+            }
+            HarmonyLifecycleHook::OnMemoryLevel(level) => {
+                let pressure: MemoryPressure = harmony_memory_level_to_pressure(level);
+                emitted.push(WindowEvent::System(SystemEvent::MemoryWarning(pressure)));
+            }
+            HarmonyLifecycleHook::OnConfigurationUpdate {
+                theme,
+                locale,
+                density,
+                fold_state,
+            } => {
+                self.set_theme(theme);
+                let safe_density: f32 = if density.is_finite() {
+                    density.clamp(0.75, 4.5)
+                } else {
+                    self.get_profile().get_density()
+                };
+                self.get_mut_profile().set_density(safe_density);
+                emitted.push(WindowEvent::ThemeChanged(wid, theme));
+                emitted.push(WindowEvent::System(SystemEvent::ThemeChanged(theme)));
+                if !locale.trim().is_empty() {
+                    emitted.push(WindowEvent::System(SystemEvent::LocaleChanged(locale)));
+                }
+                if let Some(posture) = fold_state {
+                    self.set_fold_state(posture);
+                    let (lw, lh): (u32, u32) = match posture {
+                        HarmonyFoldState::Folded => (390, 844),
+                        HarmonyFoldState::HalfFolded => (712, 420),
+                        HarmonyFoldState::Expanded => (712, 800),
+                    };
+                    if let Some(rec) = self.get_mut_windows().get_mut(&wid) {
+                        rec.get_mut_state()
+                            .set_logical_width(lw as f32)
+                            .set_logical_height(lh as f32)
+                            .set_physical_width(((lw as f32) * safe_density).round() as u32)
+                            .set_physical_height(((lh as f32) * safe_density).round() as u32)
+                            .set_scale_factor(safe_density);
+                    }
+                    emitted.push(WindowEvent::Resized(wid, lw, lh, safe_density));
+                    emitted.push(WindowEvent::System(SystemEvent::Resize {
+                        width: lw as f32,
+                        height: lh as f32,
+                        scale_factor: safe_density,
+                    }));
+                }
+            }
+            HarmonyLifecycleHook::OnBackPress => {
+                emitted.push(WindowEvent::KeyDown(
+                    wid,
+                    KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+                ));
+                emitted.push(WindowEvent::System(SystemEvent::BackPressed));
+            }
+            HarmonyLifecycleHook::OnNewWant(uri) => {
+                if !uri.is_empty() {
+                    emitted.push(WindowEvent::System(SystemEvent::DeepLink(uri)));
+                }
+            }
+        }
+        self.get_mut_pending_events().extend(emitted.clone());
+        emitted
+    }
+
+    /// Translates an OpenHarmony `OH_NativeXComponent` touch contact action into normalized EUV pointer events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `i32` - OpenHarmony touch action (`HARMONY_TOUCH_DOWN`..`HARMONY_TOUCH_CANCEL`).
+    /// - `i32` - Raw contact identifier.
+    /// - `f32` - Component-local physical X coordinate.
+    /// - `f32` - Component-local physical Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized pointer events.
+    pub fn handle_touch_event(
+        &mut self,
+        touch_type: i32,
+        raw_id: i32,
+        phys_x: f32,
+        phys_y: f32,
+    ) -> Vec<WindowEvent> {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        let scale: f32 = self.get_profile().get_density().max(0.75);
+        let x: f32 = phys_x / scale;
+        let y: f32 = phys_y / scale;
+        let action_mapped: i32 = match touch_type {
+            HARMONY_TOUCH_DOWN => ANDROID_ACTION_DOWN,
+            HARMONY_TOUCH_MOVE => ANDROID_ACTION_MOVE,
+            HARMONY_TOUCH_UP => ANDROID_ACTION_UP,
+            HARMONY_TOUCH_CANCEL => ANDROID_ACTION_CANCEL,
+            _ => return Vec::new(),
+        };
+        let events: Vec<WindowEvent> = self
+            .get_mut_lifecycle()
+            .touch_tracker_mut()
+            .handle_android_motion(wid, action_mapped, 0, &[(raw_id, x, y)]);
+        self.get_mut_pending_events().extend(events.clone());
+        events
+    }
+
+    /// Translates an OpenHarmony NDK key code (`KEYCODE_*`) into a unified `WindowEvent::KeyDown` or `KeyUp`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `i32` - OpenHarmony key code.
+    /// - `bool` - `true` for key down, `false` for key up.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowEvent>` - Translated keyboard event if recognized.
+    pub fn handle_key_event(&mut self, ohos_code: i32, down: bool) -> Option<WindowEvent> {
+        let code: KeyCode = harmony_keycode_to_euv(ohos_code);
+        if code == KeyCode::Unknown {
+            return None;
+        }
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        let kev: KeyEvent = KeyEvent::new(code, Modifiers::default(), false);
+        let ev: WindowEvent = if down {
+            WindowEvent::KeyDown(wid, kev)
+        } else {
+            WindowEvent::KeyUp(wid, kev)
+        };
+        self.get_mut_pending_events().push(ev.clone());
+        Some(ev)
+    }
+
+    /// Dispatches committed HarmonyOS IME UTF-8 text into `WindowEvent::TextInput`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `String` - Committed UTF-8 text.
+    pub fn handle_ime_commit(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        self.get_mut_pending_events()
+            .push(WindowEvent::Ime(wid, ImeEvent::Commit(text.clone())));
+        self.get_mut_pending_events()
+            .push(WindowEvent::TextInput(wid, text));
+    }
+}
+
+/// `WindowController` implementation for `HarmonyPlatform`.
+impl WindowController for HarmonyPlatform {
+    /// Applies a `WindowCommand` against the HarmonyOS XComponent window record.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `WindowCommand` - Command to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Execution status.
+    fn apply_command(&mut self, command: WindowCommand) -> Result<(), PlatformError> {
+        match command {
+            WindowCommand::SetTitle(id, title) => {
+                let rec: &mut HarmonyWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.get_mut_config().set_title(title);
+                Ok(())
+            }
+            WindowCommand::SetFullscreen(id, mode) => {
+                let rec: &mut HarmonyWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.get_mut_config().set_fullscreen(mode);
+                rec.get_mut_state().set_fullscreen(mode);
+                let arg: &str = if mode == FullscreenMode::Windowed {
+                    FULLSCREEN_ACTION_OFF
+                } else {
+                    FULLSCREEN_ACTION_ON
+                };
+                let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, arg, "");
+                Ok(())
+            }
+            WindowCommand::SetRenderMode(id, mode) => {
+                let profile_api: HarmonyGraphicsApi = self.get_profile().get_graphics_api();
+                let rec: &mut HarmonyWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.get_mut_config().get_mut_render().set_mode(mode);
+                let next_api: HarmonyGraphicsApi = match mode {
+                    RenderMode::Software => HarmonyGraphicsApi::SoftwareBuffer,
+                    RenderMode::Hardware | RenderMode::Hybrid | RenderMode::Auto => profile_api,
+                };
+                rec.set_graphics_api(next_api);
+                Ok(())
+            }
+            WindowCommand::RequestRedraw(id) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                self.get_mut_pending_events()
+                    .push(WindowEvent::RedrawRequested(id));
+                Ok(())
+            }
+            WindowCommand::Close(id) => {
+                if self.get_mut_windows().remove(&id).is_none() {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                Ok(())
+            }
+            WindowCommand::SetSize(id, width, height) => {
+                let scale: f32 = {
+                    let rec: &mut HarmonyWindowRecord = self
+                        .get_mut_windows()
+                        .get_mut(&id)
+                        .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                    let s: f32 = rec.get_state().get_scale_factor();
+                    rec.get_mut_config().set_size(width.max(1), height.max(1));
+                    rec.get_mut_state()
+                        .set_logical_width(width.max(1) as f32)
+                        .set_logical_height(height.max(1) as f32)
+                        .set_physical_width(((width.max(1) as f32) * s).round() as u32)
+                        .set_physical_height(((height.max(1) as f32) * s).round() as u32);
+                    s
+                };
+                self.get_mut_pending_events().push(WindowEvent::Resized(
+                    id,
+                    width.max(1),
+                    height.max(1),
+                    scale,
+                ));
+                Ok(())
+            }
+            WindowCommand::SetPosition(id, _, _)
+            | WindowCommand::SetResizable(id, _)
+            | WindowCommand::SetDecorations(id, _)
+            | WindowCommand::SetAlwaysOnTop(id, _)
+            | WindowCommand::SetVisible(id, _)
+            | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetIme(id, _, _)
+            | WindowCommand::SetStatusBarStyle(id, _) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// `PlatformBackend` implementation for `HarmonyPlatform`.
+impl PlatformBackend for HarmonyPlatform {
+    /// Returns `PlatformKind::HarmonyOs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformKind` - `PlatformKind::HarmonyOs`.
+    fn kind(&self) -> PlatformKind {
+        PlatformKind::HarmonyOs
+    }
+
+    /// Returns HarmonyOS capabilities refined by the concrete `HarmonyDeviceType`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformCapabilities` - Device-specific HarmonyOS capabilities.
+    fn capabilities(&self) -> PlatformCapabilities {
+        let mut caps: PlatformCapabilities =
+            PlatformCapabilities::for_platform(PlatformKind::HarmonyOs);
+        match self.get_profile().get_device_type() {
+            HarmonyDeviceType::Phone => {
+                caps.multi_window = false;
+                caps.hover_pointer = false;
+                caps.hardware_keyboard = false;
+                caps.rotary_input = false;
+            }
+            HarmonyDeviceType::Watch => {
+                caps.multi_window = false;
+                caps.hover_pointer = false;
+                caps.stylus = false;
+                caps.hardware_keyboard = false;
+                caps.biometrics = false;
+                caps.rotary_input = true;
+            }
+            HarmonyDeviceType::Tv => {
+                caps.touch = false;
+                caps.stylus = false;
+                caps.haptics = false;
+                caps.biometrics = false;
+                caps.rotary_input = false;
+            }
+            HarmonyDeviceType::Automotive => {
+                caps.stylus = false;
+                caps.biometrics = false;
+                caps.rotary_input = true;
+            }
+            HarmonyDeviceType::Tablet | HarmonyDeviceType::Pc2In1 | HarmonyDeviceType::Foldable => {
+                caps.rotary_input = false;
+            }
+        }
+        caps
+    }
+
+    /// Creates an ArkUI XComponent window state configured for the active HarmonyOS device profile.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `&WindowConfig` - Declarative window config.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<WindowState, PlatformError>` - Created window state.
+    fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
+        let id: WindowId = WindowId::new(self.get_next_id());
+        self.set_next_id(self.get_next_id().wrapping_add(1));
+        let profile: HarmonyDeviceProfile = self.get_profile();
+        let mut oh_cfg: WindowConfig = config.clone();
+        oh_cfg.set_size(profile.get_logical_width(), profile.get_logical_height());
+        let mut state: WindowState = WindowState::from_config(id, &oh_cfg, profile.get_density());
+        state.set_safe_area(self.get_safe_area());
+        state.set_system_theme(self.get_theme());
+        state
+            .get_mut_display()
+            .set_refresh_rate_hz(profile.get_refresh_rate_hz().round() as u32);
+        let record: HarmonyWindowRecord = HarmonyWindowRecord {
+            config: oh_cfg,
+            state,
+            xcomponent_id: HARMONY_DEFAULT_XCOMPONENT_ID.to_string(),
+            native_window: self.get_attached_native_window(),
+            xcomponent: self.get_attached_xcomponent(),
+            graphics_api: profile.get_graphics_api(),
+            surface_width: state.get_physical_width(),
+            surface_height: state.get_physical_height(),
+            last_frame: Framebuffer::allocate(
+                state.get_physical_width(),
+                state.get_physical_height(),
+            ),
+            present_count: 0,
+        };
+        self.get_mut_windows().insert(id, record);
+        if self.primary_window_id().is_none() {
+            self.set_primary_window(Some(id));
+        }
+        Ok(state)
+    }
+
+    /// Queries live `WindowState` for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    /// - `WindowId` - Window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowState>` - Window state if active.
+    fn window_state(&self, id: WindowId) -> Option<WindowState> {
+        self.get_windows()
+            .get(&id)
+            .map(HarmonyWindowRecord::get_state)
+    }
+
+    /// Returns `RawWindowHandle::HarmonyXComponent` carrying `OHNativeWindow*` and `OH_NativeXComponent*`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    /// - `WindowId` - Window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `RawWindowHandle` - HarmonyOS XComponent handle.
+    fn raw_window_handle(&self, id: WindowId) -> RawWindowHandle {
+        match self.get_windows().get(&id) {
+            Some(rec) => RawWindowHandle::HarmonyXComponent {
+                native_window: rec.get_native_window(),
+                xcomponent: rec.get_xcomponent(),
+            },
+            None => RawWindowHandle::Headless,
+        }
+    }
+
+    /// Drains queued HarmonyOS XComponent, avoidArea, and UIAbility lifecycle events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Pending events.
+    fn poll_events(&mut self) -> Vec<WindowEvent> {
+        take(self.get_mut_pending_events())
+    }
+
+    /// Pauses or resumes the HarmonyOS `OH_NativeVSync` frame pump flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `bool` - `true` to pause for background freeze.
+    fn set_frame_pump_paused(&mut self, paused: bool) {
+        self.set_pump_paused(paused);
+    }
+
+    /// Returns whether the HarmonyOS frame pump is currently paused.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Pause state.
+    fn is_frame_pump_paused(&self) -> bool {
+        self.get_pump_paused()
+    }
+
+    /// Presents `framebuffer` to the attached `OHNativeWindow*` buffer or offscreen fallback snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `WindowId` - Window identifier.
+    /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Presentation status.
+    fn present_framebuffer(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+    ) -> Result<(), PlatformError> {
+        let rec: &mut HarmonyWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let nw: usize = rec.get_native_window();
+        let mut sw: u32 = rec.get_surface_width();
+        let mut sh: u32 = rec.get_surface_height();
+        let res: Result<(), PlatformError> =
+            harmony_present_native_window(nw, framebuffer, &mut sw, &mut sh);
+        rec.set_surface_width(sw);
+        rec.set_surface_height(sh);
+        rec.set_last_frame(framebuffer.clone());
+        rec.set_present_count(rec.get_present_count().wrapping_add(1));
+        res
+    }
+
+    /// Reads cached HarmonyOS pasteboard text.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Cached clipboard string.
+    fn read_clipboard(&self) -> Option<String> {
+        let Self { clipboard, .. } = self;
+        clipboard.clone()
+    }
+
+    /// Writes `text` to the HarmonyOS pasteboard cache and native action bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `&str` - Clipboard text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Write status.
+    fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError> {
+        self.set_clipboard(Some(text.to_string()));
+        let _: bool = write_system_clipboard(text);
+        Ok(())
+    }
+
+    /// Returns the active HarmonyOS appearance mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Active appearance mode.
+    fn system_theme(&self) -> ThemeMode {
+        self.get_theme()
+    }
+
+    /// Returns the active HarmonyOS hardware display refresh rate in Hertz.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active display refresh rate in Hertz.
+    fn display_refresh_rate_hz(&self) -> f32 {
+        self.get_profile().get_refresh_rate_hz()
+    }
+}
+
+/// `PlatformStorage` implementation for `HarmonyPlatform`.
+impl PlatformStorage for HarmonyPlatform {
+    /// Reads a key from HarmonyOS preferences storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value, if present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.get_storage().get(key).cloned()
+    }
+
+    /// Writes a key-value pair into HarmonyOS preferences storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        let _: Option<String> = self
+            .get_mut_storage()
+            .insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    /// Removes `key` from HarmonyOS preferences storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        let _: Option<String> = self.get_mut_storage().remove(key);
+        Ok(())
+    }
+
+    /// Clears all keys from HarmonyOS preferences storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.get_mut_storage().clear();
+        Ok(())
+    }
+}
+
+/// `PlatformNavigation` implementation for `HarmonyPlatform`.
+impl PlatformNavigation for HarmonyPlatform {
+    /// Navigates to `route` on the HarmonyOS UIAbility route stack.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `&str` - Logical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Navigation status.
+    fn navigate_to(&mut self, route: &str) -> Result<(), PlatformError> {
+        if !route.is_empty() {
+            self.get_mut_route_stack().push(route.to_string());
+        }
+        Ok(())
+    }
+
+    /// Pops `delta` entries from the HarmonyOS route stack.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `u32` - Pages to pop.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Navigation status.
+    fn navigate_back(&mut self, delta: u32) -> Result<(), PlatformError> {
+        for _ in 0..delta.max(1) {
+            if self.get_route_stack().len() > 1 {
+                let _: Option<String> = self.get_mut_route_stack().pop();
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the active HarmonyOS logical route path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Active route path.
+    fn current_route(&self) -> &str {
+        self.get_route_stack()
+            .last()
+            .map(String::as_str)
+            .unwrap_or(HARMONY_DEFAULT_ROUTE)
+    }
+}
+
+/// `PlatformLifecycleBridge` implementation for `HarmonyPlatform`.
+impl PlatformLifecycleBridge for HarmonyPlatform {
+    /// Maps HarmonyOS `onBackground` into unified freeze semantics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized freeze events.
+    fn freeze_surface(&mut self) -> Vec<WindowEvent> {
+        self.handle_lifecycle_hook(HarmonyLifecycleHook::OnBackground)
+    }
+
+    /// Maps HarmonyOS `onForeground` into unified resume semantics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized resume events.
+    fn resume_surface(&mut self) -> Vec<WindowEvent> {
+        self.handle_lifecycle_hook(HarmonyLifecycleHook::OnForeground)
+    }
+
+    /// Maps HarmonyOS `onDestroy` into unified destroy semantics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized teardown events.
+    fn destroy_surface(&mut self) -> Vec<WindowEvent> {
+        self.handle_lifecycle_hook(HarmonyLifecycleHook::OnDestroy)
+    }
+}
+
+/// `PlatformHostAdapter` implementation for `HarmonyPlatform`.
+impl PlatformHostAdapter for HarmonyPlatform {
+    /// Returns the concrete `DeviceFormFactor` matching this HarmonyOS device category.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `DeviceFormFactor` - Active HarmonyOS form factor.
+    fn device_form_factor(&self) -> DeviceFormFactor {
+        self.get_profile().get_device_type().form_factor()
+    }
+
+    /// Returns the canonical HarmonyOS device type string (`"phone"`, `"tablet"`, `"2in1"`, `"foldable"`, `"wearable"`, `"tv"`, `"car"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical HarmonyOS device identifier.
+    fn host_vendor_name(&self) -> &'static str {
+        self.get_profile().get_device_type().as_str()
+    }
+}

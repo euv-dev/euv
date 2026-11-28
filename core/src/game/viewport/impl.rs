@@ -16,7 +16,64 @@ impl<'a> GameRenderContext<'a> {
         Self {
             bounds,
             display_list,
+            gpu_composite: None,
         }
+    }
+
+    /// Binds a shared same-device GPU render target texture to be composited directly beneath EUV HUD overlays in a single present without CPU readback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Rect` - Local destination rectangle inside the viewport.
+    /// - `GpuTextureHandle` - Valid same-device GPU render target handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the handle is valid and bound for direct GPU compositing.
+    pub fn composite_gpu_texture(&mut self, rect: Rect, handle: GpuTextureHandle) -> bool {
+        if !handle.is_valid() {
+            return false;
+        }
+        let Self {
+            bounds,
+            gpu_composite,
+            ..
+        } = self;
+        let world: Rect = Rect::new(
+            bounds.get_x() + rect.get_x(),
+            bounds.get_y() + rect.get_y(),
+            rect.get_width(),
+            rect.get_height(),
+        );
+        *gpu_composite = Some(GpuCompositeDescriptor::new(world, handle, 0, true));
+        true
+    }
+
+    /// Returns the bound GPU composite descriptor emitted during this frame, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Render context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GpuCompositeDescriptor>` - Bound GPU composite target descriptor.
+    #[must_use]
+    pub fn gpu_composite_target(&self) -> Option<GpuCompositeDescriptor> {
+        let Self { gpu_composite, .. } = self;
+        *gpu_composite
+    }
+
+    /// Blits a pooled CPU fallback frame lease into `rect` inside this game viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Rect` - Local destination rectangle.
+    /// - `&PooledFrameLease` - Rendered pooled RGBA8 frame lease.
+    pub fn blit_pooled_frame(&mut self, rect: Rect, lease: &PooledFrameLease) {
+        self.blit_framebuffer(rect, lease.to_image_buffer_copy());
     }
 
     /// Returns the logical width and height of the game viewport.
@@ -44,6 +101,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         display_list.push(DrawCommand::FillRoundedRect {
             rect: *bounds,
@@ -76,6 +134,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         let world: Rect = Rect::new(
             bounds.get_x() + rect.get_x(),
@@ -103,6 +162,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         let world: Rect = Rect::new(
             bounds.get_x() + rect.get_x(),
@@ -130,6 +190,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         let world: Point = Point::new(
             bounds.get_x() + center.get_x(),
@@ -153,6 +214,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         let world: Rect = Rect::new(
             bounds.get_x() + rect.get_x(),
@@ -180,6 +242,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         display_list.push(DrawCommand::Line {
             from: Point::new(bounds.get_x() + from.get_x(), bounds.get_y() + from.get_y()),
@@ -202,6 +265,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         let mut style: TextStyle = TextStyle::default();
         style.set_font_size(font_size);
@@ -229,6 +293,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         let world: Rect = Rect::new(
             bounds.get_x() + rect.get_x(),
@@ -256,6 +321,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         let ox: f32 = bounds.get_x();
         let oy: f32 = bounds.get_y();
@@ -287,6 +353,7 @@ impl<'a> GameRenderContext<'a> {
         let Self {
             bounds,
             display_list,
+            ..
         } = self;
         display_list.push(DrawCommand::SpriteRegion {
             rect: Rect::new(
@@ -381,6 +448,128 @@ impl<'a> GameRenderContext<'a> {
                 continue;
             };
             let tr: EntityTransform = ent.get_transform();
+            let center: Point = camera.world_to_screen(tr.get_position(), vp);
+            let w: f32 = sp.get_size().get_width() * tr.get_scale().get_width() * zoom;
+            let h: f32 = sp.get_size().get_height() * tr.get_scale().get_height() * zoom;
+            match sp.get_shape() {
+                EntityVisualShape::Rect => {
+                    let rect: Rect =
+                        Rect::new(center.get_x() - w * 0.5, center.get_y() - h * 0.5, w, h);
+                    self.fill_rounded_rect(rect, sp.get_color(), sp.get_corner_radius() * zoom);
+                    if sp.get_accent().get_a() > 0 {
+                        self.stroke_rect(rect, 1.5, sp.get_accent());
+                    }
+                }
+                EntityVisualShape::Circle => {
+                    let r: f32 = (w.min(h) * 0.5).max(1.0);
+                    self.fill_circle(center, r, sp.get_color());
+                    if sp.get_accent().get_a() > 0 && r > 3.0 {
+                        self.fill_circle(center, r * 0.45, sp.get_accent());
+                    }
+                }
+                EntityVisualShape::Triangle => {
+                    let ang: f32 = tr.get_rotation_rad();
+                    let cos_a: f32 = ang.cos();
+                    let sin_a: f32 = ang.sin();
+                    let rx: f32 = w * 0.55;
+                    let ry: f32 = h * 0.48;
+                    let nose: Point =
+                        Point::new(center.get_x() + cos_a * rx, center.get_y() + sin_a * rx);
+                    let left: Point = Point::new(
+                        center.get_x() - cos_a * (rx * 0.72) - sin_a * ry,
+                        center.get_y() - sin_a * (rx * 0.72) + cos_a * ry,
+                    );
+                    let right: Point = Point::new(
+                        center.get_x() - cos_a * (rx * 0.72) + sin_a * ry,
+                        center.get_y() - sin_a * (rx * 0.72) - cos_a * ry,
+                    );
+                    self.fill_triangle(nose, left, right, sp.get_color());
+                    if sp.get_accent().get_a() > 0 {
+                        self.fill_circle(center, (w.min(h) * 0.16).max(2.0), sp.get_accent());
+                    }
+                }
+                EntityVisualShape::Diamond => {
+                    let hw: f32 = w * 0.5;
+                    let hh: f32 = h * 0.5;
+                    let top: Point = Point::new(center.get_x(), center.get_y() - hh);
+                    let right: Point = Point::new(center.get_x() + hw, center.get_y());
+                    let bottom: Point = Point::new(center.get_x(), center.get_y() + hh);
+                    let left: Point = Point::new(center.get_x() - hw, center.get_y());
+                    self.fill_triangle(top, right, bottom, sp.get_color());
+                    self.fill_triangle(top, bottom, left, sp.get_color());
+                    if sp.get_accent().get_a() > 0 {
+                        self.fill_circle(center, (w.min(h) * 0.18).max(2.0), sp.get_accent());
+                    }
+                }
+            }
+        }
+        rendered
+    }
+
+    /// Renders all visible 2D entities in `world` using discontinuity-safe render-time interpolation between `prev` and `curr` snapshots at `alpha`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `&GameWorld` - Authoritative ECS world providing sprite appearance metadata.
+    /// - `&World2DSnapshot` - Previous fixed-step immutable snapshot.
+    /// - `&World2DSnapshot` - Current fixed-step immutable snapshot.
+    /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of visible interpolated entities drawn.
+    pub fn render_interpolated_world(
+        &mut self,
+        world: &GameWorld,
+        prev: &World2DSnapshot,
+        curr: &World2DSnapshot,
+        alpha: f32,
+    ) -> usize {
+        let interp: World2DSnapshot = prev.interpolate(curr, alpha);
+        let camera: Camera2D = interp.get_camera();
+        let vp: Size = self.viewport_size();
+        let vis: Rect = camera.visible_world_rect(vp);
+        let zoom: f32 = camera.get_zoom().max(0.25);
+        let poses: &[EntityPose2D] = interp.get_entities().as_slice();
+        let records: &[EntityRecord] = world.get_entities().as_slice();
+        let mut draw_order: Vec<(i32, usize)> = Vec::with_capacity(poses.len());
+        for (idx, pose) in poses.iter().enumerate() {
+            if !pose.get_alive() {
+                continue;
+            }
+            let Some(ent) = records.get(idx) else {
+                continue;
+            };
+            if ent.get_id() != pose.get_id() {
+                continue;
+            }
+            let Some(sp) = ent.sprite_component() else {
+                continue;
+            };
+            if !sp.get_visible() {
+                continue;
+            }
+            let tr: EntityTransform = pose.get_transform();
+            let pos: Point = tr.get_position();
+            let bw: f32 = sp.get_size().get_width() * tr.get_scale().get_width();
+            let bh: f32 = sp.get_size().get_height() * tr.get_scale().get_height();
+            let bounds: Rect = Rect::new(pos.get_x() - bw * 0.5, pos.get_y() - bh * 0.5, bw, bh);
+            if bounds.intersect(vis).is_none() {
+                continue;
+            }
+            draw_order.push((sp.get_z_order(), idx));
+        }
+        draw_order.sort_by(|a: &(i32, usize), b: &(i32, usize)| {
+            a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+        });
+        let rendered: usize = draw_order.len();
+        for (_, idx) in draw_order.into_iter() {
+            let ent: &EntityRecord = &records[idx];
+            let Some(sp) = ent.sprite_component() else {
+                continue;
+            };
+            let tr: EntityTransform = poses[idx].get_transform();
             let center: Point = camera.world_to_screen(tr.get_position(), vp);
             let w: f32 = sp.get_size().get_width() * tr.get_scale().get_width() * zoom;
             let h: f32 = sp.get_size().get_height() * tr.get_scale().get_height() * zoom;
@@ -629,27 +818,72 @@ impl GameEngineHost {
             Ok(mut clock) => (clock.tick(dt_secs), clock.get_fixed_dt()),
             Err(_) => (0, 1.0 / 60.0),
         };
-        let input_snapshot: InputState = self
+        let input_with_edges: InputState = self
             .get_input()
             .try_borrow()
             .map(|guard: Ref<'_, InputState>| guard.clone())
             .unwrap_or_default();
+        let held_only_input: InputState = input_with_edges.without_edges();
         let Self { scene, .. } = self;
         if let Ok(mut game) = scene.try_borrow_mut() {
-            for _ in 0..steps {
-                game.fixed_update(fixed_dt, &input_snapshot);
+            for substep_idx in 0..steps {
+                let step_input: &InputState = if substep_idx == 0 {
+                    &input_with_edges
+                } else {
+                    &held_only_input
+                };
+                game.fixed_update(fixed_dt, step_input);
             }
-            game.update(dt_secs, &input_snapshot);
+            let update_input: &InputState = if steps > 0 {
+                &held_only_input
+            } else {
+                &input_with_edges
+            };
+            game.update(dt_secs, update_input);
         }
-        if let Ok(mut input) = self.get_input().try_borrow_mut() {
+        if steps > 0
+            && let Ok(mut input) = self.get_input().try_borrow_mut()
+        {
             input.begin_frame();
         }
+        self.mark_viewports_dirty();
+        steps
+    }
+
+    /// Marks all mounted game viewport nodes paint-dirty without advancing simulation clocks (e.g. for lifecycle first frames or HUD-independent refreshes).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    pub fn mark_viewports_dirty(&self) {
         if let Ok(nodes) = self.get_viewport_nodes().try_borrow() {
             for (scene_handle, node_id) in nodes.iter() {
                 scene_handle.mark_dirty(*node_id, DIRTY_PAINT);
             }
         }
-        steps
+    }
+
+    /// Executes a `PacingDecision` from `FramePacingController`, advancing simulation strictly on VSync decisions and never on deferred non-VSync triggers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    /// - `&PacingDecision` - Authoritative pacing decision for the current trigger.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Number of fixed simulation steps executed (`0` when deferred, capped, or lifecycle-first-frame).
+    pub fn step_paced(&self, decision: &PacingDecision) -> u32 {
+        match decision.get_action() {
+            PacingAction::StepAndRender => self.step(decision.get_sim_dt_secs()),
+            PacingAction::RenderWithoutSimAdvance => {
+                self.mark_viewports_dirty();
+                0
+            }
+            PacingAction::DeferToNextVsync
+            | PacingAction::WaitInFlight
+            | PacingAction::SkipUserCap => 0,
+        }
     }
 
     /// Sets the virtual analog joystick vector `(dx, dy)` in `[-1.0, 1.0]` for mobile/tablet/gamepad play.

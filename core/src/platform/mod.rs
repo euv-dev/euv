@@ -1,6 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
 mod backend;
+mod harmony;
 mod headless;
 mod info;
 #[cfg(target_os = "ios")]
@@ -9,6 +10,10 @@ mod ios;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod miniapp;
+mod quickapp;
+mod terminal;
+mod wearable;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_os = "windows")]
@@ -26,6 +31,8 @@ pub use macos::*;
 pub use web::*;
 #[cfg(target_os = "windows")]
 pub use windows::*;
-pub use {backend::*, headless::*, info::*};
+pub use {
+    backend::*, harmony::*, headless::*, info::*, miniapp::*, quickapp::*, terminal::*, wearable::*,
+};
 
 use super::*;

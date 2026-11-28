@@ -31,7 +31,7 @@ impl SystemPermission {
                 Self::MotionSensors => "NSMotionUsageDescription",
                 Self::LocalNetwork => "NSLocalNetworkUsageDescription",
             },
-            PlatformKind::Android => match *self {
+            PlatformKind::Android | PlatformKind::Wearable => match *self {
                 Self::Camera => "android.permission.CAMERA",
                 Self::Microphone => "android.permission.RECORD_AUDIO",
                 Self::LocationWhenInUse => "android.permission.ACCESS_FINE_LOCATION",
@@ -47,6 +47,33 @@ impl SystemPermission {
                 Self::MotionSensors => "android.permission.BODY_SENSORS",
                 Self::LocalNetwork => "android.permission.NEARBY_WIFI_DEVICES",
             },
+            PlatformKind::HarmonyOs => match *self {
+                Self::Camera => PERM_OHOS_CAMERA,
+                Self::Microphone => PERM_OHOS_MICROPHONE,
+                Self::LocationWhenInUse => PERM_OHOS_LOCATION,
+                Self::LocationAlways => PERM_OHOS_LOCATION_BG,
+                Self::Notifications => PERM_OHOS_NOTIFICATIONS,
+                Self::Photos => PERM_OHOS_PHOTOS,
+                Self::Contacts => PERM_OHOS_CONTACTS,
+                Self::Calendar => PERM_OHOS_CALENDAR,
+                Self::Bluetooth => PERM_OHOS_BLUETOOTH,
+                Self::Biometrics => PERM_OHOS_BIOMETRICS,
+                Self::FileStorage => PERM_OHOS_STORAGE,
+                Self::ClipboardRead => PERM_OHOS_CLIPBOARD,
+                Self::MotionSensors => PERM_OHOS_SENSORS,
+                Self::LocalNetwork => PERM_OHOS_LOCAL_NET,
+            },
+            PlatformKind::MiniApp => match *self {
+                Self::Camera => PERM_MINI_CAMERA,
+                Self::Microphone => PERM_MINI_RECORD,
+                Self::LocationWhenInUse => PERM_MINI_LOCATION,
+                Self::LocationAlways => PERM_MINI_LOCATION_BG,
+                Self::Photos => PERM_MINI_ALBUM,
+                Self::Bluetooth => PERM_MINI_BLUETOOTH,
+                _ => PERM_MINI_SANDBOX,
+            },
+            PlatformKind::QuickApp => PERM_QUICKAPP_FEATURE,
+            PlatformKind::Terminal | PlatformKind::TerminalCli => PERM_TERMINAL_NONE,
             PlatformKind::Windows => match *self {
                 Self::Camera => "winrt.capability.webcam",
                 Self::Microphone => "winrt.capability.microphone",
@@ -108,11 +135,25 @@ impl SystemPermission {
             PlatformKind::Headless => !matches!(*self, Self::MotionSensors),
             PlatformKind::Linux => !matches!(*self, Self::MotionSensors),
             PlatformKind::Web => !matches!(*self, Self::LocationAlways | Self::Calendar),
+            PlatformKind::Terminal | PlatformKind::TerminalCli => {
+                matches!(
+                    *self,
+                    Self::FileStorage | Self::ClipboardRead | Self::LocalNetwork
+                )
+            }
+            PlatformKind::MiniApp | PlatformKind::QuickApp => !matches!(
+                *self,
+                Self::Contacts | Self::Calendar | Self::Biometrics | Self::LocalNetwork
+            ),
+            PlatformKind::Wearable => {
+                !matches!(*self, Self::Camera | Self::Photos | Self::FileStorage)
+            }
             PlatformKind::MacOs
             | PlatformKind::Windows
             | PlatformKind::Ios
             | PlatformKind::IpadOs
-            | PlatformKind::Android => true,
+            | PlatformKind::Android
+            | PlatformKind::HarmonyOs => true,
         }
     }
 }

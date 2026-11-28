@@ -61,7 +61,7 @@ pub enum UiE2eWaitKind {
     Visible,
     /// Waits until zero visible nodes match the target locator.
     NotVisible,
-    /// Waits until a unique matching node is visible, interactive, and not disabled.
+    /// Waits until a unique matching node is visible, enabled, and receives real hit-testing without occlusion.
     Actionable,
     /// Waits until a unique matching node's text or input value equals `expected`.
     TextEquals,
@@ -151,7 +151,7 @@ pub enum UiE2eStepOp {
 pub enum UiE2eVerdict {
     /// All steps succeeded on the first attempt with zero failures.
     Passed,
-    /// Flow failed due to locator error, assertion failure, or unrecovered timeout.
+    /// Flow failed due to locator error, occlusion, assertion failure, or unrecovered timeout.
     #[default]
     Failed,
     /// First attempt failed with a transient error and a clean bounded retry subsequently passed.
@@ -162,6 +162,32 @@ pub enum UiE2eVerdict {
     Unsupported,
     /// Flow carries an approved retirement record and was not treated as passed.
     Retired,
+}
+
+/// Canonical failure taxonomy classification exported in `euv.ui-e2e.result.v1`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum UiE2eFailureCategory {
+    /// Zero visible nodes matched the strict unique locator.
+    LocatorNotFound,
+    /// More than one visible node matched the strict unique locator.
+    AmbiguousLocator,
+    /// Another node or top-layer overlay occluded the target hit-test center.
+    Occluded,
+    /// Observable UI or business state assertion failed.
+    AssertionFailed,
+    /// Bounded monotonic/virtual clock timeout expired before wait predicate held.
+    Timeout,
+    /// Approved retired flow classification.
+    Retired,
+    /// Transient failure that passed on bounded clean retry while keeping attempt #1 failure.
+    Flaky,
+    /// Environment, secret, or fixture blocker prevented execution.
+    Blocked,
+    /// Unsupported schema version, platform, or adapter capability.
+    Unsupported,
+    /// Runtime step, input dispatch, or disabled control error.
+    RuntimeError,
 }
 
 /// Per-step execution status inside `UiE2eResultV1`.
@@ -192,4 +218,71 @@ pub enum UiE2eMigrationStatus {
     Approved,
     /// Migration patch was rejected (e.g. attempted assertion mutation or failed candidate rerun).
     Rejected,
+}
+
+/// Cross-platform E2E target catalog covering all required graphical, mobile, desktop, wearable, mini-app, and terminal targets.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiE2ePlatform {
+    /// Browser WebAssembly target driven through real browser input.
+    Web,
+    /// Android native mobile target.
+    Android,
+    /// Apple iOS phone target (independent from iPadOS).
+    Ios,
+    /// Apple iPadOS tablet target (independent from iOS).
+    IpadOs,
+    /// Microsoft Windows desktop window target.
+    Windows,
+    /// Apple macOS desktop window target.
+    MacOs,
+    /// Linux desktop window target (X11/Wayland).
+    Linux,
+    /// HarmonyOS / OpenHarmony native XComponent target.
+    HarmonyOs,
+    /// Watch-class wearable target (Wear OS / watchOS / HarmonyOS Watch).
+    Wearable,
+    /// MiniApp host runtime target.
+    MiniApp,
+    /// QuickApp host runtime target.
+    QuickApp,
+    /// Interactive PTY terminal TUI target.
+    TerminalTui,
+    /// Piped pure-text CLI target.
+    TerminalCli,
+    /// Deterministic in-process headless runtime (never substituted for real OS/device acceptance).
+    #[default]
+    Headless,
+}
+
+/// Honest execution fidelity classification distinguishing simulated headless runs from real platform hosts.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiE2eExecutionMode {
+    /// In-process headless `App` driving framework-simulated events (fast feedback only).
+    #[default]
+    HeadlessSimulated,
+    /// Real OS window, browser, or physical device input path.
+    RealWindowInput,
+    /// Android/WearOS emulator or Apple Simulator run (distinct from physical device).
+    EmulatorSimulated,
+    /// Interactive PTY terminal TUI session verifying grid cells, focus, and cursor.
+    TerminalPty,
+    /// Piped stdin/stdout/stderr/exit-code pure CLI execution.
+    CliPipe,
+}
+
+/// Four-state honesty verdict for cross-platform adapter execution and release matrix gating.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiE2eAdapterStatus {
+    /// Target platform verified with all required checks satisfied.
+    Pass,
+    /// Target platform reproduced a deterministic regression or assertion failure.
+    Fail,
+    /// Evidence is missing, only headless ran, or target host was unavailable.
+    #[default]
+    Inconclusive,
+    /// Flow or step kind is explicitly unsupported on this platform/adapter.
+    Unsupported,
 }

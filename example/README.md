@@ -21,13 +21,13 @@
 
 ## Overview
 
-Full 15-route cross-platform reference showcase for `euv` + `euv-ui`, featuring Twitter/X-style bottom navigation, home module directory, horizontal swipe routing, live navbar FPS telemetry, gesture-draggable drawers & sheets, VS Code Eva Light/Dark Bold Markdown & Code Studio, 60 FPS 3D ray-traced sandbox, pure-Rust Media Studio, Dynamic WASM OTA, and an interactive 10-scenario Stress Lab.
+Full 15-route cross-platform reference showcase for `euv` + `euv-ui`, featuring zero-drift `EuvBottomNav`, home module directory, horizontal swipe routing, live navbar FPS telemetry, gesture-draggable drawers & sheets, VS Code Eva Light/Dark Bold Markdown & Code Studio, high-refresh interpolated 2D physics & pooled 3D ray-traced sandbox, real GIF89a/MP4 Media Studio, Dynamic WASM OTA, and an interactive 10-scenario Stress Lab.
 
 ## Responsibilities & Module Layout
 
-- `app` — 7-platform bootstrap, responsive shell, bottom navigation, and system-back double-tap exit guard
-- `pages` — 15 lazy `PageRetention::Freeze` showcase pages covering UI, Forms, Overlays, Markdown/Code, Media, 2D/3D Engine, OTA, and Stress Lab
-- `scripts/build/build-web.sh` & `build-theme-variants.sh` — Zero-JS WebAssembly bundle and 17-theme variant packaging
+- `app` — Multi-platform bootstrap across all 13 `PlatformKind` targets, responsive shell, bottom navigation, and system-back double-tap exit guard
+- `pages` & `state` — 15 lazy `PageRetention::Freeze` showcase pages with double-buffered 2D/3D snapshot interpolation, `RenderBufferPool`/`GpuCompositeTarget`, real GIF89a/MP4 decoding, OTA, and Stress Lab
+- `scripts/build/build-*.sh` — Zero-JS WebAssembly, Android/Wear OS, iOS, HarmonyOS, Wearable, MiniApp, QuickApp, and 17-theme variant packaging
 
 ## Installation & Usage
 

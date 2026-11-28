@@ -25,3 +25,15 @@ pub enum TerminalNavAction {
     /// User requested graceful exit via Escape or Ctrl+C.
     ExitRequested,
 }
+
+/// Write outcome returned by batched TUI writer flushes and piped static CLI output helpers.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CliWriteStatus {
+    /// Output payload was written and flushed completely.
+    #[default]
+    Written,
+    /// Downstream pipe closed cleanly (`BrokenPipe`); caller should exit gracefully without panicking.
+    BrokenPipe,
+    /// Another I/O write or flush error occurred; double-buffer swap was withheld and next frame will full-sync.
+    IoError,
+}

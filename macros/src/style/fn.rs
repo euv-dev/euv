@@ -40,7 +40,7 @@ pub(crate) fn is_named_style_def(input: ParseStream<'_>) -> bool {
 ///
 /// # Arguments
 ///
-/// - `ParseStream<'_>` - Token stream inside a `style!` block or function body.
+/// - `ParseStream<'_>` - Token stream inside a `style!` block, named style function, or `view!` `style: { ... }` shorthand.
 ///
 /// # Returns
 ///
@@ -84,20 +84,28 @@ pub(crate) fn parse_style_stmts(body: ParseStream<'_>) -> Result<Vec<StyleStmt>>
     Ok(stmts)
 }
 
-/// Builds the expanded `::euv::Style` expression for a sequence of `StyleStmt` entries.
+/// Builds the expanded `::euv::Style` expression for a sequence of `StyleStmt` entries with optional initial mutations.
 ///
 /// # Arguments
 ///
 /// - `&[StyleStmt]` - Ordered style statements.
-/// - `&str` - Diagnostic context label (function name or `"inline"`).
+/// - `&str` - Diagnostic context label (function name, element tag, or `"inline"`).
+/// - `proc_macro2::TokenStream` - Optional initial statements executed on `__s` before `stmts`.
 ///
 /// # Returns
 ///
 /// - `Result<proc_macro2::TokenStream>` - Expanded zero-allocation `Style` builder expression.
-fn expand_style_body(stmts: &[StyleStmt], scope_label: &str) -> Result<proc_macro2::TokenStream> {
+pub(crate) fn expand_style_body_with_init(
+    stmts: &[StyleStmt],
+    scope_label: &str,
+    init_ops: proc_macro2::TokenStream,
+) -> Result<proc_macro2::TokenStream> {
     let mut seen: HashSet<String> = HashSet::new();
-    let mut ops: Vec<proc_macro2::TokenStream> = Vec::with_capacity(stmts.len());
-    let mut has_mut_ops: bool = false;
+    let mut ops: Vec<proc_macro2::TokenStream> = Vec::with_capacity(stmts.len() + 1);
+    let mut has_mut_ops: bool = !init_ops.is_empty();
+    if has_mut_ops {
+        ops.push(init_ops);
+    }
     for stmt in stmts.iter() {
         match stmt {
             StyleStmt::PropExpr(expr) => {
@@ -110,6 +118,9 @@ fn expand_style_body(stmts: &[StyleStmt], scope_label: &str) -> Result<proc_macr
             StyleStmt::KeyValue { key, value } => {
                 let key_str: String = key.to_string();
                 let kspan: Span = key.span();
+                if key_str == STYLE_KEY_GRID_REMOVED {
+                    return Err(Error::new(kspan, ERR_STYLE_REMOVED_GRID_ALIAS));
+                }
                 if !seen.insert(key_str.clone()) {
                     let msg: String =
                         format!("{ERR_STYLE_DUPLICATE_KEY} `{key_str}` in style! `{scope_label}`");
@@ -266,7 +277,7 @@ fn expand_style_body(stmts: &[StyleStmt], scope_label: &str) -> Result<proc_macr
                             .set_opacity(__euv_opacity.clamp(0.0, 1.0));
                     },
                     STYLE_KEY_Z_INDEX => quote! { __s.get_mut_layout().set_z_index(#value); },
-                    STYLE_KEY_GRID | STYLE_KEY_COLUMNS => quote! {
+                    STYLE_KEY_COLUMNS => quote! {
                         let __euv_cols: u16 = #value;
                         let __euv_cols_layout: &mut ::euv::LayoutStyle = __s.get_mut_layout();
                         if __euv_cols_layout.get_display() != ::euv::Display::None {
@@ -290,7 +301,7 @@ fn expand_style_body(stmts: &[StyleStmt], scope_label: &str) -> Result<proc_macr
                     has_mut_ops = true;
                 }
                 ops.push(quote! {
-                    const _: fn() = ::euv::style_props::#key;
+                    const _: fn() = ::euv::StyleProps::#key;
                     #prop_op
                 });
             }
@@ -316,6 +327,20 @@ fn expand_style_body(stmts: &[StyleStmt], scope_label: &str) -> Result<proc_macr
     }
 }
 
+/// Builds the expanded `::euv::Style` expression for a sequence of `StyleStmt` entries.
+///
+/// # Arguments
+///
+/// - `&[StyleStmt]` - Ordered style statements.
+/// - `&str` - Diagnostic context label (function name or `"inline"`).
+///
+/// # Returns
+///
+/// - `Result<proc_macro2::TokenStream>` - Expanded zero-allocation `Style` builder expression.
+fn expand_style_body(stmts: &[StyleStmt], scope_label: &str) -> Result<proc_macro2::TokenStream> {
+    expand_style_body_with_init(stmts, scope_label, quote! {})
+}
+
 /// Expands `StyleBlockInput` into either named `Style` constructor functions or an inline `Style` expression.
 ///
 /// # Arguments
@@ -327,7 +352,7 @@ fn expand_style_body(stmts: &[StyleStmt], scope_label: &str) -> Result<proc_macr
 /// - `proc_macro2::TokenStream` - Generated Rust tokens.
 pub(crate) fn expand_style(input: StyleBlockInput) -> proc_macro2::TokenStream {
     match input {
-        StyleBlockInput::Inline(stmts) => match expand_style_body(&stmts, "inline") {
+        StyleBlockInput::Inline(stmts) => match expand_style_body(&stmts, STYLE_SCOPE_INLINE) {
             Ok(ts) => ts,
             Err(err) => err.to_compile_error(),
         },
@@ -355,20 +380,20 @@ pub(crate) fn expand_style(input: StyleBlockInput) -> proc_macro2::TokenStream {
     }
 }
 
-/// Expands `TokenBlockInput` into span-preserving typed `const` items.
+/// Expands `DesignTokenBlockInput` into span-preserving typed `const` items.
 ///
 /// # Arguments
 ///
-/// - `TokenBlockInput` - Parsed design token entries.
+/// - `DesignTokenBlockInput` - Parsed design token entries.
 ///
 /// # Returns
 ///
 /// - `proc_macro2::TokenStream` - Generated constant declarations.
-pub(crate) fn expand_tokens(input: TokenBlockInput) -> proc_macro2::TokenStream {
+pub(crate) fn expand_design_tokens(input: DesignTokenBlockInput) -> proc_macro2::TokenStream {
     let items: Vec<proc_macro2::TokenStream> = input
         .entries
         .iter()
-        .map(|entry: &TokenEntry| {
+        .map(|entry: &DesignTokenEntry| {
             let vis: &Visibility = &entry.vis;
             let name: &Ident = &entry.name;
             let ty: &Type = &entry.ty;

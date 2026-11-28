@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "terminal",
+    "os": "Linux 6.8 x86_64",
+    "device": "pty-120x40",
+    "backend": "ansi-tui",
+    "mode": "tui",
+    "execution_kind": "pty"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols"
+  },
+  "tools": [
+    {
+      "name": "heaptrack",
+      "version": "1.5.0",
+      "scope": "native_heap"
+    }
+  ],
+  "workload": {
+    "fixture": "terminal-tui-diff@1",
+    "cycles": 200,
+    "checkpoint": "after_drain"
+  },
+  "status": "pass",
+  "coverage": [
+    {
+      "scope": "native_heap",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "lifecycle_owners",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "gpu_resources",
+      "required": false,
+      "status": "not_applicable",
+      "reason": "terminal TUI backend uses ANSI PTY without GPU surface"
+    },
+    {
+      "scope": "terminal_output",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "metrics": [
+    {
+      "id": "heap.live_bytes",
+      "scope": "native_heap",
+      "unit": "bytes",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 3145728,
+      "after_drain": 3145728,
+      "slope_per_cycle": 0,
+      "evidence_refs": ["e1"],
+      "threshold": {
+        "rule": "max_slope_per_cycle",
+        "value": 1024,
+        "unit": "bytes",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "destroyed_owner.live_objects",
+      "scope": "lifecycle_owners",
+      "unit": "count",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 0,
+      "after_drain": 0,
+      "slope_per_cycle": 0,
+      "evidence_refs": ["e1"],
+      "threshold": {
+        "rule": "max_destroyed_owner_count",
+        "value": 0,
+        "unit": "count",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "terminal.diff_bytes",
+      "scope": "terminal_output",
+      "unit": "bytes",
+      "status": "measured",
+      "window": "idle-frames",
+      "statistic": "max",
+      "value": 0,
+      "samples": 200,
+      "evidence_refs": ["e1"],
+      "threshold": {
+        "rule": "exact",
+        "value": 0,
+        "unit": "bytes",
+        "budget_version": "v1"
+      }
+    }
+  ],
+  "findings": [],
+  "evidence": [
+    {
+      "id": "e1",
+      "artifact": "artifacts/terminal-pty-trace.json",
+      "redacted": true
+    }
+  ]
+}

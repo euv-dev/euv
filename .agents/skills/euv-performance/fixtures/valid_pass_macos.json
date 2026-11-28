@@ -1,0 +1,216 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-11-29T00:00:00Z",
+  "target": {
+    "platform": "macos",
+    "os": "macOS 15.2 arm64",
+    "device": "Apple M3 Max",
+    "backend": "metal",
+    "mode": "native",
+    "execution_kind": "real_device"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols",
+    "version": "0.45.0"
+  },
+  "tools": [
+    {
+      "name": "Instruments-Allocations",
+      "version": "16.2",
+      "scope": "native_heap"
+    },
+    {
+      "name": "euv-resource-counters",
+      "version": "0.45.0",
+      "scope": "lifecycle_owners"
+    }
+  ],
+  "workload": {
+    "fixture": "orders-route-lifecycle@1",
+    "cycles": 50,
+    "checkpoint": "after_drain",
+    "warmup_cycles": 5,
+    "grace_period_ms": 250
+  },
+  "status": "pass",
+  "coverage": [
+    {
+      "scope": "native_heap",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "lifecycle_owners",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "gpu_resources",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "layout_render_cache",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "frame_interaction",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "metrics": [
+    {
+      "id": "heap.live_bytes",
+      "scope": "native_heap",
+      "unit": "bytes",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 18432000,
+      "after_drain": 18440192,
+      "slope_per_cycle": 163.84,
+      "samples": 50,
+      "source": "Instruments-Allocations",
+      "evidence_refs": ["e1"],
+      "threshold": {
+        "rule": "max_slope_per_cycle",
+        "value": 4096,
+        "unit": "bytes",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "destroyed_owner.live_objects",
+      "scope": "lifecycle_owners",
+      "unit": "count",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 0,
+      "after_drain": 0,
+      "slope_per_cycle": 0,
+      "samples": 50,
+      "source": "euv-resource-counters",
+      "evidence_refs": ["e2"],
+      "threshold": {
+        "rule": "max_destroyed_owner_count",
+        "value": 0,
+        "unit": "count",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "gpu.live_allocations",
+      "scope": "gpu_resources",
+      "unit": "count",
+      "status": "measured",
+      "window": "post-fence",
+      "statistic": "live_count",
+      "baseline": 12,
+      "after_drain": 12,
+      "slope_per_cycle": 0,
+      "samples": 50,
+      "source": "metal-fence-tracker",
+      "evidence_refs": ["e2"],
+      "threshold": {
+        "rule": "max_slope_per_cycle",
+        "value": 0,
+        "unit": "count",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "layout.invalidations",
+      "scope": "layout_render_cache",
+      "unit": "count",
+      "status": "measured",
+      "window": "steady-state",
+      "statistic": "total",
+      "value": 120,
+      "samples": 120,
+      "evidence_refs": ["e2"],
+      "threshold": null
+    },
+    {
+      "id": "layout.passes",
+      "scope": "layout_render_cache",
+      "unit": "count",
+      "status": "measured",
+      "window": "steady-state",
+      "statistic": "total",
+      "value": 60,
+      "samples": 60,
+      "evidence_refs": ["e2"],
+      "threshold": null
+    },
+    {
+      "id": "layout.changed_passes",
+      "scope": "layout_render_cache",
+      "unit": "count",
+      "status": "measured",
+      "window": "steady-state",
+      "statistic": "total",
+      "value": 42,
+      "samples": 60,
+      "evidence_refs": ["e2"],
+      "threshold": null
+    },
+    {
+      "id": "layout.changed_nodes_total",
+      "scope": "layout_render_cache",
+      "unit": "count",
+      "status": "measured",
+      "window": "steady-state",
+      "statistic": "total",
+      "value": 126,
+      "samples": 60,
+      "evidence_refs": ["e2"],
+      "threshold": null
+    },
+    {
+      "id": "frame.interval_ms",
+      "scope": "frame_interaction",
+      "unit": "ms",
+      "status": "measured",
+      "window": "steady-state-120hz",
+      "statistic": "p99",
+      "value": 4.2,
+      "samples": 240,
+      "evidence_refs": ["e2"],
+      "threshold": {
+        "rule": "max",
+        "value": 8.33,
+        "unit": "ms",
+        "budget_version": "v1"
+      }
+    }
+  ],
+  "findings": [
+    {
+      "classification": "expected_retained",
+      "owner": "router/frozen_cache",
+      "summary": "2 frozen pages within PageRetention::Freeze cap",
+      "evidence_refs": ["e2"]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "artifact": "artifacts/macos-allocations-summary.json",
+      "redacted": true
+    },
+    {
+      "id": "e2",
+      "artifact": "artifacts/macos-owner-counts.json",
+      "redacted": true
+    }
+  ]
+}

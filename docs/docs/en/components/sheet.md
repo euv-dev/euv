@@ -19,10 +19,14 @@ let on_close = move |_: &UiEvent| {
 };
 let sheet_body: NodeId = view! {
     column {
-        width: Length::Percent(100.0)
-        gap: SPACE_MD
-        text {
+        style: {
             width: Length::Percent(100.0)
+            gap: SPACE_MD
+        }
+        text {
+            style: {
+                width: Length::Percent(100.0)
+            }
             "Hold the top grabber pill: drag down to close or drag up to expand."
         }
         EuvButton {

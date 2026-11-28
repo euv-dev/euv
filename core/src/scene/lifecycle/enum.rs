@@ -22,8 +22,39 @@ pub enum LifecyclePhase {
     Active,
     /// Component or page is hidden with reactive effects suspended (`PageRetention::Freeze`).
     Frozen,
+    /// Cold frozen page evicted under budget pressure while retaining a versioned `PageSnapshot` for deterministic restore.
+    Evicted,
     /// Component detached from the scene graph prior to final disposal.
     Unmounted,
     /// Component scope disposed and resources released.
     Destroyed,
+}
+
+/// Distinct lifecycle boundary event separating OS background, surface loss, and route-level freeze semantics.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum LifecycleBoundaryEvent {
+    /// Host OS moved the application into background execution.
+    OsBackground,
+    /// Host OS returned the application to foreground execution.
+    OsForeground,
+    /// Graphics swapchain/surface was lost while keeping logical page state intact.
+    SurfaceLost {
+        /// Newly invalidated surface generation identifier.
+        surface_generation: u64,
+    },
+    /// Graphics swapchain/surface was recreated ready for full redraw.
+    SurfaceRecreated {
+        /// Newly created surface generation identifier.
+        surface_generation: u64,
+    },
+    /// Application router froze a page under `PageRetention::Freeze`.
+    RouteFreeze {
+        /// Target page identifier being frozen.
+        page_id: u64,
+    },
+    /// Application router resumed a previously frozen or evicted page.
+    RouteResume {
+        /// Target page identifier being resumed.
+        page_id: u64,
+    },
 }

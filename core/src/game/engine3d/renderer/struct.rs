@@ -303,6 +303,20 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) frame_index: u32,
+    /// Last rendered `World3D::world_revision` enabling HUD-only dirty frames to reuse the cached 3D frame.
+    #[get(type(copy))]
+    pub(crate) last_world_revision: u64,
+    /// Quality and viewport configuration fingerprint paired with `last_world_revision`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_quality_fingerprint: u64,
+    /// Number of consecutive static-world TAA accumulation frames completed since the last world change.
+    #[get(type(copy))]
+    pub(crate) taa_accumulated_frames: u32,
+    /// Total HUD-only dirty frames satisfied from the cached 3D framebuffer without re-rasterizing.
+    #[get(type(copy))]
+    pub(crate) cached_world_reuses: u64,
     /// Last rendered internal width.
     #[get(type(copy))]
     pub(crate) width: u32,

@@ -24,7 +24,8 @@ Reproducible CPU, layout, reactivity, virtual list, batch mutation, WASM OTA hot
 ## Responsibilities & Module Layout
 
 - `suite` — Deterministic 27-benchmark release suite covering signal diamond propagation, O(1) `Selector` switching, clean-subtree layout caching, software/hardware/GPU rendering, 100k-row virtual scrolling, WASM OTA hot-swap, and 3D ray-tracing
-- `stress` — Opt-in `--stress-matrix` verification harness measuring tail percentiles (`p50`/`p95`/`p99`/`max`), 144Hz/60Hz over-budget frame counts, interleaved A/B partial-layout damage bit-exact parity, window resize reflow, and Terminal TUI cell-diff/idle flush invariants
+- `stress` — Opt-in `--stress-matrix` verification harness measuring tail percentiles (`p50`/`p95`/`p99`/`max`), 144Hz/60Hz over-budget frame counts, interleaved A/B partial-layout damage bit-exact parity, window resize reflow, and double-buffered Terminal TUI cell-diff/idle flush invariants
+- `observability` — `--observability-json` emitter producing `report-v1.schema.json` JSON validated by `.agents/skills/euv-performance/scripts/validate_report.py`
 - `scripts/bench/run-stress-report.py` — Canonical zero-dependency runner aggregating N warmed release runs, verifying `--stress-matrix` and `euv-automation` release tests, enforcing performance budgets, and atomically updating the single latest report at `performance/BENCHMARK_REPORT.md` (`--write-report`)
 - `scripts/bench/stress-bench.sh` — Backward-compatible shell wrapper invoking `scripts/bench/run-stress-report.py`
 

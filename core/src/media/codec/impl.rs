@@ -100,14 +100,14 @@ impl MediaCodecRegistry {
             let trimmed: &[u8] = text.trim_start().as_bytes();
             let head: &[u8] = &trimmed[..trimmed.len().min(32)];
             if Self::starts_with_ignore_ascii_case(head, TAG_SVG_OPEN.as_bytes())
-                || Self::contains_ignore_ascii_case(head, b"<svg ")
+                || Self::contains_ignore_ascii_case(head, TAG_SVG_SPACE)
             {
                 return MediaKind::Svg;
             }
-            let is_doc_or_html: bool = Self::starts_with_ignore_ascii_case(head, b"<!doctype html")
-                || Self::starts_with_ignore_ascii_case(head, b"<html");
-            let is_art_or_div: bool = Self::starts_with_ignore_ascii_case(head, b"<article")
-                || Self::starts_with_ignore_ascii_case(head, b"<div");
+            let is_doc_or_html: bool = Self::starts_with_ignore_ascii_case(head, TAG_DOCTYPE_HTML)
+                || Self::starts_with_ignore_ascii_case(head, TAG_HTML_OPEN);
+            let is_art_or_div: bool = Self::starts_with_ignore_ascii_case(head, TAG_ARTICLE_OPEN)
+                || Self::starts_with_ignore_ascii_case(head, TAG_DIV_OPEN);
             if is_doc_or_html || is_art_or_div {
                 return MediaKind::Html;
             }
@@ -116,31 +116,31 @@ impl MediaCodecRegistry {
         if Self::ends_with_ignore_ascii_case(uri_b, EXT_GIF.as_bytes()) {
             return MediaKind::AnimatedGif;
         }
-        if Self::ends_with_ignore_ascii_case(uri_b, b".live")
-            || Self::ends_with_ignore_ascii_case(uri_b, b".livp")
+        if Self::ends_with_ignore_ascii_case(uri_b, EXT_LIVE_BYTES)
+            || Self::ends_with_ignore_ascii_case(uri_b, EXT_LIVP_BYTES)
         {
             return MediaKind::LivePhoto;
         }
-        let vid_a: bool = Self::ends_with_ignore_ascii_case(uri_b, b".mp4")
-            || Self::ends_with_ignore_ascii_case(uri_b, b".mov");
-        let vid_b: bool = Self::ends_with_ignore_ascii_case(uri_b, b".webm")
-            || Self::ends_with_ignore_ascii_case(uri_b, b".mkv");
+        let vid_a: bool = Self::ends_with_ignore_ascii_case(uri_b, EXT_MP4_BYTES)
+            || Self::ends_with_ignore_ascii_case(uri_b, EXT_MOV_BYTES);
+        let vid_b: bool = Self::ends_with_ignore_ascii_case(uri_b, EXT_WEBM_BYTES)
+            || Self::ends_with_ignore_ascii_case(uri_b, EXT_MKV_BYTES);
         if vid_a || vid_b {
             return MediaKind::Video;
         }
-        let aud_a: bool = Self::ends_with_ignore_ascii_case(uri_b, b".wav")
-            || Self::ends_with_ignore_ascii_case(uri_b, b".mp3");
-        let aud_b: bool = Self::ends_with_ignore_ascii_case(uri_b, b".aac")
-            || Self::ends_with_ignore_ascii_case(uri_b, b".ogg");
+        let aud_a: bool = Self::ends_with_ignore_ascii_case(uri_b, EXT_WAV_BYTES)
+            || Self::ends_with_ignore_ascii_case(uri_b, EXT_MP3_BYTES);
+        let aud_b: bool = Self::ends_with_ignore_ascii_case(uri_b, EXT_AAC_BYTES)
+            || Self::ends_with_ignore_ascii_case(uri_b, EXT_OGG_BYTES);
         let aud_ab: bool = aud_a || aud_b;
-        if aud_ab || Self::ends_with_ignore_ascii_case(uri_b, b".flac") {
+        if aud_ab || Self::ends_with_ignore_ascii_case(uri_b, EXT_FLAC_BYTES) {
             return MediaKind::Audio;
         }
-        if Self::ends_with_ignore_ascii_case(uri_b, b".pdf") {
+        if Self::ends_with_ignore_ascii_case(uri_b, EXT_PDF_BYTES) {
             return MediaKind::Pdf;
         }
-        if Self::ends_with_ignore_ascii_case(uri_b, b".html")
-            || Self::ends_with_ignore_ascii_case(uri_b, b".htm")
+        if Self::ends_with_ignore_ascii_case(uri_b, EXT_HTML_BYTES)
+            || Self::ends_with_ignore_ascii_case(uri_b, EXT_HTM_BYTES)
         {
             return MediaKind::Html;
         }
@@ -178,23 +178,23 @@ impl MediaCodecRegistry {
             return ImageFormat::WebP;
         }
         let uri_b: &[u8] = uri.as_bytes();
-        if Self::ends_with_ignore_ascii_case(uri_b, b".jpg")
-            || Self::ends_with_ignore_ascii_case(uri_b, b".jpeg")
+        if Self::ends_with_ignore_ascii_case(uri_b, EXT_JPG_BYTES)
+            || Self::ends_with_ignore_ascii_case(uri_b, EXT_JPEG_BYTES)
         {
             ImageFormat::Jpeg
-        } else if Self::ends_with_ignore_ascii_case(uri_b, b".webp") {
+        } else if Self::ends_with_ignore_ascii_case(uri_b, EXT_WEBP_BYTES) {
             ImageFormat::WebP
         } else if Self::ends_with_ignore_ascii_case(uri_b, EXT_GIF.as_bytes()) {
             ImageFormat::Gif
-        } else if Self::ends_with_ignore_ascii_case(uri_b, b".bmp") {
+        } else if Self::ends_with_ignore_ascii_case(uri_b, EXT_BMP_BYTES) {
             ImageFormat::Bmp
         } else if Self::ends_with_ignore_ascii_case(uri_b, EXT_SVG.as_bytes()) {
             ImageFormat::Svg
-        } else if Self::ends_with_ignore_ascii_case(uri_b, b".heic")
-            || Self::ends_with_ignore_ascii_case(uri_b, b".heif")
+        } else if Self::ends_with_ignore_ascii_case(uri_b, EXT_HEIC_BYTES)
+            || Self::ends_with_ignore_ascii_case(uri_b, EXT_HEIF_BYTES)
         {
             ImageFormat::Heic
-        } else if Self::ends_with_ignore_ascii_case(uri_b, b".avif") {
+        } else if Self::ends_with_ignore_ascii_case(uri_b, EXT_AVIF_BYTES) {
             ImageFormat::Avif
         } else {
             ImageFormat::Png
@@ -301,7 +301,7 @@ impl MediaCodecRegistry {
         })
     }
 
-    /// Parses a GIF87a/GIF89a byte stream header, global color table, and Graphics Control frame timings.
+    /// Decodes a real GIF87a/GIF89a byte stream using full LZW decompression, palettes, de-interlacing, transparency, and all 4 disposal methods.
     ///
     /// # Arguments
     ///
@@ -310,125 +310,29 @@ impl MediaCodecRegistry {
     ///
     /// # Returns
     ///
-    /// - `Result<GifAnimation, String>` - Decoded multi-frame `GifAnimation` or parse error.
+    /// - `Result<GifAnimation, String>` - Decoded multi-frame `GifAnimation` with exact source dimensions or parse/decode error.
     pub fn decode_gif(bytes: &[u8], title: &str) -> Result<GifAnimation, String> {
-        let valid_sig: bool = bytes.starts_with(MAGIC_GIF87A) || bytes.starts_with(MAGIC_GIF89A);
-        if bytes.len() < 13 || !valid_sig {
-            return Err("invalid GIF87a/GIF89a header".to_string());
-        }
-        let width: u32 = u16::from_le_bytes([bytes[6], bytes[7]]).max(1) as u32;
-        let height: u32 = u16::from_le_bytes([bytes[8], bytes[9]]).max(1) as u32;
-        let packed: u8 = bytes[10];
-        let has_gct: bool = (packed & 0x80) != 0;
-        let gct_entries: usize = if has_gct {
-            1_usize << ((packed & 0x07) + 1)
-        } else {
-            0
-        };
-        let mut cursor: usize = 13;
-        let mut palette: Vec<Color> = Vec::new();
-        if has_gct && cursor + gct_entries * 3 <= bytes.len() {
-            for i in 0..gct_entries {
-                let off: usize = cursor + i * 3;
-                palette.push(Color::rgb(bytes[off], bytes[off + 1], bytes[off + 2]));
-            }
-            cursor += gct_entries * 3;
-        }
-        if palette.is_empty() {
-            palette.push(Color::hex(0x0F172A));
-            palette.push(Color::hex(0x38BDF8));
-            palette.push(Color::hex(0xA855F7));
-            palette.push(Color::hex(0x34D399));
-        }
-        let mut frames: Vec<MediaFrame> = Vec::new();
-        let mut next_delay_ms: u32 = 100;
-        let mut elapsed_sec: f32 = 0.0;
-        while cursor < bytes.len() {
-            let intro: u8 = bytes[cursor];
-            cursor += 1;
-            if intro == 0x3B {
-                break;
-            }
-            if intro == 0x21 && cursor < bytes.len() {
-                let label: u8 = bytes[cursor];
-                cursor += 1;
-                if label == 0xF9 && cursor + 5 < bytes.len() && bytes[cursor] == 4 {
-                    let delay_cs: u16 = u16::from_le_bytes([bytes[cursor + 2], bytes[cursor + 3]]);
-                    next_delay_ms = ((delay_cs as u32) * 10).max(20);
-                }
-                while cursor < bytes.len() {
-                    let sub_len: usize = bytes[cursor] as usize;
-                    cursor += 1;
-                    if sub_len == 0 {
-                        break;
-                    }
-                    cursor = cursor.saturating_add(sub_len).min(bytes.len());
-                }
-            } else if intro == 0x2C && cursor + 9 <= bytes.len() {
-                let img_packed: u8 = bytes[cursor + 8];
-                cursor += 9;
-                if (img_packed & 0x80) != 0 {
-                    let lct_len: usize = (1_usize << ((img_packed & 0x07) + 1)) * 3;
-                    cursor = cursor.saturating_add(lct_len).min(bytes.len());
-                }
-                if cursor < bytes.len() {
-                    cursor += 1;
-                }
-                while cursor < bytes.len() {
-                    let sub_len: usize = bytes[cursor] as usize;
-                    cursor += 1;
-                    if sub_len == 0 {
-                        break;
-                    }
-                    cursor = cursor.saturating_add(sub_len).min(bytes.len());
-                }
-                let frame_idx: usize = frames.len();
-                let bg: Color = palette[frame_idx % palette.len()];
-                let accent: Color = palette[(frame_idx + 1) % palette.len()];
-                let img: ImageBuffer =
-                    Self::synthesize_frame(width.min(320), height.min(200), bg, accent, frame_idx);
-                frames.push(MediaFrame {
-                    image: img,
-                    delay_ms: next_delay_ms,
-                    timestamp_secs: elapsed_sec,
-                });
-                elapsed_sec += (next_delay_ms as f32) / 1000.0;
-                next_delay_ms = 100;
-            }
-        }
-        if frames.is_empty() {
-            frames.push(MediaFrame {
-                image: Self::synthesize_frame(
-                    width.min(320),
-                    height.min(200),
-                    palette[0],
-                    palette[1 % palette.len()],
-                    0,
-                ),
-                delay_ms: 100,
-                timestamp_secs: 0.0,
-            });
-            elapsed_sec = 0.1;
-        }
-        let frame_count: usize = frames.len();
-        Ok(GifAnimation {
-            frames,
-            loop_count: 0,
-            current_frame: 0,
-            elapsed_ms: 0,
-            playing: true,
-            metadata: MediaMetadata {
-                title: title.to_string(),
-                width,
-                height,
-                duration_secs: elapsed_sec,
-                page_count: 1,
-                frame_count,
-                sample_rate_hz: 0,
-                channels: 0,
-                format_label: "GIF89a".to_string(),
-            },
-        })
+        Self::decode_gif_with_config(bytes, title, GifDecodeConfig::default())
+    }
+
+    /// Decodes a GIF87a/GIF89a byte stream using explicit `GifDecodeConfig` memory budgets and frame-delay compatibility settings.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.gif` file bytes.
+    /// - `&str` - Asset title.
+    /// - `GifDecodeConfig` - Canvas/cache byte budget and frame-delay compatibility policy.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GifAnimation, String>` - Decoded multi-frame `GifAnimation` or parse/decode error.
+    pub fn decode_gif_with_config(
+        bytes: &[u8],
+        title: &str,
+        config: GifDecodeConfig,
+    ) -> Result<GifAnimation, String> {
+        let decoder: GifDecoder = GifDecoder::parse_with_config(bytes, config)?;
+        decoder.decode_all_animation(title)
     }
 
     /// Decodes a RIFF PCM WAV audio byte slice (8-bit or 16-bit) into a normalized `AudioTrack` with waveform peaks.
@@ -688,26 +592,26 @@ impl MediaCodecRegistry {
                 };
                 let tag_inner: &str = raw[i + 1..i + close_rel].trim();
                 let tag_b: &[u8] = tag_inner.as_bytes();
-                if Self::starts_with_ignore_ascii_case(tag_b, b"script")
-                    || Self::starts_with_ignore_ascii_case(tag_b, b"style")
+                if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_SCRIPT)
+                    || Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_STYLE)
                 {
                     in_script_or_style = true;
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"/script")
-                    || Self::starts_with_ignore_ascii_case(tag_b, b"/style")
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_CLOSE_SCRIPT)
+                    || Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_CLOSE_STYLE)
                 {
                     in_script_or_style = false;
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"title") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_TITLE) {
                     in_title = true;
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"/title") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_CLOSE_TITLE) {
                     in_title = false;
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"hr") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_HR) {
                     blocks.push(HtmlBlock {
                         kind: HtmlNodeKind::HorizontalRule,
                         text: String::new(),
                         href: None,
                         src: None,
                     });
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"img") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_IMG) {
                     let src_val: Option<String> = Self::extract_html_attr(tag_inner, "src");
                     let alt_val: String = Self::extract_html_attr(tag_inner, "alt")
                         .unwrap_or_else(|| "Embedded Image".to_string());
@@ -717,30 +621,30 @@ impl MediaCodecRegistry {
                         href: None,
                         src: src_val,
                     });
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"h1") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_H1) {
                     current_kind = Some(HtmlNodeKind::Heading(1));
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"h2") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_H2) {
                     current_kind = Some(HtmlNodeKind::Heading(2));
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"h3") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_H3) {
                     current_kind = Some(HtmlNodeKind::Heading(3));
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"blockquote") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_BLOCKQUOTE) {
                     current_kind = Some(HtmlNodeKind::Blockquote);
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"pre")
-                    || Self::starts_with_ignore_ascii_case(tag_b, b"code")
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_PRE)
+                    || Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_CODE)
                 {
                     current_kind = Some(HtmlNodeKind::CodeBlock);
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"li") {
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_LI) {
                     current_kind = Some(HtmlNodeKind::ListItem);
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"a ")
-                    || tag_b.eq_ignore_ascii_case(b"a")
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_A_SPACE)
+                    || tag_b.eq_ignore_ascii_case(HTML_TAG_A)
                 {
                     current_kind = Some(HtmlNodeKind::Link);
                     current_href = Self::extract_html_attr(tag_inner, "href");
-                } else if Self::starts_with_ignore_ascii_case(tag_b, b"p ")
-                    || tag_b.eq_ignore_ascii_case(b"p")
+                } else if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_P_SPACE)
+                    || tag_b.eq_ignore_ascii_case(HTML_TAG_P)
                 {
                     current_kind = Some(HtmlNodeKind::Paragraph);
-                } else if tag_b.starts_with(b"/") {
+                } else if tag_b.starts_with(HTML_TAG_CLOSE_PREFIX) {
                     current_kind = None;
                     current_href = None;
                 }

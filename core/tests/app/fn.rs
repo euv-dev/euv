@@ -1908,7 +1908,7 @@ fn horizontal_code_block_drag_past_edge_never_triggers_route_swipe_or_parent_scr
     ));
     assert_eq!(
         app.active_gesture(),
-        ActiveGesture::HorizontalScroll(inner_id)
+        ActiveGesture::HorizontalScroll(outer_id)
     );
     assert_eq!(
         app.get_context().get_swipe_drag_offset().get_untracked(),
@@ -1942,8 +1942,85 @@ fn horizontal_code_block_drag_past_edge_never_triggers_route_swipe_or_parent_scr
         },
         (0.0, 0.0),
     );
-    assert!(inner_x > 100.0);
-    assert_eq!(outer_x, 0.0);
+    assert!((inner_x - 140.0).abs() <= 1.0);
+    assert!(outer_x > 100.0);
+    assert_eq!(
+        app.get_context().get_swipe_drag_offset().get_untracked(),
+        0.0
+    );
+    assert!(app.get_context().get_gesture().get_untracked().is_none());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(inner_id, Point::default());
+            tree.set_scroll_offset(outer_id, Point::default());
+            if let Some(n) = tree.get_node_mut(inner_id) {
+                n.get_mut_style()
+                    .get_mut_paint()
+                    .set_stop_scroll_propagation(true);
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            Point::new(320.0, 100.0),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            Point::new(20.0, 100.0),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    assert_eq!(
+        app.active_gesture(),
+        ActiveGesture::HorizontalScroll(inner_id)
+    );
+    assert_eq!(
+        app.get_context().get_swipe_drag_offset().get_untracked(),
+        0.0
+    );
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            Point::new(20.0, 100.0),
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let (locked_inner_x, locked_outer_x): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(inner_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+                tree.get_node(outer_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((locked_inner_x - 140.0).abs() <= 1.0);
+    assert_eq!(locked_outer_x, 0.0);
     assert_eq!(
         app.get_context().get_swipe_drag_offset().get_untracked(),
         0.0
@@ -2260,4 +2337,1180 @@ fn newly_created_subtree_text_updates_never_skip_frames_after_initial_layout() {
     let f3: FrameStats = app.step_frame().unwrap();
     assert!(f3.get_pixels_shaded() > 0);
     assert_ne!(f3.get_frame_hash(), f2.get_frame_hash());
+}
+
+#[test]
+fn scroll_chaining_rule_a_non_scrollable_nested_container_bubbles_wheel_and_touch_to_parent() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let outer_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_no_ov_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let outer_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_h_no_ov_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let ov_c: Rc<Cell<NodeId>> = Rc::clone(&outer_v_cell);
+    let in_c: Rc<Cell<NodeId>> = Rc::clone(&inner_no_ov_cell);
+    let oh_c: Rc<Cell<NodeId>> = Rc::clone(&outer_h_cell);
+    let ih_c: Rc<Cell<NodeId>> = Rc::clone(&inner_h_no_ov_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(320.0)),
+        );
+        let outer_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(180.0)),
+        );
+        let inner_no_ov: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(120.0)),
+        );
+        let short_child: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(360.0))
+                .height(Length::Px(60.0))
+                .background(Color::hex(0x334155)),
+        );
+        let tall_filler: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(400.0))
+                .height(Length::Px(500.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        ctx.append(inner_no_ov, short_child);
+        ctx.append_many(outer_v, &[inner_no_ov, tall_filler]);
+        let outer_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .row()
+                .width(Length::Px(400.0))
+                .height(Length::Px(140.0)),
+        );
+        let inner_h_no_ov: NodeId = ctx.scroll_view(
+            Style::default()
+                .row()
+                .width(Length::Px(300.0))
+                .height(Length::Px(120.0)),
+        );
+        let narrow_child: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(180.0))
+                .height(Length::Px(100.0))
+                .background(Color::hex(0x475569)),
+        );
+        let wide_filler: NodeId = ctx.view(
+            Style::default()
+                .min_width(Length::Px(600.0))
+                .height(Length::Px(120.0))
+                .background(Color::hex(0x0F172A)),
+        );
+        ctx.append(inner_h_no_ov, narrow_child);
+        ctx.append_many(outer_h, &[inner_h_no_ov, wide_filler]);
+        ctx.append_many(root, &[outer_v, outer_h]);
+        ov_c.set(outer_v);
+        in_c.set(inner_no_ov);
+        oh_c.set(outer_h);
+        ih_c.set(inner_h_no_ov);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let outer_v: NodeId = outer_v_cell.get();
+    let inner_no_ov: NodeId = inner_no_ov_cell.get();
+    let outer_h: NodeId = outer_h_cell.get();
+    let inner_h_no_ov: NodeId = inner_h_no_ov_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 50.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 80.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (ov_y1, in_y1): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+                tree.get_node(inner_no_ov)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((ov_y1 - 80.0).abs() <= 0.5);
+    assert!(in_y1.abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(11, 100.0, 20.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(11, 100.0, 80.0),
+    ));
+    assert_eq!(app.active_gesture(), ActiveGesture::VerticalScroll(outer_v));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(11, 100.0, 80.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let ov_y2: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(outer_v)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!(ov_y2 < ov_y1 - 30.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 240.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(90.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (oh_x1, ih_x1): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_h)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+                tree.get_node(inner_h_no_ov)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((oh_x1 - 90.0).abs() <= 0.5);
+    assert!(ih_x1.abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(12, 160.0, 240.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(12, 80.0, 240.0),
+    ));
+    assert_eq!(
+        app.active_gesture(),
+        ActiveGesture::HorizontalScroll(outer_h)
+    );
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(12, 80.0, 240.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let oh_x2: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(outer_h)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x()
+        },
+        0.0,
+    );
+    assert!(oh_x2 > oh_x1 + 50.0);
+}
+
+#[test]
+fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_partial_delta_handoff()
+{
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 400).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let outer_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_h_in_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let outer_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_v_in_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let ov_c: Rc<Cell<NodeId>> = Rc::clone(&outer_v_cell);
+    let iv_c: Rc<Cell<NodeId>> = Rc::clone(&inner_v_cell);
+    let ihv_c: Rc<Cell<NodeId>> = Rc::clone(&inner_h_in_v_cell);
+    let oh_c: Rc<Cell<NodeId>> = Rc::clone(&outer_h_cell);
+    let ih_c: Rc<Cell<NodeId>> = Rc::clone(&inner_h_cell);
+    let ivh_c: Rc<Cell<NodeId>> = Rc::clone(&inner_v_in_h_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(400.0)),
+        );
+        let outer_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(200.0)),
+        );
+        let top_pad: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(400.0))
+                .height(Length::Px(60.0)),
+        );
+        let inner_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(80.0)),
+        );
+        let inner_v_content: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(380.0))
+                .height(Length::Px(180.0))
+                .background(Color::hex(0x334155)),
+        );
+        ctx.append(inner_v, inner_v_content);
+        let inner_h_in_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .row()
+                .width(Length::Px(400.0))
+                .height(Length::Px(60.0)),
+        );
+        let wide_strip: NodeId = ctx.view(
+            Style::default()
+                .min_width(Length::Px(700.0))
+                .height(Length::Px(50.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        ctx.append(inner_h_in_v, wide_strip);
+        let bottom_pad: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(400.0))
+                .height(Length::Px(400.0)),
+        );
+        ctx.append_many(outer_v, &[top_pad, inner_v, inner_h_in_v, bottom_pad]);
+        let outer_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .row()
+                .width(Length::Px(400.0))
+                .height(Length::Px(200.0)),
+        );
+        let left_pad: NodeId = ctx.view(
+            Style::default()
+                .min_width(Length::Px(80.0))
+                .height(Length::Px(180.0)),
+        );
+        let inner_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .row()
+                .width(Length::Px(160.0))
+                .height(Length::Px(180.0)),
+        );
+        let inner_h_content: NodeId = ctx.view(
+            Style::default()
+                .min_width(Length::Px(260.0))
+                .height(Length::Px(160.0))
+                .background(Color::hex(0x475569)),
+        );
+        ctx.append(inner_h, inner_h_content);
+        let inner_v_in_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(160.0))
+                .height(Length::Px(180.0)),
+        );
+        let tall_strip: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(140.0))
+                .height(Length::Px(360.0))
+                .background(Color::hex(0x0F172A)),
+        );
+        ctx.append(inner_v_in_h, tall_strip);
+        let right_pad: NodeId = ctx.view(
+            Style::default()
+                .min_width(Length::Px(500.0))
+                .height(Length::Px(180.0)),
+        );
+        ctx.append_many(outer_h, &[left_pad, inner_h, inner_v_in_h, right_pad]);
+        ctx.append_many(root, &[outer_v, outer_h]);
+        ov_c.set(outer_v);
+        iv_c.set(inner_v);
+        ihv_c.set(inner_h_in_v);
+        oh_c.set(outer_h);
+        ih_c.set(inner_h);
+        ivh_c.set(inner_v_in_h);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let outer_v: NodeId = outer_v_cell.get();
+    let inner_v: NodeId = inner_v_cell.get();
+    let inner_h_in_v: NodeId = inner_h_in_v_cell.get();
+    let outer_h: NodeId = outer_h_cell.get();
+    let inner_h: NodeId = inner_h_cell.get();
+    let inner_v_in_h: NodeId = inner_v_in_h_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(outer_v, Point::new(0.0, 50.0));
+            tree.set_scroll_offset(outer_h, Point::new(60.0, 0.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let iv_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(inner_v).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(iv_pt.get_x(), iv_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -30.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (ov_y, iv_y): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+                tree.get_node(inner_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((iv_y - 0.0).abs() <= 0.5);
+    assert!((ov_y - 20.0).abs() <= 0.5);
+    let iv_pt2: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(inner_v).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(iv_pt2.get_x(), iv_pt2.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 40.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (ov_mid, iv_mid): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+                tree.get_node(inner_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((iv_mid - 40.0).abs() <= 0.5);
+    assert!((ov_mid - 20.0).abs() <= 0.5);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 110.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (ov_after_partial, iv_at_max): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+                tree.get_node(inner_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((iv_at_max - 100.0).abs() <= 0.5);
+    assert!((ov_after_partial - 70.0).abs() <= 0.5);
+    let iv_pt3: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(inner_v).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(iv_pt3.get_x(), iv_pt3.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 30.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let ov_after_bottom: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(outer_v)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!((ov_after_bottom - 100.0).abs() <= 0.5);
+    let ihv_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(inner_h_in_v).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(ihv_pt.get_x(), ihv_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 50.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (ov_cross, ihv_x): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+                tree.get_node(inner_h_in_v)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((ov_cross - 150.0).abs() <= 0.5);
+    assert!(ihv_x.abs() <= 0.01);
+    let ih_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(inner_h).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(ih_pt.get_x(), ih_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(-25.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (oh_left, ih_left): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_h)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+                tree.get_node(inner_h)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!(ih_left.abs() <= 0.5);
+    assert!((oh_left - 35.0).abs() <= 0.5);
+    let ih_pt2: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(inner_h).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(ih_pt2.get_x(), ih_pt2.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(140.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (oh_right, ih_right): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_h)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+                tree.get_node(inner_h)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((ih_right - 100.0).abs() <= 0.5);
+    assert!((oh_right - 75.0).abs() <= 0.5);
+    let ivh_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(inner_v_in_h).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(ivh_pt.get_x(), ivh_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(45.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (oh_cross, ivh_y): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(outer_h)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x(),
+                tree.get_node(inner_v_in_h)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((oh_cross - 120.0).abs() <= 0.5);
+    assert!(ivh_y.abs() <= 0.01);
+}
+
+#[test]
+fn scroll_chaining_touch_boundary_handoff_smooth_wheel_overlay_barrier_and_resize_clamp() {
+    reset_reactive_runtime();
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(360, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let portal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let oc: Rc<Cell<NodeId>> = Rc::clone(&outer_cell);
+    let ic: Rc<Cell<NodeId>> = Rc::clone(&inner_cell);
+    let pc: Rc<Cell<NodeId>> = Rc::clone(&portal_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0)),
+        );
+        let outer: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0)),
+        );
+        let inner: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(140.0)),
+        );
+        let inner_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(220.0))
+                .background(Color::hex(0x334155)),
+        );
+        ctx.append(inner, inner_body);
+        let outer_filler: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(600.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        ctx.append_many(outer, &[inner, outer_filler]);
+        let mut portal_st: Style = Style::default();
+        portal_st
+            .get_mut_layout()
+            .set_display(Display::None)
+            .set_position(Position::Fixed)
+            .set_top(Some(0.0))
+            .set_left(Some(0.0))
+            .set_width(Length::Percent(100.0))
+            .set_height(Length::Percent(100.0))
+            .set_z_index(100);
+        portal_st
+            .get_mut_paint()
+            .set_background(Some(Color::rgba(0, 0, 0, 140)));
+        let portal: NodeId = ctx.get_scene().with_write(
+            |tree: &mut SceneTree| tree.create_portal(portal_st),
+            NodeId::default(),
+        );
+        ctx.append_many(root, &[outer, portal]);
+        oc.set(outer);
+        ic.set(inner);
+        pc.set(portal);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let outer: NodeId = outer_cell.get();
+    let inner: NodeId = inner_cell.get();
+    let portal: NodeId = portal_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(21, 180.0, 120.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(21, 180.0, 60.0),
+    ));
+    assert_eq!(app.active_gesture(), ActiveGesture::VerticalScroll(inner));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(21, 180.0, 0.0),
+    ));
+    assert_eq!(app.active_gesture(), ActiveGesture::VerticalScroll(outer));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(21, 180.0, 0.0),
+    ));
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (inner_y_touch, outer_y_touch): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(inner)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+                tree.get_node(outer)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((inner_y_touch - 80.0).abs() <= 1.0);
+    assert!(outer_y_touch > 25.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(inner, Point::new(0.0, 50.0));
+            tree.set_scroll_offset(outer, Point::new(0.0, 0.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(180.0, 70.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..45 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (inner_smooth, outer_smooth): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(inner)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+                tree.get_node(outer)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y(),
+            )
+        },
+        (0.0, 0.0),
+    );
+    assert!((inner_smooth - 80.0).abs() <= 1.0);
+    assert!(outer_smooth > 70.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(portal) {
+                n.get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
+            }
+            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            let dirty_all: u16 = dirty_l | DIRTY_PAINT;
+            tree.mark_dirty(portal, dirty_all);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(180.0, 160.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let outer_behind_portal: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(outer)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!((outer_behind_portal - outer_smooth).abs() <= 0.5);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(portal) {
+                n.get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::None);
+            }
+            tree.set_scroll_offset(outer, Point::new(0.0, 420.0));
+            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            let dirty_all: u16 = dirty_l | DIRTY_PAINT;
+            tree.mark_dirty(portal, dirty_all);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.queue_window_command(WindowCommand::SetSize(wid, 360, 680));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 360, 680, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (clamped_y, new_max_y): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let lbox: LayoutBox = tree.get_node(outer).unwrap().get_layout_box();
+            let max_y: f32 = (lbox.get_content_size().get_height()
+                - lbox.get_content_bounds().get_height())
+            .max(0.0);
+            (lbox.get_scroll_offset().get_y(), max_y)
+        },
+        (0.0, 0.0),
+    );
+    assert!(new_max_y < 100.0);
+    assert!(clamped_y <= new_max_y + 0.5);
+}
+
+#[test]
+fn surface_present_distinguishes_skip_submit_failure_and_auto_retries_same_generation() {
+    struct FailOncePlatform {
+        inner: HeadlessPlatform,
+        remaining_failures: u32,
+    }
+    impl WindowController for FailOncePlatform {
+        fn apply_command(&mut self, command: WindowCommand) -> Result<(), PlatformError> {
+            self.inner.apply_command(command)
+        }
+    }
+    impl PlatformBackend for FailOncePlatform {
+        fn kind(&self) -> PlatformKind {
+            self.inner.kind()
+        }
+        fn capabilities(&self) -> PlatformCapabilities {
+            self.inner.capabilities()
+        }
+        fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
+            self.inner.create_window(config)
+        }
+        fn window_state(&self, id: WindowId) -> Option<WindowState> {
+            self.inner.window_state(id)
+        }
+        fn raw_window_handle(&self, id: WindowId) -> RawWindowHandle {
+            self.inner.raw_window_handle(id)
+        }
+        fn poll_events(&mut self) -> Vec<WindowEvent> {
+            self.inner.poll_events()
+        }
+        fn present_framebuffer(
+            &mut self,
+            window_id: WindowId,
+            framebuffer: &Framebuffer,
+        ) -> Result<(), PlatformError> {
+            if self.remaining_failures > 0 {
+                self.remaining_failures -= 1;
+                return Err(PlatformError::SurfaceError(
+                    "transient swapchain timeout".to_string(),
+                ));
+            }
+            self.inner.present_framebuffer(window_id, framebuffer)
+        }
+        fn read_clipboard(&self) -> Option<String> {
+            self.inner.read_clipboard()
+        }
+        fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError> {
+            self.inner.write_clipboard(text)
+        }
+        fn system_theme(&self) -> ThemeMode {
+            self.inner.system_theme()
+        }
+    }
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(320, 200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(FailOncePlatform {
+        inner: HeadlessPlatform::default(),
+        remaining_failures: 1,
+    });
+    let mut app: App = App::with_platform(cfg, backend).unwrap();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Px(120.0))
+                .height(Length::Px(60.0))
+                .background(Color::rgb(59, 130, 246)),
+        )
+    });
+    let first_res: Result<FrameStats, PlatformError> = app.step_frame();
+    assert!(first_res.is_err());
+    assert_eq!(
+        app.last_frame_telemetry().get_submit_outcome(),
+        FrameSubmitOutcome::SubmitFailed
+    );
+    assert!(app.get_surface_present().should_retry_same_generation());
+    assert!(
+        app.last_frame_telemetry()
+            .present_timestamp_ns_sample()
+            .is_none()
+    );
+    let retry_stats: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        retry_stats.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+    assert!(!app.get_surface_present().should_retry_same_generation());
+    assert!(
+        app.last_frame_telemetry()
+            .present_timestamp_ns_sample()
+            .is_some()
+    );
+    assert!(
+        app.last_frame_telemetry()
+            .completed_frame_rate_hz_sample()
+            .is_some()
+    );
+    let idle_stats: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        idle_stats.get_submit_outcome(),
+        FrameSubmitOutcome::SkippedNoDamage
+    );
+    let idle_tel: FrameTelemetry = app.last_frame_telemetry();
+    assert!(idle_tel.get_is_idle());
+    assert_eq!(
+        idle_tel.get_submit_outcome(),
+        FrameSubmitOutcome::SkippedNoDamage
+    );
+    assert!(idle_tel.completed_frame_rate_hz_sample().is_none());
+    assert!(idle_tel.present_timestamp_ns_sample().is_none());
+}
+
+#[test]
+fn route_prewarmer_enforces_budgets_invalidates_context_and_cancels_on_memory_pressure() {
+    let mut prewarmer: RoutePrewarmer = RoutePrewarmer::with_limits(8, 128 * 1024, 64 * 1024);
+    let ctx_light: PrewarmContextKey = PrewarmContextKey::from_context(1, ThemeMode::Light, 2.0);
+    let _: usize = prewarmer.invalidate_context(ctx_light);
+    assert!(prewarmer.enqueue(RoutePrewarmTask::new(
+        "/details".to_string(),
+        PrewarmWorkKind::TextShaping,
+        ctx_light,
+        16 * 1024,
+        600,
+    )));
+    assert!(prewarmer.enqueue(RoutePrewarmTask::new(
+        "/details".to_string(),
+        PrewarmWorkKind::ImageDecode,
+        ctx_light,
+        48 * 1024,
+        900,
+    )));
+    assert!(prewarmer.enqueue(RoutePrewarmTask::new(
+        "/settings".to_string(),
+        PrewarmWorkKind::PipelineWarmup,
+        ctx_light,
+        16 * 1024,
+        800,
+    )));
+    let done_slice: usize = prewarmer.step_budgeted(ctx_light, 1_000);
+    assert_eq!(done_slice, 1);
+    assert!(prewarmer.get_budget_deferrals() >= 1);
+    let done_more: usize = prewarmer.step_budgeted(ctx_light, 2_000);
+    assert_eq!(done_more, 2);
+    let art: PrewarmedRouteArtifact = prewarmer
+        .take_ready_artifact("/details", ctx_light)
+        .expect("matching context artifact");
+    assert_eq!(art.get_prepared_items(), 2);
+    let ctx_dark: PrewarmContextKey = PrewarmContextKey::from_context(1, ThemeMode::Dark, 2.0);
+    assert!(
+        prewarmer
+            .take_ready_artifact("/settings", ctx_dark)
+            .is_none()
+    );
+    assert!(prewarmer.get_invalidated_artifacts() >= 1);
+    reset_reactive_runtime();
+    let mut app: App = App::headless(AppConfig::default()).unwrap();
+    let app_ctx: PrewarmContextKey = app.get_route_prewarmer().get_active_context();
+    assert!(app.get_mut_route_prewarmer().enqueue(RoutePrewarmTask::new(
+        "/next".to_string(),
+        PrewarmWorkKind::GlyphRaster,
+        app_ctx,
+        8192,
+        300,
+    )));
+    app.dispatch_system_event(SystemEvent::MemoryWarning(MemoryPressure::Critical));
+    assert!(!app.get_route_prewarmer().get_enabled());
+    assert!(app.get_route_prewarmer().get_pending().is_empty());
+    assert!(
+        app.get_renderer()
+            .get_fallback_policy()
+            .verify_no_visual_degradation(&app.get_renderer().semantics_contract(1.0))
+    );
+}
+
+#[test]
+fn page_lifecycle_freeze_resume_evict_destroy_generation_guards_and_boundary_events() {
+    let policy: PageBudgetPolicy = PageBudgetPolicy::new(0, 64 * 1024, 32 * 1024);
+    let mut ctrl: PageLifecycleController = PageLifecycleController::with_budget(policy);
+    let parent_tok: PageGenerationToken = ctrl.register_page(
+        "/home".to_string(),
+        PageRetention::Freeze,
+        None,
+        120 * 1024,
+        90 * 1024,
+    );
+    let child_tok: PageGenerationToken = ctrl.register_page(
+        "/home/tab".to_string(),
+        PageRetention::Freeze,
+        Some(parent_tok.get_page_id()),
+        40 * 1024,
+        10 * 1024,
+    );
+    let draft_tok: PageGenerationToken = ctrl.register_page(
+        "/editor".to_string(),
+        PageRetention::Freeze,
+        None,
+        80 * 1024,
+        0,
+    );
+    let _: usize = ctrl.apply_boundary_event(LifecycleBoundaryEvent::OsBackground);
+    assert_eq!(ctrl.get_os_background_events(), 1);
+    assert_eq!(
+        ctrl.get_pages()[&parent_tok.get_page_id()].get_freeze_count(),
+        0
+    );
+    assert!(ctrl.get_pages()[&parent_tok.get_page_id()].get_os_background_suspended());
+    let _: usize = ctrl.apply_boundary_event(LifecycleBoundaryEvent::SurfaceLost {
+        surface_generation: 2,
+    });
+    assert!(ctrl.get_pages()[&parent_tok.get_page_id()].get_has_surface_lost());
+    assert_eq!(
+        ctrl.get_pages()[&parent_tok.get_page_id()].get_freeze_count(),
+        0
+    );
+    let _: usize = ctrl.apply_boundary_event(LifecycleBoundaryEvent::SurfaceRecreated {
+        surface_generation: 3,
+    });
+    assert!(!ctrl.get_pages()[&parent_tok.get_page_id()].get_has_surface_lost());
+    let frozen_first: Vec<u64> = ctrl.freeze_page(
+        parent_tok.get_page_id(),
+        Some(PageSnapshot::capture(
+            "/home".to_string(),
+            parent_tok.get_generation(),
+            Point::new(0.0, 240.0),
+            Some("search_input".to_string()),
+            String::new(),
+            (false, false),
+            1,
+        )),
+    );
+    assert_eq!(
+        frozen_first,
+        vec![parent_tok.get_page_id(), child_tok.get_page_id()]
+    );
+    let frozen_again: Vec<u64> = ctrl.freeze_page(parent_tok.get_page_id(), None);
+    assert!(frozen_again.is_empty());
+    assert_eq!(
+        ctrl.get_pages()[&parent_tok.get_page_id()].get_freeze_count(),
+        1
+    );
+    assert_eq!(
+        ctrl.get_pages()[&child_tok.get_page_id()].get_freeze_count(),
+        1
+    );
+    let _: Vec<u64> = ctrl.freeze_page(
+        draft_tok.get_page_id(),
+        Some(PageSnapshot::capture(
+            "/editor".to_string(),
+            draft_tok.get_generation(),
+            Point::new(0.0, 48.0),
+            None,
+            "unsaved note".to_string(),
+            (true, false),
+            1,
+        )),
+    );
+    let report1: PageEvictionReport = ctrl.enforce_budget();
+    assert!(report1.get_reconstructible_bytes_freed() > 0);
+    assert!(
+        report1
+            .get_evicted_page_ids()
+            .contains(&parent_tok.get_page_id())
+    );
+    assert_eq!(report1.get_protected_unsaved_pages(), 1);
+    assert_eq!(
+        ctrl.get_pages()[&draft_tok.get_page_id()].get_phase(),
+        LifecyclePhase::Frozen
+    );
+    assert!(ctrl.persist_page_draft(draft_tok.get_page_id(), "persisted note".to_string()));
+    let report2: PageEvictionReport = ctrl.enforce_budget();
+    assert_eq!(report2.get_protected_unsaved_pages(), 0);
+    assert!(!ctrl.is_token_current(parent_tok));
+    let mut stale_ran: bool = false;
+    assert!(!ctrl.try_commit_async_callback(parent_tok, || {
+        stale_ran = true;
+    }));
+    assert!(!stale_ran);
+    assert_eq!(ctrl.get_stale_callbacks_blocked(), 1);
+    let (resumed_tok, restored_snap, host_dirty): (
+        PageGenerationToken,
+        Option<PageSnapshot>,
+        bool,
+    ) = ctrl.resume_page(parent_tok.get_page_id(), 5).unwrap();
+    assert!(resumed_tok.get_generation() > parent_tok.get_generation());
+    assert!(host_dirty);
+    assert_eq!(
+        restored_snap.unwrap().get_scroll_offset(),
+        Point::new(0.0, 240.0)
+    );
+    let mut fresh_ran: bool = false;
+    assert!(ctrl.try_commit_async_callback(resumed_tok, || {
+        fresh_ran = true;
+    }));
+    assert!(fresh_ran);
+    let destroyed: Vec<PageGenerationToken> = ctrl.destroy_page(parent_tok.get_page_id());
+    assert_eq!(destroyed.len(), 2);
+    assert_eq!(
+        ctrl.get_pages()[&parent_tok.get_page_id()].get_phase(),
+        LifecyclePhase::Destroyed
+    );
+    assert!(!ctrl.get_pages()[&parent_tok.get_page_id()].get_has_snapshot());
+    assert!(!ctrl.try_commit_async_callback(resumed_tok, || {}));
+    assert!(ctrl.resume_page(parent_tok.get_page_id(), 6).is_none());
+}
+
+#[test]
+fn resource_accountant_deduplicates_owners_tracks_fence_release_and_attributes_leaks() {
+    let mut acc: ResourceAccountant = ResourceAccountant::default();
+    let frozen_owner: ResourceOwnerId = ResourceOwnerId::new(ResourceOwnerKind::Page, 1, 1);
+    let doomed_owner: ResourceOwnerId = ResourceOwnerId::new(ResourceOwnerKind::Page, 2, 1);
+    acc.register_resource(
+        frozen_owner,
+        TrackedResourceKind::SceneNode,
+        100,
+        256,
+        ResourceRetentionClass::ExpectedRetained,
+    );
+    acc.register_resource(
+        frozen_owner,
+        TrackedResourceKind::SceneNode,
+        100,
+        256,
+        ResourceRetentionClass::ExpectedRetained,
+    );
+    acc.register_resource(
+        doomed_owner,
+        TrackedResourceKind::Subscription,
+        200,
+        128,
+        ResourceRetentionClass::Active,
+    );
+    acc.register_resource(
+        doomed_owner,
+        TrackedResourceKind::GpuTexture,
+        300,
+        65_536,
+        ResourceRetentionClass::Active,
+    );
+    acc.set_page_counts(0, 1, 0, 1);
+    let remaining: usize = acc.mark_owner_destroyed(doomed_owner, 1_000, 10);
+    assert_eq!(remaining, 2);
+    let snap_before_grace: ResourceAccountingSnapshot = acc.snapshot(1_200, 1_000);
+    assert_eq!(snap_before_grace.get_scene_nodes(), 1);
+    assert_eq!(snap_before_grace.get_destroyed_owner_live_objects(), 0);
+    assert_eq!(snap_before_grace.get_expected_retained_objects(), 3);
+    let released_gpu: usize = acc.complete_gpu_fence(10);
+    assert_eq!(released_gpu, 1);
+    let snap_after_grace: ResourceAccountingSnapshot = acc.snapshot(2_500, 1_000);
+    assert_eq!(snap_after_grace.get_gpu_textures(), 0);
+    assert_eq!(snap_after_grace.get_expected_retained_objects(), 1);
+    assert_eq!(snap_after_grace.get_destroyed_owner_live_objects(), 1);
+    assert_eq!(snap_after_grace.get_leaks().len(), 1);
+    assert_eq!(snap_after_grace.get_leaks()[0].get_owner(), doomed_owner);
+    assert_eq!(
+        snap_after_grace.get_leaks()[0].get_kind(),
+        TrackedResourceKind::Subscription
+    );
 }

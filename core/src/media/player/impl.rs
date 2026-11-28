@@ -369,6 +369,116 @@ impl VideoTrack {
         }
     }
 
+    /// Decodes a real ISOBMFF MP4 container through `Mp4Demuxer` and `SoftwareVideoDecoder` into a `VideoTrack`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<u8>` - Complete MP4 container bytes.
+    /// - `&str` - Human-readable track title.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Decoded `VideoTrack` with PTS-ordered frames or descriptive error.
+    pub fn from_mp4_bytes(bytes: Vec<u8>, title: &str) -> Result<Self, String> {
+        let demuxer: Mp4Demuxer = Mp4Demuxer::parse(bytes)?;
+        let config: VideoDecoderConfig = demuxer.video_decoder_config();
+        let mut decoder: SoftwareVideoDecoder = SoftwareVideoDecoder::default();
+        decoder.configure(&config)?;
+        let pool: VideoFramePool = VideoFramePool::with_capacity(VIDEO_DEFAULT_POOL_CAPACITY);
+        let sample_count: usize = demuxer.video_sample_count();
+        let mut decoded_frames: Vec<DecodedVideoFrame> = Vec::with_capacity(sample_count);
+        for idx in 0..sample_count {
+            if let Some(packet) = demuxer.read_video_packet(idx, 1)
+                && let Some(frame) = decoder.decode_packet(&packet, &pool)?
+            {
+                decoded_frames.push(frame);
+            }
+        }
+        decoded_frames.sort_by_key(|f: &DecodedVideoFrame| f.get_pts_us());
+        let mut frames: Vec<MediaFrame> = Vec::with_capacity(decoded_frames.len());
+        for frame in decoded_frames.into_iter() {
+            let delay_ms: u32 = ((frame.get_duration_us() / 1_000) as u32).max(1);
+            let ts_secs: f32 = (frame.get_pts_us().max(0) as f32) / 1_000_000.0;
+            if let Some(image) = frame.to_image_buffer() {
+                frames.push(MediaFrame {
+                    image,
+                    delay_ms,
+                    timestamp_secs: ts_secs,
+                });
+            }
+            pool.recycle_decoded_frame(frame);
+        }
+        let poster: ImageBuffer = frames
+            .first()
+            .map(|f: &MediaFrame| f.get_image().clone())
+            .unwrap_or_else(|| {
+                ImageBuffer::solid(
+                    config.get_width(),
+                    config.get_height(),
+                    Color::hex(0x090D16),
+                )
+            });
+        let codec_label: &str = match config.get_codec() {
+            VideoCodec::H264 => VIDEO_CODEC_LABEL_H264,
+            VideoCodec::H265 => VIDEO_CODEC_LABEL_H265,
+            VideoCodec::Vp9 => VIDEO_CODEC_LABEL_VP9,
+            VideoCodec::Av1 => VIDEO_CODEC_LABEL_AV1,
+            VideoCodec::RawFrames => VIDEO_CODEC_LABEL_RAW,
+        };
+        let duration_secs: f32 = (demuxer.get_movie_duration_us() as f32) / 1_000_000.0;
+        let audio_info: Option<&Mp4TrackInfo> = demuxer.audio_track();
+        let sample_rate_hz: u32 = audio_info
+            .map(|a: &Mp4TrackInfo| a.get_sample_rate_hz())
+            .unwrap_or(0);
+        let channels: u16 = audio_info
+            .map(|a: &Mp4TrackInfo| a.get_channels())
+            .unwrap_or(0);
+        Ok(Self {
+            metadata: MediaMetadata {
+                title: title.to_string(),
+                width: config.get_width(),
+                height: config.get_height(),
+                duration_secs,
+                page_count: 1,
+                frame_count: frames.len(),
+                sample_rate_hz,
+                channels,
+                format_label: format!("{VIDEO_FORMAT_MP4_PREFIX}{codec_label}"),
+            },
+            codec: config.get_codec(),
+            poster,
+            frames,
+            state: PlaybackState::Paused,
+            current_time_secs: 0.0,
+            volume: 0.85,
+            muted: false,
+            playback_rate: 1.0,
+            looping: true,
+            captions: Vec::new(),
+        })
+    }
+
+    /// Returns a zero-copy borrowed reference to the video `ImageBuffer` corresponding to `current_time_secs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Video track reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&ImageBuffer` - Borrowed active video frame or poster image.
+    #[must_use]
+    pub fn active_frame_ref(&self) -> &ImageBuffer {
+        if self.get_frames().is_empty() {
+            return self.get_poster();
+        }
+        let dur: f32 = self.get_metadata().get_duration_secs().max(0.1);
+        let frac: f32 = (self.get_current_time_secs() / dur).clamp(0.0, 0.9999);
+        let idx: usize =
+            ((frac * (self.get_frames().len() as f32)) as usize).min(self.get_frames().len() - 1);
+        self.get_frames()[idx].get_image()
+    }
+
     /// Returns the video `ImageBuffer` corresponding to `current_time_secs`.
     ///
     /// # Arguments
@@ -380,14 +490,7 @@ impl VideoTrack {
     /// - `ImageBuffer` - Active video frame or poster image.
     #[must_use]
     pub fn active_frame(&self) -> ImageBuffer {
-        if self.get_frames().is_empty() {
-            return self.get_poster().clone();
-        }
-        let dur: f32 = self.get_metadata().get_duration_secs().max(0.1);
-        let frac: f32 = (self.get_current_time_secs() / dur).clamp(0.0, 0.9999);
-        let idx: usize =
-            ((frac * (self.get_frames().len() as f32)) as usize).min(self.get_frames().len() - 1);
-        self.get_frames()[idx].get_image().clone()
+        self.active_frame_ref().clone()
     }
 
     /// Returns the synchronized closed-caption line for the active playback timestamp.

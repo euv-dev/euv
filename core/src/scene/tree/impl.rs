@@ -30,12 +30,156 @@ impl Default for SceneTree {
             created_since_damage: 0,
             extra_logical_damage: Vec::new(),
             text_selection: None,
+            backdrop_blur_nodes: Vec::new(),
+            layout_invalidations: 1,
+            last_collect_composite_only: false,
         }
     }
 }
 
 /// Core retained scene graph mutation and traversal operations.
 impl SceneTree {
+    /// Registers or removes a backdrop-blur effect radius on `id` for effect-dependency damage propagation and paint emission.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target scene node handle.
+    /// - `f32` - Gaussian backdrop blur radius in logical pixels (`<= 0.0` removes backdrop blur).
+    pub fn set_backdrop_blur(&mut self, id: NodeId, blur_radius: f32) {
+        if self.get_node(id).is_none() {
+            return;
+        }
+        let clamped: f32 = if blur_radius.is_finite() {
+            blur_radius.clamp(0.0, 96.0)
+        } else {
+            0.0
+        };
+        let prev_radius: f32 = self.backdrop_blur_radius(id);
+        if (prev_radius - clamped).abs() <= 0.001 {
+            return;
+        }
+        if prev_radius > 0.0 {
+            self.record_node_logical_damage(id);
+        }
+        let blurs: &mut Vec<(NodeId, f32)> = self.get_mut_backdrop_blur_nodes();
+        if clamped <= 0.0 {
+            blurs.retain(|entry: &(NodeId, f32)| entry.0 != id);
+        } else if let Some(slot) = blurs
+            .iter_mut()
+            .find(|entry: &&mut (NodeId, f32)| entry.0 == id)
+        {
+            slot.1 = clamped;
+        } else {
+            blurs.push((id, clamped));
+        }
+        self.mark_dirty(id, DIRTY_PAINT);
+    }
+
+    /// Returns the configured backdrop-blur radius in logical pixels for `id` (`0.0` when unset).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target scene node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active backdrop-blur radius in logical pixels.
+    #[must_use]
+    pub fn backdrop_blur_radius(&self, id: NodeId) -> f32 {
+        for &(nid, radius) in self.get_backdrop_blur_nodes().iter() {
+            if nid == id {
+                return radius;
+            }
+        }
+        0.0
+    }
+
+    /// Returns `true` when at least one live node has an active backdrop-blur effect.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether backdrop-blur effect dependency tracking is active.
+    #[must_use]
+    pub fn has_backdrop_blur_nodes(&self) -> bool {
+        !self.get_backdrop_blur_nodes().is_empty()
+    }
+
+    /// Expands `damage` to include every visible backdrop-blur node whose sampling region intersects any damaged rect (fixpoint propagation).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `&mut DamageRegion` - Active physical damage region to expand.
+    /// - `f32` - Active display scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of backdrop-blur nodes added to `damage` due to overlapping underlying mutations.
+    pub fn propagate_effect_damage(&self, damage: &mut DamageRegion, scale: f32) -> usize {
+        if damage.get_full_damage() || self.get_backdrop_blur_nodes().is_empty() {
+            return 0;
+        }
+        let clamped_scale: f32 = scale.max(0.5);
+        let blur_count: usize = self.get_backdrop_blur_nodes().len();
+        let mut dirtied: Vec<bool> = vec![false; blur_count];
+        let mut total_added: usize = 0;
+        let mut changed: bool = true;
+        while changed && !damage.get_full_damage() {
+            changed = false;
+            if damage.bounds_rect().is_none() {
+                break;
+            }
+            for (idx, &(nid, blur_radius)) in self.get_backdrop_blur_nodes().iter().enumerate() {
+                if dirtied[idx] || blur_radius <= 0.0 || !self.is_node_visible(nid) {
+                    continue;
+                }
+                let Some(screen_rect) = self.node_screen_bounds(nid) else {
+                    continue;
+                };
+                if screen_rect.get_width() <= 0.0 || screen_rect.get_height() <= 0.0 {
+                    continue;
+                }
+                let sigma: f32 = (blur_radius * 0.5).max(0.75);
+                let halo: f32 = (sigma * 3.0).ceil() + 2.0;
+                let sample_logical: Rect = Rect::new(
+                    screen_rect.get_x() - halo,
+                    screen_rect.get_y() - halo,
+                    screen_rect.get_width() + halo * 2.0,
+                    screen_rect.get_height() + halo * 2.0,
+                );
+                let sample_phys: Rect =
+                    Self::scale_logical_to_phys_rect(sample_logical, clamped_scale);
+                let output_phys: Rect = Self::scale_logical_to_phys_rect(
+                    Rect::new(
+                        screen_rect.get_x() - 2.0,
+                        screen_rect.get_y() - 2.0,
+                        screen_rect.get_width() + 4.0,
+                        screen_rect.get_height() + 4.0,
+                    ),
+                    clamped_scale,
+                );
+                let (rects, count): ([Rect; 8], usize) =
+                    damage.normalized_rects(u32::MAX, u32::MAX);
+                let overlaps: bool = rects
+                    .iter()
+                    .take(count)
+                    .any(|r: &Rect| r.intersect(sample_phys).is_some());
+                if overlaps {
+                    damage.add_rect(output_phys);
+                    dirtied[idx] = true;
+                    total_added += 1;
+                    changed = true;
+                }
+            }
+        }
+        total_added
+    }
     /// Returns the incrementally maintained slice of live `NodeKind::Portal` and `Position::Fixed` nodes.
     ///
     /// # Arguments
@@ -119,6 +263,7 @@ impl SceneTree {
         let next_created: usize = self.get_created_since_damage().saturating_add(1);
         self.set_created_since_damage(next_created);
         self.set_layout_damage_pending(true);
+        self.set_layout_invalidations(self.get_layout_invalidations().saturating_add(1));
         if next_created > DIRTY_PAINT_FULL_THRESHOLD {
             self.set_full_damage_pending(true);
             self.set_full_damage_overflow(true);
@@ -451,6 +596,32 @@ impl SceneTree {
         self.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
     }
 
+    /// Returns `true` when `prev` and `next` paint styles differ solely in `transform` or non-zero-crossing `opacity`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PaintStyle` - Previous paint style reference.
+    /// - `&PaintStyle` - Candidate replacement paint style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the change qualifies for the composite-only pass without repainting node contents.
+    #[inline]
+    fn is_composite_only_paint_change(prev: &PaintStyle, next: &PaintStyle) -> bool {
+        let same_static: bool = prev.background_color() == next.background_color()
+            && prev.background_gradient() == next.background_gradient()
+            && prev.get_border() == next.get_border()
+            && prev.get_radius() == next.get_radius()
+            && prev.box_shadow() == next.box_shadow()
+            && prev.focus_ring_border() == next.focus_ring_border()
+            && prev.get_cursor() == next.get_cursor()
+            && prev.get_pointer_events() == next.get_pointer_events();
+        let same_vis: bool = (prev.get_opacity() > 0.0) == (next.get_opacity() > 0.0);
+        let composite_changed: bool = prev.get_transform() != next.get_transform()
+            || (prev.get_opacity() - next.get_opacity()).abs() > 0.0001;
+        same_static && same_vis && composite_changed
+    }
+
     /// Computes the minimal dirty bitmask and optional portal update comparing `prev` and `next` styles by reference.
     ///
     /// # Arguments
@@ -481,6 +652,12 @@ impl SceneTree {
         }
         let paint_changed: bool = prev.paint_ref() != next.paint_ref();
         let text_visual_changed: bool = prev.text_ref() != next.text_ref();
+        if paint_changed && !text_visual_changed {
+            if Self::is_composite_only_paint_change(prev.paint_ref(), next.paint_ref()) {
+                return (DIRTY_COMPOSITE, None);
+            }
+            return (DIRTY_PAINT, None);
+        }
         if paint_changed || text_visual_changed {
             (DIRTY_PAINT, None)
         } else {
@@ -694,7 +871,7 @@ impl SceneTree {
             None => false,
         };
         if changed {
-            self.mark_dirty(id, DIRTY_SCROLL | DIRTY_PAINT);
+            self.mark_dirty(id, DIRTY_SCROLL | DIRTY_COMPOSITE);
         }
     }
 
@@ -720,7 +897,7 @@ impl SceneTree {
             None => false,
         };
         if changed {
-            self.mark_dirty(id, DIRTY_SCROLL | DIRTY_PAINT);
+            self.mark_dirty(id, DIRTY_SCROLL | DIRTY_COMPOSITE);
         }
     }
 
@@ -866,10 +1043,17 @@ impl SceneTree {
         };
         let mut margin: f32 = 10.0_f32.max(border_w + 6.0).max(focus_pad);
         if let Some(shadow) = paint.box_shadow() {
-            let blur_pad: f32 = (shadow.get_blur_radius().max(0.5) * 1.5).min(96.0) + 4.0;
+            let blur_sigma: f32 = (shadow.get_blur_radius().max(0.5) * 0.5).clamp(0.75, 48.0);
+            let blur_pad: f32 = (blur_sigma * 3.0).ceil() + 4.0;
             let spread: f32 = shadow.get_spread_radius().max(0.0);
             let off_max: f32 = shadow.get_offset_x().abs().max(shadow.get_offset_y().abs());
             margin = margin.max(blur_pad + spread + off_max + 4.0);
+        }
+        let backdrop_blur: f32 = self.backdrop_blur_radius(id);
+        if backdrop_blur > 0.0 {
+            let sigma: f32 = (backdrop_blur * 0.5).max(0.75);
+            let blur_halo: f32 = (sigma * 3.0).ceil() + 4.0;
+            margin = margin.max(blur_halo);
         }
         let base_x: f32 = raw_bounds.get_x() - scroll_x;
         let base_y: f32 = raw_bounds.get_y() - scroll_y;
@@ -1018,6 +1202,7 @@ impl SceneTree {
             transition.set_from_ty(cur_ty);
             transition.set_from_scale(cur_sc);
         }
+        self.record_node_logical_damage(target);
         let (opacity, transform): (f32, Transform2D) = transition.sample();
         let mut unhidden: bool = false;
         if let Some(node) = self.get_node_mut(target) {
@@ -1035,7 +1220,7 @@ impl SceneTree {
             let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
             self.mark_dirty(target, layout_dirty | DIRTY_PAINT);
         } else {
-            self.mark_dirty(target, DIRTY_PAINT);
+            self.mark_dirty(target, DIRTY_COMPOSITE);
         }
         self.get_mut_transitions().push(transition);
     }
@@ -1081,6 +1266,7 @@ impl SceneTree {
                 }
             };
             if let Some((opacity, transform)) = sample_opt {
+                self.record_node_logical_damage(target);
                 if let Some(node) = self.get_node_mut(target) {
                     let style: &mut Style = node.get_mut_style();
                     style.get_mut_paint().set_opacity(opacity);
@@ -1094,7 +1280,7 @@ impl SceneTree {
                     let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     self.mark_dirty(target, layout_dirty | DIRTY_PAINT);
                 } else {
-                    self.mark_dirty(target, DIRTY_PAINT);
+                    self.mark_dirty(target, DIRTY_COMPOSITE);
                 }
                 any_updated = true;
             }
@@ -1334,11 +1520,12 @@ impl SceneTree {
         }
         if (mask & DIRTY_FULL_DAMAGE_MASK) != 0 {
             self.set_layout_damage_pending(true);
+            self.set_layout_invalidations(self.get_layout_invalidations().saturating_add(1));
         }
-        let paint_or_scroll: u16 = DIRTY_PAINT | DIRTY_SCROLL;
+        let visual_mask: u16 = DIRTY_PAINT + DIRTY_SCROLL + DIRTY_COMPOSITE;
         if !self.get_full_damage_pending()
-            && (mask & paint_or_scroll) != 0
-            && (prev_bits & paint_or_scroll) == 0
+            && (mask & visual_mask) != 0
+            && (prev_bits & visual_mask) == 0
         {
             if self.get_dirty_paint_nodes().len() >= DIRTY_PAINT_FULL_THRESHOLD {
                 self.set_full_damage_pending(true);
@@ -1354,6 +1541,9 @@ impl SceneTree {
         }
         if (mask & DIRTY_ANCESTOR_PAINT_TRIGGER) != 0 {
             ancestor_mask |= DIRTY_SUBTREE_PAINT;
+        }
+        if (mask & DIRTY_ANCESTOR_COMPOSITE_TRIGGER) != 0 {
+            ancestor_mask |= DIRTY_SUBTREE_COMPOSITE;
         }
         while let Some(ancestor_id) = parent_opt {
             if let Some(ancestor) = self.get_node_mut(ancestor_id) {
@@ -1441,10 +1631,13 @@ impl SceneTree {
         let no_extra: bool = self.get_extra_logical_damage().is_empty();
         if !self.get_full_damage_pending() && !layout_pending && no_paint_nodes && no_extra {
             self.set_created_since_damage(0);
+            self.set_last_collect_composite_only(false);
             return (DamageRegion::default(), false);
         }
         let mut full: bool =
             self.get_full_damage_pending() || (!allow_partial_layout && layout_pending);
+        let mut saw_paint_or_layout: bool = layout_pending;
+        let mut saw_composite_or_scroll: bool = false;
         let mut region: DamageRegion = DamageRegion::default();
         if !full {
             let extra_len: usize = self.get_extra_logical_damage().len();
@@ -1455,6 +1648,7 @@ impl SceneTree {
                 }
             }
             let dirty_len: usize = self.get_dirty_paint_nodes().len();
+            let visual_mask: u16 = DIRTY_PAINT + DIRTY_SCROLL + DIRTY_COMPOSITE;
             for i in 0..dirty_len {
                 let nid: NodeId = self.get_dirty_paint_nodes()[i];
                 let Some(node) = self.get_node(nid) else {
@@ -1462,6 +1656,12 @@ impl SceneTree {
                 };
                 let bits: u16 = node.get_dirty().get_bits();
                 let has_layout_bits: bool = (bits & DIRTY_LAYOUT_PASS_MASK) != 0;
+                if (bits & (DIRTY_PAINT | DIRTY_LAYOUT_PASS_MASK)) != 0 {
+                    saw_paint_or_layout = true;
+                }
+                if (bits & (DIRTY_COMPOSITE | DIRTY_SCROLL)) != 0 {
+                    saw_composite_or_scroll = true;
+                }
                 if !allow_partial_layout && (bits & DIRTY_FULL_DAMAGE_MASK) != 0 {
                     full = true;
                     break;
@@ -1470,7 +1670,7 @@ impl SceneTree {
                     full = true;
                     break;
                 }
-                if (bits & (DIRTY_PAINT | DIRTY_SCROLL)) == 0 {
+                if (bits & visual_mask) == 0 {
                     continue;
                 }
                 let raw_bounds: Rect = node.get_layout_box().get_bounds();
@@ -1484,7 +1684,7 @@ impl SceneTree {
                             break;
                         }
                     }
-                } else if (bits & DIRTY_PAINT) != 0
+                } else if (bits & (DIRTY_PAINT | DIRTY_COMPOSITE)) != 0
                     && !has_layout_bits
                     && node.style_ref().layout_ref().get_display() != Display::None
                 {
@@ -1493,11 +1693,15 @@ impl SceneTree {
                 }
             }
         }
+        self.set_last_collect_composite_only(
+            !full && !layout_pending && !saw_paint_or_layout && saw_composite_or_scroll,
+        );
         self.set_layout_damage_pending(false);
         self.set_created_since_damage(0);
         self.get_mut_extra_logical_damage().clear();
         if !full {
             let dirty_len: usize = self.get_dirty_paint_nodes().len();
+            let ancestor_clear: u16 = DIRTY_SUBTREE_PAINT | DIRTY_SUBTREE_COMPOSITE;
             for i in 0..dirty_len {
                 let nid: NodeId = self.get_dirty_paint_nodes()[i];
                 let mut parent_opt: Option<NodeId> = match self.get_node_mut(nid) {
@@ -1509,10 +1713,10 @@ impl SceneTree {
                 };
                 while let Some(ancestor_id) = parent_opt {
                     if let Some(ancestor) = self.get_node_mut(ancestor_id) {
-                        if (ancestor.get_dirty().get_bits() & DIRTY_SUBTREE_PAINT) == 0 {
+                        if (ancestor.get_dirty().get_bits() & ancestor_clear) == 0 {
                             break;
                         }
-                        ancestor.get_mut_dirty().remove(DIRTY_SUBTREE_PAINT);
+                        ancestor.get_mut_dirty().remove(ancestor_clear);
                         parent_opt = ancestor.parent_id();
                     } else {
                         break;
@@ -1593,6 +1797,10 @@ impl SceneTree {
             self.set_live_count(next_live);
             if !self.portal_nodes().is_empty() {
                 self.sync_portal_registration(current, false);
+            }
+            if !self.get_backdrop_blur_nodes().is_empty() {
+                self.get_mut_backdrop_blur_nodes()
+                    .retain(|entry: &(NodeId, f32)| entry.0 != current);
             }
             if self.get_focus().focused_node() == Some(current) {
                 self.get_mut_focus().set_focused(None);

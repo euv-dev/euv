@@ -25,22 +25,28 @@ impl EuvChart {
         let radius_sm: f32 = g.get_radius_sm();
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_LG)
-                gap: SPACE_SM
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_lg()
-                overflow: Overflow::Hidden
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_LG)
+                    gap: SPACE_SM
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_lg()
+                    overflow: Overflow::Hidden
+                }
                 text {
-                    font_size: 14.0
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_card_foreground()
+                    style: {
+                        font_size: 14.0
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_card_foreground()
+                    }
                     { title }
                 }
                 canvas {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(150.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(150.0)
+                    }
                     painter: move |bounds: Rect, dl: &mut DisplayList| {
                         if plot_data.is_empty() {
                             return;
@@ -259,24 +265,28 @@ impl EuvCombobox {
                 };
                 nodes.push(view! {
                     row {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(g.get_control_sm())
-                        padding: Edges::symmetric(0.0, SPACE_SM)
-                        align: AlignItems::Center
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                        background: if is_sel {
-                            p.get_accent()
-                        } else {
-                            COLOR_TRANSPARENT
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(g.get_control_sm())
+                            padding: Edges::symmetric(0.0, SPACE_SM)
+                            align: AlignItems::Center
+                            radius: g.get_radius_sm()
+                            overflow: Overflow::Hidden
+                            background: if is_sel {
+                                p.get_accent()
+                            } else {
+                                COLOR_TRANSPARENT
+                            }
+                            cursor: CursorIcon::Pointer
                         }
-                        cursor: CursorIcon::Pointer
                         on_click: on_pick
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            color: p.get_foreground()
-                            text_overflow: TextOverflow::Ellipsis
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 13.0
+                                color: p.get_foreground()
+                                text_overflow: TextOverflow::Ellipsis
+                            }
                             { row_label }
                         }
                     }
@@ -286,57 +296,68 @@ impl EuvCombobox {
         };
         let wrap: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
-                row {
+                style: {
                     width: Length::Percent(100.0)
-                    height: Length::Px(g.get_control_md())
-                    padding: Edges::symmetric(0.0, SPACE_MD)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: p.get_background()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
+                    gap: SPACE_XS
+                }
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(g.get_control_md())
+                        padding: Edges::symmetric(0.0, SPACE_MD)
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        overflow: Overflow::Hidden
+                        cursor: CursorIcon::Pointer
+                    }
                     on_click: on_toggle
                     text {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 14.0
-                        color: p.get_foreground()
-                        text_overflow: TextOverflow::Ellipsis
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            font_size: 14.0
+                            color: p.get_foreground()
+                            text_overflow: TextOverflow::Ellipsis
+                        }
                         { trigger_text }
                     }
                     canvas {
-                        width: Length::Px(12.0)
-                        height: Length::Px(12.0)
-                        flex_shrink: 0.0
+                        style: {
+                            width: Length::Px(12.0)
+                            height: Length::Px(12.0)
+                            flex_shrink: 0.0
+                        }
                         painter: paint_chevron
                     }
                 }
                 column {
                     node_ref: panel
-                    display: if init_open { Display::Flex } else { Display::None }
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_XS
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    shadow: g.get_shadow_md()
-                    overflow: Overflow::Hidden
-                    stop_scroll_propagation: true
+                    style: {
+                        display: if init_open { Display::Flex } else { Display::None }
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        shadow: g.get_shadow_md()
+                        overflow: Overflow::Hidden
+                    }
                     EuvInput {
                         value: query
                         placeholder: resolved_ph
                         tokens: tokens
                     }
                     column {
-                        width: Length::Percent(100.0)
-                        gap: 2.0
+                        style: {
+                            width: Length::Percent(100.0)
+                            gap: 2.0
+                        }
                         bind_children: build_filtered
                     }
                 }
@@ -500,14 +521,18 @@ impl EuvDataTable {
         };
         let wrap: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-                row {
-                    flex_wrap: FlexWrap::Wrap
+                style: {
                     width: Length::Percent(100.0)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
                     gap: SPACE_SM
+                }
+                row {
+                    style: {
+                        flex_wrap: FlexWrap::Wrap
+                        width: Length::Percent(100.0)
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                    }
                     EuvInput {
                         value: filter
                         placeholder: DATATABLE_FILTER_PLACEHOLDER.to_string()
@@ -524,10 +549,12 @@ impl EuvDataTable {
                 }
                 column {
                     node_ref: table_box
-                    width: Length::Percent(100.0)
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
+                    style: {
+                        width: Length::Percent(100.0)
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        overflow: Overflow::Hidden
+                    }
                 }
             }
         };
@@ -854,36 +881,44 @@ impl EuvDatePicker {
         };
         let wrap: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
-                row {
+                style: {
                     width: Length::Percent(100.0)
-                    height: Length::Px(g.get_control_md())
-                    padding: Edges::symmetric(0.0, SPACE_MD)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: p.get_background()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
+                    gap: SPACE_XS
+                }
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(g.get_control_md())
+                        padding: Edges::symmetric(0.0, SPACE_MD)
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        overflow: Overflow::Hidden
+                        cursor: CursorIcon::Pointer
+                    }
                     role: A11yRole::Button
                     a11y_label: DATEPICKER_TRIGGER_LABEL.to_string()
                     on_click: on_toggle
                     text {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 14.0
-                        color: p.get_foreground()
-                        text_overflow: TextOverflow::Ellipsis
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            font_size: 14.0
+                            color: p.get_foreground()
+                            text_overflow: TextOverflow::Ellipsis
+                        }
                         { trigger_text }
                     }
                     canvas {
-                        width: Length::Px(12.0)
-                        height: Length::Px(12.0)
-                        flex_shrink: 0.0
+                        style: {
+                            width: Length::Px(12.0)
+                            height: Length::Px(12.0)
+                            flex_shrink: 0.0
+                        }
                         painter: paint_chevron
                     }
                 }
@@ -998,33 +1033,43 @@ impl EuvInputGroup {
         } = self.clone();
         view! {
             row {
-                width: Length::Percent(100.0)
-                align: AlignItems::Center
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
+                style: {
+                    width: Length::Percent(100.0)
+                    align: AlignItems::Center
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
                 if !prefix.is_empty() {
                     row {
-                        height: Length::Px(g.get_control_md())
-                        padding: Edges::symmetric(0.0, SPACE_SM)
-                        align: AlignItems::Center
-                        background: p.get_muted()
+                        style: {
+                            height: Length::Px(g.get_control_md())
+                            padding: Edges::symmetric(0.0, SPACE_SM)
+                            align: AlignItems::Center
+                            background: p.get_muted()
+                        }
                         text {
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
+                            style: {
+                                font_size: 12.0
+                                color: p.get_muted_foreground()
+                            }
                             { prefix }
                         }
                     }
                     view {
-                        width: Length::Px(g.get_border_width().max(1.0))
-                        height: Length::Px(g.get_control_md())
-                        background: p.get_border()
+                        style: {
+                            width: Length::Px(g.get_border_width().max(1.0))
+                            height: Length::Px(g.get_control_md())
+                            background: p.get_border()
+                        }
                     }
                 }
                 column {
-                    flex_grow: 1.0
-                    min_width: Length::Px(40.0)
+                    style: {
+                        flex_grow: 1.0
+                        min_width: Length::Px(40.0)
+                    }
                     EuvInput {
                         value: value
                         placeholder: placeholder
@@ -1034,18 +1079,24 @@ impl EuvInputGroup {
                 }
                 if !suffix.is_empty() {
                     view {
-                        width: Length::Px(g.get_border_width().max(1.0))
-                        height: Length::Px(g.get_control_md())
-                        background: p.get_border()
+                        style: {
+                            width: Length::Px(g.get_border_width().max(1.0))
+                            height: Length::Px(g.get_control_md())
+                            background: p.get_border()
+                        }
                     }
                     row {
-                        height: Length::Px(g.get_control_md())
-                        padding: Edges::symmetric(0.0, SPACE_SM)
-                        align: AlignItems::Center
-                        background: p.get_muted()
+                        style: {
+                            height: Length::Px(g.get_control_md())
+                            padding: Edges::symmetric(0.0, SPACE_SM)
+                            align: AlignItems::Center
+                            background: p.get_muted()
+                        }
                         text {
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
+                            style: {
+                                font_size: 12.0
+                                color: p.get_muted_foreground()
+                            }
                             { suffix }
                         }
                     }
@@ -1161,57 +1212,71 @@ impl EuvItem {
         } = self.clone();
         let row: NodeId = view! {
             row {
-                width: Length::Percent(100.0)
-                padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                gap: SPACE_MD
-                align: AlignItems::Center
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
-                cursor: CursorIcon::Pointer
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                    gap: SPACE_MD
+                    align: AlignItems::Center
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                    cursor: CursorIcon::Pointer
+                }
                 if !leading.is_empty() {
                     row {
-                        width: Length::Px(32.0)
-                        height: Length::Px(32.0)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        background: p.get_secondary()
-                        radius: g.get_radius_md()
+                        style: {
+                            width: Length::Px(32.0)
+                            height: Length::Px(32.0)
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            background: p.get_secondary()
+                            radius: g.get_radius_md()
+                        }
                         text {
-                            font_size: 12.0
-                            font_weight: FontWeight::Bold
-                            color: p.get_secondary_foreground()
+                            style: {
+                                font_size: 12.0
+                                font_weight: FontWeight::Bold
+                                color: p.get_secondary_foreground()
+                            }
                             { leading }
                         }
                     }
                 }
                 column {
-                    flex_grow: 1.0
-                    min_width: Length::Px(0.0)
-                    gap: 2.0
-                    overflow: Overflow::Hidden
+                    style: {
+                        flex_grow: 1.0
+                        min_width: Length::Px(0.0)
+                        gap: 2.0
+                        overflow: Overflow::Hidden
+                    }
                     text {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
                         { title }
                     }
                     if !description.is_empty() {
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 12.0
+                                color: p.get_muted_foreground()
+                            }
                             { description }
                         }
                     }
                 }
                 if !trailing.is_empty() {
                     text {
-                        font_size: 12.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_muted_foreground()
+                        }
                         { trailing }
                     }
                 }
@@ -1288,31 +1353,37 @@ impl EuvNativeSelect {
         };
         view! {
             row {
-                width: Length::Percent(100.0)
-                height: Length::Px(g.get_control_md())
-                padding: Edges::symmetric(0.0, SPACE_MD)
-                justify: JustifyContent::SpaceBetween
-                align: AlignItems::Center
-                gap: SPACE_SM
-                background: p.get_background()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
-                cursor: CursorIcon::Pointer
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(g.get_control_md())
+                    padding: Edges::symmetric(0.0, SPACE_MD)
+                    justify: JustifyContent::SpaceBetween
+                    align: AlignItems::Center
+                    gap: SPACE_SM
+                    background: p.get_background()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                    cursor: CursorIcon::Pointer
+                }
                 on_click: on_cycle
                 text {
-                    flex_grow: 1.0
-                    flex_shrink: 1.0
-                    min_width: Length::Px(0.0)
-                    font_size: 14.0
-                    color: p.get_foreground()
-                    text_overflow: TextOverflow::Ellipsis
+                    style: {
+                        flex_grow: 1.0
+                        flex_shrink: 1.0
+                        min_width: Length::Px(0.0)
+                        font_size: 14.0
+                        color: p.get_foreground()
+                        text_overflow: TextOverflow::Ellipsis
+                    }
                     { label_text }
                 }
                 canvas {
-                    width: Length::Px(12.0)
-                    height: Length::Px(14.0)
-                    flex_shrink: 0.0
+                    style: {
+                        width: Length::Px(12.0)
+                        height: Length::Px(14.0)
+                        flex_shrink: 0.0
+                    }
                     painter: paint_chevrons
                 }
             }
@@ -1345,12 +1416,16 @@ impl EuvNavigationMenu {
             .collect();
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
-                row {
-                    flex_wrap: FlexWrap::Wrap
+                style: {
                     width: Length::Percent(100.0)
                     gap: SPACE_XS
+                }
+                row {
+                    style: {
+                        flex_wrap: FlexWrap::Wrap
+                        width: Length::Percent(100.0)
+                        gap: SPACE_XS
+                    }
                     for (idx, (label, _)) in items.into_iter().enumerate() {
                         EuvButton {
                             label: label
@@ -1382,9 +1457,11 @@ impl EuvNavigationMenu {
                         .overflow(Overflow::Hidden)
                     }
                     text {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || {
                             active
                             .get()
@@ -1421,12 +1498,14 @@ impl EuvResizable {
         let mut grip: NodeId = NodeId::default();
         let container: NodeId = view! {
             row {
-                width: Length::Percent(100.0)
-                height: Length::Px(132.0)
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(132.0)
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
                 column {
                     bind_style: move || {
                         let pct: f32 = (ratio.get().clamp(0.25, 0.75)) * 100.0;
@@ -1441,16 +1520,20 @@ impl EuvResizable {
                 }
                 view {
                     node_ref: grip
-                    width: Length::Px(8.0)
-                    height: Length::Percent(100.0)
-                    background: p.get_border()
-                    cursor: CursorIcon::EwResize
+                    style: {
+                        width: Length::Px(8.0)
+                        height: Length::Percent(100.0)
+                        background: p.get_border()
+                        cursor: CursorIcon::EwResize
+                    }
                 }
                 column {
-                    flex_grow: 1.0
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    overflow: Overflow::Hidden
+                    style: {
+                        flex_grow: 1.0
+                        height: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_MD)
+                        overflow: Overflow::Hidden
+                    }
                     { right }
                 }
             }
@@ -1510,31 +1593,41 @@ impl EuvSeparator {
         if label.is_empty() {
             return view! {
                 view {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(1.0)
-                    background: p.get_border()
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1.0)
+                        background: p.get_border()
+                    }
                 }
             };
         }
         view! {
             row {
-                width: Length::Percent(100.0)
-                align: AlignItems::Center
-                gap: SPACE_SM
+                style: {
+                    width: Length::Percent(100.0)
+                    align: AlignItems::Center
+                    gap: SPACE_SM
+                }
                 view {
-                    flex_grow: 1.0
-                    height: Length::Px(1.0)
-                    background: p.get_border()
+                    style: {
+                        flex_grow: 1.0
+                        height: Length::Px(1.0)
+                        background: p.get_border()
+                    }
                 }
                 text {
-                    font_size: 11.0
-                    color: p.get_muted_foreground()
+                    style: {
+                        font_size: 11.0
+                        color: p.get_muted_foreground()
+                    }
                     { label }
                 }
                 view {
-                    flex_grow: 1.0
-                    height: Length::Px(1.0)
-                    background: p.get_border()
+                    style: {
+                        flex_grow: 1.0
+                        height: Length::Px(1.0)
+                        background: p.get_border()
+                    }
                 }
             }
         }
@@ -1561,8 +1654,10 @@ impl EuvSonner {
         let messages: Signal<Vec<(String, String)>> = self.get_messages();
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_XS
+                }
                 bind_children: move || {
                     messages
                     .get()
@@ -1571,31 +1666,39 @@ impl EuvSonner {
                     .map(|(idx, (title, desc)): (usize, (String, String))| {
                         view! {
                             row {
-                                width: Length::Percent(100.0)
-                                padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                                justify: JustifyContent::SpaceBetween
-                                align: AlignItems::Center
-                                gap: SPACE_SM
-                                background: p.get_card()
-                                border: (g.get_border_width(), p.get_border())
-                                radius: g.get_radius_md()
-                                shadow: g.get_shadow_md()
-                                overflow: Overflow::Hidden
-                                column {
-                                    flex_grow: 1.0
-                                    gap: 2.0
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                                    justify: JustifyContent::SpaceBetween
+                                    align: AlignItems::Center
+                                    gap: SPACE_SM
+                                    background: p.get_card()
+                                    border: (g.get_border_width(), p.get_border())
+                                    radius: g.get_radius_md()
+                                    shadow: g.get_shadow_md()
                                     overflow: Overflow::Hidden
+                                }
+                                column {
+                                    style: {
+                                        flex_grow: 1.0
+                                        gap: 2.0
+                                        overflow: Overflow::Hidden
+                                    }
                                     text {
-                                        width: Length::Percent(100.0)
-                                        font_size: 13.0
-                                        font_weight: FontWeight::SemiBold
-                                        color: p.get_card_foreground()
+                                        style: {
+                                            width: Length::Percent(100.0)
+                                            font_size: 13.0
+                                            font_weight: FontWeight::SemiBold
+                                            color: p.get_card_foreground()
+                                        }
                                         { title }
                                     }
                                     text {
-                                        width: Length::Percent(100.0)
-                                        font_size: 12.0
-                                        color: p.get_muted_foreground()
+                                        style: {
+                                            width: Length::Percent(100.0)
+                                            font_size: 12.0
+                                            color: p.get_muted_foreground()
+                                        }
                                         { desc }
                                     }
                                 }
@@ -1644,8 +1747,10 @@ impl EuvDirection {
         let child: NodeId = self.get_child();
         view! {
             column {
-                width: Length::Percent(100.0)
-                align: align
+                style: {
+                    width: Length::Percent(100.0)
+                    align: align
+                }
                 { child }
             }
         }
@@ -1689,55 +1794,73 @@ impl EuvTrace {
             .collect();
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_SM
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                }
                 text {
-                    font_size: 13.5
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 13.5
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_foreground()
+                    }
                     { title }
                 }
                 for (name, dur_ms, bar_bg, left_pct, bar_pct) in rows_data.into_iter() {
                     column {
-                        width: Length::Percent(100.0)
-                        gap: 4.0
-                        row {
+                        style: {
                             width: Length::Percent(100.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
+                            gap: 4.0
+                        }
+                        row {
+                            style: {
+                                width: Length::Percent(100.0)
+                                justify: JustifyContent::SpaceBetween
+                                align: AlignItems::Center
+                            }
                             text {
-                                font_size: 12.0
-                                font_weight: FontWeight::Medium
-                                color: p.get_foreground()
+                                style: {
+                                    font_size: 12.0
+                                    font_weight: FontWeight::Medium
+                                    color: p.get_foreground()
+                                }
                                 { name }
                             }
                             text {
-                                font_size: 11.5
-                                color: p.get_muted_foreground()
+                                style: {
+                                    font_size: 11.5
+                                    color: p.get_muted_foreground()
+                                }
                                 { format!("{dur_ms:.2}ms") }
                             }
                         }
                         row {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(8.0)
-                            background: p.get_muted()
-                            radius: 4.0
-                            overflow: Overflow::Hidden
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Px(8.0)
+                                background: p.get_muted()
+                                radius: 4.0
+                                overflow: Overflow::Hidden
+                            }
                             if left_pct > 0.5 {
                                 view {
-                                    width: Length::Percent(left_pct)
-                                    height: Length::Percent(100.0)
+                                    style: {
+                                        width: Length::Percent(left_pct)
+                                        height: Length::Percent(100.0)
+                                    }
                                 }
                             }
                             view {
-                                width: Length::Percent(bar_pct)
-                                height: Length::Percent(100.0)
-                                background: bar_bg
-                                radius: 4.0
+                                style: {
+                                    width: Length::Percent(bar_pct)
+                                    height: Length::Percent(100.0)
+                                    background: bar_bg
+                                    radius: 4.0
+                                }
                             }
                         }
                     }
@@ -1786,22 +1909,28 @@ impl EuvAttachment {
                     .radius(g.get_radius_md())
                 }
                 column {
-                    flex_grow: 1.0
-                    flex_shrink: 1.0
-                    min_width: Length::Px(0.0)
-                    gap: 2.0
-                    overflow: Overflow::Hidden
+                    style: {
+                        flex_grow: 1.0
+                        flex_shrink: 1.0
+                        min_width: Length::Px(0.0)
+                        gap: 2.0
+                        overflow: Overflow::Hidden
+                    }
                     text {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_foreground()
+                        }
                         { filename }
                     }
                     text {
-                        width: Length::Percent(100.0)
-                        font_size: 11.5
-                        color: p.get_muted_foreground()
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
                         { meta }
                     }
                 }
@@ -1897,33 +2026,41 @@ impl EuvBubble {
         };
         view! {
             row {
-                width: Length::Percent(100.0)
-                justify: if outgoing { JustifyContent::End } else { JustifyContent::Start }
-                overflow: Overflow::Hidden
-                column {
-                    width: Length::Percent(86.0)
-                    min_width: Length::Px(0.0)
-                    flex_shrink: 1.0
-                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    gap: 4.0
-                    background: if outgoing { p.get_primary() } else { p.get_muted() }
-                    border: (
-                        if outgoing { 0.0 } else { g.get_border_width() },
-                        p.get_border(),
-                    )
-                    radius: g.get_radius_lg()
+                style: {
+                    width: Length::Percent(100.0)
+                    justify: if outgoing { JustifyContent::End } else { JustifyContent::Start }
                     overflow: Overflow::Hidden
+                }
+                column {
+                    style: {
+                        width: Length::Percent(86.0)
+                        min_width: Length::Px(0.0)
+                        flex_shrink: 1.0
+                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                        gap: 4.0
+                        background: if outgoing { p.get_primary() } else { p.get_muted() }
+                        border: (
+                            if outgoing { 0.0 } else { g.get_border_width() },
+                            p.get_border(),
+                        )
+                        radius: g.get_radius_lg()
+                        overflow: Overflow::Hidden
+                    }
                     text {
-                        width: Length::Percent(100.0)
-                        font_size: 11.0
-                        font_weight: FontWeight::SemiBold
-                        color: meta_fg
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.0
+                            font_weight: FontWeight::SemiBold
+                            color: meta_fg
+                        }
                         { header_line }
                     }
                     text {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        color: fg
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            color: fg
+                        }
                         { content }
                     }
                 }
@@ -1952,31 +2089,39 @@ impl EuvMarker {
         let Self { code, label, .. } = self.clone();
         view! {
             row {
-                align: AlignItems::Center
-                padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                gap: SPACE_XS
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                row {
-                    width: Length::Px(20.0)
-                    height: Length::Px(20.0)
-                    justify: JustifyContent::Center
+                style: {
                     align: AlignItems::Center
-                    background: dot_bg
-                    radius: 10.0
+                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
+                    gap: SPACE_XS
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                }
+                row {
+                    style: {
+                        width: Length::Px(20.0)
+                        height: Length::Px(20.0)
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        background: dot_bg
+                        radius: 10.0
+                    }
                     text {
-                        font_size: 10.5
-                        font_weight: FontWeight::Bold
-                        color: dot_fg
-                        text_align: TextAlign::Center
+                        style: {
+                            font_size: 10.5
+                            font_weight: FontWeight::Bold
+                            color: dot_fg
+                            text_align: TextAlign::Center
+                        }
                         { code }
                     }
                 }
                 text {
-                    font_size: 12.0
-                    font_weight: FontWeight::Medium
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 12.0
+                        font_weight: FontWeight::Medium
+                        color: p.get_foreground()
+                    }
                     { label }
                 }
             }
@@ -2006,18 +2151,22 @@ impl EuvQuestionnaire {
         } = self.clone();
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_SM
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
-                text {
+                style: {
                     width: Length::Percent(100.0)
-                    font_size: 13.5
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_foreground()
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
+                text {
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 13.5
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_foreground()
+                    }
                     { prompt }
                 }
                 for (idx, opt) in options.into_iter().enumerate() {
@@ -2050,10 +2199,12 @@ impl EuvQuestionnaire {
                             let _: bool = selected.set_if_changed(Some(idx));
                         }
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::Medium
-                            color: p.get_foreground()
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 13.0
+                                font_weight: FontWeight::Medium
+                                color: p.get_foreground()
+                            }
                             { opt }
                         }
                     }
@@ -2131,56 +2282,68 @@ impl EuvContextMenu {
         let mut menu: NodeId = NodeId::default();
         let wrap: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_XS
+                }
                 column {
                     node_ref: trigger
-                    width: Length::Percent(100.0)
-                    padding: Edges::symmetric(SPACE_MD, SPACE_LG)
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    gap: SPACE_XS
-                    background: p.get_muted()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    cursor: CursorIcon::Pointer
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::symmetric(SPACE_MD, SPACE_LG)
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        gap: SPACE_XS
+                        background: p.get_muted()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        cursor: CursorIcon::Pointer
+                    }
                     role: A11yRole::Button
                     a11y_label: trigger_label.clone()
                     on_click: move |_: &UiEvent| {
                         let _: bool = open.update(|v: &mut bool| *v = !*v);
                     }
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                        text_align: TextAlign::Center
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                            text_align: TextAlign::Center
+                        }
                         { trigger_label }
                     }
                     text {
-                        font_size: 11.5
-                        color: p.get_muted_foreground()
-                        text_align: TextAlign::Center
+                        style: {
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                            text_align: TextAlign::Center
+                        }
                         { CONTEXT_MENU_HINT_LABEL }
                     }
                 }
                 column {
                     node_ref: menu
-                    display: if init_open { Display::Flex } else { Display::None }
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_XS)
-                    gap: 2.0
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    shadow: g.get_shadow_md()
-                    z_index: Z_INDEX_FLOATING
+                    style: {
+                        display: if init_open { Display::Flex } else { Display::None }
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_XS)
+                        gap: 2.0
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        shadow: g.get_shadow_md()
+                        z_index: Z_INDEX_FLOATING
+                    }
                     role: A11yRole::Menu
                     for (idx, item_label) in items.into_iter().enumerate() {
                         row {
-                            width: Length::Percent(100.0)
-                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                            radius: g.get_radius_sm()
-                            cursor: CursorIcon::Pointer
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                                radius: g.get_radius_sm()
+                                cursor: CursorIcon::Pointer
+                            }
                             role: A11yRole::MenuItem
                             a11y_label: item_label.clone()
                             on_click: move |_: &UiEvent| {
@@ -2188,8 +2351,10 @@ impl EuvContextMenu {
                                 let _: bool = open.set_if_changed(false);
                             }
                             text {
-                                font_size: 13.0
-                                color: p.get_foreground()
+                                style: {
+                                    font_size: 13.0
+                                    color: p.get_foreground()
+                                }
                                 { item_label }
                             }
                         }

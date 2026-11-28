@@ -490,6 +490,7 @@ impl Bvh3D {
     /// - `&[BvhGeomTri]` - Partitioned 36-byte triangle geometry array.
     /// - `&mut Vec<BvhTri4>` - Destination 4-wide SoA leaf packet buffer.
     /// - `&mut Vec<BvhFlatNode>` - Destination 32-byte sibling-paired flat node buffer.
+    /// - `&mut [u32]` - Mapping from source BVH node index to flat node index for incremental refit.
     /// - `usize` - Source index in `nodes`.
     /// - `usize` - Pre-reserved destination index in `flat_nodes`.
     fn flatten_sibling_pair(
@@ -497,9 +498,13 @@ impl Bvh3D {
         geom: &[BvhGeomTri],
         leaf_packets: &mut Vec<BvhTri4>,
         flat_nodes: &mut Vec<BvhFlatNode>,
+        node_to_flat: &mut [u32],
         src_idx: usize,
         dst_idx: usize,
     ) {
+        if src_idx < node_to_flat.len() {
+            node_to_flat[src_idx] = dst_idx as u32;
+        }
         let n: &BvhNode3D = &nodes[src_idx];
         let mn: Vec3 = n.get_bounds().get_min();
         let mx: Vec3 = n.get_bounds().get_max();
@@ -539,6 +544,7 @@ impl Bvh3D {
                 geom,
                 leaf_packets,
                 flat_nodes,
+                node_to_flat,
                 n.get_left() as usize,
                 first_child,
             );
@@ -547,6 +553,7 @@ impl Bvh3D {
                 geom,
                 leaf_packets,
                 flat_nodes,
+                node_to_flat,
                 n.get_right() as usize,
                 first_child + 1,
             );
@@ -568,12 +575,19 @@ impl Bvh3D {
         if tri_len == 0 {
             return Self::default();
         }
+        let mut orig_indices: Vec<u32> = Vec::with_capacity(tri_len);
+        for idx in 0..tri_len {
+            orig_indices.push(idx as u32);
+        }
         let mut bvh: Self = Self {
             nodes: Vec::with_capacity(tri_len * 2 + 1),
             triangles,
             geom: Vec::with_capacity(tri_len),
             leaf_packets: Vec::with_capacity(tri_len.div_ceil(4) + 16),
             flat_nodes: Vec::with_capacity(tri_len * 2 + 2),
+            orig_indices,
+            node_to_flat: Vec::new(),
+            build_sah_cost: 0.0,
         };
         if !bvh.get_triangles().is_empty() {
             let total: usize = bvh.get_triangles().len();
@@ -584,6 +598,9 @@ impl Bvh3D {
                 geom,
                 leaf_packets,
                 flat_nodes,
+                node_to_flat,
+                build_sah_cost,
+                ..
             } = &mut bvh;
             geom.clear();
             for tri in triangles.iter() {
@@ -591,14 +608,170 @@ impl Bvh3D {
             }
             leaf_packets.clear();
             flat_nodes.clear();
+            node_to_flat.resize(nodes.len(), 0);
             if !nodes.is_empty() {
-                // Slot 0 holds root; slot 1 pads so every sibling pair starts at an even 64-byte-aligned index.
                 flat_nodes.push(BvhFlatNode::empty());
                 flat_nodes.push(BvhFlatNode::empty());
-                Self::flatten_sibling_pair(nodes, geom, leaf_packets, flat_nodes, 0, 0);
+                Self::flatten_sibling_pair(
+                    nodes,
+                    geom,
+                    leaf_packets,
+                    flat_nodes,
+                    node_to_flat,
+                    0,
+                    0,
+                );
+                let mut sah_sum: f32 = 0.0;
+                for n in nodes.iter() {
+                    let area: f32 = n.get_bounds().surface_area();
+                    if n.get_tri_count() > 0 {
+                        sah_sum += area * (n.get_tri_count() as f32);
+                    } else {
+                        sah_sum += area * 0.5;
+                    }
+                }
+                *build_sah_cost = sah_sum.max(1e-5);
             }
         }
         bvh
+    }
+
+    /// Returns `true` when this BVH contains zero indexed triangles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - BVH reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.get_triangles().is_empty()
+    }
+
+    /// Computes the current SAH surface-area traversal cost across all BVH nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - BVH reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Current weighted surface-area cost.
+    #[must_use]
+    pub fn surface_area_cost(&self) -> f32 {
+        let mut cost: f32 = 0.0;
+        for n in self.get_nodes().iter() {
+            let area: f32 = n.get_bounds().surface_area();
+            if n.get_tri_count() > 0 {
+                cost += area * (n.get_tri_count() as f32);
+            } else {
+                cost += area * 0.5;
+            }
+        }
+        cost
+    }
+
+    /// Returns `true` when incremental refits have inflated node bounds past `max_cost_ratio * build_sah_cost` and warrant a fresh SAH rebuild.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - BVH reference.
+    /// - `f32` - Maximum acceptable SAH cost ratio (e.g. `1.65`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a full rebuild should replace incremental refitting.
+    #[must_use]
+    pub fn needs_rebuild_after_refit(&self, max_cost_ratio: f32) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let base: f32 = self.get_build_sah_cost().max(1e-5);
+        self.surface_area_cost() > base * max_cost_ratio.max(1.05)
+    }
+
+    /// Performs an O(N) zero-allocation bottom-up BVH refit from `source_triangles` when dynamic triangle topology is unchanged.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable BVH instance.
+    /// - `&[BvhTriangle]` - Updated world-space triangles in original submission order.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when refit succeeded in place; `false` when triangle count or structure requires a full rebuild.
+    pub fn refit_from_source(&mut self, source_triangles: &[BvhTriangle]) -> bool {
+        let Self {
+            nodes,
+            triangles,
+            geom,
+            leaf_packets,
+            flat_nodes,
+            orig_indices,
+            node_to_flat,
+            ..
+        } = self;
+        let count: usize = source_triangles.len();
+        if count == 0
+            || triangles.len() != count
+            || orig_indices.len() != count
+            || nodes.is_empty()
+            || node_to_flat.len() != nodes.len()
+        {
+            return false;
+        }
+        for slot in 0..count {
+            let src_idx: usize = orig_indices[slot] as usize;
+            if src_idx >= count {
+                return false;
+            }
+            let updated: BvhTriangle = source_triangles[src_idx];
+            triangles[slot] = updated;
+            geom[slot] = BvhGeomTri::from_triangle(&updated);
+        }
+        for node_idx in (0..nodes.len()).rev() {
+            let tc: u32 = nodes[node_idx].get_tri_count();
+            let flat_idx: usize = node_to_flat[node_idx] as usize;
+            if tc > 0 {
+                let first: usize = nodes[node_idx].get_first_tri() as usize;
+                let end: usize = (first + (tc as usize)).min(count);
+                let mut bounds: Aabb3D = Aabb3D::empty();
+                for tri in triangles[first..end].iter() {
+                    bounds.expand_box(tri.get_bounds());
+                }
+                nodes[node_idx].set_bounds(bounds);
+                if let Some(flat_node) = flat_nodes.get_mut(flat_idx) {
+                    let mn: Vec3 = bounds.get_min();
+                    let mx: Vec3 = bounds.get_max();
+                    flat_node.min = [mn.get_x(), mn.get_y(), mn.get_z()];
+                    flat_node.max = [mx.get_x(), mx.get_y(), mx.get_z()];
+                    let mut pkt_idx: usize = flat_node.child_or_first as usize;
+                    let mut cursor: usize = first;
+                    while cursor < end && pkt_idx < leaf_packets.len() {
+                        let next_end: usize = (cursor + 4).min(end);
+                        leaf_packets[pkt_idx] =
+                            BvhTri4::from_geom_chunk(&geom[cursor..next_end], cursor as u32);
+                        cursor = next_end;
+                        pkt_idx += 1;
+                    }
+                }
+            } else {
+                let left_idx: usize = nodes[node_idx].get_left() as usize;
+                let right_idx: usize = nodes[node_idx].get_right() as usize;
+                let mut bounds: Aabb3D = nodes[left_idx].get_bounds();
+                bounds.expand_box(nodes[right_idx].get_bounds());
+                nodes[node_idx].set_bounds(bounds);
+                if let Some(flat_node) = flat_nodes.get_mut(flat_idx) {
+                    let mn: Vec3 = bounds.get_min();
+                    let mx: Vec3 = bounds.get_max();
+                    flat_node.min = [mn.get_x(), mn.get_y(), mn.get_z()];
+                    flat_node.max = [mx.get_x(), mx.get_y(), mx.get_z()];
+                }
+            }
+        }
+        true
     }
 
     /// Extracts the `axis` coordinate (`0 = x`, `1 = y`, `2 = z`) from vector `v`.
@@ -767,7 +940,13 @@ impl Bvh3D {
         let split_opt: Option<(usize, f32)> =
             Self::find_sah_split(&self.get_triangles()[start..end], cent_bounds, parent_area);
         let mid: usize = if let Some((axis, split_pos)) = split_opt {
-            let slice: &mut [BvhTriangle] = &mut self.get_mut_triangles()[start..end];
+            let Self {
+                triangles,
+                orig_indices,
+                ..
+            } = self;
+            let slice: &mut [BvhTriangle] = &mut triangles[start..end];
+            let idx_slice: &mut [u32] = &mut orig_indices[start..end];
             let mut i: usize = 0;
             let mut j: usize = slice.len();
             while i < j {
@@ -776,6 +955,7 @@ impl Bvh3D {
                 } else {
                     j -= 1;
                     slice.swap(i, j);
+                    idx_slice.swap(i, j);
                 }
             }
             if i == 0 || i == count {
@@ -797,7 +977,13 @@ impl Bvh3D {
                 };
             let mid_pos: f32 =
                 Self::vec_axis(cent_bounds.get_min(), axis) + Self::vec_axis(extent, axis) * 0.5;
-            let slice: &mut [BvhTriangle] = &mut self.get_mut_triangles()[start..end];
+            let Self {
+                triangles,
+                orig_indices,
+                ..
+            } = self;
+            let slice: &mut [BvhTriangle] = &mut triangles[start..end];
+            let idx_slice: &mut [u32] = &mut orig_indices[start..end];
             let mut i: usize = 0;
             let mut j: usize = slice.len();
             while i < j {
@@ -806,6 +992,7 @@ impl Bvh3D {
                 } else {
                     j -= 1;
                     slice.swap(i, j);
+                    idx_slice.swap(i, j);
                 }
             }
             if i == 0 || i == count {

@@ -86,7 +86,7 @@ impl A11yRole {
                 Self::Text => "ATK_ROLE_LABEL",
                 Self::Group | Self::Region | Self::Navigation => "ATK_ROLE_PANEL",
             },
-            PlatformKind::Android => match *self {
+            PlatformKind::Android | PlatformKind::Wearable => match *self {
                 Self::Button | Self::MenuItem => "android.widget.Button",
                 Self::TextInput => "android.widget.EditText",
                 Self::Checkbox => "android.widget.CheckBox",
@@ -99,7 +99,37 @@ impl A11yRole {
                 Self::Text | Self::Heading | Self::Alert | Self::Link => "android.widget.TextView",
                 _ => "android.view.View",
             },
-            PlatformKind::Web | PlatformKind::Headless => match *self {
+            PlatformKind::HarmonyOs => match *self {
+                Self::Button | Self::MenuItem => ROLE_OHOS_BUTTON,
+                Self::TextInput => ROLE_OHOS_TEXT_INPUT,
+                Self::Checkbox => ROLE_OHOS_CHECKBOX,
+                Self::Switch => ROLE_OHOS_TOGGLE,
+                Self::Slider => ROLE_OHOS_SLIDER,
+                Self::ProgressBar => ROLE_OHOS_PROGRESS,
+                Self::Image | Self::Canvas => ROLE_OHOS_IMAGE,
+                Self::ScrollView => ROLE_OHOS_SCROLL,
+                Self::List => ROLE_OHOS_LIST,
+                Self::ListItem => ROLE_OHOS_LIST_ITEM,
+                Self::Dialog | Self::Alert => ROLE_OHOS_DIALOG,
+                Self::Tab | Self::TabList => ROLE_OHOS_TABS,
+                Self::Menu => ROLE_OHOS_MENU,
+                Self::Text | Self::Heading | Self::Link => ROLE_OHOS_TEXT,
+                _ => ROLE_OHOS_COMPONENT,
+            },
+            PlatformKind::Terminal | PlatformKind::TerminalCli => match *self {
+                Self::Window | Self::Dialog => ROLE_TUI_WINDOW,
+                Self::Button | Self::MenuItem | Self::Link | Self::Tab => ROLE_TUI_BUTTON,
+                Self::TextInput | Self::Checkbox | Self::Switch | Self::Slider => ROLE_TUI_INPUT,
+                Self::List | Self::ListItem | Self::ScrollView | Self::TabList | Self::Menu => {
+                    ROLE_TUI_LIST
+                }
+                Self::Text | Self::Heading | Self::Alert | Self::ProgressBar => ROLE_TUI_TEXT,
+                _ => ROLE_TUI_REGION,
+            },
+            PlatformKind::Web
+            | PlatformKind::MiniApp
+            | PlatformKind::QuickApp
+            | PlatformKind::Headless => match *self {
                 Self::Window => "application",
                 Self::Region | Self::ScrollView => ROLE_ARIA_REGION,
                 Self::Navigation => "navigation",

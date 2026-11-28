@@ -887,30 +887,36 @@ impl EuvRouterOutlet {
             let toast_text_clone: String = exit_prompt_text.clone();
             let toast_node: NodeId = view! {
                 portal {
-                    display: Display::None
-                    position: Position::Fixed
-                    inset: (
-                        None,
-                        Some(0.0),
-                        Some(EXIT_TOAST_BOTTOM_OFFSET + safe_area_sig.get_untracked().get_bottom()),
-                        Some(0.0)
-                    )
-                    width: Length::Percent(100.0)
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    pointer_events: PointerEvents::None
-                    z_index: Z_INDEX_EXIT_TOAST
+                    style: {
+                        display: Display::None
+                        position: Position::Fixed
+                        inset: (
+                            None,
+                            Some(0.0),
+                            Some(EXIT_TOAST_BOTTOM_OFFSET + safe_area_sig.get_untracked().get_bottom()),
+                            Some(0.0)
+                        )
+                        width: Length::Percent(100.0)
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        pointer_events: PointerEvents::None
+                        z_index: Z_INDEX_EXIT_TOAST
+                    }
                     row {
-                        padding: Edges::symmetric(10.0, 20.0)
-                        background: Color::rgba(17, 24, 39, 236)
-                        border: (1.0, Color::rgba(255, 255, 255, 36))
-                        radius: EXIT_TOAST_RADIUS
-                        shadow: Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84))
+                        style: {
+                            padding: Edges::symmetric(10.0, 20.0)
+                            background: Color::rgba(17, 24, 39, 236)
+                            border: (1.0, Color::rgba(255, 255, 255, 36))
+                            radius: EXIT_TOAST_RADIUS
+                            shadow: Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84))
+                        }
                         text {
-                            font_size: 13.5
-                            font_weight: FontWeight::Medium
-                            color: Color::rgb(248, 250, 252)
-                            text_align: TextAlign::Center
+                            style: {
+                                font_size: 13.5
+                                font_weight: FontWeight::Medium
+                                color: Color::rgb(248, 250, 252)
+                                text_align: TextAlign::Center
+                            }
                             { toast_text_clone }
                         }
                     }

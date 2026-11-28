@@ -23,8 +23,7 @@ Euv-docs 在构建期渲染 VuePress 风格的 markdown 子集。本页是该解
 
 下划线风格的文本也会被识别为标题。`=` 表示 h1,`-` 表示 h2。
 
-Setext h1
-=========
+# Setext h1
 
 Setext h2
 
@@ -40,15 +39,15 @@ Setext h2
 
 支持 **加粗**、_斜体_、~~删除线~~ 与 `行内代码`。
 
-加粗和斜体可以嵌套:***加粗斜体***、**带 `行内代码` 的加粗**,以及
+加粗和斜体可以嵌套:**_加粗斜体_**、**带 `行内代码` 的加粗**,以及
 _混合 `代码` 与强调_。
 
-下划线同样可用作强调符:_斜体_、__加粗__,以及
-*与星号混用如 **这样***。
+下划线同样可用作强调符:_斜体_、**加粗**,以及
+_与星号混用如 **这样**_。
 
 行内格式也可与删除线嵌套:
 **~~加粗删除线~~**、_~~斜体删除线~~_,以及
-***~~加粗斜体删除线~~***。
+**_~~加粗斜体删除线~~_**。
 
 行内代码中若要包含反引号,可以用更长的围栏包裹:
 ``code with `backtick` inside`` 整体作为一个代码段渲染。
@@ -85,21 +84,23 @@ _混合 `代码` 与强调_。
 把任务列表嵌进有序列表:
 
 1. 计划
-  - [x] 列出大纲
-  - [ ] 撰写初稿
+
+- [x] 列出大纲
+- [ ] 撰写初稿
 
 2. 评审
-  - [x] 自评
-  - [ ] 他人评审
+
+- [x] 自评
+- [ ] 他人评审
 
 ## 表格
 
 | 特性        | VuePress | euv-docs | 备注                                |
 | :---------- | :------: | -------: | ----------------------------------- |
-| Frontmatter |    ✅     |        ✅ | 构建期解析                          |
-| 自定义容器  |    ✅     |        ✅ | `::: tip / warning / danger / note` |
-| 锚点目录    |    ✅     |        ✅ | 仅 h2 + h3                          |
-| 表格对齐    |    ✅     |        ✅ | 左 / 中 / 右                        |
+| Frontmatter |    ✅    |       ✅ | 构建期解析                          |
+| 自定义容器  |    ✅    |       ✅ | `::: tip / warning / danger / note` |
+| 锚点目录    |    ✅    |       ✅ | 仅 h2 + h3                          |
+| 表格对齐    |    ✅    |       ✅ | 左 / 中 / 右                        |
 
 单元格内要插入字面量竖线时,用反斜杠转义 `\|`,会渲染为 `|`。
 
@@ -240,7 +241,7 @@ fn main() {
 - [跳转到 Setext 标题](#setext-h1)
 - [跳转到自定义标题 id](#custom-heading-id)
 - [邮件链接](mailto:nobody@example.com)
-- [带标题的链接](https://github.com/euv-dev/euv "GitHub 上的 euv 仓库")
+- [带标题的链接](https://github.com/euv-dev/euv 'GitHub 上的 euv 仓库')
 
 裸 URL 与邮箱地址会被自动识别为链接:
 <https://github.com/euv-dev/euv> 与 <nobody@example.com> 不用任何
@@ -251,8 +252,8 @@ markdown 标记就直接渲染为可点击的链接。
 [euv 仓库][euv-repo] 与 [它的 issue 列表][euv-issues] 都在 GitHub 上。
 同一个 id 可以重复使用:[euv 仓库][euv-repo] 再次出现。
 
-[euv-repo]: https://github.com/euv-dev/euv "GitHub 上的 euv 仓库"
-[euv-issues]: https://github.com/euv-dev/euv/issues "issue 列表"
+[euv-repo]: https://github.com/euv-dev/euv 'GitHub 上的 euv 仓库'
+[euv-issues]: https://github.com/euv-dev/euv/issues 'issue 列表'
 
 ## 脚注
 
@@ -295,7 +296,7 @@ markdown 标记就直接渲染为可点击的链接。
 
 <div style="border: 1px dashed currentColor; padding: 8px 12px;">
 
-  此块作为原生 HTML 渲染,不走 markdown 解析。
+此块作为原生 HTML 渲染,不走 markdown 解析。
 
 </div>
 

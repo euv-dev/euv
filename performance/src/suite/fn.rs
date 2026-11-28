@@ -81,13 +81,17 @@ pub fn bench_layout_cache(iterations: usize) -> BenchMetric {
     let container: NodeId = with_context(ctx, || {
         view! {
             column {
-                width: Length::Px(800.0)
-                height: Length::Px(600.0)
-                gap: SPACE_XS
+                style: {
+                    width: Length::Px(800.0)
+                    height: Length::Px(600.0)
+                    gap: SPACE_XS
+                }
                 for idx in 0..120usize {
                     row {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(24.0)
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(24.0)
+                        }
                         text {
                             { format!("{BENCH_ROW_LABEL} {idx}") }
                         }
@@ -211,9 +215,11 @@ pub fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_LG)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_LG)
+                    gap: SPACE_MD
+                }
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
@@ -439,14 +445,18 @@ pub fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
         vlist.mount_with(move |idx: usize| {
             view! {
                 row {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(36.0)
-                    padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                    align: AlignItems::Center
-                    border: (g.get_border_width(), p.get_border())
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(36.0)
+                        padding: Edges::symmetric(SPACE_XS, SPACE_MD)
+                        align: AlignItems::Center
+                        border: (g.get_border_width(), p.get_border())
+                    }
                     text {
-                        font_size: 13.0
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 13.0
+                            color: p.get_foreground()
+                        }
                         { format!("{BENCH_ROW_LABEL} #{idx}") }
                     }
                 }
@@ -496,31 +506,43 @@ pub fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
             let mut first_title: NodeId = NodeId::default();
             let grid_node: NodeId = view! {
                 grid {
-                    columns: 4
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        columns: 4
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     for card_idx in 0..8usize {
                         column {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_SM)
-                            gap: SPACE_XS
-                            row {
+                            style: {
                                 width: Length::Percent(100.0)
-                                justify: JustifyContent::SpaceBetween
+                                padding: Edges::all(SPACE_SM)
+                                gap: SPACE_XS
+                            }
+                            row {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    justify: JustifyContent::SpaceBetween
+                                }
                                 if card_idx == 0 {
                                     text {
                                         node_ref: first_title
-                                        font_size: 13.0
+                                        style: {
+                                            font_size: 13.0
+                                        }
                                         { format!("{BENCH_CELL_LABEL} {section_idx}-{card_idx}") }
                                     }
                                 } else {
                                     text {
-                                        font_size: 13.0
+                                        style: {
+                                            font_size: 13.0
+                                        }
                                         { format!("{BENCH_CELL_LABEL} {section_idx}-{card_idx}") }
                                     }
                                 }
                                 text {
-                                    font_size: 11.0
+                                    style: {
+                                        font_size: 11.0
+                                    }
                                     { format!("{section_idx}") }
                                 }
                             }
@@ -533,9 +555,11 @@ pub fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
         }
         let p_node: NodeId = view! {
             column {
-                width: Length::Px(1280.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_SM
+                style: {
+                    width: Length::Px(1280.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                }
                 ..sections
             }
         };
@@ -621,13 +645,17 @@ pub fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric {
             .collect();
         view! {
             scroll {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                gap: 2.0
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    gap: 2.0
+                }
                 for derived in derived_memos.into_iter() {
                     text {
-                        font_size: 12.0
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_foreground()
+                        }
                         { move || format!("{BENCH_CELL_LABEL} {}", derived.get()) }
                     }
                 }
@@ -708,7 +736,9 @@ pub fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetric {
                 id: BENCH_WASM_SLOT
                 hub: hub_slot
                 text {
-                    font_size: 14.0
+                    style: {
+                        font_size: 14.0
+                    }
                     { BENCH_TITLE }
                 }
             }
@@ -782,11 +812,13 @@ pub fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
         view! {
             scroll {
                 node_ref: scroll_id
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_MD
-                background: tokens.get_palette().get_background()
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_MD
+                    background: tokens.get_palette().get_background()
+                }
                 for idx in 0..16usize {
                     EuvCard {
                         title: format!("{BENCH_TITLE} #{idx}")
@@ -858,14 +890,18 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
     let _: NodeId = app.mount(|| {
         view! {
             scroll {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                gap: 4.0
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    gap: 4.0
+                }
                 for idx in 0..1_000usize {
                     row {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(32.0)
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(32.0)
+                            cursor: CursorIcon::Pointer
+                        }
                         text {
                             { format!("{BENCH_ROW_LABEL} {idx}") }
                         }
@@ -942,32 +978,40 @@ pub fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
     let _: NodeId = app.mount(|| {
         view! {
             grid {
-                columns: 3
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(SPACE_SM)
-                gap: SPACE_SM
-                background: p.get_background()
+                style: {
+                    columns: 3
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_SM)
+                    gap: SPACE_SM
+                    background: p.get_background()
+                }
                 for idx in 0..12usize {
                     column {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_card()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: 16.0
-                        shadow: g.get_shadow_md()
-                        overflow: Overflow::Hidden
-                        row {
+                        style: {
                             width: Length::Percent(100.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
+                            padding: Edges::all(SPACE_SM)
+                            gap: SPACE_XS
+                            background: p.get_card()
+                            border: (g.get_border_width(), p.get_border())
+                            radius: 16.0
+                            shadow: g.get_shadow_md()
+                            overflow: Overflow::Hidden
+                        }
+                        row {
+                            style: {
+                                width: Length::Percent(100.0)
+                                justify: JustifyContent::SpaceBetween
+                                align: AlignItems::Center
+                            }
                             text {
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: 13.0
-                                font_weight: FontWeight::SemiBold
-                                color: p.get_card_foreground()
+                                style: {
+                                    flex_shrink: 1.0
+                                    min_width: Length::Px(0.0)
+                                    font_size: 13.0
+                                    font_weight: FontWeight::SemiBold
+                                    color: p.get_card_foreground()
+                                }
                                 { format!("{BENCH_TITLE} #{idx}") }
                             }
                             EuvBadge {
@@ -977,9 +1021,11 @@ pub fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
                             }
                         }
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: 11.0
-                            color: p.get_muted_foreground()
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 11.0
+                                color: p.get_muted_foreground()
+                            }
                             { BENCH_CARD_WRAP_COPY }
                         }
                         EuvProgress {
@@ -1137,50 +1183,64 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
         };
         view! {
             column {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(SPACE_SM)
-                gap: SPACE_SM
-                background: Color::rgb(15, 23, 42)
-                row {
+                style: {
                     width: Length::Percent(100.0)
-                    height: Length::Px(104.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_SM)
                     gap: SPACE_SM
-                    view {
-                        flex_grow: 1.0
-                        height: Length::Percent(100.0)
-                        gradient: LinearGradient::new(
-                            0.0,
-                            Color::rgb(30, 64, 175),
-                            Color::rgb(15, 23, 42),
-                        )
-                        radius: 12.0
+                    background: Color::rgb(15, 23, 42)
+                }
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(104.0)
+                        gap: SPACE_SM
                     }
                     view {
-                        flex_grow: 1.0
-                        height: Length::Percent(100.0)
-                        gradient: LinearGradient::new(
-                            135.0,
-                            Color::rgb(168, 85, 247),
-                            Color::rgb(236, 72, 153),
-                        )
-                        radius: 12.0
+                        style: {
+                            flex_grow: 1.0
+                            height: Length::Percent(100.0)
+                            gradient: LinearGradient::new(
+                                0.0,
+                                Color::rgb(30, 64, 175),
+                                Color::rgb(15, 23, 42),
+                            )
+                            radius: 12.0
+                        }
+                    }
+                    view {
+                        style: {
+                            flex_grow: 1.0
+                            height: Length::Percent(100.0)
+                            gradient: LinearGradient::new(
+                                135.0,
+                                Color::rgb(168, 85, 247),
+                                Color::rgb(236, 72, 153),
+                            )
+                            radius: 12.0
+                        }
                     }
                     image {
                         source: img_opaque
-                        width: Length::Px(96.0)
-                        height: Length::Px(96.0)
+                        style: {
+                            width: Length::Px(96.0)
+                            height: Length::Px(96.0)
+                        }
                     }
                     image {
                         source: img_rounded
-                        width: Length::Px(132.0)
-                        height: Length::Px(96.0)
-                        radius: 14.0
+                        style: {
+                            width: Length::Px(132.0)
+                            height: Length::Px(96.0)
+                            radius: 14.0
+                        }
                     }
                 }
                 canvas {
-                    width: Length::Percent(100.0)
-                    flex_grow: 1.0
+                    style: {
+                        width: Length::Percent(100.0)
+                        flex_grow: 1.0
+                    }
                     painter: painter
                 }
             }
@@ -1237,12 +1297,16 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
     let _: NodeId = app.mount(move || {
         let drawer_body: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-                text {
+                style: {
                     width: Length::Percent(100.0)
-                    font_size: 13.0
-                    color: p.get_muted_foreground()
+                    gap: SPACE_SM
+                }
+                text {
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 13.0
+                        color: p.get_muted_foreground()
+                    }
                     { BENCH_DRAWER_BODY }
                 }
                 EuvBadge {
@@ -1258,15 +1322,19 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
         };
         view! {
             column {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(SPACE_SM)
-                gap: SPACE_SM
-                background: p.get_background()
-                grid {
-                    columns: 2
+                style: {
                     width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_SM)
                     gap: SPACE_SM
+                    background: p.get_background()
+                }
+                grid {
+                    style: {
+                        columns: 2
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     for idx in 0..8usize {
                         EuvCard {
                             title: format!("{BENCH_TITLE} #{idx}")
@@ -1348,11 +1416,13 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_SM
-                background: p.get_background()
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                    background: p.get_background()
+                }
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
@@ -1360,15 +1430,19 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
                 }
                 view {
                     node_ref: accent_node
-                    width: Length::Percent(100.0)
-                    height: Length::Px(12.0)
-                    radius: 6.0
-                    background: p.get_primary()
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(12.0)
+                        radius: 6.0
+                        background: p.get_primary()
+                    }
                 }
                 grid {
-                    columns: 2
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        columns: 2
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     for idx in 0..8usize {
                         EuvCard {
                             title: format!("{BENCH_TITLE} #{idx}")
@@ -1492,14 +1566,18 @@ pub fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
     let _: NodeId = app.mount(|| {
         view! {
             scroll {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                gap: 4.0
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    gap: 4.0
+                }
                 for idx in 0..1_000usize {
                     row {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(32.0)
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(32.0)
+                            cursor: CursorIcon::Pointer
+                        }
                         text {
                             { format!("{BENCH_ROW_LABEL} #{idx}") }
                         }
@@ -1716,8 +1794,10 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
                         tokens: tokens
                         subtitle: BENCH_SUBTITLE
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 13.0
+                            }
                             { label_text }
                         }
                         EuvProgress {
@@ -1753,12 +1833,16 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
         let outlet_node: NodeId = outlet.mount();
         view! {
             row {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(SPACE_SM)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_SM)
+                    gap: SPACE_MD
+                }
                 column {
-                    width: Length::Px(180.0)
+                    style: {
+                        width: Length::Px(180.0)
+                    }
                     EuvSidebarNav {
                         items: nav_items
                         active_route: router_mount.get_current_path()
@@ -1766,8 +1850,10 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
                     }
                 }
                 column {
-                    flex_grow: 1.0
-                    gap: SPACE_SM
+                    style: {
+                        flex_grow: 1.0
+                        gap: SPACE_SM
+                    }
                     EuvTabs {
                         labels: tab_labels
                         active: active_tab
@@ -1845,9 +1931,11 @@ pub fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
     let _: NodeId = app.mount(move || {
         view! {
             scroll {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(SPACE_SM)
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_SM)
+                }
                 EuvDataTable {
                     headers: headers
                     rows: rows
@@ -2073,9 +2161,11 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_LG)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_LG)
+                    gap: SPACE_MD
+                }
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()

@@ -1,18 +1,18 @@
 use super::*;
 
-/// Single `name: expr` property inside a `view!` element or component block.
+/// Single `name: value` property inside a `view!` element or component block.
 pub(crate) struct ViewProp {
     /// Property identifier.
     pub(crate) name: Ident,
-    /// Property value expression.
-    pub(crate) value: Expr,
+    /// Property value expression or inline `style: { ... }` block.
+    pub(crate) value: ViewPropValue,
 }
 
-/// Fluent builder method call `flag()` or `.method(args...)` inside a component block.
+/// Fluent builder method call `flag()` or `method(args...)` inside a component block.
 pub(crate) struct ViewFlag {
     /// Fluent builder method identifier.
     pub(crate) name: Ident,
-    /// Optional positional method arguments (empty for `outline()`, non-empty for `.range(0, 20)`).
+    /// Optional positional method arguments (empty for `outline()`, non-empty for `range(0, 20)`).
     pub(crate) args: Vec<Expr>,
 }
 
@@ -64,9 +64,9 @@ pub(crate) struct ViewMatch {
 pub(crate) struct ViewElement {
     /// Element tag or component type/function path.
     pub(crate) path: Path,
-    /// Optional parenthesized constructor or function call arguments.
+    /// Optional parenthesized function helper call arguments.
     pub(crate) args: Option<Vec<Expr>>,
-    /// Zero-argument fluent flag methods on components (`outline()`, `sm()`).
+    /// Fluent flag/builder calls on components (`outline()`, `sm()`, `range(0, 20)`).
     pub(crate) flags: Vec<ViewFlag>,
     /// Ordered properties declared on the element or component.
     pub(crate) props: Vec<ViewProp>,

@@ -4,10 +4,6 @@ use super::*;
 impl RenderArg {
     /// Converts a `RenderArg` into the core `RenderMode` enum.
     ///
-    /// # Arguments
-    ///
-    /// - `Self` - CLI render mode argument.
-    ///
     /// # Returns
     ///
     /// - `RenderMode` - Core rendering pipeline mode.
@@ -23,10 +19,6 @@ impl RenderArg {
 
     /// Returns the CLI flag string forwarded to `euv` applications.
     ///
-    /// # Arguments
-    ///
-    /// - `Self` - CLI render mode argument.
-    ///
     /// # Returns
     ///
     /// - `&'static str` - Render flag token.
@@ -37,6 +29,27 @@ impl RenderArg {
             Self::Software => RENDER_FLAG_SOFTWARE,
             Self::Hardware => RENDER_FLAG_HARDWARE,
             Self::Hybrid => RENDER_FLAG_HYBRID,
+        }
+    }
+}
+
+/// Wire string helpers for `HarmonyFormFactorArg`.
+impl HarmonyFormFactorArg {
+    /// Returns the canonical lowercase form factor label passed to `build-harmony.sh`.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Lowercase form factor label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Phone => HARMONY_FORM_PHONE,
+            Self::Tablet => HARMONY_FORM_TABLET,
+            Self::Pc => HARMONY_FORM_PC,
+            Self::Foldable => HARMONY_FORM_FOLDABLE,
+            Self::Tv => HARMONY_FORM_TV,
+            Self::Car => HARMONY_FORM_CAR,
+            Self::Wearable => HARMONY_FORM_WEARABLE,
         }
     }
 }

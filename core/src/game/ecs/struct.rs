@@ -141,6 +141,12 @@ pub struct EntityRecord {
     /// Optional user-defined state payload integer (e.g., AI phase or score value).
     #[get(type(copy))]
     pub(crate) user_data: u64,
+    /// Discontinuity epoch incremented on teleports so snapshot interpolation snaps instead of sweeping.
+    #[get(type(copy))]
+    pub(crate) teleport_epoch: u32,
+    /// Simulation tick on which this entity was spawned so fresh spawns are never interpolated.
+    #[get(type(copy))]
+    pub(crate) spawn_tick: u64,
 }
 
 /// High-performance generational ECS arena managing game entities with O(1) spawn, despawn, and cache-friendly iteration.

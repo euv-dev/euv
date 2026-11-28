@@ -12,7 +12,7 @@ impl Default for TerminalCell {
     }
 }
 
-/// Construction and style inspection helpers for `TerminalCell`.
+/// Construction, grapheme-cluster storage, and style inspection helpers for `TerminalCell`.
 impl TerminalCell {
     /// Creates an empty single-column space cell with default attributes.
     ///
@@ -29,6 +29,8 @@ impl TerminalCell {
             bold: false,
             reverse: false,
             underline: false,
+            tail_len: 0,
+            tail_utf8: [0; TERMINAL_CELL_TAIL_CAPACITY],
         }
     }
 
@@ -61,10 +63,12 @@ impl TerminalCell {
             bold,
             reverse,
             underline,
+            tail_len: 0,
+            tail_utf8: [0; TERMINAL_CELL_TAIL_CAPACITY],
         }
     }
 
-    /// Creates a styled character cell with explicit display width and ANSI flags.
+    /// Creates a styled single-scalar character cell with explicit display width and ANSI flags.
     ///
     /// # Arguments
     ///
@@ -97,6 +101,91 @@ impl TerminalCell {
             bold,
             reverse,
             underline,
+            tail_len: 0,
+            tail_utf8: [0; TERMINAL_CELL_TAIL_CAPACITY],
+        }
+    }
+
+    /// Creates a styled cell from an Extended Grapheme Cluster (retaining combining marks, variation selectors, and ZWJ emoji inline without heap allocation).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Non-empty Extended Grapheme Cluster slice.
+    /// - `u8` - Precomputed display width (`1` or `2`).
+    /// - `Self` - Style template supplying colors and SGR emphasis flags.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed grapheme cell.
+    #[must_use]
+    pub fn from_grapheme(cluster: &str, width: u8, style: Self) -> Self {
+        let mut iter: Chars<'_> = cluster.chars();
+        let Some(first) = iter.next() else {
+            return Self::blank();
+        };
+        let tail_str: &str = &cluster[first.len_utf8()..];
+        let mut tail_utf8: [u8; TERMINAL_CELL_TAIL_CAPACITY] = [0; TERMINAL_CELL_TAIL_CAPACITY];
+        let mut tail_len: usize = 0;
+        for ch in tail_str.chars() {
+            let mut enc: [u8; 4] = [0; 4];
+            let encoded: &str = ch.encode_utf8(&mut enc);
+            let bytes: &[u8] = encoded.as_bytes();
+            if tail_len + bytes.len() > TERMINAL_CELL_TAIL_CAPACITY {
+                break;
+            }
+            tail_utf8[tail_len..(tail_len + bytes.len())].copy_from_slice(bytes);
+            tail_len += bytes.len();
+        }
+        Self {
+            ch: first,
+            width,
+            fg: style.fg_color(),
+            bg: style.bg_color(),
+            bold: style.get_bold(),
+            reverse: style.get_reverse(),
+            underline: style.get_underline(),
+            tail_len: tail_len as u8,
+            tail_utf8,
+        }
+    }
+
+    /// Returns the inline UTF-8 tail bytes for combining/ZWJ scalars attached to `ch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Cell reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Valid UTF-8 tail byte slice (empty for single-scalar cells).
+    #[must_use]
+    pub fn tail_bytes(&self) -> &[u8] {
+        let Self {
+            tail_len,
+            tail_utf8,
+            ..
+        } = self;
+        let len: usize = (*tail_len as usize).min(TERMINAL_CELL_TAIL_CAPACITY);
+        &tail_utf8[..len]
+    }
+
+    /// Appends the complete Extended Grapheme Cluster stored in this cell into `out`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Cell reference.
+    /// - `&mut String` - Destination UTF-8 output buffer.
+    pub fn push_grapheme_to(&self, out: &mut String) {
+        let ch: char = self.get_ch();
+        if ch == '\x1b' || ch == '\0' {
+            return;
+        }
+        out.push(ch);
+        let tail: &[u8] = self.tail_bytes();
+        if !tail.is_empty()
+            && let Ok(text) = from_utf8(tail)
+        {
+            out.push_str(text);
         }
     }
 
@@ -180,7 +269,43 @@ impl TerminalCell {
     }
 }
 
-/// Grid allocation, wide-char-safe writing, box drawing, and plain-text serialization for `TerminalCellGrid`.
+/// Accessors for `TerminalFrameFingerprint`.
+impl TerminalFrameFingerprint {
+    /// Returns the focused scene node handle recorded in this fingerprint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Fingerprint reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Focused node identifier, if any.
+    #[must_use]
+    pub const fn focused_node(&self) -> Option<NodeId> {
+        let Self { focused, .. } = *self;
+        focused
+    }
+}
+
+/// Accessors and constructors for `TerminalWriteResult`.
+impl TerminalWriteResult {
+    /// Returns the optional write error message when `status != CliWriteStatus::Written`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Write result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Error description if present.
+    #[must_use]
+    pub fn error_message(&self) -> Option<&str> {
+        let Self { error_message, .. } = self;
+        error_message.as_deref()
+    }
+}
+
+/// Grid allocation, grapheme-aware wide-char-safe writing, row hashing, box drawing, and plain-text serialization for `TerminalCellGrid`.
 impl TerminalCellGrid {
     /// Allocates a blank `cols x rows` terminal cell grid (clamped to at least `1 x 1`).
     ///
@@ -191,20 +316,25 @@ impl TerminalCellGrid {
     ///
     /// # Returns
     ///
-    /// - `Self` - Blank grid.
+    /// - `Self` - Blank grid with precomputed blank row hashes.
     #[must_use]
     pub fn allocate(cols: u16, rows: u16) -> Self {
         let clamped_cols: u16 = cols.max(TERMINAL_MIN_COLS);
         let clamped_rows: u16 = rows.max(TERMINAL_MIN_ROWS);
         let total: usize = (clamped_cols as usize).saturating_mul(clamped_rows as usize);
+        let cells: Vec<TerminalCell> = vec![TerminalCell::blank(); total];
+        let blank_hash: u64 = hash_terminal_row(&cells[..(clamped_cols as usize)]);
         Self {
             cols: clamped_cols,
             rows: clamped_rows,
-            cells: vec![TerminalCell::blank(); total],
+            cells,
+            row_hashes: vec![blank_hash; clamped_rows as usize],
+            dirty_rows: vec![false; clamped_rows as usize],
+            blank_row_hash: blank_hash,
         }
     }
 
-    /// Resizes and clears the grid to `cols x rows`, reusing existing capacity when unchanged.
+    /// Resizes and clears the grid to `cols x rows`, reusing existing allocation capacity when dimensions match.
     ///
     /// # Arguments
     ///
@@ -215,6 +345,32 @@ impl TerminalCellGrid {
         let clamped_cols: u16 = cols.max(TERMINAL_MIN_COLS);
         let clamped_rows: u16 = rows.max(TERMINAL_MIN_ROWS);
         let total: usize = (clamped_cols as usize).saturating_mul(clamped_rows as usize);
+        let rows_usize: usize = clamped_rows as usize;
+        let cols_usize: usize = clamped_cols as usize;
+        let same_shape: bool = self.get_cols() == clamped_cols
+            && self.get_rows() == clamped_rows
+            && self.get_cells().len() == total
+            && self.get_row_hashes().len() == rows_usize
+            && self.get_dirty_rows().len() == rows_usize;
+        if same_shape {
+            let blank_hash: u64 = self.get_blank_row_hash();
+            let Self {
+                cells,
+                row_hashes,
+                dirty_rows,
+                ..
+            } = self;
+            for row in 0..rows_usize {
+                if dirty_rows[row] {
+                    let start: usize = row * cols_usize;
+                    cells[start..(start + cols_usize)].fill(TerminalCell::blank());
+                    row_hashes[row] = blank_hash;
+                    dirty_rows[row] = false;
+                }
+            }
+            return;
+        }
+        let cols_changed: bool = self.get_cols() != clamped_cols || self.get_cells().is_empty();
         self.set_cols(clamped_cols);
         self.set_rows(clamped_rows);
         let cells: &mut Vec<TerminalCell> = self.get_mut_cells();
@@ -223,6 +379,53 @@ impl TerminalCellGrid {
         } else {
             cells.clear();
             cells.resize(total, TerminalCell::blank());
+        }
+        let blank_hash: u64 = if cols_changed {
+            let computed: u64 = hash_terminal_row(&self.get_cells()[..cols_usize]);
+            self.set_blank_row_hash(computed);
+            computed
+        } else {
+            self.get_blank_row_hash()
+        };
+        let row_hashes: &mut Vec<u64> = self.get_mut_row_hashes();
+        if row_hashes.len() == rows_usize {
+            row_hashes.fill(blank_hash);
+        } else {
+            row_hashes.clear();
+            row_hashes.resize(rows_usize, blank_hash);
+        }
+        let dirty_rows: &mut Vec<bool> = self.get_mut_dirty_rows();
+        if dirty_rows.len() == rows_usize {
+            dirty_rows.fill(false);
+        } else {
+            dirty_rows.clear();
+            dirty_rows.resize(rows_usize, false);
+        }
+    }
+
+    /// Recomputes FNV-1a row hashes only for rows written during the current projection pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable grid.
+    pub fn finalize_row_hashes(&mut self) {
+        let cols: usize = self.get_cols() as usize;
+        let rows: usize = self.get_rows() as usize;
+        let Self {
+            cells,
+            row_hashes,
+            dirty_rows,
+            ..
+        } = self;
+        for row in 0..rows {
+            if !dirty_rows.get(row).copied().unwrap_or(false) {
+                continue;
+            }
+            let start: usize = row * cols;
+            let end: usize = (start + cols).min(cells.len());
+            if let Some(slot) = row_hashes.get_mut(row) {
+                *slot = hash_terminal_row(&cells[start..end]);
+            }
         }
     }
 
@@ -261,6 +464,18 @@ impl TerminalCellGrid {
         Some((row as usize) * (cols as usize) + (col as usize))
     }
 
+    /// Marks `row` as modified for incremental hash recomputation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable grid.
+    /// - `u16` - Zero-based row coordinate.
+    fn mark_row_dirty(&mut self, row: u16) {
+        if let Some(flag) = self.get_mut_dirty_rows().get_mut(row as usize) {
+            *flag = true;
+        }
+    }
+
     /// Reads the `TerminalCell` stored at `(col, row)`.
     ///
     /// # Arguments
@@ -278,7 +493,7 @@ impl TerminalCellGrid {
         self.get_cells().get(idx).copied()
     }
 
-    /// Clears any wide-character partner occupying `(col, row)` before overwriting that coordinate.
+    /// Clears both cells of any wide-character pair occupying `(col, row)` before overwriting that coordinate.
     ///
     /// # Arguments
     ///
@@ -300,6 +515,7 @@ impl TerminalCellGrid {
             {
                 *slot = TerminalCell::blank();
             }
+            self.mark_row_dirty(row);
         } else if existing.is_wide_lead() {
             if let Some(trail_idx) = self.cell_index(col.saturating_add(1), row)
                 && let Some(slot) = self.get_mut_cells().get_mut(trail_idx)
@@ -311,6 +527,7 @@ impl TerminalCellGrid {
             {
                 *slot = TerminalCell::blank();
             }
+            self.mark_row_dirty(row);
         }
     }
 
@@ -340,6 +557,7 @@ impl TerminalCellGrid {
                 {
                     *slot = TerminalCell::blank();
                 }
+                self.mark_row_dirty(row);
                 return 0;
             }
             self.clear_wide_conflict(col, row);
@@ -360,6 +578,7 @@ impl TerminalCellGrid {
                     cell.get_underline(),
                 );
             }
+            self.mark_row_dirty(row);
             return 2;
         }
         self.clear_wide_conflict(col, row);
@@ -368,10 +587,70 @@ impl TerminalCellGrid {
         {
             *slot = cell;
         }
+        self.mark_row_dirty(row);
         1
     }
 
-    /// Writes UTF-8 `text` onto `row` starting at `col` within `max_cols`, honoring CJK double-width glyphs, zero-width combining marks, and clean edge truncation.
+    /// Writes a printable ASCII slice directly into `row` starting at `col`, avoiding grapheme segmentation while preserving wide-character cleanup.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable grid.
+    /// - `u16` - Starting zero-based column coordinate.
+    /// - `u16` - Target zero-based row coordinate.
+    /// - `&[u8]` - Printable ASCII byte slice (`0x20..=0x7E`, already truncated to fit row width).
+    /// - `TerminalCell` - Style template supplying colors and SGR emphasis flags.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Number of columns written.
+    fn write_printable_ascii_run(
+        &mut self,
+        col: u16,
+        row: u16,
+        bytes: &[u8],
+        style_cell: TerminalCell,
+    ) -> u16 {
+        let cols: usize = self.get_cols() as usize;
+        let rows: usize = self.get_rows() as usize;
+        let col_usize: usize = col as usize;
+        let row_usize: usize = row as usize;
+        if col_usize >= cols || row_usize >= rows || bytes.is_empty() {
+            return 0;
+        }
+        let write_len: usize = bytes.len().min(cols - col_usize);
+        let row_start: usize = row_usize * cols;
+        let mut base: TerminalCell = TerminalCell::styled(
+            ' ',
+            1,
+            style_cell.fg_color(),
+            style_cell.bg_color(),
+            style_cell.get_bold(),
+            style_cell.get_reverse(),
+            style_cell.get_underline(),
+        );
+        let Self {
+            cells, dirty_rows, ..
+        } = self;
+        let row_slice: &mut [TerminalCell] = &mut cells[row_start..(row_start + cols)];
+        for (offset, byte) in bytes[..write_len].iter().copied().enumerate() {
+            let idx: usize = col_usize + offset;
+            let existing_w: u8 = row_slice[idx].get_width();
+            if existing_w == 0 && idx > 0 {
+                row_slice[idx - 1] = TerminalCell::blank();
+            } else if existing_w == 2 && idx + 1 < cols {
+                row_slice[idx + 1] = TerminalCell::blank();
+            }
+            base.set_ch(byte as char);
+            row_slice[idx] = base;
+        }
+        if let Some(flag) = dirty_rows.get_mut(row_usize) {
+            *flag = true;
+        }
+        write_len as u16
+    }
+
+    /// Writes UTF-8 `text` onto `row` starting at `col` within `max_cols`, preserving Extended Grapheme Clusters (CJK wide glyphs, combining marks, ZWJ emoji) and clean right-edge truncation.
     ///
     /// # Arguments
     ///
@@ -399,12 +678,23 @@ impl TerminalCellGrid {
             return 0;
         }
         let limit: u16 = max_cols.min(cols.saturating_sub(col));
+        let raw_bytes: &[u8] = text.as_bytes();
+        let check_len: usize = raw_bytes.len().min(limit as usize);
+        if text.is_ascii()
+            && raw_bytes[..check_len]
+                .iter()
+                .all(|b: &u8| (0x20..=0x7E).contains(b))
+        {
+            return self.write_printable_ascii_run(col, row, &raw_bytes[..check_len], style_cell);
+        }
         let mut used: u16 = 0;
-        for ch in text.chars() {
-            if ch == '\n' || ch == '\r' {
+        let mut rest: &str = text;
+        while let Some((cluster, next_rest)) = next_grapheme_cluster(rest) {
+            rest = next_rest;
+            if cluster.starts_with('\n') || cluster.starts_with('\r') {
                 break;
             }
-            let width: u8 = terminal_char_width(ch);
+            let width: u8 = grapheme_display_width(cluster);
             if width == 0 {
                 continue;
             }
@@ -412,15 +702,7 @@ impl TerminalCellGrid {
             if used.saturating_add(w_u16) > limit {
                 break;
             }
-            let cell: TerminalCell = TerminalCell::styled(
-                ch,
-                width,
-                style_cell.fg_color(),
-                style_cell.bg_color(),
-                style_cell.get_bold(),
-                style_cell.get_reverse(),
-                style_cell.get_underline(),
-            );
+            let cell: TerminalCell = TerminalCell::from_grapheme(cluster, width, style_cell);
             let consumed: u16 = self.put_cell(col + used, row, cell);
             if consumed == 0 {
                 break;
@@ -506,7 +788,7 @@ impl TerminalCellGrid {
         }
     }
 
-    /// Serializes the grid into clean UTF-8 lines with zero ANSI escape sequences for piped CLI stdout.
+    /// Serializes the grid into clean UTF-8 lines with full Extended Grapheme Clusters and zero ANSI escape sequences for piped CLI stdout.
     ///
     /// # Arguments
     ///
@@ -529,10 +811,7 @@ impl TerminalCellGrid {
                 if cell.is_continuation() {
                     continue;
                 }
-                let ch: char = cell.get_ch();
-                if ch != '\x1b' && ch != '\0' {
-                    line.push(ch);
-                }
+                cell.push_grapheme_to(&mut line);
             }
             let trimmed_len: usize = line.trim_end().len();
             line.truncate(trimmed_len);
@@ -720,7 +999,7 @@ impl Drop for TerminalSessionGuard {
     }
 }
 
-/// Semantic scene projection, keyboard focus navigation, and incremental ANSI cell-diffing for `TerminalRenderer`.
+/// Double-buffered semantic scene projection, zero-work idle short-circuit, virtualized scroll projection, and coalesced ANSI diff encoding for `TerminalRenderer`.
 impl TerminalRenderer {
     /// Creates a fresh `TerminalRenderer` with empty diff history.
     ///
@@ -732,17 +1011,100 @@ impl TerminalRenderer {
         Self::default()
     }
 
-    /// Clears cached previous frame state, forcing the next interactive render to emit a full synchronization frame.
+    /// Returns `true` when the persistent previous-frame back buffer has been allocated and holds a committed interactive frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Terminal renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` iff a committed previous grid exists (always `false` in `StaticPlainText`-only runs).
+    #[must_use]
+    pub fn has_previous_frame(&self) -> bool {
+        self.get_previous_valid() && !self.get_previous().get_cells().is_empty()
+    }
+
+    /// Returns the last committed frame fingerprint used for O(1) idle short-circuiting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Terminal renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TerminalFrameFingerprint>` - Cached frame fingerprint if valid.
+    #[must_use]
+    pub const fn last_fingerprint(&self) -> Option<TerminalFrameFingerprint> {
+        let Self {
+            last_fingerprint, ..
+        } = *self;
+        last_fingerprint
+    }
+
+    /// Marks the previous-frame back buffer invalid without deallocating its storage, forcing a clean full synchronization on the next interactive render.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable terminal renderer.
     pub fn invalidate(&mut self) {
-        let Self { previous, .. } = self;
-        *previous = None;
+        self.set_previous_valid(false);
+        let Self {
+            last_fingerprint, ..
+        } = self;
+        *last_fingerprint = None;
     }
 
-    /// Projects `tree` into a `cols x rows` character grid and emits either incremental ANSI TUI output or zero-ANSI static plain text.
+    /// Computes an O(1) (plus O(#scroll_views)) frame fingerprint capturing scene revision, focus, caret blink, input caret offset, scroll offsets, viewport dimensions, and mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Terminal renderer reference.
+    /// - `&SceneTree` - Retained UI scene tree.
+    /// - `u16` - Clamped terminal column count.
+    /// - `u16` - Clamped terminal row count.
+    /// - `TerminalRenderMode` - Active render mode.
+    ///
+    /// # Returns
+    ///
+    /// - `TerminalFrameFingerprint` - Frame fingerprint for idle detection.
+    #[must_use]
+    fn compute_fingerprint(
+        &self,
+        tree: &SceneTree,
+        cols: u16,
+        rows: u16,
+        mode: TerminalRenderMode,
+    ) -> TerminalFrameFingerprint {
+        let focused: Option<NodeId> = tree.get_focus().focused_node();
+        let focused_caret_offset: usize = focused
+            .and_then(|id: NodeId| tree.get_node(id))
+            .map(|node: &SceneNode| match node.get_kind() {
+                NodeKind::Input(inp) => inp.get_caret(),
+                _ => 0,
+            })
+            .unwrap_or(0);
+        let mut scroll_hash: u64 = TERMINAL_FNV_OFFSET_BASIS;
+        for scroll_id in self.get_tracked_scroll_nodes().iter().copied() {
+            if let Some(node) = tree.get_node(scroll_id) {
+                let off: Point = node.get_layout_box().get_scroll_offset();
+                scroll_hash = fnv1a_mix_u64(scroll_hash, off.get_x().to_bits() as u64);
+                scroll_hash = fnv1a_mix_u64(scroll_hash, off.get_y().to_bits() as u64);
+            }
+        }
+        TerminalFrameFingerprint {
+            scene_revision: tree.get_revision(),
+            focused,
+            caret_visible: tree.get_caret_visible(),
+            focused_caret_offset,
+            scroll_hash,
+            cols,
+            rows,
+            mode,
+        }
+    }
+
+    /// Projects `tree` into a `cols x rows` character grid and returns either coalesced ANSI TUI diffs (committing via zero-clone double-buffer `swap`) or zero-ANSI static plain text.
     ///
     /// # Arguments
     ///
@@ -764,49 +1126,208 @@ impl TerminalRenderer {
     ) -> (String, TerminalDiffStats) {
         let clamped_cols: u16 = cols.max(TERMINAL_MIN_COLS);
         let clamped_rows: u16 = rows.max(TERMINAL_MIN_ROWS);
+        let total_cells: usize = (clamped_cols as usize).saturating_mul(clamped_rows as usize);
+        if mode == TerminalRenderMode::InteractiveTui {
+            let fp: TerminalFrameFingerprint =
+                self.compute_fingerprint(tree, clamped_cols, clamped_rows, mode);
+            if self.get_previous_valid() && self.last_fingerprint() == Some(fp) {
+                self.set_last_projected_rows(0);
+                let next_skipped: u64 = self.get_skipped_idle_frames().saturating_add(1);
+                self.set_skipped_idle_frames(next_skipped);
+                let next_frames: u64 = self.get_frames_rendered().wrapping_add(1);
+                self.set_frames_rendered(next_frames);
+                return (
+                    String::new(),
+                    TerminalDiffStats::new(total_cells, 0, 0, true, false),
+                );
+            }
+        }
+        let stats: TerminalDiffStats =
+            self.project_and_encode_into_scratch(tree, clamped_cols, clamped_rows, mode);
+        let output: String = self.get_ansi_scratch().clone();
+        self.commit_after_write(tree, clamped_cols, clamped_rows, mode);
+        (output, stats)
+    }
+
+    /// Projects `tree`, encodes the batched output into an internal scratch buffer, flushes it in one write call to `writer`, and swaps double-buffer ownership ONLY when writing succeeds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal renderer.
+    /// - `&SceneTree` - Retained UI scene tree to project.
+    /// - `u16` - Terminal viewport width in columns.
+    /// - `u16` - Terminal viewport height in rows.
+    /// - `TerminalRenderMode` - Interactive TUI diff mode or static plain-text CLI mode.
+    /// - `&mut W` - Output writer receiving the single batched write.
+    ///
+    /// # Returns
+    ///
+    /// - `TerminalWriteResult` - Write status, diff stats, and whether double-buffer ownership was swapped.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn render_tree_to_writer<W>(
+        &mut self,
+        tree: &SceneTree,
+        cols: u16,
+        rows: u16,
+        mode: TerminalRenderMode,
+        writer: &mut W,
+    ) -> TerminalWriteResult
+    where
+        W: Write,
+    {
+        let clamped_cols: u16 = cols.max(TERMINAL_MIN_COLS);
+        let clamped_rows: u16 = rows.max(TERMINAL_MIN_ROWS);
+        let total_cells: usize = (clamped_cols as usize).saturating_mul(clamped_rows as usize);
+        if mode == TerminalRenderMode::InteractiveTui {
+            let fp: TerminalFrameFingerprint =
+                self.compute_fingerprint(tree, clamped_cols, clamped_rows, mode);
+            if self.get_previous_valid() && self.last_fingerprint() == Some(fp) {
+                self.set_last_projected_rows(0);
+                let next_skipped: u64 = self.get_skipped_idle_frames().saturating_add(1);
+                self.set_skipped_idle_frames(next_skipped);
+                let next_frames: u64 = self.get_frames_rendered().wrapping_add(1);
+                self.set_frames_rendered(next_frames);
+                return TerminalWriteResult {
+                    status: CliWriteStatus::Written,
+                    stats: TerminalDiffStats::new(total_cells, 0, 0, true, false),
+                    swapped: false,
+                    error_message: None,
+                };
+            }
+        }
+        let stats: TerminalDiffStats =
+            self.project_and_encode_into_scratch(tree, clamped_cols, clamped_rows, mode);
+        let payload_bytes: &[u8] = self.get_ansi_scratch().as_bytes();
+        if !payload_bytes.is_empty() {
+            if let Err(err) = writer.write_all(payload_bytes) {
+                let status: CliWriteStatus = classify_io_error(&err);
+                self.invalidate();
+                return TerminalWriteResult {
+                    status,
+                    stats,
+                    swapped: false,
+                    error_message: Some(err.to_string()),
+                };
+            }
+            if let Err(err) = writer.flush() {
+                let status: CliWriteStatus = classify_io_error(&err);
+                self.invalidate();
+                return TerminalWriteResult {
+                    status,
+                    stats,
+                    swapped: false,
+                    error_message: Some(err.to_string()),
+                };
+            }
+        }
+        let swapped: bool = self.commit_after_write(tree, clamped_cols, clamped_rows, mode);
+        TerminalWriteResult {
+            status: CliWriteStatus::Written,
+            stats,
+            swapped,
+            error_message: None,
+        }
+    }
+
+    /// Projects `tree` into `current` and encodes the payload into `ansi_scratch` without mutating `previous`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal renderer.
+    /// - `&SceneTree` - Retained UI scene tree.
+    /// - `u16` - Clamped terminal columns.
+    /// - `u16` - Clamped terminal rows.
+    /// - `TerminalRenderMode` - Active render mode.
+    ///
+    /// # Returns
+    ///
+    /// - `TerminalDiffStats` - Per-frame cell diff telemetry.
+    fn project_and_encode_into_scratch(
+        &mut self,
+        tree: &SceneTree,
+        clamped_cols: u16,
+        clamped_rows: u16,
+        mode: TerminalRenderMode,
+    ) -> TerminalDiffStats {
         self.get_mut_current().reset(clamped_cols, clamped_rows);
+        self.get_mut_tracked_scroll_nodes().clear();
         let focused: Option<NodeId> = tree.get_focus().focused_node();
         let mut cursor_y: u16 = 0;
         let root_region: TerminalRegion =
             TerminalRegion::new(0, clamped_cols, clamped_rows, focused);
         self.project_node(tree, tree.get_root(), root_region, &mut cursor_y);
+        self.set_last_projected_rows(cursor_y as usize);
+        self.get_mut_current().finalize_row_hashes();
         let total_cells: usize = self.get_current().total_cells();
-        let prev_missing: bool = {
-            let Self { previous, .. } = self;
-            previous.is_none()
-        };
-        let resized_or_first: bool = prev_missing
-            || self.get_last_cols() != clamped_cols
-            || self.get_last_rows() != clamped_rows;
-        let (output, stats): (String, TerminalDiffStats) = match mode {
+        self.get_mut_ansi_scratch().clear();
+        match mode {
             TerminalRenderMode::StaticPlainText => {
-                let changed: usize = self.count_changed_cells(resized_or_first);
                 let plain: String = self.get_current().to_plain_text();
                 let bytes: usize = plain.len();
-                let diff_stats: TerminalDiffStats =
-                    TerminalDiffStats::new(total_cells, changed, bytes, false, resized_or_first);
-                (plain, diff_stats)
+                self.get_mut_ansi_scratch().push_str(&plain);
+                TerminalDiffStats::new(total_cells, total_cells, bytes, false, true)
             }
             TerminalRenderMode::InteractiveTui => {
+                let resized_or_first: bool = !self.get_previous_valid()
+                    || self.get_last_cols() != clamped_cols
+                    || self.get_last_rows() != clamped_rows
+                    || self.get_previous().total_cells() != total_cells;
                 if resized_or_first {
-                    let full_out: String = self.encode_full_frame();
-                    let bytes: usize = full_out.len();
-                    let diff_stats: TerminalDiffStats =
-                        TerminalDiffStats::new(total_cells, total_cells, bytes, false, true);
-                    (full_out, diff_stats)
+                    self.encode_full_frame_into_scratch();
+                    let bytes: usize = self.get_ansi_scratch().len();
+                    TerminalDiffStats::new(total_cells, total_cells, bytes, false, true)
                 } else {
-                    self.encode_diff_frame()
+                    self.encode_diff_frame_into_scratch()
                 }
             }
-        };
-        let snapshot: TerminalCellGrid = self.get_current().clone();
-        let Self { previous, .. } = self;
-        *previous = Some(snapshot);
+        }
+    }
+
+    /// Commits double-buffer ownership via zero-clone `swap` after a confirmed interactive write (leaving `previous` untouched in `StaticPlainText` mode).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal renderer.
+    /// - `&SceneTree` - Rendered scene tree.
+    /// - `u16` - Clamped terminal columns.
+    /// - `u16` - Clamped terminal rows.
+    /// - `TerminalRenderMode` - Active render mode.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `current` and `previous` were swapped.
+    fn commit_after_write(
+        &mut self,
+        tree: &SceneTree,
+        clamped_cols: u16,
+        clamped_rows: u16,
+        mode: TerminalRenderMode,
+    ) -> bool {
         self.set_last_cols(clamped_cols);
         self.set_last_rows(clamped_rows);
         let next_frames: u64 = self.get_frames_rendered().wrapping_add(1);
         self.set_frames_rendered(next_frames);
-        (output, stats)
+        if mode == TerminalRenderMode::StaticPlainText {
+            self.set_previous_valid(false);
+            let Self {
+                last_fingerprint, ..
+            } = self;
+            *last_fingerprint = None;
+            return false;
+        }
+        let fp: TerminalFrameFingerprint =
+            self.compute_fingerprint(tree, clamped_cols, clamped_rows, mode);
+        let Self {
+            previous,
+            current,
+            previous_valid,
+            last_fingerprint,
+            ..
+        } = self;
+        swap(current, previous);
+        *previous_valid = true;
+        *last_fingerprint = Some(fp);
+        true
     }
 
     /// Processes a terminal keyboard event (`Tab`, `Shift+Tab`, arrows, `Enter`, `Escape`, `Ctrl+C`) against `tree`.
@@ -997,6 +1518,24 @@ impl TerminalRenderer {
                 .is_some_and(|a: A11yProps| a.get_role() == A11yRole::Button)
     }
 
+    /// Returns `true` when a child node is visible for terminal projection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained UI scene tree.
+    /// - `NodeId` - Candidate node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` iff node exists, `display != None`, and `opacity > 0.0`.
+    #[must_use]
+    fn is_node_visible(tree: &SceneTree, node_id: NodeId) -> bool {
+        tree.get_node(node_id).is_some_and(|c: &SceneNode| {
+            c.style_ref().get_layout().get_display() != Display::None
+                && c.style_ref().get_paint().get_opacity() > 0.0
+        })
+    }
+
     /// Collects direct/descendant display label text for a clickable container button.
     ///
     /// # Arguments
@@ -1090,16 +1629,16 @@ impl TerminalRenderer {
         );
         match node.get_kind() {
             NodeKind::Text(content) => {
-                let display_str: String = if Self::is_clickable_node(node) {
-                    if is_focused {
+                if Self::is_clickable_node(node) {
+                    let display_str: String = if is_focused {
                         format!("> [ {content} ]")
                     } else {
                         format!("[ {content} ]")
-                    }
+                    };
+                    self.write_wrapped_text(region, y, &display_str, template);
                 } else {
-                    content.clone()
-                };
-                self.write_wrapped_text(region, y, &display_str, template);
+                    self.write_wrapped_text(region, y, content.as_str(), template);
+                }
             }
             NodeKind::Input(inp) => {
                 let inner: String = if inp.get_value().is_empty() {
@@ -1111,7 +1650,11 @@ impl TerminalRenderer {
                     inp.get_value().clone()
                 };
                 let formatted: String = if is_focused {
-                    format!("> [ {inner}| ]")
+                    if tree.get_caret_visible() {
+                        format!("> [ {inner}| ]")
+                    } else {
+                        format!("> [ {inner}  ]")
+                    }
                 } else {
                     format!("[ {inner} ]")
                 };
@@ -1237,61 +1780,63 @@ impl TerminalRenderer {
         let avail_w: u16 = region.get_width();
         let max_y: u16 = region.get_max_y();
         let focused: Option<NodeId> = region.get_focused();
-        let visible_children: Vec<NodeId> = node
-            .get_children()
-            .iter()
-            .copied()
-            .filter(|cid: &NodeId| {
-                tree.get_node(*cid).is_some_and(|c: &SceneNode| {
-                    c.style_ref().get_layout().get_display() != Display::None
-                        && c.style_ref().get_paint().get_opacity() > 0.0
-                })
-            })
-            .collect();
-        if visible_children.is_empty() {
-            return;
-        }
+        let children: &[NodeId] = node.get_children().as_slice();
         let layout: LayoutStyle = node.style_ref().get_layout();
         let is_row: bool = matches!(
             layout.get_flex_direction(),
             FlexDirection::Row | FlexDirection::RowReverse
         ) && layout.get_display() == Display::Flex;
-        if is_row && visible_children.len() > 1 && avail_w >= (visible_children.len() as u16) * 2 {
-            let count: u16 = visible_children.len() as u16;
-            let total_gaps: u16 = count.saturating_sub(1).saturating_mul(TERMINAL_ROW_GAP);
-            let slot_w: u16 = avail_w.saturating_sub(total_gaps) / count;
-            if slot_w >= 2 {
-                let row_start_y: u16 = *y;
-                let mut max_child_end: u16 = row_start_y;
-                for (idx, child_id) in visible_children.iter().copied().enumerate() {
-                    let cx: u16 = x.saturating_add((idx as u16).saturating_mul(slot_w + 1));
-                    let rem_w: u16 = avail_w.saturating_sub(cx.saturating_sub(x));
-                    let col_w: u16 = if idx + 1 == visible_children.len() {
-                        rem_w
-                    } else {
-                        slot_w.min(rem_w)
-                    };
-                    let mut cy: u16 = row_start_y;
-                    let child_region: TerminalRegion =
-                        TerminalRegion::new(cx, col_w, max_y, focused);
-                    self.project_node(tree, child_id, child_region, &mut cy);
-                    if cy > max_child_end {
-                        max_child_end = cy;
+        if is_row {
+            let visible_count: usize = children
+                .iter()
+                .copied()
+                .filter(|cid: &NodeId| Self::is_node_visible(tree, *cid))
+                .count();
+            if visible_count > 1 && avail_w >= (visible_count as u16).saturating_mul(2) {
+                let count: u16 = visible_count as u16;
+                let total_gaps: u16 = count.saturating_sub(1).saturating_mul(TERMINAL_ROW_GAP);
+                let slot_w: u16 = avail_w.saturating_sub(total_gaps) / count;
+                if slot_w >= 2 {
+                    let row_start_y: u16 = *y;
+                    let mut max_child_end: u16 = row_start_y;
+                    let mut visible_idx: usize = 0;
+                    for child_id in children.iter().copied() {
+                        if !Self::is_node_visible(tree, child_id) {
+                            continue;
+                        }
+                        let cx: u16 =
+                            x.saturating_add((visible_idx as u16).saturating_mul(slot_w + 1));
+                        let rem_w: u16 = avail_w.saturating_sub(cx.saturating_sub(x));
+                        let col_w: u16 = if visible_idx + 1 == visible_count {
+                            rem_w
+                        } else {
+                            slot_w.min(rem_w)
+                        };
+                        let mut cy: u16 = row_start_y;
+                        let child_region: TerminalRegion =
+                            TerminalRegion::new(cx, col_w, max_y, focused);
+                        self.project_node(tree, child_id, child_region, &mut cy);
+                        if cy > max_child_end {
+                            max_child_end = cy;
+                        }
+                        visible_idx += 1;
                     }
+                    *y = max_child_end;
+                    return;
                 }
-                *y = max_child_end;
-                return;
             }
         }
-        for child_id in visible_children.into_iter() {
+        for child_id in children.iter().copied() {
             if *y >= max_y {
                 break;
             }
-            self.project_node(tree, child_id, region, y);
+            if Self::is_node_visible(tree, child_id) {
+                self.project_node(tree, child_id, region, y);
+            }
         }
     }
 
-    /// Projects a `NodeKind::ScrollView` container with row-level scroll skipping and an ASCII/Unicode scrollbar rail.
+    /// Projects a `NodeKind::ScrollView` container with zero-allocation visible-range virtualization and a Unicode scrollbar rail.
     ///
     /// # Arguments
     ///
@@ -1307,6 +1852,7 @@ impl TerminalRenderer {
         region: TerminalRegion,
         y: &mut u16,
     ) {
+        self.get_mut_tracked_scroll_nodes().push(node_id);
         let x: u16 = region.get_x();
         let avail_w: u16 = region.get_width();
         let max_y: u16 = region.get_max_y();
@@ -1314,25 +1860,20 @@ impl TerminalRenderer {
         let Some(node) = tree.get_node(node_id) else {
             return;
         };
-        let visible_children: Vec<NodeId> = node
-            .get_children()
+        let children: &[NodeId] = node.get_children().as_slice();
+        let total_visible: usize = children
             .iter()
             .copied()
-            .filter(|cid: &NodeId| {
-                tree.get_node(*cid).is_some_and(|c: &SceneNode| {
-                    c.style_ref().get_layout().get_display() != Display::None
-                        && c.style_ref().get_paint().get_opacity() > 0.0
-                })
-            })
-            .collect();
+            .filter(|cid: &NodeId| Self::is_node_visible(tree, *cid))
+            .count();
         let avail_h: u16 = max_y.saturating_sub(*y);
-        if avail_h == 0 || visible_children.is_empty() {
+        if avail_h == 0 || total_visible == 0 {
             return;
         }
         let scroll_y: f32 = node.get_layout_box().get_scroll_offset().get_y().max(0.0);
         let skip_items: usize = ((scroll_y / TERMINAL_SCROLL_STEP_PX).floor() as usize)
-            .min(visible_children.len().saturating_sub(1));
-        let needs_rail: bool = visible_children.len() > (avail_h as usize) && avail_w >= 3;
+            .min(total_visible.saturating_sub(1));
+        let needs_rail: bool = total_visible > (avail_h as usize) && avail_w >= 3;
         let inner_w: u16 = if needs_rail {
             avail_w.saturating_sub(1)
         } else {
@@ -1340,15 +1881,24 @@ impl TerminalRenderer {
         };
         let child_region: TerminalRegion = TerminalRegion::new(x, inner_w, max_y, focused);
         let start_y: u16 = *y;
-        for child_id in visible_children.iter().skip(skip_items).copied() {
+        let mut seen_visible: usize = 0;
+        for child_id in children.iter().copied() {
+            if !Self::is_node_visible(tree, child_id) {
+                continue;
+            }
+            if seen_visible < skip_items {
+                seen_visible += 1;
+                continue;
+            }
             if *y >= max_y {
                 break;
             }
             self.project_node(tree, child_id, child_region, y);
+            seen_visible += 1;
         }
         if needs_rail {
             let rail_x: u16 = x.saturating_add(inner_w);
-            let total_items: usize = visible_children.len().max(1);
+            let total_items: usize = total_visible.max(1);
             let thumb_offset: u16 = ((skip_items * (avail_h as usize)) / total_items)
                 .min((avail_h - 1) as usize) as u16;
             for offset in 0..avail_h {
@@ -1366,7 +1916,7 @@ impl TerminalRenderer {
         }
     }
 
-    /// Writes `text` wrapped across consecutive terminal rows within `region` without breaking CJK double-width cells.
+    /// Writes `text` wrapped across consecutive terminal rows within `region` by Extended Grapheme Clusters without breaking CJK wide glyphs or ZWJ emoji sequences.
     ///
     /// # Arguments
     ///
@@ -1398,12 +1948,38 @@ impl TerminalRenderer {
                 wrote_any_line = true;
                 continue;
             }
+            let raw_bytes: &[u8] = raw_line.as_bytes();
+            if raw_line.is_ascii() && raw_bytes.iter().all(|b: &u8| (0x20..=0x7E).contains(b)) {
+                let chunk_len: usize = avail_w as usize;
+                let mut offset: usize = 0;
+                while offset < raw_bytes.len() {
+                    if *y >= max_y {
+                        return;
+                    }
+                    let end: usize = (offset + chunk_len).min(raw_bytes.len());
+                    let _: u16 = self.get_mut_current().write_printable_ascii_run(
+                        x,
+                        *y,
+                        &raw_bytes[offset..end],
+                        template,
+                    );
+                    offset = end;
+                    if offset < raw_bytes.len() {
+                        *y = y.saturating_add(1);
+                    }
+                }
+                *y = y.saturating_add(1);
+                wrote_any_line = true;
+                continue;
+            }
             let mut cur_col: u16 = 0;
-            for ch in raw_line.chars() {
-                if ch == '\r' {
+            let mut rest: &str = raw_line;
+            while let Some((cluster, next_rest)) = next_grapheme_cluster(rest) {
+                rest = next_rest;
+                if cluster.starts_with('\r') {
                     continue;
                 }
-                let width: u8 = terminal_char_width(ch);
+                let width: u8 = grapheme_display_width(cluster);
                 if width == 0 {
                     continue;
                 }
@@ -1418,15 +1994,7 @@ impl TerminalRenderer {
                     }
                     cur_col = 0;
                 }
-                let cell: TerminalCell = TerminalCell::styled(
-                    ch,
-                    width,
-                    template.fg_color(),
-                    template.bg_color(),
-                    template.get_bold(),
-                    template.get_reverse(),
-                    template.get_underline(),
-                );
+                let cell: TerminalCell = TerminalCell::from_grapheme(cluster, width, template);
                 let consumed: u16 = self.get_mut_current().put_cell(x + cur_col, *y, cell);
                 cur_col = cur_col.saturating_add(consumed);
             }
@@ -1438,124 +2006,95 @@ impl TerminalRenderer {
         }
     }
 
-    /// Counts how many cells differ between `current` and `previous`.
+    /// Encodes the full current grid into `ansi_scratch` using zero-allocation cursor and SGR delta sequences.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Terminal renderer reference.
-    /// - `bool` - Whether the entire frame is treated as changed (first frame or resize).
-    ///
-    /// # Returns
-    ///
-    /// - `usize` - Number of differing cells.
-    #[must_use]
-    fn count_changed_cells(&self, full_sync: bool) -> usize {
-        if full_sync {
-            return self.get_current().total_cells();
-        }
+    /// - `&Self` - Mutable terminal renderer.
+    fn encode_full_frame_into_scratch(&mut self) {
+        let sync_mode: bool = self.get_sync_output_mode();
         let Self {
-            previous, current, ..
+            current,
+            ansi_scratch,
+            ..
         } = self;
-        let Some(prev_grid) = previous.as_ref() else {
-            return current.total_cells();
-        };
-        let cur_cells: &[TerminalCell] = current.get_cells().as_slice();
-        let prev_cells: &[TerminalCell] = prev_grid.get_cells().as_slice();
-        if cur_cells.len() != prev_cells.len() {
-            return cur_cells.len();
+        let cols: u16 = current.get_cols();
+        let rows: u16 = current.get_rows();
+        let needed: usize = current.total_cells().saturating_mul(2);
+        if ansi_scratch.capacity() < needed {
+            ansi_scratch.reserve(needed - ansi_scratch.capacity());
         }
-        cur_cells
-            .iter()
-            .zip(prev_cells.iter())
-            .filter(|(a, b): &(&TerminalCell, &TerminalCell)| a != b)
-            .count()
-    }
-
-    /// Encodes the full current grid into a single ANSI clear-and-draw payload.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Terminal renderer reference.
-    ///
-    /// # Returns
-    ///
-    /// - `String` - Full-sync ANSI output payload.
-    #[must_use]
-    fn encode_full_frame(&self) -> String {
-        let grid: &TerminalCellGrid = self.get_current();
-        let cols: u16 = grid.get_cols();
-        let rows: u16 = grid.get_rows();
-        let mut out: String = String::with_capacity(grid.total_cells().saturating_mul(2));
-        out.push_str(ANSI_CLEAR_AND_HOME);
+        if sync_mode {
+            ansi_scratch.push_str(ANSI_SYNC_UPDATE_BEGIN);
+        }
+        ansi_scratch.push_str(ANSI_CLEAR_AND_HOME);
         let mut active_style: Option<TerminalCell> = None;
+        let mut cursor_pos: Option<(u16, u16)> = Some((0, 0));
         for row in 0..rows {
-            append_cursor_move(&mut out, 0, row);
-            for col in 0..cols {
-                let Some(cell) = grid.cell(col, row) else {
+            append_cursor_move_smart(ansi_scratch, cursor_pos, 0, row);
+            cursor_pos = Some((0, row));
+            let mut col: u16 = 0;
+            while col < cols {
+                let Some(cell) = current.cell(col, row) else {
+                    col += 1;
                     continue;
                 };
                 if cell.is_continuation() {
+                    col += 1;
                     continue;
                 }
-                let style_changed: bool = match active_style {
-                    Some(prev) => !prev.same_style(&cell),
-                    None => true,
-                };
-                if style_changed {
-                    append_sgr_style(
-                        &mut out,
-                        cell.fg_color(),
-                        cell.bg_color(),
-                        cell.get_bold(),
-                        cell.get_reverse(),
-                        cell.get_underline(),
-                    );
-                    active_style = Some(cell);
-                }
-                out.push(cell.get_ch());
+                append_sgr_delta(ansi_scratch, active_style, &cell);
+                active_style = Some(cell);
+                cell.push_grapheme_to(ansi_scratch);
+                let step: u16 = cell.get_width().max(1) as u16;
+                cursor_pos = Some((col.saturating_add(step), row));
+                col = col.saturating_add(step);
             }
         }
-        out.push_str(ANSI_RESET_STYLE);
-        out
+        ansi_scratch.push_str(ANSI_RESET_STYLE);
+        if sync_mode {
+            ansi_scratch.push_str(ANSI_SYNC_UPDATE_END);
+        }
     }
 
-    /// Encodes only cells changed relative to `previous`, returning an empty string (`0` bytes) when idle.
+    /// Encodes only cells changed relative to `previous` into `ansi_scratch`, skipping unchanged rows via row hashes and coalescing short runs and SGR deltas.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Terminal renderer reference.
+    /// - `&Self` - Mutable terminal renderer.
     ///
     /// # Returns
     ///
-    /// - `(String, TerminalDiffStats)` - Incremental ANSI diff payload and diff telemetry.
-    #[must_use]
-    fn encode_diff_frame(&self) -> (String, TerminalDiffStats) {
+    /// - `TerminalDiffStats` - Incremental diff telemetry (`is_idle == true` and `0` bytes when identical).
+    fn encode_diff_frame_into_scratch(&mut self) -> TerminalDiffStats {
+        let sync_mode: bool = self.get_sync_output_mode();
         let Self {
-            previous, current, ..
+            previous,
+            current,
+            ansi_scratch,
+            ..
         } = self;
         let total_cells: usize = current.total_cells();
-        let Some(prev_grid) = previous.as_ref() else {
-            let full: String = self.encode_full_frame();
-            let len: usize = full.len();
-            return (
-                full,
-                TerminalDiffStats::new(total_cells, total_cells, len, false, true),
-            );
-        };
         let cols: u16 = current.get_cols();
         let rows: u16 = current.get_rows();
-        let mut out: String = String::new();
         let mut changed_cells: usize = 0;
         let mut active_style: Option<TerminalCell> = None;
         let mut cursor_pos: Option<(u16, u16)> = None;
+        let mut emitted_any: bool = false;
         for row in 0..rows {
+            let row_idx: usize = row as usize;
+            let cur_hash: Option<u64> = current.get_row_hashes().get(row_idx).copied();
+            let prev_hash: Option<u64> = previous.get_row_hashes().get(row_idx).copied();
+            if cur_hash.is_some() && cur_hash == prev_hash {
+                continue;
+            }
             let mut col: u16 = 0;
             while col < cols {
                 let Some(cur_cell) = current.cell(col, row) else {
                     col += 1;
                     continue;
                 };
-                let Some(prev_cell) = prev_grid.cell(col, row) else {
+                let Some(prev_cell) = previous.cell(col, row) else {
                     col += 1;
                     continue;
                 };
@@ -1563,54 +2102,134 @@ impl TerminalRenderer {
                     col += 1;
                     continue;
                 }
-                let mut cell_dirty: bool = cur_cell != prev_cell;
-                if cur_cell.is_wide_lead() && col + 1 < cols {
-                    let cur_trail: Option<TerminalCell> = current.cell(col + 1, row);
-                    let prev_trail: Option<TerminalCell> = prev_grid.cell(col + 1, row);
-                    if cur_trail != prev_trail {
-                        cell_dirty = true;
-                    }
+                let mut cell_dirty: bool =
+                    Self::is_cell_dirty(current, previous, col, row, cur_cell, prev_cell);
+                if !cell_dirty
+                    && let Some((cur_cx, cur_cy)) = cursor_pos
+                    && cur_cy == row
+                    && cur_cx == col
+                    && let Some(active) = active_style
+                    && active.same_style(&cur_cell)
+                    && Self::has_dirty_within_gap(current, previous, col, row, cols)
+                {
+                    cell_dirty = true;
                 }
                 if !cell_dirty {
-                    col += cur_cell.get_width().max(1) as u16;
+                    col = col.saturating_add(cur_cell.get_width().max(1) as u16);
                     continue;
                 }
+                if !emitted_any && sync_mode {
+                    ansi_scratch.push_str(ANSI_SYNC_UPDATE_BEGIN);
+                }
+                emitted_any = true;
                 let step: u16 = cur_cell.get_width().max(1) as u16;
-                changed_cells = changed_cells.saturating_add(step as usize);
-                if cursor_pos != Some((col, row)) {
-                    append_cursor_move(&mut out, col, row);
+                if cur_cell != prev_cell {
+                    changed_cells = changed_cells.saturating_add(step as usize);
                 }
-                let style_changed: bool = match active_style {
-                    Some(prev) => !prev.same_style(&cur_cell),
-                    None => true,
-                };
-                if style_changed {
-                    append_sgr_style(
-                        &mut out,
-                        cur_cell.fg_color(),
-                        cur_cell.bg_color(),
-                        cur_cell.get_bold(),
-                        cur_cell.get_reverse(),
-                        cur_cell.get_underline(),
-                    );
-                    active_style = Some(cur_cell);
-                }
-                out.push(cur_cell.get_ch());
+                append_cursor_move_smart(ansi_scratch, cursor_pos, col, row);
+                append_sgr_delta(ansi_scratch, active_style, &cur_cell);
+                active_style = Some(cur_cell);
+                cur_cell.push_grapheme_to(ansi_scratch);
                 cursor_pos = Some((col.saturating_add(step), row));
                 col = col.saturating_add(step);
             }
         }
-        if changed_cells == 0 {
-            return (
-                String::new(),
-                TerminalDiffStats::new(total_cells, 0, 0, true, false),
-            );
+        if !emitted_any {
+            return TerminalDiffStats::new(total_cells, 0, 0, true, false);
         }
-        out.push_str(ANSI_RESET_STYLE);
-        let output_bytes: usize = out.len();
-        (
-            out,
-            TerminalDiffStats::new(total_cells, changed_cells, output_bytes, false, false),
+        ansi_scratch.push_str(ANSI_RESET_STYLE);
+        if sync_mode {
+            ansi_scratch.push_str(ANSI_SYNC_UPDATE_END);
+        }
+        let output_bytes: usize = ansi_scratch.len();
+        TerminalDiffStats::new(
+            total_cells,
+            changed_cells.max(1),
+            output_bytes,
+            false,
+            false,
         )
+    }
+
+    /// Determines whether cell `(col, row)` must be emitted, including wide-character partner invalidation on both lead and continuation columns.
+    ///
+    /// # Arguments
+    ///
+    /// - `&TerminalCellGrid` - Active grid.
+    /// - `&TerminalCellGrid` - Committed previous grid.
+    /// - `u16` - Zero-based column coordinate.
+    /// - `u16` - Zero-based row coordinate.
+    /// - `TerminalCell` - Current cell value.
+    /// - `TerminalCell` - Previous cell value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `(col, row)` requires re-emission.
+    #[must_use]
+    fn is_cell_dirty(
+        current: &TerminalCellGrid,
+        previous: &TerminalCellGrid,
+        col: u16,
+        row: u16,
+        cur_cell: TerminalCell,
+        prev_cell: TerminalCell,
+    ) -> bool {
+        if cur_cell != prev_cell {
+            return true;
+        }
+        if cur_cell.is_wide_lead()
+            && col.saturating_add(1) < current.get_cols()
+            && current.cell(col + 1, row) != previous.cell(col + 1, row)
+        {
+            return true;
+        }
+        if prev_cell.is_continuation() && !cur_cell.is_continuation() {
+            return true;
+        }
+        if col > 0
+            && let Some(prev_left) = previous.cell(col - 1, row)
+            && prev_left.is_wide_lead()
+            && current.cell(col - 1, row) != Some(prev_left)
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Checks whether another dirty cell appears within `TERMINAL_COALESCE_GAP_MAX` columns so short same-style gaps avoid expensive cursor-move escapes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&TerminalCellGrid` - Active grid.
+    /// - `&TerminalCellGrid` - Committed previous grid.
+    /// - `u16` - Starting column coordinate.
+    /// - `u16` - Zero-based row coordinate.
+    /// - `u16` - Total columns in the grid.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if coalescing across the current cell saves cursor movement.
+    #[must_use]
+    fn has_dirty_within_gap(
+        current: &TerminalCellGrid,
+        previous: &TerminalCellGrid,
+        start_col: u16,
+        row: u16,
+        cols: u16,
+    ) -> bool {
+        let mut probe: u16 = start_col.saturating_add(1);
+        let max_probe: u16 = start_col
+            .saturating_add(TERMINAL_COALESCE_GAP_MAX)
+            .min(cols.saturating_sub(1));
+        while probe <= max_probe {
+            if let (Some(c), Some(p)) = (current.cell(probe, row), previous.cell(probe, row))
+                && !c.is_continuation()
+                && Self::is_cell_dirty(current, previous, probe, row, c, p)
+            {
+                return true;
+            }
+            probe = probe.saturating_add(1);
+        }
+        false
     }
 }

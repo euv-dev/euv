@@ -24,6 +24,10 @@ pub enum UiSelector {
     ByTestId(String),
     /// Matches a node by its resolved `stable_key` (independent of arena index).
     ByStableKey(String),
+    /// Matches a node by its semantic `component_key` (independent of arena index).
+    ByComponentKey(String),
+    /// Matches a virtual/list row node by its stable business `row_key`.
+    ByRowKey(String),
     /// Matches any interactive clickable or focusable node.
     Interactive,
     /// Matches the `n`-th match of an inner selector (0-based).

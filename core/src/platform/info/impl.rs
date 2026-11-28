@@ -21,7 +21,46 @@ impl PlatformKind {
             Self::MacOs => PLATFORM_NAME_MACOS,
             Self::Windows => PLATFORM_NAME_WINDOWS,
             Self::Linux => PLATFORM_NAME_LINUX,
+            Self::HarmonyOs => PLATFORM_NAME_HARMONY_OS,
+            Self::Wearable => PLATFORM_NAME_WEARABLE,
+            Self::MiniApp => PLATFORM_NAME_MINIAPP,
+            Self::QuickApp => PLATFORM_NAME_QUICKAPP,
+            Self::Terminal => PLATFORM_NAME_TERMINAL,
+            Self::TerminalCli => PLATFORM_NAME_TERMINAL_CLI,
             Self::Headless => PLATFORM_NAME_HEADLESS,
+        }
+    }
+
+    /// Parses a canonical platform identifier string into a `PlatformKind`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Platform identifier string (case-insensitive).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching `PlatformKind`, if recognized.
+    #[must_use]
+    pub fn from_str_id(name: &str) -> Option<Self> {
+        let lower: String = name.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            PLATFORM_NAME_WEB => Some(Self::Web),
+            PLATFORM_NAME_ANDROID => Some(Self::Android),
+            PLATFORM_NAME_IOS => Some(Self::Ios),
+            PLATFORM_NAME_IPADOS => Some(Self::IpadOs),
+            PLATFORM_NAME_MACOS => Some(Self::MacOs),
+            PLATFORM_NAME_WINDOWS => Some(Self::Windows),
+            PLATFORM_NAME_LINUX => Some(Self::Linux),
+            PLATFORM_NAME_HARMONY_OS | PLATFORM_ALIAS_OHOS | PLATFORM_ALIAS_OPENHARMONY => {
+                Some(Self::HarmonyOs)
+            }
+            PLATFORM_NAME_WEARABLE | PLATFORM_ALIAS_WATCH => Some(Self::Wearable),
+            PLATFORM_NAME_MINIAPP => Some(Self::MiniApp),
+            PLATFORM_NAME_QUICKAPP => Some(Self::QuickApp),
+            PLATFORM_NAME_TERMINAL | PLATFORM_ALIAS_TUI => Some(Self::Terminal),
+            PLATFORM_NAME_TERMINAL_CLI | PLATFORM_ALIAS_CLI => Some(Self::TerminalCli),
+            PLATFORM_NAME_HEADLESS => Some(Self::Headless),
+            _ => None,
         }
     }
 
@@ -39,13 +78,40 @@ impl PlatformKind {
         match *self {
             Self::MacOs | Self::Windows | Self::Linux => DeviceFormFactor::Desktop,
             Self::IpadOs => DeviceFormFactor::Tablet,
-            Self::Ios | Self::Android => DeviceFormFactor::Phone,
+            Self::Ios | Self::Android | Self::HarmonyOs => DeviceFormFactor::Phone,
+            Self::Wearable => DeviceFormFactor::Watch,
+            Self::MiniApp | Self::QuickApp => DeviceFormFactor::MiniProgram,
+            Self::Terminal | Self::TerminalCli => DeviceFormFactor::Terminal,
             Self::Web => DeviceFormFactor::Browser,
             Self::Headless => DeviceFormFactor::Headless,
         }
     }
 
-    /// Returns true for mobile or tablet touch-first platforms (`Android`, `Ios`, `IpadOs`).
+    /// Returns the default hardware or software `GraphicsBackend` associated with this platform.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `GraphicsBackend` - Preferred graphics backend.
+    #[must_use]
+    pub const fn default_graphics_backend(&self) -> GraphicsBackend {
+        match *self {
+            Self::MacOs | Self::Ios | Self::IpadOs => GraphicsBackend::Metal,
+            Self::Windows => GraphicsBackend::Direct3D12,
+            Self::Linux | Self::Android | Self::HarmonyOs | Self::Wearable => {
+                GraphicsBackend::Vulkan
+            }
+            Self::Web => GraphicsBackend::WebGpu,
+            Self::MiniApp | Self::QuickApp => GraphicsBackend::WebGl2,
+            Self::Terminal | Self::TerminalCli => GraphicsBackend::SoftwareCpu,
+            Self::Headless => GraphicsBackend::Headless,
+        }
+    }
+
+    /// Returns true for mobile or tablet touch-first platforms (`Android`, `Ios`, `IpadOs`, `HarmonyOs`).
     ///
     /// # Arguments
     ///
@@ -56,10 +122,69 @@ impl PlatformKind {
     /// - `bool` - True for mobile/tablet targets.
     #[must_use]
     pub const fn is_mobile_or_tablet(&self) -> bool {
-        matches!(*self, Self::Android | Self::Ios | Self::IpadOs)
+        matches!(
+            *self,
+            Self::Android | Self::Ios | Self::IpadOs | Self::HarmonyOs
+        )
     }
 
-    /// Returns the list of all 7 production platforms supported by euv.
+    /// Returns true when this platform renders to an interactive terminal or CLI stream.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True for `Terminal` or `TerminalCli`.
+    #[must_use]
+    pub const fn is_terminal(&self) -> bool {
+        matches!(*self, Self::Terminal | Self::TerminalCli)
+    }
+
+    /// Returns true when this platform targets smartwatches or wrist wearables.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True for `Wearable`.
+    #[must_use]
+    pub const fn is_wearable(&self) -> bool {
+        matches!(*self, Self::Wearable)
+    }
+
+    /// Returns true when this platform runs inside a Mini-Program or QuickApp container.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True for `MiniApp` or `QuickApp`.
+    #[must_use]
+    pub const fn is_mini_container(&self) -> bool {
+        matches!(*self, Self::MiniApp | Self::QuickApp)
+    }
+
+    /// Returns true when this platform targets HarmonyOS / OpenHarmony.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True for `HarmonyOs`.
+    #[must_use]
+    pub const fn is_harmony(&self) -> bool {
+        matches!(*self, Self::HarmonyOs)
+    }
+
+    /// Returns the list of all 7 classic desktop, mobile, and web targets supported by euv.
     ///
     /// # Returns
     ///
@@ -74,6 +199,30 @@ impl PlatformKind {
             Self::MacOs,
             Self::Windows,
             Self::Linux,
+        ]
+    }
+
+    /// Returns the complete list of all 13 production execution targets across Desktop, Mobile, HarmonyOS, Wearables, Mini-Programs, QuickApps, and Terminal.
+    ///
+    /// # Returns
+    ///
+    /// - `[Self; 13]` - Complete production platform target list.
+    #[must_use]
+    pub const fn all_supported_targets() -> [Self; 13] {
+        [
+            Self::Web,
+            Self::Android,
+            Self::Ios,
+            Self::IpadOs,
+            Self::MacOs,
+            Self::Windows,
+            Self::Linux,
+            Self::HarmonyOs,
+            Self::Wearable,
+            Self::MiniApp,
+            Self::QuickApp,
+            Self::Terminal,
+            Self::TerminalCli,
         ]
     }
 }
@@ -110,6 +259,12 @@ impl PlatformCapabilities {
                 haptics: true,
                 protocol_handler: true,
                 accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
             },
             PlatformKind::Windows => Self {
                 multi_window: true,
@@ -129,6 +284,12 @@ impl PlatformCapabilities {
                 haptics: false,
                 protocol_handler: true,
                 accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
             },
             PlatformKind::Linux => Self {
                 multi_window: true,
@@ -148,6 +309,12 @@ impl PlatformCapabilities {
                 haptics: false,
                 protocol_handler: true,
                 accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
             },
             PlatformKind::IpadOs => Self {
                 multi_window: true,
@@ -167,6 +334,12 @@ impl PlatformCapabilities {
                 haptics: true,
                 protocol_handler: true,
                 accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
             },
             PlatformKind::Ios => Self {
                 multi_window: false,
@@ -186,6 +359,12 @@ impl PlatformCapabilities {
                 haptics: true,
                 protocol_handler: true,
                 accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: true,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
             },
             PlatformKind::Android => Self {
                 multi_window: false,
@@ -205,6 +384,112 @@ impl PlatformCapabilities {
                 haptics: true,
                 protocol_handler: true,
                 accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: true,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
+            },
+            PlatformKind::HarmonyOs => Self {
+                multi_window: true,
+                hover_pointer: true,
+                touch: true,
+                stylus: true,
+                hardware_keyboard: true,
+                safe_area_insets: true,
+                hardware_gpu: true,
+                software_blit: true,
+                clipboard: true,
+                ime: true,
+                dynamic_island: false,
+                live_activities: true,
+                system_tray: false,
+                biometrics: true,
+                haptics: true,
+                protocol_handler: true,
+                accessibility_bridge: true,
+                rotary_input: true,
+                always_on_display: true,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: true,
+                local_storage: true,
+            },
+            PlatformKind::Wearable => Self {
+                multi_window: false,
+                hover_pointer: false,
+                touch: true,
+                stylus: false,
+                hardware_keyboard: false,
+                safe_area_insets: true,
+                hardware_gpu: true,
+                software_blit: true,
+                clipboard: false,
+                ime: true,
+                dynamic_island: false,
+                live_activities: true,
+                system_tray: false,
+                biometrics: false,
+                haptics: true,
+                protocol_handler: true,
+                accessibility_bridge: true,
+                rotary_input: true,
+                always_on_display: true,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
+            },
+            PlatformKind::MiniApp => Self {
+                multi_window: false,
+                hover_pointer: false,
+                touch: true,
+                stylus: false,
+                hardware_keyboard: false,
+                safe_area_insets: true,
+                hardware_gpu: true,
+                software_blit: true,
+                clipboard: true,
+                ime: true,
+                dynamic_island: false,
+                live_activities: false,
+                system_tray: false,
+                biometrics: false,
+                haptics: true,
+                protocol_handler: true,
+                accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: true,
+                terminal_cells: false,
+                distributed_continuation: true,
+                local_storage: true,
+            },
+            PlatformKind::QuickApp => Self {
+                multi_window: false,
+                hover_pointer: false,
+                touch: true,
+                stylus: false,
+                hardware_keyboard: false,
+                safe_area_insets: true,
+                hardware_gpu: true,
+                software_blit: true,
+                clipboard: true,
+                ime: true,
+                dynamic_island: false,
+                live_activities: false,
+                system_tray: false,
+                biometrics: false,
+                haptics: true,
+                protocol_handler: true,
+                accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: true,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
             },
             PlatformKind::Web => Self {
                 multi_window: false,
@@ -224,6 +509,62 @@ impl PlatformCapabilities {
                 haptics: true,
                 protocol_handler: true,
                 accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
+            },
+            PlatformKind::Terminal => Self {
+                multi_window: false,
+                hover_pointer: true,
+                touch: false,
+                stylus: false,
+                hardware_keyboard: true,
+                safe_area_insets: false,
+                hardware_gpu: false,
+                software_blit: false,
+                clipboard: true,
+                ime: true,
+                dynamic_island: false,
+                live_activities: false,
+                system_tray: false,
+                biometrics: false,
+                haptics: false,
+                protocol_handler: false,
+                accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: false,
+                terminal_cells: true,
+                distributed_continuation: false,
+                local_storage: false,
+            },
+            PlatformKind::TerminalCli => Self {
+                multi_window: false,
+                hover_pointer: false,
+                touch: false,
+                stylus: false,
+                hardware_keyboard: false,
+                safe_area_insets: false,
+                hardware_gpu: false,
+                software_blit: false,
+                clipboard: false,
+                ime: false,
+                dynamic_island: false,
+                live_activities: false,
+                system_tray: false,
+                biometrics: false,
+                haptics: false,
+                protocol_handler: false,
+                accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: false,
+                terminal_cells: true,
+                distributed_continuation: false,
+                local_storage: false,
             },
             PlatformKind::Headless => Self {
                 multi_window: true,
@@ -243,6 +584,12 @@ impl PlatformCapabilities {
                 haptics: false,
                 protocol_handler: true,
                 accessibility_bridge: true,
+                rotary_input: false,
+                always_on_display: false,
+                capsule_chrome: false,
+                terminal_cells: false,
+                distributed_continuation: false,
+                local_storage: true,
             },
         }
     }
