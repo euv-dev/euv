@@ -6,7 +6,7 @@
 
 **High-Performance Cross-Platform Native UI Framework, 3D Engine & Markdown Studio for Pure Rust**
 
-_Zero WebView · Zero Virtual DOM · Direct OS APIs · 7 Target Platforms · Bit-Identical Rendering_
+_Zero WebView · Zero Virtual DOM · Direct OS APIs · 13 Target Platforms · Bit-Identical Rendering_
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv)](https://crates.io/crates/euv)
 [![Crates.io Downloads](https://flat.badgen.net/crates/d/euv)](https://crates.io/crates/euv)
@@ -30,7 +30,7 @@ flowchart LR
     Macros["Declarative Macros\nview! · style! · #[component]"] --> Core["euv-core\nArena Signals · Freeze Router · EventBus"]
     Core --> Layout["Deterministic Layout\nFlexbox · Grid · O(1) Subtree Cache"]
     Layout --> Render["Multi-Mode Renderer\nAuto · Software SDF · Metal/Vulkan/D3D12/WebGL2"]
-    Render --> Targets["7 Native Targets\nWeb · Android · iOS · iPadOS · macOS · Windows · Linux"]
+    Render --> Targets["13 Platform Targets\nWeb · Mobile · Desktop · HarmonyOS · Wearables · MiniApp · TUI/CLI"]
     Core --> UI["euv-ui\n60+ Components · 17 Compiled Themes · Eva Bold Markdown"]
 ```
 
@@ -38,28 +38,33 @@ flowchart LR
 
 ## Key Capabilities
 
-| Pillar                                                          | Highlights                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| :-------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **7 Native Platforms (Zero WebView)**                           | Direct OS surfaces across **Web** (WASM Canvas2D/WebGPU/WebGL2), **Android** (NDK `ANativeWindow` + Vulkan/GLES + Skia Fonts), **iOS & iPadOS** (`libobjc` UIKit + Metal + SafeArea + Pencil), **macOS** (AppKit + CoreText + Metal), **Windows** (Win32 + GDI + D3D12), and **Linux** (`dlopen` Wayland/X11 + FreeType + Vulkan).                                                                                                                                |
-| **Zero-VDOM Declarative Macros + IDE Go-to-Definition**         | Zero-context `view!`, newline-separated `style!` (no `;`), `#[component(retention = Freeze)]`, `#[event]`, `#[global_state_store]`, `local_state!`, `global_state!`, `emit!`, `on_event!`. Built-in tags and properties resolve directly to `euv::view_elements` / `euv::style_props`, and custom components jump straight to their struct definitions in rust-analyzer.                                                                                          |
-| **Fine-Grained Push-Pull Reactivity & Freeze Routing**          | Generation-indexed arena `Signal`, `Memo`, `Effect`, `Selector`, `Scope`, and `batch`. Inactive pages default to `PageRetention::Freeze` — suspending effects and embedded 2D/3D engines at 0% CPU while coalescing cross-page writes for an atomic flush upon resume — paired with 7-platform `SystemEvent` hooks and full 0% CPU / 0% GPU background freeze & lossless foreground restore.                                                                      |
-| **Native Typography & Exact Input Caret**                       | OS-native proportional, monospace, bold, and italic glyph rasterization (CoreText, Android Skia Paint JNI, FreeType, Win32 GDI, Web Canvas2D) with exact glyph-advance `DrawCommand::TextCaret` alignment and zero text overflow across `360px` to `4K`.                                                                                                                                                                                                          |
-| **`euv-ui` Design System (60+ Components · 17 Themes)**         | Zero-CSS compile-time Light & Dark tokens across 17 presets (Shadcn, Cupertino, Material, Linear, Geist, Stripe, etc.), Twitter/X-style `EuvBottomNav` + horizontal swipe routing, live navbar FPS telemetry, zero-overshoot gesture-draggable `EuvDrawer` & `EuvSheet`, unified 1:1 width dropdowns, and full GFM `EuvMarkdown` (vector Mermaid diagrams, Math/LaTeX, GitHub Alerts, Footnotes) + VS Code **Eva Light Bold** / **Eva Dark Bold** `EuvCodeBlock`. |
-| **Real-Time 2D/3D Engine, Terminal TUI & Dynamic OTA WASM**     | Fixed-timestep 2D physics, BVH ray-traced 3D open-world renderer (`FullPathTracedGi`, `.OBJ`/`.glTF` import), incremental ANSI cell-diff Terminal TUI / static CLI renderer, pure-Rust Media Suite (Image, SVG, GIF, LIVE Photo, Video, WAV Audio, PDF, HTML5), and cryptographically signed partial/global `.wasm` hot-swap slots.                                                                                                                               |
-| **Developer Tooling (`euv-cli`, `euv-docs`, `euv-automation`)** | `euv fmt` parallel macro indentation formatter, zero-JS static documentation generator (`euv docs`), live SSE hot-reload dev server (`euv dev`), and dev-only async AI Schema v2 / `euv.ui-e2e.v1` automation bridge (stripped to 0 bytes in release builds).                                                                                                                                                                                                     |
+| Pillar                                                          | Highlights                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| :-------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **13 Platform Targets (Zero WebView)**                          | Direct OS/host backends across **Web** (WASM Canvas2D/WebGPU/WebGL2), **Android** (NDK `ANativeWindow` + EGL/Vulkan + Skia Fonts), **iOS & iPadOS** (`libobjc` UIKit + Metal + SafeArea + Pencil), **macOS** (AppKit + CoreText + Metal), **Windows** (Win32 + GDI + D3D12), **Linux** (`dlopen` Wayland/X11 + FreeType + Vulkan), **HarmonyOS / OpenHarmony** (Stage-Model XComponent NDK), **Wearables** (Wear OS/watchOS/Vela/ZeppOS), **MiniApps & QuickApps** (7 super-app vendors + QuickApp), and **Terminal TUI & Static/Pipe CLI**. |
+| **Zero-VDOM Declarative Macros + IDE Go-to-Definition**         | Zero-context `view!` (strict `style: { ... }` / `style: expr` encapsulation), newline-separated `style!` (no `;`), `design_tokens!`, `#[euv]`, `#[component(retention = Freeze)]`, `#[event]`, `#[state_store]`, `state!`, `emit!`, `on_event!`. Built-in tags and properties resolve directly to exported schema structs (`euv::ViewElement`, `euv::ColumnElement`, `euv::StyleProps`, etc.), and custom components jump straight to their struct definitions in rust-analyzer.                                                             |
+| **Direct GPU, Effect Damage & Universal Scroll Chaining**       | Direct GPU presentation (`RenderConfig::hardware_direct`, `GpuResourceRing`, non-degrading `FallbackPolicyEngine`), `DIRTY_COMPOSITE` fast path, `propagate_effect_damage`, decoupled `TextShapingCache`/`GlyphAtlas`, `PageLifecycleController`, `ResourceAccountant`, zero-drift percentage-flex `EuvBottomNav`, and universal scroll chaining across wheel, smooth wheel, touch drag, and inertial fling.                                                                                                                                 |
+| **Fine-Grained Push-Pull Reactivity & Freeze Routing**          | Generation-indexed arena `Signal`, `Memo`, `Effect`, `Selector`, `Scope`, and `batch`. Inactive pages default to `PageRetention::Freeze` — suspending effects and embedded 2D/3D engines at 0% CPU while coalescing cross-page writes for an atomic flush upon resume — paired with cross-platform `SystemEvent` hooks and full 0% CPU / 0% GPU background freeze & lossless foreground restore.                                                                                                                                             |
+| **Native Typography & Exact Input Caret**                       | OS-native proportional, monospace, bold, and italic glyph rasterization (CoreText, Android Skia Paint JNI, FreeType, Win32 GDI, Web Canvas2D) with exact glyph-advance `DrawCommand::TextCaret` alignment and zero text overflow across `360px` to `4K`.                                                                                                                                                                                                                                                                                     |
+| **`euv-ui` Design System (60+ Components · 17 Themes)**         | Zero-CSS compile-time Light & Dark tokens across 17 presets (Shadcn, Cupertino, Material, Linear, Geist, Stripe, etc.), zero-drift `EuvBottomNav` + horizontal swipe routing, live navbar FPS telemetry, zero-overshoot gesture-draggable `EuvDrawer` & `EuvSheet`, unified 1:1 width dropdowns, and full GFM `EuvMarkdown` (vector Mermaid diagrams, Math/LaTeX, GitHub Alerts, Footnotes) + VS Code **Eva Light Bold** / **Eva Dark Bold** `EuvCodeBlock`.                                                                                 |
+| **High-Refresh 2D/3D Engine, Real Media, TUI & Dynamic OTA**    | Double-buffered `DoubleBufferedSnapshot` interpolation, `RenderBufferPool`/`GpuCompositeTarget`, split static/dynamic 3D BVH (`FullPathTracedGi`), double-buffered grapheme-aware Terminal TUI / piped CLI renderer, pure-Rust LZW GIF89a & ISOBMFF MP4 / hardware zero-copy video pipelines, and FIPS SHA-256 / HMAC-SHA256 signed per-route pinned dynamic OTA backed by `euv update` (embedded Hyperlane HTTP + SSE server).                                                                                                              |
+| **Developer Tooling (`euv-cli`, `euv-docs`, `euv-automation`)** | `euv fmt` layered formatter, 23-target `euv build`/`euv doctor`, embedded Hyperlane `euv update` OTA server, zero-JS static docs (`euv docs`), live SSE hot-reload dev server (`euv dev`), and dev-only async AI Schema v2 / `euv.ui-e2e.v1` JSON+YAML+HTML5 automation bridge (0 bytes in release) + unified `euv-performance` observability reports.                                                                                                                                                                                       |
 
 ---
 
 ## Cross-Platform Target Matrix
 
-| Platform         | Target Triple              | Window & Surface API                     | Native Font Engine             | GPU Shader Backend     |
-| :--------------- | :------------------------- | :--------------------------------------- | :----------------------------- | :--------------------- |
-| **Web**          | `wasm32-unknown-unknown`   | Zero-JS HTML5 Canvas / WebGPU / WebGL2   | Web Canvas2D                   | WGSL / GLSL ES 3.0     |
-| **Android**      | `aarch64-linux-android`    | NDK `ANativeWindow` + JNI                | Android Skia Paint / FreeType  | SPIR-V / GLES          |
-| **iOS / iPadOS** | `aarch64-apple-ios`        | Direct `libobjc` UIKit + `CAMetalLayer`  | CoreText + CoreGraphics        | MSL (Metal)            |
-| **macOS**        | `aarch64-apple-darwin`     | Direct `libobjc` AppKit + `CAMetalLayer` | CoreText + CoreGraphics        | MSL (Metal)            |
-| **Windows**      | `x86_64-pc-windows-msvc`   | Direct Win32 `user32` / `gdi32`          | Win32 GDI (`GGO_GRAY8_BITMAP`) | HLSL (Direct3D 12)     |
-| **Linux**        | `x86_64-unknown-linux-gnu` | Runtime `dlopen` Wayland & X11           | FreeType + Fontconfig          | SPIR-V (Vulkan) / GLSL |
+| Platform         | Target Triple                | Window & Surface API                          | Native Font Engine             | GPU Shader Backend     |
+| :--------------- | :--------------------------- | :-------------------------------------------- | :----------------------------- | :--------------------- |
+| **Web**          | `wasm32-unknown-unknown`     | Zero-JS HTML5 Canvas / WebGPU / WebGL2        | Web Canvas2D                   | WGSL / GLSL ES 3.0     |
+| **Android**      | `aarch64-linux-android`      | NDK `ANativeWindow` + JNI                     | Android Skia Paint / FreeType  | SPIR-V / GLES          |
+| **iOS / iPadOS** | `aarch64-apple-ios`          | Direct `libobjc` UIKit + `CAMetalLayer`       | CoreText + CoreGraphics        | MSL (Metal)            |
+| **macOS**        | `aarch64-apple-darwin`       | Direct `libobjc` AppKit + `CAMetalLayer`      | CoreText + CoreGraphics        | MSL (Metal)            |
+| **Windows**      | `x86_64-pc-windows-msvc`     | Direct Win32 `user32` / `gdi32`               | Win32 GDI (`GGO_GRAY8_BITMAP`) | HLSL (Direct3D 12)     |
+| **Linux**        | `x86_64-unknown-linux-gnu`   | Runtime `dlopen` Wayland & X11                | FreeType + Fontconfig          | SPIR-V (Vulkan) / GLSL |
+| **HarmonyOS**    | `aarch64-unknown-linux-ohos` | Stage-Model `OH_NativeXComponent` NDK         | OpenHarmony Native / FreeType  | SPIR-V (Vulkan) / GLES |
+| **Wearables**    | Android / watchOS / OHOS     | Wear OS / watchOS / Vela / ZeppOS surfaces    | Native OS / Compact Scaled     | Metal / Vulkan / GLES  |
+| **Mini / Quick** | `wasm32-unknown-unknown`     | Super-app Canvas2D/WebGL2 + QuickApp bridge   | Host Canvas / System Font      | WebGL2 / Canvas2D      |
+| **Terminal**     | Native POSIX / Win32         | Double-buffered ANSI TUI + zero-ANSI pipe CLI | Terminal Grapheme Grid         | ANSI Truecolor / Pipe  |
 
 ---
 
@@ -86,7 +91,7 @@ pub struct CounterCard {
 #[component(retention = Freeze)]
 impl CounterCard {
     fn render(&self) -> NodeId {
-        let count: LocalState<i32> = local_state!(0);
+        let count: LocalState<i32> = state!(0);
         let tokens: ThemeTokens = self.tokens;
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
@@ -111,10 +116,12 @@ impl CounterCard {
             view {
                 style: container_style
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 20.0
-                    font_weight: FontWeight::Bold
-                    color: p.get_foreground()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 20.0
+                        font_weight: FontWeight::Bold
+                        color: p.get_foreground()
+                    }
                     { count_text }
                 }
                 EuvButton {
@@ -134,31 +141,31 @@ impl CounterCard {
 
 Reproducible benchmarks live in [`euv-performance`](./performance/README.md) (`./scripts/bench/stress-bench.sh --runs 5 --write-report`), with the canonical latest verified snapshot published at [`performance/BENCHMARK_REPORT.md`](./performance/BENCHMARK_REPORT.md):
 
-| Benchmark                                       |       Measured Result       | Notes                                                                  |
-| :---------------------------------------------- | :-------------------------: | :--------------------------------------------------------------------- |
-| Reactive diamond signal propagation             |         **55.1 ns**         | Glitch-free topological push-pull (`18.16M ops/s`)                     |
-| `Selector` O(1) active row switch               |         **28.1 ns**         | Only previous & next keys notified (`35.61M ops/s`)                    |
-| Retained layout clean-subtree cache             |         **4.9 ns**          | Skips unchanged subtrees in O(1) (`205.13M ops/s`)                     |
-| 100,000-row virtualized scroll frame            |   **89.3 us (p99 103us)**   | Mounts only visible viewport + overscan (`0` frames > 6.94ms)          |
-| Single-row partial-layout damage (1280×720)     | **171.8 us (-99.2% dirty)** | Interleaved A/B `+41.1%` p50 / `+45.4%` p99, bit-exact RGBA parity     |
-| 3D Cinematic Max RT (`125%`, `FullPathTraced`)  |    **4.06 ms (246 FPS)**    | 16-thread lock-free pool, 32B SoA4 BVH, parallel bloom & TAA fast-skip |
-| Terminal TUI 1-cell incremental diff (`120×40`) |  **27.2 us (32 B / diff)**  | `0`-byte idle flush verified across 200/200 frames                     |
+| Benchmark                                       |       Measured Result       | Notes                                                                     |
+| :---------------------------------------------- | :-------------------------: | :------------------------------------------------------------------------ |
+| Reactive diamond signal propagation             |         **52.9 ns**         | Glitch-free topological push-pull (`18.91M ops/s`)                        |
+| `Selector` O(1) active row switch               |         **26.3 ns**         | Only previous & next keys notified (`38.03M ops/s`)                       |
+| Retained layout clean-subtree cache             |         **5.0 ns**          | Skips unchanged subtrees in O(1) (`198.33M ops/s`)                        |
+| 100,000-row virtualized scroll frame            |  **80.5 us (p99 90.2us)**   | Mounts only visible viewport + overscan (`0` frames > 6.94ms)             |
+| Single-row partial-layout damage (1280×720)     | **158.2 us (-99.2% dirty)** | Interleaved A/B `+49.6%` p50 / `+47.3%` p99, bit-exact RGBA parity        |
+| 3D Cinematic Max RT (`125%`, `FullPathTraced`)  |    **3.93 ms (254 FPS)**    | Split static/dynamic BVH, 16-thread lock-free pool, parallel bloom & TAA  |
+| Terminal TUI 1-cell incremental diff (`120×40`) |  **11.4 us (32 B / diff)**  | O(1) `0.0us` / `0`-byte idle short-circuit verified across 200/200 frames |
 
 ---
 
 ## Workspace Architecture
 
-| Crate                 | Path                                      | Responsibility                                                                                                                                                                                         |
-| :-------------------- | :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`euv`**             | [`src/`](./src/)                          | Umbrella crate re-exporting core runtime & procedural macros                                                                                                                                           |
-| **`euv-core`**        | [`core/`](./core/README.md)               | Reactive arena, Flexbox/Grid layout with surgical partial-layout damage, retained scene graph, CPU/GPU/Terminal TUI renderer, 2D/3D engine, media codecs, 7-platform `SystemEvent` & background freeze |
-| **`euv-macros`**      | [`macros/`](./macros/README.md)           | Zero-context `view!`, newline `style!`, `tokens!`, `watch!`, `computed!`, `#[component]`, `#[event]`, `#[global_state_store]`                                                                          |
-| **`euv-ui`**          | [`ui/`](./ui/README.md)                   | 60+ adaptive components, 17 zero-CSS themes, Freeze router, gesture drawers, Eva Bold Markdown & vector Mermaid studio                                                                                 |
-| **`euv-cli`**         | [`cli/`](./cli/README.md)                 | `euv doctor`, `euv build`, `euv dev`, `euv docs`, parallel `euv fmt`, `euv new`                                                                                                                        |
-| **`euv-docs`**        | [`docs/`](./docs/README.md)               | Zero-JS static documentation site generator with Eva Bold syntax highlighting, inline Mermaid SVGs & live search                                                                                       |
-| **`euv-automation`**  | [`automation/`](./automation/README.md)   | Headless UI automator, `euv.ui-e2e.v1` recorder/replayer & dev-only async AI Schema v2 bridge (0 bytes in release)                                                                                     |
-| **`euv-performance`** | [`performance/`](./performance/README.md) | Reproducible 27-bench release suite, `--stress-matrix` A/B tail verifier & canonical [`BENCHMARK_REPORT.md`](./performance/BENCHMARK_REPORT.md)                                                        |
-| **`euv-example`**     | [`example/`](./example/README.md)         | Full 15-route cross-platform showcase app (Bottom Nav + Swipe Routing + 3D RT + Stress Lab + Markdown Studio)                                                                                          |
+| Crate                 | Path                                      | Responsibility                                                                                                                                                                                                     |
+| :-------------------- | :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`euv`**             | [`src/`](./src/)                          | Umbrella crate re-exporting core runtime & procedural macros                                                                                                                                                       |
+| **`euv-core`**        | [`core/`](./core/README.md)               | Reactive arena, Flexbox/Grid layout with effect-dependency partial damage, direct GPU/Software/double-buffered TUI renderer, interpolated 2D/3D engine, real GIF/MP4 codecs, dynamic OTA, and 13 platform backends |
+| **`euv-macros`**      | [`macros/`](./macros/README.md)           | Zero-context `view!`, newline `style!`, `design_tokens!`, `watch!`, `computed!`, `state!`, `#[state_store]`, `#[component]`, `#[event]`, `#[euv]`                                                                  |
+| **`euv-ui`**          | [`ui/`](./ui/README.md)                   | 60+ adaptive components, 17 zero-CSS themes, Freeze router, zero-drift `EuvBottomNav`, universal scroll chaining, gesture drawers, Eva Bold Markdown & vector Mermaid studio                                       |
+| **`euv-cli`**         | [`cli/`](./cli/README.md)                 | `euv doctor`, `euv new`, `euv dev`, 23-target `euv build`, `euv docs`, embedded Hyperlane `euv update` server, parallel `euv fmt`                                                                                  |
+| **`euv-docs`**        | [`docs/`](./docs/README.md)               | Zero-JS static documentation site generator with Eva Bold syntax highlighting, inline Mermaid SVGs & live search                                                                                                   |
+| **`euv-automation`**  | [`automation/`](./automation/README.md)   | Headless `UiAutomator`, `euv.ui-e2e.v1` JSON/YAML/HTML5 recorder/replayer + multi-platform adapters & dev-only async AI Schema v2 bridge (0 bytes in release)                                                      |
+| **`euv-performance`** | [`performance/`](./performance/README.md) | Reproducible 27-bench release suite, `--stress-matrix` A/B tail verifier, `--observability-json` emitter & canonical [`BENCHMARK_REPORT.md`](./performance/BENCHMARK_REPORT.md)                                    |
+| **`euv-example`**     | [`example/`](./example/README.md)         | Full 15-route cross-platform showcase app (Bottom Nav + Swipe Routing + interpolated 2D/3D RT + GIF/MP4 Media + Stress Lab + Markdown Studio)                                                                      |
 
 ---
 
@@ -168,7 +175,7 @@ Reproducible benchmarks live in [`euv-performance`](./performance/README.md) (`.
 # Verify all 7 target toolchains & connected simulators/emulators
 cargo run -p euv-cli -- doctor
 
-# Format workspace Rust code and normalize all view!/style!/tokens! macro blocks
+# Format workspace Rust code and normalize all view!/style!/design_tokens!/state! macro blocks
 cargo run -p euv-cli -- fmt
 cargo fmt --all
 

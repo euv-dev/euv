@@ -66,6 +66,36 @@ pub struct FrameTelemetry {
     /// Number of physical pixels shaded.
     #[get(type(copy))]
     pub(crate) pixels_shaded: usize,
+    /// Native display target refresh mode in Hertz (distinct from callback and completed frame rates).
+    #[get(type(copy))]
+    pub(crate) target_refresh_mode_hz: f32,
+    /// Measured host frame-callback tick rate in Hertz when `has_callback_sample` is `true`.
+    #[get(type(copy))]
+    pub(crate) callback_rate_hz: f32,
+    /// True when `callback_rate_hz` reflects an active measured sample rather than idle no-sample.
+    #[get(type(copy))]
+    pub(crate) has_callback_sample: bool,
+    /// Measured completed & presented frame rate in Hertz when `has_completed_sample` is `true` (`0.0` / idle when skipped).
+    #[get(type(copy))]
+    pub(crate) completed_frame_rate_hz: f32,
+    /// True when `completed_frame_rate_hz` holds a live non-idle completed frame sample.
+    #[get(type(copy))]
+    pub(crate) has_completed_sample: bool,
+    /// Monotonic presentation timestamp in nanoseconds when `has_present_timestamp` is `true`.
+    #[get(type(copy))]
+    pub(crate) present_timestamp_ns: u64,
+    /// True when this frame completed submission with a valid monotonic presentation timestamp.
+    #[get(type(copy))]
+    pub(crate) has_present_timestamp: bool,
+    /// Explicit frame submission outcome separating idle skip, submitted, and retryable submit failure.
+    #[get(type(copy))]
+    pub(crate) submit_outcome: FrameSubmitOutcome,
+    /// True when this frame took the composite-only fast path without layout or full repaint.
+    #[get(type(copy))]
+    pub(crate) composite_only: bool,
+    /// Cumulative layout telemetry snapshot (`invalidations`, `passes`, `changed_passes`, `changed_nodes_total`).
+    #[get(type(copy))]
+    pub(crate) layout_telemetry: LayoutTelemetry,
 }
 
 /// Unified cross-platform application runtime orchestrating platform events, reactivity, layout, and rendering.
@@ -312,6 +342,34 @@ pub struct App {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) last_immersive_fullscreen: bool,
+    /// Surface presentation generation and automatic same-generation submit-failure retry tracker.
+    pub(crate) surface_present: SurfacePresentState,
+    /// Bounded, cancellable, context-validated route pre-warming pipeline.
+    pub(crate) route_prewarmer: RoutePrewarmer,
+    /// Unified deterministic page lifecycle controller (`Freeze`, `Resume`, `Evict`, `Destroy`, generation guards).
+    pub(crate) page_lifecycle: PageLifecycleController,
+    /// Low-overhead single-owner framework resource ownership and leak accountant.
+    pub(crate) resource_accountant: ResourceAccountant,
+    /// Accumulated elapsed seconds inside the current callback-rate measurement window.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) callback_accum_secs: f32,
+    /// Callback invocations counted inside the current callback-rate measurement window.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) callback_accum_ticks: u32,
+    /// Most recently measured host callback cadence in Hertz.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_callback_rate_hz: f32,
+    /// Whether `last_callback_rate_hz` holds a fresh measured callback rate sample.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) has_callback_rate_sample: bool,
+    /// Monotonic application clock in nanoseconds used for deterministic present timestamps and accounting grace periods.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) monotonic_clock_ns: u64,
 }
 
 /// Fused single-borrow pre-tick snapshot collected at the start of `App::step_frame`.

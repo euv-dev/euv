@@ -40,6 +40,9 @@ pub struct SpawnObjectDesc {
     /// Continuous spin speed in radians/sec.
     #[get(type(copy))]
     pub(crate) spin_speed: f32,
+    /// Whether this object moves dynamically and belongs in the incrementally refitted dynamic BVH.
+    #[get(type(copy))]
+    pub(crate) is_dynamic: bool,
 }
 
 /// Fluent descriptor for importing a 3D `.obj` or `.gltf` model into `World3D`.
@@ -87,6 +90,12 @@ pub struct SceneObject3D {
     /// Continuous spin speed in radians/sec for animated hero models or props.
     #[get(type(copy))]
     pub(crate) spin_speed: f32,
+    /// Whether this object belongs to the dynamic incrementally-refitted BVH rather than the static world BVH.
+    #[get(type(copy))]
+    pub(crate) is_dynamic: bool,
+    /// Discontinuity counter incremented on teleports so snapshot interpolation snaps cleanly.
+    #[get(type(copy))]
+    pub(crate) teleport_epoch: u32,
 }
 
 /// Primary sun/moon directional light and atmospheric sky parameters.
@@ -122,11 +131,36 @@ pub struct World3D {
     /// Active directional sun/sky lighting.
     #[get(type(copy))]
     pub(crate) sun: DirectionalLight3D,
-    /// Flat BVH built over world-space triangles for ray-traced shadows, reflections, and GI.
+    /// Flat BVH built over static world-space ray-trace casters (rebuilt only on static geometry edits).
     pub(crate) bvh: Bvh3D,
-    /// Dirty flag triggering automatic BVH rebuild on geometry or transform changes.
+    /// Separate flat BVH over moving/dynamic ray-trace casters supporting O(N) incremental bottom-up refits.
+    pub(crate) dynamic_bvh: Bvh3D,
+    /// Dirty flag triggering static BVH rebuild when static casters are added or modified.
     #[get(type(copy))]
     pub(crate) bvh_dirty: bool,
+    /// Dirty flag triggering dynamic BVH incremental refit or rebuild when moving casters update.
+    #[get(type(copy))]
+    pub(crate) dynamic_bvh_dirty: bool,
+    /// Topology change flag forcing a fresh dynamic BVH SAH build rather than an in-place refit.
+    #[get(type(copy))]
+    pub(crate) dynamic_topology_dirty: bool,
+    /// Total static BVH full rebuilds executed.
+    #[get(type(copy))]
+    pub(crate) static_bvh_rebuilds: u64,
+    /// Total zero-allocation incremental dynamic BVH refits executed.
+    #[get(type(copy))]
+    pub(crate) dynamic_bvh_refits: u64,
+    /// Total full dynamic BVH rebuilds executed (topology changes or SAH quality resets).
+    #[get(type(copy))]
+    pub(crate) dynamic_bvh_rebuilds: u64,
+    /// Monotonic revision incremented only when 3D world transforms, camera, or lighting change (isolated from HUD dirtiness).
+    #[get(type(copy))]
+    pub(crate) world_revision: u64,
+    /// Reusable scratch buffer holding transformed dynamic caster triangles during incremental BVH refits.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dynamic_tris_scratch: Vec<BvhTriangle>,
     /// Open-world chunk size in meters (`64.0m` per city block).
     #[get(type(copy))]
     pub(crate) chunk_size: f32,

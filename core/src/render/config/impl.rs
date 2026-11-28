@@ -18,6 +18,7 @@ impl Default for RenderConfig {
             tile_size: DEFAULT_TILE_SIZE,
             max_fps: DEFAULT_MAX_FPS,
             hdr: false,
+            direct_gpu_present: false,
         }
     }
 }
@@ -47,6 +48,34 @@ impl RenderConfig {
         let mut cfg: Self = Self::default();
         cfg.set_mode(RenderMode::Hardware);
         cfg
+    }
+
+    /// Creates a hardware GPU direct-draw configuration skipping steady-state CPU RGBA mirror generation.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Direct-draw hardware-mode `RenderConfig`.
+    #[must_use]
+    pub fn hardware_direct() -> Self {
+        let mut cfg: Self = Self::hardware();
+        cfg.set_direct_gpu_present(true);
+        cfg
+    }
+
+    /// Configures whether `Hardware` mode renders directly to the GPU without steady-state CPU RGBA readback.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base render configuration.
+    /// - `bool` - `true` to enable direct GPU presentation with zero steady-state CPU RGBA mirroring.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated render configuration.
+    #[must_use]
+    pub fn with_direct_gpu_present(mut self, enabled: bool) -> Self {
+        self.set_direct_gpu_present(enabled);
+        self
     }
 
     /// Creates a hybrid CPU-tile + GPU-compositor rendering configuration.

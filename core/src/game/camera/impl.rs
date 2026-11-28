@@ -154,6 +154,37 @@ impl Camera2D {
         )
     }
 
+    /// Linearly interpolates position, zoom, and shake state between `self` and `other` at `alpha` in `[0.0, 1.0]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Previous fixed-step camera state.
+    /// - `Self` - Current fixed-step camera state.
+    /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Render-time interpolated 2D camera.
+    #[must_use]
+    pub fn lerp(self, other: Self, alpha: f32) -> Self {
+        let k: f32 = alpha.clamp(0.0, 1.0);
+        let p0: Point = self.get_position();
+        let p1: Point = other.get_position();
+        let Self { world_bounds, .. } = other;
+        Self {
+            position: Point::new(
+                p0.get_x() + (p1.get_x() - p0.get_x()) * k,
+                p0.get_y() + (p1.get_y() - p0.get_y()) * k,
+            ),
+            zoom: self.get_zoom() + (other.get_zoom() - self.get_zoom()) * k,
+            trauma: self.get_trauma() + (other.get_trauma() - self.get_trauma()) * k,
+            max_shake: self.get_max_shake() + (other.get_max_shake() - self.get_max_shake()) * k,
+            shake_time: self.get_shake_time()
+                + (other.get_shake_time() - self.get_shake_time()) * k,
+            world_bounds,
+        }
+    }
+
     /// Computes the world-space visible frustum rectangle for culling offscreen sprites and tiles.
     ///
     /// # Arguments

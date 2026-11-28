@@ -1439,6 +1439,120 @@ impl DamageRegion {
         rect
     }
 
+    /// Optimizes multi-rect damage by merging low-waste adjacent pairs and promoting to full-viewport damage when covered area exceeds `full_fallback_ratio`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable damage region.
+    /// - `u32` - Surface physical width in pixels.
+    /// - `u32` - Surface physical height in pixels.
+    /// - `f32` - Area coverage threshold in `(0.1..=1.0]` above which full-frame fallback triggers.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if the damage region was promoted to `full_damage`.
+    pub fn optimize_for_viewport(
+        &mut self,
+        width: u32,
+        height: u32,
+        full_fallback_ratio: f32,
+    ) -> bool {
+        if self.get_full_damage() {
+            return true;
+        }
+        let total_area: f32 = (width as f32) * (height as f32);
+        if total_area <= 0.0 {
+            return false;
+        }
+        let threshold: f32 = full_fallback_ratio.clamp(0.1, 1.0);
+        let (mut list, mut count): ([Rect; 8], usize) = self.normalized_rects(width, height);
+        if count == 0 {
+            return false;
+        }
+        let mut dirty_area: f32 = 0.0;
+        for item in list.iter().take(count) {
+            dirty_area += item.get_width().max(0.0) * item.get_height().max(0.0);
+        }
+        if dirty_area / total_area >= threshold {
+            *self = Self::full();
+            return true;
+        }
+        let mut merged_any: bool = true;
+        while merged_any && count > 1 {
+            merged_any = false;
+            let mut best_pair: Option<(usize, usize, Rect, f32)> = None;
+            for i in 0..count {
+                let area_i: f32 = list[i].get_width().max(0.0) * list[i].get_height().max(0.0);
+                for j in (i + 1)..count {
+                    let area_j: f32 = list[j].get_width().max(0.0) * list[j].get_height().max(0.0);
+                    let u: Rect = list[i].union(list[j]);
+                    let union_area: f32 = u.get_width().max(0.0) * u.get_height().max(0.0);
+                    let waste: f32 = (union_area - (area_i + area_j)).max(0.0);
+                    let acceptable: bool = waste <= (area_i + area_j) * 0.25 || count > 4;
+                    if acceptable {
+                        let better: bool = match best_pair {
+                            Some((_, _, _, best_w)) => waste < best_w,
+                            None => true,
+                        };
+                        if better {
+                            best_pair = Some((i, j, u, waste));
+                        }
+                    }
+                }
+            }
+            if let Some((i, j, u, _)) = best_pair {
+                list[i] = u;
+                let mut k: usize = j;
+                while k + 1 < count {
+                    list[k] = list[k + 1];
+                    k += 1;
+                }
+                list[count - 1] = Rect::default();
+                count -= 1;
+                merged_any = true;
+            }
+        }
+        let mut post_area: f32 = 0.0;
+        let mut union_all: Rect = list[0];
+        for item in list.iter().take(count) {
+            post_area += item.get_width().max(0.0) * item.get_height().max(0.0);
+            union_all = union_all.union(*item);
+        }
+        if post_area / total_area >= threshold {
+            *self = Self::full();
+            return true;
+        }
+        let Self {
+            rect,
+            rects,
+            rect_count,
+            ..
+        } = self;
+        *rect = Some(union_all);
+        *rects = list;
+        *rect_count = count as u8;
+        false
+    }
+
+    /// Returns the number of active normalized disjoint damage rectangles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Damage region reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of disjoint damage rectangles (`1` when `full_damage` is set).
+    #[must_use]
+    pub fn active_rect_count(&self) -> usize {
+        if self.get_full_damage() {
+            1
+        } else {
+            let Self { rect_count, .. } = *self;
+            rect_count as usize
+        }
+    }
+
     /// Resets the damage region to clean.
     ///
     /// # Arguments

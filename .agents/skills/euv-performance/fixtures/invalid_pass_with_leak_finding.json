@@ -1,0 +1,63 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "wearable",
+    "os": "Wear OS 5",
+    "device": "Pixel Watch 3",
+    "backend": "gles",
+    "mode": "native"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols"
+  },
+  "tools": [
+    {
+      "name": "Perfetto",
+      "version": "47.0",
+      "scope": "lifecycle_owners"
+    }
+  ],
+  "workload": {
+    "fixture": "watch-tile-lifecycle@1",
+    "cycles": 30,
+    "checkpoint": "after_drain"
+  },
+  "status": "pass",
+  "coverage": [
+    {
+      "scope": "lifecycle_owners",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "metrics": [
+    {
+      "id": "destroyed_owner.live_objects",
+      "scope": "lifecycle_owners",
+      "unit": "count",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 0,
+      "after_drain": 0,
+      "slope_per_cycle": 0,
+      "evidence_refs": ["e1"],
+      "threshold": null
+    }
+  ],
+  "findings": [
+    {
+      "classification": "unexpected_leak",
+      "owner": "watch/heart_rate_listener",
+      "evidence_refs": ["e1"]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "artifact": "artifacts/wearos-retainers.json"
+    }
+  ]
+}

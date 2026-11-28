@@ -128,6 +128,34 @@ impl UiSelector {
         Self::ByStableKey(key.to_string())
     }
 
+    /// Creates a semantic component key selector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target component key (e.g. `"OrderRow"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - `UiSelector::ByComponentKey` variant.
+    #[must_use]
+    pub fn component_key(key: &str) -> Self {
+        Self::ByComponentKey(key.to_string())
+    }
+
+    /// Creates a stable business list row key selector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target business row key (e.g. `"demo-001"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - `UiSelector::ByRowKey` variant.
+    #[must_use]
+    pub fn row_key(key: &str) -> Self {
+        Self::ByRowKey(key.to_string())
+    }
+
     /// Wraps this selector to select only its `index`-th match.
     ///
     /// # Arguments
@@ -191,6 +219,8 @@ impl UiSelector {
             Self::ByNodeIndex(idx) => node.get_node_index() == *idx,
             Self::ByTestId(expected) => node.test_id_value() == Some(expected.as_str()),
             Self::ByStableKey(expected) => node.stable_key_value() == Some(expected.as_str()),
+            Self::ByComponentKey(expected) => node.component_key_value() == Some(expected.as_str()),
+            Self::ByRowKey(expected) => node.row_key_value() == Some(expected.as_str()),
             Self::Interactive => node.get_interactive(),
             Self::Nth { inner, .. } => inner.matches_node(node),
             Self::All(preds) => preds.iter().all(|p: &UiSelector| p.matches_node(node)),

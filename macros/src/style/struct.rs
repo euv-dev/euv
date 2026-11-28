@@ -8,12 +8,12 @@ pub(crate) struct StyleDef {
     pub(crate) name: Ident,
     /// Optional function parameters (`c_pill(bg: Color, fg: Color) { ... }`).
     pub(crate) params: Vec<FnArg>,
-    /// Ordered semicolon-terminated style statements.
+    /// Ordered newline-separated style statements.
     pub(crate) stmts: Vec<StyleStmt>,
 }
 
-/// Single `vis const NAME: Type = expr;` design token definition.
-pub(crate) struct TokenEntry {
+/// Single `vis [const] NAME: Type = expr;` design token definition.
+pub(crate) struct DesignTokenEntry {
     /// Visibility modifier.
     pub(crate) vis: Visibility,
     /// Constant name.
@@ -24,8 +24,8 @@ pub(crate) struct TokenEntry {
     pub(crate) value: Expr,
 }
 
-/// Collection of `TokenEntry` definitions inside `tokens! { ... }`.
-pub(crate) struct TokenBlockInput {
-    /// Parsed token entries.
-    pub(crate) entries: Vec<TokenEntry>,
+/// Collection of `DesignTokenEntry` definitions inside `design_tokens! { ... }`.
+pub(crate) struct DesignTokenBlockInput {
+    /// Parsed design token entries.
+    pub(crate) entries: Vec<DesignTokenEntry>,
 }

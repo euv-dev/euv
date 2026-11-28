@@ -16,6 +16,46 @@ impl Default for EntityTransform {
     }
 }
 
+/// Render-time continuous interpolation helpers for `EntityTransform`.
+impl EntityTransform {
+    /// Linearly interpolates position, scale, and shortest-arc rotation between `self` and `other`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Previous fixed-step transform.
+    /// - `Self` - Current fixed-step transform.
+    /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Interpolated 2D transform.
+    #[must_use]
+    pub fn lerp(self, other: Self, alpha: f32) -> Self {
+        let k: f32 = alpha.clamp(0.0, 1.0);
+        let p0: Point = self.get_position();
+        let p1: Point = other.get_position();
+        let s0: Size = self.get_scale();
+        let s1: Size = other.get_scale();
+        let raw_delta: f32 = (other.get_rotation_rad() - self.get_rotation_rad()).rem_euclid(TAU);
+        let shortest_delta: f32 = if raw_delta > PI {
+            raw_delta - TAU
+        } else {
+            raw_delta
+        };
+        Self {
+            position: Point::new(
+                p0.get_x() + (p1.get_x() - p0.get_x()) * k,
+                p0.get_y() + (p1.get_y() - p0.get_y()) * k,
+            ),
+            rotation_rad: self.get_rotation_rad() + shortest_delta * k,
+            scale: Size::new(
+                s0.get_width() + (s1.get_width() - s0.get_width()) * k,
+                s0.get_height() + (s1.get_height() - s0.get_height()) * k,
+            ),
+        }
+    }
+}
+
 /// Convenience constructors for `RigidBody2D`.
 impl RigidBody2D {
     /// Creates a dynamic rigid body with `mass`, `restitution`, and `linear_drag`.
@@ -278,6 +318,7 @@ impl GameWorld {
     /// - `EntityId` - Generation-checked entity handle.
     pub fn spawn(&mut self, tag: EntityTag, position: Point) -> EntityId {
         let transform: EntityTransform = EntityTransform::new(position, 0.0, Size::new(1.0, 1.0));
+        let spawn_tick: u64 = self.get_tick();
         let id: EntityId = if let Some(index) = self.get_mut_free_list().pop() {
             let slot: &mut EntityRecord = &mut self.get_mut_entities()[index as usize];
             let next_gen: u32 = slot.get_id().get_generation().wrapping_add(1).max(1);
@@ -295,6 +336,8 @@ impl GameWorld {
                 max_health: 100.0,
                 ttl_secs: None,
                 user_data: 0,
+                teleport_epoch: 0,
+                spawn_tick,
             };
             next_id
         } else {
@@ -313,12 +356,37 @@ impl GameWorld {
                 max_health: 100.0,
                 ttl_secs: None,
                 user_data: 0,
+                teleport_epoch: 0,
+                spawn_tick,
             });
             next_id
         };
         let next_live: usize = self.get_live_count().saturating_add(1);
         self.set_live_count(next_live);
         id
+    }
+
+    /// Teleports a live entity directly to `position`, incrementing `teleport_epoch` so snapshot interpolation snaps cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable game world.
+    /// - `EntityId` - Target entity handle.
+    /// - `Point` - Destination world coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the entity was alive and teleported.
+    pub fn teleport_entity(&mut self, id: EntityId, position: Point) -> bool {
+        let Some(ent) = self.get_entity_mut(id) else {
+            return false;
+        };
+        let mut tr: EntityTransform = ent.get_transform();
+        tr.set_position(position);
+        ent.set_transform(tr);
+        let next_epoch: u32 = ent.get_teleport_epoch().wrapping_add(1);
+        ent.set_teleport_epoch(next_epoch);
+        true
     }
 
     /// Despawns `id` in O(1), invalidating stale handles and recycling its arena slot.

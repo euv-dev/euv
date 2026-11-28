@@ -1,6 +1,6 @@
 use super::*;
 
-/// Parses a sequence of sibling `ViewNode` items separated by optional commas or semicolons.
+/// Parses a sequence of sibling `ViewNode` items separated by newlines, rejecting semicolons.
 ///
 /// # Arguments
 ///
@@ -12,9 +12,15 @@ use super::*;
 pub(crate) fn parse_node_list(input: ParseStream<'_>) -> Result<Vec<ViewNode>> {
     let mut nodes: Vec<ViewNode> = Vec::new();
     while !input.is_empty() {
+        if input.peek(Token![;]) {
+            let semi: Token![;] = input.parse()?;
+            return Err(Error::new(semi.span(), ERR_VIEW_UNEXPECTED_SEMI));
+        }
         let node: ViewNode = input.parse()?;
-        let _: Option<Token![,]> = input.parse()?;
-        let _: Option<Token![;]> = input.parse()?;
+        if input.peek(Token![;]) {
+            let semi: Token![;] = input.parse()?;
+            return Err(Error::new(semi.span(), ERR_VIEW_UNEXPECTED_SEMI));
+        }
         nodes.push(node);
     }
     Ok(nodes)
@@ -43,7 +49,6 @@ pub(crate) fn is_primitive_tag(path: &Path, has_args: bool) -> bool {
         TAG_VIEW
             | TAG_ROW
             | TAG_COLUMN
-            | TAG_COL
             | TAG_GRID
             | TAG_SCROLL
             | TAG_PORTAL
@@ -71,7 +76,35 @@ pub(crate) fn is_component_element(path: &Path, has_args: bool) -> bool {
     !is_primitive_tag(path, has_args)
 }
 
-/// Detaches a next-line `..spread` child mistakenly parsed as an infix `Range` on a comma-less property expression.
+/// Maps a built-in `view!` primitive tag name to its exported `euv` Go-to-Definition schema struct name.
+///
+/// # Arguments
+///
+/// - `&str` - Built-in primitive tag keyword.
+///
+/// # Returns
+///
+/// - `&'static str` - Corresponding schema struct identifier name in `::euv`.
+fn primitive_schema_name(tag: &str) -> &'static str {
+    match tag {
+        TAG_VIEW => SCHEMA_VIEW,
+        TAG_ROW => SCHEMA_ROW,
+        TAG_COLUMN => SCHEMA_COLUMN,
+        TAG_GRID => SCHEMA_GRID,
+        TAG_SCROLL => SCHEMA_SCROLL,
+        TAG_PORTAL => SCHEMA_PORTAL,
+        TAG_FRAGMENT => SCHEMA_FRAGMENT,
+        TAG_TEXT => SCHEMA_TEXT,
+        TAG_INPUT => SCHEMA_INPUT,
+        TAG_IMAGE => SCHEMA_IMAGE,
+        TAG_CANVAS => SCHEMA_CANVAS,
+        TAG_SLOT => SCHEMA_SLOT,
+        TAG_PAGE_SLOT => SCHEMA_PAGE_SLOT,
+        _ => SCHEMA_VIEW,
+    }
+}
+
+/// Detaches a next-line `..spread` child mistakenly parsed as an infix `Range` on a newline-separated property expression.
 ///
 /// # Arguments
 ///
@@ -269,7 +302,7 @@ fn is_single_node_expr(node: &ViewNode) -> bool {
     )
 }
 
-/// Returns a helpful native migration error if `tag` is a legacy Web/HTML element name.
+/// Returns a helpful native migration error if `tag` is a legacy Web/HTML element name or removed `col` alias.
 ///
 /// # Arguments
 ///
@@ -277,9 +310,12 @@ fn is_single_node_expr(node: &ViewNode) -> bool {
 ///
 /// # Returns
 ///
-/// - `Option<proc_macro2::TokenStream>` - Compile error tokens if `tag` is an HTML tag, else `None`.
-fn legacy_html_tag_error(tag: &Ident) -> Option<proc_macro2::TokenStream> {
+/// - `Option<proc_macro2::TokenStream>` - Compile error tokens if `tag` is rejected, else `None`.
+fn legacy_or_removed_tag_error(tag: &Ident) -> Option<proc_macro2::TokenStream> {
     let name: String = tag.to_string();
+    if name == TAG_COL_REMOVED {
+        return Some(Error::new(tag.span(), ERR_TAG_COL_REMOVED).to_compile_error());
+    }
     let replacement: &str = if HTML_CONTAINER_TAGS.contains(&name.as_str()) {
         HTML_REPLACE_CONTAINER
     } else if HTML_TEXT_TAGS.contains(&name.as_str()) {
@@ -683,9 +719,9 @@ fn expand_if_into(parent: &Ident, if_node: &ViewIf) -> proc_macro2::TokenStream 
 fn expand_element(elem: &ViewElement) -> proc_macro2::TokenStream {
     if elem.args.is_none()
         && let Some(ident) = elem.path.get_ident()
-        && let Some(html_err) = legacy_html_tag_error(ident)
+        && let Some(tag_err) = legacy_or_removed_tag_error(ident)
     {
-        return html_err;
+        return tag_err;
     }
     if is_component_element(&elem.path, elem.args.is_some()) {
         return expand_component_element(elem);
@@ -693,7 +729,7 @@ fn expand_element(elem: &ViewElement) -> proc_macro2::TokenStream {
     expand_primitive_element(elem)
 }
 
-/// Expands a typed component invocation `Comp(args...) { flag() prop: val children... }` with zero runtime overhead.
+/// Expands a typed component invocation `Comp { flag() prop: val children... }` with zero runtime overhead.
 ///
 /// # Arguments
 ///
@@ -739,7 +775,9 @@ fn expand_component_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 let msg: String = format!("{ERR_DUPLICATE_PROP_PREFIX} `{pname_str}`");
                 return Error::new(prop.name.span(), msg).to_compile_error();
             }
-            node_ref_expr = Some(&prop.value);
+            if let ViewPropValue::Expr(expr) = &prop.value {
+                node_ref_expr = Some(expr.as_ref());
+            }
             continue;
         }
         let repeatable_methods: [&str; 5] = [
@@ -755,9 +793,17 @@ fn expand_component_element(elem: &ViewElement) -> proc_macro2::TokenStream {
             return Error::new(prop.name.span(), msg).to_compile_error();
         }
         let pname: &Ident = &prop.name;
-        let val: &Expr = &prop.value;
+        let val_tokens: proc_macro2::TokenStream = match &prop.value {
+            ViewPropValue::Expr(expr) => quote! { #expr },
+            ViewPropValue::StyleBlock(stmts) => {
+                match expand_style_body_with_init(stmts, &last_name, quote! {}) {
+                    Ok(ts) => ts,
+                    Err(err) => return err.to_compile_error(),
+                }
+            }
+        };
         builder_stmts.push(quote! {
-            #comp_ident = #comp_ident.#pname(#val);
+            #comp_ident = #comp_ident.#pname(#val_tokens);
         });
     }
     let child_method_name: &str = match last_name.as_str() {
@@ -915,7 +961,7 @@ fn expand_component_if_into(
     }
 }
 
-/// Expands a built-in primitive `ViewElement` with full compile-time safety checks and compact chained `Style`.
+/// Expands a built-in primitive `ViewElement` enforcing strict `style:` encapsulation and span-preserving Go-to-Definition.
 ///
 /// # Arguments
 ///
@@ -931,19 +977,29 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
     };
     let tag_name: String = tag_ident.to_string();
     let tag_span: Span = tag_ident.span();
-    let tag_callsite: Ident = Ident::new(&tag_name, Span::call_site());
+    let schema_name: &str = primitive_schema_name(&tag_name);
+    let schema_tag_ident: Ident = Ident::new(schema_name, tag_span);
+    let schema_callsite: Ident = Ident::new(schema_name, Span::call_site());
     let mut schema_refs: Vec<proc_macro2::TokenStream> = Vec::with_capacity(elem.props.len() + 1);
     schema_refs.push(quote! {
-        const _: fn() = ::euv::view_elements::#tag_ident::element;
+        const _: fn() = ::euv::#schema_tag_ident::element;
     });
     let leaf_tags: [&str; 3] = [TAG_INPUT, TAG_IMAGE, TAG_CANVAS];
+    let container_tags: [&str; 7] = [
+        TAG_VIEW,
+        TAG_ROW,
+        TAG_COLUMN,
+        TAG_GRID,
+        TAG_SCROLL,
+        TAG_PORTAL,
+        TAG_FRAGMENT,
+    ];
     let is_leaf: bool = leaf_tags.contains(&tag_name.as_str());
     if is_leaf && !elem.children.is_empty() {
         return Error::new(tag_span, ERR_LEAF_CHILDREN_FORBIDDEN).to_compile_error();
     }
     let mut seen_props: HashSet<String> = HashSet::new();
     let mut base_style: proc_macro2::TokenStream = quote! { ::euv::Style::default() };
-    let mut style_stmts: Vec<proc_macro2::TokenStream> = Vec::new();
     let mut has_custom_style: bool = false;
     let mut bind_style: Option<&Expr> = None;
     let mut bind_children: Option<&Expr> = None;
@@ -982,198 +1038,70 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
     let mut slot_fallback: Option<&Expr> = None;
     for prop in elem.props.iter() {
         let pname: String = prop.name.to_string();
-        let val: &Expr = &prop.value;
         let pspan: Span = prop.name.span();
         if !seen_props.insert(pname.clone()) {
             let msg: String =
                 format!("{ERR_DUPLICATE_PROP_PREFIX} `{pname}` in `view!` element `{tag_name}`");
             return Error::new(pspan, msg).to_compile_error();
         }
+        if KNOWN_STYLE_PROPS.contains(&pname.as_str()) || pname == STYLE_KEY_GRID_REMOVED {
+            let target_prop: &str = if pname == STYLE_KEY_GRID_REMOVED {
+                STYLE_KEY_COLUMNS
+            } else {
+                pname.as_str()
+            };
+            let msg: String = format!(
+                "{ERR_LOOSE_STYLE_PROP_PREFIX} `{pname}` is not allowed directly on `view!` element `{tag_name}` — move it inside `style: {{ {target_prop}: ... }}` or `style: style! {{ {target_prop}: ... }}`"
+            );
+            return Error::new(pspan, msg).to_compile_error();
+        }
+        if tag_name == TAG_FRAGMENT && pname != PROP_NODE_REF && pname != PROP_BIND_CHILDREN {
+            return Error::new(pspan, ERR_FRAGMENT_PROP_FORBIDDEN).to_compile_error();
+        }
         let pname_ident: &Ident = &prop.name;
-        match pname.as_str() {
-            PROP_STYLE => {
-                base_style = quote_spanned! {val.span()=> #val };
-                has_custom_style = true;
+        if pname == PROP_STYLE {
+            match &prop.value {
+                ViewPropValue::Expr(val) => {
+                    base_style = quote_spanned! {val.span()=> #val };
+                    has_custom_style = true;
+                }
+                ViewPropValue::StyleBlock(stmts) => {
+                    let init_ops: proc_macro2::TokenStream = if tag_name == TAG_SCROLL {
+                        quote! {
+                            __s.get_mut_layout()
+                                .set_flex_direction(::euv::FlexDirection::Column);
+                        }
+                    } else {
+                        quote! {}
+                    };
+                    match expand_style_body_with_init(stmts, &tag_name, init_ops) {
+                        Ok(ts) => {
+                            base_style = ts;
+                            has_custom_style = true;
+                        }
+                        Err(err) => return err.to_compile_error(),
+                    }
+                }
             }
+            schema_refs.push(quote! {
+                const _: fn() = ::euv::#schema_callsite::#pname_ident;
+            });
+            continue;
+        }
+        let ViewPropValue::Expr(val_box) = &prop.value else {
+            return Error::new(pspan, ERR_EXPECTED_BODY_OR_ARGS).to_compile_error();
+        };
+        let val: &Expr = val_box.as_ref();
+        match pname.as_str() {
             PROP_BIND_STYLE => bind_style = Some(val),
-            PROP_BIND_CHILDREN => bind_children = Some(val),
+            PROP_BIND_CHILDREN => {
+                if !container_tags.contains(&tag_name.as_str()) {
+                    return Error::new(pspan, ERR_BIND_CHILDREN_CONTAINER_ONLY).to_compile_error();
+                }
+                bind_children = Some(val);
+            }
             PROP_NODE_REF => node_ref = Some(val),
             PROP_FOCUSABLE => focusable = Some(val),
-            PROP_DISPLAY => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_display(#val);
-            }),
-            PROP_POSITION => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_position(#val);
-            }),
-            PROP_INSET => {
-                style_stmts.push(quote_spanned! {val.span()=>
-                    let (__euv_it, __euv_ir, __euv_ib, __euv_il): (
-                        ::core::option::Option<f32>,
-                        ::core::option::Option<f32>,
-                        ::core::option::Option<f32>,
-                        ::core::option::Option<f32>,
-                    ) = #val;
-                    __euv_style
-                        .get_mut_layout()
-                        .set_top(__euv_it)
-                        .set_right(__euv_ir)
-                        .set_bottom(__euv_ib)
-                        .set_left(__euv_il);
-                });
-            }
-            PROP_WIDTH => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_width(#val);
-            }),
-            PROP_HEIGHT => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_height(#val);
-            }),
-            PROP_MIN_WIDTH => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_min_width(#val);
-            }),
-            PROP_MIN_HEIGHT => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_min_height(#val);
-            }),
-            PROP_MAX_WIDTH => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_max_width(#val);
-            }),
-            PROP_MAX_HEIGHT => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_max_height(#val);
-            }),
-            PROP_ASPECT_RATIO => style_stmts.push(quote! {
-                let __euv_ratio: f32 = #val;
-                if __euv_ratio > 0.0 && __euv_ratio.is_finite() {
-                    __euv_style
-                        .get_mut_layout()
-                        .set_aspect_ratio(::core::option::Option::Some(__euv_ratio));
-                }
-            }),
-            PROP_PADDING => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_padding(#val);
-            }),
-            PROP_MARGIN => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_margin(#val);
-            }),
-            PROP_GAP => style_stmts.push(quote! {
-                let __euv_gap: f32 = #val;
-                let __euv_gap_clamped: f32 = __euv_gap.max(0.0);
-                __euv_style
-                    .get_mut_layout()
-                    .set_row_gap(__euv_gap_clamped)
-                    .set_column_gap(__euv_gap_clamped);
-            }),
-            PROP_BACKGROUND => style_stmts.push(quote! {
-                __euv_style
-                    .get_mut_paint()
-                    .set_background(::core::option::Option::Some(#val));
-            }),
-            PROP_GRADIENT => style_stmts.push(quote! {
-                __euv_style
-                    .get_mut_paint()
-                    .set_gradient(::core::option::Option::Some(#val));
-            }),
-            PROP_SHADOW => style_stmts.push(quote! {
-                __euv_style
-                    .get_mut_paint()
-                    .set_shadow(::core::option::Option::Some(#val));
-            }),
-            PROP_FOCUS_RING => style_stmts.push(quote! {
-                __euv_style
-                    .get_mut_paint()
-                    .set_focus_ring(::core::option::Option::Some(#val));
-            }),
-            PROP_CURSOR => style_stmts.push(quote! {
-                __euv_style.get_mut_paint().set_cursor(#val);
-            }),
-            PROP_POINTER_EVENTS => style_stmts.push(quote! {
-                __euv_style.get_mut_paint().set_pointer_events(#val);
-            }),
-            PROP_STOP_SCROLL_PROPAGATION => style_stmts.push(quote! {
-                __euv_style.get_mut_paint().set_stop_scroll_propagation(#val);
-            }),
-            PROP_STOP_EVENT_PROPAGATION => style_stmts.push(quote! {
-                __euv_style.get_mut_paint().set_stop_event_propagation(#val);
-            }),
-            PROP_COLOR => style_stmts.push(quote! {
-                __euv_style.get_mut_text().set_color(#val);
-            }),
-            PROP_RADIUS => style_stmts.push(quote! {
-                let __euv_radius: f32 = #val;
-                __euv_style
-                    .get_mut_paint()
-                    .set_radius(::euv::CornerRadius::all(__euv_radius.max(0.0)));
-            }),
-            PROP_BORDER => {
-                style_stmts.push(quote_spanned! {val.span()=>
-                    let (__euv_bw, __euv_bc): (f32, ::euv::Color) = #val;
-                    __euv_style
-                        .get_mut_paint()
-                        .set_border(::euv::Border::new(__euv_bw.max(0.0), __euv_bc));
-                });
-            }
-            PROP_ALIGN => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_align_items(#val);
-            }),
-            PROP_JUSTIFY => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_justify_content(#val);
-            }),
-            PROP_FLEX_GROW => style_stmts.push(quote! {
-                let __euv_grow: f32 = #val;
-                __euv_style.get_mut_layout().set_flex_grow(__euv_grow.max(0.0));
-            }),
-            PROP_FLEX_SHRINK => style_stmts.push(quote! {
-                let __euv_shrink: f32 = #val;
-                __euv_style.get_mut_layout().set_flex_shrink(__euv_shrink.max(0.0));
-            }),
-            PROP_FLEX_WRAP => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_flex_wrap(#val);
-            }),
-            PROP_OVERFLOW => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_overflow(#val);
-            }),
-            PROP_FONT_SIZE => style_stmts.push(quote! {
-                let __euv_font_size: f32 = #val;
-                __euv_style.get_mut_text().set_font_size(__euv_font_size.max(6.0));
-            }),
-            PROP_FONT_WEIGHT => style_stmts.push(quote! {
-                __euv_style.get_mut_text().set_weight(#val);
-            }),
-            PROP_FONT_FAMILY => style_stmts.push(quote! {
-                __euv_style.get_mut_text().set_family(#val);
-            }),
-            PROP_ITALIC => style_stmts.push(quote! {
-                __euv_style.get_mut_text().set_italic(#val);
-            }),
-            PROP_TEXT_ALIGN => style_stmts.push(quote! {
-                __euv_style.get_mut_text().set_align(#val);
-            }),
-            PROP_TEXT_OVERFLOW => style_stmts.push(quote! {
-                __euv_style.get_mut_text().set_overflow(#val);
-            }),
-            PROP_SELECTABLE => style_stmts.push(quote! {
-                __euv_style = __euv_style.selectable(#val);
-            }),
-            PROP_SELECTION_COLOR => style_stmts.push(quote! {
-                __euv_style
-                    .get_mut_text()
-                    .set_selection_color(::core::option::Option::Some(#val));
-            }),
-            PROP_Z_INDEX => style_stmts.push(quote! {
-                __euv_style.get_mut_layout().set_z_index(#val);
-            }),
-            PROP_OPACITY => style_stmts.push(quote! {
-                let __euv_opacity: f32 = #val;
-                __euv_style
-                    .get_mut_paint()
-                    .set_opacity(__euv_opacity.clamp(0.0, 1.0));
-            }),
-            PROP_COLUMNS => style_stmts.push(quote! {
-                let __euv_cols: u16 = #val;
-                let __euv_cols_layout: &mut ::euv::LayoutStyle = __euv_style.get_mut_layout();
-                if __euv_cols_layout.get_display() != ::euv::Display::None {
-                    __euv_cols_layout.set_display(::euv::Display::Grid);
-                }
-                __euv_cols_layout.set_grid_columns(__euv_cols.max(1));
-            }),
             PROP_ON_CLICK => on_click = Some(val),
             PROP_ON_CHANGE => on_change = Some(val),
             PROP_ON_SCROLL => on_scroll = Some(val),
@@ -1271,11 +1199,17 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
             }
         }
         schema_refs.push(quote! {
-            const _: fn() = ::euv::view_elements::#tag_callsite::#pname_ident;
+            const _: fn() = ::euv::#schema_callsite::#pname_ident;
         });
     }
     if bind_children.is_some() && !elem.children.is_empty() {
         return Error::new(tag_span, ERR_BIND_CHILDREN_CONFLICT).to_compile_error();
+    }
+    if (tag_name == TAG_SLOT || tag_name == TAG_PAGE_SLOT)
+        && slot_fallback.is_some()
+        && !elem.children.is_empty()
+    {
+        return Error::new(tag_span, ERR_SLOT_FALLBACK_CONFLICT).to_compile_error();
     }
     let has_individual_a11y: bool = a11y_role.is_some()
         || a11y_label.is_some()
@@ -1294,14 +1228,14 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
             }
             __euv_dir_layout.set_flex_direction(::euv::FlexDirection::Row);
         },
-        TAG_COLUMN | TAG_COL if has_custom_style => quote! {
+        TAG_COLUMN if has_custom_style => quote! {
             let __euv_dir_layout: &mut ::euv::LayoutStyle = __euv_style.get_mut_layout();
             if __euv_dir_layout.get_display() != ::euv::Display::None {
                 __euv_dir_layout.set_display(::euv::Display::Flex);
             }
             __euv_dir_layout.set_flex_direction(::euv::FlexDirection::Column);
         },
-        TAG_COLUMN | TAG_COL => quote! {
+        TAG_COLUMN => quote! {
             __euv_style
                 .get_mut_layout()
                 .set_flex_direction(::euv::FlexDirection::Column);
@@ -1313,10 +1247,13 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
         },
         TAG_GRID if has_custom_style => quote! {
             let __euv_dir_layout: &mut ::euv::LayoutStyle = __euv_style.get_mut_layout();
-            if __euv_dir_layout.get_display() != ::euv::Display::None {
-                __euv_dir_layout.set_display(::euv::Display::Grid);
+            if __euv_dir_layout.get_display() != ::euv::Display::Grid
+                && __euv_dir_layout.get_display() != ::euv::Display::None
+            {
+                __euv_dir_layout
+                    .set_display(::euv::Display::Grid)
+                    .set_grid_columns(2);
             }
-            __euv_dir_layout.set_grid_columns(2);
         },
         TAG_GRID => quote! {
             __euv_style
@@ -1326,18 +1263,17 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
         },
         _ => quote! {},
     };
-    let style_expr: proc_macro2::TokenStream = if dir_stmts.is_empty() && style_stmts.is_empty() {
+    let style_expr: proc_macro2::TokenStream = if dir_stmts.is_empty() {
         base_style
     } else {
         quote! {{
             let mut __euv_style: ::euv::Style = #base_style;
             #dir_stmts
-            #(#style_stmts)*
             __euv_style
         }}
     };
     let node_creation: proc_macro2::TokenStream = match tag_name.as_str() {
-        TAG_VIEW | TAG_ROW | TAG_COLUMN | TAG_COL | TAG_GRID => {
+        TAG_VIEW | TAG_ROW | TAG_COLUMN | TAG_GRID => {
             quote! { __euv_ctx.view(#style_expr) }
         }
         TAG_SCROLL => quote! { __euv_ctx.scroll_view(#style_expr) },
@@ -1687,7 +1623,7 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
     let direct_create_parts: Option<(proc_macro2::TokenStream, proc_macro2::TokenStream)> =
         if !sync_tree_ops.is_empty() && bind_style.is_none() {
             match tag_name.as_str() {
-                TAG_VIEW | TAG_ROW | TAG_COLUMN | TAG_COL | TAG_GRID => Some((
+                TAG_VIEW | TAG_ROW | TAG_COLUMN | TAG_GRID => Some((
                     quote! { let __euv_s: ::euv::Style = #style_expr; },
                     quote! { __euv_tree.create_view(__euv_s) },
                 )),

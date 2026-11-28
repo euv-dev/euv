@@ -7,7 +7,13 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = """Reproducible CPU, layout, rasterization, and allocation benchmarks for the cross-platform euv runtime."""
-keywords = ["benchmark", "cross-platform", "performance", "reactive", "renderer"]
+keywords = [
+    "benchmark",
+    "cross-platform",
+    "performance",
+    "reactive",
+    "renderer",
+]
 categories = ["development-tools::profiling", "gui"]
 exclude.workspace = true
 publish = true

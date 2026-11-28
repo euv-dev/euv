@@ -190,3 +190,155 @@ pub trait PlatformBackend: WindowController {
         60.0
     }
 }
+
+/// Unified key-value local storage contract shared across Web, Mobile, HarmonyOS, Wearables, Mini-Programs, and QuickApps.
+pub trait PlatformStorage {
+    /// Reads a UTF-8 value associated with `key` from sandboxed local storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Storage adapter reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value, if present.
+    fn storage_get(&self, key: &str) -> Option<String>;
+
+    /// Stores a UTF-8 `value` under `key` in sandboxed local storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage adapter.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value to persist.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError>;
+
+    /// Removes `key` from sandboxed local storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage adapter.
+    /// - `&str` - Storage key to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError>;
+
+    /// Clears all keys from sandboxed local storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage adapter.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError>;
+}
+
+/// Unified host-level navigation bridge abstracting OS routers, MiniApp page stacks, and QuickApp `@system.router`.
+pub trait PlatformNavigation {
+    /// Pushes or navigates to `route` on the host navigation stack.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable navigation adapter.
+    /// - `&str` - Target logical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Navigation dispatch status.
+    fn navigate_to(&mut self, route: &str) -> Result<(), PlatformError>;
+
+    /// Pops `delta` entries from the host navigation stack.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable navigation adapter.
+    /// - `u32` - Number of pages to navigate back (`>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Back navigation status.
+    fn navigate_back(&mut self, delta: u32) -> Result<(), PlatformError>;
+
+    /// Returns the currently active logical route path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Navigation adapter reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Active route path string.
+    fn current_route(&self) -> &str;
+}
+
+/// Unified Freeze / Resume / Destroy surface lifecycle contract smoothing platform differences across all targets.
+pub trait PlatformLifecycleBridge {
+    /// Suspends frame pumping, cancels active pointers, and emits canonical freeze/background events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable lifecycle adapter.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized freeze events to dispatch to `App`.
+    fn freeze_surface(&mut self) -> Vec<WindowEvent>;
+
+    /// Resumes frame pumping and emits canonical appear/foreground events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable lifecycle adapter.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized resume events to dispatch to `App`.
+    fn resume_surface(&mut self) -> Vec<WindowEvent>;
+
+    /// Tears down surface attachments, cancels pointers, and emits canonical terminate events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable lifecycle adapter.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized teardown events to dispatch to `App`.
+    fn destroy_surface(&mut self) -> Vec<WindowEvent>;
+}
+
+/// Supertrait implemented by full cross-platform host adapters exposing uniform backend, storage, navigation, and lifecycle semantics.
+pub trait PlatformHostAdapter:
+    PlatformBackend + PlatformStorage + PlatformNavigation + PlatformLifecycleBridge
+{
+    /// Returns the concrete `DeviceFormFactor` of this running host instance.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Host adapter reference.
+    ///
+    /// # Returns
+    ///
+    /// - `DeviceFormFactor` - Active physical or virtual form factor.
+    fn device_form_factor(&self) -> DeviceFormFactor;
+
+    /// Returns the canonical lowercase vendor or runtime name for diagnostics (never required by app UI code).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Host adapter reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Vendor or runtime identifier string.
+    fn host_vendor_name(&self) -> &'static str;
+}

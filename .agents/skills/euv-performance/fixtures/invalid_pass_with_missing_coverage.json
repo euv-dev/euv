@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "ios",
+    "os": "iOS 18.2",
+    "device": "iPhone 16 Pro",
+    "backend": "metal",
+    "mode": "native"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols"
+  },
+  "tools": [
+    {
+      "name": "Instruments",
+      "version": "16.2",
+      "scope": "native_heap"
+    }
+  ],
+  "workload": {
+    "fixture": "orders-route-lifecycle@1",
+    "cycles": 50,
+    "checkpoint": "after_drain"
+  },
+  "status": "pass",
+  "coverage": [
+    {
+      "scope": "native_heap",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "gpu_resources",
+      "required": true,
+      "status": "missing",
+      "reason": "Metal counters unavailable"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "heap.live_bytes",
+      "scope": "native_heap",
+      "unit": "bytes",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 12000000,
+      "after_drain": 12000000,
+      "slope_per_cycle": 0,
+      "threshold": null
+    }
+  ],
+  "findings": [],
+  "evidence": []
+}

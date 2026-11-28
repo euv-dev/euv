@@ -71,7 +71,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     provide_theme(state.get_theme().clone());
     ensure_showcase_routes_registered(state);
     let global_banner: Signal<ShowcaseGlobalBanner> =
-        global_state!(ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
+        state!(global ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
     let state_c: ShowcaseState = state.clone();
     let bg_state: ShowcaseState = state.clone();
     let fg_state: ShowcaseState = state.clone();
@@ -114,8 +114,10 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     });
     let root_node: NodeId = view! {
         column {
-            width: Length::Percent(100.0)
-            height: Length::Percent(100.0)
+            style: {
+                width: Length::Percent(100.0)
+                height: Length::Percent(100.0)
+            }
             bind_children: move || {
                 let tokens: ThemeTokens = untracked(|| state_c.get_theme().get_tokens().get());
                 let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
@@ -442,16 +444,20 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                             };
                             let top_actions: NodeId = view! {
                                 row {
-                                    gap: SPACE_XS
-                                    align: AlignItems::Center
+                                    style: {
+                                        gap: SPACE_XS
+                                        align: AlignItems::Center
+                                    }
                                     row {
                                         bind_style: icon_btn_style_desk
                                         role: A11yRole::Button
                                         a11y_label: BTN_SEARCH_A11Y.to_string()
                                         on_click: on_open_cmd_desktop
                                         canvas {
-                                            width: Length::Px(15.0)
-                                            height: Length::Px(15.0)
+                                            style: {
+                                                width: Length::Px(15.0)
+                                                height: Length::Px(15.0)
+                                            }
                                             painter: paint_search_desk
                                         }
                                     }
@@ -461,8 +467,10 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                                         a11y_label: BTN_SCHEME_A11Y.to_string()
                                         on_click: on_cycle_scheme_desktop
                                         canvas {
-                                            width: Length::Px(15.0)
-                                            height: Length::Px(15.0)
+                                            style: {
+                                                width: Length::Px(15.0)
+                                                height: Length::Px(15.0)
+                                            }
                                             painter: paint_scheme_desk
                                         }
                                     }
@@ -472,8 +480,10 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                                         a11y_label: BTN_MODE_A11Y.to_string()
                                         on_click: on_toggle_mode_desktop
                                         canvas {
-                                            width: Length::Px(15.0)
-                                            height: Length::Px(15.0)
+                                            style: {
+                                                width: Length::Px(15.0)
+                                                height: Length::Px(15.0)
+                                            }
                                             painter: paint_mode_desk
                                         }
                                     }
@@ -481,16 +491,20 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                             };
                             let mobile_actions: NodeId = view! {
                                 row {
-                                    gap: SPACE_XS
-                                    align: AlignItems::Center
+                                    style: {
+                                        gap: SPACE_XS
+                                        align: AlignItems::Center
+                                    }
                                     row {
                                         bind_style: icon_btn_style_mob
                                         role: A11yRole::Button
                                         a11y_label: BTN_SEARCH_A11Y.to_string()
                                         on_click: on_open_cmd_mobile
                                         canvas {
-                                            width: Length::Px(14.0)
-                                            height: Length::Px(14.0)
+                                            style: {
+                                                width: Length::Px(14.0)
+                                                height: Length::Px(14.0)
+                                            }
                                             painter: paint_search_mob
                                         }
                                     }
@@ -500,8 +514,10 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                                         a11y_label: BTN_SCHEME_A11Y.to_string()
                                         on_click: on_cycle_scheme_mobile
                                         canvas {
-                                            width: Length::Px(14.0)
-                                            height: Length::Px(14.0)
+                                            style: {
+                                                width: Length::Px(14.0)
+                                                height: Length::Px(14.0)
+                                            }
                                             painter: paint_scheme_mob
                                         }
                                     }
@@ -511,8 +527,10 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                                         a11y_label: BTN_MODE_A11Y.to_string()
                                         on_click: on_toggle_mode_mobile
                                         canvas {
-                                            width: Length::Px(14.0)
-                                            height: Length::Px(14.0)
+                                            style: {
+                                                width: Length::Px(14.0)
+                                                height: Length::Px(14.0)
+                                            }
                                             painter: paint_mode_mob
                                         }
                                     }
@@ -624,9 +642,9 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let last_ev_sig: Signal<String> = state.get_lifecycle_last_event();
     let entries_sig: Signal<Vec<EuvRouteLifecycleEntry>> =
         state.get_router().get_lifecycle_entries();
-    let local_counter: LocalState<u32> = local_state!(1_u32);
+    let local_counter: LocalState<u32> = state!(1_u32);
     let global_banner: Signal<ShowcaseGlobalBanner> =
-        global_state!(ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
+        state!(global ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
     let dir_items: [(&str, &str, &str, &str); 15] = [
         (
             ROUTE_CHARTS,
@@ -726,72 +744,88 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             };
             view! {
                 row {
-                    width: Length::Percent(100.0)
-                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    align: AlignItems::Center
-                    justify: JustifyContent::SpaceBetween
-                    gap: SPACE_SM
-                    radius: g.get_radius_md()
-                    background: p.get_background()
-                    border: (g.get_border_width(), p.get_border())
-                    cursor: CursorIcon::Pointer
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                        align: AlignItems::Center
+                        justify: JustifyContent::SpaceBetween
+                        gap: SPACE_SM
+                        radius: g.get_radius_md()
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        cursor: CursorIcon::Pointer
+                    }
                     on_click: on_dir_click
                     row {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        overflow: Overflow::Hidden
-                        row {
-                            width: Length::Px(34.0)
-                            height: Length::Px(34.0)
-                            flex_shrink: 0.0
-                            radius: 99.0
-                            background: p.get_primary().with_alpha(26)
-                            justify: JustifyContent::Center
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
                             align: AlignItems::Center
+                            gap: SPACE_SM
+                            overflow: Overflow::Hidden
+                        }
+                        row {
+                            style: {
+                                width: Length::Px(34.0)
+                                height: Length::Px(34.0)
+                                flex_shrink: 0.0
+                                radius: 99.0
+                                background: p.get_primary().with_alpha(26)
+                                justify: JustifyContent::Center
+                                align: AlignItems::Center
+                            }
                             text {
-                                font_size: 11.5
-                                font_family: FontFamily::Monospace
-                                font_weight: FontWeight::Bold
-                                color: p.get_primary()
-                                text_align: TextAlign::Center
-                                text_overflow: TextOverflow::Clip
+                                style: {
+                                    font_size: 11.5
+                                    font_family: FontFamily::Monospace
+                                    font_weight: FontWeight::Bold
+                                    color: p.get_primary()
+                                    text_align: TextAlign::Center
+                                    text_overflow: TextOverflow::Clip
+                                }
                                 { badge_txt }
                             }
                         }
                         column {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            gap: 2.0
-                            overflow: Overflow::Hidden
-                            text {
-                                width: Length::Percent(100.0)
-                                font_size: 14.0
-                                font_weight: FontWeight::SemiBold
-                                color: p.get_foreground()
+                            style: {
+                                flex_grow: 1.0
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                gap: 2.0
                                 overflow: Overflow::Hidden
-                                text_overflow: TextOverflow::Ellipsis
+                            }
+                            text {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 14.0
+                                    font_weight: FontWeight::SemiBold
+                                    color: p.get_foreground()
+                                    overflow: Overflow::Hidden
+                                    text_overflow: TextOverflow::Ellipsis
+                                }
                                 { title_txt }
                             }
                             text {
-                                width: Length::Percent(100.0)
-                                font_size: 12.0
-                                color: p.get_muted_foreground()
-                                overflow: Overflow::Hidden
-                                text_overflow: TextOverflow::Ellipsis
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 12.0
+                                    color: p.get_muted_foreground()
+                                    overflow: Overflow::Hidden
+                                    text_overflow: TextOverflow::Ellipsis
+                                }
                                 { desc_txt }
                             }
                         }
                     }
                     text {
-                        flex_shrink: 0.0
-                        font_size: 14.0
-                        font_weight: FontWeight::Bold
-                        color: p.get_muted_foreground()
-                        text_overflow: TextOverflow::Clip
+                        style: {
+                            flex_shrink: 0.0
+                            font_size: 14.0
+                            font_weight: FontWeight::Bold
+                            color: p.get_muted_foreground()
+                            text_overflow: TextOverflow::Clip
+                        }
                         { HOME_DIR_ARROW }
                     }
                 }
@@ -886,18 +920,22 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 tokens: tokens
                 subtitle: HOME_DIR_SUBTITLE
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     ..dir_rows
                 }
             }
             view {
                 style: hero_style
                 row {
-                    width: Length::Percent(100.0)
-                    flex_wrap: FlexWrap::Wrap
-                    align: AlignItems::Center
-                    gap: SPACE_XS
+                    style: {
+                        width: Length::Percent(100.0)
+                        flex_wrap: FlexWrap::Wrap
+                        align: AlignItems::Center
+                        gap: SPACE_XS
+                    }
                     EuvBadge {
                         label: HERO_BADGE_VER.to_string()
                         tone: EuvTone::Primary
@@ -920,16 +958,20 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     }
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 20.0
-                    font_weight: FontWeight::Bold
-                    color: p.get_foreground()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 20.0
+                        font_weight: FontWeight::Bold
+                        color: p.get_foreground()
+                    }
                     { HERO_HEADLINE }
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 13.5
-                    color: p.get_muted_foreground()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 13.5
+                        color: p.get_muted_foreground()
+                    }
                     { HERO_DESCRIPTION }
                 }
                 EuvActionRow {
@@ -989,30 +1031,38 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 tokens: tokens
                 subtitle: CARD_LIFECYCLE_SUB
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 13.5
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_primary()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 13.5
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_primary()
+                    }
                     { lifecycle_stats_text }
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 12.5
-                    font_family: FontFamily::Monospace
-                    color: p.get_muted_foreground()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.5
+                        font_family: FontFamily::Monospace
+                        color: p.get_muted_foreground()
+                    }
                     { last_hook_text }
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 12.5
-                    color: p.get_foreground()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.5
+                        color: p.get_foreground()
+                    }
                     { cached_routes_text }
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 12.5
-                    font_weight: FontWeight::Medium
-                    color: p.get_success()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.5
+                        font_weight: FontWeight::Medium
+                        color: p.get_success()
+                    }
                     { global_local_text }
                 }
                 EuvActionRow {
@@ -1197,17 +1247,21 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 tokens: tokens
                 subtitle: MD_THEME_CARD_SUB
                 text {
-                    font_size: 12.5
-                    font_family: FontFamily::Monospace
-                    font_weight: FontWeight::SemiBold
-                    color: eva.get_keyword()
+                    style: {
+                        font_size: 12.5
+                        font_family: FontFamily::Monospace
+                        font_weight: FontWeight::SemiBold
+                        color: eva.get_keyword()
+                    }
                     { active_theme_desc }
                 }
                 row {
-                    width: Length::Percent(100.0)
-                    align: AlignItems::Center
-                    flex_wrap: FlexWrap::Wrap
-                    gap: SPACE_SM
+                    style: {
+                        width: Length::Percent(100.0)
+                        align: AlignItems::Center
+                        flex_wrap: FlexWrap::Wrap
+                        gap: SPACE_SM
+                    }
                     ..swatch_nodes
                 }
                 EuvActionRow {
@@ -1246,13 +1300,17 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     tokens: tokens
                 }
                 column {
-                    width: Length::Percent(100.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
                     bind_children: build_code_tab
                 }
                 text {
-                    font_size: 12.0
-                    font_family: FontFamily::Monospace
-                    color: p.get_primary()
+                    style: {
+                        font_size: 12.0
+                        font_family: FontFamily::Monospace
+                        color: p.get_primary()
+                    }
                     { telemetry_text }
                 }
             }
@@ -1261,7 +1319,9 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 tokens: tokens
                 subtitle: MD_DOC_CARD_SUB
                 column {
-                    width: Length::Percent(100.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
                     bind_children: build_md_doc
                 }
             }
@@ -1293,16 +1353,22 @@ pub fn mount_reactive_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 tokens: tokens
                 subtitle: REACTIVE_CARD_SUB
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     text {
-                        font_size: 18.0
-                        font_weight: FontWeight::Bold
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 18.0
+                            font_weight: FontWeight::Bold
+                            color: p.get_foreground()
+                        }
                         { move || format!("{PREFIX_COUNTER}{}", counter.get()) }
                     }
                     text {
-                        font_size: 15.0
-                        color: p.get_primary()
+                        style: {
+                            font_size: 15.0
+                            color: p.get_primary()
+                        }
                         { move || format!("{PREFIX_DOUBLED}{}", doubled.get()) }
                     }
                     EuvActionRow {
@@ -1374,25 +1440,33 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     tokens: tokens
                 }
                 column {
-                    gap: SPACE_SM
+                    style: {
+                        gap: SPACE_SM
+                    }
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_primary()
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_primary()
+                        }
                         { move || format!("Active Pipeline Selection: {}", match mode_idx.get() { 1 => MODE_SOFTWARE, 2 => MODE_HARDWARE, 3 => MODE_HYBRID, _ => MODE_AUTO }) }
                     }
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_muted_foreground()
+                        }
                         { CANVAS_LABEL }
                     }
                     canvas {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(140.0)
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(140.0)
+                            background: p.get_muted()
+                            border: (g.get_border_width(), p.get_border())
+                            radius: g.get_radius_md()
+                        }
                         painter: move |bounds: Rect, dl: &mut DisplayList| {
                             let bw: f32 = bounds.get_width().max(120.0);
                             let rect_w: f32 = (bw * 0.28).clamp(56.0, 160.0);
@@ -1600,10 +1674,12 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             .map(|entry: String| {
                 view! {
                     text {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: live_p.get_muted_foreground()
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 12.0
+                            font_family: FontFamily::Monospace
+                            color: live_p.get_muted_foreground()
+                        }
                         { entry }
                     }
                 }
@@ -1621,33 +1697,41 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 subtitle: SYS_EVENTS_CARD_SUB
                 selectable: true
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 13.5
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_primary()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 13.5
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_primary()
+                    }
                     { sys_primary_line }
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 12.5
-                    font_weight: FontWeight::Medium
-                    color: p.get_success()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.5
+                        font_weight: FontWeight::Medium
+                        color: p.get_success()
+                    }
                     { sys_freeze_line }
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 12.5
-                    font_family: FontFamily::Monospace
-                    color: p.get_foreground()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.5
+                        font_family: FontFamily::Monospace
+                        color: p.get_foreground()
+                    }
                     { sys_secondary_line }
                 }
                 column {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: 4.0
-                    background: p.get_muted()
-                    radius: tokens.get_geometry().get_radius_md()
-                    overflow: Overflow::Hidden
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: 4.0
+                        background: p.get_muted()
+                        radius: tokens.get_geometry().get_radius_md()
+                        overflow: Overflow::Hidden
+                    }
                     bind_children: build_sys_log_rows
                 }
             }
@@ -1659,41 +1743,55 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     node_ref: body_id
                     role: A11yRole::Region
                     a11y_label: "Platform Telemetry"
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_success()
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_success()
+                        }
                         { move || native_feedback.get() }
                     }
                     text {
-                        font_size: 14.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 14.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_foreground()
+                        }
                         { summary }
                     }
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_primary()
+                        }
                         { move || {
                             let vp: Size = vp_sig.get();
                             format!("Live Viewport: {:.0}x{:.0} | Breakpoint: {:?}", vp.get_width(), vp.get_height(), bp_sig.get())
                         } }
                     }
                     text {
-                        font_size: 13.0
-                        color: p.get_primary()
+                        style: {
+                            font_size: 13.0
+                            color: p.get_primary()
+                        }
                         { move || format!("Dynamic Island: active={} ({}%) | Mode: {:?} | Biometrics: {:?}", island_active.get(), island_progress.get(), PlatformServiceHub::default_island_mode(platform), hub.biometric_kind()) }
                     }
                     text {
-                        font_size: 13.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 13.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || format!("Protocol: {} | Camera: {} ({cam_key})", proto_status.get(), cam_status.get()) }
                     }
                     text {
-                        font_size: 13.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 13.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || format!("A11y Bridge: {} (announcements={}) | Haptics: {} (pulses={})", caps.get_accessibility_bridge(), a11y_count.get(), caps.get_haptics(), haptic_count.get()) }
                     }
                     EuvActionRow {
@@ -1817,9 +1915,11 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     tokens: tokens
                 }
                 text {
-                    font_size: 13.0
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_primary()
+                    style: {
+                        font_size: 13.0
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_primary()
+                    }
                     { move || {
                         let native_hz: f32 = native_hz_sig.get();
                         let cap_txt: String = match fps_limit_sig.get() {
@@ -1867,15 +1967,19 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     tokens: tokens
                 }
                 column {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_XS
-                    background: Color::hex(0x09090B)
-                    radius: 20.0
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_MD)
+                        gap: SPACE_XS
+                        background: Color::hex(0x09090B)
+                        radius: 20.0
+                    }
                     text {
-                        font_size: 12.0
-                        font_weight: FontWeight::SemiBold
-                        color: Color::hex(0xF8FAFC)
+                        style: {
+                            font_size: 12.0
+                            font_weight: FontWeight::SemiBold
+                            color: Color::hex(0xF8FAFC)
+                        }
                         { move || {
                             let tp: PlatformKind = all_platforms[target_plat_idx.get() % 7];
                             let im: IslandPresentationMode = all_island_modes[island_mode_idx.get() % 6];
@@ -1951,8 +2055,10 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: "Inspect per-platform native entitlement keys and test Grant / Deny flows"
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_XS
+                    }
                     bind_children: move || {
                         let tp: PlatformKind = all_platforms[target_plat_idx.get() % 7];
                         let statuses: Vec<PermissionStatus> = perm_statuses.get();
@@ -1969,16 +2075,20 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                             let native_key: &'static str = perm.native_key(tp);
                             view! {
                                 column {
-                                    width: Length::Percent(100.0)
-                                    padding: Edges::symmetric(SPACE_SM, SPACE_SM)
-                                    gap: SPACE_XS
-                                    background: p.get_card()
-                                    border: (g.get_border_width(), p.get_border())
-                                    radius: g.get_radius_sm()
-                                    text {
+                                    style: {
                                         width: Length::Percent(100.0)
-                                        font_size: 12.0
-                                        color: p.get_foreground()
+                                        padding: Edges::symmetric(SPACE_SM, SPACE_SM)
+                                        gap: SPACE_XS
+                                        background: p.get_card()
+                                        border: (g.get_border_width(), p.get_border())
+                                        radius: g.get_radius_sm()
+                                    }
+                                    text {
+                                        style: {
+                                            width: Length::Percent(100.0)
+                                            font_size: 12.0
+                                            color: p.get_foreground()
+                                        }
                                         { format!("{perm:?} [{st:?}] · {native_key}") }
                                     }
                                     EuvActionRow {
@@ -2061,15 +2171,19 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     ];
     let left_split: NodeId = view! {
         text {
-            font_size: 13.0
-            color: p.get_foreground()
+            style: {
+                font_size: 13.0
+                color: p.get_foreground()
+            }
             "Left Split Pane (Drag handle ->)"
         }
     };
     let right_split: NodeId = view! {
         text {
-            font_size: 13.0
-            color: p.get_muted_foreground()
+            style: {
+                font_size: 13.0
+                color: p.get_muted_foreground()
+            }
             "Right Split Pane (Zero rebuild on drag)"
         }
     };
@@ -2115,17 +2229,21 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: "Simultaneous multi-finger tracking with pointer IDs, pinch distance line, and gesture non-penetration"
                 row {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(22.0)
-                    align: AlignItems::Center
-                    overflow: Overflow::Hidden
-                    text {
+                    style: {
                         width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::Medium
-                        color: p.get_primary()
+                        height: Length::Px(22.0)
+                        align: AlignItems::Center
                         overflow: Overflow::Hidden
-                        text_overflow: TextOverflow::Ellipsis
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 12.5
+                            font_weight: FontWeight::Medium
+                            color: p.get_primary()
+                            overflow: Overflow::Hidden
+                            text_overflow: TextOverflow::Ellipsis
+                        }
                         { move || {
                             let ids: Vec<u64> = touch_ids_memo.get();
                             if ids.is_empty() {
@@ -2143,13 +2261,15 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 }
                 canvas {
                     node_ref: touch_pad_id
-                    width: Length::Percent(100.0)
-                    height: Length::Px(170.0)
-                    background: p.get_muted()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    stop_scroll_propagation: true
-                    stop_event_propagation: true
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(170.0)
+                        background: p.get_muted()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        stop_scroll_propagation: true
+                        stop_event_propagation: true
+                    }
                     painter: move |bounds: Rect, dl: &mut DisplayList| {
                         pad_bounds_paint.set(bounds);
                         let pts: Vec<(u64, Point)> = touches_sig.get_untracked();
@@ -2238,9 +2358,11 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: "Live introspection of SceneTree bounds, A11y tree, reactive graph, FPS, and interactive agent actions"
                 text {
-                    width: Length::Percent(100.0)
-                    font_size: 12.5
-                    color: p.get_foreground()
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.5
+                        color: p.get_foreground()
+                    }
                     { move || {
                         let _: u32 = ai_tick.get();
                         let rs: ReactiveStats = reactive_stats();
@@ -2462,8 +2584,10 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     trailing: LAB_ITEM_VER
                 }
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     EuvBreadcrumb {
                         segments: vec!["Euv Studio".to_string(), "Design System".to_string(), "Components".to_string()]
                         tokens: tokens
@@ -2495,7 +2619,9 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     tokens: tokens
                 }
                 column {
-                    width: Length::Percent(100.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
                     bind_children: move || {
                         let dir: EuvTextDirection = if rtl_sig.get() {
                             EuvTextDirection::Rtl
@@ -2507,8 +2633,10 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                                 direction: dir
                                 child: view! {
                                     text {
-                                        font_size: 13.0
-                                        color: p.get_foreground()
+                                        style: {
+                                            font_size: 13.0
+                                            color: p.get_foreground()
+                                        }
                                         { format!("Direction preview ({dir:?}): Unified layout alignment across LTR & RTL") }
                                     }
                                 }
@@ -2518,8 +2646,10 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     }
                 }
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_XS
+                    }
                     EuvSwitch {
                         checked: block_scroll
                         label: "Lock Scroll Penetration".to_string()
@@ -2566,8 +2696,10 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     }
                 }
                 text {
-                    font_size: 12.0
-                    color: p.get_muted_foreground()
+                    style: {
+                        font_size: 12.0
+                        color: p.get_muted_foreground()
+                    }
                     { move || format!(
                         "Inner Clicks: {} | Outer Parent Clicks: {} | Resize-Preserved Counter: {} | Overlay Stack Depth: {}",
                         child_clicks.get(),
@@ -2577,35 +2709,43 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     ) }
                 }
                 column {
-                    width: Length::Percent(100.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
                     bind_children: move || {
                         let locked: bool = block_scroll.get();
                         let stop_clk: bool = stop_bubble.get();
                         vec![view! {
                             column {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_MD)
-                                gap: SPACE_SM
-                                background: p.get_muted()
-                                border: (g.get_border_width(), p.get_border())
-                                radius: g.get_radius_md()
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    padding: Edges::all(SPACE_MD)
+                                    gap: SPACE_SM
+                                    background: p.get_muted()
+                                    border: (g.get_border_width(), p.get_border())
+                                    radius: g.get_radius_md()
+                                }
                                 on_click: move |_: &UiEvent| {
                                     let _: bool = parent_clicks.update(|v: &mut u32| *v += 1);
                                 }
                                 scroll {
-                                    width: Length::Percent(100.0)
-                                    height: Length::Px(110.0)
-                                    padding: Edges::all(SPACE_SM)
-                                    gap: SPACE_XS
-                                    background: p.get_card()
-                                    border: (g.get_border_width(), p.get_border())
-                                    radius: g.get_radius_sm()
-                                    stop_scroll_propagation: locked
-                                    stop_event_propagation: stop_clk
+                                    style: {
+                                        width: Length::Percent(100.0)
+                                        height: Length::Px(110.0)
+                                        padding: Edges::all(SPACE_SM)
+                                        gap: SPACE_XS
+                                        background: p.get_card()
+                                        border: (g.get_border_width(), p.get_border())
+                                        radius: g.get_radius_sm()
+                                        stop_scroll_propagation: locked
+                                        stop_event_propagation: stop_clk
+                                    }
                                     for row_i in 1..=8 {
                                         text {
-                                            font_size: 12.0
-                                            color: p.get_foreground()
+                                            style: {
+                                                font_size: 12.0
+                                                color: p.get_foreground()
+                                            }
                                             { format!("Nested Scroll Row #{row_i} (scroll_lock={locked}, stop_bubble={stop_clk})") }
                                         }
                                     }
@@ -2672,8 +2812,10 @@ pub fn mount_forms_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     };
     let collapsible_body: NodeId = view! {
         text {
-            font_size: 13.0
-            color: p.get_muted_foreground()
+            style: {
+                font_size: 13.0
+                color: p.get_muted_foreground()
+            }
             "shadcn/ui Collapsible disclosure panel adapts across Mobile, Tablet, and Desktop."
         }
     };
@@ -2687,7 +2829,9 @@ pub fn mount_forms_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: FORMS_CARD_SUB
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvTabs {
                         labels: vec![TAB_GENERAL.to_string(), TAB_GRAPHICS.to_string(), TAB_SECURITY.to_string()]
                         active: state.get_active_tab()
@@ -2751,8 +2895,10 @@ pub fn mount_forms_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         tokens: tokens
                     }
                     text {
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || format!("Handle: {} | Stepper: {} | Stars: {}/5 | Day: {}", username.get(), stepper.get(), rating.get(), cal_day.get()) }
                     }
                     EuvActionRow {
@@ -2784,7 +2930,9 @@ pub fn mount_forms_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: FORMS_EXT_CARD_SUB
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvToggleGroup {
                         options: vec!["Bold".to_string(), "Italic".to_string(), "Underline".to_string()]
                         selected: state.get_toggle_group_index()
@@ -2809,8 +2957,10 @@ pub fn mount_forms_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         placeholder: TAG_INPUT_PLACEHOLDER
                     }
                     text {
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || {
                             let c: Color = picker_color.get();
                             let (hh, mm): (u8, u8) = picker_time.get();
@@ -2876,11 +3026,15 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: THEMES_CARD_SUB
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     text {
-                        font_size: 15.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 15.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
                         { move || format!("{PREFIX_ACTIVE_SCHEME}{} ({:?})", scheme_sig.get().as_str(), mode_sig.get()) }
                     }
                     EuvActionRow {
@@ -2901,8 +3055,10 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         }
                     }
                     grid {
-                        style: c_scheme_grid()
-                        columns: scheme_cols
+                        style: {
+                            c_scheme_grid()
+                            columns: scheme_cols
+                        }
                         for scheme in all_schemes.iter().copied() {
                             EuvButton {
                                 label: scheme.as_str().to_string()
@@ -2940,14 +3096,18 @@ pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let list_node: NodeId = vlist.mount_with(move |idx: usize| {
         view! {
             row {
-                width: Length::Percent(100.0)
-                height: Length::Px(32.0)
-                padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                align: AlignItems::Center
-                border: (g.get_border_width(), p.get_border())
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(32.0)
+                    padding: Edges::symmetric(SPACE_XS, SPACE_MD)
+                    align: AlignItems::Center
+                    border: (g.get_border_width(), p.get_border())
+                }
                 text {
-                    font_size: 13.0
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 13.0
+                        color: p.get_foreground()
+                    }
                     { format!("{ROW_PREFIX}{idx}") }
                 }
             }
@@ -2955,17 +3115,23 @@ pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     });
     let aspect_inner: NodeId = view! {
         column {
-            align: AlignItems::Center
-            gap: SPACE_XS
+            style: {
+                align: AlignItems::Center
+                gap: SPACE_XS
+            }
             text {
-                font_size: 14.0
-                font_weight: FontWeight::SemiBold
-                color: p.get_foreground()
+                style: {
+                    font_size: 14.0
+                    font_weight: FontWeight::SemiBold
+                    color: p.get_foreground()
+                }
                 "16:9 shadcn AspectRatio"
             }
             text {
-                font_size: 12.0
-                color: p.get_muted_foreground()
+                style: {
+                    font_size: 12.0
+                    color: p.get_muted_foreground()
+                }
                 "Responsive container locked to 16:9 ratio"
             }
         }
@@ -2981,7 +3147,9 @@ pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: DATA_CARD_SUB
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvMenubar {
                         menus: vec!["File".to_string(), "Edit".to_string(), "View".to_string(), "Profiles".to_string()]
                         active_menu: state.get_menubar_active()
@@ -3018,8 +3186,10 @@ pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         }
                     }
                     text {
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || format!("scroll_y={:.0}px | top_row=#{}", scroll_y.get(), (scroll_y.get() / 32.0).floor() as usize) }
                     }
                     EuvProgress {
@@ -3044,8 +3214,10 @@ pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         tokens: tokens
                     }
                     column {
-                        width: Length::Percent(100.0)
-                        max_width: Length::Px(360.0)
+                        style: {
+                            width: Length::Percent(100.0)
+                            max_width: Length::Px(360.0)
+                        }
                         EuvAspectRatio {
                             ratio: 16.0 / 9.0
                             child: aspect_inner
@@ -3081,8 +3253,10 @@ pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         selected: state.get_tree_selected()
                     }
                     text {
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || {
                             let cur: String = tree_sel
                             .get()
@@ -3151,7 +3325,9 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: GAME_CARD_SUB
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvActionRow {
                         EuvButton {
                             label: BTN_STEP_PHYSICS.to_string()
@@ -3329,54 +3505,64 @@ fn mount_game_fullscreen_portal(
     let mut bottom_bar_id: NodeId = NodeId::default();
     let portal: NodeId = view! {
         portal {
-            style: Style::default().column()
-            display: Display::None
-            position: Position::Fixed
-            inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            width: Length::Percent(100.0)
-            height: Length::Percent(100.0)
-            padding: Edges::all(0.0)
-            margin: Edges::all(0.0)
-            background: Color::hex(0x09090B)
-            border: (0.0, COLOR_TRANSPARENT)
-            radius: 0.0
-            overflow: Overflow::Hidden
-            pointer_events: PointerEvents::None
-            stop_scroll_propagation: true
-            stop_event_propagation: true
-            z_index: Z_INDEX_FULLSCREEN
+            style: {
+                Style::default().column()
+                display: Display::None
+                position: Position::Fixed
+                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                width: Length::Percent(100.0)
+                height: Length::Percent(100.0)
+                padding: Edges::all(0.0)
+                margin: Edges::all(0.0)
+                background: Color::hex(0x09090B)
+                border: (0.0, COLOR_TRANSPARENT)
+                radius: 0.0
+                overflow: Overflow::Hidden
+                pointer_events: PointerEvents::None
+                stop_scroll_propagation: true
+                stop_event_propagation: true
+                z_index: Z_INDEX_FULLSCREEN
+            }
             row {
                 node_ref: top_bar_id
-                width: Length::Percent(100.0)
-                flex_shrink: 0.0
-                justify: JustifyContent::SpaceBetween
-                align: AlignItems::Center
-                padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                background: Color::rgba(9, 9, 11, 236)
+                style: {
+                    width: Length::Percent(100.0)
+                    flex_shrink: 0.0
+                    justify: JustifyContent::SpaceBetween
+                    align: AlignItems::Center
+                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                    background: Color::rgba(9, 9, 11, 236)
+                }
                 text {
-                    flex_shrink: 1.0
-                    min_width: Length::Px(0.0)
-                    font_size: 14.0
-                    font_weight: FontWeight::SemiBold
-                    color: Color::hex(0xFAFAFA)
-                    text_overflow: TextOverflow::Ellipsis
+                    style: {
+                        flex_shrink: 1.0
+                        min_width: Length::Px(0.0)
+                        font_size: 14.0
+                        font_weight: FontWeight::SemiBold
+                        color: Color::hex(0xFAFAFA)
+                        text_overflow: TextOverflow::Ellipsis
+                    }
                     { title.to_string() }
                 }
                 row {
-                    width: Length::Px(28.0)
-                    height: Length::Px(28.0)
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    radius: 6.0
-                    background: Color::rgba(255, 255, 255, 24)
-                    border: (1.0, Color::rgba(255, 255, 255, 44))
-                    cursor: CursorIcon::Pointer
+                    style: {
+                        width: Length::Px(28.0)
+                        height: Length::Px(28.0)
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        radius: 6.0
+                        background: Color::rgba(255, 255, 255, 24)
+                        border: (1.0, Color::rgba(255, 255, 255, 44))
+                        cursor: CursorIcon::Pointer
+                    }
                     role: A11yRole::Button
                     a11y_label: BTN_EXIT_FULLSCREEN.to_string()
                     on_click: on_exit
                     canvas {
-                        width: Length::Px(14.0)
-                        height: Length::Px(14.0)
+                        style: {
+                            width: Length::Px(14.0)
+                            height: Length::Px(14.0)
+                        }
                         painter: paint_exit_icon
                     }
                 }
@@ -3384,10 +3570,12 @@ fn mount_game_fullscreen_portal(
             { fs_viewport }
             row {
                 node_ref: bottom_bar_id
-                width: Length::Percent(100.0)
-                flex_shrink: 0.0
-                padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                background: Color::rgba(9, 9, 11, 232)
+                style: {
+                    width: Length::Percent(100.0)
+                    flex_shrink: 0.0
+                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                    background: Color::rgba(9, 9, 11, 232)
+                }
                 EuvActionRow {
                     { ctrl_left }
                     { ctrl_up }
@@ -3649,8 +3837,10 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 subtitle: GAME3D_CARD_SUB
                 column {
                     node_ref: sync_host_id
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_MD
+                    }
                     { viewport }
                     EuvActionRow {
                         { mount_game_control_button("Steer Left (A)", &host, KeyCode::ArrowLeft, false, tokens) }
@@ -3699,8 +3889,10 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         }
                     }
                     text {
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || status_sig.get() }
                     }
                     EuvSegmented {
@@ -3777,16 +3969,22 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let modal_body: NodeId = view! {
         column {
-            width: Length::Percent(100.0)
-            gap: SPACE_MD
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_MD
+            }
             text {
-                font_size: 13.0
-                color: p.get_muted_foreground()
+                style: {
+                    font_size: 13.0
+                    color: p.get_muted_foreground()
+                }
                 { MODAL_BODY_TEXT }
             }
             row {
-                width: Length::Percent(100.0)
-                justify: JustifyContent::End
+                style: {
+                    width: Length::Percent(100.0)
+                    justify: JustifyContent::End
+                }
                 EuvButton {
                     label: BTN_CLOSE_MODAL.to_string()
                     tokens: tokens
@@ -3800,16 +3998,22 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let drawer_body: NodeId = view! {
         column {
-            width: Length::Percent(100.0)
-            gap: SPACE_MD
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_MD
+            }
             text {
-                font_size: 13.0
-                color: p.get_muted_foreground()
+                style: {
+                    font_size: 13.0
+                    color: p.get_muted_foreground()
+                }
                 "Native slide-over drawer surface"
             }
             row {
-                width: Length::Percent(100.0)
-                justify: JustifyContent::End
+                style: {
+                    width: Length::Percent(100.0)
+                    justify: JustifyContent::End
+                }
                 EuvButton {
                     label: "Close Drawer".to_string()
                     tokens: tokens
@@ -3823,16 +4027,22 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let sheet_body: NodeId = view! {
         column {
-            width: Length::Percent(100.0)
-            gap: SPACE_MD
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_MD
+            }
             text {
-                font_size: 13.0
-                color: p.get_muted_foreground()
+                style: {
+                    font_size: 13.0
+                    color: p.get_muted_foreground()
+                }
                 "Native bottom action sheet"
             }
             row {
-                width: Length::Percent(100.0)
-                justify: JustifyContent::End
+                style: {
+                    width: Length::Percent(100.0)
+                    justify: JustifyContent::End
+                }
                 EuvButton {
                     label: "Close Sheet".to_string()
                     tokens: tokens
@@ -3850,8 +4060,10 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             subtitle: OVERLAYS_SUBTITLE.to_string()
             tokens: tokens
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_LG
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_LG
+                }
                 EuvAlert {
                     title: ALERT_TITLE.to_string()
                     description: ALERT_DESC.to_string()
@@ -4084,7 +4296,9 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                 tokens: tokens
                 subtitle: "Download genuine .wasm binaries into a single native slot with checksum/signature verification, offline cache, interactive euv_on_event & rollback"
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvActionRow {
                         EuvButton {
                             label: "Download Real HTTP .wasm".to_string()
@@ -4245,21 +4459,27 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                     slot {
                         id: SLOT_WASM_WIDGET
                         row {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::all(SPACE_MD)
+                                background: p.get_muted()
+                                border: (g.get_border_width(), p.get_border())
+                                radius: g.get_radius_md()
+                            }
                             text {
-                                font_size: 13.0
-                                color: p.get_muted_foreground()
+                                style: {
+                                    font_size: 13.0
+                                    color: p.get_muted_foreground()
+                                }
                                 "Compiled Native Slot (v0) — click 'Download Partial WASM v1' to fetch, verify, execute .wasm in sandbox & render natively."
                             }
                         }
                     }
                     text {
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || {
                             let st: WasmLoadState = partial_state_sig.get();
                             let gst: WasmLoadState = global_state_sig.get();
@@ -4285,7 +4505,9 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                 tokens: tokens
                 subtitle: "Atomically replace the entire native app shell from a downloaded .wasm release with automatic Last-Known-Good (LKG) rollback on any fault"
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvActionRow {
                         EuvButton {
                             label: "Download Global WASM v1".to_string()
@@ -4375,7 +4597,9 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                 tokens: tokens
                 subtitle: "Verify every edge case live: auto-retry, offline cache, integrity rejection, ABI mismatch, infinite-loop fuel cutoff, trap isolation & stale cancel guard"
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvActionRow {
                         EuvButton {
                             label: "Timeout -> Auto Retry".to_string()
@@ -4506,9 +4730,11 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                         }
                     }
                     text {
-                        font_size: 12.5
-                        font_weight: FontWeight::Medium
-                        color: p.get_primary()
+                        style: {
+                            font_size: 12.5
+                            font_weight: FontWeight::Medium
+                            color: p.get_primary()
+                        }
                         { move || wasm_status_sig.get() }
                     }
                 }
@@ -4518,7 +4744,9 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                 tokens: tokens
                 subtitle: DYNAMIC_COMP_CARD_SUB
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvActionRow {
                         EuvButton {
                             label: BTN_INC_SIBLING.to_string()
@@ -4530,9 +4758,11 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                         }
                     }
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_primary()
+                        }
                         { move || format!("Sibling State Preserved: count={}", sibling_counter.get()) }
                     }
                     EuvActionRow {
@@ -4598,17 +4828,21 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                                         let hub_click: DynamicUpdateHub = hub_act.clone();
                                         view! {
                                             row {
-                                                width: Length::Percent(100.0)
-                                                flex_wrap: FlexWrap::Wrap
-                                                padding: Edges::all(SPACE_MD)
-                                                gap: SPACE_MD
-                                                align: AlignItems::Center
-                                                background: Color::hex(0x064E3B)
-                                                radius: 8.0
+                                                style: {
+                                                    width: Length::Percent(100.0)
+                                                    flex_wrap: FlexWrap::Wrap
+                                                    padding: Edges::all(SPACE_MD)
+                                                    gap: SPACE_MD
+                                                    align: AlignItems::Center
+                                                    background: Color::hex(0x064E3B)
+                                                    radius: 8.0
+                                                }
                                                 text {
-                                                    font_size: 14.0
-                                                    font_weight: FontWeight::Bold
-                                                    color: Color::hex(0xECFDF5)
+                                                    style: {
+                                                        font_size: 14.0
+                                                        font_weight: FontWeight::Bold
+                                                        color: Color::hex(0xECFDF5)
+                                                    }
                                                     { format!("Native Hot-Swapped Banner v{next_v} (Zero Restart)") }
                                                 }
                                                 EuvButton {
@@ -4640,14 +4874,18 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                     slot {
                         id: SLOT_PROMO_BANNER
                         row {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::all(SPACE_MD)
+                                background: p.get_muted()
+                                border: (g.get_border_width(), p.get_border())
+                                radius: g.get_radius_md()
+                            }
                             text {
-                                font_size: 13.0
-                                color: p.get_foreground()
+                                style: {
+                                    font_size: 13.0
+                                    color: p.get_foreground()
+                                }
                                 "Compiled Fallback Banner (v0) — click a button above to hot-update only this component."
                             }
                         }
@@ -4687,14 +4925,18 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                     slot {
                         id: SLOT_METRICS_WIDGET
                         row {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::all(SPACE_MD)
+                                background: p.get_muted()
+                                border: (g.get_border_width(), p.get_border())
+                                radius: g.get_radius_md()
+                            }
                             text {
-                                font_size: 13.0
-                                color: p.get_muted_foreground()
+                                style: {
+                                    font_size: 13.0
+                                    color: p.get_muted_foreground()
+                                }
                                 "Compiled Fallback Metrics Widget (v0) — independent surgical slot."
                             }
                         }
@@ -4706,7 +4948,9 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                 tokens: tokens
                 subtitle: DYNAMIC_PAGE_CARD_SUB
                 column {
-                    gap: SPACE_MD
+                    style: {
+                        gap: SPACE_MD
+                    }
                     EuvActionRow {
                         EuvButton {
                             label: BTN_UPDATE_PAGE_V1.to_string()
@@ -4821,21 +5065,27 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                     page_slot {
                         route: ROUTE_DYNAMIC_PANEL
                         column {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::all(SPACE_MD)
+                                background: p.get_muted()
+                                border: (g.get_border_width(), p.get_border())
+                                radius: g.get_radius_md()
+                            }
                             text {
-                                font_size: 13.0
-                                color: p.get_foreground()
+                                style: {
+                                    font_size: 13.0
+                                    color: p.get_foreground()
+                                }
                                 "Compiled Fallback Page Panel (v0) — click Hot-Update Page or Apply Atomic Bundle."
                             }
                         }
                     }
                     text {
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_muted_foreground()
+                        }
                         { move || {
                             let _: u64 = banner_rev.get();
                             let _: u64 = metrics_rev.get();
@@ -4938,8 +5188,10 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             { mount_bento_pair(video_card, audio_card) }
             { mount_bento_pair(pdf_card, html_card) }
             text {
-                font_size: 12.5
-                color: p.get_muted_foreground()
+                style: {
+                    font_size: 12.5
+                    color: p.get_muted_foreground()
+                }
                 { move || link_log.get() }
             }
         }

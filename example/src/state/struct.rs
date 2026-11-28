@@ -428,6 +428,8 @@ pub struct DemoPhysicsScene {
     /// Whether the full arena tilemap, entities, and particle pool have been lazily initialized.
     #[get(type(copy))]
     pub(crate) initialized: bool,
+    /// Double-buffered immutable 2D world snapshots enabling discontinuity-safe alpha interpolation.
+    pub(crate) snapshots: DoubleBufferedSnapshot<World2DSnapshot>,
 }
 
 /// Interactive AAA 3D open-world city scene with PBR shading, BVH ray tracing, model importing, and runtime settings.
@@ -463,4 +465,19 @@ pub struct DemoOpenWorld3DScene {
     /// Whether the 3D city meshes, materials, and BVH acceleration structure have been lazily built.
     #[get(type(copy))]
     pub(crate) initialized: bool,
+    /// Double-buffered immutable 3D world snapshots for high-refresh alpha interpolation and camera-cut snapping.
+    pub(crate) snapshots: DoubleBufferedSnapshot<World3DSnapshot>,
+    /// Bounded reusable RGBA8 frame pool avoiding steady-state per-frame heap allocations on CPU fallback.
+    pub(crate) frame_pool: RenderBufferPool,
+    /// Same-device GPU composite target tracking independent world and HUD dirty revisions.
+    pub(crate) gpu_target: GpuCompositeTarget,
+    /// Monotonic frame submission fence value guarding pooled 3D frame leases.
+    #[get(type(copy))]
+    pub(crate) frame_fence: u64,
+    /// Last applied 3D camera mode for instant discontinuity-safe camera-cut detection.
+    #[get(type(copy))]
+    pub(crate) last_camera_mode: u8,
+    /// Monotonic fixed simulation tick counter for 3D snapshot commits.
+    #[get(type(copy))]
+    pub(crate) ticks: u64,
 }

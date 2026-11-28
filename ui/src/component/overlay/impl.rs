@@ -25,33 +25,40 @@ impl EuvModal {
         let mut dialog: NodeId = NodeId::default();
         let backdrop: NodeId = view! {
             portal {
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                justify: JustifyContent::Center
-                align: AlignItems::Center
-                background: p.get_overlay()
-                stop_scroll_propagation: true
-                z_index: Z_INDEX_MODAL
-                display: if init_open { Display::Flex } else { Display::None }
+                style: {
+                    position: Position::Fixed
+                    inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    justify: JustifyContent::Center
+                    align: AlignItems::Center
+                    background: p.get_overlay()
+                    stop_scroll_propagation: true
+                    z_index: Z_INDEX_MODAL
+                    display: if init_open { Display::Flex } else { Display::None }
+                }
                 column {
                     node_ref: dialog
-                    width: Length::Percent(92.0)
-                    max_width: Length::Px(460.0)
-                    padding: Edges::all(SPACE_XL)
-                    gap: SPACE_MD
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_xl()
-                    overflow: Overflow::Hidden
-                    shadow: g.get_shadow_lg()
+                    style: {
+                        width: Length::Percent(92.0)
+                        max_width: Length::Px(460.0)
+                        padding: Edges::all(SPACE_XL)
+                        gap: SPACE_MD
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_xl()
+                        overflow: Overflow::Hidden
+                        shadow: g.get_shadow_lg()
+                    }
                     role: A11yRole::Dialog
                     a11y_label: title_owned.clone()
                     text {
-                        font_size: g.get_font_heading()
-                        font_weight: FontWeight::Bold
-                        color: p.get_card_foreground()
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: g.get_font_heading()
+                            font_weight: FontWeight::Bold
+                            color: p.get_card_foreground()
+                        }
                         { title_owned }
                     }
                     { body }
@@ -158,28 +165,32 @@ impl EuvToast {
         let init_safe: SafeAreaInsets = safe_sig.get_untracked();
         let toast: NodeId = view! {
             portal {
-                style: Style::default().row()
-                align: AlignItems::Center
-                display: if init_vis { Display::Flex } else { Display::None }
-                position: Position::Fixed
-                inset: (
-                    None,
-                    Some(SPACE_LG + init_safe.get_right()),
-                    Some(SPACE_LG + init_safe.get_bottom()),
-                    None
-                )
-                padding: Edges::symmetric(SPACE_SM, SPACE_LG)
-                background: bg
-                radius: g.get_radius_md()
-                shadow: g.get_shadow_md()
-                pointer_events: PointerEvents::None
-                z_index: Z_INDEX_TOAST
+                style: {
+                    Style::default().row()
+                    align: AlignItems::Center
+                    display: if init_vis { Display::Flex } else { Display::None }
+                    position: Position::Fixed
+                    inset: (
+                        None,
+                        Some(SPACE_LG + init_safe.get_right()),
+                        Some(SPACE_LG + init_safe.get_bottom()),
+                        None
+                    )
+                    padding: Edges::symmetric(SPACE_SM, SPACE_LG)
+                    background: bg
+                    radius: g.get_radius_md()
+                    shadow: g.get_shadow_md()
+                    pointer_events: PointerEvents::None
+                    z_index: Z_INDEX_TOAST
+                }
                 role: A11yRole::Alert
                 a11y_label: message_owned.clone()
                 text {
-                    font_size: 13.0
-                    font_weight: FontWeight::Medium
-                    color: fg
+                    style: {
+                        font_size: 13.0
+                        font_weight: FontWeight::Medium
+                        color: fg
+                    }
                     { message_owned }
                 }
             }

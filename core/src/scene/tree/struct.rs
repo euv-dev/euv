@@ -69,6 +69,21 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) text_selection: Option<SelectionState>,
+    /// Registry of live nodes with active backdrop-blur radii `(node_id, blur_radius)` for effect-dependency damage propagation.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) backdrop_blur_nodes: Vec<(NodeId, f32)>,
+    /// Cumulative count of genuine layout-invalidating mutations (`DIRTY_LAYOUT`, `DIRTY_CHILDREN`, `DIRTY_TEXT`, node creation).
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) layout_invalidations: u64,
+    /// Whether the most recent `collect_surgical_paint_damage` pass observed only composite/scroll changes with zero layout or paint mutations.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) last_collect_composite_only: bool,
 }
 
 /// Shared handle wrapping a `SceneTree` so reactive `Effect` closures can patch nodes directly.

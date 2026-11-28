@@ -94,6 +94,33 @@ impl ProtocolRegistration {
                     "<intent-filter><action android:name=\"android.intent.action.VIEW\"/><category android:name=\"android.intent.category.DEFAULT\"/><category android:name=\"android.intent.category.BROWSABLE\"/><data android:scheme=\"{scheme}\"/></intent-filter>"
                 ),
             ),
+            PlatformKind::HarmonyOs => ProtocolManifestEntry::new(
+                platform,
+                PROTO_API_HARMONY.to_string(),
+                format!(
+                    "{{\"skills\":[{{\"actions\":[\"ohos.want.action.viewData\"],\"uris\":[{{\"scheme\":\"{scheme}\",\"host\":\"{bundle}\"}}]}}]}}"
+                ),
+            ),
+            PlatformKind::Wearable => ProtocolManifestEntry::new(
+                platform,
+                PROTO_API_WEARABLE.to_string(),
+                format!("wearable-deeplink://{scheme}/{bundle}"),
+            ),
+            PlatformKind::MiniApp => ProtocolManifestEntry::new(
+                platform,
+                PROTO_API_MINIAPP.to_string(),
+                format!("miniapp://{bundle}?scheme={scheme}"),
+            ),
+            PlatformKind::QuickApp => ProtocolManifestEntry::new(
+                platform,
+                PROTO_API_QUICKAPP.to_string(),
+                format!("hap://app/{bundle}/?scheme={scheme}"),
+            ),
+            PlatformKind::Terminal | PlatformKind::TerminalCli => ProtocolManifestEntry::new(
+                platform,
+                PROTO_API_TERMINAL.to_string(),
+                format!("{exe} --uri {scheme}://"),
+            ),
             PlatformKind::Web | PlatformKind::Headless => ProtocolManifestEntry::new(
                 platform,
                 "Web navigator.registerProtocolHandler".to_string(),

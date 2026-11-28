@@ -8,6 +8,8 @@ pub struct GameRenderContext<'a> {
     /// Active display list receiving hardware/software/hybrid draw commands.
     #[debug(skip)]
     pub(crate) display_list: &'a mut DisplayList,
+    /// Optional same-device GPU texture composite target submitted without CPU pixel readback.
+    pub(crate) gpu_composite: Option<GpuCompositeDescriptor>,
 }
 
 /// Shared host coordinating a `GameScene`, fixed-timestep `FrameClock`, and `InputState` inside `euv`.

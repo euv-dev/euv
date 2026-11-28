@@ -123,7 +123,142 @@ impl GlyphAtlas {
         self.evict_lru_to_target(target);
     }
 
-    /// Compacts the glyph arena by evicting the coldest LRU entries until `resident_bytes <= target_bytes`.
+    /// Tags subsequent glyph accesses and insertions with GPU submission `fence_id` for fence-deferred reclamation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `u64` - Active frame GPU fence identifier.
+    pub fn begin_frame_fence(&mut self, fence_id: u64) {
+        let Self {
+            active_fence_id, ..
+        } = self;
+        *active_fence_id = (*active_fence_id).max(fence_id);
+    }
+
+    /// Marks GPU submission `fence_id` complete and reclaims all evicted glyph allocations whose fence completed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `u64` - Completed monotonic GPU fence identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of deferred glyph allocations reclaimed.
+    pub fn complete_fence(&mut self, fence_id: u64) -> usize {
+        let Self {
+            completed_fence_id,
+            pending_reclaim,
+            pending_reclaim_bytes,
+            reclaimed_entries,
+            ..
+        } = self;
+        if fence_id > *completed_fence_id {
+            *completed_fence_id = fence_id;
+        }
+        let completed: u64 = *completed_fence_id;
+        let before: usize = pending_reclaim.len();
+        let mut released_bytes: usize = 0;
+        pending_reclaim.retain(|&(retire_fence, bytes): &(u64, usize)| {
+            if retire_fence <= completed {
+                released_bytes = released_bytes.saturating_add(bytes);
+                false
+            } else {
+                true
+            }
+        });
+        let reclaimed: usize = before.saturating_sub(pending_reclaim.len());
+        *pending_reclaim_bytes = pending_reclaim_bytes.saturating_sub(released_bytes);
+        *reclaimed_entries = reclaimed_entries.saturating_add(reclaimed as u64);
+        reclaimed
+    }
+
+    /// Invalidates bitmap atlas entries independently of text shaping whenever DPI scale, AA mode, or font chain changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `f32` - Active display scale factor.
+    /// - `AntialiasingMode` - Active anti-aliasing policy.
+    /// - `u64` - Active font fallback chain revision.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when atlas bitmaps were invalidated and queued for fence-deferred release.
+    pub fn invalidate_for_render_params(
+        &mut self,
+        dpi_scale: f32,
+        aa: AntialiasingMode,
+        font_chain_revision: u64,
+    ) -> bool {
+        let next_dpi_bits: u32 = dpi_scale.max(0.5).to_bits();
+        let Self {
+            active_dpi_scale_bits,
+            active_aa_mode,
+            font_chain_revision: cur_font_rev,
+            ..
+        } = self;
+        if *active_dpi_scale_bits == 0 {
+            *active_dpi_scale_bits = next_dpi_bits;
+            *active_aa_mode = aa;
+            *cur_font_rev = font_chain_revision;
+            return false;
+        }
+        let unchanged: bool = *active_dpi_scale_bits == next_dpi_bits
+            && *active_aa_mode == aa
+            && *cur_font_rev == font_chain_revision;
+        if unchanged {
+            return false;
+        }
+        *active_dpi_scale_bits = next_dpi_bits;
+        *active_aa_mode = aa;
+        *cur_font_rev = font_chain_revision;
+        self.clear_with_fence_deferral();
+        true
+    }
+
+    /// Clears all resident bitmap entries, moving in-flight GPU-referenced entries to `pending_reclaim`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    fn clear_with_fence_deferral(&mut self) {
+        let Self {
+            glyph_index,
+            entries,
+            entry_last_used,
+            entry_fence_ids,
+            ascii_tables,
+            revision,
+            resident_bytes,
+            completed_fence_id,
+            pending_reclaim,
+            pending_reclaim_bytes,
+            reclaimed_entries,
+            ..
+        } = self;
+        let completed: u64 = *completed_fence_id;
+        for (idx, (_, glyph)) in entries.iter().enumerate() {
+            let bytes: usize = Self::entry_bytes(glyph);
+            let fence: u64 = entry_fence_ids.get(idx).copied().unwrap_or(0);
+            if fence > completed {
+                pending_reclaim.push((fence, bytes));
+                *pending_reclaim_bytes = pending_reclaim_bytes.saturating_add(bytes);
+            } else {
+                *reclaimed_entries = reclaimed_entries.saturating_add(1);
+            }
+        }
+        glyph_index.fill(GLYPH_INDEX_EMPTY);
+        entries.clear();
+        entry_last_used.clear();
+        entry_fence_ids.clear();
+        ascii_tables.clear();
+        *resident_bytes = 0;
+        *revision = revision.wrapping_add(1);
+    }
+
+    /// Compacts the glyph arena by evicting the coldest LRU entries until `resident_bytes <= target_bytes`, deferring reclamation of GPU in-flight bitmaps until fence completion.
     ///
     /// # Arguments
     ///
@@ -134,10 +269,15 @@ impl GlyphAtlas {
             glyph_index,
             entries,
             entry_last_used,
+            entry_fence_ids,
             ascii_tables,
             revision,
             resident_bytes,
             evictions,
+            completed_fence_id,
+            pending_reclaim,
+            pending_reclaim_bytes,
+            reclaimed_entries,
             ..
         } = self;
         let count: usize = entries.len();
@@ -149,11 +289,19 @@ impl GlyphAtlas {
         let mut keep: Vec<bool> = vec![true; count];
         let mut remaining_bytes: usize = *resident_bytes;
         let mut evicted_count: usize = 0;
+        let completed: u64 = *completed_fence_id;
         for idx in order.into_iter() {
             if remaining_bytes <= target_bytes {
                 break;
             }
             let bytes: usize = Self::entry_bytes(&entries[idx].1);
+            let fence: u64 = entry_fence_ids.get(idx).copied().unwrap_or(0);
+            if fence > completed {
+                pending_reclaim.push((fence, bytes));
+                *pending_reclaim_bytes = pending_reclaim_bytes.saturating_add(bytes);
+            } else {
+                *reclaimed_entries = reclaimed_entries.saturating_add(1);
+            }
             remaining_bytes = remaining_bytes.saturating_sub(bytes);
             keep[idx] = false;
             evicted_count += 1;
@@ -170,6 +318,9 @@ impl GlyphAtlas {
                     if read_idx < entry_last_used.len() && write_idx < entry_last_used.len() {
                         entry_last_used.swap(write_idx, read_idx);
                     }
+                    if read_idx < entry_fence_ids.len() && write_idx < entry_fence_ids.len() {
+                        entry_fence_ids.swap(write_idx, read_idx);
+                    }
                 }
                 next_resident =
                     next_resident.saturating_add(Self::entry_bytes(&entries[write_idx].1));
@@ -178,6 +329,7 @@ impl GlyphAtlas {
         }
         entries.truncate(write_idx);
         entry_last_used.truncate(write_idx);
+        entry_fence_ids.truncate(write_idx);
         *resident_bytes = next_resident;
         *evictions = evictions.saturating_add(evicted_count as u64);
         glyph_index.fill(GLYPH_INDEX_EMPTY);
@@ -349,6 +501,8 @@ impl GlyphAtlas {
         let Self {
             ascii_tables,
             entry_last_used,
+            entry_fence_ids,
+            active_fence_id,
             lru_clock,
             cache_hits,
             ..
@@ -359,6 +513,9 @@ impl GlyphAtlas {
             *lru_clock = lru_clock.wrapping_add(1);
             if let Some(tick) = entry_last_used.get_mut(cached as usize) {
                 *tick = *lru_clock;
+            }
+            if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
+                *fence = (*fence).max(*active_fence_id);
             }
             return cached;
         }
@@ -423,6 +580,8 @@ impl GlyphAtlas {
             glyph_index,
             entries,
             entry_last_used,
+            entry_fence_ids,
+            active_fence_id,
             ascii_tables,
             revision,
             resident_bytes,
@@ -433,12 +592,14 @@ impl GlyphAtlas {
         if entries.is_empty() {
             entries.reserve(GLYPH_ENTRIES_INIT_CAP);
             entry_last_used.reserve(GLYPH_ENTRIES_INIT_CAP);
+            entry_fence_ids.reserve(GLYPH_ENTRIES_INIT_CAP);
         }
         *cache_misses = cache_misses.wrapping_add(1);
         *lru_clock = lru_clock.wrapping_add(1);
         let slot: u32 = entries.len() as u32;
         entries.push((key, glyph));
         entry_last_used.push(*lru_clock);
+        entry_fence_ids.push(*active_fence_id);
         *resident_bytes = resident_bytes.saturating_add(entry_sz);
         Self::insert_index(glyph_index, entries.len(), packed_key, slot);
         if code < 128 {
@@ -484,6 +645,8 @@ impl GlyphAtlas {
             let Self {
                 glyph_index,
                 entry_last_used,
+                entry_fence_ids,
+                active_fence_id,
                 ascii_tables,
                 lru_clock,
                 cache_hits,
@@ -499,6 +662,9 @@ impl GlyphAtlas {
                             if let Some(tick) = entry_last_used.get_mut(cached as usize) {
                                 *tick = *lru_clock;
                             }
+                            if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
+                                *fence = (*fence).max(*active_fence_id);
+                            }
                             return cached;
                         }
                         break;
@@ -510,6 +676,9 @@ impl GlyphAtlas {
                 *lru_clock = lru_clock.wrapping_add(1);
                 if let Some(tick) = entry_last_used.get_mut(slot as usize) {
                     *tick = *lru_clock;
+                }
+                if let Some(fence) = entry_fence_ids.get_mut(slot as usize) {
+                    *fence = (*fence).max(*active_fence_id);
                 }
                 if code < 128 {
                     for table in ascii_tables.iter_mut() {
@@ -555,6 +724,8 @@ impl GlyphAtlas {
             let Self {
                 glyph_index,
                 entry_last_used,
+                entry_fence_ids,
+                active_fence_id,
                 ascii_tables,
                 lru_clock,
                 cache_hits,
@@ -570,6 +741,9 @@ impl GlyphAtlas {
                             if let Some(tick) = entry_last_used.get_mut(cached as usize) {
                                 *tick = *lru_clock;
                             }
+                            if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
+                                *fence = (*fence).max(*active_fence_id);
+                            }
                             return cached;
                         }
                         break;
@@ -581,6 +755,9 @@ impl GlyphAtlas {
                 *lru_clock = lru_clock.wrapping_add(1);
                 if let Some(tick) = entry_last_used.get_mut(slot as usize) {
                     *tick = *lru_clock;
+                }
+                if let Some(fence) = entry_fence_ids.get_mut(slot as usize) {
+                    *fence = (*fence).max(*active_fence_id);
                 }
                 return slot;
             }
@@ -801,20 +978,6 @@ impl GlyphAtlas {
     ///
     /// - `&Self` - Mutable reference to the glyph atlas.
     pub fn clear(&mut self) {
-        let Self {
-            glyph_index,
-            entries,
-            entry_last_used,
-            ascii_tables,
-            revision,
-            resident_bytes,
-            ..
-        } = self;
-        glyph_index.fill(GLYPH_INDEX_EMPTY);
-        entries.clear();
-        entry_last_used.clear();
-        ascii_tables.clear();
-        *resident_bytes = 0;
-        *revision = revision.wrapping_add(1);
+        self.clear_with_fence_deferral();
     }
 }

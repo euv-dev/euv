@@ -1,0 +1,572 @@
+use super::*;
+
+#[test]
+fn platform_kind_supports_all_13_targets_and_capabilities_matrix() {
+    let legacy_seven: [PlatformKind; 7] = PlatformKind::all_targets();
+    assert_eq!(legacy_seven.len(), 7);
+    let all_thirteen: [PlatformKind; 13] = PlatformKind::all_supported_targets();
+    assert_eq!(all_thirteen.len(), 13);
+    for kind in all_thirteen {
+        let id: &str = kind.as_str();
+        assert_eq!(PlatformKind::from_str_id(id), Some(kind));
+        let caps: PlatformCapabilities = PlatformCapabilities::for_platform(kind);
+        let backend: Box<dyn PlatformBackend> = create_platform_for_kind(kind);
+        assert_eq!(backend.kind(), kind);
+        if kind.is_wearable() {
+            assert!(caps.get_rotary_input());
+            assert!(caps.get_always_on_display());
+            assert_eq!(kind.form_factor(), DeviceFormFactor::Watch);
+        }
+        if kind.is_mini_container() {
+            assert!(caps.get_capsule_chrome());
+            assert!(caps.get_local_storage());
+            assert_eq!(kind.form_factor(), DeviceFormFactor::MiniProgram);
+        }
+        if kind.is_terminal() {
+            assert!(caps.get_terminal_cells());
+            assert_eq!(kind.form_factor(), DeviceFormFactor::Terminal);
+        }
+        if kind.is_harmony() {
+            assert!(caps.get_distributed_continuation());
+            assert!(caps.get_local_storage());
+        }
+        let a11y_role: &str = A11yRole::Button.native_role_name(kind);
+        assert!(!a11y_role.is_empty());
+        let perm_key: &str = SystemPermission::Notifications.native_key(kind);
+        assert!(!perm_key.is_empty());
+        let proto: ProtocolRegistration = ProtocolRegistration::new(
+            "euv".to_string(),
+            "Euv App".to_string(),
+            "vip.ltpp.euv".to_string(),
+        );
+        let entry: ProtocolManifestEntry = proto.platform_descriptor(kind);
+        assert!(!entry.get_descriptor().is_empty());
+        let hub: PlatformServiceHub = PlatformServiceHub::new(kind);
+        assert_eq!(hub.get_platform(), kind);
+    }
+    assert_eq!(
+        PlatformKind::from_str_id("ohos"),
+        Some(PlatformKind::HarmonyOs)
+    );
+    assert_eq!(
+        PlatformKind::from_str_id("watch"),
+        Some(PlatformKind::Wearable)
+    );
+    assert_eq!(
+        PlatformKind::from_str_id("tui"),
+        Some(PlatformKind::Terminal)
+    );
+    assert_eq!(
+        PlatformKind::from_str_id("cli"),
+        Some(PlatformKind::TerminalCli)
+    );
+}
+
+#[test]
+fn terminal_tui_and_static_cli_mode_resolution_streams_and_exit_code() {
+    let tui_probe: TerminalTtyProbe = TerminalTtyProbe::new(
+        true,
+        true,
+        true,
+        TerminalColorCapability::TrueColor,
+        false,
+        120,
+        40,
+    );
+    assert_eq!(
+        tui_probe.resolve_mode(TerminalHostMode::Auto),
+        TerminalHostMode::InteractiveTui
+    );
+    assert!(tui_probe.allows_ansi());
+    let mut tui_host: TerminalPlatform =
+        TerminalPlatform::from_probe(TerminalHostMode::Auto, tui_probe);
+    assert_eq!(tui_host.kind(), PlatformKind::Terminal);
+    assert_eq!(tui_host.host_vendor_name(), TERMINAL_VENDOR_TUI);
+    assert_eq!(tui_host.render_mode(), TerminalRenderMode::InteractiveTui);
+    let tui_state: WindowState = tui_host
+        .create_window(&WindowConfig::default())
+        .expect("create tui window");
+    let tui_win: WindowId = tui_state.get_id();
+    let raw: RawWindowHandle = tui_host.raw_window_handle(tui_win);
+    assert_eq!(
+        raw,
+        RawWindowHandle::TerminalPty {
+            fd: UNIX_STDOUT_FD,
+            is_tty: true,
+        }
+    );
+    tui_host.handle_terminal_resize(100, 30);
+    let resize_events: Vec<WindowEvent> = tui_host.poll_events();
+    assert!(resize_events.iter().any(
+        |ev: &WindowEvent| matches!(ev, WindowEvent::Resized(id, 800, 480, _) if *id == tui_win)
+    ));
+    assert!(
+        resize_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Resize { .. })))
+    );
+    let pipe_probe: TerminalTtyProbe = TerminalTtyProbe::new(
+        false,
+        false,
+        true,
+        TerminalColorCapability::None,
+        false,
+        80,
+        24,
+    );
+    assert_eq!(
+        pipe_probe.resolve_mode(TerminalHostMode::Auto),
+        TerminalHostMode::StaticCli
+    );
+    assert!(!pipe_probe.allows_ansi());
+    let mut cli_host: TerminalPlatform =
+        TerminalPlatform::from_probe(TerminalHostMode::Auto, pipe_probe);
+    assert_eq!(cli_host.kind(), PlatformKind::TerminalCli);
+    assert_eq!(cli_host.host_vendor_name(), TERMINAL_VENDOR_CLI);
+    assert_eq!(cli_host.render_mode(), TerminalRenderMode::StaticPlainText);
+    let cli_state: WindowState = cli_host
+        .create_window(&WindowConfig::default())
+        .expect("create cli window");
+    let cli_win: WindowId = cli_state.get_id();
+    cli_host
+        .present_terminal_output(cli_win, "\x1b[31mERROR\x1b[0m\n")
+        .expect("present cli");
+    cli_host.write_stderr("diagnostic line\n").expect("stderr");
+    assert_eq!(cli_host.stdout_text(), "\x1b[31mERROR\x1b[0m\n");
+    assert_eq!(cli_host.stderr_text(), "diagnostic line\n");
+    cli_host.request_exit_with_code(42);
+    assert_eq!(cli_host.get_exit_code(), 42);
+    let exit_events: Vec<WindowEvent> = cli_host.poll_events();
+    assert!(
+        exit_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Terminate)))
+    );
+    let no_color_probe: TerminalTtyProbe = TerminalTtyProbe::new(
+        false,
+        true,
+        true,
+        TerminalColorCapability::TrueColor,
+        true,
+        80,
+        24,
+    );
+    assert!(!no_color_probe.allows_ansi());
+    let no_color_host: TerminalPlatform =
+        TerminalPlatform::from_probe(TerminalHostMode::StaticCli, no_color_probe);
+    assert_eq!(
+        no_color_host.render_mode(),
+        TerminalRenderMode::StaticPlainText
+    );
+}
+
+#[test]
+fn terminal_raw_guard_restores_on_normal_drop_and_panic_unwind() {
+    let normal_sink: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    {
+        let guard: TerminalRawGuard =
+            TerminalRawGuard::enter_captured(true, true, true, true, Some(Rc::clone(&normal_sink)));
+        assert!(!guard.get_restored());
+        let entered: String = normal_sink.borrow().clone();
+        assert!(entered.contains(TERMINAL_SEQ_ENTER_ALT_SCREEN));
+        assert!(entered.contains(TERMINAL_SEQ_HIDE_CURSOR));
+        assert!(entered.contains(TERMINAL_SEQ_ENABLE_MOUSE));
+        assert!(entered.contains(TERMINAL_SEQ_ENABLE_PASTE));
+    }
+    let after_normal: String = normal_sink.borrow().clone();
+    assert!(after_normal.contains(TERMINAL_SEQ_DISABLE_PASTE));
+    assert!(after_normal.contains(TERMINAL_SEQ_DISABLE_MOUSE));
+    assert!(after_normal.contains(TERMINAL_SEQ_SHOW_CURSOR));
+    assert!(after_normal.contains(TERMINAL_SEQ_LEAVE_ALT_SCREEN));
+    assert!(after_normal.contains(TERMINAL_SEQ_RESET_SGR));
+    let panic_sink: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let panic_sink_clone: Rc<RefCell<String>> = Rc::clone(&panic_sink);
+    let unwind_res: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(move || {
+        let _guard: TerminalRawGuard =
+            TerminalRawGuard::enter_captured(true, true, true, true, Some(panic_sink_clone));
+        panic!("simulated tui panic");
+    }));
+    assert!(unwind_res.is_err());
+    let after_panic: String = panic_sink.borrow().clone();
+    assert!(after_panic.contains(TERMINAL_SEQ_LEAVE_ALT_SCREEN));
+    assert!(after_panic.contains(TERMINAL_SEQ_SHOW_CURSOR));
+    assert!(after_panic.contains(TERMINAL_SEQ_DISABLE_MOUSE));
+}
+
+#[test]
+fn terminal_vt_parser_decodes_keys_utf8_mouse_sgr_paste_and_split_chunks() {
+    let wid: WindowId = WindowId::new(1);
+    let mut parser: TerminalInputParser = TerminalInputParser::default();
+    let utf8_events: Vec<WindowEvent> = parser.feed(wid, "A中".as_bytes());
+    assert!(
+        utf8_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::TextInput(_, s) if s == "A"))
+    );
+    assert!(
+        utf8_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::TextInput(_, s) if s == "中"))
+    );
+    let part1: Vec<WindowEvent> = parser.feed(wid, b"\x1b[");
+    assert!(part1.is_empty());
+    let part2: Vec<WindowEvent> = parser.feed(wid, b"A\x1b[Z\x1b[3~");
+    assert!(part2.iter().any(
+        |ev: &WindowEvent| matches!(ev, WindowEvent::KeyDown(_, k) if k.get_code() == KeyCode::ArrowUp)
+    ));
+    assert!(part2.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::KeyDown(_, k) if k.get_code() == KeyCode::Tab && k.get_modifiers().get_shift()
+    )));
+    assert!(part2.iter().any(
+        |ev: &WindowEvent| matches!(ev, WindowEvent::KeyDown(_, k) if k.get_code() == KeyCode::Delete)
+    ));
+    let mouse_events: Vec<WindowEvent> = parser.feed(
+        wid,
+        b"\x1b[<0;10;5M\x1b[<32;11;5M\x1b[<0;11;5m\x1b[<65;11;5M",
+    );
+    assert!(
+        mouse_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::PointerDown(_, _)))
+    );
+    assert!(
+        mouse_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::PointerMove(_, _)))
+    );
+    assert!(
+        mouse_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::PointerUp(_, _)))
+    );
+    assert!(mouse_events.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::Scroll(_, delta) if delta.get_y() > 0.0
+    )));
+    let paste_events: Vec<WindowEvent> = parser.feed(wid, b"\x1b[200~hello world\x1b[201~");
+    assert!(
+        paste_events.iter().any(
+            |ev: &WindowEvent| matches!(ev, WindowEvent::TextInput(_, s) if s == "hello world")
+        )
+    );
+    let ctrl_c_events: Vec<WindowEvent> = parser.feed(wid, b"\x03");
+    assert!(
+        ctrl_c_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::CloseRequested(_)))
+    );
+    assert!(
+        ctrl_c_events
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Terminate)))
+    );
+}
+
+#[test]
+fn wearable_all_vendors_round_safe_area_crown_aod_and_gestures() {
+    let vendors: [WearableVendor; 9] = WearableVendor::all_vendors();
+    assert_eq!(vendors.len(), 9);
+    for vendor in vendors {
+        let mut host: WearablePlatform = WearablePlatform::for_vendor(vendor);
+        assert_eq!(host.kind(), PlatformKind::Wearable);
+        assert_eq!(host.host_vendor_name(), vendor.as_str());
+        let win_state: WindowState = host
+            .create_window(&WindowConfig::default())
+            .expect("create wearable window");
+        let wid: WindowId = win_state.get_id();
+        let state: WindowState = host.window_state(wid).expect("wearable state");
+        let safe: SafeAreaInsets = state.get_safe_area();
+        if host.get_profile().get_shape() == WearableShape::Round {
+            let expected_margin: f32 =
+                (host.get_profile().get_logical_width() as f32) * (1.0 - FRAC_1_SQRT_2) * 0.5;
+            assert!((safe.get_top() - expected_margin).abs() < 0.25);
+            assert!((safe.get_left() - expected_margin).abs() < 0.25);
+        }
+        let scale: f32 = host.get_profile().compact_scale();
+        assert!((WEARABLE_MIN_COMPACT_SCALE..=WEARABLE_MAX_COMPACT_SCALE).contains(&scale));
+    }
+    let round_chin: SafeAreaInsets =
+        compute_wearable_safe_area(WearableShape::Round, 200.0, 200.0, 40.0);
+    assert!(round_chin.get_bottom() >= 40.0);
+    let mut watch: WearablePlatform = WearablePlatform::for_vendor(WearableVendor::WearOs);
+    let _: WindowState = watch
+        .create_window(&WindowConfig::default())
+        .expect("wearos win");
+    let scroll_evs: Vec<WindowEvent> = watch.handle_crown_input(WearableCrownInput::new(
+        2.0,
+        4.0,
+        WearableCrownMode::Scroll,
+        true,
+    ));
+    assert!(scroll_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::Scroll(_, p) if p.get_y() > 0.0
+    )));
+    let frac_evs: Vec<WindowEvent> = watch.handle_crown_input(WearableCrownInput::new(
+        0.5,
+        1.0,
+        WearableCrownMode::FocusStep,
+        true,
+    ));
+    assert!(frac_evs.is_empty());
+    let step_evs: Vec<WindowEvent> = watch.handle_crown_input(WearableCrownInput::new(
+        0.6,
+        1.0,
+        WearableCrownMode::FocusStep,
+        true,
+    ));
+    assert!(step_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::KeyDown(_, k) if k.get_code() == KeyCode::Tab && !k.get_modifiers().get_shift()
+    )));
+    let dir_evs: Vec<WindowEvent> = watch.handle_crown_input(WearableCrownInput::new(
+        -1.0,
+        -2.0,
+        WearableCrownMode::DirectionalStep,
+        true,
+    ));
+    assert!(dir_evs.iter().any(
+        |ev: &WindowEvent| matches!(ev, WindowEvent::KeyDown(_, k) if k.get_code() == KeyCode::ArrowUp)
+    ));
+    let aod_evs: Vec<WindowEvent> = watch.enter_ambient();
+    assert!(watch.is_frame_pump_paused());
+    assert_eq!(
+        watch.get_ambient_mode(),
+        WearableAmbientMode::AlwaysOnAmbient
+    );
+    assert!(aod_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::System(SystemEvent::LowPowerModeChanged(true))
+    )));
+    let pulse: Option<WindowEvent> = watch.pulse_ambient_tick();
+    assert!(matches!(pulse, Some(WindowEvent::RedrawRequested(_))));
+    let wake_evs: Vec<WindowEvent> =
+        watch.handle_hardware_gesture(WearableHardwareGesture::WristRaise);
+    assert!(!watch.is_frame_pump_paused());
+    assert_eq!(watch.get_ambient_mode(), WearableAmbientMode::Interactive);
+    assert!(
+        wake_evs
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Foreground)))
+    );
+    let palm_evs: Vec<WindowEvent> =
+        watch.handle_hardware_gesture(WearableHardwareGesture::PalmCover);
+    assert!(watch.is_frame_pump_paused());
+    assert_eq!(watch.get_ambient_mode(), WearableAmbientMode::ScreenOff);
+    assert!(
+        palm_evs
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Background)))
+    );
+    let back_evs: Vec<WindowEvent> =
+        watch.handle_hardware_gesture(WearableHardwareGesture::SideButtonPress);
+    assert!(
+        back_evs
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::BackPressed)))
+    );
+}
+
+#[test]
+fn harmony_all_7_device_types_avoid_area_xcomponent_and_lifecycle() {
+    let devices: [HarmonyDeviceType; 7] = HarmonyDeviceType::all_device_types();
+    assert_eq!(devices.len(), 7);
+    for device in devices {
+        let mut host: HarmonyPlatform = HarmonyPlatform::for_device_type(device);
+        assert_eq!(host.kind(), PlatformKind::HarmonyOs);
+        assert_eq!(
+            host.get_profile().get_device_type().form_factor(),
+            device.form_factor()
+        );
+        let win_state: WindowState = host
+            .create_window(&WindowConfig::default())
+            .expect("create harmony window");
+        let wid: WindowId = win_state.get_id();
+        host.attach_xcomponent(0x1000, 0x2000, 1080, 2340);
+        assert_eq!(
+            host.raw_window_handle(wid),
+            RawWindowHandle::HarmonyXComponent {
+                native_window: 0x1000,
+                xcomponent: 0x2000,
+            }
+        );
+        let _: Vec<WindowEvent> = host.handle_lifecycle_hook(HarmonyLifecycleHook::OnBackground);
+        assert!(host.is_frame_pump_paused());
+        let _: Vec<WindowEvent> = host.handle_lifecycle_hook(HarmonyLifecycleHook::OnForeground);
+        assert!(!host.is_frame_pump_paused());
+    }
+    let mut foldable: HarmonyPlatform =
+        HarmonyPlatform::for_device_type(HarmonyDeviceType::Foldable);
+    let win_state: WindowState = foldable
+        .create_window(&WindowConfig::default())
+        .expect("foldable win");
+    let wid: WindowId = win_state.get_id();
+    let cfg_evs: Vec<WindowEvent> =
+        foldable.handle_lifecycle_hook(HarmonyLifecycleHook::OnConfigurationUpdate {
+            theme: ThemeMode::Dark,
+            locale: "zh-CN".to_string(),
+            density: 3.0,
+            fold_state: Some(HarmonyFoldState::Folded),
+        });
+    assert_eq!(foldable.get_fold_state(), HarmonyFoldState::Folded);
+    assert!(cfg_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::System(SystemEvent::ThemeChanged(ThemeMode::Dark))
+    )));
+    assert!(cfg_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::System(SystemEvent::LocaleChanged(loc)) if loc == "zh-CN"
+    )));
+    assert!(cfg_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::Resized(id, 390, 844, _) if *id == wid
+    )));
+    let raw_avoid: HarmonyAvoidArea = HarmonyAvoidArea::new(132, 0, 84, 0, 0);
+    let resolved: SafeAreaInsets =
+        resolve_harmony_avoid_area(HarmonyDeviceType::Phone, raw_avoid, 3.0, 390, 844, false);
+    assert!((resolved.get_top() - 44.0).abs() < 0.01);
+    assert!((resolved.get_bottom() - 28.0).abs() < 0.01);
+    let immersive: SafeAreaInsets =
+        resolve_harmony_avoid_area(HarmonyDeviceType::Phone, raw_avoid, 3.0, 390, 844, true);
+    assert_eq!(immersive, SafeAreaInsets::default());
+    assert_eq!(harmony_keycode_to_euv(HARMONY_KEYCODE_BACK), KeyCode::Back);
+    assert_eq!(
+        harmony_memory_level_to_pressure(HARMONY_MEMORY_CRITICAL),
+        MemoryPressure::Critical
+    );
+    let destroy_evs: Vec<WindowEvent> =
+        foldable.handle_lifecycle_hook(HarmonyLifecycleHook::OnWindowStageDestroy);
+    assert!(foldable.is_frame_pump_paused());
+    assert!(
+        destroy_evs
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Disappear)))
+    );
+    foldable
+        .storage_set("session", "active")
+        .expect("harmony storage set");
+    assert_eq!(foldable.storage_get("session"), Some("active".to_string()));
+    foldable.navigate_to("/settings").expect("harmony nav push");
+    assert_eq!(foldable.current_route(), "/settings");
+    foldable.navigate_back(1).expect("harmony nav back");
+    assert_eq!(foldable.current_route(), "/");
+}
+
+#[test]
+fn miniapp_all_7_vendors_capsule_safe_area_commands_and_lifecycle() {
+    let vendors: [MiniAppVendor; 7] = MiniAppVendor::all_vendors();
+    assert_eq!(vendors.len(), 7);
+    for vendor in vendors {
+        let mut host: MiniAppPlatform = MiniAppPlatform::for_vendor(vendor);
+        assert_eq!(host.kind(), PlatformKind::MiniApp);
+        assert_eq!(host.host_vendor_name(), vendor.as_str());
+        assert!(!vendor.global_namespace().is_empty());
+        assert!(!vendor.template_extension().is_empty());
+        let win_state: WindowState = host
+            .create_window(&WindowConfig::default())
+            .expect("miniapp win");
+        let wid: WindowId = win_state.get_id();
+        let state: WindowState = host.window_state(wid).expect("miniapp state");
+        let capsule_bottom: f32 = host.get_system_info().get_capsule().get_bottom();
+        assert!(state.get_safe_area().get_top() >= capsule_bottom + MINIAPP_CAPSULE_BOTTOM_GAP_DP);
+        let _: Vec<WindowEvent> = host.handle_lifecycle_hook(MiniAppLifecycleHook::OnShow {
+            query_uri: Some("euv://home?tab=1".to_string()),
+        });
+        assert!(!host.is_frame_pump_paused());
+        let hide_evs: Vec<WindowEvent> = host.handle_lifecycle_hook(MiniAppLifecycleHook::OnHide);
+        assert!(host.is_frame_pump_paused());
+        assert!(
+            hide_evs
+                .iter()
+                .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Background)))
+        );
+        let unload_evs: Vec<WindowEvent> =
+            host.handle_lifecycle_hook(MiniAppLifecycleHook::OnUnload);
+        assert!(
+            unload_evs
+                .iter()
+                .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Terminate)))
+        );
+    }
+    let mut wx: MiniAppPlatform = MiniAppPlatform::for_vendor(MiniAppVendor::WeChat);
+    let win_state: WindowState = wx.create_window(&WindowConfig::default()).expect("wx win");
+    let wid: WindowId = win_state.get_id();
+    wx.storage_set("token", "abc").expect("wx storage");
+    assert_eq!(wx.storage_get("token"), Some("abc".to_string()));
+    wx.navigate_to("/pages/detail").expect("wx nav");
+    assert_eq!(wx.current_route(), "/pages/detail");
+    wx.navigate_back(1).expect("wx back");
+    wx.apply_command(WindowCommand::SetTitle(wid, "Euv Mini".to_string()))
+        .expect("wx title");
+    wx.write_clipboard("copied").expect("wx clip");
+    let cmds: Vec<MiniAppHostCommand> = wx.drain_host_commands();
+    assert!(cmds.iter().any(|c: &MiniAppHostCommand| matches!(
+        c,
+        MiniAppHostCommand::SetStorageSync { key, value } if key == "token" && value == "abc"
+    )));
+    assert!(cmds.iter().any(|c: &MiniAppHostCommand| matches!(
+        c,
+        MiniAppHostCommand::NavigateTo(url) if url == "/pages/detail"
+    )));
+    assert!(cmds.iter().any(|c: &MiniAppHostCommand| matches!(
+        c,
+        MiniAppHostCommand::SetNavigationBarTitle(t) if t == "Euv Mini"
+    )));
+    assert!(cmds.iter().any(|c: &MiniAppHostCommand| matches!(
+        c,
+        MiniAppHostCommand::SetClipboardData(t) if t == "copied"
+    )));
+}
+
+#[test]
+fn quickapp_alliance_and_huawei_design_scale_features_and_lifecycle() {
+    let features: [QuickAppFeatureModule; 8] = QuickAppFeatureModule::core_features();
+    assert_eq!(features.len(), 8);
+    for feat in features {
+        assert!(feat.manifest_name().starts_with("system."));
+    }
+    for vendor in QuickAppVendor::all_vendors() {
+        let mut host: QuickAppPlatform = QuickAppPlatform::for_vendor(vendor);
+        assert_eq!(host.kind(), PlatformKind::QuickApp);
+        assert_eq!(host.host_vendor_name(), vendor.as_str());
+        let win_state: WindowState = host
+            .create_window(&WindowConfig::default())
+            .expect("qa win");
+        let wid: WindowId = win_state.get_id();
+        let metrics: QuickAppDeviceMetrics = host.get_device_metrics();
+        let half_dp: f32 = quickapp_design_px_to_dp(375.0, &metrics);
+        let expected_half: f32 = (metrics.logical_width() as f32) * 0.5;
+        assert!((half_dp - expected_half).abs() < 0.5);
+        let safe: SafeAreaInsets = resolve_quickapp_safe_area(&metrics);
+        assert!(safe.get_top() > 0.0);
+        host.handle_design_touch(0, &[(1, 375.0, 500.0)]);
+        host.handle_ime_commit("quick".to_string());
+        let polled: Vec<WindowEvent> = host.poll_events();
+        assert!(polled.iter().any(|ev: &WindowEvent| matches!(
+            ev,
+            WindowEvent::PointerDown(id, _) if *id == wid
+        )));
+        assert!(polled.iter().any(|ev: &WindowEvent| matches!(
+            ev,
+            WindowEvent::TextInput(_, s) if s == "quick"
+        )));
+        let _: Vec<WindowEvent> = host.handle_lifecycle_hook(QuickAppLifecycleHook::OnHide);
+        assert!(host.is_frame_pump_paused());
+        let _: Vec<WindowEvent> = host.handle_lifecycle_hook(QuickAppLifecycleHook::OnShow);
+        assert!(!host.is_frame_pump_paused());
+        host.storage_set("k", "v").expect("qa set");
+        assert_eq!(host.storage_get("k"), Some("v".to_string()));
+        host.navigate_to("/Detail").expect("qa push");
+        assert_eq!(host.current_route(), "/Detail");
+        let cmds: Vec<QuickAppHostCommand> = host.drain_host_commands();
+        assert!(cmds.iter().any(|c: &QuickAppHostCommand| matches!(
+            c,
+            QuickAppHostCommand::RouterPush(u) if u == "/Detail"
+        )));
+        assert!(cmds.iter().any(|c: &QuickAppHostCommand| matches!(
+            c,
+            QuickAppHostCommand::StorageSet { key, value } if key == "k" && value == "v"
+        )));
+    }
+}

@@ -65,6 +65,8 @@ pub struct RecordingGpuDriver {
 pub(crate) struct GpuBatchCoalesceState {
     /// True only while every instance in the active tail batch lies strictly inside its safe unclipped region.
     pub(crate) all_unclipped: bool,
+    /// True when the active tail batch contains a backdrop-sampling primitive requiring strict scissor isolation.
+    pub(crate) has_backdrop_blur: bool,
     /// Conservative physical bounding box covering all instances in the active tail batch.
     pub(crate) bounds: Rect,
 }
@@ -128,4 +130,31 @@ pub struct HardwareRenderer {
     /// Whether readback mirroring is enabled.
     #[get(type(copy))]
     pub(crate) enable_readback: bool,
+    /// Bounded GPU staging buffer ring, persistent scroll tile cache, and fence-deferred reclamation manager.
+    pub(crate) resource_ring: GpuResourceRing,
+    /// Cumulative count of frames rendered directly on the GPU path with zero CPU RGBA mirror generation.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) direct_gpu_frames: u64,
+    /// Cumulative count of frames that also executed the CPU software readback mirror.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cpu_readback_frames: u64,
+    /// CPU RGBA framebuffer bytes generated on the most recent frame (`0` in direct GPU mode).
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_cpu_rgba_upload_bytes: usize,
+    /// True when the most recently compiled frame contained an effect requiring full CPU reference fallback.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) has_unsupported_effect: bool,
+    /// Monotonic GPU submission fence identifier assigned to the latest rendered frame.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_fence_id: u64,
 }

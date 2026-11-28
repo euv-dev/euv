@@ -7,8 +7,8 @@ pub(crate) const TAG_ROW: &str = "row";
 /// Tag keyword for a vertical flex column.
 pub(crate) const TAG_COLUMN: &str = "column";
 
-/// Short alias tag keyword for a vertical flex column.
-pub(crate) const TAG_COL: &str = "col";
+/// Removed legacy short alias tag for a vertical flex column (`column`).
+pub(crate) const TAG_COL_REMOVED: &str = "col";
 
 /// Tag keyword for a grid container.
 pub(crate) const TAG_GRID: &str = "grid";
@@ -40,7 +40,46 @@ pub(crate) const TAG_SLOT: &str = "slot";
 /// Tag keyword for a surgically updatable page-level dynamic slot.
 pub(crate) const TAG_PAGE_SLOT: &str = "page_slot";
 
-/// Property keyword for base style expression.
+/// Go-to-Definition schema struct name for `view`.
+pub(crate) const SCHEMA_VIEW: &str = "ViewElement";
+
+/// Go-to-Definition schema struct name for `row`.
+pub(crate) const SCHEMA_ROW: &str = "RowElement";
+
+/// Go-to-Definition schema struct name for `column`.
+pub(crate) const SCHEMA_COLUMN: &str = "ColumnElement";
+
+/// Go-to-Definition schema struct name for `grid`.
+pub(crate) const SCHEMA_GRID: &str = "GridElement";
+
+/// Go-to-Definition schema struct name for `scroll`.
+pub(crate) const SCHEMA_SCROLL: &str = "ScrollElement";
+
+/// Go-to-Definition schema struct name for `portal`.
+pub(crate) const SCHEMA_PORTAL: &str = "PortalElement";
+
+/// Go-to-Definition schema struct name for `fragment`.
+pub(crate) const SCHEMA_FRAGMENT: &str = "FragmentElement";
+
+/// Go-to-Definition schema struct name for `text`.
+pub(crate) const SCHEMA_TEXT: &str = "TextElement";
+
+/// Go-to-Definition schema struct name for `input`.
+pub(crate) const SCHEMA_INPUT: &str = "InputElement";
+
+/// Go-to-Definition schema struct name for `image`.
+pub(crate) const SCHEMA_IMAGE: &str = "ImageElement";
+
+/// Go-to-Definition schema struct name for `canvas`.
+pub(crate) const SCHEMA_CANVAS: &str = "CanvasElement";
+
+/// Go-to-Definition schema struct name for `slot`.
+pub(crate) const SCHEMA_SLOT: &str = "SlotElement";
+
+/// Go-to-Definition schema struct name for `page_slot`.
+pub(crate) const SCHEMA_PAGE_SLOT: &str = "PageSlotElement";
+
+/// Property keyword for element `Style` expression or inline `style: { ... }` block.
 pub(crate) const PROP_STYLE: &str = "style";
 
 /// Property keyword for reactive style binding closure `move || -> Style`.
@@ -52,131 +91,8 @@ pub(crate) const PROP_BIND_CHILDREN: &str = "bind_children";
 /// Property keyword for capturing the created `NodeId` into a mutable local binding.
 pub(crate) const PROP_NODE_REF: &str = "node_ref";
 
-/// Property keyword for box display mode.
-pub(crate) const PROP_DISPLAY: &str = "display";
-
-/// Property keyword for positioning mode.
-pub(crate) const PROP_POSITION: &str = "position";
-
-/// Property keyword for absolute/fixed `(top, right, bottom, left)` inset tuple.
-pub(crate) const PROP_INSET: &str = "inset";
-
-/// Property keyword for explicit width.
-pub(crate) const PROP_WIDTH: &str = "width";
-
-/// Property keyword for explicit height.
-pub(crate) const PROP_HEIGHT: &str = "height";
-
-/// Property keyword for minimum width constraint.
-pub(crate) const PROP_MIN_WIDTH: &str = "min_width";
-
-/// Property keyword for minimum height constraint.
-pub(crate) const PROP_MIN_HEIGHT: &str = "min_height";
-
-/// Property keyword for maximum width constraint.
-pub(crate) const PROP_MAX_WIDTH: &str = "max_width";
-
-/// Property keyword for maximum height constraint.
-pub(crate) const PROP_MAX_HEIGHT: &str = "max_height";
-
-/// Property keyword for aspect ratio constraint.
-pub(crate) const PROP_ASPECT_RATIO: &str = "aspect_ratio";
-
-/// Property keyword for uniform padding.
-pub(crate) const PROP_PADDING: &str = "padding";
-
-/// Property keyword for uniform margin.
-pub(crate) const PROP_MARGIN: &str = "margin";
-
-/// Property keyword for child gap.
-pub(crate) const PROP_GAP: &str = "gap";
-
-/// Property keyword for background color.
-pub(crate) const PROP_BACKGROUND: &str = "background";
-
-/// Property keyword for linear gradient fill.
-pub(crate) const PROP_GRADIENT: &str = "gradient";
-
-/// Property keyword for drop shadow.
-pub(crate) const PROP_SHADOW: &str = "shadow";
-
-/// Property keyword for focus ring border.
-pub(crate) const PROP_FOCUS_RING: &str = "focus_ring";
-
-/// Property keyword for cursor icon.
-pub(crate) const PROP_CURSOR: &str = "cursor";
-
-/// Property keyword for pointer hit-test participation mode.
-pub(crate) const PROP_POINTER_EVENTS: &str = "pointer_events";
-
-/// Property keyword for blocking scroll propagation to ancestor scroll views.
-pub(crate) const PROP_STOP_SCROLL_PROPAGATION: &str = "stop_scroll_propagation";
-
-/// Property keyword for blocking pointer/click event bubbling to ancestors.
-pub(crate) const PROP_STOP_EVENT_PROPAGATION: &str = "stop_event_propagation";
-
 /// Property keyword for keyboard focus participation boolean.
 pub(crate) const PROP_FOCUSABLE: &str = "focusable";
-
-/// Property keyword for foreground text color.
-pub(crate) const PROP_COLOR: &str = "color";
-
-/// Property keyword for uniform corner radius.
-pub(crate) const PROP_RADIUS: &str = "radius";
-
-/// Property keyword for border `(width, color)` tuple.
-pub(crate) const PROP_BORDER: &str = "border";
-
-/// Property keyword for cross-axis item alignment.
-pub(crate) const PROP_ALIGN: &str = "align";
-
-/// Property keyword for main-axis content justification.
-pub(crate) const PROP_JUSTIFY: &str = "justify";
-
-/// Property keyword for flex grow weight.
-pub(crate) const PROP_FLEX_GROW: &str = "flex_grow";
-
-/// Property keyword for flex shrink weight.
-pub(crate) const PROP_FLEX_SHRINK: &str = "flex_shrink";
-
-/// Property keyword for flex wrapping mode.
-pub(crate) const PROP_FLEX_WRAP: &str = "flex_wrap";
-
-/// Property keyword for overflow clipping or scrolling.
-pub(crate) const PROP_OVERFLOW: &str = "overflow";
-
-/// Property keyword for font size.
-pub(crate) const PROP_FONT_SIZE: &str = "font_size";
-
-/// Property keyword for font weight.
-pub(crate) const PROP_FONT_WEIGHT: &str = "font_weight";
-
-/// Property keyword for font family.
-pub(crate) const PROP_FONT_FAMILY: &str = "font_family";
-
-/// Property keyword for italic text slant.
-pub(crate) const PROP_ITALIC: &str = "italic";
-
-/// Property keyword for horizontal text alignment.
-pub(crate) const PROP_TEXT_ALIGN: &str = "text_align";
-
-/// Property keyword for text overflow strategy.
-pub(crate) const PROP_TEXT_OVERFLOW: &str = "text_overflow";
-
-/// Property keyword for enabling or disabling native text selection.
-pub(crate) const PROP_SELECTABLE: &str = "selectable";
-
-/// Property keyword for text selection highlight color.
-pub(crate) const PROP_SELECTION_COLOR: &str = "selection_color";
-
-/// Property keyword for z-index.
-pub(crate) const PROP_Z_INDEX: &str = "z_index";
-
-/// Property keyword for node opacity.
-pub(crate) const PROP_OPACITY: &str = "opacity";
-
-/// Property keyword for grid column count.
-pub(crate) const PROP_COLUMNS: &str = "columns";
 
 /// Property keyword for click callback.
 pub(crate) const PROP_ON_CLICK: &str = "on_click";
@@ -298,54 +214,13 @@ pub(crate) const METHOD_CARD: &str = "card";
 /// Default component fluent method name for generic nested children.
 pub(crate) const METHOD_CHILD: &str = "child";
 
-/// Complete list of supported properties inside `view!` elements for typo diagnostics.
+/// Complete list of supported non-style properties inside `view!` elements for typo diagnostics.
 pub(crate) const KNOWN_VIEW_PROPS: &[&str] = &[
     PROP_STYLE,
     PROP_BIND_STYLE,
     PROP_BIND_CHILDREN,
     PROP_NODE_REF,
-    PROP_DISPLAY,
-    PROP_POSITION,
-    PROP_INSET,
-    PROP_WIDTH,
-    PROP_HEIGHT,
-    PROP_MIN_WIDTH,
-    PROP_MIN_HEIGHT,
-    PROP_MAX_WIDTH,
-    PROP_MAX_HEIGHT,
-    PROP_ASPECT_RATIO,
-    PROP_PADDING,
-    PROP_MARGIN,
-    PROP_GAP,
-    PROP_BACKGROUND,
-    PROP_GRADIENT,
-    PROP_SHADOW,
-    PROP_FOCUS_RING,
-    PROP_CURSOR,
-    PROP_POINTER_EVENTS,
-    PROP_STOP_SCROLL_PROPAGATION,
-    PROP_STOP_EVENT_PROPAGATION,
     PROP_FOCUSABLE,
-    PROP_COLOR,
-    PROP_RADIUS,
-    PROP_BORDER,
-    PROP_ALIGN,
-    PROP_JUSTIFY,
-    PROP_FLEX_GROW,
-    PROP_FLEX_SHRINK,
-    PROP_FLEX_WRAP,
-    PROP_OVERFLOW,
-    PROP_FONT_SIZE,
-    PROP_FONT_WEIGHT,
-    PROP_FONT_FAMILY,
-    PROP_ITALIC,
-    PROP_TEXT_ALIGN,
-    PROP_TEXT_OVERFLOW,
-    PROP_SELECTABLE,
-    PROP_SELECTION_COLOR,
-    PROP_Z_INDEX,
-    PROP_OPACITY,
-    PROP_COLUMNS,
     PROP_ON_CLICK,
     PROP_ON_CHANGE,
     PROP_ON_SCROLL,
@@ -381,6 +256,26 @@ pub(crate) const KNOWN_VIEW_PROPS: &[&str] = &[
 
 /// Error message when a caller passes a legacy explicit context argument to `view!(ctx, ...)` or `view!(in ctx, ...)`.
 pub(crate) const ERR_LEGACY_VIEW_CTX: &str = "view! manages Context automatically; remove explicit `ctx` / `in ctx,` and wrap external scenes in `with_context(ctx, || view! { ... })`";
+
+/// Error message when a semicolon appears inside `view!` where newline-separated entries are expected.
+pub(crate) const ERR_VIEW_UNEXPECTED_SEMI: &str = "unexpected `;` in `view!` — separate properties and child nodes with newlines without semicolons";
+
+/// Error message when the removed `col` alias tag is used in `view!`.
+pub(crate) const ERR_TAG_COL_REMOVED: &str =
+    "tag `col` is removed in `view!` — use `column { ... }` instead";
+
+/// Error message prefix when a style property is written loosely on a `view!` element instead of inside `style: { ... }`.
+pub(crate) const ERR_LOOSE_STYLE_PROP_PREFIX: &str = "style property";
+
+/// Error message when an unsupported property is placed on a transparent `fragment` element.
+pub(crate) const ERR_FRAGMENT_PROP_FORBIDDEN: &str = "`fragment` is a transparent grouping container and only supports `node_ref:` and `bind_children:`";
+
+/// Error message when `bind_children:` is placed on a non-container element.
+pub(crate) const ERR_BIND_CHILDREN_CONTAINER_ONLY: &str = "`bind_children:` is only valid on container elements (`view`, `row`, `column`, `grid`, `scroll`, `portal`, `fragment`)";
+
+/// Error message when `slot` or `page_slot` specifies both `fallback:` and inline children.
+pub(crate) const ERR_SLOT_FALLBACK_CONFLICT: &str =
+    "`fallback:` cannot be combined with inline fallback children on `slot` / `page_slot`";
 
 /// Error message when `image` lacks a `source` property.
 pub(crate) const ERR_IMAGE_MISSING_SOURCE: &str =

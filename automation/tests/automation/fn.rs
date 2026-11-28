@@ -557,3 +557,198 @@ fn ai_schema_hooks_gestures_clear_input_a11y_and_reactive_telemetry_work() {
     let _: FrameStats = auto.set_fps_limit(Some(60)).unwrap();
     assert_eq!(auto.app_ref().fps_limit(), Some(60));
 }
+
+#[test]
+fn ai_schema_v2_identity_unmeasured_pixel_redaction_subtree_projection_and_delta_work() {
+    let (mut app_a, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount(
+        OrderFixtureConfig::default().with_secret_api_token("sk_live_alpha_11111"),
+    )
+    .unwrap();
+    let cap_a: AiSameFrameCapture = AiSchemaProtocol::capture_same_frame(&app_a, true, true, None);
+    assert!(cap_a.get_synced());
+    assert_eq!(
+        cap_a.get_capture_source_kind(),
+        AiCaptureSource::SoftwareBuffer
+    );
+    assert!(cap_a.get_asset_version() > 0);
+    assert!(!cap_a.get_logical_tree().is_empty());
+    assert!(!cap_a.get_paint_tree().is_empty());
+    assert!(!cap_a.get_masked_regions().is_empty());
+    assert_eq!(
+        cap_a.get_masked_regions()[0].get_reason().as_str(),
+        "password_input"
+    );
+    let (app_b, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount(
+        OrderFixtureConfig::default().with_secret_api_token("sk_live_omega_99999"),
+    )
+    .unwrap();
+    let cap_b: AiSameFrameCapture = AiSchemaProtocol::capture_same_frame(&app_b, true, true, None);
+    assert_eq!(cap_a.rgba_fnv1a_value(), cap_b.rgba_fnv1a_value());
+    let auto: UiAutomator<'_> = UiAutomator::new(&mut app_a);
+    let by_comp: Vec<AiLayoutNode> = auto.query_all(&UiSelector::component_key("OrderRow"));
+    assert!(by_comp.len() >= 6);
+    let by_row: Vec<AiLayoutNode> = auto.query_all(&UiSelector::row_key("demo-001"));
+    assert!(!by_row.is_empty());
+    assert_eq!(by_row[0].row_key_value(), Some("demo-001"));
+    assert_eq!(by_row[0].component_key_value(), Some("OrderRow"));
+    assert!(by_row[0].source_location_value().is_some());
+    assert!(
+        auto.query_all(&UiSelector::test_id(ORDER_TEST_ID_ROW_UNMOUNTED))
+            .is_empty()
+    );
+    let mut stack: Vec<&AiLayoutNode> = vec![cap_a.get_snapshot().root_layout_node().unwrap()];
+    let mut unmounted: Vec<&AiLayoutNode> = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if cur.test_id_value() == Some(ORDER_TEST_ID_ROW_UNMOUNTED) {
+            unmounted.push(cur);
+        }
+        for child in cur.get_children().iter() {
+            stack.push(child);
+        }
+    }
+    assert_eq!(unmounted.len(), 1);
+    assert_eq!(unmounted[0].get_layout_state(), AiLayoutState::Unmeasured);
+    assert_eq!(unmounted[0].get_screen_bounds().get_width(), 0.0);
+    assert_eq!(unmounted[0].row_key_value(), Some("demo-099"));
+    let list_nodes: Vec<AiLayoutNode> = auto.query_all(&UiSelector::test_id(ORDER_TEST_ID_LIST));
+    assert_eq!(list_nodes.len(), 1);
+    assert!(list_nodes[0].virtual_list_value().is_some());
+    assert!(
+        list_nodes[0]
+            .get_layout_constraints()
+            .get_physical_bounds()
+            .get_width()
+            > 0.0
+    );
+    let sub_resp: AiSchemaResponse = AiSchemaProtocol::handle(
+        &mut app_a,
+        AiSchemaRequest::QuerySubtree {
+            root_selector: UiSelector::test_id(ORDER_TEST_ID_LIST),
+            max_depth: Some(1),
+            fields: vec!["test_id".to_string(), "row_key".to_string()],
+        },
+    );
+    assert!(sub_resp.get_ok());
+    let sub_val: Value = sub_resp.get_data().clone();
+    assert_eq!(sub_val.get("truncated"), Some(&json!(true)));
+    assert!(sub_val.get("root").is_some());
+    let proj_resp: AiSchemaResponse = AiSchemaProtocol::handle(
+        &mut app_a,
+        AiSchemaRequest::QueryNodesProjected {
+            selector: UiSelector::component_key("OrderRow"),
+            fields: vec!["test_id".to_string(), "row_key".to_string()],
+            limit: 2,
+            offset: 0,
+        },
+    );
+    assert!(proj_resp.get_ok());
+    let proj_items: &Vec<Value> = proj_resp.get_data().as_array().unwrap();
+    assert_eq!(proj_items.len(), 2);
+    assert!(proj_items[0].get("test_id").is_some());
+    assert!(proj_items[0].get("paint_style").is_none());
+    let mut tracker: AiDeltaTracker = AiDeltaTracker::default();
+    let d0: AiRevisionDelta = tracker.diff(&app_a, 0, &[]);
+    assert!(d0.get_requires_full_snapshot());
+    let rev1: u64 = d0.get_to_revision();
+    let d_noop: AiRevisionDelta = tracker.diff(&app_a, rev1, &[]);
+    assert!(!d_noop.get_requires_full_snapshot());
+    assert!(d_noop.get_added().is_empty());
+    assert!(d_noop.get_updated().is_empty());
+    assert!(d_noop.get_removed().is_empty());
+    let mut auto_click: UiAutomator<'_> = UiAutomator::new(&mut app_a);
+    let _: FrameStats = auto_click
+        .click(&UiSelector::test_id(ORDER_TEST_ID_ROW_DEMO_001_OPEN))
+        .unwrap();
+    let d_after: AiRevisionDelta = tracker.diff(&app_a, rev1, &[]);
+    assert!(!d_after.get_requires_full_snapshot());
+    assert!(
+        !d_after.get_added().is_empty()
+            || !d_after.get_updated().is_empty()
+            || !d_after.get_removed().is_empty()
+    );
+}
+
+#[test]
+fn dev_bridge_enforces_loopback_session_capabilities_and_coalesced_observations() {
+    let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    {
+        let rejected_non_loopback: DevAutomationBridge =
+            DevAutomationBridge::start_read_only("0.0.0.0:0");
+        assert!(rejected_non_loopback.bound_address().is_none());
+        let clock: Arc<AtomicU64> = Arc::new(AtomicU64::new(1_000));
+        let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0")
+            .with_session_clock(Arc::clone(&clock));
+        let addr: String = bridge.bound_address().unwrap().to_string();
+        let ro_session: DevBridgeSession =
+            bridge.issue_session("sess-ro", "tok-ro-1", DevBridgeCapability::ReadOnly, 60);
+        let act_session: DevBridgeSession =
+            bridge.issue_session("sess-act", "tok-act-1", DevBridgeCapability::ReadAndAct, 10);
+        let action_json: &str =
+            r#"{"kind":"Click","selector":{"type":"ByA11yLabel","value":"Increment Action"}}"#;
+        let anon_req: String = format!(
+            "POST /ai/action HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            action_json.len(),
+            action_json
+        );
+        let anon_reply: String =
+            send_http_and_poll(&addr, anon_req.into_bytes(), &mut bridge, &mut app);
+        assert!(anon_reply.contains("401 Unauthorized"));
+        assert!(anon_reply.contains(DEV_BRIDGE_ERR_UNAUTHORIZED));
+        let ro_req: String = format!(
+            "POST /ai/action HTTP/1.1\r\nHost: localhost\r\nX-Euv-Session-Token: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            ro_session.get_token(),
+            action_json.len(),
+            action_json
+        );
+        let ro_reply: String =
+            send_http_and_poll(&addr, ro_req.into_bytes(), &mut bridge, &mut app);
+        assert!(ro_reply.contains("403 Forbidden"));
+        assert!(ro_reply.contains(DEV_BRIDGE_ERR_ACTION_FORBIDDEN));
+        let act_req: String = format!(
+            "POST /ai/action HTTP/1.1\r\nHost: localhost\r\nX-Euv-Session-Token: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            act_session.get_token(),
+            action_json.len(),
+            action_json
+        );
+        let act_reply: String =
+            send_http_and_poll(&addr, act_req.into_bytes(), &mut bridge, &mut app);
+        assert!(act_reply.contains("200 OK"));
+        assert!(act_reply.contains(r#""ok":true"#));
+        clock.store(1_020, Ordering::Release);
+        let exp_req: String = format!(
+            "POST /ai/action HTTP/1.1\r\nHost: localhost\r\nX-Euv-Session-Token: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            act_session.get_token(),
+            action_json.len(),
+            action_json
+        );
+        let exp_reply: String =
+            send_http_and_poll(&addr, exp_req.into_bytes(), &mut bridge, &mut app);
+        assert!(exp_reply.contains("401 Unauthorized"));
+        assert!(exp_reply.contains(DEV_BRIDGE_ERR_SESSION_EXPIRED));
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: u64 = bridge.publish_observation(&app, false);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: u64 = bridge.publish_observation(&app, false);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: u64 = bridge.publish_observation(&app, false);
+        assert!(bridge.observation_seq() >= 3);
+        let mut client: TcpStream = TcpStream::connect(&addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        client
+            .write_all(b"GET /ai/observation HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut obs_reply: String = String::new();
+        let _: usize = client.read_to_string(&mut obs_reply).unwrap();
+        assert!(obs_reply.contains("200 OK"));
+        assert!(obs_reply.contains(r#""gap_detected":true"#));
+        assert!(obs_reply.contains(r#""dropped_since_last_read":2"#));
+    }
+    #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+    {
+        let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0");
+        assert_eq!(bridge.poll(&mut app), 0);
+    }
+}

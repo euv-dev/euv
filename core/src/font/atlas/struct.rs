@@ -72,4 +72,49 @@ pub struct GlyphAtlas {
     #[get_mut(skip)]
     #[set(pub(crate))]
     pub(crate) slots_pinned: bool,
+    /// Active DPI scale IEEE-754 bits bound to currently rasterized atlas bitmaps (`0` before first bind).
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) active_dpi_scale_bits: u32,
+    /// Active anti-aliasing policy bound to currently rasterized atlas bitmaps.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) active_aa_mode: AntialiasingMode,
+    /// Active font fallback chain revision bound to currently rasterized atlas bitmaps.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) font_chain_revision: u64,
+    /// Current in-flight GPU submission fence tagged onto touched glyph entries.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) active_fence_id: u64,
+    /// Highest GPU submission fence known to have completed on the device.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) completed_fence_id: u64,
+    /// Per-entry last-referenced GPU fence identifier aligned 1:1 with `entries` for fence-deferred reclamation.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) entry_fence_ids: Vec<u64>,
+    /// Evicted glyph bitmap allocations waiting for `(retire_fence_id, byte_size)` GPU fence completion.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pending_reclaim: Vec<(u64, usize)>,
+    /// Aggregate bytes currently awaiting GPU fence completion before final release.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pending_reclaim_bytes: usize,
+    /// Cumulative count of evicted glyph allocations reclaimed after GPU fence completion.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) reclaimed_entries: u64,
 }

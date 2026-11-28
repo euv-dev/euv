@@ -41,10 +41,12 @@ impl EuvPageContainer {
         let Self { children, .. } = self;
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                max_width: Length::Px(max_w)
-                padding: Edges::all(SPACE_XL)
-                gap: SPACE_LG
+                style: {
+                    width: Length::Percent(100.0)
+                    max_width: Length::Px(max_w)
+                    padding: Edges::all(SPACE_XL)
+                    gap: SPACE_LG
+                }
             }
         };
         if !children.is_empty() {
@@ -96,18 +98,22 @@ impl EuvPanel {
         } = self;
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_SM
-                background: p.get_muted()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                    background: p.get_muted()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
                 if !title.is_empty() {
                     text {
-                        font_size: 14.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
+                        style: {
+                            font_size: 14.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
                         { title.as_str() }
                     }
                 }
@@ -194,8 +200,10 @@ impl EuvSpace {
         let Self { children, .. } = self;
         let root: NodeId = view! {
             view {
-                style: base
-                gap: gap
+                style: {
+                    base
+                    gap: gap
+                }
             }
         };
         if !children.is_empty() {
@@ -244,9 +252,11 @@ impl EuvGrid {
         let Self { children, .. } = self;
         let root: NodeId = view! {
             grid {
-                columns: cols
-                width: Length::Percent(100.0)
-                gap: gap
+                style: {
+                    columns: cols
+                    width: Length::Percent(100.0)
+                    gap: gap
+                }
             }
         };
         if !children.is_empty() {
@@ -299,17 +309,18 @@ impl EuvScrollArea {
         scroll_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column);
-        scroll_st.get_mut_paint().set_stop_scroll_propagation(true);
         let root: NodeId = view! {
             scroll {
-                style: scroll_st
-                width: Length::Percent(100.0)
-                height: Length::Px(h)
-                padding: Edges::all(SPACE_SM)
-                gap: SPACE_SM
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
+                style: {
+                    scroll_st
+                    width: Length::Percent(100.0)
+                    height: Length::Px(h)
+                    padding: Edges::all(SPACE_SM)
+                    gap: SPACE_SM
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                }
             }
         };
         let mut ctx: Context = current_context();
@@ -355,19 +366,27 @@ impl EuvSplitter {
         let secondary: NodeId = self.get_secondary();
         view! {
             row {
-                width: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                }
                 column {
-                    width: Length::Percent(ratio)
-                    padding: Edges::all(SPACE_SM)
+                    style: {
+                        width: Length::Percent(ratio)
+                        padding: Edges::all(SPACE_SM)
+                    }
                     { primary }
                 }
                 view {
-                    width: Length::Px(4.0)
-                    background: p.get_border()
+                    style: {
+                        width: Length::Px(4.0)
+                        background: p.get_border()
+                    }
                 }
                 column {
-                    flex_grow: 1.0
-                    padding: Edges::all(SPACE_SM)
+                    style: {
+                        flex_grow: 1.0
+                        padding: Edges::all(SPACE_SM)
+                    }
                     { secondary }
                 }
             }
@@ -415,23 +434,29 @@ impl EuvNavbar {
         let mut actions_row: NodeId = NodeId::default();
         let root: NodeId = view! {
             row {
-                width: Length::Percent(100.0)
-                height: Length::Px(MOBILE_HEADER_HEIGHT)
-                padding: Edges::symmetric(SPACE_SM, SPACE_LG)
-                justify: JustifyContent::SpaceBetween
-                align: AlignItems::Center
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(MOBILE_HEADER_HEIGHT)
+                    padding: Edges::symmetric(SPACE_SM, SPACE_LG)
+                    justify: JustifyContent::SpaceBetween
+                    align: AlignItems::Center
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                }
                 text {
-                    font_size: 16.0
-                    font_weight: FontWeight::Bold
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 16.0
+                        font_weight: FontWeight::Bold
+                        color: p.get_foreground()
+                    }
                     { brand.as_str() }
                 }
                 row {
                     node_ref: actions_row
-                    align: AlignItems::Center
-                    gap: SPACE_SM
+                    style: {
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                    }
                 }
             }
         };
@@ -463,14 +488,18 @@ impl EuvFooter {
         let Self { text, .. } = self;
         view! {
             row {
-                width: Length::Percent(100.0)
-                padding: Edges::symmetric(SPACE_MD, SPACE_LG)
-                justify: JustifyContent::Center
-                background: p.get_muted()
-                border: (g.get_border_width(), p.get_border())
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::symmetric(SPACE_MD, SPACE_LG)
+                    justify: JustifyContent::Center
+                    background: p.get_muted()
+                    border: (g.get_border_width(), p.get_border())
+                }
                 text {
-                    font_size: 12.0
-                    color: p.get_muted_foreground()
+                    style: {
+                        font_size: 12.0
+                        color: p.get_muted_foreground()
+                    }
                     { text.as_str() }
                 }
             }
@@ -519,13 +548,15 @@ impl EuvButtonGroup {
         let row_gap: f32 = if wrap_fill { SPACE_SM } else { SPACE_XS };
         let root: NodeId = view! {
             row {
-                width: if wrap_fill { Length::Percent(100.0) } else { Length::Auto }
-                flex_wrap: FlexWrap::Wrap
-                align: AlignItems::Center
-                gap: row_gap
-                padding: Edges::all(SPACE_XS)
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
+                style: {
+                    width: if wrap_fill { Length::Percent(100.0) } else { Length::Auto }
+                    flex_wrap: FlexWrap::Wrap
+                    align: AlignItems::Center
+                    gap: row_gap
+                    padding: Edges::all(SPACE_XS)
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                }
             }
         };
         if !children.is_empty() {
@@ -625,11 +656,13 @@ impl EuvToggle {
                 bind_style: toggle_style
                 on_click: on_toggle
                 text {
-                    font_size: 13.0
-                    font_weight: FontWeight::Medium
-                    color: p.get_foreground()
-                    text_align: TextAlign::Center
-                    text_overflow: TextOverflow::Ellipsis
+                    style: {
+                        font_size: 13.0
+                        font_weight: FontWeight::Medium
+                        color: p.get_foreground()
+                        text_align: TextAlign::Center
+                        text_overflow: TextOverflow::Ellipsis
+                    }
                     { label.as_str() }
                 }
             }

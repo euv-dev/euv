@@ -184,6 +184,79 @@ impl SkeletonRig3D {
         idx
     }
 
+    /// Samples normalized local joint transforms at `time_secs` for `clip` into a `SkeletonPoseSnapshot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Skeleton rig reference.
+    /// - `&AnimationClip3D` - Active animation clip.
+    /// - `f32` - Playback timestamp in seconds.
+    /// - `bool` - Whether this sample represents a discontinuous animation cut.
+    ///
+    /// # Returns
+    ///
+    /// - `SkeletonPoseSnapshot` - Immutable local joint pose snapshot suitable for render-time interpolation.
+    #[must_use]
+    pub fn sample_pose_snapshot(
+        &self,
+        clip: &AnimationClip3D,
+        time_secs: f32,
+        cut: bool,
+    ) -> SkeletonPoseSnapshot {
+        let t: f32 = clip.normalize_time(time_secs);
+        let joints: &[SkeletonJoint3D] = self.get_joints().as_slice();
+        let mut locals: Vec<Transform3D> = joints
+            .iter()
+            .map(SkeletonJoint3D::get_rest_transform)
+            .collect();
+        for track in clip.get_tracks().iter() {
+            let j: usize = track.get_joint_index();
+            if j < locals.len() {
+                locals[j] = track.sample(t, locals[j]);
+            }
+        }
+        SkeletonPoseSnapshot {
+            joint_transforms: locals,
+            cut,
+        }
+    }
+
+    /// Evaluates hierarchical world-space `Mat4` joint palettes from an interpolated `SkeletonPoseSnapshot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Skeleton rig reference.
+    /// - `&SkeletonPoseSnapshot` - Local joint pose snapshot (e.g. interpolated between two fixed steps).
+    /// - `Transform3D` - Interpolated root world transform of the animated actor.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<Mat4>` - World-space bone matrices indexed by joint id.
+    #[must_use]
+    pub fn evaluate_world_matrices(
+        &self,
+        pose: &SkeletonPoseSnapshot,
+        root_world: Transform3D,
+    ) -> Vec<Mat4> {
+        let joints: &[SkeletonJoint3D] = self.get_joints().as_slice();
+        let locals: &[Transform3D] = pose.get_joint_transforms().as_slice();
+        let root_m: Mat4 = root_world.to_mat4();
+        let mut world: Vec<Mat4> = Vec::with_capacity(joints.len());
+        for (idx, joint) in joints.iter().enumerate() {
+            let local_tr: Transform3D = locals
+                .get(idx)
+                .copied()
+                .unwrap_or_else(|| joint.get_rest_transform());
+            let local_m: Mat4 = local_tr.to_mat4();
+            let parent_m: Mat4 = match joint.parent_index() {
+                Some(p) if p < world.len() => world[p],
+                _ => root_m,
+            };
+            world.push(parent_m.mul(local_m));
+        }
+        world
+    }
+
     /// Evaluates hierarchical world-space `Mat4` joint palettes at `time_secs` for `clip`.
     ///
     /// # Arguments
@@ -203,28 +276,7 @@ impl SkeletonRig3D {
         time_secs: f32,
         root_world: Transform3D,
     ) -> Vec<Mat4> {
-        let t: f32 = clip.normalize_time(time_secs);
-        let joints: &[SkeletonJoint3D] = self.get_joints().as_slice();
-        let mut locals: Vec<Transform3D> = joints
-            .iter()
-            .map(SkeletonJoint3D::get_rest_transform)
-            .collect();
-        for track in clip.get_tracks().iter() {
-            let j: usize = track.get_joint_index();
-            if j < locals.len() {
-                locals[j] = track.sample(t, locals[j]);
-            }
-        }
-        let root_m: Mat4 = root_world.to_mat4();
-        let mut world: Vec<Mat4> = Vec::with_capacity(joints.len());
-        for (idx, joint) in joints.iter().enumerate() {
-            let local_m: Mat4 = locals[idx].to_mat4();
-            let parent_m: Mat4 = match joint.parent_index() {
-                Some(p) if p < world.len() => world[p],
-                _ => root_m,
-            };
-            world.push(parent_m.mul(local_m));
-        }
-        world
+        let pose: SkeletonPoseSnapshot = self.sample_pose_snapshot(clip, time_secs, false);
+        self.evaluate_world_matrices(&pose, root_world)
     }
 }

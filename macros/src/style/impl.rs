@@ -47,9 +47,9 @@ impl Parse for StyleBlockInput {
     }
 }
 
-/// Parser for `TokenBlockInput`.
-impl Parse for TokenBlockInput {
-    /// Parses `vis NAME: Type = expr;` token entries.
+/// Parser for `DesignTokenBlockInput`.
+impl Parse for DesignTokenBlockInput {
+    /// Parses `vis [const] NAME: Type = expr;` design token entries.
     ///
     /// # Arguments
     ///
@@ -57,9 +57,9 @@ impl Parse for TokenBlockInput {
     ///
     /// # Returns
     ///
-    /// - `Result<Self>` - Parsed token definitions.
+    /// - `Result<Self>` - Parsed design token definitions.
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let mut entries: Vec<TokenEntry> = Vec::new();
+        let mut entries: Vec<DesignTokenEntry> = Vec::new();
         while !input.is_empty() {
             let vis: Visibility = input.parse()?;
             let _: Option<Token![const]> = input.parse()?;
@@ -69,7 +69,7 @@ impl Parse for TokenBlockInput {
             let _: Token![=] = input.parse()?;
             let value: Expr = input.parse()?;
             let _: Option<Token![;]> = input.parse()?;
-            entries.push(TokenEntry {
+            entries.push(DesignTokenEntry {
                 vis,
                 name,
                 ty,

@@ -29,20 +29,24 @@ where
     };
     view! {
         row {
-            width: Length::Px(26.0)
-            height: Length::Px(26.0)
-            justify: JustifyContent::Center
-            align: AlignItems::Center
-            radius: g.get_radius_sm()
-            background: p.get_muted().multiply_alpha(0.55)
-            border: (1.0, p.get_border())
-            cursor: CursorIcon::Pointer
+            style: {
+                width: Length::Px(26.0)
+                height: Length::Px(26.0)
+                justify: JustifyContent::Center
+                align: AlignItems::Center
+                radius: g.get_radius_sm()
+                background: p.get_muted().multiply_alpha(0.55)
+                border: (1.0, p.get_border())
+                cursor: CursorIcon::Pointer
+            }
             role: A11yRole::Button
             a11y_label: a11y_label.to_string()
             on_click: on_click
             canvas {
-                width: Length::Px(13.0)
-                height: Length::Px(13.0)
+                style: {
+                    width: Length::Px(13.0)
+                    height: Length::Px(13.0)
+                }
                 painter: paint_icon
             }
         }

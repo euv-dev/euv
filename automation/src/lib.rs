@@ -9,6 +9,7 @@
 mod dev_gate;
 mod driver;
 mod e2e;
+mod fixture;
 mod schema;
 mod selector;
 
@@ -16,30 +17,34 @@ mod selector;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {dev_gate::*, driver::*, e2e::*, schema::*, selector::*};
+pub use {dev_gate::*, driver::*, e2e::*, fixture::*, schema::*, selector::*};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 use std::{
-    cell::{BorrowMutError, RefCell},
-    collections::HashMap,
+    cell::{BorrowMutError, RefCell, RefMut},
+    collections::{HashMap, HashSet},
     fmt::{self, Formatter},
     rc::Rc,
     str::from_utf8,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 use std::{
     io::{self, ErrorKind, Read, Write},
     mem::take,
     net::{SocketAddr, TcpListener, TcpStream},
-    str::SplitWhitespace,
+    str::{Lines, SplitWhitespace},
     sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize},
         mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
     },
     thread::{self, Builder, JoinHandle, sleep},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(test)]
@@ -48,5 +53,5 @@ use {
     euv::*,
     lombok_macros::{CustomDebug, Data, New},
     serde::{Deserialize, Serialize},
-    serde_json::{Error, Value, from_str, to_string, to_string_pretty, to_value},
+    serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty, to_value},
 };

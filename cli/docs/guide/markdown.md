@@ -26,8 +26,7 @@ Headings `h2` and `h3` appear in the right anchor TOC automatically. `h1`,
 Underlined text is also recognized as a heading. `=` underlines map
 to `h1` and `-` underlines map to `h2`.
 
-Setext h1
-=========
+# Setext h1
 
 Setext h2
 
@@ -43,15 +42,15 @@ becomes the element id and the anchor permalink
 
 **Bold**, _italic_, ~~strikethrough~~, and `inline code` are supported.
 
-Bold and italic can nest: ***bold italic***, **bold with `inline code` inside**, and
+Bold and italic can nest: **_bold italic_**, **bold with `inline code` inside**, and
 _a mix of `code` and emphasis_.
 
-Underscores work for italic too: _italic_, __bold__, and
-*combined with asterisks like **this***.
+Underscores work for italic too: _italic_, **bold**, and
+_combined with asterisks like **this**_.
 
 Inline formatting can also nest with strikethrough:
 **~~bold strikethrough~~**, _~~italic strikethrough~~_, and
-***~~bold italic strikethrough~~***.
+**_~~bold italic strikethrough~~_**.
 
 Inline code spans can contain a backtick when wrapped in a longer
 fence: ``code with `backtick` inside`` renders as one span.
@@ -89,21 +88,23 @@ space).
 Mixing an ordered list with a task sublist:
 
 1. Plan
-  - [x] Outline
-  - [ ] Draft
+
+- [x] Outline
+- [ ] Draft
 
 2. Review
-  - [x] Self-review
-  - [ ] Peer review
+
+- [x] Self-review
+- [ ] Peer review
 
 ## Tables
 
 | Feature           | VuePress | euv-docs | Notes                               |
 | :---------------- | :------: | -------: | ----------------------------------- |
-| Frontmatter       |    ✅     |        ✅ | parsed at build time                |
-| Custom containers |    ✅     |        ✅ | `::: tip / warning / danger / note` |
-| Anchor TOC        |    ✅     |        ✅ | h2 + h3 only                        |
-| Table alignment   |    ✅     |        ✅ | left / center / right               |
+| Frontmatter       |    ✅    |       ✅ | parsed at build time                |
+| Custom containers |    ✅    |       ✅ | `::: tip / warning / danger / note` |
+| Anchor TOC        |    ✅    |       ✅ | h2 + h3 only                        |
+| Table alignment   |    ✅    |       ✅ | left / center / right               |
 
 Use a backslash to escape a literal pipe inside a cell: `col \| with pipe`
 renders as `col | with pipe`.
@@ -248,7 +249,7 @@ Three or more of `-`, `_`, or `*` on a line:
 - [Jump to Setext headings](#setext-h1)
 - [Jump to custom heading id](#custom-heading-id)
 - [Mail link](mailto:nobody@example.com)
-- [Link with title](https://github.com/euv-dev/euv "euv repository on GitHub")
+- [Link with title](https://github.com/euv-dev/euv 'euv repository on GitHub')
 
 Bare URLs and email addresses are autolinked: <https://github.com/euv-dev/euv>
 and <nobody@example.com> render as clickable links without any
@@ -260,8 +261,8 @@ The [euv repo][euv-repo] and [its issue tracker][euv-issues] both live
 on GitHub. Reusing the same id multiple times is fine: see [the euv
 repo][euv-repo] again.
 
-[euv-repo]: https://github.com/euv-dev/euv "euv on GitHub"
-[euv-issues]: https://github.com/euv-dev/euv/issues "issue tracker"
+[euv-repo]: https://github.com/euv-dev/euv 'euv on GitHub'
+[euv-issues]: https://github.com/euv-dev/euv/issues 'issue tracker'
 
 ## Footnotes
 
@@ -271,7 +272,8 @@ The definition syntax is `[^name]: body`, and the reference is
 generate a footnote list — the definition is rendered as a blockquote
 prefixed with the id, and the reference shows the literal `[^name]`.
 
-[^syntax]: This is the footnote body. It can contain **formatting**,
+[^syntax]:
+    This is the footnote body. It can contain **formatting**,
     `inline code`, and even multiple paragraphs.
 
     A second paragraph inside the same footnote is supported.
@@ -310,7 +312,7 @@ A block of raw HTML passes through verbatim:
 
 <div style="border: 1px dashed currentColor; padding: 8px 12px;">
 
-  This block is rendered as raw HTML, not markdown.
+This block is rendered as raw HTML, not markdown.
 
 </div>
 

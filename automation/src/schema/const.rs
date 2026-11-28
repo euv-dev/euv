@@ -7,6 +7,36 @@ pub const AI_SCHEMA_V2_PROTOCOL_VERSION: &str = "euv.ai.schema.v2";
 /// Canonical redaction marker replacing sensitive input or secret-keyed node content in AI snapshots.
 pub const AI_SCHEMA_REDACTED_VALUE: &str = "[REDACTED]";
 
+/// Canonical same-frame capture source identifier for CPU software framebuffer capture.
+pub const AI_CAPTURE_SOURCE_SOFTWARE_BUFFER: &str = "software_buffer";
+
+/// Canonical same-frame capture source identifier for GPU readback capture.
+pub const AI_CAPTURE_SOURCE_GPU_READBACK: &str = "gpu_readback";
+
+/// Canonical same-frame capture source identifier for OS window capture.
+pub const AI_CAPTURE_SOURCE_OS_WINDOW: &str = "os_window";
+
+/// Canonical same-frame capture source identifier when frame pixels cannot be verified synchronized.
+pub const AI_CAPTURE_SOURCE_UNSYNCED: &str = "unsynced";
+
+/// Actionability check result code indicating the target node is unique, visible, enabled, and receives hit-testing.
+pub const AI_ACTIONABILITY_OK: &str = "OK";
+
+/// Actionability check result code indicating zero visible nodes matched the locator.
+pub const AI_ACTIONABILITY_NOT_FOUND: &str = "LOCATOR_NOT_FOUND";
+
+/// Actionability check result code indicating more than one visible node matched the locator.
+pub const AI_ACTIONABILITY_AMBIGUOUS: &str = "AMBIGUOUS_LOCATOR";
+
+/// Actionability check result code indicating the target node is disabled.
+pub const AI_ACTIONABILITY_DISABLED: &str = "DISABLED";
+
+/// Actionability check result code indicating another layer or node occludes the target hit-test point.
+pub const AI_ACTIONABILITY_OCCLUDED: &str = "OCCLUDED";
+
+/// Actionability check result code indicating the target node is unmeasured without valid layout geometry.
+pub const AI_ACTIONABILITY_UNMEASURED: &str = "UNMEASURED";
+
 /// Formal JSON Schema specification describing `AiSchemaRequest`, `AiSchemaResponse`, and `AiRuntimeSnapshot`.
 pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -20,6 +50,7 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     "GET /snapshot",
     "GET /ai/snapshot",
     "GET /ai/snapshot/v2",
+    "GET /ai/observation",
     "GET /ai/a11y",
     "GET /ai/health",
     "POST /query",
@@ -34,6 +65,10 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     { "op": "SnapshotV2", "include_layout_tree": true, "include_rgba_hash": false },
     { "op": "AccessibilityTree" },
     { "op": "QueryNodes", "selector": { "type": "ByText", "value": "Overview" } },
+    { "op": "QueryNodesProjected", "selector": { "type": "ByComponentKey", "value": "OrderRow" }, "fields": ["test_id", "row_key", "screen_bounds"], "offset": 0, "limit": 20 },
+    { "op": "QuerySubtree", "root_selector": { "type": "ByTestId", "value": "orders.list" }, "max_depth": 3, "fields": [] },
+    { "op": "QueryDelta", "since_revision": 1, "fields": [] },
+    { "op": "CheckActionable", "selector": { "type": "ByTestId", "value": "orders.editor.save" } },
     { "op": "HitTest", "x": 100.0, "y": 108.0 },
     { "op": "ExecuteAction", "action": { "kind": "Click", "selector": { "type": "ByText", "value": "Forms" } } },
     { "op": "RunTestScript", "script": { "name": "smoke", "steps": [] } }
@@ -49,6 +84,8 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     "ByNodeIndex",
     "ByTestId",
     "ByStableKey",
+    "ByComponentKey",
+    "ByRowKey",
     "Interactive",
     "Nth",
     "All"
@@ -137,6 +174,35 @@ pub(crate) const POSITION_FIXED: &str = "Fixed";
 pub(crate) const OVERFLOW_VISIBLE: &str = "Visible";
 pub(crate) const OVERFLOW_HIDDEN: &str = "Hidden";
 pub(crate) const OVERFLOW_SCROLL: &str = "Scroll";
+pub(crate) const FLEX_DIR_ROW: &str = "Row";
+pub(crate) const FLEX_DIR_COLUMN: &str = "Column";
+pub(crate) const FLEX_DIR_ROW_REVERSE: &str = "RowReverse";
+pub(crate) const FLEX_DIR_COLUMN_REVERSE: &str = "ColumnReverse";
+pub(crate) const FLEX_WRAP_NO_WRAP: &str = "NoWrap";
+pub(crate) const FLEX_WRAP_WRAP: &str = "Wrap";
+pub(crate) const JUSTIFY_START: &str = "Start";
+pub(crate) const JUSTIFY_CENTER: &str = "Center";
+pub(crate) const JUSTIFY_END: &str = "End";
+pub(crate) const JUSTIFY_SPACE_BETWEEN: &str = "SpaceBetween";
+pub(crate) const JUSTIFY_SPACE_AROUND: &str = "SpaceAround";
+pub(crate) const JUSTIFY_SPACE_EVENLY: &str = "SpaceEvenly";
+pub(crate) const ALIGN_STRETCH: &str = "Stretch";
+pub(crate) const ALIGN_START: &str = "Start";
+pub(crate) const ALIGN_CENTER: &str = "Center";
+pub(crate) const ALIGN_END: &str = "End";
+pub(crate) const ALIGN_AUTO: &str = "Auto";
+pub(crate) const LENGTH_AUTO_LABEL: &str = "Auto";
+pub(crate) const FONT_FAMILY_SANS: &str = "Sans";
+pub(crate) const FONT_FAMILY_MONOSPACE: &str = "Monospace";
+pub(crate) const FONT_FAMILY_SERIF: &str = "Serif";
+pub(crate) const TEXT_ALIGN_LEFT: &str = "Left";
+pub(crate) const TEXT_ALIGN_CENTER: &str = "Center";
+pub(crate) const TEXT_ALIGN_RIGHT: &str = "Right";
+pub(crate) const TEXT_OVERFLOW_WRAP: &str = "Wrap";
+pub(crate) const TEXT_OVERFLOW_CLIP: &str = "Clip";
+pub(crate) const TEXT_OVERFLOW_ELLIPSIS: &str = "Ellipsis";
+pub(crate) const POINTER_EVENTS_AUTO: &str = "Auto";
+pub(crate) const POINTER_EVENTS_NONE: &str = "None";
 pub(crate) const WEIGHT_LIGHT: &str = "Light";
 pub(crate) const WEIGHT_NORMAL: &str = "Normal";
 pub(crate) const WEIGHT_MEDIUM: &str = "Medium";
@@ -178,17 +244,38 @@ pub(crate) const PLATFORM_IPAD_OS: &str = "IpadOs";
 pub(crate) const PLATFORM_MAC_OS: &str = "MacOs";
 pub(crate) const PLATFORM_WINDOWS: &str = "Windows";
 pub(crate) const PLATFORM_LINUX: &str = "Linux";
+pub(crate) const PLATFORM_HARMONY_OS: &str = "HarmonyOs";
+pub(crate) const PLATFORM_WEARABLE: &str = "Wearable";
+pub(crate) const PLATFORM_MINI_APP: &str = "MiniApp";
+pub(crate) const PLATFORM_QUICK_APP: &str = "QuickApp";
+pub(crate) const PLATFORM_TERMINAL: &str = "Terminal";
+pub(crate) const PLATFORM_TERMINAL_CLI: &str = "TerminalCli";
 pub(crate) const PLATFORM_HEADLESS: &str = "Headless";
 pub(crate) const HEX_LOWER_DIGITS: &[u8; 16] = b"0123456789abcdef";
+pub(crate) const ASCII_HASH_BYTE: u8 = b'#';
 pub(crate) const TEST_ID_HINT_PREFIX: &str = "test_id:";
 pub(crate) const KEY_HINT_PREFIX: &str = "key:";
+pub(crate) const COMPONENT_HINT_PREFIX: &str = "component:";
+pub(crate) const ROW_KEY_HINT_PREFIX: &str = "row_key:";
+pub(crate) const SOURCE_HINT_PREFIX: &str = "src:";
+pub(crate) const UNMEASURED_HINT_MARKER: &str = "state:unmeasured";
+pub(crate) const VIRTUAL_UNMOUNTED_HINT_MARKER: &str = "virtual:unmounted";
+pub(crate) const ROW_KEY_ORDERS_PREFIX: &str = "orders.row.";
 pub(crate) const CONTROL_RESULT_FIELD: &str = "control_result";
-pub(crate) const CAPTURE_SOURCE_SOFTWARE: &str = "software-framebuffer";
-pub(crate) const CAPTURE_SOURCE_HYBRID: &str = "hybrid-framebuffer";
-pub(crate) const CAPTURE_SOURCE_HARDWARE: &str = "hardware-readback";
-pub(crate) const CAPTURE_SOURCE_NONE: &str = "none";
+pub(crate) const REDACTION_REASON_PASSWORD: &str = "password_input";
+pub(crate) const REDACTION_REASON_SENSITIVE_KEY: &str = "sensitive_identifier";
+pub(crate) const REDACTION_MASK_RGBA: [u8; 4] = [0x18, 0x18, 0x1B, 0xFF];
+pub(crate) const FNV1A_OFFSET_BASIS_64: u64 = 0xcbf2_9ce4_8422_2325;
+pub(crate) const FNV1A_PRIME_64: u64 = 0x0100_0000_01b3;
 pub(crate) const DEFAULT_E2E_RUN_ID: &str = "dev-bridge-e2e";
 pub(crate) const DEFAULT_E2E_APP_BUILD: &str = "dev-local";
+pub(crate) const FIELD_CHILDREN: &str = "children";
+pub(crate) const ACTIONABILITY_DETAIL_OK: &str =
+    "target is unique, visible, enabled, and hit-tested";
+pub(crate) const ACTIONABILITY_DETAIL_ZERO: &str = "zero visible nodes matched selector";
+pub(crate) const ACTIONABILITY_DETAIL_DISABLED: &str = "target node is disabled";
+pub(crate) const ACTIONABILITY_DETAIL_UNMEASURED: &str = "target node is unmeasured";
+pub(crate) const ACTIONABILITY_DETAIL_NO_HIT: &str = "hit_test returned no node at target center";
 pub(crate) const SENSITIVE_KEY_TOKENS: &[&str] = &[
     "password",
     "passwd",

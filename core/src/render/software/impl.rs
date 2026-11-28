@@ -1029,6 +1029,56 @@ impl SoftwareRenderer {
             cached_scrim_luts: None,
             serial_dispatches: 0,
             parallel_dispatches: 0,
+            culled_occluded_commands: 0,
+            adaptive_parallel_threshold_pixels: ADAPTIVE_PARALLEL_DEFAULT_PIXELS,
+            adaptive_threshold_override: 0,
+            last_serial_us: 0,
+            last_parallel_us: 0,
+        }
+    }
+
+    /// Configures an explicit pixel-area threshold for serial-vs-parallel band dispatch (`None` re-enables adaptive tuning).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable software renderer.
+    /// - `Option<usize>` - Explicit minimum damaged pixel area before waking band workers, or `None` for automatic adaptation.
+    pub fn set_adaptive_parallel_threshold(&mut self, min_pixels: Option<usize>) {
+        let Self {
+            adaptive_threshold_override,
+            adaptive_parallel_threshold_pixels,
+            ..
+        } = self;
+        match min_pixels {
+            Some(px) => {
+                let clamped: usize = px.max(1);
+                *adaptive_threshold_override = clamped;
+                *adaptive_parallel_threshold_pixels = clamped;
+            }
+            None => {
+                *adaptive_threshold_override = 0;
+                *adaptive_parallel_threshold_pixels = ADAPTIVE_PARALLEL_DEFAULT_PIXELS;
+            }
+        }
+    }
+
+    /// Returns the currently active pixel-area threshold separating serial execution from parallel band dispatch.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Software renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active minimum damaged pixel area required before waking worker threads.
+    #[must_use]
+    pub fn adaptive_parallel_threshold(&self) -> usize {
+        if self.get_adaptive_threshold_override() > 0 {
+            self.get_adaptive_threshold_override()
+        } else if self.get_adaptive_parallel_threshold_pixels() > 0 {
+            self.get_adaptive_parallel_threshold_pixels()
+        } else {
+            ADAPTIVE_PARALLEL_DEFAULT_PIXELS
         }
     }
 
@@ -1216,13 +1266,25 @@ impl SoftwareRenderer {
                     self.get_prepped_scratch().as_slice(),
                     (phys_w, phys_h, scale),
                 );
-                let cur_fg_bounds: Option<Rect> = if cur_scrim.is_some() {
-                    self.get_prepped_fg_bounds()
-                } else {
-                    self.get_prepped_bounds()
+                let (cur_fg_bounds, prev_scrim, prev_bounds): (
+                    Option<Rect>,
+                    Option<Color>,
+                    Option<Rect>,
+                ) = {
+                    let Self {
+                        prepped_fg_bounds,
+                        prepped_bounds,
+                        prev_portal_scrim,
+                        prev_portal_bounds,
+                        ..
+                    } = self;
+                    let fg: Option<Rect> = if cur_scrim.is_some() {
+                        *prepped_fg_bounds
+                    } else {
+                        *prepped_bounds
+                    };
+                    (fg, *prev_portal_scrim, *prev_portal_bounds)
                 };
-                let prev_scrim: Option<Color> = self.get_prev_portal_scrim();
-                let prev_bounds: Option<Rect> = self.get_prev_portal_bounds();
                 self.set_prev_portal_scrim(cur_scrim);
                 self.set_prev_portal_bounds(cur_fg_bounds);
                 let prepped_start: usize = usize::from(cur_scrim.is_some());
@@ -1300,10 +1362,17 @@ impl SoftwareRenderer {
                 self.get_prepped_scratch().as_slice(),
                 (phys_w, phys_h, scale),
             );
-            let cur_fg_bounds: Option<Rect> = if cur_scrim.is_some() {
-                self.get_prepped_fg_bounds()
-            } else {
-                self.get_prepped_bounds()
+            let cur_fg_bounds: Option<Rect> = {
+                let Self {
+                    prepped_fg_bounds,
+                    prepped_bounds,
+                    ..
+                } = self;
+                if cur_scrim.is_some() {
+                    *prepped_fg_bounds
+                } else {
+                    *prepped_bounds
+                }
             };
             self.set_prev_portal_scrim(cur_scrim);
             self.set_prev_portal_bounds(cur_fg_bounds);
@@ -1382,6 +1451,10 @@ impl SoftwareRenderer {
             cached_scrim_luts,
             serial_dispatches,
             parallel_dispatches,
+            adaptive_parallel_threshold_pixels,
+            adaptive_threshold_override,
+            last_serial_us,
+            last_parallel_us,
             ..
         } = self;
         let aa: AntialiasingMode = *antialiasing;
@@ -1415,18 +1488,50 @@ impl SoftwareRenderer {
             scrim_luts: scrim_luts_ref,
         };
         #[cfg(not(target_arch = "wasm32"))]
+        let mut has_backdrop_blur: bool = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut complexity_bonus: usize = rounded_clips_slice.len().saturating_mul(16_384);
+        #[cfg(not(target_arch = "wasm32"))]
+        for item in prepped_slice.iter() {
+            let idx: usize = item.get_cmd_index();
+            if idx != usize::MAX {
+                match &commands[idx] {
+                    DrawCommand::BackdropBlur { .. } => {
+                        has_backdrop_blur = true;
+                        break;
+                    }
+                    DrawCommand::BoxShadow { .. } => {
+                        complexity_bonus = complexity_bonus.saturating_add(12_288);
+                    }
+                    DrawCommand::TextRun { .. } => {
+                        complexity_bonus = complexity_bonus.saturating_add(4_096);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let pixel_area: usize = (clip_w as usize).saturating_mul(clip_h as usize);
+        #[cfg(not(target_arch = "wasm32"))]
+        let active_min_pixels: usize = if *adaptive_threshold_override > 0 {
+            *adaptive_threshold_override
+        } else if *adaptive_parallel_threshold_pixels > 0 {
+            *adaptive_parallel_threshold_pixels
+        } else {
+            ADAPTIVE_PARALLEL_DEFAULT_PIXELS
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            let pixel_area: usize = (clip_w as usize).saturating_mul(clip_h as usize);
             let many_cmds: bool =
                 prepped_slice.len() >= BAND_DISPATCH_MIN_CMDS || restore_base_cache;
             let large_area: bool = pixel_area >= BAND_DISPATCH_MIN_PIXELS.saturating_mul(2);
             let enough_work: bool = many_cmds || large_area;
-            if pixel_area >= SMALL_DAMAGE_SINGLE_THREAD_PIXELS
+            if !has_backdrop_blur
+                && pixel_area >= active_min_pixels.max(SMALL_DAMAGE_SINGLE_THREAD_PIXELS)
                 && clip_h >= BAND_DISPATCH_MIN_HEIGHT
                 && enough_work
             {
-                let effective_area: usize =
-                    pixel_area.saturating_add(rounded_clips_slice.len().saturating_mul(16_384));
+                let effective_area: usize = pixel_area.saturating_add(complexity_bonus);
                 if effective_area >= BAND_DISPATCH_MIN_PIXELS.saturating_mul(2) {
                     let pool: &BandWorkerPool = global_band_worker_pool();
                     let desired_threads: usize =
@@ -1436,7 +1541,8 @@ impl SoftwareRenderer {
                         .max(1);
                     if strip_count > 1 && desired_threads > 1 {
                         *parallel_dispatches = parallel_dispatches.wrapping_add(1);
-                        return pool.execute(
+                        let t0: Instant = Instant::now();
+                        let shaded: usize = pool.execute(
                             framebuffer,
                             (
                                 clip_y0,
@@ -1454,13 +1560,30 @@ impl SoftwareRenderer {
                             atlas_ref,
                             (scale, aa, restore_spec),
                         );
+                        let elapsed_us: u64 = t0.elapsed().as_micros() as u64;
+                        *last_parallel_us = elapsed_us;
+                        if *adaptive_threshold_override == 0 && elapsed_us < 280 {
+                            let step: usize = (active_min_pixels / 8).max(4096);
+                            *adaptive_parallel_threshold_pixels = active_min_pixels
+                                .saturating_add(step)
+                                .min(ADAPTIVE_PARALLEL_MAX_PIXELS);
+                        }
+                        return shaded;
                     }
                 }
             }
         }
         #[cfg(target_arch = "wasm32")]
-        let _: &mut u64 = parallel_dispatches;
+        {
+            let _: &mut u64 = parallel_dispatches;
+            let _: &mut usize = adaptive_parallel_threshold_pixels;
+            let _: &mut usize = adaptive_threshold_override;
+            let _: &mut u64 = last_serial_us;
+            let _: &mut u64 = last_parallel_us;
+        }
         *serial_dispatches = serial_dispatches.wrapping_add(1);
+        #[cfg(not(target_arch = "wasm32"))]
+        let serial_t0: Instant = Instant::now();
         let row_stride: usize = (phys_w as usize) * 4;
         let start_byte: usize = (clip_y0 as usize) * row_stride;
         let end_byte: usize = (clip_y1 as usize) * row_stride;
@@ -1488,7 +1611,7 @@ impl SoftwareRenderer {
             height: clip_h,
             pixels: slice,
         };
-        Self::render_band(
+        let shaded_serial: usize = Self::render_band(
             &mut band,
             commands,
             prepped_slice,
@@ -1500,7 +1623,26 @@ impl SoftwareRenderer {
             ),
             atlas_ref,
             (scale, aa),
-        )
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let elapsed_us: u64 = serial_t0.elapsed().as_micros() as u64;
+            *last_serial_us = elapsed_us;
+            if *adaptive_threshold_override == 0 && !has_backdrop_blur {
+                if pixel_area >= ADAPTIVE_PARALLEL_MIN_PIXELS && elapsed_us > 900 {
+                    let step: usize = (active_min_pixels / 8).max(4096);
+                    *adaptive_parallel_threshold_pixels = active_min_pixels
+                        .saturating_sub(step)
+                        .max(ADAPTIVE_PARALLEL_MIN_PIXELS);
+                } else if pixel_area >= ADAPTIVE_PARALLEL_MIN_PIXELS && elapsed_us < 220 {
+                    let step: usize = (active_min_pixels / 16).max(2048);
+                    *adaptive_parallel_threshold_pixels = active_min_pixels
+                        .saturating_add(step)
+                        .min(ADAPTIVE_PARALLEL_MAX_PIXELS);
+                }
+            }
+        }
+        shaded_serial
     }
 
     /// Runs a lightweight main-thread pre-pass over `commands[range.0..range.1]` into reusable scratch buffers to resolve clips, opaque shadow cutouts, cached text layouts, and pre-positioned glyphs.
@@ -1541,6 +1683,7 @@ impl SoftwareRenderer {
             prepped_fg_bounds,
             clip_scope_scratch: clip_scopes,
             antialiasing,
+            culled_occluded_commands,
             ..
         } = self;
         let aa: AntialiasingMode = *antialiasing;
@@ -1816,6 +1959,7 @@ impl SoftwareRenderer {
                     }
                 }
                 DrawCommand::LinearGradientRect { rect, .. }
+                | DrawCommand::BackdropBlur { rect, .. }
                 | DrawCommand::Image { rect, .. }
                 | DrawCommand::SpriteRegion { rect, .. } => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
@@ -2211,7 +2355,353 @@ impl SoftwareRenderer {
                 }
             }
         }
+        let culled_now: usize = Self::cull_occluded_prepped_commands(commands, prepped, scale);
+        *culled_occluded_commands = culled_occluded_commands.saturating_add(culled_now as u64);
         glyph_atlas.set_slots_pinned(false);
+    }
+
+    /// Computes a conservative physical bounding box for `cmd` used solely by order-preserving occlusion culling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DrawCommand` - Draw command to bound.
+    /// - `Rect` - Active intersected physical clip rectangle.
+    /// - `f32` - Active display scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Conservative visible physical bounds, or `None` for non-cullable control commands.
+    #[must_use]
+    fn command_cull_bounds(cmd: &DrawCommand, active_clip: Rect, scale: f32) -> Option<Rect> {
+        let raw: Rect = match cmd {
+            DrawCommand::Clear(_) => active_clip,
+            DrawCommand::FillRoundedRect { rect, .. }
+            | DrawCommand::LinearGradientRect { rect, .. }
+            | DrawCommand::Image { rect, .. }
+            | DrawCommand::SpriteRegion { rect, .. }
+            | DrawCommand::BackdropBlur { rect, .. } => snap_physical_rect(*rect, scale),
+            DrawCommand::BoxShadow { rect, shadow, .. } => {
+                let spread: f32 = shadow.get_spread_radius() * scale;
+                let blur: f32 = (shadow.get_blur_radius().max(0.5) * scale).min(96.0);
+                let sigma: f32 = (blur * 0.5).max(0.75);
+                let pad: f32 = (sigma * 3.0).ceil();
+                let base: Rect = snap_physical_rect(*rect, scale);
+                Rect::new(
+                    base.get_x() + (shadow.get_offset_x() * scale).round() - spread - pad,
+                    base.get_y() + (shadow.get_offset_y() * scale).round() - spread - pad,
+                    (base.get_width() + spread * 2.0).max(1.0) + pad * 2.0,
+                    (base.get_height() + spread * 2.0).max(1.0) + pad * 2.0,
+                )
+            }
+            DrawCommand::TextRun { rect, style, .. } => {
+                let phys: Rect = Self::scale_rect(*rect, scale);
+                let pad: f32 = style.get_font_size() * scale * 0.5 + 2.0;
+                Rect::new(
+                    phys.get_x() - pad,
+                    phys.get_y() - pad,
+                    phys.get_width() + pad * 2.0,
+                    phys.get_height() + pad * 2.0,
+                )
+            }
+            DrawCommand::TextCaret { content_rect, .. } => snap_physical_rect(*content_rect, scale),
+            DrawCommand::Line {
+                from, to, width, ..
+            } => {
+                let pad: f32 = (width * scale).max(1.0) + 2.0;
+                let x0: f32 = from.get_x().min(to.get_x()) * scale - pad;
+                let y0: f32 = from.get_y().min(to.get_y()) * scale - pad;
+                let x1: f32 = from.get_x().max(to.get_x()) * scale + pad;
+                let y1: f32 = from.get_y().max(to.get_y()) * scale + pad;
+                Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+            }
+            DrawCommand::Circle { center, radius, .. } => {
+                let r: f32 = radius * scale + 2.0;
+                Rect::new(
+                    center.get_x() * scale - r,
+                    center.get_y() * scale - r,
+                    r * 2.0,
+                    r * 2.0,
+                )
+            }
+            DrawCommand::Triangle { p0, p1, p2, .. } => {
+                let x0: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x()) * scale - 2.0;
+                let y0: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y()) * scale - 2.0;
+                let x1: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x()) * scale + 2.0;
+                let y1: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y()) * scale + 2.0;
+                Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+            }
+            DrawCommand::PushClip(_)
+            | DrawCommand::PushRoundedClip { .. }
+            | DrawCommand::PopClip => {
+                return None;
+            }
+        };
+        raw.intersect(active_clip)
+    }
+
+    /// Removes strictly opaque-occluded earlier commands while preserving exact paint order of all translucent/blend layers and respecting backdrop-blur sampling dependencies.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DrawCommand]` - Full display list commands.
+    /// - `&mut Vec<PreppedCommand>` - Preprocessed command stream to compact in place.
+    /// - `f32` - Active display scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of fully occluded commands culled.
+    fn cull_occluded_prepped_commands(
+        commands: &[DrawCommand],
+        prepped: &mut Vec<PreppedCommand>,
+        scale: f32,
+    ) -> usize {
+        let len: usize = prepped.len();
+        if len < 2 {
+            return 0;
+        }
+        let mut keep: Vec<bool> = vec![true; len];
+        let mut occluders: [Rect; OCCLUSION_MAX_OCCLUDERS] =
+            [Rect::default(); OCCLUSION_MAX_OCCLUDERS];
+        let mut occluder_count: usize = 0;
+        let mut culled: usize = 0;
+        for idx in (0..len).rev() {
+            let item: PreppedCommand = prepped[idx];
+            if item.get_cmd_index() == usize::MAX {
+                continue;
+            }
+            let cmd: &DrawCommand = &commands[item.get_cmd_index()];
+            if matches!(cmd, DrawCommand::BackdropBlur { .. }) {
+                occluder_count = 0;
+                continue;
+            }
+            if occluder_count > 0
+                && let Some(vis) = Self::command_cull_bounds(cmd, item.get_active_clip(), scale)
+            {
+                let covered: bool = occluders.iter().take(occluder_count).any(|occ: &Rect| {
+                    vis.get_x() >= occ.get_x()
+                        && vis.get_y() >= occ.get_y()
+                        && vis.right() <= occ.right()
+                        && vis.bottom() <= occ.bottom()
+                });
+                if covered {
+                    keep[idx] = false;
+                    culled += 1;
+                    continue;
+                }
+            }
+            if item.get_rounded_clip_len() == 0
+                && let DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    radius,
+                    border,
+                } = cmd
+                && color.get_a() == 255
+                && radius.max_radius() <= 0.0
+                && (border.get_width() <= 0.0 || border.get_color().get_a() == 255)
+            {
+                let phys: Rect = snap_physical_rect(*rect, scale);
+                if let Some(occ) = phys.intersect(item.get_active_clip())
+                    && occ.get_width() >= 1.0
+                    && occ.get_height() >= 1.0
+                {
+                    if occluder_count < OCCLUSION_MAX_OCCLUDERS {
+                        occluders[occluder_count] = occ;
+                        occluder_count += 1;
+                    } else {
+                        let occ_area: f32 = occ.get_width() * occ.get_height();
+                        let mut min_i: usize = 0;
+                        let mut min_area: f32 =
+                            occluders[0].get_width() * occluders[0].get_height();
+                        for (slot, occ_ref) in occluders
+                            .iter()
+                            .enumerate()
+                            .take(OCCLUSION_MAX_OCCLUDERS)
+                            .skip(1)
+                        {
+                            let area: f32 = occ_ref.get_width() * occ_ref.get_height();
+                            if area < min_area {
+                                min_area = area;
+                                min_i = slot;
+                            }
+                        }
+                        if occ_area > min_area {
+                            occluders[min_i] = occ;
+                        }
+                    }
+                }
+            }
+        }
+        if culled == 0 {
+            return 0;
+        }
+        let mut compacted: Vec<PreppedCommand> = Vec::with_capacity(len.saturating_sub(culled));
+        let mut open_sentinels: Vec<(usize, usize)> = Vec::new();
+        for (old_idx, &kept) in keep.iter().enumerate() {
+            while let Some(&(new_s, old_end)) = open_sentinels.last() {
+                if old_end <= old_idx {
+                    let _: Option<(usize, usize)> = open_sentinels.pop();
+                    let span: u32 = (compacted.len().saturating_sub(new_s)).max(1) as u32;
+                    compacted[new_s].set_skip_delta(span);
+                } else {
+                    break;
+                }
+            }
+            if kept {
+                let item: PreppedCommand = prepped[old_idx];
+                if item.get_cmd_index() == usize::MAX {
+                    let old_end: usize = old_idx.saturating_add(item.get_skip_delta() as usize);
+                    open_sentinels.push((compacted.len(), old_end));
+                }
+                compacted.push(item);
+            }
+        }
+        while let Some((new_s, _)) = open_sentinels.pop() {
+            let span: u32 = (compacted.len().saturating_sub(new_s)).max(1) as u32;
+            compacted[new_s].set_skip_delta(span);
+        }
+        *prepped = compacted;
+        culled
+    }
+
+    /// Applies a full-fidelity separable box-filter backdrop blur over `rect` clipped to `clip` and `radius`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PixelBand<'_>` - Target mutable pixel band containing previously painted backdrop pixels.
+    /// - `Rect` - Physical backdrop-blur destination rectangle.
+    /// - `CornerRadius` - Physical corner radii clipping the blurred region.
+    /// - `f32` - Physical blur radius in pixels.
+    /// - `Rect` - Active physical scissor clip rectangle.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of destination pixels updated.
+    fn raster_backdrop_blur(
+        band: &mut PixelBand<'_>,
+        rect: Rect,
+        radius: CornerRadius,
+        blur_radius: f32,
+        clip: Rect,
+    ) -> usize {
+        let Some(vis) = rect.intersect(clip) else {
+            return 0;
+        };
+        let bw: u32 = band.width();
+        let band_y0: u32 = band.y_offset();
+        let band_y1: u32 = band.y_end();
+        let x0: u32 = (vis.get_x().floor().max(0.0) as u32).min(bw);
+        let x1: u32 = (vis.right().ceil().max(0.0) as u32).clamp(x0, bw);
+        let y0: u32 = (vis.get_y().floor().max(0.0) as u32).clamp(band_y0, band_y1);
+        let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).clamp(y0, band_y1);
+        if x0 >= x1 || y0 >= y1 {
+            return 0;
+        }
+        let rad: u32 = (blur_radius * 0.5).round().clamp(1.0, 24.0) as u32;
+        let sx0: u32 = x0.saturating_sub(rad);
+        let sx1: u32 = x1.saturating_add(rad).min(bw);
+        let sy0: u32 = y0.saturating_sub(rad).max(band_y0);
+        let sy1: u32 = y1.saturating_add(rad).min(band_y1);
+        let sw: usize = (sx1 - sx0) as usize;
+        let sh: usize = (sy1 - sy0) as usize;
+        let mut src: Vec<[u8; 4]> = Vec::with_capacity(sw.saturating_mul(sh));
+        for y in sy0..sy1 {
+            for x in sx0..sx1 {
+                src.push(band.get_pixel_rgba(x, y));
+            }
+        }
+        let mut horiz: Vec<[u8; 4]> = vec![[0, 0, 0, 0]; sw.saturating_mul(sh)];
+        let r_i: isize = rad as isize;
+        let sw_i: isize = sw as isize;
+        let sh_i: isize = sh as isize;
+        for ly in 0..sh {
+            let row_off: usize = ly * sw;
+            for lx in 0..sw {
+                let mut ar: u32 = 0;
+                let mut ag: u32 = 0;
+                let mut ab: u32 = 0;
+                let mut aa: u32 = 0;
+                let mut cnt: u32 = 0;
+                let lx_i: isize = lx as isize;
+                for dx in -r_i..=r_i {
+                    let nx: usize = (lx_i + dx).clamp(0, sw_i - 1) as usize;
+                    let px: [u8; 4] = src[row_off + nx];
+                    ar += px[0] as u32;
+                    ag += px[1] as u32;
+                    ab += px[2] as u32;
+                    aa += px[3] as u32;
+                    cnt += 1;
+                }
+                horiz[row_off + lx] = [
+                    (ar / cnt) as u8,
+                    (ag / cnt) as u8,
+                    (ab / cnt) as u8,
+                    (aa / cnt) as u8,
+                ];
+            }
+        }
+        let has_radius: bool = radius.max_radius() > 0.25;
+        let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+        let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
+        let hx: f32 = rect.get_width() * 0.5;
+        let hy: f32 = rect.get_height() * 0.5;
+        let mut shaded: usize = 0;
+        for y in y0..y1 {
+            let ly: isize = (y - sy0) as isize;
+            for x in x0..x1 {
+                if has_radius {
+                    let px_f: f32 = (x as f32) + 0.5 - cx;
+                    let py_f: f32 = (y as f32) + 0.5 - cy;
+                    let corner_r: f32 = if px_f < 0.0 {
+                        if py_f < 0.0 {
+                            radius.get_top_left()
+                        } else {
+                            radius.get_bottom_left()
+                        }
+                    } else if py_f < 0.0 {
+                        radius.get_top_right()
+                    } else {
+                        radius.get_bottom_right()
+                    }
+                    .min(hx)
+                    .min(hy)
+                    .max(0.0);
+                    let qx: f32 = px_f.abs() - (hx - corner_r);
+                    let qy: f32 = py_f.abs() - (hy - corner_r);
+                    let dist: f32 = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner_r;
+                    if dist > 0.5 {
+                        continue;
+                    }
+                }
+                let lx: usize = (x - sx0) as usize;
+                let mut ar: u32 = 0;
+                let mut ag: u32 = 0;
+                let mut ab: u32 = 0;
+                let mut aa: u32 = 0;
+                let mut cnt: u32 = 0;
+                for dy in -r_i..=r_i {
+                    let ny: usize = (ly + dy).clamp(0, sh_i - 1) as usize;
+                    let px: [u8; 4] = horiz[ny * sw + lx];
+                    ar += px[0] as u32;
+                    ag += px[1] as u32;
+                    ab += px[2] as u32;
+                    aa += px[3] as u32;
+                    cnt += 1;
+                }
+                band.set_pixel_rgba(
+                    x,
+                    y,
+                    [
+                        (ar / cnt) as u8,
+                        (ag / cnt) as u8,
+                        (ab / cnt) as u8,
+                        (aa / cnt) as u8,
+                    ],
+                );
+                shaded += 1;
+            }
+        }
+        shaded
     }
 
     /// Returns cumulative `TextLayoutCache` telemetry `(hits, misses, evictions, resident_bytes)`.
@@ -3060,6 +3550,16 @@ impl SoftwareRenderer {
                         shadow.get_color(),
                         (item.get_opaque_cutout_h(), item.get_opaque_cutout_v()),
                     )
+                }
+                DrawCommand::BackdropBlur {
+                    rect,
+                    radius,
+                    blur_radius,
+                } => {
+                    let phys_rect: Rect = snap_physical_rect(*rect, scale);
+                    let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
+                    let phys_blur: f32 = (*blur_radius * scale).clamp(0.5, 48.0);
+                    Self::raster_backdrop_blur(band, phys_rect, phys_radius, phys_blur, active_clip)
                 }
                 DrawCommand::TextRun { style, .. } => {
                     let g_start: usize = item.get_glyph_run_start() as usize;

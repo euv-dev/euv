@@ -8,14 +8,17 @@ source "${SCRIPT_DIR}/common.sh"
 ANDROID_API_LEVEL="${EUV_ANDROID_API_LEVEL:-35}"
 ANDROID_BUILD_TOOLS="${EUV_ANDROID_BUILD_TOOLS:-35.0.0}"
 ANDROID_NDK_VERSION="${EUV_ANDROID_NDK_VERSION:-27.2.12479018}"
-ANDROID_AVD_NAME="${EUV_ANDROID_AVD_NAME:-euv_android_${ANDROID_API_LEVEL}}"
+ANDROID_AVD_NAME="${EUV_ANDROID_AVD_NAME:-euv_android_phone}"
+WEAROS_API_LEVEL="${EUV_WEAROS_API_LEVEL:-34}"
+WEAROS_AVD_NAME="${EUV_WEAROS_AVD_NAME:-euv_wearos_watch}"
 INSTALL_EMULATOR="${EUV_ANDROID_INSTALL_EMULATOR:-1}"
+INSTALL_WEAROS="${EUV_ANDROID_INSTALL_WEAROS:-1}"
 
 HOST_OS="$(detect_os)"
 HOST_ARCH="$(detect_arch)"
 ANDROID_HOME_DIR="$(resolve_default_android_home)"
 
-log_info "Provisioning Android environment (${HOST_OS}/${HOST_ARCH}) -> ${ANDROID_HOME_DIR}"
+log_info "Provisioning Android & Wear OS environment (${HOST_OS}/${HOST_ARCH}) -> ${ANDROID_HOME_DIR}"
 
 if JAVA_FOUND="$(resolve_java_home)"; then
   export JAVA_HOME="${JAVA_FOUND}"
@@ -24,7 +27,7 @@ if JAVA_FOUND="$(resolve_java_home)"; then
 else
   if [ "${HOST_OS}" = "macos" ] && command -v brew >/dev/null 2>&1; then
     log_info "Installing OpenJDK 17 via Homebrew..."
-    brew install openjdk@17
+    brew_install_formula openjdk@17
     JAVA_FOUND="$(resolve_java_home)"
     export JAVA_HOME="${JAVA_FOUND}"
     export PATH="${JAVA_HOME}/bin:${PATH}"
@@ -37,6 +40,20 @@ fi
 mkdir -p "${ANDROID_HOME_DIR}/cmdline-tools"
 
 SDKMANAGER="${ANDROID_HOME_DIR}/cmdline-tools/latest/bin/sdkmanager"
+if [ ! -x "${SDKMANAGER}" ] || [ -L "${ANDROID_HOME_DIR}/cmdline-tools/latest" ]; then
+  BREW_CMDLINE="/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest"
+  if [ "${HOST_OS}" = "macos" ] && command -v brew >/dev/null 2>&1; then
+    if [ ! -x "${BREW_CMDLINE}/bin/sdkmanager" ]; then
+      log_info "Installing android-commandlinetools via Homebrew..."
+      brew_install_cask android-commandlinetools
+    fi
+    if [ -x "${BREW_CMDLINE}/bin/sdkmanager" ]; then
+      rm -rf "${ANDROID_HOME_DIR}/cmdline-tools/latest"
+      cp -R "${BREW_CMDLINE}" "${ANDROID_HOME_DIR}/cmdline-tools/latest"
+    fi
+  fi
+fi
+
 if [ ! -x "${SDKMANAGER}" ]; then
   case "${HOST_OS}" in
     macos) CMDLINE_ZIP="commandlinetools-mac-11076708_latest.zip" ;;
@@ -63,7 +80,7 @@ export PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-t
 
 log_info "Accepting Android SDK licenses..."
 set +o pipefail
-yes | "${SDKMANAGER}" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null 2>&1 || true
+printf 'y\n%.0s' {1..50} | "${SDKMANAGER}" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null 2>&1 || true
 set -o pipefail
 
 PACKAGES=(
@@ -73,65 +90,65 @@ PACKAGES=(
   "ndk;${ANDROID_NDK_VERSION}"
 )
 
+PHONE_SYS_IMG=""
+WEAR_SYS_IMG=""
 if [ "${INSTALL_EMULATOR}" = "1" ]; then
   if [ "${HOST_ARCH}" = "arm64" ]; then
-    SYS_IMG="system-images;android-${ANDROID_API_LEVEL};google_apis;arm64-v8a"
+    PHONE_SYS_IMG="system-images;android-${ANDROID_API_LEVEL};google_apis;arm64-v8a"
+    WEAR_SYS_IMG="system-images;android-${WEAROS_API_LEVEL};android-wear;arm64-v8a"
   else
-    SYS_IMG="system-images;android-${ANDROID_API_LEVEL};google_apis;x86_64"
+    PHONE_SYS_IMG="system-images;android-${ANDROID_API_LEVEL};google_apis;x86_64"
+    WEAR_SYS_IMG="system-images;android-${WEAROS_API_LEVEL};android-wear;x86_64"
   fi
-  PACKAGES+=("emulator" "${SYS_IMG}")
+  PACKAGES+=("emulator" "${PHONE_SYS_IMG}")
+  if [ "${INSTALL_WEAROS}" = "1" ]; then
+    PACKAGES+=("${WEAR_SYS_IMG}")
+  fi
 fi
 
 log_info "Installing Android SDK packages: ${PACKAGES[*]}"
 "${SDKMANAGER}" --sdk_root="${ANDROID_HOME}" "${PACKAGES[@]}"
 
-NDK_DIR="${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}"
-case "${HOST_OS}" in
-  macos) NDK_HOST_TAG="darwin-x86_64" ;;
-  linux) NDK_HOST_TAG="linux-x86_64" ;;
-  *) NDK_HOST_TAG="darwin-x86_64" ;;
-esac
-NDK_LLVM_BIN="${NDK_DIR}/toolchains/llvm/prebuilt/${NDK_HOST_TAG}/bin"
-ANDROID_LINKER="${NDK_LLVM_BIN}/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
-
-if [ ! -x "${ANDROID_LINKER}" ]; then
-  ANDROID_LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name 'aarch64-linux-android*-clang' | sort -V | tail -n 1)"
-fi
-
 if command -v rustup >/dev/null 2>&1; then
-  log_info "Ensuring Rust target aarch64-linux-android is installed..."
-  rustup target add aarch64-linux-android
+  log_info "Ensuring Android Rust targets are installed..."
+  rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 fi
 
-if [ "${INSTALL_EMULATOR}" = "1" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/avdmanager" ]; then
-  if ! "${ANDROID_HOME}/cmdline-tools/latest/bin/avdmanager" list avd -c 2>/dev/null | grep -qx "${ANDROID_AVD_NAME}"; then
-    log_info "Creating Android Virtual Device '${ANDROID_AVD_NAME}' (${SYS_IMG})..."
-    echo "no" | "${ANDROID_HOME}/cmdline-tools/latest/bin/avdmanager" create avd \
+AVDMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/avdmanager"
+if [ "${INSTALL_EMULATOR}" = "1" ] && [ -x "${AVDMANAGER}" ]; then
+  if ! "${AVDMANAGER}" list avd -c 2>/dev/null | grep -qx "${ANDROID_AVD_NAME}"; then
+    log_info "Creating Android phone AVD '${ANDROID_AVD_NAME}' (${PHONE_SYS_IMG})..."
+    echo "no" | "${AVDMANAGER}" create avd \
       --force \
       --name "${ANDROID_AVD_NAME}" \
-      --package "${SYS_IMG}" \
+      --package "${PHONE_SYS_IMG}" \
       --device "pixel_6"
   else
-    log_info "AVD '${ANDROID_AVD_NAME}' already exists."
+    log_info "Android phone AVD '${ANDROID_AVD_NAME}' already exists."
+  fi
+
+  if [ "${INSTALL_WEAROS}" = "1" ]; then
+    if ! "${AVDMANAGER}" list avd -c 2>/dev/null | grep -qx "${WEAROS_AVD_NAME}"; then
+      log_info "Creating Wear OS AVD '${WEAROS_AVD_NAME}' (${WEAR_SYS_IMG})..."
+      echo "no" | "${AVDMANAGER}" create avd \
+        --force \
+        --name "${WEAROS_AVD_NAME}" \
+        --package "${WEAR_SYS_IMG}" \
+        --device "wearos_large_round"
+    else
+      log_info "Wear OS AVD '${WEAROS_AVD_NAME}' already exists."
+    fi
   fi
 fi
 
-cat > "${ENV_LOCAL_FILE}" <<EOF
-#!/usr/bin/env bash
-export JAVA_HOME="${JAVA_HOME}"
-export ANDROID_HOME="${ANDROID_HOME}"
-export ANDROID_SDK_ROOT="${ANDROID_HOME}"
-export ANDROID_NDK_HOME="${NDK_DIR}"
-export ANDROID_API_LEVEL="${ANDROID_API_LEVEL}"
-export ANDROID_BUILD_TOOLS="${ANDROID_BUILD_TOOLS}"
-export ANDROID_AVD_NAME="${ANDROID_AVD_NAME}"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${ANDROID_LINKER}"
-export CC_aarch64_linux_android="${ANDROID_LINKER}"
-export AR_aarch64_linux_android="${NDK_LLVM_BIN}/llvm-ar"
-export PATH="${JAVA_HOME}/bin:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}:${ANDROID_HOME}/emulator:${NDK_LLVM_BIN}:\${PATH}"
-EOF
-chmod +x "${ENV_LOCAL_FILE}"
+export ANDROID_API_LEVEL ANDROID_BUILD_TOOLS ANDROID_AVD_NAME WEAROS_AVD_NAME
+export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}"
+write_local_env
 
 log_info "Wrote local environment profile to ${ENV_LOCAL_FILE}"
 log_info "adb version: $("${ANDROID_HOME}/platform-tools/adb" version | head -n 1)"
-log_info "Android environment setup complete."
+if [ -x "${ANDROID_HOME}/emulator/emulator" ]; then
+  log_info "Configured AVDs:"
+  "${ANDROID_HOME}/emulator/emulator" -list-avds || true
+fi
+log_info "Android & Wear OS environment setup complete."

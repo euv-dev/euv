@@ -498,19 +498,23 @@ impl EuvAppShell {
                 };
                 view! {
                     row {
-                        width: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                        height: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                        flex_shrink: 0.0
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        overflow: Overflow::Hidden
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            flex_shrink: 0.0
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            overflow: Overflow::Hidden
+                            cursor: CursorIcon::Pointer
+                        }
                         role: A11yRole::Button
                         a11y_label: SHELL_MENU_LABEL.to_string()
                         on_click: on_toggle
                         canvas {
-                            width: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                            height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            style: {
+                                width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                                height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            }
                             painter: paint_emblem
                         }
                     }
@@ -518,23 +522,27 @@ impl EuvAppShell {
             } else {
                 view! {
                     row {
-                        width: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                        height: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                        flex_shrink: 0.0
-                        radius: badge_r
-                        background: p.get_primary()
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            flex_shrink: 0.0
+                            radius: badge_r
+                            background: p.get_primary()
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            cursor: CursorIcon::Pointer
+                        }
                         role: A11yRole::Button
                         a11y_label: SHELL_MENU_LABEL.to_string()
                         on_click: on_toggle
                         text {
-                            font_size: 13.0
-                            font_weight: FontWeight::Bold
-                            color: p.get_primary_foreground()
-                            text_align: TextAlign::Center
-                            text_overflow: TextOverflow::Clip
+                            style: {
+                                font_size: 13.0
+                                font_weight: FontWeight::Bold
+                                color: p.get_primary_foreground()
+                                text_align: TextAlign::Center
+                                text_overflow: TextOverflow::Clip
+                            }
                             { initial_owned }
                         }
                     }
@@ -546,17 +554,21 @@ impl EuvAppShell {
             };
             view! {
                 row {
-                    width: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                    height: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                    flex_shrink: 0.0
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    overflow: Overflow::Hidden
+                    style: {
+                        width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        flex_shrink: 0.0
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        overflow: Overflow::Hidden
+                    }
                     role: A11yRole::Group
                     a11y_label: SHELL_BRAND_A11Y_LABEL.to_string()
                     canvas {
-                        width: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                        height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        style: {
+                            width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        }
                         painter: paint_emblem
                     }
                 }
@@ -564,21 +576,25 @@ impl EuvAppShell {
         } else {
             view! {
                 row {
-                    width: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                    height: Length::Px(SHELL_BRAND_BADGE_SIZE)
-                    flex_shrink: 0.0
-                    radius: badge_r
-                    background: p.get_primary()
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
+                    style: {
+                        width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        flex_shrink: 0.0
+                        radius: badge_r
+                        background: p.get_primary()
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                    }
                     role: A11yRole::Group
                     a11y_label: SHELL_BRAND_A11Y_LABEL.to_string()
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::Bold
-                        color: p.get_primary_foreground()
-                        text_align: TextAlign::Center
-                        text_overflow: TextOverflow::Clip
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::Bold
+                            color: p.get_primary_foreground()
+                            text_align: TextAlign::Center
+                            text_overflow: TextOverflow::Clip
+                        }
                         { initial_owned }
                     }
                 }
@@ -718,32 +734,38 @@ impl EuvAppShell {
             };
             let pill: NodeId = view! {
                 row {
-                    min_width: Length::Px(46.0)
-                    height: Length::Px(24.0)
-                    padding: Edges::symmetric(0.0, 6.0)
-                    radius: g.get_radius_sm()
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    gap: 4.0
-                    background: p.get_muted()
-                    border: (1.0, p.get_border())
+                    style: {
+                        min_width: Length::Px(46.0)
+                        height: Length::Px(24.0)
+                        padding: Edges::symmetric(0.0, 6.0)
+                        radius: g.get_radius_sm()
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        gap: 4.0
+                        background: p.get_muted()
+                        border: (1.0, p.get_border())
+                    }
                     role: A11yRole::Group
                     a11y_label: SHELL_FPS_A11Y_LABEL.to_string()
                     view {
                         node_ref: dot_node
-                        width: Length::Px(6.0)
-                        height: Length::Px(6.0)
-                        radius: 99.0
-                        background: init_dot_col
+                        style: {
+                            width: Length::Px(6.0)
+                            height: Length::Px(6.0)
+                            radius: 99.0
+                            background: init_dot_col
+                        }
                     }
                     text {
-                        height: Length::Px(14.0)
-                        font_size: 11.0
-                        font_family: FontFamily::Monospace
-                        font_weight: FontWeight::Bold
-                        color: p.get_foreground()
-                        text_align: TextAlign::Center
-                        text_overflow: TextOverflow::Clip
+                        style: {
+                            height: Length::Px(14.0)
+                            font_size: 11.0
+                            font_family: FontFamily::Monospace
+                            font_weight: FontWeight::Bold
+                            color: p.get_foreground()
+                            text_align: TextAlign::Center
+                            text_overflow: TextOverflow::Clip
+                        }
                         { fps_text_mob }
                     }
                 }
@@ -768,32 +790,38 @@ impl EuvAppShell {
             };
             let pill: NodeId = view! {
                 row {
-                    min_width: Length::Px(82.0)
-                    height: Length::Px(24.0)
-                    padding: Edges::symmetric(0.0, 7.0)
-                    radius: g.get_radius_sm()
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    gap: 4.0
-                    background: p.get_muted()
-                    border: (1.0, p.get_border())
+                    style: {
+                        min_width: Length::Px(82.0)
+                        height: Length::Px(24.0)
+                        padding: Edges::symmetric(0.0, 7.0)
+                        radius: g.get_radius_sm()
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        gap: 4.0
+                        background: p.get_muted()
+                        border: (1.0, p.get_border())
+                    }
                     role: A11yRole::Group
                     a11y_label: SHELL_FPS_A11Y_LABEL.to_string()
                     view {
                         node_ref: dot_node
-                        width: Length::Px(6.0)
-                        height: Length::Px(6.0)
-                        radius: 99.0
-                        background: init_dot_col
+                        style: {
+                            width: Length::Px(6.0)
+                            height: Length::Px(6.0)
+                            radius: 99.0
+                            background: init_dot_col
+                        }
                     }
                     text {
-                        height: Length::Px(14.0)
-                        font_size: 11.0
-                        font_family: FontFamily::Monospace
-                        font_weight: FontWeight::Bold
-                        color: p.get_foreground()
-                        text_align: TextAlign::Center
-                        text_overflow: TextOverflow::Clip
+                        style: {
+                            height: Length::Px(14.0)
+                            font_size: 11.0
+                            font_family: FontFamily::Monospace
+                            font_weight: FontWeight::Bold
+                            color: p.get_foreground()
+                            text_align: TextAlign::Center
+                            text_overflow: TextOverflow::Clip
+                        }
                         { fps_text_desk }
                     }
                 }
@@ -823,48 +851,58 @@ impl EuvAppShell {
         let drawer_brand_badge: NodeId = Self::mount_brand_logo(&brand_initial, tokens, None);
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                background: p.get_background()
-                overflow: Overflow::Hidden
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    background: p.get_background()
+                    overflow: Overflow::Hidden
+                }
                 row {
                     node_ref: top_bar
-                    width: Length::Percent(100.0)
-                    height: Length::Px(MOBILE_HEADER_HEIGHT)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    gap: SPACE_XS
-                    background: p.get_card()
-                    overflow: Overflow::Hidden
-                    z_index: Z_INDEX_CHROME
-                    row {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(MOBILE_HEADER_HEIGHT)
+                        justify: JustifyContent::SpaceBetween
                         align: AlignItems::Center
-                        gap: SPACE_SM
+                        gap: SPACE_XS
+                        background: p.get_card()
                         overflow: Overflow::Hidden
+                        z_index: Z_INDEX_CHROME
+                    }
+                    row {
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            align: AlignItems::Center
+                            gap: SPACE_SM
+                            overflow: Overflow::Hidden
+                        }
                         if let Some(badge_node) = top_brand_badge {
                             { badge_node }
                         }
                         text {
                             node_ref: top_title_txt
-                            width: Length::Percent(100.0)
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: 15.0
-                            font_weight: FontWeight::Bold
-                            color: p.get_foreground()
-                            overflow: Overflow::Hidden
-                            text_overflow: TextOverflow::Ellipsis
+                            style: {
+                                width: Length::Percent(100.0)
+                                flex_grow: 1.0
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                font_size: 15.0
+                                font_weight: FontWeight::Bold
+                                color: p.get_foreground()
+                                overflow: Overflow::Hidden
+                                text_overflow: TextOverflow::Ellipsis
+                            }
                             { brand.clone() }
                         }
                     }
                     row {
-                        flex_shrink: 0.0
-                        align: AlignItems::Center
-                        gap: SPACE_XS
+                        style: {
+                            flex_shrink: 0.0
+                            align: AlignItems::Center
+                            gap: SPACE_XS
+                        }
                         if let Some(fps_node) = mobile_fps_pill {
                             { fps_node }
                         }
@@ -873,20 +911,24 @@ impl EuvAppShell {
                         }
                         if !has_bottom_nav {
                             row {
-                                width: Length::Px(30.0)
-                                height: Length::Px(30.0)
-                                justify: JustifyContent::Center
-                                align: AlignItems::Center
-                                radius: g.get_radius_md()
-                                background: p.get_background()
-                                border: (g.get_border_width(), p.get_border())
-                                cursor: CursorIcon::Pointer
+                                style: {
+                                    width: Length::Px(30.0)
+                                    height: Length::Px(30.0)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
+                                    radius: g.get_radius_md()
+                                    background: p.get_background()
+                                    border: (g.get_border_width(), p.get_border())
+                                    cursor: CursorIcon::Pointer
+                                }
                                 role: A11yRole::Button
                                 a11y_label: SHELL_MENU_LABEL.to_string()
                                 on_click: on_toggle_menu_btn
                                 canvas {
-                                    width: Length::Px(15.0)
-                                    height: Length::Px(15.0)
+                                    style: {
+                                        width: Length::Px(15.0)
+                                        height: Length::Px(15.0)
+                                    }
                                     painter: paint_menu_icon
                                 }
                             }
@@ -895,69 +937,89 @@ impl EuvAppShell {
                 }
                 view {
                     node_ref: top_bar_divider
-                    width: Length::Percent(100.0)
-                    height: Length::Px(div_h)
-                    background: p.get_border()
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(div_h)
+                        background: p.get_border()
+                    }
                 }
                 row {
                     node_ref: body_row
-                    flex_grow: 1.0
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    overflow: Overflow::Hidden
+                    style: {
+                        flex_grow: 1.0
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        overflow: Overflow::Hidden
+                    }
                     scroll {
                         node_ref: nav_rail
-                        style: Style::default().column()
-                        width: Length::Px(NAV_SIDEBAR_WIDTH)
-                        height: Length::Percent(100.0)
-                        gap: SPACE_MD
-                        background: p.get_card()
-                        stop_scroll_propagation: true
-                        z_index: Z_INDEX_CHROME
+                        style: {
+                            Style::default().column()
+                            width: Length::Px(NAV_SIDEBAR_WIDTH)
+                            height: Length::Percent(100.0)
+                            gap: SPACE_MD
+                            background: p.get_card()
+                            stop_scroll_propagation: true
+                            z_index: Z_INDEX_CHROME
+                        }
                         row {
-                            width: Length::Percent(100.0)
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                            padding: Edges::new(0.0, 0.0, SPACE_XS, 0.0)
+                            style: {
+                                width: Length::Percent(100.0)
+                                align: AlignItems::Center
+                                gap: SPACE_SM
+                                padding: Edges::new(0.0, 0.0, SPACE_XS, 0.0)
+                            }
                             { nav_brand_badge }
                             text {
-                                font_size: 14.5
-                                font_weight: FontWeight::Bold
-                                color: p.get_foreground()
+                                style: {
+                                    font_size: 14.5
+                                    font_weight: FontWeight::Bold
+                                    color: p.get_foreground()
+                                }
                                 { brand.clone() }
                             }
                         }
                     }
                     view {
                         node_ref: nav_divider
-                        width: Length::Px(div_h)
-                        height: Length::Percent(100.0)
-                        background: p.get_border()
+                        style: {
+                            width: Length::Px(div_h)
+                            height: Length::Percent(100.0)
+                            background: p.get_border()
+                        }
                     }
                     column {
                         node_ref: content_column
-                        flex_grow: 1.0
-                        height: Length::Percent(100.0)
-                        overflow: Overflow::Hidden
+                        style: {
+                            flex_grow: 1.0
+                            height: Length::Percent(100.0)
+                            overflow: Overflow::Hidden
+                        }
                         row {
                             node_ref: desktop_top_bar
-                            width: Length::Percent(100.0)
-                            height: Length::Px(52.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            padding: Edges::symmetric(0.0, SPACE_XL)
-                            background: p.get_card()
-                            z_index: Z_INDEX_CHROME
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Px(52.0)
+                                justify: JustifyContent::SpaceBetween
+                                align: AlignItems::Center
+                                padding: Edges::symmetric(0.0, SPACE_XL)
+                                background: p.get_card()
+                                z_index: Z_INDEX_CHROME
+                            }
                             text {
                                 node_ref: crumb_txt
-                                font_size: 13.0
-                                font_weight: FontWeight::Medium
-                                color: p.get_muted_foreground()
+                                style: {
+                                    font_size: 13.0
+                                    font_weight: FontWeight::Medium
+                                    color: p.get_muted_foreground()
+                                }
                                 { brand.clone() }
                             }
                             row {
-                                align: AlignItems::Center
-                                gap: SPACE_SM
+                                style: {
+                                    align: AlignItems::Center
+                                    gap: SPACE_SM
+                                }
                                 if let Some(fps_d) = desktop_fps_pill {
                                     { fps_d }
                                 }
@@ -968,103 +1030,123 @@ impl EuvAppShell {
                         }
                         view {
                             node_ref: desktop_top_divider
-                            width: Length::Percent(100.0)
-                            height: Length::Px(div_h)
-                            background: p.get_border()
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Px(div_h)
+                                background: p.get_border()
+                            }
                         }
                         scroll {
                             node_ref: main_area
-                            style: Style::default().column()
-                            flex_grow: 1.0
-                            width: Length::Percent(100.0)
-                            height: Length::Percent(100.0)
-                            align: AlignItems::Center
-                            overflow: if has_managed_outlet { Overflow::Hidden } else { Overflow::Scroll }
-                            gap: if has_managed_outlet { 0.0 } else { SPACE_LG }
+                            style: {
+                                Style::default().column()
+                                flex_grow: 1.0
+                                width: Length::Percent(100.0)
+                                height: Length::Percent(100.0)
+                                align: AlignItems::Center
+                                overflow: if has_managed_outlet { Overflow::Hidden } else { Overflow::Scroll }
+                                gap: if has_managed_outlet { 0.0 } else { SPACE_LG }
+                            }
                             { main_content }
                         }
                     }
                 }
                 row {
                     node_ref: bottom_bar_host
-                    display: if has_bottom_nav { Display::Flex } else { Display::None }
-                    position: Position::Fixed
-                    inset: (None, None, Some(SHELL_BOTTOM_NAV_FLOAT_COMPACT), Some(SHELL_BOTTOM_NAV_SIDE_MARGIN))
-                    width: Length::Px(340.0)
-                    height: Length::Px(SHELL_BOTTOM_NAV_HEIGHT)
-                    padding: Edges::symmetric(0.0, 6.0)
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    background: p.get_card().with_alpha(244)
-                    border: (g.get_border_width(), p.get_border())
-                    radius: dock_radius
-                    shadow: g.get_shadow_lg()
-                    overflow: Overflow::Hidden
-                    stop_scroll_propagation: true
-                    z_index: Z_INDEX_CHROME
+                    style: {
+                        display: if has_bottom_nav { Display::Flex } else { Display::None }
+                        position: Position::Fixed
+                        inset: (None, None, Some(SHELL_BOTTOM_NAV_FLOAT_COMPACT), Some(SHELL_BOTTOM_NAV_SIDE_MARGIN))
+                        width: Length::Px(340.0)
+                        height: Length::Px(SHELL_BOTTOM_NAV_HEIGHT)
+                        padding: Edges::symmetric(0.0, 7.0)
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        background: p.get_card().with_alpha(244)
+                        border: (g.get_border_width(), p.get_border())
+                        radius: dock_radius
+                        shadow: g.get_shadow_lg()
+                        overflow: Overflow::Hidden
+                        stop_scroll_propagation: true
+                        z_index: Z_INDEX_CHROME
+                    }
                     if let Some(bn) = bottom_nav {
                         { bn }
                     }
                 }
                 portal {
                     node_ref: drawer_portal
-                    style: Style::default().row()
-                    display: Display::None
-                    position: Position::Fixed
-                    inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    justify: JustifyContent::Start
-                    background: p.get_overlay()
-                    stop_scroll_propagation: true
-                    z_index: Z_INDEX_DRAWER
+                    style: {
+                        Style::default().row()
+                        display: Display::None
+                        position: Position::Fixed
+                        inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        justify: JustifyContent::Start
+                        background: p.get_overlay()
+                        stop_scroll_propagation: true
+                        z_index: Z_INDEX_DRAWER
+                    }
                     row {
                         node_ref: drawer_panel
-                        width: Length::Px(248.0)
-                        max_width: Length::Percent(92.0)
-                        height: Length::Percent(100.0)
-                        background: p.get_card()
-                        border: (g.get_border_width(), p.get_border())
-                        shadow: g.get_shadow_lg()
-                        overflow: Overflow::Hidden
+                        style: {
+                            width: Length::Px(248.0)
+                            max_width: Length::Percent(92.0)
+                            height: Length::Percent(100.0)
+                            background: p.get_card()
+                            border: (g.get_border_width(), p.get_border())
+                            shadow: g.get_shadow_lg()
+                            overflow: Overflow::Hidden
+                        }
                         scroll {
                             node_ref: drawer_scroll
-                            style: Style::default().column()
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            height: Length::Percent(100.0)
-                            gap: SPACE_SM
-                            stop_scroll_propagation: true
-                            row {
-                                width: Length::Percent(100.0)
-                                align: AlignItems::Center
+                            style: {
+                                Style::default().column()
+                                flex_grow: 1.0
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                height: Length::Percent(100.0)
                                 gap: SPACE_SM
-                                padding: Edges::new(0.0, 0.0, SPACE_XS, 0.0)
+                                stop_scroll_propagation: true
+                            }
+                            row {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    align: AlignItems::Center
+                                    gap: SPACE_SM
+                                    padding: Edges::new(0.0, 0.0, SPACE_XS, 0.0)
+                                }
                                 { drawer_brand_badge }
                                 text {
-                                    font_size: 14.5
-                                    font_weight: FontWeight::Bold
-                                    color: p.get_foreground()
+                                    style: {
+                                        font_size: 14.5
+                                        font_weight: FontWeight::Bold
+                                        color: p.get_foreground()
+                                    }
                                     { brand.clone() }
                                 }
                             }
                         }
                         row {
                             node_ref: drawer_grabber
-                            width: Length::Px(20.0)
-                            height: Length::Percent(100.0)
-                            flex_shrink: 0.0
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            cursor: CursorIcon::EwResize
-                            stop_scroll_propagation: true
-                            stop_event_propagation: true
+                            style: {
+                                width: Length::Px(20.0)
+                                height: Length::Percent(100.0)
+                                flex_shrink: 0.0
+                                justify: JustifyContent::Center
+                                align: AlignItems::Center
+                                cursor: CursorIcon::EwResize
+                                stop_scroll_propagation: true
+                                stop_event_propagation: true
+                            }
                             view {
-                                width: Length::Px(4.0)
-                                height: Length::Px(46.0)
-                                radius: 99.0
-                                background: p.get_muted_foreground().with_alpha(128)
+                                style: {
+                                    width: Length::Px(4.0)
+                                    height: Length::Px(46.0)
+                                    radius: 99.0
+                                    background: p.get_muted_foreground().with_alpha(128)
+                                }
                             }
                         }
                     }
@@ -1549,11 +1631,24 @@ impl EuvAppShell {
                             ));
                             tree.mark_dirty(drawer_scroll, mask_all);
                         }
-                        if let Some(n) = tree.get_node_mut(drawer_panel) {
-                            n.get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Px(drawer_target_w));
+                        let drawer_w_len: Length = Length::Px(drawer_target_w);
+                        let drawer_resized: bool = if let Some(n) = tree.get_node_mut(drawer_panel)
+                        {
+                            let changed: bool =
+                                n.style_ref().get_layout().get_width() != drawer_w_len;
+                            n.get_mut_style().get_mut_layout().set_width(drawer_w_len);
+                            if changed {
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_transform(Transform2D::default());
+                            }
                             tree.mark_dirty(drawer_panel, mask_all);
+                            changed
+                        } else {
+                            false
+                        };
+                        if drawer_resized {
+                            tree.cancel_subtree_transitions(drawer_panel);
                         }
                         tree.mark_dirty(root, mask_all);
                     },
@@ -1977,9 +2072,11 @@ impl EuvDivider {
         let is_vert: bool = self.get_vertical();
         view! {
             view {
-                width: if is_vert { Length::Px(1.0) } else { Length::Percent(100.0) }
-                height: if is_vert { Length::Percent(100.0) } else { Length::Px(1.0) }
-                background: border_color
+                style: {
+                    width: if is_vert { Length::Px(1.0) } else { Length::Percent(100.0) }
+                    height: if is_vert { Length::Percent(100.0) } else { Length::Px(1.0) }
+                    background: border_color
+                }
             }
         }
     }
@@ -2028,9 +2125,11 @@ impl EuvPage {
         } = self;
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                max_width: Length::Px(1040.0)
-                gap: SPACE_LG
+                style: {
+                    width: Length::Percent(100.0)
+                    max_width: Length::Px(1040.0)
+                    gap: SPACE_LG
+                }
                 EuvHeader {
                     title: title.clone()
                     subtitle: subtitle.clone()
@@ -2082,10 +2181,12 @@ impl EuvActionRow {
         let Self { children } = self;
         let root: NodeId = view! {
             row {
-                width: Length::Percent(100.0)
-                flex_wrap: FlexWrap::Wrap
-                align: AlignItems::Center
-                gap: SPACE_SM
+                style: {
+                    width: Length::Percent(100.0)
+                    flex_wrap: FlexWrap::Wrap
+                    align: AlignItems::Center
+                    gap: SPACE_SM
+                }
             }
         };
         if !children.is_empty() {
@@ -2189,9 +2290,11 @@ impl EuvStatGrid {
         };
         let root: NodeId = view! {
             grid {
-                columns: init_cols
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    columns: init_cols
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
             }
         };
         if !cards.is_empty() {

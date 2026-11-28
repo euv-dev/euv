@@ -23,3 +23,21 @@ pub type AiThemeHandler = Rc<RefCell<dyn FnMut(Option<&str>, Option<&str>) -> Re
 
 /// Callback dispatching a game engine command with structured JSON parameters.
 pub type AiGameControlHandler = Rc<RefCell<dyn FnMut(&str, &Value) -> Result<Value, String>>>;
+
+/// Borrowed extended semantic identity tuple `(stable_key, test_id, component_key, row_key, source_location)`.
+pub(crate) type AiIdentityRefs<'a> = (
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+);
+
+/// Owned extended semantic identity tuple `(stable_key, test_id, component_key, row_key, source_location)`.
+pub(crate) type AiIdentityOwned = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);

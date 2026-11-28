@@ -85,6 +85,47 @@ impl Transform3D {
         }
     }
 
+    /// Interpolates position, scale, and shortest-arc Euler angles between `self` and `other` for render-time snapshot blending.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Previous fixed-step transform.
+    /// - `Self` - Current fixed-step transform.
+    /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Shortest-arc interpolated transform.
+    #[must_use]
+    pub fn lerp_shortest_angle(self, other: Self, t: f32) -> Self {
+        let k: f32 = t.clamp(0.0, 1.0);
+        Self {
+            position: self.get_position().lerp(other.get_position(), k),
+            yaw_rad: Self::lerp_angle_rad(self.get_yaw_rad(), other.get_yaw_rad(), k),
+            pitch_rad: Self::lerp_angle_rad(self.get_pitch_rad(), other.get_pitch_rad(), k),
+            roll_rad: Self::lerp_angle_rad(self.get_roll_rad(), other.get_roll_rad(), k),
+            scale: self.get_scale().lerp(other.get_scale(), k),
+        }
+    }
+
+    /// Interpolates two angles along the shortest signed angular arc in radians.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Starting angle in radians.
+    /// - `f32` - Target angle in radians.
+    /// - `f32` - Clamped interpolation weight in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Interpolated angle in radians.
+    #[must_use]
+    fn lerp_angle_rad(a: f32, b: f32, k: f32) -> f32 {
+        let raw: f32 = (b - a).rem_euclid(TAU);
+        let delta: f32 = if raw > PI { raw - TAU } else { raw };
+        a + delta * k
+    }
+
     /// Converts this TRS transform into a column-major `Mat4`.
     ///
     /// # Arguments
@@ -273,6 +314,7 @@ impl SpawnObjectDesc {
             material: PbrMaterial::default(),
             ray_trace_caster: true,
             spin_speed: 0.0,
+            is_dynamic: false,
         }
     }
 
@@ -337,6 +379,25 @@ impl SpawnObjectDesc {
     #[must_use]
     pub fn with_spin(mut self, spin_speed: f32) -> Self {
         self.set_spin_speed(spin_speed);
+        if spin_speed.abs() > 0.001 {
+            self.set_is_dynamic(true);
+        }
+        self
+    }
+
+    /// Explicitly marks whether this object belongs in the incrementally refitted dynamic BVH.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base descriptor.
+    /// - `bool` - Dynamic caster flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated descriptor.
+    #[must_use]
+    pub fn with_dynamic(mut self, is_dynamic: bool) -> Self {
+        self.set_is_dynamic(is_dynamic);
         self
     }
 }
@@ -485,7 +546,15 @@ impl Default for World3D {
             camera: Camera3D::default(),
             sun: DirectionalLight3D::default(),
             bvh: Bvh3D::default(),
+            dynamic_bvh: Bvh3D::default(),
             bvh_dirty: true,
+            dynamic_bvh_dirty: true,
+            dynamic_topology_dirty: true,
+            static_bvh_rebuilds: 0,
+            dynamic_bvh_refits: 0,
+            dynamic_bvh_rebuilds: 0,
+            world_revision: 1,
+            dynamic_tris_scratch: Vec::new(),
             chunk_size: 64.0,
             player_vehicle_index: None,
             imported_model_count: 0,
@@ -558,9 +627,98 @@ impl World3D {
             chunk_coord,
             ray_trace_caster,
             spin_speed: 0.0,
+            is_dynamic: false,
+            teleport_epoch: 0,
         });
-        self.set_bvh_dirty(true);
+        if ray_trace_caster {
+            self.set_bvh_dirty(true);
+        }
+        self.bump_world_revision();
         idx
+    }
+
+    /// Increments the 3D world revision counter so 3D render caches invalidate independently of UI HUD updates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    pub fn bump_world_revision(&mut self) {
+        let next: u64 = self.get_world_revision().wrapping_add(1);
+        self.set_world_revision(next);
+    }
+
+    /// Marks object `obj_idx` as static or dynamic, routing its triangles between the static BVH and incrementally refitted dynamic BVH.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    /// - `usize` - Target object index in `objects`.
+    /// - `bool` - `true` for dynamic BVH routing, `false` for static BVH routing.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `obj_idx` existed and was updated.
+    pub fn set_object_dynamic(&mut self, obj_idx: usize, is_dynamic: bool) -> bool {
+        let Some(obj) = self.get_mut_objects().get_mut(obj_idx) else {
+            return false;
+        };
+        if obj.get_is_dynamic() != is_dynamic {
+            obj.set_is_dynamic(is_dynamic);
+            if obj.get_ray_trace_caster() {
+                self.set_bvh_dirty(true);
+                self.set_dynamic_bvh_dirty(true);
+                self.set_dynamic_topology_dirty(true);
+            }
+            self.bump_world_revision();
+        }
+        true
+    }
+
+    /// Teleports object `obj_idx` to `transform`, incrementing `teleport_epoch` so snapshot interpolation snaps instead of sweeping.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    /// - `usize` - Target object index in `objects`.
+    /// - `Transform3D` - Destination world transform.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `obj_idx` existed and was teleported.
+    pub fn teleport_object(&mut self, obj_idx: usize, transform: Transform3D) -> bool {
+        let Some((mesh_id, ray_caster, is_dynamic)) =
+            self.get_objects().get(obj_idx).map(|obj: &SceneObject3D| {
+                (
+                    obj.get_mesh_id(),
+                    obj.get_ray_trace_caster(),
+                    obj.get_is_dynamic(),
+                )
+            })
+        else {
+            return false;
+        };
+        let local_bounds: Aabb3D = self
+            .get_mesh_library()
+            .get(mesh_id)
+            .and_then(|c: &MeshLodChain| c.get_levels().first())
+            .map(Mesh3D::get_bounds)
+            .unwrap_or_else(|| Aabb3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+        let world_bounds: Aabb3D = transform.transform_aabb(local_bounds);
+        if let Some(obj) = self.get_mut_objects().get_mut(obj_idx) {
+            obj.set_transform(transform);
+            obj.set_world_bounds(world_bounds);
+            let next_epoch: u32 = obj.get_teleport_epoch().wrapping_add(1);
+            obj.set_teleport_epoch(next_epoch);
+        }
+        if ray_caster {
+            if is_dynamic {
+                self.set_dynamic_bvh_dirty(true);
+            } else {
+                self.set_bvh_dirty(true);
+            }
+        }
+        self.bump_world_revision();
+        true
     }
 
     /// Imports an external `.obj` or `.gltf` model directly into the live 3D world and returns import telemetry.
@@ -599,6 +757,9 @@ impl World3D {
             if let Some(obj) = self.get_mut_objects().get_mut(obj_idx) {
                 obj.set_spin_speed(spin_speed);
             }
+            if spin_speed.abs() > 0.001 {
+                let _: bool = self.set_object_dynamic(obj_idx, true);
+            }
         }
         let next_cnt: usize = self.get_imported_model_count().saturating_add(1);
         self.set_imported_model_count(next_cnt);
@@ -625,6 +786,9 @@ impl World3D {
         );
         if let Some(obj) = self.get_mut_objects().get_mut(idx) {
             obj.set_spin_speed(desc.get_spin_speed());
+        }
+        if desc.get_is_dynamic() || desc.get_spin_speed().abs() > 0.001 {
+            let _: bool = self.set_object_dynamic(idx, true);
         }
         idx
     }
@@ -673,21 +837,26 @@ impl World3D {
         self.set_camera_mode(mode.as_u8());
     }
 
-    /// Rebuilds the world-space BVH acceleration structure when geometry or transforms are dirty.
+    /// Collects world-space triangles for all ray-trace casters matching `dynamic_filter` into `out_tris`.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable world.
-    pub fn ensure_bvh(&mut self) {
-        if !self.get_bvh_dirty() {
-            return;
-        }
-        let mut tris: Vec<BvhTriangle> = Vec::new();
-        for obj in self.get_objects().iter() {
-            if !obj.get_ray_trace_caster() {
+    /// - `&[SceneObject3D]` - World object slice.
+    /// - `&[MeshLodChain]` - Registered mesh library slice.
+    /// - `bool` - `true` to gather dynamic casters, `false` to gather static casters.
+    /// - `&mut Vec<BvhTriangle>` - Destination triangle buffer cleared and populated in place.
+    fn collect_caster_triangles(
+        objects: &[SceneObject3D],
+        mesh_library: &[MeshLodChain],
+        dynamic_filter: bool,
+        out_tris: &mut Vec<BvhTriangle>,
+    ) {
+        out_tris.clear();
+        for obj in objects.iter() {
+            if !obj.get_ray_trace_caster() || obj.get_is_dynamic() != dynamic_filter {
                 continue;
             }
-            let Some(chain) = self.get_mesh_library().get(obj.get_mesh_id()) else {
+            let Some(chain) = mesh_library.get(obj.get_mesh_id()) else {
                 continue;
             };
             let Some(mesh) = chain.get_levels().first() else {
@@ -703,12 +872,159 @@ impl World3D {
                     let p0: Vec3 = tr.transform_point(verts[i0].get_position());
                     let p1: Vec3 = tr.transform_point(verts[i1].get_position());
                     let p2: Vec3 = tr.transform_point(verts[i2].get_position());
-                    tris.push(BvhTriangle::from_points(p0, p1, p2, mat));
+                    out_tris.push(BvhTriangle::from_points(p0, p1, p2, mat));
                 }
             }
         }
-        self.set_bvh(Bvh3D::build(tris));
-        self.set_bvh_dirty(false);
+    }
+
+    /// Synchronizes the split static and dynamic BVH acceleration structures, refitting moving dynamic casters in O(N) without rebuilding static world geometry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    pub fn ensure_bvh(&mut self) {
+        if self.get_bvh_dirty() {
+            let mut static_tris: Vec<BvhTriangle> = Vec::new();
+            Self::collect_caster_triangles(
+                self.get_objects().as_slice(),
+                self.get_mesh_library().as_slice(),
+                false,
+                &mut static_tris,
+            );
+            self.set_bvh(Bvh3D::build(static_tris));
+            self.set_bvh_dirty(false);
+            let next_static: u64 = self.get_static_bvh_rebuilds().saturating_add(1);
+            self.set_static_bvh_rebuilds(next_static);
+        }
+        if self.get_dynamic_bvh_dirty() {
+            let topology_dirty: bool = self.get_dynamic_topology_dirty();
+            let Self {
+                objects,
+                mesh_library,
+                dynamic_bvh,
+                dynamic_tris_scratch,
+                dynamic_bvh_dirty,
+                dynamic_topology_dirty,
+                dynamic_bvh_refits,
+                dynamic_bvh_rebuilds,
+                ..
+            } = self;
+            Self::collect_caster_triangles(
+                objects.as_slice(),
+                mesh_library.as_slice(),
+                true,
+                dynamic_tris_scratch,
+            );
+            if dynamic_tris_scratch.is_empty() {
+                *dynamic_bvh = Bvh3D::default();
+            } else if !topology_dirty
+                && dynamic_bvh.refit_from_source(dynamic_tris_scratch.as_slice())
+            {
+                if dynamic_bvh.needs_rebuild_after_refit(1.65) {
+                    *dynamic_bvh = Bvh3D::build(dynamic_tris_scratch.clone());
+                    *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
+                } else {
+                    *dynamic_bvh_refits = dynamic_bvh_refits.saturating_add(1);
+                }
+            } else {
+                *dynamic_bvh = Bvh3D::build(dynamic_tris_scratch.clone());
+                *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
+            }
+            *dynamic_bvh_dirty = false;
+            *dynamic_topology_dirty = false;
+        }
+    }
+
+    /// Returns the combined node count across both static and dynamic BVH acceleration trees.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total active BVH nodes.
+    #[must_use]
+    pub fn total_bvh_nodes(&self) -> usize {
+        self.get_bvh()
+            .get_nodes()
+            .len()
+            .saturating_add(self.get_dynamic_bvh().get_nodes().len())
+    }
+
+    /// Traces a shadow/occlusion ray across both static and dynamic BVHs using 1-triangle occluder caches.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&Bvh3D, &Bvh3D)` - `(static_bvh, dynamic_bvh)` pair.
+    /// - `(Vec3, Vec3, Vec3)` - `(origin, dir, inv_dir)` ray triple.
+    /// - `(f32, f32)` - `(t_min, t_max)` distance bounds.
+    /// - `(&mut u32, &mut u32)` - `(static_cache, dynamic_cache)` occluder triangle hints.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if occluded by either static or dynamic geometry.
+    #[must_use]
+    pub fn trace_any_shadow_split(
+        bvhs: (&Bvh3D, &Bvh3D),
+        ray: (Vec3, Vec3, Vec3),
+        bounds: (f32, f32),
+        caches: (&mut u32, &mut u32),
+    ) -> bool {
+        let (static_bvh, dynamic_bvh): (&Bvh3D, &Bvh3D) = bvhs;
+        let (origin, dir, inv_dir): (Vec3, Vec3, Vec3) = ray;
+        let (t_min, t_max): (f32, f32) = bounds;
+        let (static_cache, dynamic_cache): (&mut u32, &mut u32) = caches;
+        if static_bvh.trace_any_shadow_cached(origin, dir, inv_dir, t_min, t_max, static_cache) {
+            return true;
+        }
+        if !dynamic_bvh.is_empty() {
+            return dynamic_bvh.trace_any_shadow_cached(
+                origin,
+                dir,
+                inv_dir,
+                t_min,
+                t_max,
+                dynamic_cache,
+            );
+        }
+        false
+    }
+
+    /// Traces a reflection/GI ray across both static and dynamic BVHs and returns `(distance, is_dynamic, tri_index)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&Bvh3D, &Bvh3D)` - `(static_bvh, dynamic_bvh)` pair.
+    /// - `(Vec3, Vec3, Vec3)` - `(origin, dir, inv_dir)` ray triple.
+    /// - `(f32, f32)` - `(t_min, t_max)` distance bounds.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, bool, usize)>` - Closest `(t, hit_in_dynamic_bvh, triangle_index)`.
+    #[must_use]
+    pub fn trace_closest_split(
+        bvhs: (&Bvh3D, &Bvh3D),
+        ray: (Vec3, Vec3, Vec3),
+        bounds: (f32, f32),
+    ) -> Option<(f32, bool, usize)> {
+        let (static_bvh, dynamic_bvh): (&Bvh3D, &Bvh3D) = bvhs;
+        let (origin, dir, inv_dir): (Vec3, Vec3, Vec3) = ray;
+        let (t_min, t_max): (f32, f32) = bounds;
+        let static_hit: Option<(f32, usize)> =
+            static_bvh.trace_closest_raw(origin, dir, inv_dir, t_min, t_max);
+        let dyn_limit: f32 = static_hit.map_or(t_max, |(t, _): (f32, usize)| t);
+        let dynamic_hit: Option<(f32, usize)> = if !dynamic_bvh.is_empty() {
+            dynamic_bvh.trace_closest_raw(origin, dir, inv_dir, t_min, dyn_limit)
+        } else {
+            None
+        };
+        match (static_hit, dynamic_hit) {
+            (_, Some((dt, di))) => Some((dt, true, di)),
+            (Some((st, si)), None) => Some((st, false, si)),
+            (None, None) => None,
+        }
     }
 
     /// Returns the optional player vehicle index.
@@ -849,6 +1165,7 @@ impl World3D {
             car_mat,
             true,
         );
+        let _: bool = world.set_object_dynamic(car_idx, true);
         world.set_player_vehicle_index(Some(car_idx));
         world.set_camera(Camera3D {
             position: Vec3::new(0.0, 6.2, 18.5),
@@ -920,14 +1237,16 @@ impl World3D {
         let move_vec: Point = actions.movement_vector(input);
         let steer: f32 = move_vec.get_x();
         let throttle: f32 = -move_vec.get_y();
-        let mut any_moved: bool = false;
+        let mut any_dynamic_moved: bool = false;
+        let mut any_static_moved: bool = false;
         let car_opt: Option<usize> = self.vehicle_index();
         if let Some(car_idx) = car_opt
-            && let Some((mut tr, mesh_id)) = self
-                .get_objects()
-                .get(car_idx)
-                .map(|car: &SceneObject3D| (car.get_transform(), car.get_mesh_id()))
+            && let Some((mut tr, mesh_id, car_is_dynamic)) =
+                self.get_objects().get(car_idx).map(|car: &SceneObject3D| {
+                    (car.get_transform(), car.get_mesh_id(), car.get_is_dynamic())
+                })
         {
+            let mut car_moved: bool = false;
             let mesh_bounds: Aabb3D = self
                 .get_mesh_library()
                 .get(mesh_id)
@@ -939,7 +1258,7 @@ impl World3D {
                 rotated.set_yaw_rad(tr.get_yaw_rad() - steer * 1.85 * dt);
                 if !self.collides_with_obstacles(rotated.transform_aabb(mesh_bounds), car_idx) {
                     tr = rotated;
-                    any_moved = true;
+                    car_moved = true;
                 }
             }
             if throttle.abs() > 0.05 {
@@ -953,20 +1272,25 @@ impl World3D {
                 try_x.set_position(Vec3::new(cand_x, 0.0, cur.get_z()));
                 if !self.collides_with_obstacles(try_x.transform_aabb(mesh_bounds), car_idx) {
                     tr.set_position(Vec3::new(cand_x, 0.0, tr.get_position().get_z()));
-                    any_moved = true;
+                    car_moved = true;
                 }
                 let mut try_z: Transform3D = tr;
                 try_z.set_position(Vec3::new(tr.get_position().get_x(), 0.0, cand_z));
                 if !self.collides_with_obstacles(try_z.transform_aabb(mesh_bounds), car_idx) {
                     tr.set_position(Vec3::new(tr.get_position().get_x(), 0.0, cand_z));
-                    any_moved = true;
+                    car_moved = true;
                 }
             }
-            if any_moved {
+            if car_moved {
                 let world_b: Aabb3D = tr.transform_aabb(mesh_bounds);
                 if let Some(car_mut) = self.get_mut_objects().get_mut(car_idx) {
                     car_mut.set_transform(tr);
                     car_mut.set_world_bounds(world_b);
+                }
+                if car_is_dynamic {
+                    any_dynamic_moved = true;
+                } else {
+                    any_static_moved = true;
                 }
             }
             let car_tr: Transform3D = self.get_objects()[car_idx].get_transform();
@@ -1049,13 +1373,17 @@ impl World3D {
                     car_pos.get_z() + 8.0,
                 );
             }
-            let mut cam: Camera3D = self.get_camera();
+            let prev_cam: Camera3D = self.get_camera();
+            let mut cam: Camera3D = prev_cam;
             let smooth: f32 = (dt * 7.0).clamp(0.05, 1.0);
             cam.set_position(cam.get_position().lerp(desired_eye, smooth));
             let look_dir: Vec3 = look_target.sub(cam.get_position()).normalize();
             cam.set_yaw(look_dir.get_z().atan2(look_dir.get_x()));
             cam.set_pitch(look_dir.get_y().clamp(-0.92, 0.92).asin());
             self.set_camera(cam);
+            if cam != prev_cam {
+                self.bump_world_revision();
+            }
         }
         for obj in self.get_mut_objects().iter_mut() {
             let spin: f32 = obj.get_spin_speed();
@@ -1063,11 +1391,21 @@ impl World3D {
                 let mut tr: Transform3D = obj.get_transform();
                 tr.set_yaw_rad(tr.get_yaw_rad() + spin * dt);
                 obj.set_transform(tr);
-                any_moved = true;
+                if obj.get_is_dynamic() {
+                    any_dynamic_moved = true;
+                } else {
+                    any_static_moved = true;
+                }
             }
         }
-        if any_moved {
+        if any_static_moved {
             self.set_bvh_dirty(true);
+        }
+        if any_dynamic_moved {
+            self.set_dynamic_bvh_dirty(true);
+        }
+        if any_static_moved || any_dynamic_moved {
+            self.bump_world_revision();
         }
     }
 }

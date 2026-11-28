@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "android",
+    "os": "Android 15",
+    "device": "Pixel 9",
+    "backend": "egl",
+    "mode": "native",
+    "execution_kind": "real_device"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols"
+  },
+  "tools": [
+    {
+      "name": "Perfetto",
+      "version": "47.0",
+      "scope": "native_heap"
+    }
+  ],
+  "workload": {
+    "fixture": "route-lifecycle@1",
+    "cycles": 100,
+    "checkpoint": "after_drain"
+  },
+  "status": "inconclusive",
+  "coverage": [
+    {
+      "scope": "native_heap",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "gpu_resources",
+      "required": true,
+      "status": "missing",
+      "reason": "no fence-tagged GPU resource trace attached on this build"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "heap.live_bytes",
+      "scope": "native_heap",
+      "unit": "bytes",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 24117248,
+      "after_drain": 24121344,
+      "slope_per_cycle": 40.96,
+      "evidence_refs": ["e1"],
+      "threshold": {
+        "rule": "max_slope_per_cycle",
+        "value": 4096,
+        "unit": "bytes",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "gpu.live_allocations",
+      "scope": "gpu_resources",
+      "unit": "count",
+      "status": "unmeasured",
+      "window": "post-fence",
+      "statistic": "live_count",
+      "baseline": null,
+      "after_drain": null,
+      "slope_per_cycle": null,
+      "reason": "fence-tagged GPU trace missing",
+      "threshold": {
+        "rule": "max_destroyed_owner_count",
+        "value": 0,
+        "unit": "count",
+        "budget_version": "v1"
+      }
+    }
+  ],
+  "findings": [
+    {
+      "classification": "expected_retained",
+      "owner": "router/frozen_cache",
+      "evidence_refs": ["e1"]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "artifact": "artifacts/android-owner-counts.json",
+      "redacted": true
+    }
+  ]
+}

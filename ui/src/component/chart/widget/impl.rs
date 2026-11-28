@@ -342,32 +342,40 @@ impl EuvEChart {
             let mut body_col: NodeId = NodeId::default();
             let panel: NodeId = view! {
                 column {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_XS
-                    background: live_p.get_muted().multiply_alpha(0.35)
-                    border: (1.0, live_p.get_border())
-                    radius: live_g.get_radius_md()
-                    overflow: Overflow::Hidden
-                    text {
+                    style: {
                         width: Length::Percent(100.0)
-                        font_size: 11.5
-                        font_weight: FontWeight::SemiBold
-                        color: live_p.get_foreground()
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: live_p.get_muted().multiply_alpha(0.35)
+                        border: (1.0, live_p.get_border())
+                        radius: live_g.get_radius_md()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            font_weight: FontWeight::SemiBold
+                            color: live_p.get_foreground()
+                        }
                         { ECHART_DATA_VIEW_TITLE }
                     }
                     row {
                         node_ref: header_row
-                        width: Length::Percent(100.0)
-                        padding: Edges::symmetric(4.0, SPACE_SM)
-                        gap: SPACE_SM
-                        background: live_p.get_card()
-                        radius: live_g.get_radius_sm()
+                        style: {
+                            width: Length::Percent(100.0)
+                            padding: Edges::symmetric(4.0, SPACE_SM)
+                            gap: SPACE_SM
+                            background: live_p.get_card()
+                            radius: live_g.get_radius_sm()
+                        }
                     }
                     column {
                         node_ref: body_col
-                        width: Length::Percent(100.0)
-                        gap: 2.0
+                        style: {
+                            width: Length::Percent(100.0)
+                            gap: 2.0
+                        }
                     }
                 }
             };
@@ -375,13 +383,15 @@ impl EuvEChart {
                 let h_txt: String = h.clone();
                 let cell: NodeId = view! {
                     text {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 11.0
-                        font_weight: FontWeight::SemiBold
-                        color: live_p.get_foreground()
-                        text_overflow: TextOverflow::Ellipsis
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            font_size: 11.0
+                            font_weight: FontWeight::SemiBold
+                            color: live_p.get_foreground()
+                            text_overflow: TextOverflow::Ellipsis
+                        }
                         { h_txt }
                     }
                 };
@@ -390,22 +400,26 @@ impl EuvEChart {
             for row in table.get_rows().iter().take(40) {
                 let row_node: NodeId = view! {
                     row {
-                        width: Length::Percent(100.0)
-                        padding: Edges::symmetric(4.0, SPACE_SM)
-                        gap: SPACE_SM
-                        border: (1.0, live_p.get_border().multiply_alpha(0.35))
+                        style: {
+                            width: Length::Percent(100.0)
+                            padding: Edges::symmetric(4.0, SPACE_SM)
+                            gap: SPACE_SM
+                            border: (1.0, live_p.get_border().multiply_alpha(0.35))
+                        }
                     }
                 };
                 for c in row.iter() {
                     let c_txt: String = c.clone();
                     let cell: NodeId = view! {
                         text {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: 11.0
-                            color: live_p.get_muted_foreground()
-                            text_overflow: TextOverflow::Ellipsis
+                            style: {
+                                flex_grow: 1.0
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                font_size: 11.0
+                                color: live_p.get_muted_foreground()
+                                text_overflow: TextOverflow::Ellipsis
+                            }
                             { c_txt }
                         }
                     };
@@ -576,89 +590,107 @@ impl EuvEChart {
             let mut modal_canvas: NodeId = NodeId::default();
             let panel: NodeId = view! {
                 column {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    flex_grow: 1.0
-                    padding: Edges::all(0.0)
-                    margin: Edges::all(0.0)
-                    background: live_p.get_card()
-                    border: (0.0, COLOR_TRANSPARENT)
-                    radius: 0.0
-                    overflow: Overflow::Hidden
-                    stop_event_propagation: true
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        flex_grow: 1.0
+                        padding: Edges::all(0.0)
+                        margin: Edges::all(0.0)
+                        background: live_p.get_card()
+                        border: (0.0, COLOR_TRANSPARENT)
+                        radius: 0.0
+                        overflow: Overflow::Hidden
+                        stop_event_propagation: true
+                    }
                     row {
                         node_ref: top_bar_node
-                        width: Length::Percent(100.0)
-                        flex_shrink: 0.0
-                        padding: Edges::new(
-                            SPACE_SM + init_safe.get_top(),
-                            SPACE_MD + init_safe.get_right(),
-                            SPACE_SM,
-                            SPACE_MD + init_safe.get_left()
-                        )
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        background: live_p.get_muted().multiply_alpha(0.4)
+                        style: {
+                            width: Length::Percent(100.0)
+                            flex_shrink: 0.0
+                            padding: Edges::new(
+                                SPACE_SM + init_safe.get_top(),
+                                SPACE_MD + init_safe.get_right(),
+                                SPACE_SM,
+                                SPACE_MD + init_safe.get_left()
+                            )
+                            justify: JustifyContent::SpaceBetween
+                            align: AlignItems::Center
+                            gap: SPACE_SM
+                            background: live_p.get_muted().multiply_alpha(0.4)
+                        }
                         text {
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            overflow: Overflow::Hidden
-                            text_overflow: TextOverflow::Ellipsis
-                            font_size: 13.5
-                            font_weight: FontWeight::SemiBold
-                            color: live_p.get_foreground()
+                            style: {
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                overflow: Overflow::Hidden
+                                text_overflow: TextOverflow::Ellipsis
+                                font_size: 13.5
+                                font_weight: FontWeight::SemiBold
+                                color: live_p.get_foreground()
+                            }
                             { modal_title }
                         }
                         row {
-                            flex_shrink: 0.0
-                            align: AlignItems::Center
-                            gap: SPACE_XS
-                            row {
-                                width: Length::Px(28.0)
-                                height: Length::Px(28.0)
-                                justify: JustifyContent::Center
+                            style: {
+                                flex_shrink: 0.0
                                 align: AlignItems::Center
-                                radius: live_g.get_radius_sm()
-                                cursor: CursorIcon::Pointer
-                                background: live_p.get_primary()
+                                gap: SPACE_XS
+                            }
+                            row {
+                                style: {
+                                    width: Length::Px(28.0)
+                                    height: Length::Px(28.0)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
+                                    radius: live_g.get_radius_sm()
+                                    cursor: CursorIcon::Pointer
+                                    background: live_p.get_primary()
+                                }
                                 role: A11yRole::Button
                                 a11y_label: ECHART_BTN_CLOSE.to_string()
                                 on_click: on_close_fs
                                 canvas {
-                                    width: Length::Px(14.0)
-                                    height: Length::Px(14.0)
+                                    style: {
+                                        width: Length::Px(14.0)
+                                        height: Length::Px(14.0)
+                                    }
                                     painter: paint_close_icon
                                 }
                             }
                         }
                     }
                     view {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(1.0)
-                        background: live_p.get_border()
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(1.0)
+                            background: live_p.get_border()
+                        }
                     }
                     column {
                         node_ref: body_host_node
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_height: Length::Px(0.0)
-                        width: Length::Percent(100.0)
-                        padding: Edges::new(
-                            SPACE_XS,
-                            init_safe.get_right(),
-                            init_safe.get_bottom(),
-                            init_safe.get_left()
-                        )
-                        overflow: Overflow::Hidden
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_height: Length::Px(0.0)
+                            width: Length::Percent(100.0)
+                            padding: Edges::new(
+                                SPACE_XS,
+                                init_safe.get_right(),
+                                init_safe.get_bottom(),
+                                init_safe.get_left()
+                            )
+                            overflow: Overflow::Hidden
+                        }
                         canvas {
                             node_ref: modal_canvas
-                            width: Length::Percent(100.0)
-                            height: Length::Percent(100.0)
-                            flex_grow: 1.0
-                            cursor: if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
-                            stop_scroll_propagation: has_data_zoom
-                            stop_event_propagation: has_data_zoom
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Percent(100.0)
+                                flex_grow: 1.0
+                                cursor: if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
+                                stop_scroll_propagation: has_data_zoom
+                                stop_event_propagation: has_data_zoom
+                            }
                             painter: paint_modal
                         }
                     }
@@ -742,53 +774,63 @@ impl EuvEChart {
         let mut fs_portal: NodeId = NodeId::default();
         let root: NodeId = view! {
             column {
-                width: width
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_lg()
-                overflow: Overflow::Hidden
+                style: {
+                    width: width
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_lg()
+                    overflow: Overflow::Hidden
+                }
                 row {
                     node_ref: toolbox_row
-                    width: Length::Percent(100.0)
-                    display: if show_toolbox { Display::Flex } else { Display::None }
-                    justify: JustifyContent::End
-                    align: AlignItems::Center
-                    padding: Edges::new(SPACE_XS, SPACE_SM, 0.0, SPACE_SM)
-                    gap: SPACE_XS
+                    style: {
+                        width: Length::Percent(100.0)
+                        display: if show_toolbox { Display::Flex } else { Display::None }
+                        justify: JustifyContent::End
+                        align: AlignItems::Center
+                        padding: Edges::new(SPACE_XS, SPACE_SM, 0.0, SPACE_SM)
+                        gap: SPACE_XS
+                    }
                 }
                 canvas {
                     node_ref: chart_canvas
-                    width: Length::Percent(100.0)
-                    height: height
-                    cursor: if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
-                    stop_scroll_propagation: has_data_zoom
-                    stop_event_propagation: has_data_zoom
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: height
+                        cursor: if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
+                        stop_scroll_propagation: has_data_zoom
+                        stop_event_propagation: has_data_zoom
+                    }
                     painter: paint_inline
                 }
                 column {
-                    width: Length::Percent(100.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
                     bind_children: build_data_view
                 }
                 portal {
                     node_ref: fs_portal
-                    style: Style::default().column()
-                    display: Display::None
-                    position: Position::Fixed
-                    inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(0.0)
-                    margin: Edges::all(0.0)
-                    justify: JustifyContent::Start
-                    align: AlignItems::Stretch
-                    background: p.get_card()
-                    border: (0.0, COLOR_TRANSPARENT)
-                    radius: 0.0
-                    overflow: Overflow::Hidden
-                    pointer_events: PointerEvents::None
-                    stop_scroll_propagation: true
-                    stop_event_propagation: true
-                    z_index: Z_INDEX_FULLSCREEN
+                    style: {
+                        Style::default().column()
+                        display: Display::None
+                        position: Position::Fixed
+                        inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        padding: Edges::all(0.0)
+                        margin: Edges::all(0.0)
+                        justify: JustifyContent::Start
+                        align: AlignItems::Stretch
+                        background: p.get_card()
+                        border: (0.0, COLOR_TRANSPARENT)
+                        radius: 0.0
+                        overflow: Overflow::Hidden
+                        pointer_events: PointerEvents::None
+                        stop_scroll_propagation: true
+                        stop_event_propagation: true
+                        z_index: Z_INDEX_FULLSCREEN
+                    }
                     bind_children: build_fs_children
                 }
             }

@@ -15,6 +15,12 @@ pub struct InputState {
     /// Set of pointer buttons currently held down.
     #[new(skip)]
     pub(crate) buttons_down: HashSet<PointerButton>,
+    /// Set of pointer buttons pressed during the current frame.
+    #[new(skip)]
+    pub(crate) buttons_just_pressed: HashSet<PointerButton>,
+    /// Set of pointer buttons released during the current frame.
+    #[new(skip)]
+    pub(crate) buttons_just_released: HashSet<PointerButton>,
     /// Latest logical pointer coordinates.
     #[new(skip)]
     #[get(type(copy))]

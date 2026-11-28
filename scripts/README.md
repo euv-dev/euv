@@ -12,21 +12,27 @@ scripts/
 ├── build/
 │   ├── build-web.sh               # Zero-JS WebAssembly release bundle (dist/web)
 │   ├── build-ios-sim.sh           # Release iOS Simulator .app build & launch
-│   ├── build-android-apk.sh       # Release Android native APK build & adb install
+│   ├── build-android-apk.sh       # Release Android & Wear OS (--wearos) native APK build & adb install
+│   ├── build-harmony.sh           # HarmonyOS / OpenHarmony Stage-Model XComponent host & native .so build
+│   ├── build-wearable.sh          # Smart wearable host generator (Wear OS, watchOS, HarmonyOS, Vela, Zepp)
+│   ├── build-miniapp.sh           # Super-app MiniApp host generator (WeChat, Alipay, Douyin, Baidu, QQ, Kuaishou)
+│   ├── build-quickapp.sh          # QuickApp Alliance & Huawei QuickApp host generator
 │   ├── build-theme-variants.sh    # Builds all 17 theme-feature WebAssembly showcase variants
 │   └── write-release-manifest.py  # Generates deterministic SHA-256 release inventory manifests
 ├── env/
 │   ├── common.sh                  # Shared logging, OS/arch detection, and env loader
-│   ├── doctor.sh                  # 7-platform toolchain & mobile device diagnostics
-│   ├── env.sh                     # Local environment exports (SDK/NDK/WASM paths)
+│   ├── doctor.sh                  # Multi-platform toolchain, VM, OpenHarmony & device diagnostics
+│   ├── env.sh                     # Local environment exports (gitignored SDK/NDK/OHOS/WASM paths)
 │   ├── generate-icon.py           # Cross-platform app icon generator
 │   ├── setup-all.sh               # Full cross-platform environment bootstrap
-│   ├── setup-rust.sh              # Rust targets (all 7 triples) & WASM tools
-│   ├── setup-web.sh               # WebAssembly / zero-JS bundle prerequisites
-│   ├── setup-apple.sh             # macOS / iOS / iPadOS Xcode & Simulator check
-│   └── setup-android.sh           # Automated Android SDK, adb, NDK, build-tools & AVD setup
+│   ├── setup-rust.sh              # Rust targets (16 triples incl. OHOS/watchOS) & WASM tools
+│   ├── setup-web.sh               # WebAssembly, Playwright & browser prerequisites
+│   ├── setup-apple.sh             # macOS / iOS / iPadOS / watchOS Xcode & Simulator check
+│   ├── setup-android.sh           # Automated Android & Wear OS SDK, adb, NDK, build-tools & AVD setup
+│   ├── setup-harmony.sh           # OpenHarmony native SDK (hdc, ohos-clang, ohpm) setup
+│   └── setup-vm-emulators.sh      # Linux ARM64 VM (QEMU/Lima) & Docker verification setup
 └── test/
-    └── e2e-all.sh                 # Full E2E, standards, release-stripping & 7-target verification
+    └── e2e-all.sh                 # Full E2E, observability, standards, release-stripping & cross-target checks
 ```
 
 ## Quick Start

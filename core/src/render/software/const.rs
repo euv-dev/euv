@@ -78,3 +78,17 @@ pub(crate) const BAND_DISPATCH_MIN_PIXELS: usize = 65_536;
 /// Minimum vertical height in physical rows required for multi-threaded band dispatch.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BAND_DISPATCH_MIN_HEIGHT: u32 = 64;
+
+/// Lower bound in physical pixels for the adaptive serial-vs-parallel stripe threshold.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ADAPTIVE_PARALLEL_MIN_PIXELS: usize = 32_768;
+
+/// Default starting threshold in physical pixels before switching small dirty rects from serial to parallel stripes.
+pub(crate) const ADAPTIVE_PARALLEL_DEFAULT_PIXELS: usize = 49_152;
+
+/// Upper bound in physical pixels for the adaptive serial-vs-parallel stripe threshold.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ADAPTIVE_PARALLEL_MAX_PIXELS: usize = 262_144;
+
+/// Maximum opaque occluder rectangles tracked concurrently during order-preserving occlusion culling.
+pub(crate) const OCCLUSION_MAX_OCCLUDERS: usize = 16;

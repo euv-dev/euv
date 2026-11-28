@@ -206,19 +206,25 @@ impl EuvField {
         let Self { label, error, .. } = self;
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_XS
+                }
                 text {
-                    font_size: 13.0
-                    font_weight: FontWeight::Medium
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 13.0
+                        font_weight: FontWeight::Medium
+                        color: p.get_foreground()
+                    }
                     { label.clone() }
                 }
                 { control }
                 if !error.is_empty() {
                     text {
-                        font_size: 12.0
-                        color: p.get_destructive()
+                        style: {
+                            font_size: 12.0
+                            color: p.get_destructive()
+                        }
                         { error.clone() }
                     }
                 }
@@ -260,35 +266,43 @@ impl EuvSwitch {
         };
         let row: NodeId = view! {
             row {
-                align: AlignItems::Center
-                padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                radius: g.get_radius_sm()
-                gap: SPACE_SM
-                cursor: CursorIcon::Pointer
+                style: {
+                    align: AlignItems::Center
+                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
+                    radius: g.get_radius_sm()
+                    gap: SPACE_SM
+                    cursor: CursorIcon::Pointer
+                }
                 on_click: on_toggle
                 row {
                     node_ref: track
-                    width: Length::Px(44.0)
-                    height: Length::Px(24.0)
-                    padding: Edges::all(2.0)
-                    align: AlignItems::Center
-                    justify: if init_on { JustifyContent::End } else { JustifyContent::Start }
-                    radius: 12.0
-                    background: if init_on { on_track } else { off_track }
+                    style: {
+                        width: Length::Px(44.0)
+                        height: Length::Px(24.0)
+                        padding: Edges::all(2.0)
+                        align: AlignItems::Center
+                        justify: if init_on { JustifyContent::End } else { JustifyContent::Start }
+                        radius: 12.0
+                        background: if init_on { on_track } else { off_track }
+                    }
                     view {
                         node_ref: thumb
-                        width: Length::Px(20.0)
-                        height: Length::Px(20.0)
-                        radius: 10.0
-                        background: if init_on { on_thumb } else { off_thumb }
-                        shadow: g.get_shadow_xs()
+                        style: {
+                            width: Length::Px(20.0)
+                            height: Length::Px(20.0)
+                            radius: 10.0
+                            background: if init_on { on_thumb } else { off_thumb }
+                            shadow: g.get_shadow_xs()
+                        }
                     }
                 }
                 text {
-                    flex_grow: 1.0
-                    font_size: 13.0
-                    font_weight: FontWeight::Medium
-                    color: p.get_foreground()
+                    style: {
+                        flex_grow: 1.0
+                        font_size: 13.0
+                        font_weight: FontWeight::Medium
+                        color: p.get_foreground()
+                    }
                     { label_owned }
                 }
             }
@@ -409,32 +423,40 @@ impl EuvCheckbox {
         };
         let row: NodeId = view! {
             row {
-                align: AlignItems::Center
-                padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                radius: g.get_radius_sm()
-                gap: SPACE_SM
-                cursor: CursorIcon::Pointer
+                style: {
+                    align: AlignItems::Center
+                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
+                    radius: g.get_radius_sm()
+                    gap: SPACE_SM
+                    cursor: CursorIcon::Pointer
+                }
                 on_click: on_toggle
                 row {
                     node_ref: indicator
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    width: Length::Px(18.0)
-                    height: Length::Px(18.0)
-                    background: if init_on { on_bg } else { off_bg }
-                    border: (g.get_border_width(), on_bg)
-                    radius: g.get_radius_sm()
+                    style: {
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        width: Length::Px(18.0)
+                        height: Length::Px(18.0)
+                        background: if init_on { on_bg } else { off_bg }
+                        border: (g.get_border_width(), on_bg)
+                        radius: g.get_radius_sm()
+                    }
                     canvas {
                         node_ref: mark
-                        width: Length::Px(12.0)
-                        height: Length::Px(12.0)
+                        style: {
+                            width: Length::Px(12.0)
+                            height: Length::Px(12.0)
+                        }
                         painter: paint_check
                     }
                 }
                 text {
-                    flex_grow: 1.0
-                    font_size: 14.0
-                    color: p.get_foreground()
+                    style: {
+                        flex_grow: 1.0
+                        font_size: 14.0
+                        color: p.get_foreground()
+                    }
                     { label_owned }
                 }
             }
@@ -532,7 +554,14 @@ impl EuvSegmented {
                     .get_mut_paint()
                     .set_radius(CornerRadius::all(g.get_radius_sm().max(0.0)))
                     .set_background(Some(if active { active_bg } else { COLOR_TRANSPARENT }))
-                    .set_border(Border::new(if active { border_w } else { 0.0 }, border_col))
+                    .set_border(Border::new(
+                        border_w,
+                        if active {
+                            border_col
+                        } else {
+                            COLOR_TRANSPARENT
+                        },
+                    ))
                     .set_shadow(if active { Some(active_shadow) } else { None })
                     .set_cursor(CursorIcon::Pointer);
                 view! {
@@ -542,11 +571,13 @@ impl EuvSegmented {
                         a11y_label: opt.clone()
                         on_click: on_pick
                         text {
-                            font_size: 13.0
-                            font_weight: FontWeight::Medium
-                            color: p.get_foreground()
-                            text_align: TextAlign::Center
-                            text_overflow: TextOverflow::Ellipsis
+                            style: {
+                                font_size: 13.0
+                                font_weight: FontWeight::Medium
+                                color: p.get_foreground()
+                                text_align: TextAlign::Center
+                                text_overflow: TextOverflow::Ellipsis
+                            }
                             { opt.clone() }
                         }
                     }
@@ -555,12 +586,14 @@ impl EuvSegmented {
             .collect();
         let root: NodeId = view! {
             row {
-                flex_wrap: FlexWrap::Wrap
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_XS)
-                gap: SPACE_XS
-                background: p.get_muted()
-                radius: g.get_radius_md()
+                style: {
+                    flex_wrap: FlexWrap::Wrap
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_XS)
+                    gap: SPACE_XS
+                    background: p.get_muted()
+                    radius: g.get_radius_md()
+                }
                 role: A11yRole::TabList
             }
         };
@@ -569,12 +602,6 @@ impl EuvSegmented {
         }
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_sel: Cell<usize> = Cell::new(init_sel);
-        let dirty_mask: u16 = if border_w > 0.0 {
-            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-            dirty_l | DIRTY_PAINT
-        } else {
-            DIRTY_PAINT
-        };
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_sel: usize = selected.get();
@@ -590,9 +617,9 @@ impl EuvSegmented {
                             n.get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(COLOR_TRANSPARENT))
-                                .set_border(Border::new(0.0, border_col))
+                                .set_border(Border::new(border_w, COLOR_TRANSPARENT))
                                 .set_shadow(None);
-                            tree.mark_dirty(old_node, dirty_mask);
+                            tree.mark_dirty(old_node, DIRTY_PAINT);
                         }
                         if let Some(&new_node) = tab_nodes.get(next_sel)
                             && let Some(n) = tree.get_node_mut(new_node)
@@ -602,7 +629,7 @@ impl EuvSegmented {
                                 .set_background(Some(active_bg))
                                 .set_border(Border::new(border_w, border_col))
                                 .set_shadow(Some(active_shadow));
-                            tree.mark_dirty(new_node, dirty_mask);
+                            tree.mark_dirty(new_node, DIRTY_PAINT);
                         }
                     },
                     (),

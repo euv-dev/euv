@@ -270,14 +270,18 @@ fn run_stress_vlist_100k(entry: &mut StressCaseResult) {
             vlist.mount_with(move |idx: usize| {
                 view! {
                     row {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(36.0)
-                        padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                        align: AlignItems::Center
-                        border: (g.get_border_width(), p.get_border())
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(36.0)
+                            padding: Edges::symmetric(SPACE_XS, SPACE_MD)
+                            align: AlignItems::Center
+                            border: (g.get_border_width(), p.get_border())
+                        }
                         text {
-                            font_size: 13.0
-                            color: p.get_foreground()
+                            style: {
+                                font_size: 13.0
+                                color: p.get_foreground()
+                            }
                             { format!("{STRESS_ROW_PREFIX} #{idx}") }
                         }
                     }
@@ -326,31 +330,43 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
             let mut first_title: NodeId = NodeId::default();
             let grid_node: NodeId = view! {
                 grid {
-                    columns: 4
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        columns: 4
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     for card_idx in 0..8usize {
                         column {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_SM)
-                            gap: SPACE_XS
-                            row {
+                            style: {
                                 width: Length::Percent(100.0)
-                                justify: JustifyContent::SpaceBetween
+                                padding: Edges::all(SPACE_SM)
+                                gap: SPACE_XS
+                            }
+                            row {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    justify: JustifyContent::SpaceBetween
+                                }
                                 if card_idx == 0 {
                                     text {
                                         node_ref: first_title
-                                        font_size: 13.0
+                                        style: {
+                                            font_size: 13.0
+                                        }
                                         { format!("{STRESS_CELL_PREFIX} {section_idx}-{card_idx}") }
                                     }
                                 } else {
                                     text {
-                                        font_size: 13.0
+                                        style: {
+                                            font_size: 13.0
+                                        }
                                         { format!("{STRESS_CELL_PREFIX} {section_idx}-{card_idx}") }
                                     }
                                 }
                                 text {
-                                    font_size: 11.0
+                                    style: {
+                                        font_size: 11.0
+                                    }
                                     { format!("{section_idx}") }
                                 }
                             }
@@ -363,9 +379,11 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
         }
         let p_node: NodeId = view! {
             column {
-                width: Length::Px(1280.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_SM
+                style: {
+                    width: Length::Px(1280.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                }
                 ..sections
             }
         };
@@ -444,13 +462,17 @@ fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
                 .collect();
             view! {
                 scroll {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    gap: 2.0
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        gap: 2.0
+                    }
                     for derived in derived_memos.into_iter() {
                         text {
-                            font_size: 12.0
-                            color: p.get_foreground()
+                            style: {
+                                font_size: 12.0
+                                color: p.get_foreground()
+                            }
                             { move || format!("{STRESS_CELL_PREFIX} {}", derived.get()) }
                         }
                     }
@@ -522,7 +544,9 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
                     id: STRESS_WASM_SLOT
                     hub: hub_slot
                     text {
-                        font_size: 14.0
+                        style: {
+                            font_size: 14.0
+                        }
                         { STRESS_WASM_FALLBACK }
                     }
                 }
@@ -587,12 +611,16 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
         let _: NodeId = app.mount(|| {
             let drawer_body: NodeId = view! {
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     for idx in 0..8usize {
                         text {
-                            font_size: 14.0
-                            color: p.get_foreground()
+                            style: {
+                                font_size: 14.0
+                                color: p.get_foreground()
+                            }
                             { format!("{STRESS_DRAWER_ITEM} {idx}") }
                         }
                     }
@@ -600,11 +628,13 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
             };
             view! {
                 column {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_MD
-                    background: p.get_background()
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_MD)
+                        gap: SPACE_MD
+                        background: p.get_background()
+                    }
                     for idx in 0..6usize {
                         EuvCard {
                             title: format!("{STRESS_CARD_PREFIX} #{idx}")
@@ -670,18 +700,31 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
             view! {
                 scroll {
                     node_ref: scroll_id
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    gap: SPACE_XS
-                    padding: Edges::all(SPACE_SM)
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        gap: SPACE_XS
+                        padding: Edges::all(SPACE_SM)
+                    }
                     for idx in 0..250usize {
                         row {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(32.0)
-                            gap: SPACE_XS
-                            text { font_size: 12.0 color: p.get_foreground() { format!("{STRESS_ROW_PREFIX} {idx}") } }
-                            text { font_size: 11.0 color: p.get_muted_foreground() { STRESS_BADGE_TXT } }
-                            text { font_size: 11.0 color: p.get_primary() { format!("#{idx}") } }
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Px(32.0)
+                                gap: SPACE_XS
+                            }
+                            text { style: {
+                                font_size: 12.0
+                                color: p.get_foreground()
+                                } { format!("{STRESS_ROW_PREFIX} {idx}") } }
+                            text { style: {
+                                font_size: 11.0
+                                color: p.get_muted_foreground()
+                                } { STRESS_BADGE_TXT } }
+                            text { style: {
+                                font_size: 11.0
+                                color: p.get_primary()
+                                } { format!("#{idx}") } }
                         }
                     }
                 }
@@ -759,11 +802,13 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
             view! {
                 scroll {
                     node_ref: scroll_id
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_MD
-                    background: tokens.get_palette().get_background()
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_MD)
+                        gap: SPACE_MD
+                        background: tokens.get_palette().get_background()
+                    }
                     for idx in 0..12usize {
                         EuvCard {
                             title: format!("{STRESS_CARD_PREFIX} #{idx}")
@@ -923,18 +968,24 @@ fn run_stress_macro_mount(entry: &mut StressCaseResult) {
             let tree_root: NodeId = with_context(ctx, || {
                 view! {
                     column {
-                        width: Length::Px(1000.0)
-                        gap: SPACE_XS
+                        style: {
+                            width: Length::Px(1000.0)
+                            gap: SPACE_XS
+                        }
                         for idx in 0..160usize {
                             row {
-                                width: Length::Percent(100.0)
-                                justify: JustifyContent::SpaceBetween
-                                align: AlignItems::Center
-                                padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                                background: p.get_card()
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    justify: JustifyContent::SpaceBetween
+                                    align: AlignItems::Center
+                                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
+                                    background: p.get_card()
+                                }
                                 text {
-                                    font_size: 13.0
-                                    color: p.get_foreground()
+                                    style: {
+                                        font_size: 13.0
+                                        color: p.get_foreground()
+                                    }
                                     { format!("{STRESS_CARD_PREFIX} {idx}") }
                                 }
                                 EuvBadge {
@@ -1063,7 +1114,9 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             subtitle: STRESS_PAGE_SUBTITLE.to_string()
             tokens: tokens
             column {
-                width: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                }
                 bind_children: move || {
                     let rows: Vec<StressCaseResult> = results_sig.get();
                     let total: usize = rows.len();
@@ -1171,8 +1224,10 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     }
                 }
                 text {
-                    font_size: 13.0
-                    color: p.get_primary()
+                    style: {
+                        font_size: 13.0
+                        color: p.get_primary()
+                    }
                     { move || summary_sig.get() }
                 }
             }
@@ -1181,8 +1236,10 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: STRESS_SCENARIOS_SUB
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_MD
+                    }
                     bind_children: move || {
                         let rows: Vec<StressCaseResult> = results_sig.get();
                         let mut cards: Vec<NodeId> = Vec::with_capacity(rows.len());
@@ -1218,27 +1275,35 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                             };
                             let item_card: NodeId = view! {
                                 column {
-                                    width: Length::Percent(100.0)
-                                    padding: Edges::all(SPACE_MD)
-                                    gap: SPACE_SM
-                                    background: p.get_card()
-                                    border: (g.get_border_width(), p.get_border())
-                                    radius: g.get_radius_md()
-                                    row {
+                                    style: {
                                         width: Length::Percent(100.0)
-                                        flex_wrap: FlexWrap::Wrap
-                                        justify: JustifyContent::SpaceBetween
-                                        align: AlignItems::Center
+                                        padding: Edges::all(SPACE_MD)
                                         gap: SPACE_SM
+                                        background: p.get_card()
+                                        border: (g.get_border_width(), p.get_border())
+                                        radius: g.get_radius_md()
+                                    }
+                                    row {
+                                        style: {
+                                            width: Length::Percent(100.0)
+                                            flex_wrap: FlexWrap::Wrap
+                                            justify: JustifyContent::SpaceBetween
+                                            align: AlignItems::Center
+                                            gap: SPACE_SM
+                                        }
                                         text {
-                                            font_size: 14.0
-                                            font_weight: FontWeight::Bold
-                                            color: p.get_foreground()
+                                            style: {
+                                                font_size: 14.0
+                                                font_weight: FontWeight::Bold
+                                                color: p.get_foreground()
+                                            }
                                             { item.get_title().clone() }
                                         }
                                         row {
-                                            gap: SPACE_XS
-                                            align: AlignItems::Center
+                                            style: {
+                                                gap: SPACE_XS
+                                                align: AlignItems::Center
+                                            }
                                             EuvBadge {
                                                 label: item.get_category().clone()
                                                 tone: EuvTone::Primary
@@ -1252,14 +1317,18 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                                         }
                                     }
                                     text {
-                                        font_size: 12.5
-                                        color: p.get_muted_foreground()
+                                        style: {
+                                            font_size: 12.5
+                                            color: p.get_muted_foreground()
+                                        }
                                         { detail_line }
                                     }
                                     text {
-                                        font_size: 12.5
-                                        font_weight: FontWeight::SemiBold
-                                        color: p.get_foreground()
+                                        style: {
+                                            font_size: 12.5
+                                            font_weight: FontWeight::SemiBold
+                                            color: p.get_foreground()
+                                        }
                                         { metric_line }
                                     }
                                     EuvActionRow {

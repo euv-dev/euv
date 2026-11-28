@@ -29,12 +29,12 @@ Unicode headings generate clean, linkable fragment anchors (`#中文与-unicode-
 
 ## Inline Typography & Rich Elements
 
-Standard prose supports **bold emphasis**, _italic emphasis_, ***bold italic combined***, ~~strikethrough edits~~, `inline_code_token()`, <mark>highlighted markers</mark>, ==extended highlights==, keyboard shortcuts like <kbd>Cmd</kbd>+<kbd>K</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, chemical subscripts H<sub>2</sub>O / H~2~O, exponents E = mc<sup>2</sup> / 2^16^, emoji shortcodes (:rocket:, :sparkles:, :check:, :bulb:, :fire:), and escaped punctuation such as \*not italic\* and \`not code\`.
+Standard prose supports **bold emphasis**, _italic emphasis_, **_bold italic combined_**, ~~strikethrough edits~~, `inline_code_token()`, <mark>highlighted markers</mark>, ==extended highlights==, keyboard shortcuts like <kbd>Cmd</kbd>+<kbd>K</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, chemical subscripts H<sub>2</sub>O / H~2~O, exponents E = mc<sup>2</sup> / 2^16^, emoji shortcodes (:rocket:, :sparkles:, :check:, :bulb:, :fire:), and escaped punctuation such as \*not italic\* and \`not code\`.
 
 Line breaks support both soft wrapping and explicit hard line breaks:
 This line starts directly beneath the previous sentence via a trailing two-space hard break.
 
-Hyperlinks work for [internal relative docs](./getting-started.md), [same-page anchors](#custom-anchor), [external links with hover titles](https://www.rust-lang.org "The Rust Programming Language"), [reference links][euv-docs-ref], automatic URLs like <https://euv.ltpp.vip>, and inline footnotes[^euv-arch].
+Hyperlinks work for [internal relative docs](./getting-started.md), [same-page anchors](#custom-anchor), [external links with hover titles](https://www.rust-lang.org 'The Rust Programming Language'), [reference links][euv-docs-ref], automatic URLs like <https://euv.ltpp.vip>, and inline footnotes[^euv-arch].
 
 ---
 
@@ -57,8 +57,8 @@ Hyperlinks work for [internal relative docs](./getting-started.md), [same-page a
 2. Render syntax-highlighted code blocks with line numbers and clipboard Copy.
 3. Generate clean URLs, instant client search index, and `sitemap.xml`.
 
-10. Custom start numbering continues cleanly from `10`.
-11. Nested items inside ordered steps preserve indentation.
+4. Custom start numbering continues cleanly from `10`.
+5. Nested items inside ordered steps preserve indentation.
 
 ### Interactive GFM Task List
 
@@ -77,7 +77,7 @@ Hyperlinks work for [internal relative docs](./getting-started.md), [same-page a
 
 > Multi-paragraph blockquote demonstrating nested citations.
 >
-> > Nested second-level quote: *"Zero WebView wrappers — direct native OS surfaces across all 7 platforms."*
+> > Nested second-level quote: _"Zero WebView wrappers — direct native OS surfaces across all 7 platforms."_
 
 ---
 
@@ -111,7 +111,7 @@ VuePress-style `::: note` containers coexist seamlessly with GitHub `> [!NOTE]` 
 :::
 
 ::: tip Performance Tip
-Combine `#[component(retention = Freeze)]` with `local_state!` so returned pages resume in a single atomic flush.
+Combine `#[component(retention = Freeze)]` with `state!` so returned pages resume in a single atomic flush.
 :::
 
 ::: warning Layout Warning
@@ -126,7 +126,7 @@ Raw `<script>` tags and `javascript:` URLs are automatically neutralized during 
 Inside a `::: details` block you can nest **rich Markdown**, lists, and highlighted code:
 
 ```rust
-let banner: Signal<String> = global_state!(String = "Ready".to_string());
+let banner: Signal<String> = state!(global String = "Ready".to_string());
 ```
 
 :::
@@ -160,7 +160,7 @@ impl DemoPage {
     }
 
     fn render(&self) -> NodeId {
-        let count: LocalState<i32> = local_state!(42);
+        let count: LocalState<i32> = state!(42);
         let card_style: Style = style! {
             AlignItems::Center
             Overflow::Hidden
@@ -182,13 +182,13 @@ impl DemoPage {
 ```ts
 // Exact VS Code Eva Light Bold / Eva Dark Bold TypeScript colors
 interface RenderPipeline {
-  readonly target: "metal" | "vulkan" | "webgpu";
+  readonly target: 'metal' | 'vulkan' | 'webgpu';
   maxFps: number;
   rayTracing: boolean;
 }
 
 export function createPipeline(fps: number): RenderPipeline {
-  return { target: "metal", maxFps: fps, rayTracing: true };
+  return { target: 'metal', maxFps: fps, rayTracing: true };
 }
 ```
 
@@ -222,7 +222,7 @@ export function createPipeline(fps: number): RenderPipeline {
 ### Shell & YAML
 
 ```bash
-# Format all view!/style!/tokens! macros and build docs
+# Format all view!/style!/design_tokens!/state! macros and build docs
 euv fmt --check && cargo run -p euv-docs -- --generate docs/docs/en target/docs-preview
 ```
 
@@ -307,12 +307,14 @@ pie title Native Frame Budget
 
 ## Embedded Vector Diagram & Media
 
-![euv Unified Native Pipeline Diagram](./pipeline-diagram.svg "euv Native Architecture Overview")
+![euv Unified Native Pipeline Diagram](./pipeline-diagram.svg 'euv Native Architecture Overview')
 
 ---
 
 ## Footnotes
 
 [euv-docs-ref]: https://euv.ltpp.vip/docs
+
 [^eva-theme]: Token colors extracted directly from VS Code `Eva Light Bold` (`#EBEEF5`) and `Eva Dark Bold` (`#282C34`).
+
 [^euv-arch]: All 7 platforms share one deterministic layout, reactive arena, and rendering pipeline with zero WebView overhead.

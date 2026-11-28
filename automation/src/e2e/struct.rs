@@ -1,5 +1,29 @@
 use super::*;
 
+/// Injectable deterministic monotonic clock (in milliseconds) enabling exact timeout testing in headless E2E runs.
+#[derive(Clone, Debug, Default)]
+pub struct UiE2eVirtualClock {
+    /// Shared monotonic millisecond counter.
+    pub(crate) now_ms: Arc<AtomicU64>,
+}
+
+/// Fixture isolation, seed, reset, and cleanup metadata embedded in a `UiE2eFlowV1`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct UiE2eFixtureMeta {
+    /// Fixture catalog identifier (e.g. `"fake-account-and-orders"`).
+    pub(crate) name: String,
+    /// Fixture schema revision.
+    #[get(type(copy))]
+    pub(crate) revision: u32,
+    /// Deterministic PRNG/data seed.
+    #[get(type(copy))]
+    pub(crate) seed: u64,
+    /// Reset policy (e.g. `"before_each"`).
+    pub(crate) reset: String,
+    /// Cleanup policy (e.g. `"after_each"`).
+    pub(crate) cleanup: String,
+}
+
 /// Target execution environment metadata stored inside a `UiE2eFlowV1`.
 #[derive(Clone, Data, Debug, Deserialize, New, PartialEq, Serialize)]
 pub struct UiE2eTargetV1 {
@@ -57,12 +81,84 @@ pub struct UiE2eFlowV1 {
     pub(crate) revision: u32,
     /// Target viewport and adapter specification.
     pub(crate) target: UiE2eTargetV1,
+    /// Optional deterministic fixture seed and reset/cleanup contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) fixture: Option<UiE2eFixtureMeta>,
     /// Ordered sequence of `do`, `wait`, and `assert` steps.
     pub(crate) steps: Vec<UiE2eStepV1>,
     /// Optional explicit retirement approval record (must be complete for `Retired` classification).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[get(skip)]
     pub(crate) retirement: Option<UiE2eRetirementRecord>,
+}
+
+/// Same-frame artifact evidence references linked to a `UiE2eStepResultV1` and rendered in HTML reports.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct UiE2eStepEvidence {
+    /// Relative path to same-frame redacted screenshot artifact (e.g. `"artifacts/frame-12.png"`).
+    pub(crate) screenshot: String,
+    /// Relative path to same-frame serialized layout tree artifact.
+    pub(crate) layout: String,
+    /// Relative path to JSONL step event log artifact.
+    pub(crate) events: String,
+    /// Optional deterministic FNV-1a digest of the redacted RGBA8 framebuffer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) rgba_fnv1a: Option<u64>,
+    /// Capture source label (`"software_buffer"`, `"gpu_readback"`, `"os_window"`, or `"unsynced"`).
+    pub(crate) capture_source: String,
+    /// Whether screenshot and layout tree were verified synchronized on the same frame.
+    #[get(type(copy))]
+    pub(crate) synced: bool,
+    /// Count of sensitive regions masked out in this step's evidence.
+    #[get(type(copy))]
+    pub(crate) redacted_regions: usize,
+}
+
+/// Structured execution event appended to `UiE2eResultV1::event_log`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct UiE2eEventLogEntry {
+    /// Step identifier.
+    pub(crate) step_id: String,
+    /// Captured frame identifier.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Captured scene revision.
+    #[get(type(copy))]
+    pub(crate) scene_revision: u64,
+    /// Elapsed millisecond timestamp since run start.
+    #[get(type(copy))]
+    pub(crate) elapsed_ms: u64,
+    /// Summary of the step operation.
+    pub(crate) action: String,
+    /// Outcome (`"passed"` or error code).
+    pub(crate) outcome: String,
+}
+
+/// Environment and honesty metadata embedded in `UiE2eResultV1`.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct UiE2eEnvironmentMeta {
+    /// Target platform classification.
+    #[get(type(copy))]
+    pub(crate) platform: UiE2ePlatform,
+    /// Active adapter name.
+    pub(crate) adapter: String,
+    /// Honest execution fidelity (`HeadlessSimulated` vs `RealWindowInput`, etc.).
+    #[get(type(copy))]
+    pub(crate) execution_mode: UiE2eExecutionMode,
+    /// Logical viewport width.
+    #[get(type(copy))]
+    pub(crate) viewport_width: u32,
+    /// Logical viewport height.
+    #[get(type(copy))]
+    pub(crate) viewport_height: u32,
+    /// Display scale factor (`dpr`).
+    #[get(type(copy))]
+    pub(crate) dpr: f32,
+    /// True only when executed on a real physical device / real OS window host.
+    #[get(type(copy))]
+    pub(crate) is_real_device: bool,
 }
 
 /// Per-step execution result recorded into `UiE2eResultV1`, including `NotRun` for skipped trailing steps.
@@ -77,6 +173,10 @@ pub struct UiE2eStepResultV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[get(skip)]
     pub(crate) code: Option<String>,
+    /// Optional normalized failure taxonomy category.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) failure_category: Option<UiE2eFailureCategory>,
     /// Optional expected condition description on failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[get(skip)]
@@ -85,7 +185,7 @@ pub struct UiE2eStepResultV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[get(skip)]
     pub(crate) actual: Option<String>,
-    /// Elapsed wall duration of the step in milliseconds.
+    /// Elapsed monotonic or virtual duration of the step in milliseconds.
     #[get(type(copy))]
     pub(crate) duration_ms: u64,
     /// Same-frame identifier captured when the step finished or failed.
@@ -96,6 +196,10 @@ pub struct UiE2eStepResultV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[get(skip)]
     pub(crate) scene_revision: Option<u64>,
+    /// Optional same-frame layout/screenshot/event evidence links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) evidence: Option<UiE2eStepEvidence>,
 }
 
 /// Single execution attempt record preserved inside `UiE2eResultV1::attempts` so retries never overwrite initial failures.
@@ -154,14 +258,22 @@ pub struct UiE2eMigrationProposal {
     pub(crate) assertions_changed: bool,
     /// Ordered list of proposed locator replacements.
     pub(crate) changes: Vec<UiE2eLocatorChange>,
+    /// Optional candidate verification run identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) candidate_rerun_id: Option<String>,
     /// Verdict observed when replaying the candidate migrated flow from a clean environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[get(skip)]
     pub(crate) candidate_rerun_verdict: Option<UiE2eVerdict>,
+    /// Optional human reviewer identifier for auditability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) reviewer: Option<String>,
 }
 
 /// Executor-produced `euv.ui-e2e.result.v1` verdict artifact preserving initial failure records and bounded retry history.
-#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
 pub struct UiE2eResultV1 {
     /// Result schema version (`"euv.ui-e2e.result.v1"`).
     pub(crate) schema: String,
@@ -177,6 +289,9 @@ pub struct UiE2eResultV1 {
     /// Final verdict (`Passed`, `Failed`, `Flaky`, `Blocked`, `Unsupported`, `Retired`).
     #[get(type(copy))]
     pub(crate) verdict: UiE2eVerdict,
+    /// Environment and honest execution-mode metadata.
+    #[serde(default)]
+    pub(crate) environment: UiE2eEnvironmentMeta,
     /// Per-step results from the primary attempt (preserving `NotRun` on skipped trailing steps).
     pub(crate) steps: Vec<UiE2eStepResultV1>,
     /// Bounded attempt history preserving attempt #1's failure without overwriting on retry.
@@ -189,6 +304,9 @@ pub struct UiE2eResultV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[get(skip)]
     pub(crate) migration: Option<UiE2eMigrationProposal>,
+    /// Chronological per-step event log entries linked from the HTML report.
+    #[serde(default)]
+    pub(crate) event_log: Vec<UiE2eEventLogEntry>,
 }
 
 /// Semantic UI E2E action recorder merging consecutive scroll/drag moves, redacting secrets, and never emitting idle sleeps.
@@ -219,12 +337,18 @@ pub struct UiE2eRecorder {
 pub struct UiE2eReplayer {
     /// Application build identifier embedded in result artifacts.
     pub(crate) app_build: String,
-    /// Maximum bounded clean retry attempts for transient `WAIT_TIMEOUT` failures (`0..=UI_E2E_MAX_RETRIES`).
+    /// Maximum bounded clean retry attempts for transient timeout failures (`0..=UI_E2E_MAX_RETRIES`).
     #[get(type(copy))]
     pub(crate) max_retries: u32,
-    /// Maximum frames stepped per wait loop when evaluating bounded wait conditions in deterministic headless mode.
+    /// Safety cap on frames stepped per wait loop in deterministic headless mode.
     #[get(type(copy))]
     pub(crate) max_wait_frames: usize,
+    /// Optional injectable virtual clock driving deterministic per-step `timeout_ms` consumption in headless tests.
+    #[get(skip)]
+    pub(crate) virtual_clock: Option<UiE2eVirtualClock>,
+    /// Virtual milliseconds advanced per rendered frame when `virtual_clock` is configured.
+    #[get(type(copy))]
+    pub(crate) virtual_frame_step_ms: u64,
     /// Runtime secret values mapped by `secret_ref` name (never written back to flow files or logs).
     pub(crate) secrets: HashMap<String, String>,
     /// Runtime fixture values mapped by `fixture_ref` name.
@@ -234,4 +358,156 @@ pub struct UiE2eReplayer {
     /// Optional environment blocker message causing runs to classify as `UiE2eVerdict::Blocked`.
     #[get(skip)]
     pub(crate) blocked_reason: Option<String>,
+    /// Target platform metadata recorded into `UiE2eResultV1::environment`.
+    #[get(type(copy))]
+    pub(crate) platform: UiE2ePlatform,
+    /// Execution fidelity metadata recorded into `UiE2eResultV1::environment`.
+    #[get(type(copy))]
+    pub(crate) execution_mode: UiE2eExecutionMode,
+    /// Whether to attach same-frame screenshot/layout/event evidence metadata to step results.
+    #[get(type(copy))]
+    pub(crate) capture_evidence: bool,
 }
+
+/// Declared input/output capabilities and host availability for a cross-platform E2E adapter.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct UiE2eAdapterCapabilities {
+    /// Target platform served by this adapter.
+    #[get(type(copy))]
+    pub(crate) platform: UiE2ePlatform,
+    /// Canonical adapter identifier (e.g. `"web-browser"`, `"android-device"`, `"terminal-pty"`).
+    pub(crate) adapter_name: String,
+    /// Honest execution mode distinguishing headless, emulator, real device, PTY, and CLI pipe.
+    #[get(type(copy))]
+    pub(crate) execution_mode: UiE2eExecutionMode,
+    /// Whether pointer/mouse events are natively supported.
+    #[get(type(copy))]
+    pub(crate) supports_pointer: bool,
+    /// Whether touch/gesture input is natively supported.
+    #[get(type(copy))]
+    pub(crate) supports_touch: bool,
+    /// Whether keyboard/IME input is natively supported.
+    #[get(type(copy))]
+    pub(crate) supports_keyboard: bool,
+    /// Whether graphical frame screenshots are captured.
+    #[get(type(copy))]
+    pub(crate) supports_screenshot: bool,
+    /// Whether TUI character-grid cells and cursor are captured.
+    #[get(type(copy))]
+    pub(crate) supports_terminal_grid: bool,
+    /// Whether piped stdin/stdout/stderr/exit-code verification is used.
+    #[get(type(copy))]
+    pub(crate) supports_cli_pipe: bool,
+    /// True only when running on real target hardware/window host.
+    #[get(type(copy))]
+    pub(crate) is_real_device: bool,
+    /// True when the external/host adapter runtime is currently connected and executable.
+    #[get(type(copy))]
+    pub(crate) available: bool,
+    /// Explicit diagnostic reason when `available == false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) unavailable_reason: Option<String>,
+}
+
+/// Per-platform E2E execution outcome preserving honest 4-state adapter status (`pass`/`fail`/`inconclusive`/`unsupported`).
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+pub struct UiE2ePlatformRunReport {
+    /// Target platform.
+    #[get(type(copy))]
+    pub(crate) platform: UiE2ePlatform,
+    /// Adapter identifier.
+    pub(crate) adapter_name: String,
+    /// Execution fidelity mode.
+    #[get(type(copy))]
+    pub(crate) execution_mode: UiE2eExecutionMode,
+    /// True only for real hardware/OS window execution.
+    #[get(type(copy))]
+    pub(crate) is_real_device: bool,
+    /// Four-state adapter verdict (`Pass`, `Fail`, `Inconclusive`, `Unsupported`).
+    #[get(type(copy))]
+    pub(crate) status: UiE2eAdapterStatus,
+    /// Human-readable explanation for `Inconclusive`, `Unsupported`, or headless limitation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) reason: Option<String>,
+    /// Underlying `UiE2eResultV1` when steps were executed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) result: Option<UiE2eResultV1>,
+}
+
+/// Multi-platform release gate report aggregating independent per-platform E2E runs without letting headless stand in for real devices.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+pub struct UiE2ePlatformMatrixReport {
+    /// Executed flow identifier.
+    pub(crate) flow_id: String,
+    /// Application build identifier.
+    pub(crate) app_build: String,
+    /// Overall 4-state matrix gate verdict (`Pass` only when every required platform passed on a real host).
+    #[get(type(copy))]
+    pub(crate) overall_status: UiE2eAdapterStatus,
+    /// Platforms declared mandatory for full release acceptance.
+    pub(crate) required_platforms: Vec<UiE2ePlatform>,
+    /// Independent per-platform run reports.
+    pub(crate) runs: Vec<UiE2ePlatformRunReport>,
+    /// Required platforms that were missing, inconclusive, unsupported, or headless-only.
+    pub(crate) unverified_required_platforms: Vec<UiE2ePlatform>,
+}
+
+/// In-process headless E2E adapter wrapping an `euv::App` and explicitly tagging `HeadlessSimulated` fidelity.
+#[derive(CustomDebug)]
+pub struct HeadlessE2eAdapter {
+    /// Headless `euv::App` instance under test.
+    #[debug(skip)]
+    pub(crate) app: App,
+    /// Logical viewport width.
+    pub(crate) width: u32,
+    /// Logical viewport height.
+    pub(crate) height: u32,
+}
+
+/// Declarative host adapter descriptor for Web, Android, iOS, iPadOS, Desktop, HarmonyOS, Wearable, MiniApp, QuickApp, and Terminal targets.
+#[derive(Clone, Data, Debug, Eq, PartialEq)]
+pub struct DeclaredPlatformAdapter {
+    /// Declared platform capabilities and availability metadata.
+    pub(crate) capabilities: UiE2eAdapterCapabilities,
+}
+
+/// Captured pure-text CLI execution snapshot verified by `TerminalCliPipeAdapter` without faking graphical screenshots.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct TerminalCliPipeAdapter {
+    /// Captured standard output text.
+    pub(crate) stdout: String,
+    /// Captured standard error text.
+    pub(crate) stderr: String,
+    /// Process exit status code (`0` = success).
+    #[get(type(copy))]
+    pub(crate) exit_code: i32,
+}
+
+/// Captured PTY terminal TUI grid snapshot verified by `TerminalTuiGridAdapter` using character-cell output and cursor coordinates.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct TerminalTuiGridAdapter {
+    /// Character grid columns.
+    #[get(type(copy))]
+    pub(crate) cols: u16,
+    /// Character grid rows.
+    #[get(type(copy))]
+    pub(crate) rows: u16,
+    /// Cursor column coordinate.
+    #[get(type(copy))]
+    pub(crate) cursor_col: u16,
+    /// Cursor row coordinate.
+    #[get(type(copy))]
+    pub(crate) cursor_row: u16,
+    /// Rendered terminal lines in row order.
+    pub(crate) rendered_lines: Vec<String>,
+    /// Optional active focused widget identifier in the TUI session.
+    #[get(skip)]
+    pub(crate) focused_id: Option<String>,
+}
+
+/// Self-contained HTML5 report renderer linking `UiE2eResultV1` steps with same-frame layout, screenshot, and event evidence.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UiE2eHtmlReport;

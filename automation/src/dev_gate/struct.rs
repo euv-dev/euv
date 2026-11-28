@@ -1,9 +1,8 @@
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 use super::*;
 
 /// Structured health check payload emitted off-thread by `GET /ai/health`.
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-#[derive(Clone, Debug, New, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct DevBridgeHealthPayload {
     /// Health status string (`"ok"`).
     pub(crate) status: String,
@@ -11,12 +10,48 @@ pub(crate) struct DevBridgeHealthPayload {
     pub(crate) requests_served: u64,
     /// Total requests rejected due to bounded queue saturation.
     pub(crate) backpressure_rejected: u64,
+    /// Total requests rejected due to read-only or expired session policy.
+    pub(crate) auth_rejected: u64,
+    /// Total intermediate observation frames dropped via latest-frame coalescing.
+    pub(crate) dropped_observations: u64,
+    /// Latest published observation sequence number.
+    pub(crate) observation_seq: u64,
+    /// Whether action endpoints require an explicit `ReadAndAct` session token.
+    pub(crate) read_only_default: bool,
     /// Current approximate pending UI command queue depth.
     pub(crate) queue_depth: usize,
     /// Default AI Schema protocol identifier.
     pub(crate) protocol: String,
     /// All supported AI Schema protocol identifiers.
     pub(crate) supported_protocols: Vec<String>,
+}
+
+/// Shared latest-frame coalescing mailbox isolating observation reads completely off the UI thread.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[derive(Debug, Default)]
+pub(crate) struct DevBridgeObservationSlot {
+    /// Most recently published observation frame.
+    pub(crate) latest: Option<AiObservationFrame>,
+    /// Monotonic counter of published frames.
+    pub(crate) published_seq: u64,
+    /// Highest observation sequence consumed by a reader.
+    pub(crate) last_read_seq: u64,
+    /// Cumulative count of coalesced frames dropped before being read.
+    pub(crate) dropped_total: u64,
+}
+
+/// Shared security and short-lived session capability registry evaluated off-thread by the HTTP worker.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[derive(Debug)]
+pub(crate) struct DevBridgeSecurityState {
+    /// When `true`, action endpoints require an active unexpired `ReadAndAct` session token.
+    pub(crate) read_only_default: bool,
+    /// Scoped target application identifier bound to issued sessions.
+    pub(crate) app_scope: String,
+    /// Registered short-lived capability sessions.
+    pub(crate) sessions: Vec<DevBridgeSession>,
+    /// Optional injectable millisecond clock for deterministic expiration tests.
+    pub(crate) clock_ms: Option<Arc<AtomicU64>>,
 }
 
 /// Bounded UI-thread command dispatched from the resident background HTTP worker thread.
@@ -57,7 +92,7 @@ pub(crate) struct WaitingClientReply {
     pub(crate) deadline: Instant,
 }
 
-/// Resident background worker state isolating TCP accept, HTTP parsing, and JSON serialization off the UI thread.
+/// Resident background worker state isolating TCP accept, HTTP parsing, auth enforcement, observation coalescing, and JSON serialization off the UI thread.
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 #[derive(Debug)]
 pub(crate) struct BridgeWorkerState {
@@ -71,12 +106,70 @@ pub(crate) struct BridgeWorkerState {
     pub(crate) requests_served: Arc<AtomicU64>,
     /// Atomic count of requests rejected with HTTP `429` / `BACKPRESSURE`.
     pub(crate) backpressure_rejected: Arc<AtomicU64>,
+    /// Atomic count of requests rejected due to capability/session policy (`401`/`403`).
+    pub(crate) auth_rejected: Arc<AtomicU64>,
     /// Approximate depth of pending commands waiting in the bounded UI channel.
     pub(crate) pending_count: Arc<AtomicUsize>,
+    /// Shared security policy and capability session registry.
+    pub(crate) security: Arc<Mutex<DevBridgeSecurityState>>,
+    /// Shared coalesced latest-frame observation mailbox.
+    pub(crate) observation_slot: Arc<Mutex<DevBridgeObservationSlot>>,
     /// Non-blocking client sockets currently reading HTTP request payloads.
     pub(crate) reading: Vec<PendingClientRead>,
     /// Non-blocking client sockets awaiting UI-thread responses.
     pub(crate) waiting: Vec<WaitingClientReply>,
+}
+
+/// Short-lived capability session scoped to a specific application and capability tier.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct DevBridgeSession {
+    /// Unique session identifier.
+    pub(crate) session_id: String,
+    /// Secret bearer/header token presented by the client.
+    pub(crate) token: String,
+    /// Capability tier (`ReadOnly` or `ReadAndAct`).
+    #[get(type(copy))]
+    pub(crate) capability: DevBridgeCapability,
+    /// Target application scope identifier.
+    pub(crate) app_scope: String,
+    /// Expiration timestamp in epoch milliseconds (`0` means non-expiring in tests).
+    #[get(type(copy))]
+    pub(crate) expires_at_ms: u64,
+    /// Whether this session has been explicitly revoked.
+    #[get(type(copy))]
+    pub(crate) revoked: bool,
+}
+
+/// Coalesced latest-frame observation published from the UI thread with explicit dropped/gap markers.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AiObservationFrame {
+    /// Monotonic published observation sequence number.
+    #[get(type(copy))]
+    pub(crate) observation_seq: u64,
+    /// Captured frame identifier.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Captured scene revision.
+    #[get(type(copy))]
+    pub(crate) scene_revision: u64,
+    /// Whether pixels and scene revision are synchronized on this frame.
+    #[get(type(copy))]
+    pub(crate) synced: bool,
+    /// Number of intermediate published frames coalesced/dropped since the previous observation read.
+    #[get(type(copy))]
+    pub(crate) dropped_since_last_read: u64,
+    /// True when one or more published frames were dropped before this read.
+    #[get(type(copy))]
+    pub(crate) gap_detected: bool,
+    /// Auditable count of sensitive fields redacted in this observation.
+    #[get(type(copy))]
+    pub(crate) redacted_field_count: usize,
+    /// Pixel capture source classification.
+    #[get(type(copy))]
+    pub(crate) capture_source: AiCaptureSource,
+    /// Latest coalesced AI Schema v2 snapshot (without requiring a UI-thread round-trip on read).
+    #[get(skip)]
+    pub(crate) snapshot: Option<AiRuntimeSnapshot>,
 }
 
 /// Dev-only live non-blocking AI Schema v1/v2 loopback inspector bridge; compiles to a zero-sized no-op in release builds.
@@ -93,8 +186,16 @@ pub struct DevAutomationBridge {
     pub(crate) requests_served: Arc<AtomicU64>,
     /// Shared atomic count of requests rejected due to bounded queue saturation.
     pub(crate) backpressure_rejected: Arc<AtomicU64>,
+    /// Shared atomic count of requests rejected due to capability/session policy.
+    pub(crate) auth_rejected: Arc<AtomicU64>,
     /// Shared approximate pending queue depth.
     pub(crate) pending_count: Arc<AtomicUsize>,
+    /// Shared security policy and capability session registry.
+    pub(crate) security: Arc<Mutex<DevBridgeSecurityState>>,
+    /// Shared coalesced latest-frame observation mailbox.
+    pub(crate) observation_slot: Arc<Mutex<DevBridgeObservationSlot>>,
+    /// Per-bridge incremental revision delta tracker owned by the UI thread.
+    pub(crate) delta_tracker: AiDeltaTracker,
     /// Cooperative shutdown flag stopping the background worker cleanly on drop.
     pub(crate) shutdown: Arc<AtomicBool>,
     /// Non-blocking UI-thread command receiver drained strictly within frame budgets.

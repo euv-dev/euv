@@ -199,13 +199,125 @@ impl ShowcaseState {
         if self.get_media_loaded().replace(true) {
             return;
         }
-        let _: bool = self.get_media_gif().set(GifAnimation::sample_neon_gif());
+        let gif_anim: GifAnimation = Self::build_decoded_sample_gif();
+        let video_track: VideoTrack = Self::build_decoded_sample_mp4();
+        let _: bool = self.get_media_gif().set(gif_anim);
         let _: bool = self
             .get_media_live()
             .set(LivePhotoAsset::sample_live_photo());
-        let _: bool = self.get_media_video().set(VideoTrack::sample_hdr_video());
+        let _: bool = self.get_media_video().set(video_track);
         let _: bool = self.get_media_audio().set(AudioTrack::sample_synth_wav());
         let _: bool = self.get_media_pdf().set(PdfDocument::sample_pdf());
+    }
+
+    /// Encodes and decodes a real LZW-compressed GIF89a sample stream through `GifEncoder` and `MediaCodecRegistry::decode_gif`.
+    ///
+    /// # Returns
+    ///
+    /// - `GifAnimation` - Decoded animated GIF ready for Media Studio playback.
+    fn build_decoded_sample_gif() -> GifAnimation {
+        let width: u16 = 220;
+        let height: u16 = 124;
+        let palette: [[u8; 3]; 8] = [
+            [17, 24, 39],
+            [30, 41, 59],
+            [56, 189, 248],
+            [168, 85, 247],
+            [244, 63, 94],
+            [52, 211, 153],
+            [226, 232, 240],
+            [15, 23, 42],
+        ];
+        let pixel_count: usize = (width as usize) * (height as usize);
+        let mut inputs: Vec<GifEncodeFrameInput> = Vec::with_capacity(8);
+        for frame_idx in 0..8usize {
+            let accent_idx: u8 = (2 + (frame_idx % 4)) as u8;
+            let bar_x: usize = (frame_idx * 24) % (width as usize);
+            let mut indices: Vec<u8> = vec![0u8; pixel_count];
+            for y in 0..(height as usize) {
+                let row_off: usize = y * (width as usize);
+                let is_band: bool = (42..82).contains(&y);
+                for x in 0..(width as usize) {
+                    let dist: usize = x.abs_diff(bar_x);
+                    let color_idx: u8 = if is_band && dist < 18 {
+                        accent_idx
+                    } else if (x / 16 + y / 16 + frame_idx) % 2 == 0 {
+                        1
+                    } else {
+                        7
+                    };
+                    indices[row_off + x] = color_idx;
+                }
+            }
+            let mut frame: GifEncodeFrameInput = GifEncodeFrameInput::default();
+            frame
+                .set_width(width)
+                .set_height(height)
+                .set_disposal(GifDisposalMethod::Keep)
+                .set_delay_cs(12)
+                .set_indices(indices);
+            inputs.push(frame);
+        }
+        let encoded: Vec<u8> = GifEncoder::encode(width, height, &palette, Some(0), &inputs);
+        MediaCodecRegistry::decode_gif(&encoded, MEDIA_GIF_TITLE)
+            .unwrap_or_else(|_: String| GifAnimation::sample_neon_gif())
+    }
+
+    /// Builds and decodes a real ISOBMFF MP4 stream through `Mp4ContainerBuilder` and `VideoTrack::from_mp4_bytes`.
+    ///
+    /// # Returns
+    ///
+    /// - `VideoTrack` - Decoded HDR MP4 video track ready for Media Studio playback.
+    fn build_decoded_sample_mp4() -> VideoTrack {
+        let width: u32 = 280;
+        let height: u32 = 158;
+        let accents: [Color; 4] = [
+            Color::hex(0x22D3EE),
+            Color::hex(0x6366F1),
+            Color::hex(0xEC4899),
+            Color::hex(0x10B981),
+        ];
+        let mut samples: Vec<Mp4BuilderSample> = Vec::with_capacity(12);
+        for idx in 0..12usize {
+            let img: ImageBuffer = MediaCodecRegistry::synthesize_frame(
+                width,
+                height,
+                Color::hex(0x090D16),
+                accents[idx % accents.len()],
+                idx + 1,
+            );
+            let payload: Vec<u8> = SoftwareVideoDecoder::encode_intra_rgba_packet(
+                width,
+                height,
+                img.get_pixels().as_slice(),
+            );
+            let mut sample: Mp4BuilderSample = Mp4BuilderSample::default();
+            sample
+                .set_duration_ticks(1_000)
+                .set_composition_offset_ticks(0)
+                .set_is_keyframe(idx % 4 == 0)
+                .set_payload(payload);
+            samples.push(sample);
+        }
+        let mp4_bytes: Vec<u8> = Mp4ContainerBuilder::build_video_mp4(
+            width,
+            height,
+            1_000,
+            VideoCodec::H264,
+            VideoColorInfo::hdr10_bt2020_pq(1000, 400),
+            &samples,
+        );
+        match VideoTrack::from_mp4_bytes(mp4_bytes, MEDIA_VIDEO_TITLE) {
+            Ok(mut track) => {
+                let captions: Vec<String> = MEDIA_VIDEO_CAPTIONS
+                    .iter()
+                    .map(|line: &&str| (*line).to_string())
+                    .collect();
+                track.set_captions(captions);
+                track
+            }
+            Err(_) => VideoTrack::sample_hdr_video(),
+        }
     }
 
     /// Lazily populates the in-memory `.wasm` OTA registry on first `/dynamic` visit so Frame 1 incurs zero WASM encoding work.
@@ -800,6 +912,7 @@ impl DemoPhysicsScene {
             ticks: 0,
             viewport_size: Size::new(820.0, 340.0),
             initialized: false,
+            snapshots: DoubleBufferedSnapshot::new(World2DSnapshot::default()),
         }
     }
 
@@ -928,8 +1041,12 @@ impl DemoPhysicsScene {
             ticks: 0,
             viewport_size: Size::new(820.0, 340.0),
             initialized: true,
+            snapshots: DoubleBufferedSnapshot::new(World2DSnapshot::default()),
         };
         scene.spawn_enemy_wave(8);
+        let initial_snap: World2DSnapshot =
+            World2DSnapshot::capture(scene.get_world(), scene.get_camera(), true, Vec::new());
+        scene.set_snapshots(DoubleBufferedSnapshot::new(initial_snap));
         scene
     }
 
@@ -1183,6 +1300,9 @@ impl GameScene for DemoPhysicsScene {
             self.get_mut_camera().follow(p, 7.5, dt, vp);
         }
         self.set_ticks(self.get_ticks().saturating_add(1));
+        let next_snap: World2DSnapshot =
+            World2DSnapshot::capture(self.get_world(), self.get_camera(), false, Vec::new());
+        self.get_mut_snapshots().commit(next_snap);
     }
 
     /// Updates smoothed frame-rate telemetry once per visual frame.
@@ -1212,7 +1332,7 @@ impl GameScene for DemoPhysicsScene {
     /// - `&Self` - Mutable arena scene.
     /// - `f32` - Interpolation alpha in `[0.0, 1.0]`.
     /// - `&mut GameRenderContext<'_>` - Immediate-mode game draw surface.
-    fn render(&mut self, _alpha: f32, ctx: &mut GameRenderContext<'_>) {
+    fn render(&mut self, alpha: f32, ctx: &mut GameRenderContext<'_>) {
         self.ensure_initialized();
         let size: Size = ctx.viewport_size();
         if size.get_width() > 32.0 && size.get_height() > 32.0 {
@@ -1222,13 +1342,33 @@ impl GameScene for DemoPhysicsScene {
                 .max(size.get_height() / world_rect.get_height().max(1.0))
                 .clamp(1.0, 1.85);
             self.get_mut_camera().set_zoom(fit_zoom);
+            self.get_mut_snapshots()
+                .get_mut_prev_state()
+                .get_mut_camera()
+                .set_zoom(fit_zoom);
+            self.get_mut_snapshots()
+                .get_mut_curr_state()
+                .get_mut_camera()
+                .set_zoom(fit_zoom);
         }
         ctx.clear(Color::hex(0x020617));
-        let cam: Camera2D = self.get_camera();
+        let interp: World2DSnapshot = self.get_snapshots().sample(alpha);
+        let cam: Camera2D = interp.get_camera();
         ctx.render_tilemap(self.get_tilemap(), &cam);
-        if let Some(player) = self.get_world().get_entity(self.get_player_id()) {
-            let origin: Point = player.get_transform().get_position();
-            let rot: f32 = player.get_transform().get_rotation_rad();
+        let player_id: EntityId = self.get_player_id();
+        let interp_player_tr: Option<EntityTransform> = interp
+            .get_entities()
+            .iter()
+            .find(|pose: &&EntityPose2D| pose.get_alive() && pose.get_id() == player_id)
+            .map(EntityPose2D::get_transform)
+            .or_else(|| {
+                self.get_world()
+                    .get_entity(player_id)
+                    .map(EntityRecord::get_transform)
+            });
+        if let Some(player_tr) = interp_player_tr {
+            let origin: Point = player_tr.get_position();
+            let rot: f32 = player_tr.get_rotation_rad();
             let dir: Point = Point::new(rot.cos(), rot.sin());
             let end_world: Point = match PhysicsWorld2D::raycast(
                 self.get_world(),
@@ -1248,7 +1388,12 @@ impl GameScene for DemoPhysicsScene {
             ctx.draw_line(s0, s1, 1.5, Color::rgba(56, 189, 248, 120));
             ctx.fill_circle(s1, 3.5, Color::hex(0x38BDF8));
         }
-        let drawn_entities: usize = ctx.render_world(self.get_world(), &cam);
+        let drawn_entities: usize = ctx.render_interpolated_world(
+            self.get_world(),
+            self.get_snapshots().get_prev_state(),
+            self.get_snapshots().get_curr_state(),
+            alpha,
+        );
         let drawn_particles: usize = ctx.render_particles(self.get_particles(), &cam);
         if self.get_show_colliders() {
             ctx.draw_debug_colliders(self.get_world(), &cam);
@@ -1328,6 +1473,12 @@ impl DemoOpenWorld3DScene {
             camera_mode_signal,
             smoothed_fps: 0.0,
             initialized: false,
+            snapshots: DoubleBufferedSnapshot::new(World3DSnapshot::default()),
+            frame_pool: RenderBufferPool::with_capacity(3),
+            gpu_target: GpuCompositeTarget::default(),
+            frame_fence: 0,
+            last_camera_mode: 0,
+            ticks: 0,
         }
     }
 
@@ -1336,7 +1487,14 @@ impl DemoOpenWorld3DScene {
         if self.get_initialized() {
             return;
         }
-        self.set_world(World3D::create_open_world_city());
+        let world: World3D = World3D::create_open_world_city();
+        let initial_snap: World3DSnapshot =
+            World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+        let init_mode: u8 = world.get_camera_mode();
+        self.set_world(world);
+        self.set_snapshots(DoubleBufferedSnapshot::new(initial_snap));
+        self.set_last_camera_mode(init_mode);
+        self.get_mut_gpu_target().mark_world_dirty();
         self.set_initialized(true);
     }
 
@@ -1361,8 +1519,14 @@ impl DemoOpenWorld3DScene {
         status_signal: Signal<String>,
         camera_mode_signal: Signal<u8>,
     ) -> Self {
+        let world: World3D = World3D::create_open_world_city();
+        let initial_snap: World3DSnapshot =
+            World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+        let init_mode: u8 = world.get_camera_mode();
+        let mut gpu_target: GpuCompositeTarget = GpuCompositeTarget::default();
+        gpu_target.mark_world_dirty();
         Self {
-            world: World3D::create_open_world_city(),
+            world,
             renderer: Renderer3D::default(),
             actions: ActionMap::default(),
             quality_signal,
@@ -1373,6 +1537,12 @@ impl DemoOpenWorld3DScene {
             camera_mode_signal,
             smoothed_fps: 0.0,
             initialized: true,
+            snapshots: DoubleBufferedSnapshot::new(initial_snap),
+            frame_pool: RenderBufferPool::with_capacity(3),
+            gpu_target,
+            frame_fence: 0,
+            last_camera_mode: init_mode,
+            ticks: 0,
         }
     }
 }
@@ -1428,11 +1598,23 @@ impl GameScene for DemoOpenWorld3DScene {
                 .set_sun(DirectionalLight3D::from_time_of_day(hour));
         }
         let cam_mode: u8 = self.get_camera_mode_signal().get_untracked();
+        let cam_cut: bool = cam_mode != self.get_last_camera_mode();
         if cam_mode != self.get_world().get_camera_mode() {
             self.get_mut_world().set_camera_mode(cam_mode);
         }
+        self.set_last_camera_mode(cam_mode);
         let actions: ActionMap = self.get_actions().clone();
         self.get_mut_world().step_simulation(dt, input, &actions);
+        let next_tick: u64 = self.get_ticks().saturating_add(1);
+        self.set_ticks(next_tick);
+        let next_snap: World3DSnapshot =
+            World3DSnapshot::capture(self.get_world(), next_tick, cam_cut, Vec::new(), Vec::new());
+        if cam_cut {
+            self.get_mut_snapshots().commit_discontinuous(next_snap);
+        } else {
+            self.get_mut_snapshots().commit(next_snap);
+        }
+        self.get_mut_gpu_target().mark_world_dirty();
     }
 
     /// Updates smoothed FPS telemetry for the 3D HUD overlay.
@@ -1452,6 +1634,7 @@ impl GameScene for DemoOpenWorld3DScene {
                 prev * 0.85 + inst_fps * 0.15
             };
             self.set_smoothed_fps(next);
+            self.get_mut_gpu_target().mark_hud_dirty();
         }
     }
 
@@ -1462,7 +1645,7 @@ impl GameScene for DemoOpenWorld3DScene {
     /// - `&Self` - Mutable 3D scene.
     /// - `f32` - Interpolation alpha.
     /// - `&mut GameRenderContext<'_>` - Immediate-mode viewport draw context.
-    fn render(&mut self, _alpha: f32, ctx: &mut GameRenderContext<'_>) {
+    fn render(&mut self, alpha: f32, ctx: &mut GameRenderContext<'_>) {
         self.ensure_initialized();
         let size: Size = ctx.viewport_size();
         let quality: RenderQualityConfig = self.get_quality_signal().get_untracked();
@@ -1482,16 +1665,50 @@ impl GameScene for DemoOpenWorld3DScene {
         let fit_scale: f32 = dim_scale.min(area_scale);
         let vw: u32 = ((raw_w * fit_scale).round() as u32).clamp(160, 960);
         let vh: u32 = ((raw_h * fit_scale).round() as u32).clamp(160, 960);
-        let frame_img: ImageBuffer = {
-            let Self {
-                world, renderer, ..
-            } = self;
-            renderer.render_world(world, vw, vh, &quality)
-        };
-        ctx.draw_image(
-            Rect::new(0.0, 0.0, size.get_width(), size.get_height()),
-            frame_img,
-        );
+        let next_fence: u64 = self.get_frame_fence().saturating_add(1);
+        self.set_frame_fence(next_fence);
+        let dst_rect: Rect = Rect::new(0.0, 0.0, size.get_width(), size.get_height());
+        let mut blitted_pooled: bool = false;
+        let gpu_handle: GpuTextureHandle = self.get_gpu_target().get_handle();
+        if gpu_handle.is_valid() && ctx.composite_gpu_texture(dst_rect, gpu_handle) {
+            let _: Option<GpuCompositeDescriptor> = self
+                .get_mut_gpu_target()
+                .record_composite_present(next_fence);
+            blitted_pooled = true;
+        } else {
+            let pooled_lease: Option<PooledFrameLease> = {
+                let Self {
+                    world,
+                    renderer,
+                    snapshots,
+                    frame_pool,
+                    ..
+                } = self;
+                renderer.render_world_interpolated_into_pool(
+                    world,
+                    snapshots,
+                    alpha,
+                    (vw, vh),
+                    &quality,
+                    (frame_pool, next_fence),
+                )
+            };
+            if let Some(lease) = pooled_lease {
+                ctx.blit_pooled_frame(dst_rect, &lease);
+                lease.submit_in_flight();
+                let _: usize = self.get_frame_pool().retire_fence(next_fence);
+                blitted_pooled = true;
+            }
+        }
+        if !blitted_pooled {
+            let frame_img: ImageBuffer = {
+                let Self {
+                    world, renderer, ..
+                } = self;
+                renderer.render_world(world, vw, vh, &quality)
+            };
+            ctx.draw_image(dst_rect, frame_img);
+        }
         let stats: RenderStats3D = self.get_renderer().get_last_stats();
         let fps: f32 = self.get_smoothed_fps();
         let compact_hud: bool = size.get_width() < 520.0;

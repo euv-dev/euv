@@ -1,11 +1,13 @@
 use super::*;
 
-/// Parsed `global_state!(...)` invocation supporting lookup (`Type`) or lazy initialization (`Type = init_expr`).
-pub(crate) enum GlobalStateInput {
+/// Parsed `state!(...)` invocation supporting scoped local state, global lookup, or lazy global initialization.
+pub(crate) enum StateInput {
+    /// Scoped component/page `LocalState::new(init_expr)`.
+    Local(Box<Expr>),
     /// Lookup an already-registered global state (`Option<Signal<T>>`).
-    Lookup(Box<Type>),
+    GlobalLookup(Box<Type>),
     /// Lookup or lazily initialize global state (`Signal<T>`).
-    Init {
+    GlobalInit {
         /// Global state type.
         ty: Box<Type>,
         /// Initial value expression.

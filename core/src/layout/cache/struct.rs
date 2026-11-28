@@ -72,6 +72,27 @@ pub struct LayoutStats {
     /// Number of clean subtrees skipped in O(1) via constraint caching.
     #[get(type(copy))]
     pub(crate) subtrees_skipped: usize,
+    /// Number of nodes whose final layout geometry actually changed during this pass.
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) nodes_changed: usize,
+}
+
+/// Cumulative layout invalidation and effectiveness telemetry separating runs from actual geometric mutations.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct LayoutTelemetry {
+    /// Cumulative layout-invalidating scene mutations (`layout.invalidations`).
+    #[get(type(copy))]
+    pub(crate) invalidations: u64,
+    /// Cumulative executed layout passes (`layout.passes`).
+    #[get(type(copy))]
+    pub(crate) passes: u64,
+    /// Cumulative layout passes that produced at least one geometric change (`layout.changed_passes`).
+    #[get(type(copy))]
+    pub(crate) changed_passes: u64,
+    /// Cumulative count of nodes whose layout box actually changed (`layout.changed_nodes_total`).
+    #[get(type(copy))]
+    pub(crate) changed_nodes_total: u64,
 }
 
 /// Compact direct-mapped/set-associative cache slot storing a measured text bounding box.

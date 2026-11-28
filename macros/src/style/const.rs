@@ -128,10 +128,13 @@ pub(crate) const STYLE_KEY_Z_INDEX: &str = "z_index";
 pub(crate) const STYLE_KEY_BORDER: &str = "border";
 
 /// Style property key for grid column count.
-pub(crate) const STYLE_KEY_GRID: &str = "grid";
-
-/// Alias style property key for grid column count.
 pub(crate) const STYLE_KEY_COLUMNS: &str = "columns";
+
+/// Removed legacy alias key for grid column count (replaced by `columns`).
+pub(crate) const STYLE_KEY_GRID_REMOVED: &str = "grid";
+
+/// Diagnostic scope label for inline `style! { ... }` blocks.
+pub(crate) const STYLE_SCOPE_INLINE: &str = "inline";
 
 /// Error message prefix for duplicate style rule declarations.
 pub(crate) const ERR_STYLE_DUPLICATE_KEY: &str = "duplicate style property";
@@ -144,7 +147,11 @@ pub(crate) const ERR_STYLE_UNEXPECTED_SEMI: &str =
 pub(crate) const ERR_STYLE_NEWLINE_REQUIRED: &str =
     "each style rule in `style!` must start on a new line";
 
-/// Exhaustive list of supported properties inside `style!` blocks for typo diagnostics.
+/// Error message when the removed `grid:` alias is used inside `style!`.
+pub(crate) const ERR_STYLE_REMOVED_GRID_ALIAS: &str =
+    "style property `grid` is removed — use `columns: ...` instead";
+
+/// Exhaustive list of supported properties inside `style!` and `view!` `style: { ... }` blocks.
 pub(crate) const KNOWN_STYLE_PROPS: &[&str] = &[
     STYLE_KEY_DIRECTION,
     STYLE_KEY_DISPLAY,
@@ -187,6 +194,5 @@ pub(crate) const KNOWN_STYLE_PROPS: &[&str] = &[
     STYLE_KEY_OPACITY,
     STYLE_KEY_Z_INDEX,
     STYLE_KEY_BORDER,
-    STYLE_KEY_GRID,
     STYLE_KEY_COLUMNS,
 ];

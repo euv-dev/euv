@@ -1,0 +1,363 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://euv.dev/schemas/observability/report-v1.schema.json",
+  "title": "EUV Cross-Platform Performance & Leak Observability Report v1",
+  "description": "Single authoritative schema for per-platform EUV performance, memory leak forensics, and resource lifecycle verification reports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "target",
+    "build",
+    "tools",
+    "workload",
+    "status",
+    "coverage",
+    "metrics",
+    "findings",
+    "evidence"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "generated_at": {
+      "type": ["string", "null"]
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "os", "device", "backend", "mode"],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "web",
+            "android",
+            "ios",
+            "ipados",
+            "windows",
+            "macos",
+            "linux",
+            "harmonyos",
+            "wearable",
+            "miniapp",
+            "quickapp",
+            "terminal"
+          ]
+        },
+        "os": {
+          "type": "string",
+          "minLength": 1
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "backend": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "execution_kind": {
+          "type": "string",
+          "enum": [
+            "real_device",
+            "emulator",
+            "simulator",
+            "headless",
+            "pty",
+            "cli_pipe"
+          ]
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "profile"],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "version", "scope"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "workload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fixture", "cycles", "checkpoint"],
+      "properties": {
+        "fixture": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cycles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checkpoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "warmup_cycles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "grace_period_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": ["pass", "fail", "inconclusive", "unsupported"]
+    },
+    "coverage": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope", "required", "status", "reason"],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["measured", "missing", "unsupported", "not_applicable"]
+          },
+          "reason": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "scope", "unit", "window", "statistic", "threshold"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "string",
+            "minLength": 1
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "bytes",
+              "count",
+              "ms",
+              "us",
+              "percent",
+              "hz",
+              "bytes_per_sec",
+              "ratio",
+              "celsius"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "measured",
+              "unmeasured",
+              "unsupported",
+              "not_applicable",
+              "permission_denied",
+              "insufficient_samples"
+            ]
+          },
+          "window": {
+            "type": "string",
+            "minLength": 1
+          },
+          "statistic": {
+            "type": "string",
+            "enum": [
+              "value",
+              "p50",
+              "p95",
+              "p99",
+              "max",
+              "mean",
+              "min",
+              "rate",
+              "live_count",
+              "total",
+              "slope"
+            ]
+          },
+          "value": {
+            "type": ["number", "null"]
+          },
+          "baseline": {
+            "type": ["number", "null"]
+          },
+          "after_drain": {
+            "type": ["number", "null"]
+          },
+          "slope_per_cycle": {
+            "type": ["number", "null"]
+          },
+          "samples": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "source": {
+            "type": ["string", "null"]
+          },
+          "clock": {
+            "type": ["string", "null"]
+          },
+          "sample_rate_hz": {
+            "type": ["number", "null"],
+            "minimum": 0
+          },
+          "reason": {
+            "type": ["string", "null"]
+          },
+          "evidence_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "threshold": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["rule", "value", "unit", "budget_version"],
+            "properties": {
+              "rule": {
+                "type": "string",
+                "enum": [
+                  "max",
+                  "min",
+                  "max_slope_per_cycle",
+                  "max_destroyed_owner_count",
+                  "max_after_drain",
+                  "exact"
+                ]
+              },
+              "value": {
+                "type": ["number", "null"]
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1
+              },
+              "budget_version": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["classification", "owner", "evidence_refs"],
+        "properties": {
+          "classification": {
+            "type": "string",
+            "enum": [
+              "expected_retained",
+              "unexpected_leak",
+              "budget_violation",
+              "unattributed_growth"
+            ]
+          },
+          "owner": {
+            "type": ["string", "null"]
+          },
+          "summary": {
+            "type": ["string", "null"]
+          },
+          "evidence_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "artifact"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "artifact": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": ["string", "null"]
+          },
+          "redacted": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    }
+  }
+}

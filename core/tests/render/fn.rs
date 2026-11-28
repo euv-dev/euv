@@ -2475,3 +2475,387 @@ fn flex_wrap_row_distributes_flex_grow_per_wrapped_line_without_trailing_gap() {
     }
     assert!((bounds_wide[4].right() - 640.0).abs() < 0.1);
 }
+
+#[test]
+fn gpu_direct_draw_skips_steady_state_cpu_rgba_mirror_and_supports_on_demand_readback() {
+    reset_reactive_runtime();
+    let scene: SceneHandle = SceneHandle::new_tree();
+    let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
+    let card: NodeId = ctx.view(
+        Style::default()
+            .width(Length::Px(180.0))
+            .height(Length::Px(96.0))
+            .radius(12.0)
+            .background(Color::rgb(37, 99, 235))
+            .shadow(Shadow::new(
+                0.0,
+                4.0,
+                12.0,
+                0.0,
+                Color::rgba(15, 23, 42, 80),
+            )),
+    );
+    let label: NodeId = ctx.text(
+        "GPU Direct".to_string(),
+        Style::default().font_size(14.0).color(COLOR_WHITE),
+    );
+    ctx.append(card, label);
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            tree.replace_children(root, vec![card]);
+        },
+        (),
+    );
+    let mut layout: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(320.0, 200.0);
+    let lstats: LayoutStats = scene.with_write(
+        |tree: &mut SceneTree| layout.compute(tree, vp),
+        LayoutStats::default(),
+    );
+    let caps: PlatformCapabilities = PlatformCapabilities::for_platform(PlatformKind::MacOs);
+    let mut direct_renderer: Renderer = Renderer::new(
+        PlatformKind::MacOs,
+        caps,
+        320,
+        200,
+        RenderConfig::hardware_direct(),
+    );
+    let mut sw_renderer: Renderer = Renderer::new(
+        PlatformKind::MacOs,
+        PlatformCapabilities::default(),
+        320,
+        200,
+        RenderConfig::software(),
+    );
+    sw_renderer.set_compute_pixel_hash(true);
+    assert!(direct_renderer.framebuffer().is_none());
+    for _ in 0..8usize {
+        let stats: FrameStats = scene
+            .with_read(
+                |tree: &SceneTree| {
+                    direct_renderer.render_frame(
+                        tree,
+                        vp,
+                        1.0,
+                        COLOR_WHITE,
+                        lstats,
+                        DamageRegion::full(),
+                    )
+                },
+                Err(PlatformError::Unsupported("missing".to_string())),
+            )
+            .unwrap();
+        assert!(stats.get_gpu_direct_draw());
+        assert_eq!(stats.get_cpu_rgba_upload_bytes(), 0);
+        assert_eq!(stats.get_submit_outcome(), FrameSubmitOutcome::Submitted);
+    }
+    assert_eq!(direct_renderer.get_hardware().get_direct_gpu_frames(), 8);
+    assert_eq!(direct_renderer.get_hardware().get_cpu_readback_frames(), 0);
+    let ring: &GpuResourceRing = direct_renderer.get_hardware().get_resource_ring();
+    assert!(ring.get_total_allocations() <= GPU_RING_DEFAULT_SLOTS as u64);
+    assert!(ring.get_total_reuses() >= 5);
+    let sw_stats: FrameStats = scene
+        .with_read(
+            |tree: &SceneTree| {
+                sw_renderer.render_frame(tree, vp, 1.0, COLOR_WHITE, lstats, DamageRegion::full())
+            },
+            Err(PlatformError::Unsupported("missing".to_string())),
+        )
+        .unwrap();
+    let ref_hash: u64 = direct_renderer
+        .capture_reference_framebuffer(DamageRegion::full())
+        .fnv1a_hash();
+    assert_eq!(ref_hash, sw_stats.get_frame_hash());
+    assert_eq!(direct_renderer.get_hardware().get_cpu_readback_frames(), 0);
+}
+
+#[test]
+fn fallback_policy_never_degrades_visual_quality_and_prevents_cadence_oscillation() {
+    let cfg: RenderConfig = RenderConfig::hardware_direct();
+    let baseline: RenderSemanticsContract = RenderSemanticsContract::from_render_config(cfg, 2.0);
+    let mut policy: FallbackPolicyEngine = FallbackPolicyEngine::with_display_hz(144.0, baseline);
+    let warn_act: FallbackAction = policy.evaluate_trigger(
+        FallbackTrigger::MemoryPressure(MemoryPressure::Warning),
+        100,
+    );
+    assert!(matches!(
+        warn_act,
+        FallbackAction::TrimPrefetchAndColdCache { .. }
+    ));
+    assert!(!policy.get_prefetch_enabled());
+    assert!(policy.verify_no_visual_degradation(&baseline));
+    let mut step_down_hz: Option<f32> = None;
+    for i in 0..8u64 {
+        let act: FallbackAction = policy.record_frame_duration_ms(12.0, 200 + i * 10);
+        if let FallbackAction::AdjustPresentCadence { target_hz } = act {
+            step_down_hz = Some(target_hz);
+        }
+    }
+    assert_eq!(step_down_hz, Some(120.0));
+    assert_eq!(policy.get_active_cadence_hz(), 120.0);
+    let blocked_during_dwell: FallbackAction =
+        policy.evaluate_trigger(FallbackTrigger::SustainedFrameOverrun, 400);
+    assert_eq!(blocked_during_dwell, FallbackAction::None);
+    assert_eq!(policy.get_active_cadence_hz(), 120.0);
+    let allowed_after_dwell: FallbackAction =
+        policy.evaluate_trigger(FallbackTrigger::SustainedFrameOverrun, 4_000);
+    assert_eq!(
+        allowed_after_dwell,
+        FallbackAction::AdjustPresentCadence { target_hz: 90.0 }
+    );
+    let mut recovered_hz: Option<f32> = None;
+    for i in 0..25u64 {
+        let act: FallbackAction = policy.record_frame_duration_ms(3.0, 8_000 + i * 20);
+        if let FallbackAction::AdjustPresentCadence { target_hz } = act {
+            recovered_hz = Some(target_hz);
+        }
+    }
+    assert_eq!(recovered_hz, Some(120.0));
+    assert_eq!(
+        policy.evaluate_trigger(
+            FallbackTrigger::MissingGpuEffectPath { isolatable: true },
+            10_000
+        ),
+        FallbackAction::RouteLayerToCpuReference
+    );
+    assert_eq!(
+        policy.evaluate_trigger(
+            FallbackTrigger::MissingGpuEffectPath { isolatable: false },
+            10_100
+        ),
+        FallbackAction::SwitchToCpuReference {
+            reason: FallbackCpuReason::UnisolatableEffectPath,
+        }
+    );
+    assert!(policy.get_cpu_reference_forced());
+    assert!(policy.verify_no_visual_degradation(&baseline));
+}
+
+#[test]
+fn gpu_resource_ring_reuses_bounded_slots_handles_backpressure_and_defers_reclaim() {
+    let mut ring: GpuResourceRing = GpuResourceRing::with_limits(3, 3 * 64 * 1024, 128 * 1024);
+    let mut fences: Vec<u64> = Vec::new();
+    for _ in 0..3usize {
+        match ring.acquire_staging(4096, GpuUploadPriority::RequiredFrame) {
+            GpuRingAcquireResult::Acquired {
+                fence_id, reused, ..
+            } => {
+                assert!(!reused);
+                fences.push(fence_id);
+            }
+            _ => panic!("expected staging slot"),
+        }
+    }
+    assert_eq!(ring.in_flight_slot_count(), 3);
+    assert_eq!(
+        ring.acquire_staging(4096, GpuUploadPriority::OptionalPrefetch),
+        GpuRingAcquireResult::DroppedPrefetchRingFull
+    );
+    assert_eq!(
+        ring.acquire_staging(4096, GpuUploadPriority::RequiredFrame),
+        GpuRingAcquireResult::DeferredFrameRingFull
+    );
+    let _: usize = ring.complete_fence(fences[0]);
+    match ring.acquire_staging(4096, GpuUploadPriority::RequiredFrame) {
+        GpuRingAcquireResult::Acquired { reused, .. } => assert!(reused),
+        _ => panic!("expected reused slot after fence completion"),
+    }
+    assert_eq!(ring.get_total_reuses(), 1);
+    ring.begin_tile_frame();
+    let vis_key: GpuScrollTileKey = GpuScrollTileKey::new(1, 1, 0, 0, 2.0_f32.to_bits(), 11);
+    let cold_key: GpuScrollTileKey = GpuScrollTileKey::new(1, 1, 0, 1, 2.0_f32.to_bits(), 22);
+    let (_, hit0): (RenderResourceHandle, bool) =
+        ring.acquire_scroll_tile(cold_key, 160, 160, 10, false);
+    assert!(!hit0);
+    let (_, hit1): (RenderResourceHandle, bool) =
+        ring.acquire_scroll_tile(vis_key, 160, 160, 10, true);
+    assert!(!hit1);
+    assert_eq!(ring.get_tiles().len(), 1);
+    assert_eq!(ring.get_tiles()[0].get_key(), vis_key);
+    assert!(ring.get_pending_reclaim_bytes() > 0);
+    let reclaimed: usize = ring.complete_fence(10);
+    assert!(reclaimed >= 1);
+    assert_eq!(ring.get_pending_reclaim_bytes(), 0);
+}
+
+#[test]
+fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusion_culling() {
+    reset_reactive_runtime();
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let bg_node: NodeId = tree.create_view(
+        Style::default()
+            .position(Position::Absolute)
+            .inset(Some(20.0), None, None, Some(20.0))
+            .width(Length::Px(120.0))
+            .height(Length::Px(80.0))
+            .background(Color::rgb(239, 68, 68)),
+    );
+    let blur_node: NodeId = tree.create_view(
+        Style::default()
+            .position(Position::Absolute)
+            .inset(Some(40.0), None, None, Some(60.0))
+            .width(Length::Px(120.0))
+            .height(Length::Px(80.0))
+            .radius(8.0)
+            .background(Color::rgba(255, 255, 255, 64)),
+    );
+    let far_node: NodeId = tree.create_view(
+        Style::default()
+            .position(Position::Absolute)
+            .inset(Some(20.0), None, None, Some(320.0))
+            .width(Length::Px(60.0))
+            .height(Length::Px(40.0))
+            .background(Color::rgb(34, 197, 94)),
+    );
+    tree.append_children(root, &[bg_node, blur_node, far_node]);
+    tree.set_backdrop_blur(blur_node, 12.0);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(420.0, 200.0);
+    let lstats: LayoutStats = engine.compute(&mut tree, vp);
+    let _: DamageRegion = tree.collect_paint_damage(1.0);
+    let _: bool = tree.mutate_style(bg_node, |st: &mut Style| {
+        let _: &mut PaintStyle = st
+            .get_mut_paint()
+            .set_background(Some(Color::rgb(59, 130, 246)));
+    });
+    let mut dmg: DamageRegion = tree.collect_paint_damage(1.0);
+    let added: usize = tree.propagate_effect_damage(&mut dmg, 1.0);
+    assert_eq!(added, 1);
+    let dmg_bounds: Rect = dmg.bounds_rect().unwrap();
+    assert!(dmg_bounds.right() >= 180.0);
+    assert!(dmg_bounds.bottom() >= 120.0);
+    let _: bool = tree.mutate_style(far_node, |st: &mut Style| {
+        let _: &mut PaintStyle = st
+            .get_mut_paint()
+            .set_background(Some(Color::rgb(16, 185, 129)));
+    });
+    let mut far_dmg: DamageRegion = tree.collect_paint_damage(1.0);
+    assert_eq!(tree.propagate_effect_damage(&mut far_dmg, 1.0), 0);
+    let mut hw_renderer: Renderer = Renderer::new(
+        PlatformKind::MacOs,
+        PlatformCapabilities::for_platform(PlatformKind::MacOs),
+        420,
+        200,
+        RenderConfig::hardware_direct(),
+    );
+    let fallback_stats: FrameStats = hw_renderer
+        .render_frame(&tree, vp, 1.0, COLOR_WHITE, lstats, DamageRegion::full())
+        .unwrap();
+    assert_eq!(fallback_stats.get_active_mode(), RenderMode::Software);
+    assert_eq!(hw_renderer.get_cpu_fallback_frames(), 1);
+    assert!(
+        hw_renderer
+            .get_fallback_policy()
+            .verify_no_visual_degradation(&hw_renderer.semantics_contract(1.0))
+    );
+    let mut multi: DamageRegion = DamageRegion::default();
+    multi.add_rect(Rect::new(0.0, 0.0, 20.0, 20.0));
+    multi.add_rect(Rect::new(300.0, 150.0, 20.0, 20.0));
+    assert!(!multi.optimize_for_viewport(400, 200, 0.70));
+    assert_eq!(multi.active_rect_count(), 2);
+    let mut big: DamageRegion = DamageRegion::default();
+    big.add_rect(Rect::new(0.0, 0.0, 360.0, 180.0));
+    assert!(big.optimize_for_viewport(400, 200, 0.70));
+    assert!(big.get_full_damage());
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(200.0, 200.0), 1.0);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(30.0, 30.0, 40.0, 40.0),
+        color: Color::rgb(255, 0, 0),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(20.0, 20.0, 100.0, 100.0),
+        color: Color::rgb(0, 128, 255),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(40.0, 40.0, 60.0, 60.0),
+        color: Color::rgba(255, 255, 0, 128),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    let mut sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(200, 200, RenderConfig::software());
+    let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
+    assert!(sw.get_culled_occluded_commands() >= 1);
+    let blended: Color = sw.get_framebuffer().get_pixel(50, 50).unwrap();
+    assert!(blended.get_r() > 100 && blended.get_b() > 100);
+}
+
+#[test]
+fn split_text_shaping_cache_and_glyph_atlas_fence_deferred_reclamation() {
+    let mut shaping: TextShapingCache = TextShapingCache::with_budget(8192);
+    let style: TextStyle = *TextStyle::default().set_font_size(14.0);
+    let key: TextShapingKey = TextShapingKey::from_text(
+        "Hello independent shaping cache",
+        style,
+        "en-US",
+        false,
+        shaping.get_font_chain_revision(),
+    );
+    let _: &ShapedGlyphRun = shaping.get_or_shape(key, || (vec![8.0; 31], 248.0));
+    let _: &ShapedGlyphRun = shaping.get_or_shape(key, || panic!("must hit shaping cache"));
+    assert_eq!(shaping.get_shaping_hits(), 1);
+    assert_eq!(shaping.get_shaping_misses(), 1);
+    let lb_narrow: LineBreakKey = key.line_break_key(Some(100.0), style);
+    let lb_wide: LineBreakKey = key.line_break_key(Some(300.0), style);
+    let _: &TextLayoutResult = shaping.get_or_break_lines(lb_narrow, || {
+        DeterministicTextMeasurer.measure("Hello independent shaping cache", style, Some(100.0))
+    });
+    let _: &TextLayoutResult = shaping.get_or_break_lines(lb_wide, || {
+        DeterministicTextMeasurer.measure("Hello independent shaping cache", style, Some(300.0))
+    });
+    assert_eq!(shaping.get_line_break_misses(), 2);
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    atlas.begin_frame_fence(5);
+    assert!(!atlas.invalidate_for_render_params(1.0, AntialiasingMode::AnalyticalSdf, 1));
+    let _: &RasterizedGlyph =
+        atlas.get_or_rasterize(GlyphKey::from_style('A', 14.0, FontWeight::default()));
+    let _: &RasterizedGlyph =
+        atlas.get_or_rasterize(GlyphKey::from_style('B', 14.0, FontWeight::default()));
+    assert_eq!(atlas.len(), 2);
+    assert!(atlas.invalidate_for_render_params(2.0, AntialiasingMode::AnalyticalSdf, 1));
+    assert_eq!(atlas.len(), 0);
+    assert!(atlas.get_pending_reclaim_bytes() > 0);
+    assert_eq!(shaping.total_entries(), 3);
+    assert_eq!(atlas.complete_fence(4), 0);
+    assert!(atlas.get_pending_reclaim_bytes() > 0);
+    assert_eq!(atlas.complete_fence(5), 2);
+    assert_eq!(atlas.get_pending_reclaim_bytes(), 0);
+    assert_eq!(atlas.get_reclaimed_entries(), 2);
+    assert!(shaping.invalidate_font_chain(2));
+    assert_eq!(shaping.total_entries(), 0);
+}
+
+#[test]
+fn adaptive_stripe_scheduler_keeps_small_dirty_rects_serial() {
+    let mut sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(800, 600, RenderConfig::software());
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(800.0, 600.0), 1.0);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    for idx in 0..12u32 {
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new((idx * 4) as f32, (idx * 4) as f32, 32.0, 32.0),
+            color: Color::rgb(59, 130, 246),
+            radius: CornerRadius::all(4.0),
+            border: Border::default(),
+        });
+    }
+    let mut small_dmg: DamageRegion = DamageRegion::default();
+    small_dmg.add_rect(Rect::new(0.0, 0.0, 64.0, 64.0));
+    let _: (usize, usize) = sw.render(&dl, small_dmg);
+    assert_eq!(sw.get_serial_dispatches(), 1);
+    assert_eq!(sw.get_parallel_dispatches(), 0);
+    assert!(sw.adaptive_parallel_threshold() >= 32_768);
+    sw.set_adaptive_parallel_threshold(Some(65_536));
+    assert_eq!(sw.adaptive_parallel_threshold(), 65_536);
+    sw.set_adaptive_parallel_threshold(None);
+    assert_eq!(sw.adaptive_parallel_threshold(), 49_152);
+}

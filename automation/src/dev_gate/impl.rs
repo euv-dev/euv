@@ -1,8 +1,255 @@
 use super::*;
 
-/// Background non-blocking HTTP/JSON worker implementation isolating all network I/O and serialization off the UI thread.
+/// Optional snapshot accessor for `AiObservationFrame`.
+impl AiObservationFrame {
+    /// Returns a reference to the coalesced `AiRuntimeSnapshot` when included.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Observation frame reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&AiRuntimeSnapshot>` - Coalesced snapshot reference.
+    #[must_use]
+    pub fn snapshot_value(&self) -> Option<&AiRuntimeSnapshot> {
+        let Self { snapshot, .. } = self;
+        snapshot.as_ref()
+    }
+}
+
+/// Session capability and expiration helpers for `DevBridgeSession`.
+impl DevBridgeSession {
+    /// Returns `true` when this session permits mutating UI actions at `now_ms`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Session reference.
+    /// - `u64` - Current epoch timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` iff active, unexpired, and holding `DevBridgeCapability::ReadAndAct`.
+    #[must_use]
+    pub fn permits_action(&self, now_ms: u64) -> bool {
+        !self.get_revoked()
+            && self.get_capability() == DevBridgeCapability::ReadAndAct
+            && !self.is_expired(now_ms)
+    }
+
+    /// Returns `true` when this session has passed its `expires_at_ms` deadline.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Session reference.
+    /// - `u64` - Current epoch timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `expires_at_ms > 0 && now_ms >= expires_at_ms`.
+    #[must_use]
+    pub fn is_expired(&self, now_ms: u64) -> bool {
+        let exp: u64 = self.get_expires_at_ms();
+        exp > 0 && now_ms >= exp
+    }
+}
+
+/// Security state helpers evaluated off-thread by the HTTP worker.
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Inherent implementation of [`DevBridgeSecurityState`].
+impl DevBridgeSecurityState {
+    /// Creates default security state for `read_only_default`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether mutating actions require an explicit `ReadAndAct` session token.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized security state.
+    #[must_use]
+    fn with_policy(read_only_default: bool) -> Self {
+        Self {
+            read_only_default,
+            app_scope: DEFAULT_APP_SCOPE.to_string(),
+            sessions: Vec::new(),
+            clock_ms: None,
+        }
+    }
+
+    /// Reads the current timestamp in milliseconds from the injectable test clock or system clock.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Security state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Current epoch milliseconds.
+    #[must_use]
+    fn current_ms(&self) -> u64 {
+        let Self { clock_ms, .. } = self;
+        if let Some(clk) = clock_ms.as_ref() {
+            return clk.load(Ordering::Acquire);
+        }
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d: Duration| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+
+    /// Verifies whether a request requiring `requires_action` is authorized with optional `token`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Security state reference.
+    /// - `bool` - True when the request mutates UI or runs scripts/E2E flows.
+    /// - `Option<&str>` - Optional bearer/session token extracted from HTTP headers.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), (&'static str, &'static str, &'static str)>` - `Ok(())` or `(http_status, err_code, err_message)`.
+    fn authorize(
+        &self,
+        requires_action: bool,
+        token: Option<&str>,
+    ) -> Result<(), (&'static str, &'static str, &'static str)> {
+        let Self {
+            read_only_default,
+            app_scope,
+            sessions,
+            ..
+        } = self;
+        let enforced: bool = *read_only_default || !sessions.is_empty();
+        if !enforced {
+            return Ok(());
+        }
+        let now_ms: u64 = self.current_ms();
+        let Some(raw_tok) = token.map(str::trim).filter(|s: &&str| !s.is_empty()) else {
+            if requires_action {
+                return Err((
+                    HTTP_STATUS_UNAUTHORIZED,
+                    DEV_BRIDGE_ERR_UNAUTHORIZED,
+                    ERR_SESSION_UNAUTHORIZED,
+                ));
+            }
+            return Ok(());
+        };
+        let Some(session) = sessions.iter().find(|s: &&DevBridgeSession| {
+            s.get_token() == raw_tok && s.get_app_scope() == app_scope
+        }) else {
+            return Err((
+                HTTP_STATUS_UNAUTHORIZED,
+                DEV_BRIDGE_ERR_UNAUTHORIZED,
+                ERR_SESSION_UNAUTHORIZED,
+            ));
+        };
+        if session.get_revoked() || session.is_expired(now_ms) {
+            return Err((
+                HTTP_STATUS_UNAUTHORIZED,
+                DEV_BRIDGE_ERR_SESSION_EXPIRED,
+                ERR_SESSION_EXPIRED,
+            ));
+        }
+        if requires_action && session.get_capability() != DevBridgeCapability::ReadAndAct {
+            return Err((
+                HTTP_STATUS_FORBIDDEN,
+                DEV_BRIDGE_ERR_ACTION_FORBIDDEN,
+                ERR_ACTION_FORBIDDEN,
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Coalesced latest-frame observation mailbox implementation.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Inherent implementation of [`DevBridgeObservationSlot`].
+impl DevBridgeObservationSlot {
+    /// Publishes a new observation frame, coalescing unread intermediate frames and tracking dropped count.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable observation slot.
+    /// - `AiObservationFrame` - Latest captured observation frame.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Assigned monotonic observation sequence number.
+    fn publish(&mut self, mut frame: AiObservationFrame) -> u64 {
+        let Self {
+            latest,
+            published_seq,
+            last_read_seq,
+            dropped_total,
+        } = self;
+        if *published_seq > *last_read_seq {
+            *dropped_total = dropped_total.saturating_add(1);
+        }
+        let next_seq: u64 = published_seq.saturating_add(1);
+        *published_seq = next_seq;
+        frame.set_observation_seq(next_seq);
+        *latest = Some(frame);
+        next_seq
+    }
+
+    /// Reads the latest coalesced observation frame, stamping exact dropped/gap markers since the last read.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable observation slot.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiObservationFrame>` - Latest observation frame with gap metadata, if any has been published.
+    fn consume_latest(&mut self) -> Option<AiObservationFrame> {
+        let Self {
+            latest,
+            published_seq,
+            last_read_seq,
+            ..
+        } = self;
+        let mut frame: AiObservationFrame = latest.clone()?;
+        let dropped_since: u64 = if *last_read_seq == 0 {
+            published_seq.saturating_sub(1)
+        } else {
+            published_seq
+                .saturating_sub(*last_read_seq)
+                .saturating_sub(1)
+        };
+        frame.set_dropped_since_last_read(dropped_since);
+        frame.set_gap_detected(dropped_since > 0);
+        *last_read_seq = *published_seq;
+        Some(frame)
+    }
+}
+
+/// Background non-blocking HTTP/JSON worker implementation isolating all network I/O, auth checks, observation reads, and serialization off the UI thread.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Inherent implementation of [`BridgeWorkerState`].
 impl BridgeWorkerState {
+    /// Returns `true` when `addr` strictly targets a loopback interface (`127.*`, `[::1]`, or `localhost`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate bind address (`host:port`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` iff loopback.
+    #[must_use]
+    fn is_loopback_address(addr: &str) -> bool {
+        let trimmed: &str = addr.trim();
+        if trimmed.starts_with(LOOPBACK_IPV6_BRACKET) {
+            return true;
+        }
+        let host: &str = trimmed
+            .rsplit_once(':')
+            .map(|(h, _): (&str, &str)| h)
+            .unwrap_or(trimmed);
+        host.starts_with(LOOPBACK_IPV4_PREFIX) || host.eq_ignore_ascii_case(LOOPBACK_LOCALHOST)
+    }
+
     /// Runs the cooperative non-blocking accept, read, dispatch, and response-write loop until `shutdown` is raised.
     ///
     /// # Arguments
@@ -101,7 +348,10 @@ impl BridgeWorkerState {
             ui_tx,
             requests_served,
             backpressure_rejected,
+            auth_rejected,
             pending_count,
+            security,
+            observation_slot,
             ..
         } = self;
         let active_reads: Vec<PendingClientRead> = take(reading);
@@ -169,7 +419,7 @@ impl BridgeWorkerState {
                 continue;
             }
             progressed = true;
-            let Some((method, path, body)) = Self::parse_http_buffer(
+            let Some((method, path, body, token)) = Self::parse_http_buffer(
                 &client.raw_bytes,
                 client.header_end,
                 client.content_length,
@@ -178,15 +428,16 @@ impl BridgeWorkerState {
             };
             let served_now: u64 = requests_served.load(Ordering::Acquire);
             let rejected_now: u64 = backpressure_rejected.load(Ordering::Acquire);
+            let auth_rej_now: u64 = auth_rejected.load(Ordering::Acquire);
             let depth_now: usize = pending_count.load(Ordering::Acquire);
-            match Self::route_http_request(
-                &method,
-                &path,
-                &body,
-                served_now,
-                rejected_now,
-                depth_now,
-            ) {
+            let route: BridgeWorkerRoute = Self::route_http_request(
+                (&method, &path, &body, token.as_deref()),
+                (served_now, rejected_now, auth_rej_now, depth_now),
+                security,
+                observation_slot,
+                auth_rejected,
+            );
+            match route {
                 BridgeWorkerRoute::Immediate {
                     raw_http,
                     count_served,
@@ -325,7 +576,7 @@ impl BridgeWorkerState {
         reading.clear();
     }
 
-    /// Extracts `(method, path, body)` from a buffered HTTP/1.1 request payload.
+    /// Extracts `(method, path, body, optional_session_token)` from a buffered HTTP/1.1 request payload.
     ///
     /// # Arguments
     ///
@@ -335,20 +586,21 @@ impl BridgeWorkerState {
     ///
     /// # Returns
     ///
-    /// - `Option<(String, String, String)>` - Parsed `(method, path, body)` tuple when non-empty.
+    /// - `Option<(String, String, String, Option<String>)>` - Parsed `(method, path, body, token)` tuple when non-empty.
     #[must_use]
     fn parse_http_buffer(
         raw_bytes: &[u8],
         header_end: Option<usize>,
         content_length: usize,
-    ) -> Option<(String, String, String)> {
+    ) -> Option<(String, String, String, Option<String>)> {
         if raw_bytes.is_empty() {
             return None;
         }
         let body_start: usize = header_end.unwrap_or(raw_bytes.len());
         let header_slice: &[u8] = &raw_bytes[..body_start.min(raw_bytes.len())];
         let head_text: String = String::from_utf8_lossy(header_slice).into_owned();
-        let first_line: &str = head_text.lines().next().unwrap_or("");
+        let mut lines: Lines<'_> = head_text.lines();
+        let first_line: &str = lines.next().unwrap_or("");
         let mut parts: SplitWhitespace<'_> = first_line.split_whitespace();
         let method: String = parts.next().unwrap_or("GET").to_string();
         let raw_path: &str = parts.next().unwrap_or("/");
@@ -357,6 +609,25 @@ impl BridgeWorkerState {
             .map(|(p, _): (&str, &str)| p)
             .unwrap_or(raw_path)
             .to_string();
+        let mut token: Option<String> = None;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                let key_t: &str = k.trim();
+                let val_t: &str = v.trim();
+                if key_t.eq_ignore_ascii_case(DEV_BRIDGE_HEADER_SESSION_TOKEN) && !val_t.is_empty()
+                {
+                    token = Some(val_t.to_string());
+                } else if token.is_none()
+                    && key_t.eq_ignore_ascii_case(HTTP_HEADER_AUTHORIZATION)
+                    && let Some(rest) = val_t.strip_prefix(HTTP_BEARER_PREFIX)
+                {
+                    let clean: &str = rest.trim();
+                    if !clean.is_empty() {
+                        token = Some(clean.to_string());
+                    }
+                }
+            }
+        }
         let body_end: usize = (body_start + content_length).min(raw_bytes.len());
         let body: String = if body_start < raw_bytes.len() {
             let slice: &[u8] = if content_length > 0 {
@@ -368,32 +639,89 @@ impl BridgeWorkerState {
         } else {
             String::new()
         };
-        Some((method, path, body))
+        Some((method, path, body, token))
+    }
+
+    /// Returns `true` when `req` mutates runtime state or runs actions/scripts/flows.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiSchemaRequest` - Candidate decoded AI schema request.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when `DevBridgeCapability::ReadAndAct` is required.
+    #[must_use]
+    fn request_requires_action(req: &AiSchemaRequest) -> bool {
+        matches!(
+            req,
+            AiSchemaRequest::ExecuteAction { .. }
+                | AiSchemaRequest::RunTestScript { .. }
+                | AiSchemaRequest::RunE2eFlow { .. }
+        )
+    }
+
+    /// Evaluates session capability authorization off-thread and returns an immediate `401`/`403` route on denial.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - True when the route mutates UI state.
+    /// - `Option<&str>` - Optional session token.
+    /// - `&Arc<Mutex<DevBridgeSecurityState>>` - Shared security state.
+    /// - `&Arc<AtomicU64>` - Auth rejection atomic counter.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<BridgeWorkerRoute>` - Immediate error route when denied, or `None` when permitted.
+    #[must_use]
+    fn check_auth_route(
+        requires_action: bool,
+        token: Option<&str>,
+        security: &Arc<Mutex<DevBridgeSecurityState>>,
+        auth_rejected: &Arc<AtomicU64>,
+    ) -> Option<BridgeWorkerRoute> {
+        let auth_res: Result<(), (&'static str, &'static str, &'static str)> = match security.lock()
+        {
+            Ok(guard) => guard.authorize(requires_action, token),
+            Err(_) => Ok(()),
+        };
+        match auth_res {
+            Ok(()) => None,
+            Err((status, code, msg)) => {
+                let _: u64 = auth_rejected.fetch_add(1, Ordering::AcqRel);
+                let resp: AiSchemaResponse =
+                    AiSchemaResponse::failure_with_code(code, msg.to_string());
+                Some(BridgeWorkerRoute::Immediate {
+                    raw_http: Self::format_json_http(status, &resp),
+                    count_served: false,
+                })
+            }
+        }
     }
 
     /// Routes a parsed HTTP request either directly on the worker thread or into a decoded `AiSchemaRequest` for the UI thread.
     ///
     /// # Arguments
     ///
-    /// - `&str` - HTTP method string.
-    /// - `&str` - Normalized HTTP path without query parameters.
-    /// - `&str` - Trimmed UTF-8 request body.
-    /// - `u64` - Snapshot of served requests count.
-    /// - `u64` - Snapshot of backpressure-rejected count.
-    /// - `usize` - Snapshot of pending queue depth.
+    /// - `(&str, &str, &str, Option<&str>)` - `(method, path, body, optional_session_token)`.
+    /// - `(u64, u64, u64, usize)` - `(served_now, rejected_now, auth_rejected_now, depth_now)`.
+    /// - `&Arc<Mutex<DevBridgeSecurityState>>` - Shared security policy state.
+    /// - `&Arc<Mutex<DevBridgeObservationSlot>>` - Shared coalesced observation mailbox.
+    /// - `&Arc<AtomicU64>` - Auth rejection atomic counter.
     ///
     /// # Returns
     ///
     /// - `BridgeWorkerRoute` - Immediate off-thread HTTP reply or decoded UI-thread request.
     #[must_use]
     fn route_http_request(
-        method: &str,
-        path: &str,
-        body: &str,
-        served_now: u64,
-        rejected_now: u64,
-        depth_now: usize,
+        http_req: (&str, &str, &str, Option<&str>),
+        counters: (u64, u64, u64, usize),
+        security: &Arc<Mutex<DevBridgeSecurityState>>,
+        observation_slot: &Arc<Mutex<DevBridgeObservationSlot>>,
+        auth_rejected: &Arc<AtomicU64>,
     ) -> BridgeWorkerRoute {
+        let (method, path, body, token): (&str, &str, &str, Option<&str>) = http_req;
+        let (served_now, rejected_now, auth_rej_now, depth_now): (u64, u64, u64, usize) = counters;
         if method.eq_ignore_ascii_case(HTTP_METHOD_OPTIONS) {
             return BridgeWorkerRoute::Immediate {
                 raw_http: HTTP_OPTIONS_RESPONSE.to_string(),
@@ -401,19 +729,51 @@ impl BridgeWorkerState {
             };
         }
         if path == HTTP_PATH_AI_HEALTH {
-            let payload: DevBridgeHealthPayload = DevBridgeHealthPayload::new(
-                HEALTH_STATUS_OK.to_string(),
-                served_now,
-                rejected_now,
-                depth_now,
-                AI_SCHEMA_PROTOCOL_VERSION.to_string(),
-                vec![
+            let (dropped_obs, obs_seq): (u64, u64) = match observation_slot.lock() {
+                Ok(guard) => (guard.dropped_total, guard.published_seq),
+                Err(_) => (0, 0),
+            };
+            let read_only_default: bool = match security.lock() {
+                Ok(guard) => guard.read_only_default,
+                Err(_) => false,
+            };
+            let payload: DevBridgeHealthPayload = DevBridgeHealthPayload {
+                status: HEALTH_STATUS_OK.to_string(),
+                requests_served: served_now,
+                backpressure_rejected: rejected_now,
+                auth_rejected: auth_rej_now,
+                dropped_observations: dropped_obs,
+                observation_seq: obs_seq,
+                read_only_default,
+                queue_depth: depth_now,
+                protocol: AI_SCHEMA_PROTOCOL_VERSION.to_string(),
+                supported_protocols: vec![
                     AI_SCHEMA_PROTOCOL_VERSION.to_string(),
                     AI_SCHEMA_V2_PROTOCOL_VERSION.to_string(),
                 ],
-            );
+            };
             let data: Value = to_value(payload).unwrap_or(Value::Null);
             let resp: AiSchemaResponse = AiSchemaResponse::success(data);
+            return BridgeWorkerRoute::Immediate {
+                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp),
+                count_served: true,
+            };
+        }
+        if path == HTTP_PATH_AI_OBSERVATION {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
+            let obs_opt: Option<AiObservationFrame> = match observation_slot.lock() {
+                Ok(mut guard) => guard.consume_latest(),
+                Err(_) => None,
+            };
+            let resp: AiSchemaResponse = match obs_opt {
+                Some(obs) => AiSchemaResponse::success_v2(to_value(obs).unwrap_or(Value::Null)),
+                None => AiSchemaResponse::failure_with_code(
+                    ERR_CODE_NO_OBSERVATION,
+                    ERR_NO_OBSERVATION.to_string(),
+                ),
+            };
             return BridgeWorkerRoute::Immediate {
                 raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp),
                 count_served: true,
@@ -423,22 +783,39 @@ impl BridgeWorkerState {
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::DescribeSchema));
         }
         if path == HTTP_PATH_SNAPSHOT || path == HTTP_PATH_AI_SNAPSHOT {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::Snapshot {
                 include_layout_tree: true,
             }));
         }
         if path == HTTP_PATH_AI_SNAPSHOT_V2 {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::SnapshotV2 {
                 include_layout_tree: true,
                 include_rgba_hash: true,
             }));
         }
         if path == HTTP_PATH_AI_A11Y {
+            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+                return denied;
+            }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::AccessibilityTree));
         }
         if (path == HTTP_PATH_QUERY || path == HTTP_PATH_AI_QUERY) && !body.is_empty() {
             return match from_str::<AiSchemaRequest>(body) {
-                Ok(req) => BridgeWorkerRoute::UiRequest(Box::new(req)),
+                Ok(req) => {
+                    let needs_act: bool = Self::request_requires_action(&req);
+                    if let Some(denied) =
+                        Self::check_auth_route(needs_act, token, security, auth_rejected)
+                    {
+                        return denied;
+                    }
+                    BridgeWorkerRoute::UiRequest(Box::new(req))
+                }
                 Err(err) => {
                     let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
                         ERR_CODE_INVALID_JSON,
@@ -452,6 +829,9 @@ impl BridgeWorkerState {
             };
         }
         if path == HTTP_PATH_AI_ACTION && !body.is_empty() {
+            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+                return denied;
+            }
             return match from_str::<AiAction>(body) {
                 Ok(action) => {
                     BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::ExecuteAction {
@@ -471,6 +851,9 @@ impl BridgeWorkerState {
             };
         }
         if path == HTTP_PATH_AI_SCRIPT && !body.is_empty() {
+            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+                return denied;
+            }
             return match from_str::<UiTestScript>(body) {
                 Ok(script) => {
                     BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::RunTestScript {
@@ -490,6 +873,9 @@ impl BridgeWorkerState {
             };
         }
         if path == HTTP_PATH_AI_E2E && !body.is_empty() {
+            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+                return denied;
+            }
             return match from_str::<UiE2eFlowV1>(body) {
                 Ok(flow) => BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::RunE2eFlow {
                     flow: Box::new(flow),
@@ -507,6 +893,9 @@ impl BridgeWorkerState {
                     }
                 }
             };
+        }
+        if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            return denied;
         }
         BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::Snapshot {
             include_layout_tree: true,
@@ -527,7 +916,7 @@ impl BridgeWorkerState {
     fn format_json_http(status: &str, resp: &AiSchemaResponse) -> String {
         let json_body: String = to_string(resp).unwrap_or_default();
         format!(
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Euv-Session-Token\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             json_body.len(),
             json_body
         )
@@ -562,6 +951,7 @@ impl BridgeWorkerState {
 
 /// Dev-mode live non-blocking async HTTP/JSON AI Schema inspector implementation.
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Inherent implementation of [`DevAutomationBridge`].
 impl DevAutomationBridge {
     /// Returns `true` in dev builds (`debug_assertions` enabled) and `false` in release builds.
     ///
@@ -573,6 +963,38 @@ impl DevAutomationBridge {
         true
     }
 
+    /// Builds an inactive bridge instance (used when bind fails or a non-loopback address is rejected).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Configured queue capacity.
+    /// - `bool` - Whether read-only default mode is enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Inactive bridge stub.
+    #[must_use]
+    fn inactive(queue_capacity: usize, read_only_default: bool) -> Self {
+        Self {
+            bound_addr: String::new(),
+            queue_capacity,
+            active: false,
+            requests_served: Arc::new(AtomicU64::new(0)),
+            backpressure_rejected: Arc::new(AtomicU64::new(0)),
+            auth_rejected: Arc::new(AtomicU64::new(0)),
+            pending_count: Arc::new(AtomicUsize::new(0)),
+            security: Arc::new(Mutex::new(DevBridgeSecurityState::with_policy(
+                read_only_default,
+            ))),
+            observation_slot: Arc::new(Mutex::new(DevBridgeObservationSlot::default())),
+            delta_tracker: AiDeltaTracker::default(),
+            shutdown: Arc::new(AtomicBool::new(false)),
+            ui_rx: None,
+            worker: None,
+            hooks: None,
+        }
+    }
+
     /// Starts an async non-blocking localhost HTTP/JSON AI Schema inspector bound to `addr` with the default bounded queue capacity (`16`).
     ///
     /// # Arguments
@@ -581,10 +1003,24 @@ impl DevAutomationBridge {
     ///
     /// # Returns
     ///
-    /// - `Self` - Bound dev bridge (gracefully disabled if port is already occupied).
+    /// - `Self` - Bound dev bridge (gracefully disabled if non-loopback or port is occupied).
     #[must_use]
     pub fn start(addr: &str) -> Self {
         Self::start_with_capacity(addr, DEV_BRIDGE_QUEUE_CAPACITY)
+    }
+
+    /// Starts an async non-blocking localhost AI Schema inspector with read-only default capability policy enforced off-thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Loopback bind address (e.g. `"127.0.0.1:0"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Bound dev bridge rejecting mutating actions until a `ReadAndAct` session token is issued.
+    #[must_use]
+    pub fn start_read_only(addr: &str) -> Self {
+        Self::start_internal(addr, DEV_BRIDGE_QUEUE_CAPACITY, true)
     }
 
     /// Starts an async non-blocking localhost HTTP/JSON AI Schema inspector bound to `addr` with an explicit bounded control queue capacity.
@@ -599,10 +1035,35 @@ impl DevAutomationBridge {
     /// - `Self` - Bound dev bridge with a resident background I/O worker thread.
     #[must_use]
     pub fn start_with_capacity(addr: &str, capacity: usize) -> Self {
+        Self::start_internal(addr, capacity, false)
+    }
+
+    /// Internal constructor enforcing loopback binding and initializing bounded control + observation channels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Loopback bind address.
+    /// - `usize` - Bounded control channel capacity.
+    /// - `bool` - Whether mutating actions require an explicit `ReadAndAct` session token.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Active dev bridge or inactive instance if bind failed or address was non-loopback.
+    #[must_use]
+    fn start_internal(addr: &str, capacity: usize, read_only_default: bool) -> Self {
         let queue_capacity: usize = capacity.max(1);
+        if !BridgeWorkerState::is_loopback_address(addr) {
+            return Self::inactive(queue_capacity, read_only_default);
+        }
         let requests_served: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let backpressure_rejected: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+        let auth_rejected: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let pending_count: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+        let security: Arc<Mutex<DevBridgeSecurityState>> = Arc::new(Mutex::new(
+            DevBridgeSecurityState::with_policy(read_only_default),
+        ));
+        let observation_slot: Arc<Mutex<DevBridgeObservationSlot>> =
+            Arc::new(Mutex::new(DevBridgeObservationSlot::default()));
         let shutdown: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         match TcpListener::bind(addr) {
             Ok(listener) => {
@@ -619,7 +1080,10 @@ impl DevAutomationBridge {
                     shutdown: Arc::clone(&shutdown),
                     requests_served: Arc::clone(&requests_served),
                     backpressure_rejected: Arc::clone(&backpressure_rejected),
+                    auth_rejected: Arc::clone(&auth_rejected),
                     pending_count: Arc::clone(&pending_count),
+                    security: Arc::clone(&security),
+                    observation_slot: Arc::clone(&observation_slot),
                     reading: Vec::new(),
                     waiting: Vec::new(),
                 };
@@ -635,38 +1099,20 @@ impl DevAutomationBridge {
                         active: true,
                         requests_served,
                         backpressure_rejected,
+                        auth_rejected,
                         pending_count,
+                        security,
+                        observation_slot,
+                        delta_tracker: AiDeltaTracker::default(),
                         shutdown,
                         ui_rx: Some(ui_rx),
                         worker: Some(handle),
                         hooks: None,
                     },
-                    Err(_) => Self {
-                        bound_addr: String::new(),
-                        queue_capacity,
-                        active: false,
-                        requests_served,
-                        backpressure_rejected,
-                        pending_count,
-                        shutdown,
-                        ui_rx: None,
-                        worker: None,
-                        hooks: None,
-                    },
+                    Err(_) => Self::inactive(queue_capacity, read_only_default),
                 }
             }
-            Err(_) => Self {
-                bound_addr: String::new(),
-                queue_capacity,
-                active: false,
-                requests_served,
-                backpressure_rejected,
-                pending_count,
-                shutdown,
-                ui_rx: None,
-                worker: None,
-                hooks: None,
-            },
+            Err(_) => Self::inactive(queue_capacity, read_only_default),
         }
     }
 
@@ -685,6 +1131,197 @@ impl DevAutomationBridge {
         let Self { hooks: slot, .. } = &mut self;
         *slot = Some(hooks);
         self
+    }
+
+    /// Enables or disables read-only default enforcement for mutating action endpoints.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source dev bridge.
+    /// - `bool` - When `true`, mutating actions require a valid `ReadAndAct` session token.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated dev bridge.
+    #[must_use]
+    pub fn with_read_only_default(self, read_only: bool) -> Self {
+        let Self { security, .. } = &self;
+        if let Ok(mut guard) = security.lock() {
+            guard.read_only_default = read_only;
+        }
+        self
+    }
+
+    /// Configures the application scope bound to issued capability sessions.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source dev bridge.
+    /// - `&str` - Target application scope identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated dev bridge.
+    #[must_use]
+    pub fn with_app_scope(self, scope: &str) -> Self {
+        let Self { security, .. } = &self;
+        if let Ok(mut guard) = security.lock() {
+            guard.app_scope = scope.to_string();
+        }
+        self
+    }
+
+    /// Injects a deterministic millisecond clock for testing short-lived session expiration.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source dev bridge.
+    /// - `Arc<AtomicU64>` - Injectable millisecond clock.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated dev bridge.
+    #[must_use]
+    pub fn with_session_clock(self, clock_ms: Arc<AtomicU64>) -> Self {
+        let Self { security, .. } = &self;
+        if let Ok(mut guard) = security.lock() {
+            guard.clock_ms = Some(clock_ms);
+        }
+        self
+    }
+
+    /// Issues a short-lived capability session scoped to this bridge's application.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    /// - `&str` - Unique session identifier.
+    /// - `&str` - Secret token string.
+    /// - `DevBridgeCapability` - Granted capability tier (`ReadOnly` or `ReadAndAct`).
+    /// - `u64` - Session TTL in milliseconds (`0` = non-expiring).
+    ///
+    /// # Returns
+    ///
+    /// - `DevBridgeSession` - Registered session descriptor.
+    #[must_use]
+    pub fn issue_session(
+        &self,
+        session_id: &str,
+        token: &str,
+        capability: DevBridgeCapability,
+        ttl_ms: u64,
+    ) -> DevBridgeSession {
+        let Self { security, .. } = self;
+        match security.lock() {
+            Ok(mut guard) => {
+                let now_ms: u64 = guard.current_ms();
+                let expires_at: u64 = if ttl_ms == 0 {
+                    0
+                } else {
+                    now_ms.saturating_add(ttl_ms)
+                };
+                let sess: DevBridgeSession = DevBridgeSession::new(
+                    session_id.to_string(),
+                    token.to_string(),
+                    capability,
+                    guard.app_scope.clone(),
+                    expires_at,
+                    false,
+                );
+                guard.sessions.push(sess.clone());
+                sess
+            }
+            Err(_) => DevBridgeSession::new(
+                session_id.to_string(),
+                token.to_string(),
+                capability,
+                DEFAULT_APP_SCOPE.to_string(),
+                0,
+                true,
+            ),
+        }
+    }
+
+    /// Revokes an active capability session by token immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    /// - `&str` - Token string to revoke.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching session was found and revoked.
+    pub fn revoke_session(&self, token: &str) -> bool {
+        let Self { security, .. } = self;
+        match security.lock() {
+            Ok(mut guard) => {
+                for sess in guard.sessions.iter_mut() {
+                    if sess.get_token() == token {
+                        let _: &mut DevBridgeSession = sess.set_revoked(true);
+                        return true;
+                    }
+                }
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Publishes the latest frame state into the bounded latest-frame coalescing observation mailbox without blocking on readers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    /// - `&App` - Active application runtime at frame boundary.
+    /// - `bool` - Whether to include the full recursive layout tree in the published observation.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Assigned monotonic observation sequence number.
+    pub fn publish_observation(&self, app: &App, include_layout_tree: bool) -> u64 {
+        let Self {
+            observation_slot,
+            hooks,
+            ..
+        } = self;
+        let capture: AiSameFrameCapture =
+            AiSchemaProtocol::capture_same_frame(app, include_layout_tree, false, hooks.as_ref());
+        let frame: AiObservationFrame = AiObservationFrame {
+            observation_seq: 0,
+            frame_id: capture.get_frame_id(),
+            scene_revision: capture.get_scene_revision(),
+            synced: capture.get_synced(),
+            dropped_since_last_read: 0,
+            gap_detected: false,
+            redacted_field_count: capture.get_snapshot().get_redacted_field_count(),
+            capture_source: capture.get_capture_source_kind(),
+            snapshot: Some(capture.get_snapshot().clone()),
+        };
+        match observation_slot.lock() {
+            Ok(mut guard) => guard.publish(frame),
+            Err(_) => 0,
+        }
+    }
+
+    /// Consumes the latest coalesced observation frame locally with dropped/gap counters updated.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiObservationFrame>` - Latest published observation frame if available.
+    #[must_use]
+    pub fn consume_observation(&self) -> Option<AiObservationFrame> {
+        let Self {
+            observation_slot, ..
+        } = self;
+        match observation_slot.lock() {
+            Ok(mut guard) => guard.consume_latest(),
+            Err(_) => None,
+        }
     }
 
     /// Returns the actual bound loopback address if the dev inspector listener is active.
@@ -743,6 +1380,61 @@ impl DevAutomationBridge {
         backpressure_rejected.load(Ordering::Acquire)
     }
 
+    /// Returns total requests rejected due to read-only capability or expired/unauthorized session tokens.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Auth/capability rejection count.
+    #[must_use]
+    pub fn auth_rejected(&self) -> u64 {
+        let Self { auth_rejected, .. } = self;
+        auth_rejected.load(Ordering::Acquire)
+    }
+
+    /// Returns cumulative count of intermediate observation frames dropped by latest-frame coalescing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Dropped observation frame count.
+    #[must_use]
+    pub fn dropped_observations(&self) -> u64 {
+        let Self {
+            observation_slot, ..
+        } = self;
+        match observation_slot.lock() {
+            Ok(guard) => guard.dropped_total,
+            Err(_) => 0,
+        }
+    }
+
+    /// Returns the highest published observation sequence number.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Latest published observation sequence number.
+    #[must_use]
+    pub fn observation_seq(&self) -> u64 {
+        let Self {
+            observation_slot, ..
+        } = self;
+        match observation_slot.lock() {
+            Ok(guard) => guard.published_seq,
+            Err(_) => 0,
+        }
+    }
+
     /// Returns the fixed bounded control queue capacity configured for this bridge.
     ///
     /// # Arguments
@@ -775,6 +1467,7 @@ impl DevAutomationBridge {
             ui_rx,
             hooks,
             pending_count,
+            delta_tracker,
             ..
         } = self;
         if !*active {
@@ -793,8 +1486,12 @@ impl DevAutomationBridge {
             match rx.try_recv() {
                 Ok(cmd) => {
                     let _: usize = pending_count.fetch_sub(1, Ordering::AcqRel);
-                    let resp: AiSchemaResponse =
-                        AiSchemaProtocol::handle_with_hooks(app, cmd.request, hooks.as_ref());
+                    let resp: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks_and_delta(
+                        app,
+                        cmd.request,
+                        hooks.as_ref(),
+                        Some(delta_tracker),
+                    );
                     let _: Result<(), TrySendError<AiSchemaResponse>> = cmd.reply_tx.try_send(resp);
                     served += 1;
                     if budget_limit == 0 || started.elapsed().as_micros() >= budget_limit {
@@ -824,6 +1521,7 @@ impl DevAutomationBridge {
 
 /// Clean shutdown of the resident background worker thread when `DevAutomationBridge` is dropped.
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+/// Implements [`Drop`] for [`DevAutomationBridge`].
 impl Drop for DevAutomationBridge {
     /// Signals the background HTTP worker to exit and joins its thread cleanly.
     ///
@@ -847,6 +1545,7 @@ impl Drop for DevAutomationBridge {
 
 /// Zero-cost release/WASM no-op implementation of `DevAutomationBridge`.
 #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+/// Inherent implementation of [`DevAutomationBridge`].
 impl DevAutomationBridge {
     /// Returns `true` when `debug_assertions` is enabled (`false` in release builds).
     ///
@@ -869,6 +1568,20 @@ impl DevAutomationBridge {
     /// - `Self` - Zero-sized bridge stub.
     #[must_use]
     pub const fn start(_addr: &str) -> Self {
+        Self
+    }
+
+    /// Zero-cost no-op read-only constructor in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored address string.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Zero-sized bridge stub.
+    #[must_use]
+    pub const fn start_read_only(_addr: &str) -> Self {
         Self
     }
 
@@ -900,6 +1613,127 @@ impl DevAutomationBridge {
     #[must_use]
     pub fn with_hooks(self, _hooks: AiAppHooks) -> Self {
         self
+    }
+
+    /// Zero-cost no-op read-only default setter in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Bridge stub.
+    /// - `bool` - Ignored flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Zero-sized bridge stub.
+    #[must_use]
+    pub const fn with_read_only_default(self, _read_only: bool) -> Self {
+        self
+    }
+
+    /// Zero-cost no-op app scope setter in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Bridge stub.
+    /// - `&str` - Ignored scope.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Zero-sized bridge stub.
+    #[must_use]
+    pub const fn with_app_scope(self, _scope: &str) -> Self {
+        self
+    }
+
+    /// Zero-cost no-op clock setter in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Bridge stub.
+    /// - `Arc<AtomicU64>` - Ignored clock.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Zero-sized bridge stub.
+    #[must_use]
+    pub fn with_session_clock(self, _clock_ms: Arc<AtomicU64>) -> Self {
+        self
+    }
+
+    /// Zero-cost no-op session issuer in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge stub.
+    /// - `&str` - Session ID.
+    /// - `&str` - Token.
+    /// - `DevBridgeCapability` - Capability tier.
+    /// - `u64` - TTL in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `DevBridgeSession` - Revoked stub session.
+    #[must_use]
+    pub fn issue_session(
+        &self,
+        session_id: &str,
+        token: &str,
+        capability: DevBridgeCapability,
+        _ttl_ms: u64,
+    ) -> DevBridgeSession {
+        DevBridgeSession::new(
+            session_id.to_string(),
+            token.to_string(),
+            capability,
+            String::new(),
+            0,
+            true,
+        )
+    }
+
+    /// Zero-cost no-op session revoker in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge stub.
+    /// - `&str` - Ignored token.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Always `false`.
+    #[must_use]
+    pub const fn revoke_session(&self, _token: &str) -> bool {
+        false
+    }
+
+    /// Zero-cost no-op observation publisher in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge stub.
+    /// - `&App` - Ignored application.
+    /// - `bool` - Ignored layout flag.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Always `0`.
+    #[must_use]
+    pub const fn publish_observation(&self, _app: &App, _include_layout_tree: bool) -> u64 {
+        0
+    }
+
+    /// Zero-cost no-op observation reader in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge stub.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiObservationFrame>` - Always `None`.
+    #[must_use]
+    pub const fn consume_observation(&self) -> Option<AiObservationFrame> {
+        None
     }
 
     /// Always returns `None` in release builds.
@@ -941,6 +1775,48 @@ impl DevAutomationBridge {
     /// - `u64` - Always `0`.
     #[must_use]
     pub const fn backpressure_rejected(&self) -> u64 {
+        0
+    }
+
+    /// Always returns `0` in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge stub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Always `0`.
+    #[must_use]
+    pub const fn auth_rejected(&self) -> u64 {
+        0
+    }
+
+    /// Always returns `0` in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge stub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Always `0`.
+    #[must_use]
+    pub const fn dropped_observations(&self) -> u64 {
+        0
+    }
+
+    /// Always returns `0` in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge stub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Always `0`.
+    #[must_use]
+    pub const fn observation_seq(&self) -> u64 {
         0
     }
 

@@ -39,11 +39,14 @@ pub fn create_showcase_app(
     let host_plat_idx: usize = match app.platform_kind() {
         PlatformKind::Ios => 0,
         PlatformKind::IpadOs => 1,
-        PlatformKind::Android => 2,
+        PlatformKind::Android | PlatformKind::HarmonyOs | PlatformKind::Wearable => 2,
         PlatformKind::MacOs => 3,
         PlatformKind::Windows => 4,
-        PlatformKind::Linux => 5,
-        PlatformKind::Web | PlatformKind::Headless => 6,
+        PlatformKind::Linux | PlatformKind::Terminal | PlatformKind::TerminalCli => 5,
+        PlatformKind::Web
+        | PlatformKind::MiniApp
+        | PlatformKind::QuickApp
+        | PlatformKind::Headless => 6,
     };
     let _: bool = state
         .get_os_target_platform_idx()
@@ -96,11 +99,14 @@ pub fn create_showcase_app_for_platform(
     let host_plat_idx: usize = match app.platform_kind() {
         PlatformKind::Ios => 0,
         PlatformKind::IpadOs => 1,
-        PlatformKind::Android => 2,
+        PlatformKind::Android | PlatformKind::HarmonyOs | PlatformKind::Wearable => 2,
         PlatformKind::MacOs => 3,
         PlatformKind::Windows => 4,
-        PlatformKind::Linux => 5,
-        PlatformKind::Web | PlatformKind::Headless => 6,
+        PlatformKind::Linux | PlatformKind::Terminal | PlatformKind::TerminalCli => 5,
+        PlatformKind::Web
+        | PlatformKind::MiniApp
+        | PlatformKind::QuickApp
+        | PlatformKind::Headless => 6,
     };
     let _: bool = state
         .get_os_target_platform_idx()

@@ -136,4 +136,17 @@ pub struct Bvh3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) flat_nodes: Vec<BvhFlatNode>,
+    /// Mapping from partitioned `triangles[slot]` index back to its original caller triangle index for O(N) incremental refit.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) orig_indices: Vec<u32>,
+    /// Mapping from `nodes[src_idx]` index to its flat mirror slot in `flat_nodes` for O(N) bottom-up refit.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) node_to_flat: Vec<u32>,
+    /// Baseline SAH tree surface-area cost captured at build time to detect refit degradation.
+    #[get(type(copy))]
+    pub(crate) build_sah_cost: f32,
 }

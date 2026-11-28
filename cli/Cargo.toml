@@ -6,7 +6,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = """Cross-platform CLI tool for the euv native UI framework supporting run, build, check, fmt, doctor, and new across Web, Android, iOS, iPadOS, macOS, Windows, and Linux."""
+description = """Cross-platform CLI tool for the euv native UI framework supporting run, build, check, fmt, doctor, new, and Hyperlane SSE dynamic updates across all supported platforms."""
 keywords = ["cli", "cross-platform", "gui", "native", "ui"]
 categories = ["command-line-utilities", "development-tools", "gui"]
 exclude.workspace = true
@@ -19,6 +19,10 @@ crate-type = ["rlib"]
 name = "euv"
 path = "src/main.rs"
 
+[features]
+default = ["update-server"]
+update-server = ["dep:hyperlane", "dep:hyperlane-plugin-sse"]
+
 [dependencies]
 euv-core = { workspace = true }
 euv-docs = { workspace = true }
@@ -29,3 +33,5 @@ tokio = { workspace = true }
 crate-cli = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }
+hyperlane = { workspace = true, optional = true }
+hyperlane-plugin-sse = { workspace = true, optional = true }

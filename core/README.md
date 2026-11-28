@@ -4,7 +4,7 @@
 
 <img src="https://ltpp.vip/github/pages/docs-pages/pages/img/euv.png" alt="Euv-core logo" height="160">
 
-**Cross-Platform Native Runtime, Layout, Rendering, 3D Engine & 7 OS Backends**
+**Cross-Platform Native Runtime, Direct GPU, 3D Engine & 13 Platform Backends**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-core)](https://crates.io/crates/euv-core)
 [![Crates.io Downloads](https://flat.badgen.net/crates/d/euv-core)](https://crates.io/crates/euv-core)
@@ -21,18 +21,18 @@
 
 ## Overview
 
-Core cross-platform native runtime for `euv`: generation-indexed reactive arena, deterministic Flexbox/Grid layout with O(1) clean-subtree caching, flat retained scene graph, zero-cost macro Go-to-Definition schemas (`view_elements`, `style_props`), native OS font & exact `TextCaret` rasterization, multi-mode Software/Hardware/Hybrid rendering, 2D/3D ray-traced game engine, pure-Rust media codecs, dynamic WASM OTA, and direct OS backends across 7 targets.
+Core cross-platform native runtime for `euv`: generation-indexed reactive arena, deterministic Flexbox/Grid layout with O(1) clean-subtree caching and effect-dependency partial damage, flat retained scene graph, zero-cost macro Go-to-Definition schemas (`StyleProps`, `ViewElement`..`PageSlotElement`), native OS fonts with decoupled `TextShapingCache`/`GlyphAtlas`, direct GPU/Software/Hybrid and double-buffered Terminal TUI/CLI rendering, high-refresh interpolated 2D/3D ray-traced game engine, pure-Rust GIF89a/MP4 media decoders, Hyperlane-compatible dynamic OTA runtime, and direct platform backends across 13 targets.
 
 ## Responsibilities & Module Layout
 
 - `reactive` — `Signal`, `Memo`, `Effect`, `Selector`, `Scope` (with `freeze` / `resume`), `LocalState`, `GlobalState`, and typed `EventBus`
-- `scene` — Flat `SceneTree`, ambient `Context`, `Component` + standalone `Lifecycle`, `NodeTransition`, `TextNodeContent`, and IDE Go-to-Definition `dsl::{view_elements, style_props}`
-- `layout` — Deterministic Flexbox, Grid, Absolute/Fixed positioning, SafeArea insets, hit-testing, O(1) clean-subtree translation caching, and surgical partial-layout conservative bounds diffing
-- `font` — Native OS proportional, monospace, bold, and italic glyph rasterization (CoreText, Android Skia Paint JNI, FreeType, Win32 GDI, Web Canvas2D) paired with bounded LRU `GlyphAtlas` & `TextLayoutCache`
-- `render` — `DisplayList`, `DrawCommand::TextCaret`, analytical SDF software rasterizer, order-preserving Metal / Vulkan / D3D12 / WebGL2 GPU batching, and incremental ANSI cell-diff `TerminalRenderer` (interactive TUI & static plain-text CLI)
-- `app` & `platform` — Opt-in `FrameTelemetry`, 7-platform `SystemEvent` lifecycle hooks, and 0% CPU / 0% GPU background freeze with lossless foreground restore across Web, Android, iOS, iPadOS, macOS, Windows, and Linux
-- `game` & `media` — 2D physics ECS + 3D BVH ray-traced open-world engine (`FullPathTracedGi`) and pure-Rust Image, SVG, GIF, LIVE Photo, Video, Audio, PDF, and HTML5 decoders
-- `dynamic` — Cryptographically signed component/page OTA bundles and WebAssembly hot-swap runtime
+- `scene` — Flat `SceneTree`, ambient `Context`, `Component` + standalone `Lifecycle`, `PageLifecycleController`, universal scroll chaining, `NodeTransition`, `TextNodeContent`, and re-exported IDE Go-to-Definition DSL schemas (`StyleProps`, `ViewElement`..`PageSlotElement`)
+- `layout` — Deterministic Flexbox, Grid, Absolute/Fixed positioning, SafeArea insets, hit-testing, O(1) clean-subtree translation caching, `LayoutTelemetry`, and surgical partial-layout conservative bounds diffing
+- `font` — Native OS proportional, monospace, bold, and italic glyph rasterization paired with decoupled `TextShapingCache` and fence-reclaimed `GlyphAtlas`
+- `render` — `DisplayList`, GPU direct-draw (`RenderConfig::hardware_direct`, `GpuResourceRing`, non-degrading `FallbackPolicyEngine`), order-preserving opaque occlusion culling, adaptive software parallelism, `DrawCommand::BackdropBlur`, and double-buffered `TerminalRenderer` (O(1) idle short-circuit, grapheme clusters, piped CLI)
+- `app` & `platform` — `FrameTelemetry`, `RoutePrewarmer`, `ResourceAccountant`, `SystemEvent` lifecycle & 0% CPU/GPU background freeze across 13 targets (`Web`, `Android`, `iOS`, `iPadOS`, `macOS`, `Windows`, `Linux`, `HarmonyOs`, `Wearable`, `MiniApp`, `QuickApp`, `Terminal`, `TerminalCli`)
+- `game` & `media` — Double-buffered `DoubleBufferedSnapshot` interpolation, `RenderBufferPool`/`GpuCompositeTarget`, split static/dynamic 3D BVH ray tracing, pure-Rust LZW GIF87a/89a (`GifDecoder`/`GifStreamPlayer`), and ISOBMFF MP4 + hardware zero-copy video pipeline (`Mp4Demuxer`/`VideoPlaybackPipeline`)
+- `dynamic` — FIPS 180-4 SHA-256 / RFC 4231 HMAC-SHA256 signed `ReleaseManifest`, per-route pinned `DynamicReleaseRuntime`, host-owned `BusinessStateStore`, `DynamicComponentContract`, and background `UpdateWorker` (SSE + incremental blob resume)
 
 ## Installation & Usage
 

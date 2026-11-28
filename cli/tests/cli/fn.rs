@@ -21,9 +21,9 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
     assert!(json.contains(target_triple_for_host(TargetArg::Windows)));
     assert!(json.contains(target_triple_for_host(TargetArg::Linux)));
     let plans: Vec<BuildPlan> = resolve_build_plans(TargetArg::All, RenderArg::Hybrid, true);
-    assert_eq!(plans.len(), 7);
+    assert_eq!(plans.len(), 23);
     let check_steps: Vec<BuildStep> = resolve_check_steps(TargetArg::All, Some("euv-core"));
-    assert_eq!(check_steps.len(), 6);
+    assert_eq!(check_steps.len(), 9);
     let run_step: BuildStep = resolve_run_step(
         TargetArg::Macos,
         RenderArg::Software,
@@ -41,10 +41,16 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
 #[test]
 fn cli_doctor_and_project_scaffolding_work_end_to_end() {
     let report: DoctorReport = collect_doctor_report();
-    assert_eq!(report.get_targets().len(), 7);
+    assert_eq!(report.get_targets().len(), 23);
     assert!(report.get_rustc_version().contains("rustc"));
     let formatted: String = format_doctor_report(&report);
     assert!(formatted.contains("macos"));
+    assert!(formatted.contains("harmony"));
+    assert!(formatted.contains("wearos"));
+    assert!(formatted.contains("wechat"));
+    assert!(formatted.contains("quickapp"));
+    assert!(formatted.contains("tui"));
+    assert!(formatted.contains("cli"));
     let temp_root: PathBuf = env::temp_dir().join("euv_cli_scaffold_test");
     drop(fs::remove_dir_all(&temp_root));
     fs::create_dir_all(&temp_root).unwrap();
@@ -385,4 +391,581 @@ fn http_get_bytes(addr: SocketAddr, path: &str) -> Vec<u8> {
 
 fn http_get_string(addr: SocketAddr, path: &str) -> String {
     http_request_string(addr, "GET", path)
+}
+
+#[test]
+fn cli_parses_and_plans_all_extended_multi_platform_targets() {
+    let extended_targets: [&str; 16] = [
+        "tui",
+        "cli",
+        "wearos",
+        "watchos",
+        "harmony-wearable",
+        "vela",
+        "wearable",
+        "harmony",
+        "wechat",
+        "alipay",
+        "douyin",
+        "baidu",
+        "qq",
+        "kuaishou",
+        "harmony-atomic",
+        "quickapp",
+    ];
+    for target_name in extended_targets.iter() {
+        let build_cli: Cli = Cli::try_parse_from([
+            "euv",
+            "build",
+            "--target",
+            target_name,
+            "--release",
+            "--plan",
+        ])
+        .unwrap();
+        let build_json: String = execute_cli(&build_cli).unwrap();
+        assert!(build_json.contains(target_name));
+        let run_cli: Cli =
+            Cli::try_parse_from(["euv", "run", "--target", target_name, "--plan"]).unwrap();
+        let run_json: String = execute_cli(&run_cli).unwrap();
+        assert!(!run_json.is_empty());
+        let check_cli: Cli =
+            Cli::try_parse_from(["euv", "check", "--target", target_name, "--plan"]).unwrap();
+        let check_json: String = execute_cli(&check_cli).unwrap();
+        assert!(check_json.contains("check"));
+    }
+    let harmony_car_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "build",
+        "--target",
+        "harmony",
+        "--form-factor",
+        "car",
+        "--plan",
+    ])
+    .unwrap();
+    let harmony_car_json: String = execute_cli(&harmony_car_cli).unwrap();
+    assert!(harmony_car_json.contains("scripts/build/build-harmony.sh"));
+    assert!(harmony_car_json.contains("\"car\""));
+    let wechat_cli: Cli =
+        Cli::try_parse_from(["euv", "build", "--target", "wechat", "--plan"]).unwrap();
+    let wechat_json: String = execute_cli(&wechat_cli).unwrap();
+    assert!(wechat_json.contains("scripts/build/build-miniapp.sh"));
+    assert!(wechat_json.contains("\"wechat\""));
+    let quickapp_cli: Cli =
+        Cli::try_parse_from(["euv", "build", "--target", "quickapp", "--plan"]).unwrap();
+    let quickapp_json: String = execute_cli(&quickapp_cli).unwrap();
+    assert!(quickapp_json.contains("scripts/build/build-quickapp.sh"));
+    let wearos_cli: Cli =
+        Cli::try_parse_from(["euv", "build", "--target", "wearos", "--plan"]).unwrap();
+    let wearos_json: String = execute_cli(&wearos_cli).unwrap();
+    assert!(wearos_json.contains("scripts/build/build-wearable.sh"));
+    for dev_target in ["tui", "cli", "harmony", "wearable", "miniapp", "quickapp"] {
+        let dev_cli: Cli =
+            Cli::try_parse_from(["euv", "dev", "--target", dev_target, "--plan"]).unwrap();
+        let dev_json: String = execute_cli(&dev_cli).unwrap();
+        assert!(dev_json.contains("\"enable_ota\": true"));
+    }
+    let tui_run: BuildStep = resolve_run_step(TargetArg::Tui, RenderArg::Auto, false, None);
+    assert!(tui_run.get_args().iter().any(|a: &String| a == "--tui"));
+    let cli_run: BuildStep = resolve_run_step(TargetArg::Cli, RenderArg::Auto, false, None);
+    assert!(cli_run.get_args().iter().any(|a: &String| a == "--cli"));
+}
+
+#[cfg(feature = "update-server")]
+fn build_cli_release_manifest(
+    target: (&str, &str),
+    release_seq: u64,
+    host_abi: u32,
+    card_a: (&str, &[u8]),
+    card_b: (&str, &[u8]),
+    pages: (&[u8], &[u8]),
+) -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
+    let (project, channel): (&str, &str) = target;
+    let (card_a_ver, card_a_bytes): (&str, &[u8]) = card_a;
+    let (card_b_ver, card_b_bytes): (&str, &[u8]) = card_b;
+    let (page_a_bytes, page_b_bytes): (&[u8], &[u8]) = pages;
+    let page_a_sha: String = sha256_hex(page_a_bytes);
+    let page_b_sha: String = sha256_hex(page_b_bytes);
+    let card_a_sha: String = sha256_hex(card_a_bytes);
+    let card_b_sha: String = sha256_hex(card_b_bytes);
+    let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let _: Option<Vec<u8>> = blobs.insert(page_a_sha.clone(), page_a_bytes.to_vec());
+    let _: Option<Vec<u8>> = blobs.insert(page_b_sha.clone(), page_b_bytes.to_vec());
+    let _: Option<Vec<u8>> = blobs.insert(card_a_sha.clone(), card_a_bytes.to_vec());
+    let _: Option<Vec<u8>> = blobs.insert(card_b_sha.clone(), card_b_bytes.to_vec());
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        project.to_string(),
+        channel.to_string(),
+        default_track_for(host_abi, DeliveryChannelMode::WasmComponent),
+        release_seq,
+        DeliveryChannelMode::WasmComponent,
+    );
+    manifest
+        .set_min_host_abi(host_abi)
+        .set_max_host_abi(host_abi);
+    let _: &mut ReleaseManifest = manifest
+        .insert_artifact(
+            BlobArtifact::new(
+                "page-a".to_string(),
+                "1.0.0".to_string(),
+                page_a_sha,
+                page_a_bytes.len() as u64,
+                ArtifactKind::WasmComponent,
+            )
+            .with_contract("euv:page-a/v1", 1, 1, host_abi, host_abi),
+        )
+        .insert_artifact(
+            BlobArtifact::new(
+                "page-b".to_string(),
+                "1.0.0".to_string(),
+                page_b_sha,
+                page_b_bytes.len() as u64,
+                ArtifactKind::WasmComponent,
+            )
+            .with_contract("euv:page-b/v1", 1, 1, host_abi, host_abi),
+        )
+        .insert_artifact(
+            BlobArtifact::new(
+                "card".to_string(),
+                card_a_ver.to_string(),
+                card_a_sha,
+                card_a_bytes.len() as u64,
+                ArtifactKind::WasmComponent,
+            )
+            .with_contract("euv:product-card/v1", 1, 1, host_abi, host_abi),
+        );
+    if card_b_ver != card_a_ver {
+        let _: &mut ReleaseManifest = manifest.insert_artifact(
+            BlobArtifact::new(
+                "card".to_string(),
+                card_b_ver.to_string(),
+                card_b_sha,
+                card_b_bytes.len() as u64,
+                ArtifactKind::WasmComponent,
+            )
+            .with_contract("euv:product-card/v1", 1, 1, host_abi, host_abi),
+        );
+    }
+    let route_a: RouteManifest =
+        RouteManifest::new("/route-a".to_string(), "page-a@1.0.0".to_string())
+            .with_slot("product-card".to_string(), format!("card@{card_a_ver}"));
+    let route_b: RouteManifest =
+        RouteManifest::new("/route-b".to_string(), "page-b@1.0.0".to_string())
+            .with_slot("product-card".to_string(), format!("card@{card_b_ver}"));
+    let _: &mut ReleaseManifest = manifest.insert_route(route_a).unwrap();
+    let _: &mut ReleaseManifest = manifest.insert_route(route_b).unwrap();
+    (manifest, blobs)
+}
+
+#[cfg(feature = "update-server")]
+fn stage_and_publish_via_cli(
+    dirs: (&Path, &Path),
+    target: (&str, &str),
+    stage_id: &str,
+    manifest: &ReleaseManifest,
+    blobs: &BTreeMap<String, Vec<u8>>,
+    signing_key: &str,
+) -> PublishReport {
+    let (store_root, blobs_stage_root): (&Path, &Path) = dirs;
+    let (project, channel): (&str, &str) = target;
+    let stage_blobs: PathBuf = blobs_stage_root.join(stage_id);
+    fs::create_dir_all(&stage_blobs).unwrap();
+    for (sha, bytes) in blobs.iter() {
+        fs::write(stage_blobs.join(sha), bytes).unwrap();
+    }
+    let manifest_file: PathBuf = blobs_stage_root.join(format!("{stage_id}-manifest.json"));
+    fs::write(&manifest_file, to_string_pretty(manifest).unwrap()).unwrap();
+    let stage_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "stage",
+        "--store",
+        store_root.to_str().unwrap(),
+        "--project",
+        project,
+        "--channel",
+        channel,
+        "--stage-id",
+        stage_id,
+        "--manifest",
+        manifest_file.to_str().unwrap(),
+        "--blobs-dir",
+        stage_blobs.to_str().unwrap(),
+    ])
+    .unwrap();
+    let stage_out: String = execute_cli(&stage_cli).unwrap();
+    assert!(stage_out.contains(stage_id));
+    let publish_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "publish",
+        "--store",
+        store_root.to_str().unwrap(),
+        "--project",
+        project,
+        "--channel",
+        channel,
+        "--stage-id",
+        stage_id,
+        "--signing-key",
+        signing_key,
+    ])
+    .unwrap();
+    let publish_out: String = execute_cli(&publish_cli).unwrap();
+    from_str::<PublishReport>(&publish_out).unwrap()
+}
+
+#[cfg(feature = "update-server")]
+fn wait_for_activation(
+    runtime: &mut DynamicReleaseRuntime,
+    worker: &UpdateWorkerHandle,
+    expected_seq: u64,
+) -> Option<ActivationReport> {
+    for _ in 0..80 {
+        if let Ok(Some(report)) =
+            runtime.poll_mailbox_and_activate(worker, &InteractionSafePoint::default())
+            && report.get_release_seq() == expected_seq
+        {
+            return Some(report);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    None
+}
+
+#[cfg(feature = "update-server")]
+#[test]
+fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_catches_up() {
+    reset_reactive_runtime();
+    let base: PathBuf = env::temp_dir().join(format!("euv_hyperlane_ota_e2e_{}", process::id()));
+    drop(fs::remove_dir_all(&base));
+    let store_root: PathBuf = base.join("store");
+    let work_blobs: PathBuf = base.join("work_blobs");
+    fs::create_dir_all(&work_blobs).unwrap();
+    let signing_key: &str = "prod-hyperlane-ota-secret";
+    let page_a_wasm: Vec<u8> = build_partial_widget_wasm("Route A Entry", 1, 0x1D4ED8);
+    let page_b_wasm: Vec<u8> = build_partial_widget_wasm("Route B Entry", 1, 0x0F766E);
+    let card_v1_wasm: Vec<u8> = build_partial_widget_wasm("Shared Card v1", 1, 0x2563EB);
+    let card_v2_wasm: Vec<u8> = build_partial_widget_wasm("Shared Card v2", 2, 0x7C3AED);
+    let card_v3_wasm: Vec<u8> = build_partial_widget_wasm("Shared Card v3", 3, 0xDC2626);
+    let (m101_draft, blobs101): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_cli_release_manifest(
+            ("shop", "prod"),
+            101,
+            DYNAMIC_HOST_ABI_V1,
+            ("1.0.0", &card_v1_wasm),
+            ("1.0.0", &card_v1_wasm),
+            (&page_a_wasm, &page_b_wasm),
+        );
+    let pub101: PublishReport = stage_and_publish_via_cli(
+        (&store_root, &work_blobs),
+        ("shop", "prod"),
+        "rel-101",
+        &m101_draft,
+        &blobs101,
+        signing_key,
+    );
+    assert_eq!(pub101.get_to_release(), 101);
+    let status_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "status",
+        "--store",
+        store_root.to_str().unwrap(),
+        "--project",
+        "shop",
+        "--channel",
+        "prod",
+    ])
+    .unwrap();
+    let status_json: String = execute_cli(&status_cli).unwrap();
+    assert!(status_json.contains("\"active_release_seq\": 101"));
+    let serve_once_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "serve",
+        "--store",
+        store_root.to_str().unwrap(),
+        "--port",
+        "0",
+        "--once",
+    ])
+    .unwrap();
+    let serve_once_json: String = execute_cli(&serve_once_cli).unwrap();
+    assert!(serve_once_json.contains(UPDATE_ROUTE_EVENTS));
+    let mut server_cfg: UpdateServerConfig = UpdateServerConfig::default();
+    server_cfg
+        .set_store_root(store_root.clone())
+        .set_port(0)
+        .set_heartbeat_ms(200)
+        .set_watch_poll_ms(40);
+    let mut server: UpdateServerHandle = start_update_server(server_cfg).unwrap();
+    let addr: SocketAddr = server.address();
+    let signed_101: ReleaseManifest = server
+        .store()
+        .read_release_manifest("shop", "prod", 101)
+        .unwrap()
+        .unwrap();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 400).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    let business_store: BusinessStateStore = BusinessStateStore::default();
+    assert_eq!(
+        business_store
+            .seed_entity("order:99", json!({ "quantity": 2, "note": "initial" }))
+            .unwrap(),
+        1
+    );
+    let mut runtime: DynamicReleaseRuntime =
+        DynamicReleaseRuntime::new(hub, business_store.clone(), WasmSandboxConfig::default());
+    assert_eq!(
+        runtime
+            .install_initial_release(signed_101.clone(), &blobs101, DYNAMIC_HOST_ABI_V1)
+            .unwrap(),
+        101
+    );
+    let _: NodeId = app.mount(move || {
+        let mut cx: Context = current_context();
+        let root: NodeId = cx.view(Style::default().column().width(Length::Percent(100.0)));
+        let slot_a: NodeId = cx.mount_dynamic::<ProductCardContract, _>(
+            SlotKey::new(SlotKey::from_str_key("product-card").scoped_for_route("/route-a")),
+            ProductCardProps::new("order-99".to_string(), 2),
+            |_: ProductCardEvent| {},
+        );
+        let slot_b: NodeId = cx.mount_dynamic::<ProductCardContract, _>(
+            SlotKey::new(SlotKey::from_str_key("product-card").scoped_for_route("/route-b")),
+            ProductCardProps::new("order-99".to_string(), 2),
+            |_: ProductCardEvent| {},
+        );
+        cx.append(root, slot_a);
+        cx.append(root, slot_b);
+        root
+    });
+    let _: RoutePinHandle = runtime.open_route("A#tab-1", "/route-a").unwrap();
+    let _: RoutePinHandle = runtime.open_route("B#tab-1", "/route-b").unwrap();
+    let f_101: FrameStats = app.step_frame().unwrap();
+    let mut client_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        server.url(),
+        "shop".to_string(),
+        "prod".to_string(),
+        signing_key.as_bytes().to_vec(),
+    );
+    client_cfg.set_reconnect_backoff_ms(40);
+    let mut worker: UpdateWorkerHandle = start_updates(
+        client_cfg.clone(),
+        Arc::new(DefaultStateMigrator::default()),
+        Some(signed_101.clone()),
+    )
+    .unwrap();
+    worker.seed_verified_blobs(blobs101.clone());
+    for _ in 0..40 {
+        if worker.sse_connect_count() >= 1 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(worker.sse_connect_count() >= 1);
+    let (m102_draft, blobs102): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_cli_release_manifest(
+            ("shop", "prod"),
+            102,
+            DYNAMIC_HOST_ABI_V1,
+            ("2.0.0", &card_v2_wasm),
+            ("1.0.0", &card_v1_wasm),
+            (&page_a_wasm, &page_b_wasm),
+        );
+    let pub102: PublishReport = stage_and_publish_via_cli(
+        (&store_root, &work_blobs),
+        ("shop", "prod"),
+        "rel-102",
+        &m102_draft,
+        &blobs102,
+        signing_key,
+    );
+    assert_eq!(pub102.get_to_release(), 102);
+    assert_eq!(pub102.get_affected_routes(), &vec!["/route-a".to_string()]);
+    let act102: ActivationReport =
+        wait_for_activation(&mut runtime, &worker, 102).expect("expected live SSE hot-swap to 102");
+    assert_eq!(act102.get_swapped_routes(), &vec!["A#tab-1".to_string()]);
+    assert_eq!(
+        act102.get_unchanged_pinned_routes(),
+        &vec!["B#tab-1".to_string()]
+    );
+    assert_eq!(
+        runtime
+            .pinned_slot_artifact("A#tab-1", "product-card")
+            .as_deref(),
+        Some("card@2.0.0")
+    );
+    assert_eq!(
+        runtime
+            .pinned_slot_artifact("B#tab-1", "product-card")
+            .as_deref(),
+        Some("card@1.0.0")
+    );
+    assert_eq!(
+        worker.fetched_blob_hashes(),
+        vec![sha256_hex(&card_v2_wasm)]
+    );
+    let f_102: FrameStats = app.step_frame().unwrap();
+    assert_ne!(f_102.get_frame_hash(), f_101.get_frame_hash());
+    let commit_res: CommandOutcome = business_store
+        .commit_command(
+            BusinessCommand::new(
+                "order:99".to_string(),
+                "SetQuantity".to_string(),
+                json!({ "quantity": 7 }),
+            )
+            .with_expected_revision(1)
+            .with_idempotency_key("qty-99-7".to_string()),
+            json!({ "quantity": 7, "note": "updated-on-v2" }),
+            vec!["quantity".to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        commit_res,
+        CommandOutcome::Committed { revision: 2, .. }
+    ));
+    let rb_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "rollback",
+        "--store",
+        store_root.to_str().unwrap(),
+        "--project",
+        "shop",
+        "--channel",
+        "prod",
+        "--to-release",
+        "101",
+        "--signing-key",
+        signing_key,
+    ])
+    .unwrap();
+    let rb_out: String = execute_cli(&rb_cli).unwrap();
+    let rb_pub: PublishReport = from_str::<PublishReport>(&rb_out).unwrap();
+    assert_eq!(rb_pub.get_to_release(), 103);
+    assert_eq!(rb_pub.rollback_of_seq(), Some(101));
+    let act103: ActivationReport =
+        wait_for_activation(&mut runtime, &worker, 103).expect("expected live SSE rollback to 103");
+    assert_eq!(act103.get_swapped_routes(), &vec!["A#tab-1".to_string()]);
+    assert_eq!(
+        runtime
+            .pinned_slot_artifact("A#tab-1", "product-card")
+            .as_deref(),
+        Some("card@1.0.0")
+    );
+    let (biz_rev, biz_state): (u64, Value) = business_store.read_entity("order:99").unwrap();
+    assert_eq!(biz_rev, 2);
+    assert_eq!(biz_state["quantity"], json!(7));
+    assert_eq!(biz_state["note"], json!("updated-on-v2"));
+    worker.stop();
+    let (m104_draft, blobs104): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_cli_release_manifest(
+            ("shop", "prod"),
+            104,
+            DYNAMIC_HOST_ABI_V1,
+            ("3.0.0", &card_v3_wasm),
+            ("1.0.0", &card_v1_wasm),
+            (&page_a_wasm, &page_b_wasm),
+        );
+    let pub104: PublishReport = stage_and_publish_via_cli(
+        (&store_root, &work_blobs),
+        ("shop", "prod"),
+        "rel-104",
+        &m104_draft,
+        &blobs104,
+        signing_key,
+    );
+    assert_eq!(pub104.get_to_release(), 104);
+    let mut sse_stream: TcpStream = TcpStream::connect(addr).unwrap();
+    sse_stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    sse_stream
+        .write_all(
+            "GET /v1/projects/shop/channels/prod/events HTTP/1.1\r\nHost: localhost\r\nLast-Event-ID: 102\r\n\r\n"
+                .as_bytes(),
+        )
+        .unwrap();
+    let mut sse_reader: BufReader<TcpStream> = BufReader::new(sse_stream);
+    let mut saw_103: bool = false;
+    let mut saw_104: bool = false;
+    for _ in 0..40 {
+        let mut line: String = String::new();
+        if sse_reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        if line.trim() == "id: 103" {
+            saw_103 = true;
+        }
+        if line.trim() == "id: 104" {
+            saw_104 = true;
+        }
+        if saw_103 && saw_104 {
+            break;
+        }
+    }
+    assert!(saw_103 && saw_104);
+    let mut reconnecting_worker: UpdateWorkerHandle = start_updates(
+        client_cfg,
+        Arc::new(DefaultStateMigrator::default()),
+        Some(signed_101),
+    )
+    .unwrap();
+    reconnecting_worker.seed_verified_blobs(blobs101);
+    reconnecting_worker.set_last_event_id(Some("101".to_string()));
+    let act104: ActivationReport = wait_for_activation(&mut runtime, &reconnecting_worker, 104)
+        .expect("expected Last-Event-ID catch-up to 104");
+    assert_eq!(act104.get_release_seq(), 104);
+    assert_eq!(
+        reconnecting_worker.fetched_blob_hashes(),
+        vec![sha256_hex(&card_v3_wasm)]
+    );
+    reconnecting_worker.stop();
+    let card_v3_sha: String = sha256_hex(&card_v3_wasm);
+    let mut range_stream: TcpStream = TcpStream::connect(addr).unwrap();
+    range_stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    range_stream
+        .write_all(
+            format!(
+                "GET /v1/blobs/{card_v3_sha} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-7\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let mut range_buf: Vec<u8> = Vec::new();
+    let _: usize = io::Read::read_to_end(&mut range_stream, &mut range_buf).unwrap();
+    let range_head_pos: usize = range_buf
+        .windows(4)
+        .position(|w: &[u8]| w == b"\r\n\r\n")
+        .unwrap();
+    let range_head: String = String::from_utf8_lossy(&range_buf[..range_head_pos]).into_owned();
+    let range_body: &[u8] = &range_buf[range_head_pos + 4..];
+    assert!(range_head.contains("206 Partial Content"));
+    assert_eq!(range_body, &card_v3_wasm[0..8]);
+    let bad_abi_resp: String = http_get_string(
+        addr,
+        "/v1/projects/shop/channels/prod/manifest?protocol=1&abi=99&mode=wasm_component",
+    );
+    assert!(bad_abi_resp.contains("409 Conflict"));
+    let data_mode_resp: String = http_get_string(
+        addr,
+        "/v1/projects/shop/channels/prod/manifest?protocol=1&abi=1&mode=declarative_data",
+    );
+    assert!(data_mode_resp.contains("409 Conflict"));
+    let post_denied: String =
+        http_request_string(addr, "POST", &format!("/v1/blobs/{card_v3_sha}"));
+    assert!(post_denied.contains("405 Method Not Allowed"));
+    let traversal_denied: String = http_get_string(addr, "/v1/blobs/not-a-valid-sha256");
+    assert!(traversal_denied.contains("400 Bad Request"));
+    server.shutdown();
+    drop(fs::remove_dir_all(&base));
 }

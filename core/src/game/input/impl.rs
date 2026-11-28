@@ -10,8 +10,56 @@ impl InputState {
     pub fn begin_frame(&mut self) {
         self.get_mut_keys_just_pressed().clear();
         self.get_mut_keys_just_released().clear();
+        self.get_mut_buttons_just_pressed().clear();
+        self.get_mut_buttons_just_released().clear();
         self.set_pointer_delta(Point::new(0.0, 0.0));
         self.set_scroll_delta(Point::new(0.0, 0.0));
+    }
+
+    /// Returns a cloned snapshot containing held keys/buttons and axes with all transient edge events cleared.
+    ///
+    /// Used when executing subsequent fixed-timestep substeps so press/release edges are consumed exactly once.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Edge-cleared input snapshot preserving held state.
+    #[must_use]
+    pub fn without_edges(&self) -> Self {
+        let mut copy: Self = self.clone();
+        copy.begin_frame();
+        copy
+    }
+
+    /// Returns `true` when any transient edge (`just_pressed`, `just_released`, pointer/scroll delta) is latched.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether pending edge events remain unconsumed.
+    #[must_use]
+    pub fn has_pending_edges(&self) -> bool {
+        let key_edges: bool =
+            !self.get_keys_just_pressed().is_empty() || !self.get_keys_just_released().is_empty();
+        let btn_edges: bool = !self.get_buttons_just_pressed().is_empty()
+            || !self.get_buttons_just_released().is_empty();
+        let p_delta: Point = self.get_pointer_delta();
+        let s_delta: Point = self.get_scroll_delta();
+        let motion_edges: bool = p_delta.get_x() != 0.0
+            || p_delta.get_y() != 0.0
+            || s_delta.get_x() != 0.0
+            || s_delta.get_y() != 0.0;
+        if key_edges || btn_edges {
+            true
+        } else {
+            motion_edges
+        }
     }
 
     /// Updates continuous and edge-triggered states from a platform `WindowEvent`.
@@ -50,12 +98,18 @@ impl InputState {
             WindowEvent::PointerDown(_, ptr) => {
                 self.set_modifiers(ptr.get_modifiers());
                 self.set_pointer_position(ptr.get_position());
-                let _: bool = self.get_mut_buttons_down().insert(ptr.get_button());
+                let btn: PointerButton = ptr.get_button();
+                if self.get_mut_buttons_down().insert(btn) {
+                    let _: bool = self.get_mut_buttons_just_pressed().insert(btn);
+                }
             }
             WindowEvent::PointerUp(_, ptr) => {
                 self.set_modifiers(ptr.get_modifiers());
                 self.set_pointer_position(ptr.get_position());
-                let _: bool = self.get_mut_buttons_down().remove(&ptr.get_button());
+                let btn: PointerButton = ptr.get_button();
+                if self.get_mut_buttons_down().remove(&btn) {
+                    let _: bool = self.get_mut_buttons_just_released().insert(btn);
+                }
             }
             WindowEvent::Scroll(_, delta) => {
                 let cur: Point = self.get_scroll_delta();
@@ -103,6 +157,21 @@ impl InputState {
         self.get_keys_just_pressed().contains(&key)
     }
 
+    /// Returns `true` if `key` transitioned from down to up during the current frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    /// - `KeyCode` - Key to query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the key was just released.
+    #[must_use]
+    pub fn is_key_just_released(&self, key: KeyCode) -> bool {
+        self.get_keys_just_released().contains(&key)
+    }
+
     /// Returns `true` while pointer `button` is held down.
     ///
     /// # Arguments
@@ -116,6 +185,36 @@ impl InputState {
     #[must_use]
     pub fn is_button_down(&self, button: PointerButton) -> bool {
         self.get_buttons_down().contains(&button)
+    }
+
+    /// Returns `true` if pointer `button` transitioned from up to down during the current frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    /// - `PointerButton` - Button to query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the button was just pressed.
+    #[must_use]
+    pub fn is_button_just_pressed(&self, button: PointerButton) -> bool {
+        self.get_buttons_just_pressed().contains(&button)
+    }
+
+    /// Returns `true` if pointer `button` transitioned from down to up during the current frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    /// - `PointerButton` - Button to query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the button was just released.
+    #[must_use]
+    pub fn is_button_just_released(&self, button: PointerButton) -> bool {
+        self.get_buttons_just_released().contains(&button)
     }
 
     /// Computes a normalized `-1.0..=1.0` movement axis from negative and positive key bindings.

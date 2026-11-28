@@ -21,3 +21,13 @@ pub const NATIVE_ACTION_CLIPBOARD: &str = "clipboard";
 
 /// Native clipboard action verb for writing UTF-8 text to the host system clipboard.
 pub(crate) const CLIPBOARD_ACTION_WRITE: &str = "write";
+/// Native HarmonyOS system share API descriptor.
+pub(crate) const SHARE_API_HARMONY: &str = "ohos.kit.ShareKit.systemShare";
+/// Native Wearable companion share API descriptor.
+pub(crate) const SHARE_API_WEARABLE: &str = "wearable.companion.share";
+/// Native MiniApp unified share API descriptor.
+pub(crate) const SHARE_API_MINIAPP: &str = "miniapp.onShareAppMessage";
+/// Native QuickApp unified share API descriptor.
+pub(crate) const SHARE_API_QUICKAPP: &str = "@system.share";
+/// Native Terminal stdout/OSC52 share descriptor.
+pub(crate) const SHARE_API_TERMINAL: &str = "terminal.stdout";

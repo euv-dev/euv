@@ -54,6 +54,24 @@ pub struct PlatformCapabilities {
     /// Supports native OS accessibility bridge (NSAccessibility, UIAccessibility, UIA, AT-SPI2, Android, ARIA).
     #[get(type(copy))]
     pub(crate) accessibility_bridge: bool,
+    /// Supports rotary crown or rotating bezel detent input (smartwatches and automotive dials).
+    #[get(type(copy))]
+    pub(crate) rotary_input: bool,
+    /// Supports Always-On Display (AOD) low-power ambient lifecycle transitions.
+    #[get(type(copy))]
+    pub(crate) always_on_display: bool,
+    /// Host container displays floating capsule navigation chrome requiring inset clearance.
+    #[get(type(copy))]
+    pub(crate) capsule_chrome: bool,
+    /// Renders semantic UI into terminal character cells or plain UTF-8 stdout streams.
+    #[get(type(copy))]
+    pub(crate) terminal_cells: bool,
+    /// Supports multi-device distributed continuation or atomic service handoff.
+    #[get(type(copy))]
+    pub(crate) distributed_continuation: bool,
+    /// Supports sandboxed persistent key-value local storage.
+    #[get(type(copy))]
+    pub(crate) local_storage: bool,
 }
 
 /// Hardware display mode descriptor reported by Android `Display.Mode` and desktop monitors.

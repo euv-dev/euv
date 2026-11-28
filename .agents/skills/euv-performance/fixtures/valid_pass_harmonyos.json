@@ -1,0 +1,123 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "harmonyos",
+    "os": "HarmonyOS NEXT 5.0",
+    "device": "Mate 70",
+    "backend": "vulkan",
+    "mode": "native",
+    "execution_kind": "real_device"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols"
+  },
+  "tools": [
+    {
+      "name": "hiprofiler",
+      "version": "5.0.3",
+      "scope": "native_heap"
+    }
+  ],
+  "workload": {
+    "fixture": "orders-route-lifecycle@1",
+    "cycles": 40,
+    "checkpoint": "after_drain"
+  },
+  "status": "pass",
+  "coverage": [
+    {
+      "scope": "native_heap",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "lifecycle_owners",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "gpu_resources",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "metrics": [
+    {
+      "id": "heap.live_bytes",
+      "scope": "native_heap",
+      "unit": "bytes",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 20971520,
+      "after_drain": 20975616,
+      "slope_per_cycle": 102.4,
+      "evidence_refs": ["e1"],
+      "threshold": {
+        "rule": "max_slope_per_cycle",
+        "value": 4096,
+        "unit": "bytes",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "destroyed_owner.live_objects",
+      "scope": "lifecycle_owners",
+      "unit": "count",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "baseline": 0,
+      "after_drain": 0,
+      "slope_per_cycle": 0,
+      "evidence_refs": ["e1"],
+      "threshold": {
+        "rule": "max_destroyed_owner_count",
+        "value": 0,
+        "unit": "count",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "gpu.live_allocations",
+      "scope": "gpu_resources",
+      "unit": "count",
+      "status": "measured",
+      "window": "post-fence",
+      "statistic": "live_count",
+      "baseline": 8,
+      "after_drain": 8,
+      "slope_per_cycle": 0,
+      "evidence_refs": ["e1"],
+      "threshold": {
+        "rule": "max_slope_per_cycle",
+        "value": 0,
+        "unit": "count",
+        "budget_version": "v1"
+      }
+    },
+    {
+      "id": "platform.harmonyos.xcomponent_surfaces",
+      "scope": "gpu_resources",
+      "unit": "count",
+      "status": "measured",
+      "window": "post-fence",
+      "statistic": "live_count",
+      "value": 1,
+      "evidence_refs": ["e1"],
+      "threshold": null
+    }
+  ],
+  "findings": [],
+  "evidence": [
+    {
+      "id": "e1",
+      "artifact": "artifacts/harmonyos-hiprofiler.json",
+      "redacted": true
+    }
+  ]
+}

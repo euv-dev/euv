@@ -93,7 +93,11 @@ pub fn inject_dev_hmr_into_html(html: &str, hmr_endpoint: &str) -> String {
 ///
 /// - `io::Result<DevServerHandle>` - Running server handle or startup error.
 pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> {
-    if config.get_target() != DevTargetArg::Native {
+    let is_process_target: bool = matches!(
+        config.get_target(),
+        DevTargetArg::Native | DevTargetArg::Tui | DevTargetArg::Cli
+    );
+    if !is_process_target {
         fs::create_dir_all(config.get_out_dir())?;
     }
     let mut initial_pages: usize = 0;
@@ -110,6 +114,12 @@ pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> 
             MODE_LABEL_WEB.to_string()
         }
         DevTargetArg::Native => MODE_LABEL_NATIVE.to_string(),
+        DevTargetArg::Tui => MODE_LABEL_TUI.to_string(),
+        DevTargetArg::Cli => MODE_LABEL_CLI.to_string(),
+        DevTargetArg::Harmony => MODE_LABEL_HARMONY.to_string(),
+        DevTargetArg::Wearable => MODE_LABEL_WEARABLE.to_string(),
+        DevTargetArg::Miniapp => MODE_LABEL_MINIAPP.to_string(),
+        DevTargetArg::Quickapp => MODE_LABEL_QUICKAPP.to_string(),
     };
     let initial_ota: OtaBundleState = build_dev_ota_state(1, OTA_INITIAL_TITLE, Vec::new());
     let hub: Arc<HmrHub> = Arc::new(HmrHub::new(initial_ota));
@@ -231,9 +241,13 @@ fn run_http_accept_loop(listener: TcpListener, ctx: HttpServeContext) {
 fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<HmrHub>) {
     let allowed_exts: &[&str] = match config.get_target() {
         DevTargetArg::Docs => &WATCH_EXTS_DOCS,
-        DevTargetArg::Web | DevTargetArg::Native => &WATCH_EXTS_CODE,
+        _ => &WATCH_EXTS_CODE,
     };
-    let exclude_out: Option<&Path> = if config.get_target() == DevTargetArg::Native {
+    let is_process_target: bool = matches!(
+        config.get_target(),
+        DevTargetArg::Native | DevTargetArg::Tui | DevTargetArg::Cli
+    );
+    let exclude_out: Option<&Path> = if is_process_target {
         None
     } else {
         Some(config.get_out_dir().as_path())
@@ -241,12 +255,11 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
     let mut prev_snap: WatchSnapshot =
         WatchSnapshot::scan_excluding(config.get_src_dir(), allowed_exts, exclude_out)
             .unwrap_or_default();
-    let mut native_child: Option<Child> =
-        if config.get_target() == DevTargetArg::Native && !config.get_once() {
-            spawn_native_app_child(&config, &dev_url).ok()
-        } else {
-            None
-        };
+    let mut native_child: Option<Child> = if is_process_target && !config.get_once() {
+        spawn_native_app_child(&config, &dev_url).ok()
+    } else {
+        None
+    };
     let poll_dur: Duration = Duration::from_millis(config.get_poll_ms().clamp(50, 5000));
     while hub.is_running() {
         thread::sleep(poll_dur);
@@ -315,7 +328,7 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
                         hub.publish(HmrEventKind::BuildError, err.to_string(), changed_files);
                 }
             },
-            DevTargetArg::Native => {
+            DevTargetArg::Native | DevTargetArg::Tui | DevTargetArg::Cli => {
                 if let Some(mut old_child) = native_child.take() {
                     drop(old_child.kill());
                     drop(old_child.wait());
@@ -343,6 +356,26 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
                             hub.publish(HmrEventKind::BuildError, err.to_string(), changed_files);
                     }
                 }
+            }
+            DevTargetArg::Harmony
+            | DevTargetArg::Wearable
+            | DevTargetArg::Miniapp
+            | DevTargetArg::Quickapp => {
+                let next_ver: u64 = hub.revision() + 1;
+                if config.get_enable_ota() {
+                    let ota_title: String =
+                        format!("{:?} OTA Hot Update v{next_ver}", config.get_target());
+                    hub.set_ota_state(build_dev_ota_state(
+                        next_ver,
+                        &ota_title,
+                        changed_files.clone(),
+                    ));
+                }
+                let _: u64 = hub.publish(
+                    HmrEventKind::OtaUpdate,
+                    MSG_NATIVE_RESTARTED.to_string(),
+                    changed_files,
+                );
             }
         }
     }
@@ -621,7 +654,7 @@ fn percent_decode_path(input: &str) -> String {
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i: usize = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%'
+        if bytes[i] == ASCII_PERCENT
             && i + 2 < bytes.len()
             && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
         {
@@ -646,9 +679,9 @@ fn percent_decode_path(input: &str) -> String {
 /// - `Option<u8>` - Numeric nibble (`0..=15`) when valid.
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
+        ASCII_DIGIT_ZERO..=ASCII_DIGIT_NINE => Some(byte - ASCII_DIGIT_ZERO),
+        ASCII_LOWER_A..=ASCII_LOWER_F => Some(byte - ASCII_LOWER_A + 10),
+        ASCII_UPPER_A..=ASCII_UPPER_F => Some(byte - ASCII_UPPER_A + 10),
         _ => None,
     }
 }

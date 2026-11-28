@@ -414,13 +414,14 @@ impl EuvVirtualList {
         };
         let container: NodeId = view! {
             scroll {
-                style: Style::default().column()
-                width: Length::Percent(100.0)
-                height: Length::Px(view_h)
-                background: p.get_card()
-                border: (border_w, p.get_border())
-                radius: g.get_radius_md()
-                stop_scroll_propagation: true
+                style: {
+                    Style::default().column()
+                    width: Length::Percent(100.0)
+                    height: Length::Px(view_h)
+                    background: p.get_card()
+                    border: (border_w, p.get_border())
+                    radius: g.get_radius_md()
+                }
                 on_scroll: on_vlist_scroll
             }
         };
@@ -814,28 +815,36 @@ impl EuvTable {
         let Self { headers, rows, .. } = self;
         view! {
             column {
-                width: Length::Percent(100.0)
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
-                row {
+                style: {
                     width: Length::Percent(100.0)
-                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    background: p.get_muted()
-                    gap: SPACE_SM
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                        background: p.get_muted()
+                        gap: SPACE_SM
+                    }
                     for h in headers.iter() {
                         view {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            overflow: Overflow::Hidden
+                            style: {
+                                flex_grow: 1.0
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                overflow: Overflow::Hidden
+                            }
                             text {
-                                width: Length::Percent(100.0)
-                                font_size: 12.0
-                                font_weight: FontWeight::SemiBold
-                                color: p.get_muted_foreground()
-                                text_overflow: TextOverflow::Ellipsis
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 12.0
+                                    font_weight: FontWeight::SemiBold
+                                    color: p.get_muted_foreground()
+                                    text_overflow: TextOverflow::Ellipsis
+                                }
                                 { h.as_str() }
                             }
                         }
@@ -843,25 +852,33 @@ impl EuvTable {
                 }
                 for row_cells in rows.iter() {
                     view {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(g.get_border_width().max(1.0))
-                        background: p.get_border()
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(g.get_border_width().max(1.0))
+                            background: p.get_border()
+                        }
                     }
                     row {
-                        width: Length::Percent(100.0)
-                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                        gap: SPACE_SM
+                        style: {
+                            width: Length::Percent(100.0)
+                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                            gap: SPACE_SM
+                        }
                         for cell_text in row_cells.iter() {
                             view {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                overflow: Overflow::Hidden
+                                style: {
+                                    flex_grow: 1.0
+                                    flex_shrink: 1.0
+                                    min_width: Length::Px(0.0)
+                                    overflow: Overflow::Hidden
+                                }
                                 text {
-                                    width: Length::Percent(100.0)
-                                    font_size: 13.0
-                                    color: p.get_foreground()
-                                    text_overflow: TextOverflow::Ellipsis
+                                    style: {
+                                        width: Length::Percent(100.0)
+                                        font_size: 13.0
+                                        color: p.get_foreground()
+                                        text_overflow: TextOverflow::Ellipsis
+                                    }
                                     { cell_text.as_str() }
                                 }
                             }

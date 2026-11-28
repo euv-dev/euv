@@ -41,7 +41,7 @@ locales:
 
 <img src="https://ltpp.vip/github/pages/docs-pages/pages/img/euv.png" alt="Euv-cli logo" height="160">
 
-**7-Platform Build CLI, Dev Server & Layered Unified Formatter**
+**Multi-Platform Build CLI, Hyperlane OTA Update Server & Layered Formatter**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-cli)](https://crates.io/crates/euv-cli)
 [![Crates.io Downloads](https://flat.badgen.net/crates/d/euv-cli)](https://crates.io/crates/euv-cli)
@@ -58,12 +58,13 @@ locales:
 
 ## Overview
 
-Official CLI for the `euv` native Rust UI framework: 7-platform build orchestration, live SSE hot-reload dev server, zero-JS WebAssembly & static docs bundling, project scaffolding, toolchain doctor, and deterministic `euv fmt` (running `crate-cli` Prettier-aligned multi-format formatting first, then normalizing `view!`/`style!`/`tokens!` macro blocks and workspace `cargo fmt`).
+Official CLI for the `euv` native Rust UI framework: 23-target build orchestration (Desktop, Mobile, Web, HarmonyOS, Wearables, MiniApps, QuickApps, TUI/CLI), embedded Hyperlane HTTP + SSE dynamic update server (`euv update serve|stage|publish|rollback|status`), live SSE hot-reload dev server, zero-JS WebAssembly & static docs bundling, project scaffolding, toolchain doctor, and deterministic `euv fmt` (running `crate-cli` Prettier-aligned multi-format formatting first, then normalizing `view!`/`style!`/`design_tokens!`/`state!` macro blocks and workspace `cargo fmt`).
 
 ## Responsibilities & Module Layout
 
 - `fmt` — Layered formatter invoking `crate_cli::execute_unified_fmt` (`.md`, `.yml`/`.yaml`, `.json`, `.toml`, derives, `cargo fmt`) followed by `euv` macro indentation normalization
-- `build` / `dev` / `docs` — 7-platform target orchestration, live SSE hot-reload server, and zero-JS static documentation bundling
+- `update_server` — Embedded Hyperlane HTTP + SSE dynamic update server (default feature `update-server`; opt out via `--no-default-features`) serving manifest negotiation, HTTP `Range` content-addressed blobs, and `Last-Event-ID` SSE replay
+- `build` / `dev` / `docs` — 23-target platform orchestration (`harmony`, `wearos`, `watchos`, `vela`, `wechat`, `alipay`, `douyin`, `quickapp`, `tui`, `cli`, etc.), live SSE hot-reload server, and zero-JS static documentation bundling
 - `doctor` / `new` — Cross-platform toolchain verification and project scaffolding
 
 ## Installation & Usage

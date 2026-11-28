@@ -34,13 +34,26 @@ pub const fn host_native_target() -> TargetArg {
 #[must_use]
 pub const fn target_triple_for_host(target: TargetArg) -> &'static str {
     match target {
-        TargetArg::Web => TRIPLE_WEB,
-        TargetArg::Android => TRIPLE_ANDROID,
+        TargetArg::Web
+        | TargetArg::Wechat
+        | TargetArg::Alipay
+        | TargetArg::Douyin
+        | TargetArg::Baidu
+        | TargetArg::Qq
+        | TargetArg::Kuaishou
+        | TargetArg::HarmonyAtomic
+        | TargetArg::Quickapp => TRIPLE_WEB,
+        TargetArg::Android | TargetArg::Wearos => TRIPLE_ANDROID,
         TargetArg::Ios | TargetArg::Ipad => TRIPLE_IOS,
+        TargetArg::Watchos => TRIPLE_WATCHOS,
+        TargetArg::Harmony | TargetArg::HarmonyWearable => TRIPLE_HARMONY,
+        TargetArg::Vela | TargetArg::Wearable => TRIPLE_VELA,
         TargetArg::Macos => HOST_MACOS_TRIPLE,
         TargetArg::Windows => HOST_WINDOWS_TRIPLE,
         TargetArg::Linux => HOST_LINUX_TRIPLE,
-        TargetArg::Native | TargetArg::All => target_triple_for_host(host_native_target()),
+        TargetArg::Tui | TargetArg::Cli | TargetArg::Native | TargetArg::All => {
+            target_triple_for_host(host_native_target())
+        }
     }
 }
 
@@ -52,7 +65,7 @@ pub const fn target_triple_for_host(target: TargetArg) -> &'static str {
 ///
 /// # Returns
 ///
-/// - `Vec<TargetSpec>` - One or seven resolved platform target specifications.
+/// - `Vec<TargetSpec>` - One or all 23 resolved platform target specifications.
 #[must_use]
 pub fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
     match target {
@@ -64,6 +77,22 @@ pub fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
             spec_for_platform(TargetArg::Macos),
             spec_for_platform(TargetArg::Windows),
             spec_for_platform(TargetArg::Linux),
+            spec_for_platform(TargetArg::Tui),
+            spec_for_platform(TargetArg::Cli),
+            spec_for_platform(TargetArg::Wearos),
+            spec_for_platform(TargetArg::Watchos),
+            spec_for_platform(TargetArg::HarmonyWearable),
+            spec_for_platform(TargetArg::Vela),
+            spec_for_platform(TargetArg::Wearable),
+            spec_for_platform(TargetArg::Harmony),
+            spec_for_platform(TargetArg::Wechat),
+            spec_for_platform(TargetArg::Alipay),
+            spec_for_platform(TargetArg::Douyin),
+            spec_for_platform(TargetArg::Baidu),
+            spec_for_platform(TargetArg::Qq),
+            spec_for_platform(TargetArg::Kuaishou),
+            spec_for_platform(TargetArg::HarmonyAtomic),
+            spec_for_platform(TargetArg::Quickapp),
         ],
         TargetArg::Native => vec![spec_for_platform(host_native_target())],
         other => vec![spec_for_platform(other)],
@@ -82,40 +111,149 @@ pub fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
 #[must_use]
 pub fn spec_for_platform(target: TargetArg) -> TargetSpec {
     let triple: &str = target_triple_for_host(target);
-    let (name, api, artifact, kind): (&str, &str, &str, PlatformKind) = match target {
-        TargetArg::Web => (NAME_WEB, API_WEB, ARTIFACT_WEB, PlatformKind::Web),
-        TargetArg::Android => (
+    let core_kind_opt: Option<(&str, &str, &str, PlatformKind)> = match target {
+        TargetArg::Web => Some((NAME_WEB, API_WEB, ARTIFACT_WEB, PlatformKind::Web)),
+        TargetArg::Android => Some((
             NAME_ANDROID,
             API_ANDROID,
             ARTIFACT_ANDROID,
             PlatformKind::Android,
-        ),
-        TargetArg::Ios => (NAME_IOS, API_IOS, ARTIFACT_IOS, PlatformKind::Ios),
-        TargetArg::Ipad => (NAME_IPAD, API_IPAD, ARTIFACT_IPAD, PlatformKind::IpadOs),
-        TargetArg::Macos => (NAME_MACOS, API_MACOS, ARTIFACT_MACOS, PlatformKind::MacOs),
-        TargetArg::Windows => (
+        )),
+        TargetArg::Ios => Some((NAME_IOS, API_IOS, ARTIFACT_IOS, PlatformKind::Ios)),
+        TargetArg::Ipad => Some((NAME_IPAD, API_IPAD, ARTIFACT_IPAD, PlatformKind::IpadOs)),
+        TargetArg::Macos => Some((NAME_MACOS, API_MACOS, ARTIFACT_MACOS, PlatformKind::MacOs)),
+        TargetArg::Windows => Some((
             NAME_WINDOWS,
             API_WINDOWS,
             ARTIFACT_WINDOWS,
             PlatformKind::Windows,
-        ),
-        TargetArg::Linux => (NAME_LINUX, API_LINUX, ARTIFACT_LINUX, PlatformKind::Linux),
+        )),
+        TargetArg::Linux => Some((NAME_LINUX, API_LINUX, ARTIFACT_LINUX, PlatformKind::Linux)),
         TargetArg::Native | TargetArg::All => return spec_for_platform(host_native_target()),
+        _ => None,
     };
-    let caps: PlatformCapabilities = PlatformCapabilities::for_platform(kind);
-    let gpu: GraphicsBackend =
-        Renderer::new(kind, caps, 1, 1, RenderConfig::hardware()).get_active_backend();
+    if let Some((name, api, artifact, kind)) = core_kind_opt {
+        let caps: PlatformCapabilities = PlatformCapabilities::for_platform(kind);
+        let gpu: GraphicsBackend =
+            Renderer::new(kind, caps, 1, 1, RenderConfig::hardware()).get_active_backend();
+        return TargetSpec::new(
+            name.to_string(),
+            triple.to_string(),
+            api.to_string(),
+            artifact.to_string(),
+            format!("{kind:?}"),
+            format!("{gpu:?}"),
+        );
+    }
+    let (name, api, artifact, kind_label, gpu_label): (&str, &str, &str, &str, &str) = match target
+    {
+        TargetArg::Tui => (NAME_TUI, API_TUI, ARTIFACT_TUI, KIND_TUI, GPU_TERMINAL),
+        TargetArg::Cli => (NAME_CLI, API_CLI, ARTIFACT_CLI, KIND_CLI, GPU_TERMINAL),
+        TargetArg::Wearos => (
+            NAME_WEAROS,
+            API_WEAROS,
+            ARTIFACT_WEAROS,
+            KIND_WEAROS,
+            GPU_GLES3,
+        ),
+        TargetArg::Watchos => (
+            NAME_WATCHOS,
+            API_WATCHOS,
+            ARTIFACT_WATCHOS,
+            KIND_WATCHOS,
+            GPU_METAL,
+        ),
+        TargetArg::HarmonyWearable => (
+            NAME_HARMONY_WEARABLE,
+            API_HARMONY_WEARABLE,
+            ARTIFACT_HARMONY_WEARABLE,
+            KIND_HARMONY_WEARABLE,
+            GPU_GLES3,
+        ),
+        TargetArg::Vela => (NAME_VELA, API_VELA, ARTIFACT_VELA, KIND_VELA, GPU_SOFTWARE),
+        TargetArg::Wearable => (
+            NAME_WEARABLE,
+            API_WEARABLE,
+            ARTIFACT_WEARABLE,
+            KIND_WEARABLE,
+            GPU_SOFTWARE,
+        ),
+        TargetArg::Harmony => (
+            NAME_HARMONY,
+            API_HARMONY,
+            ARTIFACT_HARMONY,
+            KIND_HARMONY,
+            GPU_GLES3,
+        ),
+        TargetArg::Wechat => (
+            NAME_WECHAT,
+            API_WECHAT,
+            ARTIFACT_WECHAT,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::Alipay => (
+            NAME_ALIPAY,
+            API_ALIPAY,
+            ARTIFACT_ALIPAY,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::Douyin => (
+            NAME_DOUYIN,
+            API_DOUYIN,
+            ARTIFACT_DOUYIN,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::Baidu => (
+            NAME_BAIDU,
+            API_BAIDU,
+            ARTIFACT_BAIDU,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::Qq => (NAME_QQ, API_QQ, ARTIFACT_QQ, KIND_MINIAPP, GPU_WEBGL2),
+        TargetArg::Kuaishou => (
+            NAME_KUAISHOU,
+            API_KUAISHOU,
+            ARTIFACT_KUAISHOU,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::HarmonyAtomic => (
+            NAME_HARMONY_ATOMIC,
+            API_HARMONY_ATOMIC,
+            ARTIFACT_HARMONY_ATOMIC,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::Quickapp => (
+            NAME_QUICKAPP,
+            API_QUICKAPP,
+            ARTIFACT_QUICKAPP,
+            KIND_QUICKAPP,
+            GPU_WEBGL2,
+        ),
+        _ => (
+            NAME_LINUX,
+            API_LINUX,
+            ARTIFACT_LINUX,
+            KIND_CLI,
+            GPU_SOFTWARE,
+        ),
+    };
     TargetSpec::new(
         name.to_string(),
         triple.to_string(),
         api.to_string(),
         artifact.to_string(),
-        format!("{kind:?}"),
-        format!("{gpu:?}"),
+        kind_label.to_string(),
+        gpu_label.to_string(),
     )
 }
 
-/// Generates declarative cross-platform build plans for `target`.
+/// Generates declarative cross-platform build plans for `target` using the default phone form factor for HarmonyOS.
 ///
 /// # Arguments
 ///
@@ -128,45 +266,153 @@ pub fn spec_for_platform(target: TargetArg) -> TargetSpec {
 /// - `Vec<BuildPlan>` - Resolved build plans for every selected target.
 #[must_use]
 pub fn resolve_build_plans(target: TargetArg, render: RenderArg, release: bool) -> Vec<BuildPlan> {
+    resolve_build_plans_with_form_factor(target, HarmonyFormFactorArg::Phone, render, release)
+}
+
+/// Generates declarative cross-platform build plans for `target` with explicit HarmonyOS device form factor selection.
+///
+/// # Arguments
+///
+/// - `TargetArg` - Target platform (or `Native` / `All`).
+/// - `HarmonyFormFactorArg` - Device form factor forwarded to HarmonyOS builds.
+/// - `RenderArg` - Default render pipeline mode.
+/// - `bool` - Whether release optimization is enabled.
+///
+/// # Returns
+///
+/// - `Vec<BuildPlan>` - Resolved build plans for every selected target.
+#[must_use]
+pub fn resolve_build_plans_with_form_factor(
+    target: TargetArg,
+    form_factor: HarmonyFormFactorArg,
+    render: RenderArg,
+    release: bool,
+) -> Vec<BuildPlan> {
     let specs: Vec<TargetSpec> = resolve_target_specs(target);
     let mode: RenderMode = render.to_render_mode();
     let mode_label: String = format!("{mode:?}");
     specs
         .into_iter()
         .map(|spec: TargetSpec| {
-            let mut steps: Vec<BuildStep> = Vec::new();
-            if spec.get_name() == NAME_WEB {
-                let mut wp_args: Vec<String> = vec![
-                    ARG_BUILD.to_string(),
-                    ARG_TARGET.to_string(),
-                    ARG_TARGET_WEB.to_string(),
-                    ARG_OUT_DIR.to_string(),
-                    OUT_DIR_WEB.to_string(),
-                ];
-                if release {
-                    wp_args.push(ARG_RELEASE.to_string());
-                }
-                steps.push(BuildStep::new(
-                    STEP_PACKAGE_DESC.to_string(),
-                    BIN_WASM_PACK.to_string(),
-                    wp_args,
-                ));
-            } else {
-                let mut cargo_args: Vec<String> = vec![
-                    ARG_BUILD.to_string(),
-                    ARG_TARGET.to_string(),
-                    spec.get_rust_triple().clone(),
-                ];
-                if release {
-                    cargo_args.push(ARG_RELEASE.to_string());
-                }
-                steps.push(BuildStep::new(
-                    STEP_COMPILE_DESC.to_string(),
-                    BIN_CARGO.to_string(),
-                    cargo_args,
-                ));
-            }
+            let steps: Vec<BuildStep> = build_steps_for_target_spec(&spec, form_factor, release);
             BuildPlan::new(spec, mode_label.clone(), release, steps)
         })
         .collect()
+}
+
+/// Resolves concrete build and packaging steps for one `TargetSpec`.
+///
+/// # Arguments
+///
+/// - `&TargetSpec` - Target platform metadata.
+/// - `HarmonyFormFactorArg` - Form factor when building HarmonyOS.
+/// - `bool` - Whether release optimization is enabled.
+///
+/// # Returns
+///
+/// - `Vec<BuildStep>` - Ordered build/packaging commands.
+fn build_steps_for_target_spec(
+    spec: &TargetSpec,
+    form_factor: HarmonyFormFactorArg,
+    release: bool,
+) -> Vec<BuildStep> {
+    let name: &str = spec.get_name().as_str();
+    if name == NAME_WEB {
+        let mut wp_args: Vec<String> = vec![
+            ARG_BUILD.to_string(),
+            ARG_TARGET.to_string(),
+            ARG_TARGET_WEB.to_string(),
+            ARG_OUT_DIR.to_string(),
+            OUT_DIR_WEB.to_string(),
+        ];
+        if release {
+            wp_args.push(ARG_RELEASE.to_string());
+        }
+        return vec![BuildStep::new(
+            STEP_PACKAGE_DESC.to_string(),
+            BIN_WASM_PACK.to_string(),
+            wp_args,
+        )];
+    }
+    if name == NAME_HARMONY {
+        let mut args: Vec<String> = vec![
+            SCRIPT_BUILD_HARMONY.to_string(),
+            ARG_FORM_FACTOR.to_string(),
+            form_factor.as_str().to_string(),
+        ];
+        if release {
+            args.push(ARG_RELEASE.to_string());
+        }
+        return vec![BuildStep::new(
+            STEP_PACKAGE_HARMONY_DESC.to_string(),
+            BIN_BASH.to_string(),
+            args,
+        )];
+    }
+    if name == NAME_WEAROS
+        || name == NAME_WATCHOS
+        || name == NAME_HARMONY_WEARABLE
+        || name == NAME_VELA
+        || name == NAME_WEARABLE
+    {
+        let mut args: Vec<String> = vec![
+            SCRIPT_BUILD_WEARABLE.to_string(),
+            ARG_VENDOR.to_string(),
+            name.to_string(),
+        ];
+        if release {
+            args.push(ARG_RELEASE.to_string());
+        }
+        return vec![BuildStep::new(
+            STEP_PACKAGE_WEARABLE_DESC.to_string(),
+            BIN_BASH.to_string(),
+            args,
+        )];
+    }
+    if name == NAME_WECHAT
+        || name == NAME_ALIPAY
+        || name == NAME_DOUYIN
+        || name == NAME_BAIDU
+        || name == NAME_QQ
+        || name == NAME_KUAISHOU
+        || name == NAME_HARMONY_ATOMIC
+    {
+        let mut args: Vec<String> = vec![
+            SCRIPT_BUILD_MINIAPP.to_string(),
+            ARG_VENDOR.to_string(),
+            name.to_string(),
+        ];
+        if release {
+            args.push(ARG_RELEASE.to_string());
+        }
+        return vec![BuildStep::new(
+            STEP_PACKAGE_MINIAPP_DESC.to_string(),
+            BIN_BASH.to_string(),
+            args,
+        )];
+    }
+    if name == NAME_QUICKAPP {
+        let mut args: Vec<String> = vec![SCRIPT_BUILD_QUICKAPP.to_string()];
+        if release {
+            args.push(ARG_RELEASE.to_string());
+        }
+        return vec![BuildStep::new(
+            STEP_PACKAGE_QUICKAPP_DESC.to_string(),
+            BIN_BASH.to_string(),
+            args,
+        )];
+    }
+    let mut cargo_args: Vec<String> = vec![
+        ARG_BUILD.to_string(),
+        ARG_TARGET.to_string(),
+        spec.get_rust_triple().clone(),
+    ];
+    if release {
+        cargo_args.push(ARG_RELEASE.to_string());
+    }
+    vec![BuildStep::new(
+        STEP_COMPILE_DESC.to_string(),
+        BIN_CARGO.to_string(),
+        cargo_args,
+    )]
 }

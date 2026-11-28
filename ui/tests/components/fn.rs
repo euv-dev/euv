@@ -28,8 +28,10 @@ fn ui_components_render_deterministically_across_desktop_and_mobile_breakpoints(
         };
         let content: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_LG
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_LG
+                }
                 EuvHeader {
                     title: "Dashboard".to_string()
                     subtitle: "Unified native UI".to_string()
@@ -419,11 +421,15 @@ fn interactive_widgets_and_virtual_scroll_list_respond_to_events_and_update_pixe
         list_id = vlist.mount_with(move |idx: usize| {
             view! {
                 row {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(28.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(28.0)
+                    }
                     text {
-                        font_size: 13.0
-                        color: tokens.get_palette().get_foreground()
+                        style: {
+                            font_size: 13.0
+                            color: tokens.get_palette().get_foreground()
+                        }
                         { format!("Virtual Item #{idx}") }
                     }
                 }
@@ -431,11 +437,13 @@ fn interactive_widgets_and_virtual_scroll_list_respond_to_events_and_update_pixe
         });
         view! {
             column {
-                width: Length::Px(640.0)
-                height: Length::Px(560.0)
-                padding: Edges::all(16.0)
-                gap: 12.0
-                background: tokens.get_palette().get_background()
+                style: {
+                    width: Length::Px(640.0)
+                    height: Length::Px(560.0)
+                    padding: Edges::all(16.0)
+                    gap: 12.0
+                    background: tokens.get_palette().get_background()
+                }
                 EuvButton {
                     label: "Increment".to_string()
                     tokens: tokens
@@ -581,8 +589,10 @@ fn shadcn_extra_components_and_responsive_shell_adapt_across_mobile_tablet_deskt
             let aspect_child: NodeId = view! { text { "16:9 Media" } };
             let body: NodeId = view! {
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_MD
+                    }
                     EuvMenubar {
                         menus: vec!["File".to_string(), "Edit".to_string(), "View".to_string()]
                         active_menu: menu_act
@@ -702,10 +712,12 @@ fn hover_bubbling_and_hover_card_pointer_enter_leave_update_visual_state() {
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                width: Length::Px(640.0)
-                height: Length::Px(480.0)
-                padding: Edges::all(24.0)
-                gap: 16.0
+                style: {
+                    width: Length::Px(640.0)
+                    height: Length::Px(480.0)
+                    padding: Edges::all(24.0)
+                    gap: 16.0
+                }
                 EuvButton {
                     label: "Hover Target".to_string()
                     tokens: tokens
@@ -837,10 +849,12 @@ fn rating_tooltip_context_menu_and_input_external_sync_update_pixels() {
         };
         view! {
             column {
-                width: Length::Px(640.0)
-                height: Length::Px(480.0)
-                padding: Edges::all(20.0)
-                gap: 12.0
+                style: {
+                    width: Length::Px(640.0)
+                    height: Length::Px(480.0)
+                    padding: Edges::all(20.0)
+                    gap: 12.0
+                }
                 EuvRating {
                     value: rating
                     max_stars: 5
@@ -916,11 +930,13 @@ fn color_picker_time_picker_tag_input_interactive_tree_and_breadcrumb_work() {
     let _: NodeId = app.mount(|| {
         view! {
             column {
-                width: Length::Px(800.0)
-                height: Length::Px(900.0)
-                padding: Edges::all(16.0)
-                gap: 12.0
-                background: tokens.get_palette().get_background()
+                style: {
+                    width: Length::Px(800.0)
+                    height: Length::Px(900.0)
+                    padding: Edges::all(16.0)
+                    gap: 12.0
+                    background: tokens.get_palette().get_background()
+                }
                 EuvBreadcrumb {
                     segments: vec!["Home".to_string(), "Forms".to_string(), "Pickers".to_string()]
                     tokens: tokens
@@ -1026,13 +1042,17 @@ fn buttons_center_without_overflow_and_dropdowns_match_trigger_width() {
         date_node = dp;
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_MD
-                grid {
-                    columns: 2
+                style: {
                     width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_MD
+                }
+                grid {
+                    style: {
+                        columns: 2
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     { b1 }
                     { b2 }
                 }
@@ -1127,7 +1147,9 @@ fn router_lazy_mounting_freeze_destroy_alive_and_double_back_exit_work() {
                 hb.set(hb.get() + 1);
                 view! {
                     column {
-                        width: Length::Percent(100.0)
+                        style: {
+                            width: Length::Percent(100.0)
+                        }
                         text { "Home Root" }
                     }
                 }
@@ -1191,7 +1213,9 @@ fn router_lazy_mounting_freeze_destroy_alive_and_double_back_exit_work() {
         };
         view! {
             column {
-                width: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                }
                 { outlet }
                 { modal }
             }
@@ -1311,8 +1335,10 @@ fn eva_code_block_full_markdown_suite_and_fullscreen_swipe_gesture_work() {
         let md_src: String = "# Eva Studio\n\n> [!TIP]\n> Exact VS Code Eva Dark Bold.\n\n- [x] Ready\n- [ ] Pending\n\n| Key | Value |\n| :--- | ---: |\n| Theme | Eva Dark |\n\n```rust\nfn main() { let x: i32 = 42; }\n```\n\n<details>\n<summary>More</summary>\nDetails body\n</details>\n".to_string();
         let body: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 EuvCodeBlock {
                     code: "pub fn hello() -> i32 { 42 }".to_string()
                     tokens: tokens_dark
@@ -1395,7 +1421,9 @@ fn floating_bottom_nav_is_centered_with_side_margins_and_bottom_lift() {
         };
         let body: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                }
                 text { "Floating Dock Body" }
             }
         };
@@ -1462,11 +1490,15 @@ fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
                 let label: String = format!("Page {}", m.get_path());
                 view! {
                     column {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(900.0)
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(900.0)
+                        }
                         text {
-                            font_size: 16.0
-                            color: tokens.get_palette().get_foreground()
+                            style: {
+                                font_size: 16.0
+                                color: tokens.get_palette().get_foreground()
+                            }
                             { label }
                         }
                     }
@@ -1622,11 +1654,15 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                     .map(|idx: usize| {
                         view! {
                             row {
-                                width: Length::Percent(100.0)
-                                height: Length::Px(32.0)
-                                background: tok.get_palette().get_card()
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    height: Length::Px(32.0)
+                                    background: tok.get_palette().get_card()
+                                }
                                 text {
-                                    color: tok.get_palette().get_foreground()
+                                    style: {
+                                        color: tok.get_palette().get_foreground()
+                                    }
                                     { format!("/c row {}", idx) }
                                 }
                             }
@@ -1635,8 +1671,10 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                     .collect();
                 view! {
                     column {
-                        width: Length::Percent(100.0)
-                        gap: 4.0
+                        style: {
+                            width: Length::Percent(100.0)
+                            gap: 4.0
+                        }
                         ..rows
                     }
                 }
@@ -1661,11 +1699,15 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                     .map(|idx: usize| {
                         view! {
                             row {
-                                width: Length::Percent(100.0)
-                                height: Length::Px(32.0)
-                                background: tok.get_palette().get_card()
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    height: Length::Px(32.0)
+                                    background: tok.get_palette().get_card()
+                                }
                                 text {
-                                    color: tok.get_palette().get_foreground()
+                                    style: {
+                                        color: tok.get_palette().get_foreground()
+                                    }
                                     { format!("{} row {}", m.get_path(), idx) }
                                 }
                             }
@@ -1674,8 +1716,10 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                     .collect();
                 view! {
                     column {
-                        width: Length::Percent(100.0)
-                        gap: 4.0
+                        style: {
+                            width: Length::Percent(100.0)
+                            gap: 4.0
+                        }
                         ..rows
                     }
                 }
@@ -1823,8 +1867,10 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
     let _: NodeId = app.mount(move || {
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(12.0)
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(12.0)
+                }
                 EuvCodeBlock {
                     code: sample_code
                     tokens: tokens
@@ -2108,10 +2154,12 @@ fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
     let _: NodeId = app.mount(move || {
         view! {
             scroll {
-                style: Style::default().column()
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    Style::default().column()
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 EuvCard {
                     title: "Selectable Card".to_string()
                     tokens: tokens
@@ -2194,7 +2242,9 @@ fn bottom_nav_uses_disciplined_radii_and_slides_active_indicator() {
         };
         let body: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                }
                 text { "Dock Test" }
             }
         };
@@ -2361,7 +2411,9 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
         };
         let body: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                }
                 text { "Theme Switch Body" }
             }
         };
@@ -2444,8 +2496,10 @@ fn mermaid_state_cycle_and_markdown_heading_emoji_and_def_list_render_cleanly() 
     let _: NodeId = app.mount(move || {
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 EuvMermaid {
                     source: state_src.to_string()
                     tokens: tokens
@@ -2563,7 +2617,9 @@ impl AppearTrackedPage {
         let title: String = self.label.clone();
         view! {
             column {
-                width: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                }
                 text {
                     { title }
                 }
@@ -2785,8 +2841,10 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
         };
         let main_col: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 EuvButton {
                     label: "UnderlyingPing".to_string()
                     tokens: tokens
@@ -3022,7 +3080,9 @@ fn reactive_safe_area_updates_app_shell_header_and_content_on_atomic_island_chan
         };
         let content: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                }
                 text {
                     "SafeAreaMarker"
                 }
@@ -3098,8 +3158,10 @@ fn rapid_overlays_and_interrupted_route_swipe_never_leave_ui_unclickable() {
             };
             view! {
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     EuvButton {
                         label: "ResponsiveTarget".to_string()
                         tokens: tokens
@@ -3143,8 +3205,10 @@ fn rapid_overlays_and_interrupted_route_swipe_never_leave_ui_unclickable() {
         let sheet_body: NodeId = view! { text { "SheetBody" } };
         view! {
             column {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                }
                 { outlet }
                 EuvModal {
                     open: modal_open
@@ -3308,8 +3372,10 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
             for i in 0..8usize {
                 let item: NodeId = view! {
                     text {
-                        font_size: 13.0
-                        color: tokens.get_palette().get_foreground()
+                        style: {
+                            font_size: 13.0
+                            color: tokens.get_palette().get_foreground()
+                        }
                         { format!("ScrollItem-{i}-wide-content-line-for-horizontal-clamp-check") }
                     }
                 };
@@ -3342,8 +3408,10 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
             );
             view! {
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
                     { code_a }
                     { code_b }
                     { md_table }
@@ -3355,10 +3423,14 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
         .route("/page-b", "PageB", move |_: &EuvRouteMatch| {
             view! {
                 column {
-                    width: Length::Percent(100.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
                     text {
-                        font_size: 14.0
-                        color: tokens.get_palette().get_foreground()
+                        style: {
+                            font_size: 14.0
+                            color: tokens.get_palette().get_foreground()
+                        }
                         { "Page B" }
                     }
                 }
@@ -3380,41 +3452,42 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
     assert_ne!(code_b_scroll, NodeId::default());
     assert_ne!(table_scroll, NodeId::default());
     assert_ne!(vscroll_node, NodeId::default());
-    let (stops_ok, code_a_pt, vscroll_pt): (bool, Point, Point) = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            let stop_a: bool = tree
-                .get_node(code_a_scroll)
-                .map(|n: &SceneNode| n.style_ref().get_paint().get_stop_scroll_propagation())
-                .unwrap_or(false);
-            let stop_b: bool = tree
-                .get_node(code_b_scroll)
-                .map(|n: &SceneNode| n.style_ref().get_paint().get_stop_scroll_propagation())
-                .unwrap_or(false);
-            let stop_t: bool = tree
-                .get_node(table_scroll)
-                .map(|n: &SceneNode| n.style_ref().get_paint().get_stop_scroll_propagation())
-                .unwrap_or(false);
-            let stop_v: bool = tree
-                .get_node(vscroll_node)
-                .map(|n: &SceneNode| n.style_ref().get_paint().get_stop_scroll_propagation())
-                .unwrap_or(false);
-            let ca_b: Rect = tree.node_screen_bounds(code_a_scroll).unwrap_or_default();
-            let vs_b: Rect = tree.node_screen_bounds(vscroll_node).unwrap_or_default();
-            (
-                stop_a && stop_b && stop_t && stop_v,
-                Point::new(
-                    ca_b.get_x() + ca_b.get_width() * 0.5,
-                    ca_b.get_y() + ca_b.get_height() * 0.5,
-                ),
-                Point::new(
-                    vs_b.get_x() + vs_b.get_width() * 0.5,
-                    vs_b.get_y() + vs_b.get_height() * 0.5,
-                ),
-            )
-        },
-        (false, Point::default(), Point::default()),
-    );
-    assert!(stops_ok);
+    let (chaining_enabled, code_a_pt, vscroll_pt): (bool, Point, Point) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let stop_a: bool = tree
+                    .get_node(code_a_scroll)
+                    .map(|n: &SceneNode| n.style_ref().get_paint().get_stop_scroll_propagation())
+                    .unwrap_or(true);
+                let stop_b: bool = tree
+                    .get_node(code_b_scroll)
+                    .map(|n: &SceneNode| n.style_ref().get_paint().get_stop_scroll_propagation())
+                    .unwrap_or(true);
+                let stop_t: bool = tree
+                    .get_node(table_scroll)
+                    .map(|n: &SceneNode| n.style_ref().get_paint().get_stop_scroll_propagation())
+                    .unwrap_or(true);
+                let stop_v: bool = tree
+                    .get_node(vscroll_node)
+                    .map(|n: &SceneNode| n.style_ref().get_paint().get_stop_scroll_propagation())
+                    .unwrap_or(true);
+                let ca_b: Rect = tree.node_screen_bounds(code_a_scroll).unwrap_or_default();
+                let vs_b: Rect = tree.node_screen_bounds(vscroll_node).unwrap_or_default();
+                (
+                    !stop_a && !stop_b && !stop_t && !stop_v,
+                    Point::new(
+                        ca_b.get_x() + ca_b.get_width() * 0.5,
+                        ca_b.get_y() + ca_b.get_height() * 0.5,
+                    ),
+                    Point::new(
+                        vs_b.get_x() + vs_b.get_width() * 0.5,
+                        vs_b.get_y() + vs_b.get_height() * 0.5,
+                    ),
+                )
+            },
+            (false, Point::default(), Point::default()),
+        );
+    assert!(chaining_enabled);
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
@@ -3587,34 +3660,48 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
         let mut probe_b: NodeId = NodeId::default();
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
                 column {
-                    width: Length::Px(360.0)
+                    style: {
+                        width: Length::Px(360.0)
+                    }
                     { narrow_row_id }
                 }
                 column {
-                    width: Length::Px(360.0)
+                    style: {
+                        width: Length::Px(360.0)
+                    }
                     { group_id }
                 }
                 column {
-                    width: Length::Px(720.0)
+                    style: {
+                        width: Length::Px(720.0)
+                    }
                     { wide_row_id }
                 }
                 row {
-                    width: Length::Px(360.0)
-                    flex_wrap: FlexWrap::Wrap
-                    gap: 8.0
+                    style: {
+                        width: Length::Px(360.0)
+                        flex_wrap: FlexWrap::Wrap
+                        gap: 8.0
+                    }
                     view {
-                        min_width: Length::Px(100.0)
-                        height: Length::Px(24.0)
-                        flex_grow: 1.0
+                        style: {
+                            min_width: Length::Px(100.0)
+                            height: Length::Px(24.0)
+                            flex_grow: 1.0
+                        }
                     }
                     view {
                         node_ref: probe_b
-                        min_width: Length::Px(100.0)
-                        height: Length::Px(24.0)
-                        flex_grow: 1.0
+                        style: {
+                            min_width: Length::Px(100.0)
+                            height: Length::Px(24.0)
+                            flex_grow: 1.0
+                        }
                     }
                 }
             }
@@ -3701,4 +3788,547 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
     let g_r2_right: f32 = group_rects[4].get_x() + group_rects[4].get_width();
     assert!((g_r1_right - 356.0).abs() <= 2.0);
     assert!((g_r2_right - 356.0).abs() <= 2.0);
+}
+
+fn inspect_bottom_nav_geometry(app: &App) -> (Rect, Option<(Rect, f32, Display)>, Vec<Rect>) {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut dock_rect: Rect = Rect::default();
+            let mut ind_info: Option<(Rect, f32, Display)> = None;
+            let mut tabs: Vec<Rect> = Vec::new();
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let lay: LayoutStyle = n.style_ref().get_layout();
+                let b: Rect = tree
+                    .node_screen_bounds(nid)
+                    .unwrap_or_else(|| n.get_layout_box().get_bounds());
+                if lay.get_position() == Position::Fixed
+                    && lay.get_z_index() == Z_INDEX_CHROME
+                    && (b.get_height() - 60.0).abs() < 1.5
+                {
+                    dock_rect = b;
+                }
+                if lay.get_position() == Position::Absolute
+                    && lay.get_z_index() == 0
+                    && ((b.get_height() - 46.0).abs() < 1.5 || lay.get_display() == Display::None)
+                    && lay.get_height() == Length::Px(46.0)
+                {
+                    let tx: f32 = n.style_ref().get_paint().get_transform().get_translate_x();
+                    ind_info = Some((b, tx, lay.get_display()));
+                }
+                if lay.get_z_index() == 1
+                    && lay.get_height() == Length::Px(46.0)
+                    && b.get_width() > 10.0
+                {
+                    tabs.push(b);
+                }
+            }
+            tabs.sort_by(|a: &Rect, b: &Rect| a.get_x().total_cmp(&b.get_x()));
+            (dock_rect, ind_info, tabs)
+        },
+        (Rect::default(), None, Vec::new()),
+    )
+}
+
+fn assert_pill_aligned_to_tab(app: &App, expected_tab_idx: usize, vp_w: f32) {
+    let (dock, ind_opt, tabs): (Rect, Option<(Rect, f32, Display)>, Vec<Rect>) =
+        inspect_bottom_nav_geometry(app);
+    assert_eq!(tabs.len(), 5);
+    assert!(dock.get_x() >= 0.0);
+    assert!(dock.right() <= vp_w + 0.5);
+    let (ind, tx, disp): (Rect, f32, Display) =
+        ind_opt.expect("active indicator node must exist in bottom nav");
+    assert_eq!(disp, Display::Flex);
+    assert!(tx.abs() <= 0.5);
+    let tab: Rect = tabs[expected_tab_idx];
+    assert!((ind.get_x() - tab.get_x()).abs() <= 0.5);
+    assert!((ind.get_width() - tab.get_width()).abs() <= 0.5);
+    assert!((ind.get_y() - tab.get_y()).abs() <= 0.5);
+    assert!((ind.get_height() - tab.get_height()).abs() <= 0.5);
+    assert!(ind.get_x() >= dock.get_x() - 0.5);
+    assert!(ind.right() <= dock.right() + 0.5);
+}
+
+#[test]
+fn bottom_nav_resize_orientation_dpr_and_safe_area_keep_active_pill_locked_with_zero_drift() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route: Signal<String> = Signal::new("/stress".to_string());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(360, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let nav: NodeId = view! {
+            EuvSidebarNav {
+                items: vec![EuvNavItem::new("/".to_string(), "Home".to_string())]
+                active_route: route
+                tokens: tokens
+            }
+        };
+        let bottom: NodeId = view! {
+            EuvBottomNav {
+                items: vec![
+                    EuvNavItem::new("/".to_string(), "Home".to_string()),
+                    EuvNavItem::new("/markdown".to_string(), "Docs".to_string()),
+                    EuvNavItem::new("/lab".to_string(), "Cases".to_string()),
+                    EuvNavItem::new("/stress".to_string(), "Stress".to_string()),
+                    EuvNavItem::new("/game3d".to_string(), "3D".to_string()),
+                ]
+                active_route: route
+                tokens: tokens
+            }
+        };
+        let body: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                }
+                text { "Resize Regression" }
+            }
+        };
+        view! {
+            EuvAppShell {
+                brand: "Dock".to_string()
+                sidebar: nav
+                main_content: body
+                tokens: tokens
+                route: route
+                bottom_nav: bottom
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_pill_aligned_to_tab(&app, 3, 360.0);
+    let resize_steps: [(u32, u32, f32, usize); 7] = [
+        (480, 800, 1.0, 3),
+        (768, 1024, 2.0, 3),
+        (1280, 800, 2.0, 3),
+        (360, 800, 3.0, 3),
+        (390, 844, 3.0, 3),
+        (844, 390, 3.0, 3),
+        (360, 800, 1.0, 3),
+    ];
+    for (w, h, dpr, idx) in resize_steps.iter().copied() {
+        app.queue_window_command(WindowCommand::SetSize(wid, w, h));
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, dpr));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_pill_aligned_to_tab(&app, idx, w as f32);
+    }
+    let route_checks: [(&str, usize, u32, u32); 5] = [
+        ("/", 0, 480, 800),
+        ("/game3d", 4, 1280, 800),
+        ("/lab", 2, 768, 1024),
+        ("/markdown", 1, 360, 800),
+        ("/game3d", 4, 360, 800),
+    ];
+    for (path, tab_idx, w, h) in route_checks.iter().copied() {
+        let _: bool = route.set_if_changed(path.to_string());
+        for _ in 0..30 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        app.queue_window_command(WindowCommand::SetSize(wid, w, h));
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, 2.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_pill_aligned_to_tab(&app, tab_idx, w as f32);
+    }
+    let _: bool = route.set_if_changed("/".to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_pill_aligned_to_tab(&app, 0, 1280.0);
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(59.0, 34.0, 24.0, 24.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_pill_aligned_to_tab(&app, 0, 1280.0);
+    let _: bool = route.set_if_changed("/overlays".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let (_, hidden_opt, _): (Rect, Option<(Rect, f32, Display)>, Vec<Rect>) =
+        inspect_bottom_nav_geometry(&app);
+    let (_, _, hidden_disp): (Rect, f32, Display) =
+        hidden_opt.expect("indicator node must remain alive when hidden");
+    assert_eq!(hidden_disp, Display::None);
+    let _: bool = route.set_if_changed("/lab".to_string());
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_pill_aligned_to_tab(&app, 2, 1280.0);
+}
+
+#[test]
+fn standalone_bottom_nav_tabs_segmented_drawer_and_sheet_resize_without_drift_or_jitter() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route: Signal<String> = Signal::new("/b".to_string());
+    let box_w: Signal<f32> = Signal::new(300.0);
+    let tab_active: Signal<usize> = Signal::new(0);
+    let seg_active: Signal<usize> = Signal::new(0);
+    let drawer_open: Signal<bool> = Signal::new(true);
+    let sheet_open: Signal<bool> = Signal::new(true);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(420, 760).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let host_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let tabs_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let seg_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let host_c: Rc<Cell<NodeId>> = Rc::clone(&host_ref);
+    let tabs_c: Rc<Cell<NodeId>> = Rc::clone(&tabs_ref);
+    let seg_c: Rc<Cell<NodeId>> = Rc::clone(&seg_ref);
+    let _: NodeId = app.mount(move || {
+        let host_style = move || -> Style {
+            Style::default()
+                .row()
+                .width(Length::Px(box_w.get()))
+                .height(Length::Px(60.0))
+        };
+        let tabs_node: NodeId = view! {
+            EuvTabs {
+                labels: vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()]
+                active: tab_active
+                tokens: tokens
+            }
+        };
+        let seg_node: NodeId = view! {
+            EuvSegmented {
+                options: vec!["One".to_string(), "Two".to_string(), "Three".to_string()]
+                selected: seg_active
+                tokens: tokens
+            }
+        };
+        let drawer_body: NodeId = view! { text { "Drawer content" } };
+        let sheet_body: NodeId = view! { text { "Sheet content" } };
+        tabs_c.set(tabs_node);
+        seg_c.set(seg_node);
+        let mut host_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
+                row {
+                    node_ref: host_id
+                    bind_style: host_style
+                    EuvBottomNav {
+                        items: vec![
+                            EuvNavItem::new("/a".to_string(), "A".to_string()),
+                            EuvNavItem::new("/b".to_string(), "B".to_string()),
+                            EuvNavItem::new("/c".to_string(), "C".to_string()),
+                        ]
+                        active_route: route
+                        tokens: tokens
+                    }
+                }
+                { tabs_node }
+                { seg_node }
+                EuvDrawer {
+                    open: drawer_open
+                    title: "Drawer".to_string()
+                    body: drawer_body
+                    tokens: tokens
+                }
+                EuvSheet {
+                    open: sheet_open
+                    title: "Sheet".to_string()
+                    body: sheet_body
+                    tokens: tokens
+                }
+            }
+        };
+        host_c.set(host_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    for next_w in [300.0_f32, 520.0, 260.0, 400.0].iter().copied() {
+        let _: bool = box_w.set_if_changed(next_w);
+        let _: FrameStats = app.step_frame().unwrap();
+        let (ind_opt, tabs): (Option<Rect>, Vec<Rect>) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut ind: Option<Rect> = None;
+                let mut t_list: Vec<Rect> = Vec::new();
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    let b: Rect = tree
+                        .node_screen_bounds(nid)
+                        .unwrap_or_else(|| n.get_layout_box().get_bounds());
+                    if lay.get_position() == Position::Absolute
+                        && lay.get_z_index() == 0
+                        && lay.get_height() == Length::Px(46.0)
+                    {
+                        ind = Some(b);
+                    }
+                    if lay.get_z_index() == 1
+                        && lay.get_height() == Length::Px(46.0)
+                        && b.get_width() > 10.0
+                    {
+                        t_list.push(b);
+                    }
+                }
+                t_list.sort_by(|a: &Rect, b: &Rect| a.get_x().total_cmp(&b.get_x()));
+                (ind, t_list)
+            },
+            (None, Vec::new()),
+        );
+        assert_eq!(tabs.len(), 3);
+        let ind: Rect = ind_opt.expect("standalone bottom nav indicator must exist");
+        assert!((ind.get_x() - tabs[1].get_x()).abs() <= 0.5);
+        assert!((ind.get_width() - tabs[1].get_width()).abs() <= 0.5);
+    }
+    fn read_child_widths(a: &App, parent: NodeId) -> Vec<f32> {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(parent)
+                    .map(|n: &SceneNode| {
+                        n.get_children()
+                            .iter()
+                            .filter_map(|&cid: &NodeId| {
+                                tree.get_node(cid).map(|c: &SceneNode| {
+                                    c.get_layout_box().get_bounds().get_width()
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            },
+            Vec::new(),
+        )
+    }
+    let tabs_w0: Vec<f32> = read_child_widths(&app, tabs_ref.get());
+    let seg_w0: Vec<f32> = read_child_widths(&app, seg_ref.get());
+    let _: bool = tab_active.set_if_changed(2);
+    let _: bool = seg_active.set_if_changed(2);
+    let _: FrameStats = app.step_frame().unwrap();
+    let tabs_w1: Vec<f32> = read_child_widths(&app, tabs_ref.get());
+    let seg_w1: Vec<f32> = read_child_widths(&app, seg_ref.get());
+    assert_eq!(tabs_w0.len(), 3);
+    assert_eq!(seg_w0.len(), 3);
+    for idx in 0..3 {
+        assert!((tabs_w0[idx] - tabs_w1[idx]).abs() <= 0.1);
+        assert!((seg_w0[idx] - seg_w1[idx]).abs() <= 0.1);
+    }
+    app.queue_window_command(WindowCommand::SetSize(wid, 960, 620));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 960, 620, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_ne!(host_ref.get(), NodeId::default());
+}
+
+#[test]
+fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let page_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let code_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let table_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let short_area_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let short_vlist_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let long_vlist_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let slider_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let long_scroll_sig: Signal<f32> = Signal::new(0.0);
+    let short_scroll_sig: Signal<f32> = Signal::new(0.0);
+    let slider_sig: Signal<f32> = Signal::new(40.0);
+    let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_ref);
+    let code_c: Rc<Cell<NodeId>> = Rc::clone(&code_ref);
+    let table_c: Rc<Cell<NodeId>> = Rc::clone(&table_ref);
+    let sa_c: Rc<Cell<NodeId>> = Rc::clone(&short_area_ref);
+    let sv_c: Rc<Cell<NodeId>> = Rc::clone(&short_vlist_ref);
+    let lv_c: Rc<Cell<NodeId>> = Rc::clone(&long_vlist_ref);
+    let sl_c: Rc<Cell<NodeId>> = Rc::clone(&slider_ref);
+    let _: NodeId = app.mount(move || {
+        let wide_code: String =
+            "let scroll_chain_probe: usize = compute_wide_horizontal_code_block_sample(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);"
+                .to_string();
+        let code_block: NodeId = EuvCodeBlock::new(wide_code, tokens).language("rs").mount();
+        let md_table: NodeId = EuvMarkdownTable::new(
+            vec![
+                "ColA".to_string(),
+                "ColB".to_string(),
+                "ColC".to_string(),
+                "ColD".to_string(),
+                "ColE".to_string(),
+                "ColF".to_string(),
+            ],
+            vec![EuvMarkdownAlign::Left; 6],
+            vec![vec![
+                "1".to_string(),
+                "2".to_string(),
+                "3".to_string(),
+                "4".to_string(),
+                "5".to_string(),
+                "6".to_string(),
+            ]],
+            tokens,
+        )
+        .mount();
+        let short_area: NodeId = EuvScrollArea::new(120.0, tokens)
+            .child(view! { text { "Only one short line" } })
+            .mount();
+        let short_vlist: NodeId = EuvVirtualList::new(2, 24.0, short_scroll_sig, tokens)
+            .viewport_height(100.0)
+            .mount_with_handle(move |i: usize| {
+                view! {
+                    row {
+                        style: {
+                            height: Length::Px(24.0)
+                        }
+                        text { { format!("ShortRow {i}") } }
+                    }
+                }
+            })
+            .root();
+        let long_vlist: NodeId = EuvVirtualList::new(10, 24.0, long_scroll_sig, tokens)
+            .viewport_height(120.0)
+            .mount_with_handle(move |i: usize| {
+                view! {
+                    row {
+                        style: {
+                            height: Length::Px(24.0)
+                        }
+                        text { { format!("LongRow {i}") } }
+                    }
+                }
+            })
+            .root();
+        let slider: NodeId = view! {
+            EuvSlider {
+                value: slider_sig
+                min: 0.0
+                max: 100.0
+                tokens: tokens
+            }
+        };
+        let mut page_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            scroll {
+                node_ref: page_id
+                style: {
+                    Style::default().column()
+                    width: Length::Px(390.0)
+                    height: Length::Px(640.0)
+                    gap: SPACE_SM
+                }
+                { code_block }
+                { md_table }
+                { short_area }
+                { short_vlist }
+                { long_vlist }
+                { slider }
+                view {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1200.0)
+                    }
+                }
+            }
+        };
+        page_c.set(page_id);
+        code_c.set(code_block);
+        table_c.set(md_table);
+        sa_c.set(short_area);
+        sv_c.set(short_vlist);
+        lv_c.set(long_vlist);
+        sl_c.set(slider);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_id: NodeId = page_ref.get();
+    fn node_center(a: &App, id: NodeId) -> Point {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let b: Rect = tree.node_screen_bounds(id).unwrap_or_default();
+                Point::new(
+                    b.get_x() + b.get_width() * 0.5,
+                    b.get_y() + b.get_height() * 0.5,
+                )
+            },
+            Point::default(),
+        )
+    }
+    fn page_y(a: &App, page_id: NodeId) -> f32 {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(page_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y()
+            },
+            0.0,
+        )
+    }
+    let targets: [NodeId; 5] = [
+        code_ref.get(),
+        table_ref.get(),
+        short_area_ref.get(),
+        short_vlist_ref.get(),
+        slider_ref.get(),
+    ];
+    for target in targets.iter().copied() {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(page_id, Point::default());
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().unwrap();
+        let pt: Point = node_center(&app, target);
+        assert!(pt.get_y() > 0.0 && pt.get_y() < 640.0);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 45.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(page_y(&app, page_id) >= 40.0);
+    }
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_id, Point::new(0.0, 50.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let lv_pt: Point = node_center(&app, long_vlist_ref.get());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(lv_pt.get_x(), lv_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -25.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(long_scroll_sig.get_untracked().abs() <= 0.5);
+    assert!((page_y(&app, page_id) - 25.0).abs() <= 0.5);
+    let lv_pt2: Point = node_center(&app, long_vlist_ref.get());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(lv_pt2.get_x(), lv_pt2.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 60.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!((long_scroll_sig.get_untracked() - 60.0).abs() <= 1.0);
+    assert!((page_y(&app, page_id) - 25.0).abs() <= 0.5);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 200.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(long_scroll_sig.get_untracked() >= 118.0);
+    assert!(page_y(&app, page_id) >= 140.0);
 }

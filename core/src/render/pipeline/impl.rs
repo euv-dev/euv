@@ -112,7 +112,7 @@ impl Renderer {
     ) -> Self {
         let (active_mode, active_backend): (RenderMode, GraphicsBackend) =
             Self::resolve_mode_and_backend(platform, capabilities, config);
-        let readback_mirror: bool = true;
+        let readback_mirror: bool = !config.get_direct_gpu_present();
         let compute_pixel_hash: bool =
             platform == PlatformKind::Headless || active_backend == GraphicsBackend::Headless;
         let font_provider: NativeSystemFont = if platform == PlatformKind::Headless {
@@ -138,6 +138,8 @@ impl Renderer {
         } else {
             (1, 1)
         };
+        let semantics: RenderSemanticsContract =
+            RenderSemanticsContract::from_render_config(config, 1.0);
         Self {
             config,
             active_mode,
@@ -171,7 +173,134 @@ impl Renderer {
             last_hashed_mode: None,
             last_hashed_dims: (0, 0),
             last_stats: FrameStats::default(),
+            fallback_policy: FallbackPolicyEngine::with_display_hz(60.0, semantics),
+            composite_fast_path_frames: 0,
+            cpu_fallback_frames: 0,
         }
+    }
+
+    /// Enables or disables direct GPU rendering without steady-state CPU RGBA readback mirroring.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer.
+    /// - `bool` - `true` for GPU direct-draw (zero CPU RGBA mirror); `false` to enable software readback mirror.
+    pub fn set_direct_gpu_present(&mut self, enabled: bool) {
+        let mut cfg: RenderConfig = self.get_config();
+        cfg.set_direct_gpu_present(enabled);
+        self.set_config(cfg);
+        let Self {
+            hardware,
+            last_hashed_mode,
+            ..
+        } = self;
+        hardware.set_enable_readback(!enabled);
+        *last_hashed_mode = None;
+    }
+
+    /// Captures the active visual semantics contract verifying zero quality degradation across fallback transitions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    /// - `f32` - Active display scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `RenderSemanticsContract` - Immutable visual fidelity snapshot.
+    #[must_use]
+    pub fn semantics_contract(&self, scale_factor: f32) -> RenderSemanticsContract {
+        RenderSemanticsContract::from_render_config(self.get_config(), scale_factor)
+    }
+
+    /// Captures an on-demand CPU reference framebuffer for pixel-parity verification even while direct GPU draw is enabled.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer.
+    /// - `DamageRegion` - Damage region to rasterize into the reference framebuffer.
+    ///
+    /// # Returns
+    ///
+    /// - `&Framebuffer` - Rendered full-fidelity CPU reference RGBA8 framebuffer.
+    pub fn capture_reference_framebuffer(&mut self, damage: DamageRegion) -> &Framebuffer {
+        let Self {
+            active_mode,
+            software,
+            hardware,
+            hybrid,
+            display_list,
+            ..
+        } = self;
+        match *active_mode {
+            RenderMode::Software => {
+                let (_, _): (usize, usize) = software.render(display_list, damage);
+                software.get_framebuffer()
+            }
+            RenderMode::Hybrid => hybrid.get_software().get_framebuffer(),
+            RenderMode::Hardware | RenderMode::Auto => {
+                hardware.capture_reference_readback(display_list, damage)
+            }
+        }
+    }
+
+    /// Evaluates `trigger` through `FallbackPolicyEngine` and applies strictly non-degrading cache trimming or CPU reference switching.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer.
+    /// - `FallbackTrigger` - Runtime pressure, frame overrun, or GPU fault trigger.
+    /// - `u64` - Monotonic clock timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `FallbackAction` - Strictly non-degrading action applied.
+    pub fn apply_fallback_trigger(
+        &mut self,
+        trigger: FallbackTrigger,
+        now_ms: u64,
+    ) -> FallbackAction {
+        let action: FallbackAction = self
+            .get_mut_fallback_policy()
+            .evaluate_trigger(trigger, now_ms);
+        match action {
+            FallbackAction::TrimPrefetchAndColdCache { retain_ratio } => {
+                let Self {
+                    software,
+                    hardware,
+                    paint_fragment_cache,
+                    ..
+                } = self;
+                let _: usize = hardware.trim_gpu_caches(retain_ratio);
+                let budget: usize =
+                    ((GLYPH_ATLAS_DEFAULT_BUDGET_BYTES as f32) * retain_ratio.clamp(0.1, 1.0))
+                        .round()
+                        .max(GLYPH_ATLAS_MIN_BUDGET_BYTES as f32) as usize;
+                software.get_mut_glyph_atlas().set_memory_budget(budget);
+                hardware
+                    .get_mut_readback()
+                    .get_mut_glyph_atlas()
+                    .set_memory_budget(budget);
+                if retain_ratio <= FALLBACK_CRITICAL_RETAIN_RATIO + 0.01 {
+                    paint_fragment_cache.clear();
+                }
+            }
+            FallbackAction::SwitchToCpuReference { .. } => {
+                let mut next_cfg: RenderConfig = self.get_config();
+                next_cfg.set_mode(RenderMode::Software);
+                self.set_config(next_cfg);
+                self.set_active_mode(RenderMode::Software);
+                self.set_active_backend(GraphicsBackend::SoftwareCpu);
+                let Self {
+                    last_hashed_mode, ..
+                } = self;
+                *last_hashed_mode = None;
+            }
+            FallbackAction::None
+            | FallbackAction::AdjustPresentCadence { .. }
+            | FallbackAction::RouteLayerToCpuReference => {}
+        }
+        action
     }
 
     /// Resolves `(RenderMode, GraphicsBackend)` deterministically from platform capabilities and user preference.
@@ -191,15 +320,7 @@ impl Renderer {
         capabilities: PlatformCapabilities,
         config: RenderConfig,
     ) -> (RenderMode, GraphicsBackend) {
-        let default_gpu: GraphicsBackend = match platform {
-            PlatformKind::MacOs | PlatformKind::Ios | PlatformKind::IpadOs => {
-                GraphicsBackend::Metal
-            }
-            PlatformKind::Windows => GraphicsBackend::Direct3D12,
-            PlatformKind::Linux | PlatformKind::Android => GraphicsBackend::Vulkan,
-            PlatformKind::Web => GraphicsBackend::WebGpu,
-            PlatformKind::Headless => GraphicsBackend::Headless,
-        };
+        let default_gpu: GraphicsBackend = platform.default_graphics_backend();
         let mode: RenderMode = match config.get_mode() {
             RenderMode::Auto => {
                 if capabilities.get_hardware_gpu() {
@@ -212,7 +333,9 @@ impl Renderer {
         };
         let backend: GraphicsBackend = match mode {
             RenderMode::Software => match platform {
-                PlatformKind::Web => GraphicsBackend::Canvas2d,
+                PlatformKind::Web | PlatformKind::MiniApp | PlatformKind::QuickApp => {
+                    GraphicsBackend::Canvas2d
+                }
                 _ => GraphicsBackend::SoftwareCpu,
             },
             RenderMode::Hardware | RenderMode::Hybrid => {
@@ -281,7 +404,37 @@ impl Renderer {
         layout_stats: LayoutStats,
         damage: DamageRegion,
     ) -> Result<FrameStats, PlatformError> {
-        let scale: f32 = scale_factor.max(0.5);
+        let params: FrameRenderParams = FrameRenderParams::new(viewport)
+            .with_scale(scale_factor)
+            .with_clear(clear_color)
+            .with_layout_stats(layout_stats)
+            .with_damage(damage);
+        self.render_frame_composite_aware(tree, &params, false)
+    }
+
+    /// Compiles `tree` into a `DisplayList`, honoring composite-only fast paths and non-degrading CPU reference fallback on unsupported GPU effects.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer.
+    /// - `&SceneTree` - Laid-out scene tree.
+    /// - `&FrameRenderParams` - Viewport, DPI, clear color, layout stats, and damage bundle.
+    /// - `bool` - Whether only composite/scroll properties changed with zero layout or paint mutations.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Frame performance, direct-draw, fallback, and pixel-hash telemetry.
+    pub fn render_frame_composite_aware(
+        &mut self,
+        tree: &SceneTree,
+        params: &FrameRenderParams,
+        composite_only: bool,
+    ) -> Result<FrameStats, PlatformError> {
+        let viewport: Size = params.get_viewport();
+        let scale: f32 = params.get_scale_factor().max(0.5);
+        let clear_color: Color = params.get_clear_color();
+        let layout_stats: LayoutStats = params.get_layout_stats();
+        let damage: DamageRegion = params.get_damage();
         let phys_w: u32 = ((viewport.get_width() * scale).round() as u32).max(1);
         let phys_h: u32 = ((viewport.get_height() * scale).round() as u32).max(1);
         let phys_dims: (u32, u32) = (phys_w, phys_h);
@@ -299,6 +452,9 @@ impl Renderer {
             last_hashed_mode,
             last_hashed_dims,
             last_stats,
+            fallback_policy,
+            composite_fast_path_frames,
+            cpu_fallback_frames,
             ..
         } = self;
         let mode: RenderMode = *active_mode;
@@ -317,12 +473,20 @@ impl Renderer {
                 draw_batches: 0,
                 pixels_shaded: 0,
                 frame_hash: last_stats.get_frame_hash(),
+                composite_only: false,
+                gpu_direct_draw: false,
+                cpu_rgba_upload_bytes: 0,
+                submit_outcome: FrameSubmitOutcome::SkippedNoDamage,
             };
             *last_stats = stats;
             return Ok(stats);
         }
         let _: &PaintPass = paint_pass;
         let layout_changed: bool = layout_stats.get_nodes_computed() > 0;
+        let took_composite_fast_path: bool = composite_only && !layout_changed;
+        if took_composite_fast_path {
+            *composite_fast_path_frames = composite_fast_path_frames.saturating_add(1);
+        }
         PaintPass::build_retained(
             tree,
             viewport,
@@ -333,9 +497,16 @@ impl Renderer {
             paint_fragment_cache,
         );
         let cmd_count: usize = display_list.len();
+        let mut gpu_direct_draw: bool = false;
+        let cpu_rgba_upload_bytes: usize;
+        let mut effective_mode: RenderMode = mode;
+        let mut effective_backend: GraphicsBackend = backend;
         let (batches, pixels, hash): (usize, usize, u64) = match mode {
             RenderMode::Software => {
                 let (b, p): (usize, usize) = software.render(display_list, damage);
+                cpu_rgba_upload_bytes = (phys_w as usize)
+                    .saturating_mul(phys_h as usize)
+                    .saturating_mul(4);
                 let h: u64 = if p == 0 && hash_reusable {
                     last_stats.get_frame_hash()
                 } else if do_pixel_hash {
@@ -347,6 +518,9 @@ impl Renderer {
             }
             RenderMode::Hybrid => {
                 let (b, p): (usize, usize) = hybrid.render(display_list, damage)?;
+                cpu_rgba_upload_bytes = (phys_w as usize)
+                    .saturating_mul(phys_h as usize)
+                    .saturating_mul(4);
                 let h: u64 = if p == 0 && hash_reusable {
                     last_stats.get_frame_hash()
                 } else if do_pixel_hash {
@@ -357,34 +531,80 @@ impl Renderer {
                 (b, p, h)
             }
             RenderMode::Hardware | RenderMode::Auto => {
-                let (b, p): (usize, usize) = hardware.render(display_list, damage)?;
-                let h: u64 = if p == 0 && hash_reusable {
-                    last_stats.get_frame_hash()
-                } else if hardware.get_enable_readback() {
-                    if do_pixel_hash {
-                        hardware.get_readback().get_framebuffer().fnv1a_hash()
-                    } else {
-                        display_list.fast_hash()
+                match hardware.render(display_list, damage) {
+                    Ok((b, p)) => {
+                        if hardware.get_has_unsupported_effect() {
+                            let _: FallbackAction = fallback_policy.evaluate_trigger(
+                                FallbackTrigger::MissingGpuEffectPath { isolatable: false },
+                                0,
+                            );
+                            *cpu_fallback_frames = cpu_fallback_frames.saturating_add(1);
+                            let (sb, sp): (usize, usize) = software.render(display_list, damage);
+                            effective_mode = RenderMode::Software;
+                            effective_backend = GraphicsBackend::SoftwareCpu;
+                            cpu_rgba_upload_bytes = (phys_w as usize)
+                                .saturating_mul(phys_h as usize)
+                                .saturating_mul(4);
+                            let h: u64 = if do_pixel_hash {
+                                software.get_framebuffer().fnv1a_hash()
+                            } else {
+                                display_list.fast_hash()
+                            };
+                            (sb, sp, h)
+                        } else {
+                            gpu_direct_draw = !hardware.get_enable_readback();
+                            cpu_rgba_upload_bytes = hardware.get_last_cpu_rgba_upload_bytes();
+                            let h: u64 = if p == 0 && hash_reusable {
+                                last_stats.get_frame_hash()
+                            } else if hardware.get_enable_readback() {
+                                if do_pixel_hash {
+                                    hardware.get_readback().get_framebuffer().fnv1a_hash()
+                                } else {
+                                    display_list.fast_hash()
+                                }
+                            } else {
+                                hardware.batch_hash()
+                            };
+                            (b, p, h)
+                        }
                     }
-                } else {
-                    hardware.batch_hash()
-                };
-                (b, p, h)
+                    Err(_) => {
+                        let _: FallbackAction =
+                            fallback_policy.evaluate_trigger(FallbackTrigger::DeviceLost, 0);
+                        *cpu_fallback_frames = cpu_fallback_frames.saturating_add(1);
+                        let (sb, sp): (usize, usize) = software.render(display_list, damage);
+                        effective_mode = RenderMode::Software;
+                        effective_backend = GraphicsBackend::SoftwareCpu;
+                        cpu_rgba_upload_bytes = (phys_w as usize)
+                            .saturating_mul(phys_h as usize)
+                            .saturating_mul(4);
+                        let h: u64 = if do_pixel_hash {
+                            software.get_framebuffer().fnv1a_hash()
+                        } else {
+                            display_list.fast_hash()
+                        };
+                        (sb, sp, h)
+                    }
+                }
             }
         };
-        *last_hashed_mode = Some(mode);
+        *last_hashed_mode = Some(effective_mode);
         *last_hashed_dims = phys_dims;
         *frame_index = frame_index.wrapping_add(1);
         let stats: FrameStats = FrameStats {
             frame_index: *frame_index,
-            active_mode: mode,
-            active_backend: backend,
+            active_mode: effective_mode,
+            active_backend: effective_backend,
             layout_nodes: layout_stats.get_nodes_computed(),
             layout_skipped: layout_stats.get_subtrees_skipped(),
             draw_commands: cmd_count,
             draw_batches: batches,
             pixels_shaded: pixels,
             frame_hash: hash,
+            composite_only: took_composite_fast_path,
+            gpu_direct_draw,
+            cpu_rgba_upload_bytes,
+            submit_outcome: FrameSubmitOutcome::Submitted,
         };
         *last_stats = stats;
         Ok(stats)
@@ -434,6 +654,10 @@ impl Renderer {
         stats.set_layout_nodes(0);
         stats.set_draw_batches(0);
         stats.set_pixels_shaded(0);
+        stats.set_composite_only(false);
+        stats.set_gpu_direct_draw(false);
+        stats.set_cpu_rgba_upload_bytes(0);
+        stats.set_submit_outcome(FrameSubmitOutcome::SkippedNoDamage);
         self.set_last_stats(stats);
         stats
     }

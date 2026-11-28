@@ -28,8 +28,6 @@ pub use {
     scene::*, style::*, system::*, window::*,
 };
 
-#[cfg(target_os = "linux")]
-use std::env;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
 use std::ffi::CStr;
 #[cfg(unix)]
@@ -42,17 +40,21 @@ use std::ffi::c_void;
 use std::mem::size_of;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::mem::size_of_val;
+#[cfg(unix)]
+use std::mem::zeroed;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use std::path::Path;
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", windows))]
 use std::ptr::null;
+#[cfg(target_arch = "wasm32")]
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::{
     any::{Any, TypeId},
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     error::Error,
     f32::consts::{FRAC_PI_2, PI, SQRT_2, TAU},
     fmt::{self, Formatter},
@@ -64,17 +66,18 @@ use std::{
     rc::Rc,
     slice::from_raw_parts_mut,
     str::{Chars, from_utf8},
-    sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    fs,
+    env, fs,
     hint::spin_loop,
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     slice::from_raw_parts,
+    str::Lines,
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
-    thread::{Builder, JoinHandle, available_parallelism, sleep},
+    thread::{Builder, JoinHandle, available_parallelism, current, sleep},
     time::{Duration, Instant},
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]

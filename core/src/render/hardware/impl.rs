@@ -137,7 +137,62 @@ impl HardwareRenderer {
             last_uploaded_bytes: 0,
             readback: SoftwareRenderer::with_font_provider(width, height, config, font_provider),
             enable_readback,
+            resource_ring: GpuResourceRing::default(),
+            direct_gpu_frames: 0,
+            cpu_readback_frames: 0,
+            last_cpu_rgba_upload_bytes: 0,
+            has_unsupported_effect: false,
+            last_fence_id: 0,
         }
+    }
+
+    /// Captures an on-demand CPU reference framebuffer readback without enabling steady-state CPU mirroring.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hardware renderer.
+    /// - `&DisplayList` - Display list to rasterize through the CPU reference backend.
+    /// - `DamageRegion` - Damage region to rasterize.
+    ///
+    /// # Returns
+    ///
+    /// - `&Framebuffer` - Rendered reference RGBA8 framebuffer.
+    pub fn capture_reference_readback(
+        &mut self,
+        display_list: &DisplayList,
+        damage: DamageRegion,
+    ) -> &Framebuffer {
+        let (_, _): (usize, usize) = self.get_mut_readback().render(display_list, damage);
+        self.get_readback().get_framebuffer()
+    }
+
+    /// Signals completion of GPU submission `fence_id` to release staging ring slots and reclaim deferred resources.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hardware renderer.
+    /// - `u64` - Completed monotonic GPU fence identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of deferred GPU resources reclaimed.
+    pub fn complete_gpu_fence(&mut self, fence_id: u64) -> usize {
+        self.get_mut_resource_ring().complete_fence(fence_id)
+    }
+
+    /// Trims invisible persistent GPU scroll tile caches under memory pressure according to `retain_ratio`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hardware renderer.
+    /// - `f32` - Retained budget fraction in `(0.0..=1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of cold scroll tiles evicted to fence-deferred reclamation.
+    pub fn trim_gpu_caches(&mut self, retain_ratio: f32) -> usize {
+        self.get_mut_resource_ring()
+            .apply_retention_ratio(retain_ratio)
     }
 
     /// Returns latest-frame GPU batching and upload telemetry `(batches, coalesced_merges, culled_instances, uploaded_instances, uploaded_bytes)`.
@@ -315,10 +370,17 @@ impl HardwareRenderer {
             last_uploaded_bytes,
             readback,
             enable_readback,
+            resource_ring,
+            direct_gpu_frames,
+            cpu_readback_frames,
+            last_cpu_rgba_upload_bytes,
+            has_unsupported_effect,
+            last_fence_id,
         } = self;
         clip_stack.clear();
         clip_stack.push(full_entry);
         *active_batches = 0;
+        *has_unsupported_effect = false;
         let mut tail_state: GpuBatchCoalesceState = GpuBatchCoalesceState::default();
         let mut coalesced_merges: usize = 0;
         let mut culled_instances: usize = 0;
@@ -507,6 +569,54 @@ impl HardwareRenderer {
                         stroke_or_blur: sigma,
                         angle_rad: pad,
                         kind: GpuPrimitiveKind::Shadow as u32,
+                        reserved: 0,
+                    };
+                    Self::push_instance_coalesced(
+                        batches,
+                        active_batches,
+                        &mut tail_state,
+                        clip_entry,
+                        inst,
+                        &mut coalesced_merges,
+                    );
+                    uploaded_instances += 1;
+                }
+                DrawCommand::BackdropBlur {
+                    rect,
+                    radius,
+                    blur_radius,
+                } => {
+                    *has_unsupported_effect = true;
+                    let snapped: Rect = snap_physical_rect(*rect, scale);
+                    let quad: [f32; 4] = [
+                        snapped.get_x(),
+                        snapped.get_y(),
+                        snapped.get_width(),
+                        snapped.get_height(),
+                    ];
+                    if !Self::quad_intersects_clip(quad, active_clip) {
+                        culled_instances += 1;
+                        continue;
+                    }
+                    let inst: GpuQuadInstance = GpuQuadInstance {
+                        rect: quad,
+                        clip: [
+                            active_clip.get_x(),
+                            active_clip.get_y(),
+                            active_clip.right(),
+                            active_clip.bottom(),
+                        ],
+                        color: [1.0, 1.0, 1.0, 1.0],
+                        secondary_color: [0.0; 4],
+                        radii: [
+                            radius.get_top_left() * scale,
+                            radius.get_top_right() * scale,
+                            radius.get_bottom_right() * scale,
+                            radius.get_bottom_left() * scale,
+                        ],
+                        stroke_or_blur: (*blur_radius * scale).clamp(0.5, 96.0),
+                        angle_rad: 0.0,
+                        kind: GpuPrimitiveKind::BackdropBlur as u32,
                         reserved: 0,
                     };
                     Self::push_instance_coalesced(
@@ -864,18 +974,48 @@ impl HardwareRenderer {
                 }
             }
         }
+        let upload_bytes: usize = uploaded_instances.saturating_mul(GPU_QUAD_INSTANCE_BYTES);
+        let acquired_fence: u64 = match resource_ring
+            .acquire_staging(upload_bytes, GpuUploadPriority::RequiredFrame)
+        {
+            GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
+            GpuRingAcquireResult::DeferredFrameRingFull
+            | GpuRingAcquireResult::DroppedPrefetchRingFull => {
+                let prev: u64 = resource_ring.get_completed_fence_id().saturating_add(1);
+                let _: usize = resource_ring.complete_fence(prev);
+                match resource_ring.acquire_staging(upload_bytes, GpuUploadPriority::RequiredFrame)
+                {
+                    GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
+                    GpuRingAcquireResult::DeferredFrameRingFull
+                    | GpuRingAcquireResult::DroppedPrefetchRingFull => {
+                        resource_ring.get_next_fence_id()
+                    }
+                }
+            }
+        };
         let active_slice: &[GpuBatch] = &batches[..(*active_batches).min(batches.len())];
         let submitted: usize = driver.submit_batches(phys_w, phys_h, clear_color, active_slice)?;
+        *last_fence_id = acquired_fence;
+        let retire_window: u64 = acquired_fence.saturating_sub(2);
+        if retire_window > 0 {
+            let _: usize = resource_ring.complete_fence(retire_window);
+        }
         *last_submitted_batches = submitted;
         *last_coalesced_merges = coalesced_merges;
         *last_culled_instances = culled_instances;
         *last_uploaded_instances = uploaded_instances;
-        *last_uploaded_bytes = uploaded_instances.saturating_mul(GPU_QUAD_INSTANCE_BYTES);
+        *last_uploaded_bytes = upload_bytes;
         let pixels: usize = if *enable_readback {
             let (_, px): (usize, usize) = readback.render(display_list, damage);
+            *cpu_readback_frames = cpu_readback_frames.saturating_add(1);
+            *last_cpu_rgba_upload_bytes = (phys_w as usize)
+                .saturating_mul(phys_h as usize)
+                .saturating_mul(4);
             px
         } else {
-            (phys_w as usize) * (phys_h as usize)
+            *direct_gpu_frames = direct_gpu_frames.saturating_add(1);
+            *last_cpu_rgba_upload_bytes = 0;
+            (phys_w as usize).saturating_mul(phys_h as usize)
         };
         Ok((submitted, pixels))
     }
@@ -899,25 +1039,34 @@ impl HardwareRenderer {
         coalesced_merges: &mut usize,
     ) {
         let scissor: Rect = clip_entry.scissor;
-        let inst_unclipped: bool = Self::quad_inside_rect(instance.rect, clip_entry.safe_inner);
+        let is_blur: bool = instance.kind == GpuPrimitiveKind::BackdropBlur as u32;
+        let inst_unclipped: bool =
+            !is_blur && Self::quad_inside_rect(instance.rect, clip_entry.safe_inner);
         let count: usize = *active_batches;
         if count > 0 {
             let last: &mut GpuBatch = &mut batches[count - 1];
             if last.get_instances().len() < MAX_QUADS_PER_BATCH {
                 let last_scissor: Rect = last.get_scissor();
-                if last_scissor == scissor {
+                let blur_boundary: bool = tail_state.has_backdrop_blur || is_blur;
+                if last_scissor == scissor && !blur_boundary {
                     last.get_mut_instances().push(instance);
                     tail_state.all_unclipped = tail_state.all_unclipped && inst_unclipped;
                     tail_state.bounds = Self::union_rect_quad(tail_state.bounds, instance.rect);
                     return;
                 }
-                if inst_unclipped && Self::quad_inside_rect(instance.rect, last_scissor) {
+                if !blur_boundary
+                    && inst_unclipped
+                    && Self::quad_inside_rect(instance.rect, last_scissor)
+                {
                     last.get_mut_instances().push(instance);
                     tail_state.bounds = Self::union_rect_quad(tail_state.bounds, instance.rect);
                     *coalesced_merges += 1;
                     return;
                 }
-                if tail_state.all_unclipped && Self::rect_inside_rect(tail_state.bounds, scissor) {
+                if !blur_boundary
+                    && tail_state.all_unclipped
+                    && Self::rect_inside_rect(tail_state.bounds, scissor)
+                {
                     last.set_scissor(scissor);
                     last.get_mut_instances().push(instance);
                     tail_state.all_unclipped = inst_unclipped;
@@ -940,6 +1089,7 @@ impl HardwareRenderer {
         }
         *active_batches = count + 1;
         tail_state.all_unclipped = inst_unclipped;
+        tail_state.has_backdrop_blur = is_blur;
         tail_state.bounds = Rect::new(
             instance.rect[0],
             instance.rect[1],

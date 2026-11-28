@@ -174,6 +174,83 @@ impl AiLayoutNode {
         test_id.as_deref()
     }
 
+    /// Returns the author or framework `component_key` if available.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Inspected layout node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Component identifier slice when present.
+    #[must_use]
+    pub fn component_key_value(&self) -> Option<&str> {
+        let Self { component_key, .. } = self;
+        component_key.as_deref()
+    }
+
+    /// Returns the stable business `row_key` if available.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Inspected layout node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Business row key slice when present.
+    #[must_use]
+    pub fn row_key_value(&self) -> Option<&str> {
+        let Self { row_key, .. } = self;
+        row_key.as_deref()
+    }
+
+    /// Returns the optional dev-only `file:line` source location if attached.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Inspected layout node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Source location slice when present.
+    #[must_use]
+    pub fn source_location_value(&self) -> Option<&str> {
+        let Self {
+            source_location, ..
+        } = self;
+        source_location.as_deref()
+    }
+
+    /// Returns the effective ancestor clip intersection rectangle if clipped.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Inspected layout node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiRect>` - Effective clip rectangle when present.
+    #[must_use]
+    pub fn clip_bounds_value(&self) -> Option<AiRect> {
+        let Self { clip_bounds, .. } = self;
+        *clip_bounds
+    }
+
+    /// Returns virtualized list metrics when this node hosts virtualized rows.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Inspected layout node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiVirtualListMeta>` - Virtual scroll metadata when configured.
+    #[must_use]
+    pub fn virtual_list_value(&self) -> Option<AiVirtualListMeta> {
+        let Self { virtual_list, .. } = self;
+        *virtual_list
+    }
+
     /// Collects all visible nodes matching `selector` in pre-order traversal.
     ///
     /// # Arguments
@@ -292,6 +369,367 @@ impl AiSameFrameCapture {
     pub fn rgba_fnv1a_value(&self) -> Option<u64> {
         let Self { rgba_fnv1a, .. } = self;
         *rgba_fnv1a
+    }
+}
+
+/// Optional field accessors for `AiRedactedRegion`.
+impl AiRedactedRegion {
+    /// Returns the optional stable semantic key of the redacted node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Redacted region reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Stable key slice when present.
+    #[must_use]
+    pub fn stable_key_value(&self) -> Option<&str> {
+        let Self { stable_key, .. } = self;
+        stable_key.as_deref()
+    }
+
+    /// Returns the optional author `test_id` of the redacted node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Redacted region reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Test identifier slice when present.
+    #[must_use]
+    pub fn test_id_value(&self) -> Option<&str> {
+        let Self { test_id, .. } = self;
+        test_id.as_deref()
+    }
+}
+
+/// Optional field accessors for `AiLogicalNode`.
+impl AiLogicalNode {
+    /// Returns the optional parent arena index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Logical node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Parent index when attached.
+    #[must_use]
+    pub fn parent_index_value(&self) -> Option<u32> {
+        let Self { parent_index, .. } = self;
+        *parent_index
+    }
+
+    /// Returns the optional resolved `test_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Logical node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Test ID slice when present.
+    #[must_use]
+    pub fn test_id_value(&self) -> Option<&str> {
+        let Self { test_id, .. } = self;
+        test_id.as_deref()
+    }
+
+    /// Returns the optional `component_key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Logical node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Component key slice when present.
+    #[must_use]
+    pub fn component_key_value(&self) -> Option<&str> {
+        let Self { component_key, .. } = self;
+        component_key.as_deref()
+    }
+
+    /// Returns the optional business `row_key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Logical node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Row key slice when present.
+    #[must_use]
+    pub fn row_key_value(&self) -> Option<&str> {
+        let Self { row_key, .. } = self;
+        row_key.as_deref()
+    }
+
+    /// Returns the optional dev source `file:line` location.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Logical node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Source location slice when present.
+    #[must_use]
+    pub fn source_location_value(&self) -> Option<&str> {
+        let Self {
+            source_location, ..
+        } = self;
+        source_location.as_deref()
+    }
+}
+
+/// Optional field accessors for `AiPaintNode`.
+impl AiPaintNode {
+    /// Returns the effective clip bounds if clipped.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Paint node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiRect>` - Clip bounds when present.
+    #[must_use]
+    pub fn clip_bounds_value(&self) -> Option<AiRect> {
+        let Self { clip_bounds, .. } = self;
+        *clip_bounds
+    }
+}
+
+/// Optional root payload accessor for `AiSubtreeResult`.
+impl AiSubtreeResult {
+    /// Returns the optional projected subtree root JSON value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Subtree result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Value>` - Projected root JSON when a subtree root matched.
+    #[must_use]
+    pub fn root_value(&self) -> Option<&Value> {
+        let Self { root, .. } = self;
+        root.as_ref()
+    }
+}
+
+/// Optional field accessors and readiness helpers for `AiActionabilityReport`.
+impl AiActionabilityReport {
+    /// Returns `true` when the target passed uniqueness, visibility, enabled, and hit-test checks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Actionability report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Overall actionable readiness flag.
+    #[must_use]
+    pub fn is_actionable(&self) -> bool {
+        self.get_unique()
+            && self.get_visible()
+            && self.get_enabled()
+            && self.get_hit_test_passed()
+            && !self.get_occluded()
+    }
+
+    /// Returns the optional target node arena index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Actionability report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Target arena index when uniquely resolved.
+    #[must_use]
+    pub fn target_node_index_value(&self) -> Option<u32> {
+        let Self {
+            target_node_index, ..
+        } = self;
+        *target_node_index
+    }
+
+    /// Returns the optional actual topmost hit node arena index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Actionability report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Hit node arena index.
+    #[must_use]
+    pub fn hit_node_index_value(&self) -> Option<u32> {
+        let Self { hit_node_index, .. } = self;
+        *hit_node_index
+    }
+
+    /// Returns the optional `test_id` of the hit/occluding node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Actionability report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Hit node test identifier slice.
+    #[must_use]
+    pub fn hit_test_id_value(&self) -> Option<&str> {
+        let Self { hit_test_id, .. } = self;
+        hit_test_id.as_deref()
+    }
+}
+
+/// Optional field accessors for `AiHitTestResult`.
+impl AiHitTestResult {
+    /// Returns the optional hit node arena index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hit test result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Hit node index when present.
+    #[must_use]
+    pub fn hit_node_index_value(&self) -> Option<u32> {
+        let Self { hit_node_index, .. } = self;
+        *hit_node_index
+    }
+
+    /// Returns the optional hit node role string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hit test result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Role slice when present.
+    #[must_use]
+    pub fn hit_role_value(&self) -> Option<&str> {
+        let Self { hit_role, .. } = self;
+        hit_role.as_deref()
+    }
+
+    /// Returns the optional redacted hit node text or input value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hit test result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Text slice when present.
+    #[must_use]
+    pub fn hit_text_value(&self) -> Option<&str> {
+        let Self { hit_text, .. } = self;
+        hit_text.as_deref()
+    }
+}
+
+/// Stateful incremental revision delta computation for `AiDeltaTracker`.
+impl AiDeltaTracker {
+    /// Computes an incremental delta since `since_revision` against the live scene, updating the cached baseline digest map.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable delta tracker.
+    /// - `&App` - Active application runtime.
+    /// - `u64` - Caller baseline scene revision.
+    /// - `&[String]` - Optional field projection whitelist applied to added and updated nodes.
+    ///
+    /// # Returns
+    ///
+    /// - `AiRevisionDelta` - Incremental delta (`requires_full_snapshot == true` if baseline revision was unknown or mismatched).
+    pub fn diff(&mut self, app: &App, since_revision: u64, fields: &[String]) -> AiRevisionDelta {
+        let frame_id: u64 = app.get_renderer().get_last_stats().get_frame_index();
+        let current_rev: u64 = app
+            .get_scene()
+            .with_read(SceneTree::get_revision, app.get_last_rendered_revision());
+        if since_revision == current_rev
+            && current_rev > 0
+            && self.get_last_revision() == current_rev
+        {
+            return AiRevisionDelta::new(
+                since_revision,
+                current_rev,
+                frame_id,
+                false,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            );
+        }
+        let baseline_matches: bool =
+            since_revision > 0 && self.get_last_revision() == since_revision;
+        let current_nodes: HashMap<u32, (AiNodeDigest, AiLayoutNode)> =
+            AiSchemaProtocol::collect_flat_node_digests(app);
+        if !baseline_matches {
+            let mut next_digests: HashMap<u32, AiNodeDigest> =
+                HashMap::with_capacity(current_nodes.len());
+            for (idx, (digest, _)) in current_nodes.into_iter() {
+                let _: Option<AiNodeDigest> = next_digests.insert(idx, digest);
+            }
+            self.set_last_revision(current_rev);
+            self.set_digests(next_digests);
+            return AiRevisionDelta::new(
+                since_revision,
+                current_rev,
+                frame_id,
+                true,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            );
+        }
+        let mut added: Vec<Value> = Vec::new();
+        let mut updated: Vec<Value> = Vec::new();
+        let mut removed: Vec<u32> = Vec::new();
+        let mut next_digests: HashMap<u32, AiNodeDigest> =
+            HashMap::with_capacity(current_nodes.len());
+        for old_idx in self.get_digests().keys().copied() {
+            if !current_nodes.contains_key(&old_idx) {
+                removed.push(old_idx);
+            }
+        }
+        removed.sort_unstable();
+        let mut sorted_ids: Vec<u32> = current_nodes.keys().copied().collect();
+        sorted_ids.sort_unstable();
+        for idx in sorted_ids.into_iter() {
+            if let Some((digest, node)) = current_nodes.get(&idx) {
+                match self.get_digests().get(&idx) {
+                    None => {
+                        added.push(AiSchemaProtocol::project_node_value(node, fields, false));
+                    }
+                    Some(prev) if prev != digest => {
+                        updated.push(AiSchemaProtocol::project_node_value(node, fields, false));
+                    }
+                    Some(_) => {}
+                }
+                let _: Option<AiNodeDigest> = next_digests.insert(idx, digest.clone());
+            }
+        }
+        self.set_last_revision(current_rev);
+        self.set_digests(next_digests);
+        AiRevisionDelta::new(
+            since_revision,
+            current_rev,
+            frame_id,
+            false,
+            added,
+            updated,
+            removed,
+        )
     }
 }
 
@@ -667,7 +1105,7 @@ impl AiSchemaProtocol {
         let b: u8 = color.get_b();
         let a: u8 = color.get_a();
         let buf: [u8; 9] = [
-            b'#',
+            ASCII_HASH_BYTE,
             HEX_LOWER_DIGITS[(r >> 4) as usize],
             HEX_LOWER_DIGITS[(r & 0x0f) as usize],
             HEX_LOWER_DIGITS[(g >> 4) as usize],
@@ -917,8 +1355,240 @@ impl AiSchemaProtocol {
             PlatformKind::MacOs => PLATFORM_MAC_OS,
             PlatformKind::Windows => PLATFORM_WINDOWS,
             PlatformKind::Linux => PLATFORM_LINUX,
+            PlatformKind::HarmonyOs => PLATFORM_HARMONY_OS,
+            PlatformKind::Wearable => PLATFORM_WEARABLE,
+            PlatformKind::MiniApp => PLATFORM_MINI_APP,
+            PlatformKind::QuickApp => PLATFORM_QUICK_APP,
+            PlatformKind::Terminal => PLATFORM_TERMINAL,
+            PlatformKind::TerminalCli => PLATFORM_TERMINAL_CLI,
             PlatformKind::Headless => PLATFORM_HEADLESS,
         }
+    }
+
+    /// Returns the static canonical label for a `FlexDirection`.
+    ///
+    /// # Arguments
+    ///
+    /// - `FlexDirection` - Flex main-axis direction.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn flex_direction_label(dir: FlexDirection) -> &'static str {
+        match dir {
+            FlexDirection::Row => FLEX_DIR_ROW,
+            FlexDirection::Column => FLEX_DIR_COLUMN,
+            FlexDirection::RowReverse => FLEX_DIR_ROW_REVERSE,
+            FlexDirection::ColumnReverse => FLEX_DIR_COLUMN_REVERSE,
+        }
+    }
+
+    /// Returns the static canonical label for a `FlexWrap`.
+    ///
+    /// # Arguments
+    ///
+    /// - `FlexWrap` - Flex wrap mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn flex_wrap_label(wrap: FlexWrap) -> &'static str {
+        match wrap {
+            FlexWrap::NoWrap => FLEX_WRAP_NO_WRAP,
+            FlexWrap::Wrap => FLEX_WRAP_WRAP,
+        }
+    }
+
+    /// Returns the static canonical label for a `JustifyContent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `JustifyContent` - Main-axis justification mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn justify_content_label(jc: JustifyContent) -> &'static str {
+        match jc {
+            JustifyContent::Start => JUSTIFY_START,
+            JustifyContent::Center => JUSTIFY_CENTER,
+            JustifyContent::End => JUSTIFY_END,
+            JustifyContent::SpaceBetween => JUSTIFY_SPACE_BETWEEN,
+            JustifyContent::SpaceAround => JUSTIFY_SPACE_AROUND,
+            JustifyContent::SpaceEvenly => JUSTIFY_SPACE_EVENLY,
+        }
+    }
+
+    /// Returns the static canonical label for an `AlignItems`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AlignItems` - Cross-axis alignment mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn align_items_label(ai: AlignItems) -> &'static str {
+        match ai {
+            AlignItems::Stretch => ALIGN_STRETCH,
+            AlignItems::Start => ALIGN_START,
+            AlignItems::Center => ALIGN_CENTER,
+            AlignItems::End => ALIGN_END,
+        }
+    }
+
+    /// Returns the static canonical label for an `AlignSelf`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AlignSelf` - Per-item cross-axis alignment override.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn align_self_label(als: AlignSelf) -> &'static str {
+        match als {
+            AlignSelf::Auto => ALIGN_AUTO,
+            AlignSelf::Stretch => ALIGN_STRETCH,
+            AlignSelf::Start => ALIGN_START,
+            AlignSelf::Center => ALIGN_CENTER,
+            AlignSelf::End => ALIGN_END,
+        }
+    }
+
+    /// Returns the static canonical label for a `FontFamily`.
+    ///
+    /// # Arguments
+    ///
+    /// - `FontFamily` - Semantic font family.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn font_family_label(family: FontFamily) -> &'static str {
+        match family {
+            FontFamily::Sans => FONT_FAMILY_SANS,
+            FontFamily::Monospace => FONT_FAMILY_MONOSPACE,
+            FontFamily::Serif => FONT_FAMILY_SERIF,
+        }
+    }
+
+    /// Returns the static canonical label for a `TextAlign`.
+    ///
+    /// # Arguments
+    ///
+    /// - `TextAlign` - Horizontal text alignment.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn text_align_label(align: TextAlign) -> &'static str {
+        match align {
+            TextAlign::Left => TEXT_ALIGN_LEFT,
+            TextAlign::Center => TEXT_ALIGN_CENTER,
+            TextAlign::Right => TEXT_ALIGN_RIGHT,
+        }
+    }
+
+    /// Returns the static canonical label for a `TextOverflow`.
+    ///
+    /// # Arguments
+    ///
+    /// - `TextOverflow` - Text wrapping or truncation mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn text_overflow_label(ov: TextOverflow) -> &'static str {
+        match ov {
+            TextOverflow::Wrap => TEXT_OVERFLOW_WRAP,
+            TextOverflow::Clip => TEXT_OVERFLOW_CLIP,
+            TextOverflow::Ellipsis => TEXT_OVERFLOW_ELLIPSIS,
+        }
+    }
+
+    /// Returns the static canonical label for a `PointerEvents` policy.
+    ///
+    /// # Arguments
+    ///
+    /// - `PointerEvents` - Hit-testing participation policy.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical label.
+    #[must_use]
+    fn pointer_events_label(pe: PointerEvents) -> &'static str {
+        match pe {
+            PointerEvents::Auto => POINTER_EVENTS_AUTO,
+            PointerEvents::None => POINTER_EVENTS_NONE,
+        }
+    }
+
+    /// Formats a `Length` constraint as a compact CSS-like diagnostic string.
+    ///
+    /// # Arguments
+    ///
+    /// - `Length` - Style length constraint.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted length string.
+    #[must_use]
+    fn format_length(len: Length) -> String {
+        match len {
+            Length::Auto => LENGTH_AUTO_LABEL.to_string(),
+            Length::Px(v) => format!("{v:.1}px"),
+            Length::Percent(v) => format!("{v:.1}%"),
+            Length::Fraction(v) => format!("{v:.2}fr"),
+            Length::ViewportWidth(v) => format!("{v:.1}vw"),
+            Length::ViewportHeight(v) => format!("{v:.1}vh"),
+        }
+    }
+
+    /// Returns the canonical snake_case string label for an `AiCaptureSource`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AiCaptureSource` - Capture source classification.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical capture source label.
+    #[must_use]
+    pub fn capture_source_label(source: AiCaptureSource) -> &'static str {
+        match source {
+            AiCaptureSource::SoftwareBuffer => AI_CAPTURE_SOURCE_SOFTWARE_BUFFER,
+            AiCaptureSource::GpuReadback => AI_CAPTURE_SOURCE_GPU_READBACK,
+            AiCaptureSource::OsWindow => AI_CAPTURE_SOURCE_OS_WINDOW,
+            AiCaptureSource::Unsynced => AI_CAPTURE_SOURCE_UNSYNCED,
+        }
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over an arbitrary byte slice.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source byte slice.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic FNV-1a 64-bit digest.
+    #[must_use]
+    pub(crate) fn fnv1a_bytes_64(bytes: &[u8]) -> u64 {
+        let mut hash: u64 = FNV1A_OFFSET_BASIS_64;
+        for byte in bytes.iter().copied() {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(FNV1A_PRIME_64);
+        }
+        hash
     }
 
     /// Returns `true` when `haystack` contains lowercase ASCII `needle` ignoring ASCII case without allocating.
@@ -974,6 +1644,101 @@ impl AiSchemaProtocol {
             .any(|kw: &&str| Self::contains_ascii_ignore_case(identifier, kw))
     }
 
+    /// Extracts a single `;`-delimited metadata directive value matching `prefix` from an accessibility hint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a str` - Trimmed accessibility hint string.
+    /// - `&str` - Directive prefix such as `"test_id:"`, `"component:"`, `"row_key:"`, or `"src:"`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&'a str>` - Borrowed non-empty directive value when present.
+    #[must_use]
+    fn resolve_hint_directive<'a>(hint: &'a str, prefix: &str) -> Option<&'a str> {
+        for part in hint.split(';') {
+            let trimmed: &'a str = part.trim();
+            if let Some(val) = trimmed.strip_prefix(prefix) {
+                let clean: &'a str = val.trim();
+                if !clean.is_empty() {
+                    return Some(clean);
+                }
+            }
+        }
+        None
+    }
+
+    /// Returns `true` when `a11y_opt` explicitly marks an unmounted virtual row or unmeasured placeholder node.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&A11yProps>` - Optional accessibility metadata.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when the node declares unmeasured/unmounted state.
+    #[must_use]
+    fn has_unmeasured_hint(a11y_opt: Option<&A11yProps>) -> bool {
+        let Some(hint) = a11y_opt.map(|a: &A11yProps| a.get_hint().as_str()) else {
+            return false;
+        };
+        for part in hint.split(';') {
+            let trimmed: &str = part.trim();
+            if trimmed == UNMEASURED_HINT_MARKER || trimmed == VIRTUAL_UNMOUNTED_HINT_MARKER {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Extracts borrowed `(stable_key, test_id, component_key, row_key, source_location)` slices with zero allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&'a str>` - Optional reconciliation key stored on the `SceneNode`.
+    /// - `Option<&'a A11yProps>` - Optional explicit accessibility metadata.
+    ///
+    /// # Returns
+    ///
+    /// - `AiIdentityRefs<'a>` - Extended semantic identity tuple.
+    #[must_use]
+    fn resolve_extended_identity_refs<'a>(
+        raw_key: Option<&'a str>,
+        a11y_opt: Option<&'a A11yProps>,
+    ) -> AiIdentityRefs<'a> {
+        let clean_key: Option<&'a str> = raw_key.map(str::trim).filter(|s: &&str| !s.is_empty());
+        let hint_str: Option<&'a str> = a11y_opt
+            .map(|a: &'a A11yProps| a.get_hint().trim())
+            .filter(|s: &&str| !s.is_empty());
+        let hint_test_id: Option<&'a str> =
+            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, TEST_ID_HINT_PREFIX));
+        let hint_key: Option<&'a str> =
+            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, KEY_HINT_PREFIX));
+        let component_key: Option<&'a str> =
+            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, COMPONENT_HINT_PREFIX));
+        let explicit_row_key: Option<&'a str> =
+            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, ROW_KEY_HINT_PREFIX));
+        let source_location: Option<&'a str> =
+            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, SOURCE_HINT_PREFIX));
+        let key_as_test_id: Option<&'a str> = clean_key.map(|k: &'a str| {
+            k.strip_prefix(TEST_ID_HINT_PREFIX)
+                .map(str::trim)
+                .filter(|s: &&str| !s.is_empty())
+                .unwrap_or(k)
+        });
+        let test_id: Option<&'a str> = hint_test_id.or(key_as_test_id);
+        let inferred_row_key: Option<&'a str> = test_id.and_then(|tid: &'a str| {
+            tid.strip_prefix(ROW_KEY_ORDERS_PREFIX)
+                .filter(|rest: &&str| !rest.is_empty() && !rest.contains('.'))
+        });
+        let row_key: Option<&'a str> = explicit_row_key.or(inferred_row_key);
+        let a11y_label: Option<&'a str> = a11y_opt
+            .map(|a: &'a A11yProps| a.get_label().trim())
+            .filter(|s: &&str| !s.is_empty());
+        let stable_key: Option<&'a str> = clean_key.or(hint_key).or(hint_test_id).or(a11y_label);
+        (stable_key, test_id, component_key, row_key, source_location)
+    }
+
     /// Extracts borrowed `(stable_key, test_id)` slices from optional explicit node key and `A11yProps` with zero allocation.
     ///
     /// # Arguments
@@ -989,35 +1754,12 @@ impl AiSchemaProtocol {
         raw_key: Option<&'a str>,
         a11y_opt: Option<&'a A11yProps>,
     ) -> (Option<&'a str>, Option<&'a str>) {
-        let clean_key: Option<&'a str> = raw_key.map(str::trim).filter(|s: &&str| !s.is_empty());
-        let hint_str: Option<&'a str> = a11y_opt
-            .map(|a: &'a A11yProps| a.get_hint().trim())
-            .filter(|s: &&str| !s.is_empty());
-        let hint_test_id: Option<&'a str> = hint_str.and_then(|h: &'a str| {
-            h.strip_prefix(TEST_ID_HINT_PREFIX)
-                .map(str::trim)
-                .filter(|s: &&str| !s.is_empty())
-        });
-        let hint_key: Option<&'a str> = hint_str.and_then(|h: &'a str| {
-            h.strip_prefix(KEY_HINT_PREFIX)
-                .map(str::trim)
-                .filter(|s: &&str| !s.is_empty())
-        });
-        let key_as_test_id: Option<&'a str> = clean_key.map(|k: &'a str| {
-            k.strip_prefix(TEST_ID_HINT_PREFIX)
-                .map(str::trim)
-                .filter(|s: &&str| !s.is_empty())
-                .unwrap_or(k)
-        });
-        let test_id: Option<&'a str> = hint_test_id.or(key_as_test_id);
-        let a11y_label: Option<&'a str> = a11y_opt
-            .map(|a: &'a A11yProps| a.get_label().trim())
-            .filter(|s: &&str| !s.is_empty());
-        let stable_key: Option<&'a str> = clean_key.or(hint_key).or(hint_test_id).or(a11y_label);
+        let (stable_key, test_id, _, _, _): AiIdentityRefs<'a> =
+            Self::resolve_extended_identity_refs(raw_key, a11y_opt);
         (stable_key, test_id)
     }
 
-    /// Extracts owned `(stable_key, test_id)` from optional explicit node key and `A11yProps`.
+    /// Extracts owned extended semantic identity metadata from optional node key and `A11yProps`.
     ///
     /// # Arguments
     ///
@@ -1026,15 +1768,21 @@ impl AiSchemaProtocol {
     ///
     /// # Returns
     ///
-    /// - `(Option<String>, Option<String>)` - Resolved `(stable_key, test_id)`.
+    /// - `AiIdentityOwned` - Owned `(stable_key, test_id, component_key, row_key, source_location)`.
     #[must_use]
-    fn resolve_node_identity(
+    fn resolve_extended_identity(
         raw_key: Option<&str>,
         a11y_opt: Option<&A11yProps>,
-    ) -> (Option<String>, Option<String>) {
-        let (stable_key, test_id): (Option<&str>, Option<&str>) =
-            Self::resolve_node_identity_refs(raw_key, a11y_opt);
-        (stable_key.map(str::to_string), test_id.map(str::to_string))
+    ) -> AiIdentityOwned {
+        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityRefs<'_> =
+            Self::resolve_extended_identity_refs(raw_key, a11y_opt);
+        (
+            stable_key.map(str::to_string),
+            test_id.map(str::to_string),
+            component_key.map(str::to_string),
+            row_key.map(str::to_string),
+            source_location.map(str::to_string),
+        )
     }
 
     /// Collects non-empty reconciliation keys from all live scene nodes into an index map.
@@ -1238,16 +1986,16 @@ impl AiSchemaProtocol {
             .collect()
     }
 
-    /// Compiles a single `SceneNode` into an `AiLayoutNode` with optional recursive child compilation.
+    /// Compiles a single `SceneNode` into an `AiLayoutNode` with optional bounded recursive child compilation.
     ///
     /// # Arguments
     ///
     /// - `&SceneTree` - Retained scene tree.
     /// - `&HashMap<u32, String>` - Pre-collected reconciliation key lookup map.
     /// - `NodeId` - Target node handle.
-    /// - `Point` - Accumulated ancestor scroll offset.
-    /// - `bool` - Whether all ancestors are visible.
-    /// - `bool` - Whether to recursively compile child `AiLayoutNode`s.
+    /// - `(Point, Option<Rect>, f32)` - `(ancestor_scroll, ancestor_clip, scale_factor)`.
+    /// - `(bool, bool, Option<usize>, usize)` - `(ancestor_visible, include_children, max_depth, current_depth)`.
+    /// - `&mut u32` - Monotonic visible paint order counter shared across snapshot and direct queries.
     /// - `&mut usize` - Running counter of redacted sensitive nodes.
     ///
     /// # Returns
@@ -1257,11 +2005,18 @@ impl AiSchemaProtocol {
         tree: &SceneTree,
         keys: &HashMap<u32, String>,
         node_id: NodeId,
-        scroll_offset: Point,
-        ancestor_visible: bool,
-        include_children: bool,
+        geom_ctx: (Point, Option<Rect>, f32),
+        walk_ctx: (bool, bool, Option<usize>, usize),
+        paint_order: &mut u32,
         redacted_count: &mut usize,
     ) -> Option<AiLayoutNode> {
+        let (scroll_offset, parent_clip, scale_factor): (Point, Option<Rect>, f32) = geom_ctx;
+        let (ancestor_visible, include_children, max_depth, depth): (
+            bool,
+            bool,
+            Option<usize>,
+            usize,
+        ) = walk_ctx;
         let node: &SceneNode = tree.get_node(node_id)?;
         let style: &Style = node.style_ref();
         let layout: LayoutStyle = style.get_layout();
@@ -1274,13 +2029,18 @@ impl AiSchemaProtocol {
         } else {
             scroll_offset
         };
+        let eff_clip: Option<Rect> = if is_top_layer { None } else { parent_clip };
         let lbox: LayoutBox = node.get_layout_box();
         let raw_b: Rect = lbox.get_bounds();
+        let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
+        let unmeasured_hint: bool = Self::has_unmeasured_hint(a11y_opt);
         let self_displayed: bool = ancestor_visible && layout.get_display() != Display::None;
         let layout_state: AiLayoutState = if !self_displayed
+            || unmeasured_hint
             || (raw_b.get_width() <= 0.0
                 && raw_b.get_height() <= 0.0
-                && node.get_dirty().intersects(DIRTY_LAYOUT))
+                && (node.get_dirty().intersects(DIRTY_LAYOUT)
+                    || matches!(node.get_kind(), NodeKind::Portal)))
         {
             AiLayoutState::Unmeasured
         } else {
@@ -1305,8 +2065,25 @@ impl AiSchemaProtocol {
             - lbox.get_content_bounds().get_height())
         .max(0.0);
         let self_visible: bool = self_displayed && paint.get_opacity() > 0.0;
-        let visible: bool =
-            self_visible && screen_b.get_width() > 0.0 && screen_b.get_height() > 0.0;
+        let my_paint_order: u32 = if self_visible {
+            let cur: u32 = *paint_order;
+            *paint_order = cur.saturating_add(1);
+            cur
+        } else {
+            0
+        };
+        let visible: bool = self_visible
+            && layout_state == AiLayoutState::Measured
+            && screen_b.get_width() > 0.0
+            && screen_b.get_height() > 0.0;
+        let clipped_out: bool = match eff_clip {
+            Some(c) if visible => c.intersect(screen_b).is_none(),
+            _ => false,
+        };
+        let hit_testable: bool = visible
+            && !clipped_out
+            && paint.get_pointer_events() != PointerEvents::None
+            && paint.get_opacity() > 0.001;
         let interactive: bool = paint.get_cursor() == CursorIcon::Pointer
             || node.get_interaction().get_focusable()
             || matches!(node.get_kind(), NodeKind::Input(_))
@@ -1314,7 +2091,6 @@ impl AiSchemaProtocol {
                 .get_handlers()
                 .handler_for(&UiEventKind::Click(Point::default()))
                 .is_some();
-        let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
         let a11y_label_ref: Option<&str> = a11y_opt
             .map(|a: &A11yProps| a.get_label().as_str())
             .filter(|s: &&str| !s.is_empty());
@@ -1324,8 +2100,8 @@ impl AiSchemaProtocol {
             .filter(|s: &&str| !s.is_empty())
             .map(str::to_string);
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
-        let (stable_key, test_id): (Option<String>, Option<String>) =
-            Self::resolve_node_identity(raw_key, a11y_opt);
+        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityOwned =
+            Self::resolve_extended_identity(raw_key, a11y_opt);
         let sensitive: bool =
             Self::is_sensitive_node(node, raw_key, test_id.as_deref(), a11y_label_ref);
         let input_disabled: bool = match node.get_kind() {
@@ -1385,26 +2161,105 @@ impl AiSchemaProtocol {
             eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
             eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
         );
-        let mut children: Vec<AiLayoutNode> = if include_children {
+        let next_clip: Option<Rect> = if layout_state == AiLayoutState::Measured
+            && matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll)
+        {
+            match eff_clip {
+                Some(prev) => prev.intersect(screen_b),
+                None => Some(screen_b),
+            }
+        } else {
+            eff_clip
+        };
+        let can_descend: bool =
+            include_children && max_depth.map(|limit: usize| depth < limit).unwrap_or(true);
+        let mut children: Vec<AiLayoutNode> = if can_descend {
             Vec::with_capacity(node.get_children().len())
         } else {
             Vec::new()
         };
-        if include_children {
+        if can_descend {
             for child_id in node.get_children().iter().copied() {
                 if let Some(child_node) = Self::build_layout_node_inner(
                     tree,
                     keys,
                     child_id,
-                    child_scroll,
-                    self_visible,
-                    true,
+                    (child_scroll, next_clip, scale_factor),
+                    (self_visible, true, max_depth, depth + 1),
+                    paint_order,
                     redacted_count,
                 ) {
                     children.push(child_node);
                 }
             }
         }
+        let dpr: f32 = scale_factor.max(0.5);
+        let physical_bounds: AiRect = if layout_state == AiLayoutState::Unmeasured {
+            AiRect::default()
+        } else {
+            AiRect::new(
+                screen_b.get_x() * dpr,
+                screen_b.get_y() * dpr,
+                screen_b.get_width() * dpr,
+                screen_b.get_height() * dpr,
+            )
+        };
+        let xform: Transform2D = paint.get_transform();
+        let transform: AiTransformSummary = AiTransformSummary::new(
+            xform.get_translate_x(),
+            xform.get_translate_y(),
+            xform.get_scale_x(),
+            xform.get_scale_y(),
+            xform.get_rotation_rad(),
+        );
+        let margin_e: Edges = layout.get_margin();
+        let padding_e: Edges = layout.get_padding();
+        let layout_constraints: AiLayoutConstraints = AiLayoutConstraints {
+            width: Self::format_length(layout.get_width()),
+            height: Self::format_length(layout.get_height()),
+            min_width: Self::format_length(layout.get_min_width()),
+            min_height: Self::format_length(layout.get_min_height()),
+            max_width: Self::format_length(layout.get_max_width()),
+            max_height: Self::format_length(layout.get_max_height()),
+            margin: AiEdgesSummary::new(
+                margin_e.get_top(),
+                margin_e.get_right(),
+                margin_e.get_bottom(),
+                margin_e.get_left(),
+            ),
+            padding: AiEdgesSummary::new(
+                padding_e.get_top(),
+                padding_e.get_right(),
+                padding_e.get_bottom(),
+                padding_e.get_left(),
+            ),
+            row_gap: layout.get_row_gap(),
+            column_gap: layout.get_column_gap(),
+            flex_direction: Self::flex_direction_label(layout.get_flex_direction()).to_string(),
+            flex_wrap: Self::flex_wrap_label(layout.get_flex_wrap()).to_string(),
+            justify_content: Self::justify_content_label(layout.get_justify_content()).to_string(),
+            align_items: Self::align_items_label(layout.get_align_items()).to_string(),
+            align_self: Self::align_self_label(layout.get_align_self()).to_string(),
+            flex_grow: layout.get_flex_grow(),
+            flex_shrink: layout.get_flex_shrink(),
+            grid_columns: layout.get_grid_columns(),
+            physical_bounds,
+        };
+        let font: AiFontSummary = AiFontSummary {
+            family: Self::font_family_label(text_style.get_family()).to_string(),
+            font_size: text_style.get_font_size(),
+            font_weight: Self::font_weight_label(text_style.get_weight()).to_string(),
+            line_height: text_style.get_line_height(),
+            letter_spacing: text_style.get_letter_spacing(),
+            align: Self::text_align_label(text_style.get_align()).to_string(),
+            overflow: Self::text_overflow_label(text_style.get_overflow()).to_string(),
+            italic: text_style.get_italic(),
+        };
+        let virtual_list: Option<AiVirtualListMeta> =
+            node.virtual_scroll_metrics()
+                .map(|(v_scroll, v_total): (f32, f32)| {
+                    AiVirtualListMeta::new(v_scroll, v_total, node.get_children().len())
+                });
         let style_summary: AiStyleSummary = AiStyleSummary {
             display: Self::display_label(layout.get_display()).to_string(),
             position: Self::position_label(layout.get_position()).to_string(),
@@ -1428,6 +2283,9 @@ impl AiSchemaProtocol {
             layout_state,
             stable_key,
             test_id,
+            component_key,
+            row_key,
+            source_location,
             redacted: was_redacted,
             a11y_label,
             a11y_hint,
@@ -1452,6 +2310,14 @@ impl AiSchemaProtocol {
             hovered: node.get_interaction().get_hovered(),
             focused: node.get_interaction().get_focused(),
             pressed: node.get_interaction().get_pressed(),
+            paint_order: my_paint_order,
+            pointer_events: Self::pointer_events_label(paint.get_pointer_events()).to_string(),
+            hit_testable,
+            clip_bounds: eff_clip.map(AiRect::from_rect),
+            transform,
+            layout_constraints,
+            font,
+            virtual_list,
             style: style_summary,
             children,
         })
@@ -1568,6 +2434,16 @@ impl AiSchemaProtocol {
                     Self::resolve_node_identity_refs(raw_key, a11y_opt);
                 stable_key == Some(expected.as_str())
             }
+            UiSelector::ByComponentKey(expected) => {
+                let (_, _, comp_key, _, _): AiIdentityRefs<'_> =
+                    Self::resolve_extended_identity_refs(raw_key, a11y_opt);
+                comp_key == Some(expected.as_str())
+            }
+            UiSelector::ByRowKey(expected) => {
+                let (_, _, _, row_key, _): AiIdentityRefs<'_> =
+                    Self::resolve_extended_identity_refs(raw_key, a11y_opt);
+                row_key == Some(expected.as_str())
+            }
             UiSelector::Interactive => {
                 let paint: PaintStyle = node.style_ref().get_paint();
                 paint.get_cursor() == CursorIcon::Pointer
@@ -1591,22 +2467,24 @@ impl AiSchemaProtocol {
     ///
     /// # Arguments
     ///
-    /// - `&SceneTree` - Retained scene tree.
-    /// - `&HashMap<u32, String>` - Pre-collected reconciliation key map.
+    /// - `(&SceneTree, &HashMap<u32, String>)` - Retained scene tree and pre-collected reconciliation key map.
     /// - `&UiSelector` - Semantic selector to match.
     /// - `NodeId` - Current node handle.
-    /// - `Point` - Accumulated ancestor scroll offset.
-    /// - `Option<usize>` - Optional maximum number of matches to collect before stopping early.
+    /// - `(Point, Option<Rect>, f32)` - `(scroll_offset, parent_clip, scale_factor)`.
+    /// - `(Option<usize>, Option<usize>)` - `(max_matches, max_subtree_depth)`.
+    /// - `&mut u32` - Shared visible paint order counter preserving exact snapshot parity.
     /// - `&mut Vec<AiLayoutNode>` - Output matched node buffer.
     fn collect_direct_scene_matches(
-        tree: &SceneTree,
-        keys: &HashMap<u32, String>,
+        scene_ctx: (&SceneTree, &HashMap<u32, String>),
         selector: &UiSelector,
         node_id: NodeId,
-        scroll_offset: Point,
-        max_matches: Option<usize>,
+        geom_ctx: (Point, Option<Rect>, f32),
+        limits: (Option<usize>, Option<usize>),
+        paint_order: &mut u32,
         out: &mut Vec<AiLayoutNode>,
     ) {
+        let (tree, keys): (&SceneTree, &HashMap<u32, String>) = scene_ctx;
+        let (max_matches, max_depth): (Option<usize>, Option<usize>) = limits;
         if let Some(limit) = max_matches
             && out.len() >= limit
         {
@@ -1615,6 +2493,7 @@ impl AiSchemaProtocol {
         let Some(node) = tree.get_node(node_id) else {
             return;
         };
+        let (scroll_offset, parent_clip, scale_factor): (Point, Option<Rect>, f32) = geom_ctx;
         let style: &Style = node.style_ref();
         let layout: LayoutStyle = style.get_layout();
         let paint: PaintStyle = style.get_paint();
@@ -1622,6 +2501,8 @@ impl AiSchemaProtocol {
         if !self_visible {
             return;
         }
+        let my_paint_order: u32 = *paint_order;
+        *paint_order = my_paint_order.saturating_add(1);
         let is_top_layer: bool =
             matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
         let eff_scroll: Point = if is_top_layer {
@@ -1629,19 +2510,28 @@ impl AiSchemaProtocol {
         } else {
             scroll_offset
         };
+        let eff_clip: Option<Rect> = if is_top_layer { None } else { parent_clip };
         let lbox: LayoutBox = node.get_layout_box();
         let raw_b: Rect = lbox.get_bounds();
-        let visible: bool = raw_b.get_width() > 0.0 && raw_b.get_height() > 0.0;
+        let unmeasured_hint: bool = Self::has_unmeasured_hint(node.a11y_props_ref());
+        let visible: bool = !unmeasured_hint && raw_b.get_width() > 0.0 && raw_b.get_height() > 0.0;
+        let screen_b: Rect = Rect::new(
+            raw_b.get_x() - eff_scroll.get_x(),
+            raw_b.get_y() - eff_scroll.get_y(),
+            raw_b.get_width(),
+            raw_b.get_height(),
+        );
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
         if visible && Self::matches_scene_node(selector, node, node_id, raw_key) {
+            let mut sub_order: u32 = my_paint_order;
             let mut dummy_redacted: usize = 0;
             if let Some(matched) = Self::build_layout_node_inner(
                 tree,
                 keys,
                 node_id,
-                eff_scroll,
-                true,
-                true,
+                (eff_scroll, eff_clip, scale_factor),
+                (true, true, max_depth, 0),
+                &mut sub_order,
                 &mut dummy_redacted,
             ) {
                 out.push(matched);
@@ -1656,14 +2546,23 @@ impl AiSchemaProtocol {
             eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
             eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
         );
+        let next_clip: Option<Rect> =
+            if visible && matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll) {
+                match eff_clip {
+                    Some(prev) => prev.intersect(screen_b),
+                    None => Some(screen_b),
+                }
+            } else {
+                eff_clip
+            };
         for child_id in node.get_children().iter().copied() {
             Self::collect_direct_scene_matches(
-                tree,
-                keys,
+                (tree, keys),
                 selector,
                 child_id,
-                child_scroll,
-                max_matches,
+                (child_scroll, next_clip, scale_factor),
+                limits,
+                paint_order,
                 out,
             );
             if let Some(limit) = max_matches
@@ -1706,7 +2605,8 @@ impl AiSchemaProtocol {
             return false;
         }
         let raw_b: Rect = node.get_layout_box().get_bounds();
-        let visible: bool = raw_b.get_width() > 0.0 && raw_b.get_height() > 0.0;
+        let unmeasured_hint: bool = Self::has_unmeasured_hint(node.a11y_props_ref());
+        let visible: bool = !unmeasured_hint && raw_b.get_width() > 0.0 && raw_b.get_height() > 0.0;
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
         if visible && Self::matches_scene_node(selector, node, node_id, raw_key) {
             *found += 1;
@@ -1771,17 +2671,19 @@ impl AiSchemaProtocol {
             UiSelector::Nth { index, .. } => index.saturating_add(1),
             _ => 1,
         };
+        let scale: f32 = app.get_window_state().get_scale_factor();
         let mut all: Vec<AiLayoutNode> = app.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
                 let mut matches: Vec<AiLayoutNode> = Vec::with_capacity(limit);
+                let mut paint_order: u32 = 1;
                 Self::collect_direct_scene_matches(
-                    tree,
-                    &keys,
+                    (tree, &keys),
                     selector,
                     tree.get_root(),
-                    Point::new(0.0, 0.0),
-                    Some(limit),
+                    (Point::new(0.0, 0.0), None, scale),
+                    (Some(limit), None),
+                    &mut paint_order,
                     &mut matches,
                 );
                 matches
@@ -1811,17 +2713,19 @@ impl AiSchemaProtocol {
             UiSelector::Nth { index, .. } => Some(index.saturating_add(1)),
             _ => None,
         };
+        let scale: f32 = app.get_window_state().get_scale_factor();
         let mut all: Vec<AiLayoutNode> = app.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
                 let mut matches: Vec<AiLayoutNode> = Vec::new();
+                let mut paint_order: u32 = 1;
                 Self::collect_direct_scene_matches(
-                    tree,
-                    &keys,
+                    (tree, &keys),
                     selector,
                     tree.get_root(),
-                    Point::new(0.0, 0.0),
-                    max_matches,
+                    (Point::new(0.0, 0.0), None, scale),
+                    (max_matches, None),
+                    &mut paint_order,
                     &mut matches,
                 );
                 matches
@@ -2171,13 +3075,14 @@ impl AiSchemaProtocol {
                 let mut anomalies: Vec<AiLayoutAnomaly> = Vec::new();
                 let root_node: Option<AiLayoutNode> = if include_layout_tree {
                     let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                    let mut paint_order: u32 = 1;
                     Self::build_layout_node_inner(
                         tree,
                         &keys,
                         tree.get_root(),
-                        Point::new(0.0, 0.0),
-                        true,
-                        true,
+                        (Point::new(0.0, 0.0), None, ws.get_scale_factor()),
+                        (true, true, None, 0),
+                        &mut paint_order,
                         &mut redacted,
                     )
                 } else {
@@ -2346,18 +3251,825 @@ impl AiSchemaProtocol {
         )
     }
 
-    /// Captures a deterministic same-frame AI Schema v2 diagnostic bundle pairing `(frame_id, scene_revision, snapshot, optional_rgba_fnv1a)`.
+    /// Collects the separated semantic/logical tree (`Vec<AiLogicalNode>`) directly from `SceneTree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AiLogicalNode>` - Pre-order list of logical/semantic nodes with stable keys and source locations.
+    #[must_use]
+    pub fn logical_tree(app: &App) -> Vec<AiLogicalNode> {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                let mut out: Vec<AiLogicalNode> = Vec::new();
+                Self::collect_logical_nodes(tree, &keys, tree.get_root(), None, true, &mut out);
+                out
+            },
+            Vec::new(),
+        )
+    }
+
+    /// Recursively appends `AiLogicalNode` records in pre-order traversal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `&HashMap<u32, String>` - Pre-collected reconciliation key map.
+    /// - `NodeId` - Current node handle.
+    /// - `Option<u32>` - Parent arena index.
+    /// - `bool` - Whether all ancestors are displayed.
+    /// - `&mut Vec<AiLogicalNode>` - Output logical node buffer.
+    fn collect_logical_nodes(
+        tree: &SceneTree,
+        keys: &HashMap<u32, String>,
+        node_id: NodeId,
+        parent_index: Option<u32>,
+        ancestor_displayed: bool,
+        out: &mut Vec<AiLogicalNode>,
+    ) {
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let layout: LayoutStyle = node.style_ref().get_layout();
+        let raw_b: Rect = node.get_layout_box().get_bounds();
+        let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
+        let self_displayed: bool = ancestor_displayed && layout.get_display() != Display::None;
+        let layout_state: AiLayoutState = if !self_displayed
+            || Self::has_unmeasured_hint(a11y_opt)
+            || (raw_b.get_width() <= 0.0
+                && raw_b.get_height() <= 0.0
+                && (node.get_dirty().intersects(DIRTY_LAYOUT)
+                    || matches!(node.get_kind(), NodeKind::Portal)))
+        {
+            AiLayoutState::Unmeasured
+        } else {
+            AiLayoutState::Measured
+        };
+        let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
+        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityOwned =
+            Self::resolve_extended_identity(raw_key, a11y_opt);
+        let children_indices: Vec<u32> = node
+            .get_children()
+            .iter()
+            .map(|c: &NodeId| c.get_index())
+            .collect();
+        out.push(AiLogicalNode {
+            node_index: node_id.get_index(),
+            generation: node_id.get_generation(),
+            parent_index,
+            stable_key,
+            test_id,
+            component_key,
+            row_key,
+            role: Self::infer_role_label(node).to_string(),
+            source_location,
+            layout_state,
+            children_indices,
+        });
+        for child_id in node.get_children().iter().copied() {
+            Self::collect_logical_nodes(
+                tree,
+                keys,
+                child_id,
+                Some(node_id.get_index()),
+                self_displayed,
+                out,
+            );
+        }
+    }
+
+    /// Collects the separated paint/clip/z-order tree (`Vec<AiPaintNode>`) directly from `SceneTree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AiPaintNode>` - Pre-order list of paint-layer nodes.
+    #[must_use]
+    pub fn paint_tree(app: &App) -> Vec<AiPaintNode> {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                let mut out: Vec<AiPaintNode> = Vec::new();
+                let mut order: u32 = 1;
+                Self::collect_paint_nodes(
+                    (tree, &keys),
+                    tree.get_root(),
+                    Point::new(0.0, 0.0),
+                    None,
+                    true,
+                    &mut order,
+                    &mut out,
+                );
+                out
+            },
+            Vec::new(),
+        )
+    }
+
+    /// Recursively collects `AiPaintNode` records in frame paint order.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&SceneTree, &HashMap<u32, String>)` - Retained scene tree and pre-collected reconciliation key map.
+    /// - `NodeId` - Current node handle.
+    /// - `Point` - Accumulated ancestor scroll offset.
+    /// - `Option<Rect>` - Effective ancestor clip rectangle.
+    /// - `bool` - Whether all ancestors are visible.
+    /// - `&mut u32` - Monotonic paint order counter.
+    /// - `&mut Vec<AiPaintNode>` - Output paint node buffer.
+    fn collect_paint_nodes(
+        scene_ctx: (&SceneTree, &HashMap<u32, String>),
+        node_id: NodeId,
+        scroll_offset: Point,
+        parent_clip: Option<Rect>,
+        ancestor_visible: bool,
+        paint_order: &mut u32,
+        out: &mut Vec<AiPaintNode>,
+    ) {
+        let (tree, keys): (&SceneTree, &HashMap<u32, String>) = scene_ctx;
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let style: &Style = node.style_ref();
+        let layout: LayoutStyle = style.get_layout();
+        let paint: PaintStyle = style.get_paint();
+        let self_visible: bool =
+            ancestor_visible && layout.get_display() != Display::None && paint.get_opacity() > 0.0;
+        if !self_visible {
+            return;
+        }
+        let is_top_layer: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        let eff_scroll: Point = if is_top_layer {
+            Point::new(0.0, 0.0)
+        } else {
+            scroll_offset
+        };
+        let eff_clip: Option<Rect> = if is_top_layer { None } else { parent_clip };
+        let lbox: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = lbox.get_bounds();
+        let unmeasured: bool = Self::has_unmeasured_hint(node.a11y_props_ref());
+        let screen_b: Rect = if unmeasured {
+            Rect::default()
+        } else {
+            Rect::new(
+                raw_b.get_x() - eff_scroll.get_x(),
+                raw_b.get_y() - eff_scroll.get_y(),
+                raw_b.get_width(),
+                raw_b.get_height(),
+            )
+        };
+        let my_order: u32 = *paint_order;
+        *paint_order = my_order.saturating_add(1);
+        let positive: bool =
+            !unmeasured && screen_b.get_width() > 0.0 && screen_b.get_height() > 0.0;
+        let visible_after_clip: bool = positive
+            && match eff_clip {
+                Some(c) => c.intersect(screen_b).is_some(),
+                None => true,
+            };
+        let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
+        let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
+        let a11y_label: Option<&str> = a11y_opt
+            .map(|a: &A11yProps| a.get_label().as_str())
+            .filter(|s: &&str| !s.is_empty());
+        let (_, test_id): (Option<&str>, Option<&str>) =
+            Self::resolve_node_identity_refs(raw_key, a11y_opt);
+        let redacted: bool = Self::is_sensitive_node(node, raw_key, test_id, a11y_label);
+        out.push(AiPaintNode {
+            node_index: node_id.get_index(),
+            paint_order: my_order,
+            z_index: layout.get_z_index(),
+            is_top_layer,
+            screen_bounds: AiRect::from_rect(screen_b),
+            clip_bounds: eff_clip.map(AiRect::from_rect),
+            visible_after_clip,
+            opacity: paint.get_opacity(),
+            pointer_events: Self::pointer_events_label(paint.get_pointer_events()).to_string(),
+            redacted,
+        });
+        let child_scroll: Point = Point::new(
+            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+        );
+        let next_clip: Option<Rect> =
+            if positive && matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll) {
+                match eff_clip {
+                    Some(prev) => prev.intersect(screen_b),
+                    None => Some(screen_b),
+                }
+            } else {
+                eff_clip
+            };
+        for child_id in node.get_children().iter().copied() {
+            Self::collect_paint_nodes(
+                (tree, keys),
+                child_id,
+                child_scroll,
+                next_clip,
+                true,
+                paint_order,
+                out,
+            );
+        }
+    }
+
+    /// Collects all visible sensitive node rectangles requiring screenshot pixel masking and auditable markers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AiRedactedRegion>` - Auditable list of masked regions in logical and physical pixel coordinates.
+    #[must_use]
+    pub fn collect_redacted_regions(app: &App) -> Vec<AiRedactedRegion> {
+        let dpr: f32 = app.get_window_state().get_scale_factor().max(0.5);
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                let mut out: Vec<AiRedactedRegion> = Vec::new();
+                Self::collect_redacted_regions_inner(
+                    tree,
+                    &keys,
+                    tree.get_root(),
+                    Point::new(0.0, 0.0),
+                    dpr,
+                    true,
+                    &mut out,
+                );
+                out
+            },
+            Vec::new(),
+        )
+    }
+
+    /// Recursively collects sensitive visible regions for pixel masking and auditability.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `&HashMap<u32, String>` - Pre-collected reconciliation key map.
+    /// - `NodeId` - Current node handle.
+    /// - `Point` - Accumulated scroll offset.
+    /// - `f32` - Active display scale factor.
+    /// - `bool` - Whether all ancestors are visible.
+    /// - `&mut Vec<AiRedactedRegion>` - Output redacted regions list.
+    fn collect_redacted_regions_inner(
+        tree: &SceneTree,
+        keys: &HashMap<u32, String>,
+        node_id: NodeId,
+        scroll_offset: Point,
+        dpr: f32,
+        ancestor_visible: bool,
+        out: &mut Vec<AiRedactedRegion>,
+    ) {
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let style: &Style = node.style_ref();
+        let layout: LayoutStyle = style.get_layout();
+        let paint: PaintStyle = style.get_paint();
+        let self_visible: bool =
+            ancestor_visible && layout.get_display() != Display::None && paint.get_opacity() > 0.0;
+        if !self_visible {
+            return;
+        }
+        let is_top_layer: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        let eff_scroll: Point = if is_top_layer {
+            Point::new(0.0, 0.0)
+        } else {
+            scroll_offset
+        };
+        let lbox: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = lbox.get_bounds();
+        let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
+        let a11y_label: Option<&str> = a11y_opt
+            .map(|a: &A11yProps| a.get_label().as_str())
+            .filter(|s: &&str| !s.is_empty());
+        let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
+        let (stable_key, test_id): (Option<&str>, Option<&str>) =
+            Self::resolve_node_identity_refs(raw_key, a11y_opt);
+        if raw_b.get_width() > 0.0
+            && raw_b.get_height() > 0.0
+            && !Self::has_unmeasured_hint(a11y_opt)
+            && Self::is_sensitive_node(node, raw_key, test_id, a11y_label)
+        {
+            let lx: f32 = raw_b.get_x() - eff_scroll.get_x();
+            let ly: f32 = raw_b.get_y() - eff_scroll.get_y();
+            let lw: f32 = raw_b.get_width();
+            let lh: f32 = raw_b.get_height();
+            let logical: AiRect = AiRect::new(lx, ly, lw, lh);
+            let physical: AiRect = AiRect::new(lx * dpr, ly * dpr, lw * dpr, lh * dpr);
+            let reason: &'static str = match node.get_kind() {
+                NodeKind::Input(inp) if inp.get_password() => REDACTION_REASON_PASSWORD,
+                _ => REDACTION_REASON_SENSITIVE_KEY,
+            };
+            out.push(AiRedactedRegion::new(
+                node_id.get_index(),
+                stable_key.map(str::to_string),
+                test_id.map(str::to_string),
+                logical,
+                physical,
+                reason.to_string(),
+            ));
+        }
+        let child_scroll: Point = Point::new(
+            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+        );
+        for child_id in node.get_children().iter().copied() {
+            Self::collect_redacted_regions_inner(
+                tree,
+                keys,
+                child_id,
+                child_scroll,
+                dpr,
+                true,
+                out,
+            );
+        }
+    }
+
+    /// Overwrites every pixel inside `regions` on `pixels` (`fb_w x fb_h` RGBA8) with an opaque auditable redaction mask.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [u8]` - Mutable RGBA8 pixel buffer (`fb_w * fb_h * 4` bytes).
+    /// - `u32` - Framebuffer width in physical pixels.
+    /// - `u32` - Framebuffer height in physical pixels.
+    /// - `&[AiRedactedRegion]` - Sensitive regions to mask out.
+    pub fn mask_rgba_regions(
+        pixels: &mut [u8],
+        fb_w: u32,
+        fb_h: u32,
+        regions: &[AiRedactedRegion],
+    ) {
+        if fb_w == 0 || fb_h == 0 || regions.is_empty() {
+            return;
+        }
+        let stride: usize = (fb_w as usize) * 4;
+        for reg in regions.iter() {
+            let pb: AiRect = reg.get_physical_bounds();
+            let x0: u32 = pb.get_x().max(0.0).floor() as u32;
+            let y0: u32 = pb.get_y().max(0.0).floor() as u32;
+            let x1: u32 = pb.right().max(0.0).ceil().min(fb_w as f32) as u32;
+            let y1: u32 = pb.bottom().max(0.0).ceil().min(fb_h as f32) as u32;
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            for y in y0..y1 {
+                let row_start: usize = (y as usize) * stride;
+                for x in x0..x1 {
+                    let off: usize = row_start + (x as usize) * 4;
+                    if off + 4 <= pixels.len() {
+                        pixels[off..off + 4].copy_from_slice(&REDACTION_MASK_RGBA);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Captures a redacted RGBA8 pixel buffer from `app` with all sensitive regions masked out and audited.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Vec<u8>, u32, u32, Vec<AiRedactedRegion>)>` - `(redacted_rgba, width, height, masked_regions)` when framebuffer exists.
+    #[must_use]
+    pub fn capture_redacted_rgba(app: &App) -> Option<(Vec<u8>, u32, u32, Vec<AiRedactedRegion>)> {
+        let fb: &Framebuffer = app.get_renderer().framebuffer()?;
+        let regions: Vec<AiRedactedRegion> = Self::collect_redacted_regions(app);
+        let mut pixels: Vec<u8> = fb.get_pixels().clone();
+        Self::mask_rgba_regions(&mut pixels, fb.get_width(), fb.get_height(), &regions);
+        Some((pixels, fb.get_width(), fb.get_height(), regions))
+    }
+
+    /// Computes a deterministic asset/font/scale version hash bound to `app`'s current frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic asset version fingerprint.
+    #[must_use]
+    pub fn compute_asset_version(app: &App) -> u64 {
+        let ws: WindowState = app.get_window_state();
+        let mut hash: u64 = FNV1A_OFFSET_BASIS_64;
+        let scale_bits: u32 = ws.get_scale_factor().to_bits();
+        for b in scale_bits.to_le_bytes() {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(FNV1A_PRIME_64);
+        }
+        let fallback: u64 = hash;
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for node in tree.get_nodes().iter() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    match node.get_kind() {
+                        NodeKind::Image(img) => {
+                            let tag: u64 = ((img.get_width() as u64) << 32)
+                                | (img.get_height() as u64) ^ (img.get_pixels().len() as u64);
+                            hash ^= tag;
+                            hash = hash.wrapping_mul(FNV1A_PRIME_64);
+                        }
+                        NodeKind::Text(_) | NodeKind::Input(_) => {
+                            let ts: TextStyle = node.style_ref().get_text();
+                            let ftag: u64 =
+                                (ts.get_font_size().to_bits() as u64) ^ (ts.get_family() as u64);
+                            hash ^= ftag;
+                            hash = hash.wrapping_mul(FNV1A_PRIME_64);
+                        }
+                        _ => {}
+                    }
+                }
+                hash
+            },
+            fallback,
+        )
+    }
+
+    /// Projects an `AiLayoutNode` to a JSON `Value`, keeping only requested `fields` when non-empty.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiLayoutNode` - Source layout node.
+    /// - `&[String]` - Requested field names (empty returns complete serialized node).
+    /// - `bool` - Whether to recursively project child objects inside `"children"`.
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - Projected JSON value.
+    #[must_use]
+    pub fn project_node_value(
+        node: &AiLayoutNode,
+        fields: &[String],
+        recursive_children: bool,
+    ) -> Value {
+        if fields.is_empty() {
+            return to_value(node).unwrap_or(Value::Null);
+        }
+        let wanted: HashSet<&str> = fields.iter().map(String::as_str).collect();
+        let raw: Value = to_value(node).unwrap_or(Value::Null);
+        let Value::Object(mut map) = raw else {
+            return raw;
+        };
+        let mut projected: Map<String, Value> = Map::new();
+        for key in wanted.iter().copied() {
+            if key == FIELD_CHILDREN && recursive_children {
+                let kids: Vec<Value> = node
+                    .get_children()
+                    .iter()
+                    .map(|c: &AiLayoutNode| Self::project_node_value(c, fields, true))
+                    .collect();
+                let _: Option<Value> = projected.insert(key.to_string(), Value::Array(kids));
+            } else if let Some(val) = map.remove(key) {
+                let _: Option<Value> = projected.insert(key.to_string(), val);
+            }
+        }
+        Value::Object(projected)
+    }
+
+    /// Counts total nodes in an `AiLayoutNode` subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiLayoutNode` - Subtree root.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total node count including `node`.
+    #[must_use]
+    fn count_layout_nodes(node: &AiLayoutNode) -> usize {
+        let mut total: usize = 1;
+        for child in node.get_children().iter() {
+            total = total.saturating_add(Self::count_layout_nodes(child));
+        }
+        total
+    }
+
+    /// Queries matching visible nodes directly over `SceneTree` with field projection and pagination.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `&UiSelector` - Declarative selector.
+    /// - `&[String]` - Optional field projection list.
+    /// - `usize` - Zero-based offset.
+    /// - `usize` - Maximum matches to return (`0` = unbounded).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<Value>` - Paginated and projected matching nodes.
+    #[must_use]
+    pub fn query_nodes_projected(
+        app: &App,
+        selector: &UiSelector,
+        fields: &[String],
+        offset: usize,
+        limit: usize,
+    ) -> Vec<Value> {
+        let all: Vec<AiLayoutNode> = Self::query_nodes_direct(app, selector);
+        let sliced: Vec<AiLayoutNode> = if limit > 0 {
+            all.into_iter().skip(offset).take(limit).collect()
+        } else {
+            all.into_iter().skip(offset).collect()
+        };
+        sliced
+            .into_iter()
+            .map(|n: AiLayoutNode| Self::project_node_value(&n, fields, false))
+            .collect()
+    }
+
+    /// Queries only a bounded subtree rooted at the first node matching `root_selector` without building the entire tree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `&UiSelector` - Selector locating the subtree root.
+    /// - `Option<usize>` - Optional maximum traversal depth relative to the matched root.
+    /// - `&[String]` - Optional field projection list.
+    ///
+    /// # Returns
+    ///
+    /// - `AiSubtreeResult` - Bounded projected subtree result bound to `(frame_id, scene_revision)`.
+    #[must_use]
+    pub fn query_subtree(
+        app: &App,
+        root_selector: &UiSelector,
+        max_depth: Option<usize>,
+        fields: &[String],
+    ) -> AiSubtreeResult {
+        let frame_id: u64 = app.get_renderer().get_last_stats().get_frame_index();
+        let scale: f32 = app.get_window_state().get_scale_factor();
+        let (scene_rev, matched): (u64, Option<AiLayoutNode>) = app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                let mut matches: Vec<AiLayoutNode> = Vec::with_capacity(1);
+                let mut paint_order: u32 = 1;
+                Self::collect_direct_scene_matches(
+                    (tree, &keys),
+                    root_selector,
+                    tree.get_root(),
+                    (Point::new(0.0, 0.0), None, scale),
+                    (Some(1), max_depth),
+                    &mut paint_order,
+                    &mut matches,
+                );
+                (tree.get_revision(), matches.into_iter().next())
+            },
+            (0, None),
+        );
+        match matched {
+            Some(node) => {
+                let count: usize = Self::count_layout_nodes(&node);
+                let truncated: bool = max_depth.is_some();
+                let root_val: Value = Self::project_node_value(&node, fields, true);
+                AiSubtreeResult::new(frame_id, scene_rev, count, truncated, Some(root_val))
+            }
+            None => AiSubtreeResult::new(frame_id, scene_rev, 0, false, None),
+        }
+    }
+
+    /// Collects flat `(AiNodeDigest, AiLayoutNode)` entries across the live scene for `AiDeltaTracker`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `HashMap<u32, (AiNodeDigest, AiLayoutNode)>` - Map keyed by `node_index`.
+    #[must_use]
+    pub(crate) fn collect_flat_node_digests(
+        app: &App,
+    ) -> HashMap<u32, (AiNodeDigest, AiLayoutNode)> {
+        let scale: f32 = app.get_window_state().get_scale_factor();
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                let mut map: HashMap<u32, (AiNodeDigest, AiLayoutNode)> = HashMap::new();
+                let mut order: u32 = 1;
+                let mut redacted: usize = 0;
+                if let Some(root) = Self::build_layout_node_inner(
+                    tree,
+                    &keys,
+                    tree.get_root(),
+                    (Point::new(0.0, 0.0), None, scale),
+                    (true, true, None, 0),
+                    &mut order,
+                    &mut redacted,
+                ) {
+                    Self::flatten_node_digests(&root, &mut map);
+                }
+                map
+            },
+            HashMap::new(),
+        )
+    }
+
+    /// Recursively flattens `node` into compact `AiNodeDigest` entries for delta comparison.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiLayoutNode` - Current node.
+    /// - `&mut HashMap<u32, (AiNodeDigest, AiLayoutNode)>` - Output map.
+    fn flatten_node_digests(
+        node: &AiLayoutNode,
+        out: &mut HashMap<u32, (AiNodeDigest, AiLayoutNode)>,
+    ) {
+        let mut leaf: AiLayoutNode = node.clone();
+        leaf.set_children(Vec::new());
+        let serialized: String = to_string(&leaf).unwrap_or_default();
+        let digest: AiNodeDigest = AiNodeDigest {
+            node_index: leaf.get_node_index(),
+            generation: leaf.get_generation(),
+            screen_bounds: leaf.get_screen_bounds(),
+            visible: leaf.get_visible(),
+            layout_state: leaf.get_layout_state(),
+            content_hash: Self::fnv1a_bytes_64(serialized.as_bytes()),
+        };
+        let _: Option<(AiNodeDigest, AiLayoutNode)> =
+            out.insert(leaf.get_node_index(), (digest, leaf));
+        for child in node.get_children().iter() {
+            Self::flatten_node_digests(child, out);
+        }
+    }
+
+    /// Verifies strict actionability (unique match, measured visible geometry, enabled state, and real hit-test occlusion check) for `selector`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `&UiSelector` - Target semantic selector.
+    ///
+    /// # Returns
+    ///
+    /// - `AiActionabilityReport` - Structured actionability and occlusion diagnosis.
+    #[must_use]
+    pub fn check_actionable(app: &App, selector: &UiSelector) -> AiActionabilityReport {
+        let matches: Vec<AiLayoutNode> = Self::query_nodes_direct(app, selector);
+        if matches.is_empty() {
+            return AiActionabilityReport {
+                unique: false,
+                visible: false,
+                enabled: false,
+                hit_test_passed: false,
+                occluded: false,
+                target_node_index: None,
+                hit_node_index: None,
+                hit_test_id: None,
+                center_x: 0.0,
+                center_y: 0.0,
+                code: AI_ACTIONABILITY_NOT_FOUND.to_string(),
+                detail: ACTIONABILITY_DETAIL_ZERO.to_string(),
+            };
+        }
+        if matches.len() > 1 {
+            return AiActionabilityReport {
+                unique: false,
+                visible: true,
+                enabled: false,
+                hit_test_passed: false,
+                occluded: false,
+                target_node_index: None,
+                hit_node_index: None,
+                hit_test_id: None,
+                center_x: 0.0,
+                center_y: 0.0,
+                code: AI_ACTIONABILITY_AMBIGUOUS.to_string(),
+                detail: format!("matched {} visible nodes (unique required)", matches.len()),
+            };
+        }
+        let target: &AiLayoutNode = &matches[0];
+        let target_idx: u32 = target.get_node_index();
+        let center: Point = target.get_screen_bounds().center();
+        if target.get_layout_state() == AiLayoutState::Unmeasured || !target.get_visible() {
+            return AiActionabilityReport {
+                unique: true,
+                visible: false,
+                enabled: !target.get_disabled(),
+                hit_test_passed: false,
+                occluded: false,
+                target_node_index: Some(target_idx),
+                hit_node_index: None,
+                hit_test_id: None,
+                center_x: center.get_x(),
+                center_y: center.get_y(),
+                code: AI_ACTIONABILITY_UNMEASURED.to_string(),
+                detail: ACTIONABILITY_DETAIL_UNMEASURED.to_string(),
+            };
+        }
+        if target.get_disabled() {
+            return AiActionabilityReport {
+                unique: true,
+                visible: true,
+                enabled: false,
+                hit_test_passed: false,
+                occluded: false,
+                target_node_index: Some(target_idx),
+                hit_node_index: None,
+                hit_test_id: None,
+                center_x: center.get_x(),
+                center_y: center.get_y(),
+                code: AI_ACTIONABILITY_DISABLED.to_string(),
+                detail: ACTIONABILITY_DETAIL_DISABLED.to_string(),
+            };
+        }
+        let hit: AiHitTestResult = Self::hit_test_at(app, center.get_x(), center.get_y());
+        let hit_idx: Option<u32> = hit.hit_node_index_value();
+        let hit_in_target: bool =
+            hit_idx.is_some() && hit.get_ancestor_indices().contains(&target_idx);
+        if hit_in_target {
+            return AiActionabilityReport {
+                unique: true,
+                visible: true,
+                enabled: true,
+                hit_test_passed: true,
+                occluded: false,
+                target_node_index: Some(target_idx),
+                hit_node_index: hit_idx,
+                hit_test_id: target.test_id_value().map(str::to_string),
+                center_x: center.get_x(),
+                center_y: center.get_y(),
+                code: AI_ACTIONABILITY_OK.to_string(),
+                detail: ACTIONABILITY_DETAIL_OK.to_string(),
+            };
+        }
+        let occluder_test_id: Option<String> = hit_idx.and_then(|hidx: u32| {
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                    let raw_key: Option<&str> = keys.get(&hidx).map(String::as_str);
+                    let a11y_opt: Option<&A11yProps> = tree
+                        .get_nodes()
+                        .get(hidx as usize)
+                        .and_then(SceneNode::a11y_props_ref);
+                    let (_, tid): (Option<&str>, Option<&str>) =
+                        Self::resolve_node_identity_refs(raw_key, a11y_opt);
+                    tid.map(str::to_string)
+                },
+                None,
+            )
+        });
+        let detail: String = match (hit_idx, occluder_test_id.as_deref()) {
+            (Some(hidx), Some(tid)) => format!(
+                "occluded at ({:.1}, {:.1}) by node #{hidx} (test_id={tid})",
+                center.get_x(),
+                center.get_y()
+            ),
+            (Some(hidx), None) => format!(
+                "occluded at ({:.1}, {:.1}) by node #{hidx} (role={})",
+                center.get_x(),
+                center.get_y(),
+                hit.hit_role_value().unwrap_or(ROLE_CONTAINER)
+            ),
+            (None, _) => ACTIONABILITY_DETAIL_NO_HIT.to_string(),
+        };
+        AiActionabilityReport {
+            unique: true,
+            visible: true,
+            enabled: true,
+            hit_test_passed: false,
+            occluded: true,
+            target_node_index: Some(target_idx),
+            hit_node_index: hit_idx,
+            hit_test_id: occluder_test_id,
+            center_x: center.get_x(),
+            center_y: center.get_y(),
+            code: AI_ACTIONABILITY_OCCLUDED.to_string(),
+            detail,
+        }
+    }
+
+    /// Captures a deterministic same-frame AI Schema v2 diagnostic bundle pairing `frame_id`, `scene_revision`, asset version, logical/layout/paint/a11y trees, masked sensitive regions, and optional redacted RGBA FNV-1a digest.
     ///
     /// # Arguments
     ///
     /// - `&App` - Active application runtime.
     /// - `bool` - Whether to include the full recursive `layout_tree`.
-    /// - `bool` - Whether to compute an FNV-1a digest of the matching frame's CPU RGBA8 framebuffer.
+    /// - `bool` - Whether to compute an FNV-1a digest of the matching frame's redacted RGBA8 framebuffer.
     /// - `Option<&AiAppHooks>` - Optional host route/theme/game telemetry hooks.
     ///
     /// # Returns
     ///
-    /// - `AiSameFrameCapture` - Synchronized same-frame snapshot and optional pixel digest.
+    /// - `AiSameFrameCapture` - Synchronized same-frame snapshot, separated trees, masked regions, and optional pixel digest.
     #[must_use]
     pub fn capture_same_frame(
         app: &App,
@@ -2369,33 +4081,72 @@ impl AiSchemaProtocol {
         let snapshot: AiRuntimeSnapshot = Self::snapshot_v2(app, include_layout_tree, hooks);
         let frame_id: u64 = snapshot.get_frame_id();
         let scene_revision: u64 = snapshot.get_scene_revision();
-        let (rgba_fnv1a, capture_source): (Option<u64>, &'static str) = if include_rgba_hash {
+        let asset_version: u64 = Self::compute_asset_version(app);
+        let masked_regions: Vec<AiRedactedRegion> = Self::collect_redacted_regions(app);
+        let logical_tree: Vec<AiLogicalNode> = if include_layout_tree {
+            Self::logical_tree(app)
+        } else {
+            Vec::new()
+        };
+        let paint_tree: Vec<AiPaintNode> = if include_layout_tree {
+            Self::paint_tree(app)
+        } else {
+            Vec::new()
+        };
+        let (rgba_fnv1a, raw_source_kind): (Option<u64>, AiCaptureSource) = if include_rgba_hash {
             match app.get_renderer().framebuffer() {
                 Some(fb) => {
-                    let source: &'static str = match app.get_renderer().get_active_mode() {
-                        RenderMode::Software => CAPTURE_SOURCE_SOFTWARE,
-                        RenderMode::Hybrid => CAPTURE_SOURCE_HYBRID,
-                        RenderMode::Hardware | RenderMode::Auto => CAPTURE_SOURCE_HARDWARE,
+                    let src_kind: AiCaptureSource = match app.get_renderer().get_active_mode() {
+                        RenderMode::Software | RenderMode::Hybrid => {
+                            AiCaptureSource::SoftwareBuffer
+                        }
+                        RenderMode::Hardware | RenderMode::Auto => AiCaptureSource::GpuReadback,
                     };
-                    (Some(fb.fnv1a_hash()), source)
+                    let digest: u64 = if masked_regions.is_empty() {
+                        fb.fnv1a_hash()
+                    } else {
+                        let mut masked: Vec<u8> = fb.get_pixels().clone();
+                        Self::mask_rgba_regions(
+                            &mut masked,
+                            fb.get_width(),
+                            fb.get_height(),
+                            &masked_regions,
+                        );
+                        Self::fnv1a_bytes_64(&masked)
+                    };
+                    (Some(digest), src_kind)
                 }
-                None => (None, CAPTURE_SOURCE_NONE),
+                None => (None, AiCaptureSource::Unsynced),
             }
         } else {
-            (None, CAPTURE_SOURCE_NONE)
+            (None, AiCaptureSource::Unsynced)
         };
         let synced: bool = if include_rgba_hash {
             rgba_fnv1a.is_some() && last_rendered_rev == scene_revision && frame_id > 0
         } else {
-            true
+            last_rendered_rev == scene_revision && frame_id > 0
+        };
+        let capture_source_kind: AiCaptureSource = if synced {
+            if include_rgba_hash {
+                raw_source_kind
+            } else {
+                AiCaptureSource::SoftwareBuffer
+            }
+        } else {
+            AiCaptureSource::Unsynced
         };
         AiSameFrameCapture {
             frame_id,
             scene_revision,
+            asset_version,
             snapshot,
             rgba_fnv1a,
-            capture_source: capture_source.to_string(),
+            capture_source: Self::capture_source_label(capture_source_kind).to_string(),
+            capture_source_kind,
             synced,
+            masked_regions,
+            logical_tree,
+            paint_tree,
         }
     }
 
@@ -2493,6 +4244,27 @@ impl AiSchemaProtocol {
         request: AiSchemaRequest,
         hooks: Option<&AiAppHooks>,
     ) -> AiSchemaResponse {
+        Self::handle_with_hooks_and_delta(app, request, hooks, None)
+    }
+
+    /// Dispatches a typed `AiSchemaRequest` against `app` with optional host `AiAppHooks` and stateful `AiDeltaTracker`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application runtime.
+    /// - `AiSchemaRequest` - AI Schema v1/v2 command.
+    /// - `Option<&AiAppHooks>` - Optional host route/theme/game control hooks.
+    /// - `Option<&mut AiDeltaTracker>` - Optional per-session delta tracker for incremental `QueryDelta`.
+    ///
+    /// # Returns
+    ///
+    /// - `AiSchemaResponse` - Structured protocol response.
+    pub fn handle_with_hooks_and_delta(
+        app: &mut App,
+        request: AiSchemaRequest,
+        hooks: Option<&AiAppHooks>,
+        delta_tracker: Option<&mut AiDeltaTracker>,
+    ) -> AiSchemaResponse {
         match request {
             AiSchemaRequest::DescribeSchema => {
                 let spec: Value = from_str(AI_SCHEMA_JSON_SPEC).unwrap_or(Value::Null);
@@ -2530,6 +4302,66 @@ impl AiSchemaProtocol {
                 let matches: Vec<AiLayoutNode> = Self::query_nodes_direct(app, &selector);
                 match to_value(matches) {
                     Ok(v) => AiSchemaResponse::success(v),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::QueryNodesProjected {
+                selector,
+                fields,
+                offset,
+                limit,
+            } => {
+                let matches: Vec<Value> =
+                    Self::query_nodes_projected(app, &selector, &fields, offset, limit);
+                match to_value(matches) {
+                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::QuerySubtree {
+                root_selector,
+                max_depth,
+                fields,
+            } => {
+                let subtree: AiSubtreeResult =
+                    Self::query_subtree(app, &root_selector, max_depth, &fields);
+                match to_value(subtree) {
+                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::QueryDelta {
+                since_revision,
+                fields,
+            } => {
+                let delta: AiRevisionDelta = match delta_tracker {
+                    Some(tracker) => tracker.diff(app, since_revision, &fields),
+                    None => {
+                        let frame_id: u64 = app.get_renderer().get_last_stats().get_frame_index();
+                        let cur_rev: u64 = app
+                            .get_scene()
+                            .with_read(SceneTree::get_revision, app.get_last_rendered_revision());
+                        let requires_full: bool = since_revision == 0 || since_revision != cur_rev;
+                        AiRevisionDelta::new(
+                            since_revision,
+                            cur_rev,
+                            frame_id,
+                            requires_full,
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                        )
+                    }
+                };
+                match to_value(delta) {
+                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::CheckActionable { selector } => {
+                let report: AiActionabilityReport = Self::check_actionable(app, &selector);
+                match to_value(report) {
+                    Ok(v) => AiSchemaResponse::success_v2(v),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }

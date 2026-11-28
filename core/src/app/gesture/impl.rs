@@ -357,7 +357,7 @@ impl GestureArena {
         }
         let is_vertical: bool = vertical_dom || (!horizontal_dom && abs_y >= abs_x);
         if is_vertical {
-            match Self::find_vertical_scroll_winner(tree, self.origin_hit_node()) {
+            match Self::find_vertical_scroll_winner(tree, self.origin_hit_node(), total_dy) {
                 Some(scroll_id) => GestureResolution::Won(ActiveGesture::VerticalScroll(scroll_id)),
                 None => GestureResolution::CancelPending,
             }
@@ -374,12 +374,13 @@ impl GestureArena {
         }
     }
 
-    /// Finds the innermost vertically scrollable ancestor up to any Tier 0 overlay or scroll-isolation barrier.
+    /// Finds the innermost vertically scrollable ancestor with remaining travel in the drag direction up to any Tier 0 overlay or scroll-lock barrier.
     ///
     /// # Arguments
     ///
     /// - `&SceneTree` - Live retained scene tree.
     /// - `Option<NodeId>` - Starting hit node handle.
+    /// - `f32` - Vertical finger displacement (`pos.y - origin.y`; negative drags content down).
     ///
     /// # Returns
     ///
@@ -388,43 +389,37 @@ impl GestureArena {
     pub(crate) fn find_vertical_scroll_winner(
         tree: &SceneTree,
         start: Option<NodeId>,
+        finger_dy: f32,
     ) -> Option<NodeId> {
-        let mut fallback_scroll: Option<NodeId> = None;
+        let scroll_dy: f32 = -finger_dy;
         let mut hit_barrier: bool = false;
         let mut cursor: Option<NodeId> = start;
         while let Some(aid) = cursor {
             let Some(node) = tree.get_node(aid) else {
                 break;
             };
-            let style: &Style = node.style_ref();
-            let is_scroll: bool = style.layout_ref().get_overflow() == Overflow::Scroll;
-            if is_scroll {
-                let lbox: LayoutBox = node.get_layout_box();
-                let max_y: f32 = (lbox.get_content_size().get_height()
-                    - lbox.get_content_bounds().get_height())
-                .max(0.0);
-                let has_scroll_cb: bool = node
-                    .get_handlers()
-                    .handler_for(&UiEventKind::Scroll(Point::default()))
-                    .is_some();
-                if max_y > 1.0 || node.virtual_scroll_metrics().is_some() || has_scroll_cb {
+            let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+            if metrics.get_is_scroll_box() {
+                if axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), scroll_dy) {
                     return Some(aid);
                 }
-                if fallback_scroll.is_none() {
-                    fallback_scroll = Some(aid);
+                if node.style_ref().paint_ref().get_stop_scroll_propagation()
+                    && metrics.get_max_y() > SCROLL_OVERFLOW_EPS
+                {
+                    return Some(aid);
                 }
             }
-            let stops: bool = style.paint_ref().get_stop_scroll_propagation()
-                || matches!(node.get_kind(), NodeKind::Portal)
-                || style.layout_ref().get_position() == Position::Fixed;
-            if stops {
+            if is_overlay_scroll_barrier(node)
+                || (node.style_ref().paint_ref().get_stop_scroll_propagation()
+                    && !metrics.get_is_scroll_box())
+            {
                 hit_barrier = true;
                 break;
             }
             cursor = node.parent_id();
         }
-        if fallback_scroll.is_some() || hit_barrier {
-            return fallback_scroll;
+        if hit_barrier {
+            return None;
         }
         if let Some(start_id) = start
             && let Some(start_node) = tree.get_node(start_id)
@@ -437,15 +432,16 @@ impl GestureArena {
                     let cstyle: &Style = child.style_ref();
                     let blocked: bool = cstyle.paint_ref().get_pointer_events()
                         == PointerEvents::None
-                        || cstyle.paint_ref().get_stop_scroll_propagation()
-                        || matches!(child.get_kind(), NodeKind::Portal)
-                        || cstyle.layout_ref().get_position() == Position::Fixed;
-                    if !blocked && cstyle.layout_ref().get_overflow() == Overflow::Scroll {
-                        let lbox: LayoutBox = child.get_layout_box();
-                        let max_y: f32 = (lbox.get_content_size().get_height()
-                            - lbox.get_content_bounds().get_height())
-                        .max(0.0);
-                        if max_y > 1.0 || child.virtual_scroll_metrics().is_some() {
+                        || is_overlay_scroll_barrier(child);
+                    if !blocked {
+                        let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
+                        if cmetrics.get_is_scroll_box()
+                            && axis_can_scroll(
+                                cmetrics.get_cur_y(),
+                                cmetrics.get_max_y(),
+                                scroll_dy,
+                            )
+                        {
                             return Some(child_id);
                         }
                     }
@@ -472,36 +468,27 @@ impl GestureArena {
         start: Option<NodeId>,
         finger_dx: f32,
     ) -> Option<NodeId> {
+        let scroll_dx: f32 = -finger_dx;
         let mut cursor: Option<NodeId> = start;
         while let Some(aid) = cursor {
             let Some(node) = tree.get_node(aid) else {
                 break;
             };
-            let style: &Style = node.style_ref();
-            let is_scroll: bool = style.layout_ref().get_overflow() == Overflow::Scroll;
-            if is_scroll {
-                let lbox: LayoutBox = node.get_layout_box();
-                let max_x: f32 = (lbox.get_content_size().get_width()
-                    - lbox.get_content_bounds().get_width())
-                .max(0.0);
-                if max_x > 1.0 {
-                    let cur_x: f32 = lbox.get_scroll_offset().get_x();
-                    let can_scroll_dir: bool = if finger_dx < 0.0 {
-                        cur_x < max_x - 0.5
-                    } else if finger_dx > 0.0 {
-                        cur_x > 0.5
-                    } else {
-                        false
-                    };
-                    if can_scroll_dir || style.paint_ref().get_stop_scroll_propagation() {
-                        return Some(aid);
-                    }
+            let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+            if metrics.get_is_scroll_box() {
+                if axis_can_scroll(metrics.get_cur_x(), metrics.get_max_x(), scroll_dx) {
+                    return Some(aid);
+                }
+                if node.style_ref().paint_ref().get_stop_scroll_propagation()
+                    && metrics.get_max_x() > SCROLL_OVERFLOW_EPS
+                {
+                    return Some(aid);
                 }
             }
-            let stops: bool = style.paint_ref().get_stop_scroll_propagation()
-                || matches!(node.get_kind(), NodeKind::Portal)
-                || style.layout_ref().get_position() == Position::Fixed;
-            if stops {
+            if is_overlay_scroll_barrier(node)
+                || (node.style_ref().paint_ref().get_stop_scroll_propagation()
+                    && !metrics.get_is_scroll_box())
+            {
                 break;
             }
             cursor = node.parent_id();

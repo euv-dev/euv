@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "web",
+    "os": "macOS 15.2",
+    "device": "Chrome 132",
+    "backend": "webgpu",
+    "mode": "wasm"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release"
+  },
+  "tools": [
+    {
+      "name": "ChromeDevTools",
+      "version": "132",
+      "scope": "lifecycle_owners"
+    }
+  ],
+  "workload": {
+    "fixture": "orders-route-lifecycle@1",
+    "cycles": 25,
+    "checkpoint": "after_drain"
+  },
+  "status": "pass",
+  "coverage": [
+    {
+      "scope": "lifecycle_owners",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "metrics": [
+    {
+      "id": "retained.frozen_pages",
+      "scope": "lifecycle_owners",
+      "unit": "count",
+      "status": "measured",
+      "window": "post-drain",
+      "statistic": "live_count",
+      "value": 2,
+      "threshold": null
+    }
+  ],
+  "findings": [],
+  "evidence": []
+}

@@ -1,0 +1,1056 @@
+use super::*;
+
+/// Canonical identifier and discriminant helpers for `WearableVendor`.
+impl WearableVendor {
+    /// Returns the canonical lowercase vendor string identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable vendor variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Vendor identifier string.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match *self {
+            Self::WearOs => WEARABLE_VENDOR_WEAR_OS,
+            Self::WatchOs => WEARABLE_VENDOR_WATCH_OS,
+            Self::HarmonyWatch => WEARABLE_VENDOR_HARMONY_WATCH,
+            Self::HyperOsVela => WEARABLE_VENDOR_HYPEROS_VELA,
+            Self::OppoColorOsWatch => WEARABLE_VENDOR_OPPO_WATCH,
+            Self::VivoBlueOsWatch => WEARABLE_VENDOR_VIVO_WATCH,
+            Self::GarminConnectIq => WEARABLE_VENDOR_GARMIN,
+            Self::AmazfitZeppOs => WEARABLE_VENDOR_ZEPP_OS,
+            Self::GenericWearable => WEARABLE_VENDOR_GENERIC,
+        }
+    }
+
+    /// Returns a compact ABI tag byte identifying this vendor inside `RawWindowHandle::WearableSurface`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable vendor variant.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Stable numeric vendor tag.
+    #[must_use]
+    pub const fn tag(&self) -> u8 {
+        match *self {
+            Self::WearOs => 1,
+            Self::WatchOs => 2,
+            Self::HarmonyWatch => 3,
+            Self::HyperOsVela => 4,
+            Self::OppoColorOsWatch => 5,
+            Self::VivoBlueOsWatch => 6,
+            Self::GarminConnectIq => 7,
+            Self::AmazfitZeppOs => 8,
+            Self::GenericWearable => 9,
+        }
+    }
+
+    /// Returns all supported smartwatch vendor adapters.
+    ///
+    /// # Returns
+    ///
+    /// - `[Self; 9]` - Complete array of wearable vendor variants.
+    #[must_use]
+    pub const fn all_vendors() -> [Self; 9] {
+        [
+            Self::WearOs,
+            Self::WatchOs,
+            Self::HarmonyWatch,
+            Self::HyperOsVela,
+            Self::OppoColorOsWatch,
+            Self::VivoBlueOsWatch,
+            Self::GarminConnectIq,
+            Self::AmazfitZeppOs,
+            Self::GenericWearable,
+        ]
+    }
+}
+
+/// Hardware preset factory and geometry helpers for `WearableProfile`.
+impl WearableProfile {
+    /// Returns a realistic canonical display and hardware profile preset for `vendor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WearableVendor` - Target smartwatch vendor ecosystem.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Preconfigured wearable hardware profile.
+    #[must_use]
+    pub const fn for_vendor(vendor: WearableVendor) -> Self {
+        match vendor {
+            WearableVendor::WearOs => Self {
+                vendor,
+                shape: WearableShape::Round,
+                logical_width: 227,
+                logical_height: 227,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+                has_rotary_crown: true,
+                supports_aod: true,
+            },
+            WearableVendor::WatchOs => Self {
+                vendor,
+                shape: WearableShape::Squircle,
+                logical_width: 205,
+                logical_height: 251,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+                has_rotary_crown: true,
+                supports_aod: true,
+            },
+            WearableVendor::HarmonyWatch => Self {
+                vendor,
+                shape: WearableShape::Round,
+                logical_width: 233,
+                logical_height: 233,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+                has_rotary_crown: true,
+                supports_aod: true,
+            },
+            WearableVendor::HyperOsVela => Self {
+                vendor,
+                shape: WearableShape::Round,
+                logical_width: 233,
+                logical_height: 233,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+                has_rotary_crown: true,
+                supports_aod: true,
+            },
+            WearableVendor::OppoColorOsWatch => Self {
+                vendor,
+                shape: WearableShape::Squircle,
+                logical_width: 201,
+                logical_height: 238,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+                has_rotary_crown: true,
+                supports_aod: true,
+            },
+            WearableVendor::VivoBlueOsWatch => Self {
+                vendor,
+                shape: WearableShape::Round,
+                logical_width: 233,
+                logical_height: 233,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+                has_rotary_crown: true,
+                supports_aod: true,
+            },
+            WearableVendor::GarminConnectIq => Self {
+                vendor,
+                shape: WearableShape::Round,
+                logical_width: 208,
+                logical_height: 208,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: 30.0,
+                has_rotary_crown: false,
+                supports_aod: true,
+            },
+            WearableVendor::AmazfitZeppOs => Self {
+                vendor,
+                shape: WearableShape::Round,
+                logical_width: 240,
+                logical_height: 240,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+                has_rotary_crown: true,
+                supports_aod: true,
+            },
+            WearableVendor::GenericWearable => Self {
+                vendor,
+                shape: WearableShape::Rectangular,
+                logical_width: 184,
+                logical_height: 224,
+                scale_factor: 2.0,
+                chin_height_dp: 0.0,
+                refresh_rate_hz: WEARABLE_INTERACTIVE_REFRESH_HZ,
+                has_rotary_crown: false,
+                supports_aod: true,
+            },
+        }
+    }
+
+    /// Computes inscribed safe-area insets for this wearable display profile.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable profile reference.
+    ///
+    /// # Returns
+    ///
+    /// - `SafeAreaInsets` - Shape-aware safe-area insets in logical dp.
+    #[must_use]
+    pub fn safe_area_insets(&self) -> SafeAreaInsets {
+        compute_wearable_safe_area(
+            self.get_shape(),
+            self.get_logical_width() as f32,
+            self.get_logical_height() as f32,
+            self.get_chin_height_dp(),
+        )
+    }
+
+    /// Computes compact viewport UI scale for this wearable display profile.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable profile reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Compact viewport scaling multiplier.
+    #[must_use]
+    pub fn compact_scale(&self) -> f32 {
+        compute_wearable_compact_scale(
+            self.get_logical_width() as f32,
+            self.get_logical_height() as f32,
+        )
+    }
+}
+
+/// Default `WearablePlatform` configured for `WearableVendor::WearOs`.
+impl Default for WearablePlatform {
+    /// Creates a default Wear OS circular smartwatch platform backend.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default wearable platform backend.
+    fn default() -> Self {
+        Self::for_vendor(WearableVendor::WearOs)
+    }
+}
+
+/// Vendor constructors, rotary crown translation, AOD lifecycle, and wrist/palm gesture handling for `WearablePlatform`.
+impl WearablePlatform {
+    /// Creates a `WearablePlatform` using the canonical display and hardware profile for `vendor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WearableVendor` - Target smartwatch vendor ecosystem.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured wearable platform backend.
+    #[must_use]
+    pub fn for_vendor(vendor: WearableVendor) -> Self {
+        Self::from_profile(WearableProfile::for_vendor(vendor))
+    }
+
+    /// Creates a `WearablePlatform` from a custom `WearableProfile`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WearableProfile` - Custom smartwatch display and input profile.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured wearable platform backend.
+    #[must_use]
+    pub fn from_profile(profile: WearableProfile) -> Self {
+        let safe_area: SafeAreaInsets = profile.safe_area_insets();
+        let compact_scale: f32 = profile.compact_scale();
+        Self {
+            profile,
+            ambient_mode: WearableAmbientMode::Interactive,
+            compact_scale,
+            safe_area,
+            crown_accumulator: 0.0,
+            crown_scroll_step: WEARABLE_CROWN_PIXELS_PER_DETENT,
+            next_id: 1,
+            primary_window: None,
+            windows: HashMap::new(),
+            touch_tracker: TouchPointerTracker::default(),
+            pending_events: Vec::new(),
+            storage: HashMap::new(),
+            route_stack: vec![WEARABLE_DEFAULT_ROUTE.to_string()],
+            theme: ThemeMode::Dark,
+            pump_paused: false,
+            haptic_detent_count: 0,
+        }
+    }
+
+    /// Returns the primary watch window identifier, if created.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowId>` - Primary watch window handle.
+    #[must_use]
+    pub fn primary_window_id(&self) -> Option<WindowId> {
+        let Self { primary_window, .. } = self;
+        *primary_window
+    }
+
+    /// Translates a rotary crown or rotating bezel rotation event into standard EUV scroll or focus `WindowEvent`s.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `WearableCrownInput` - Raw vendor crown/bezel detent delta and mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized standard EUV events also enqueued for `poll_events()`.
+    pub fn handle_crown_input(&mut self, input: WearableCrownInput) -> Vec<WindowEvent> {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        if !input.get_detents().is_finite() || input.get_detents().abs() < 1e-5 {
+            return Vec::new();
+        }
+        let mut emitted: Vec<WindowEvent> = Vec::new();
+        match input.get_mode() {
+            WearableCrownMode::Scroll => {
+                let dy: f32 = input.get_detents() * self.get_crown_scroll_step();
+                emitted.push(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
+            }
+            WearableCrownMode::FocusStep => {
+                let prev: f32 = self.get_crown_accumulator();
+                let base: f32 = if prev * input.get_detents() < 0.0 {
+                    0.0
+                } else {
+                    prev
+                };
+                let total: f32 = base + input.get_detents();
+                let whole: i32 = total.trunc() as i32;
+                self.set_crown_accumulator(total - (whole as f32));
+                let forward: bool = whole > 0;
+                let steps: usize = whole.unsigned_abs().min(16) as usize;
+                let mods: Modifiers = Modifiers::new(!forward, false, false, false);
+                for _ in 0..steps {
+                    emitted.push(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(KeyCode::Tab, mods, false),
+                    ));
+                    emitted.push(WindowEvent::KeyUp(
+                        wid,
+                        KeyEvent::new(KeyCode::Tab, mods, false),
+                    ));
+                }
+            }
+            WearableCrownMode::DirectionalStep => {
+                let prev: f32 = self.get_crown_accumulator();
+                let base: f32 = if prev * input.get_detents() < 0.0 {
+                    0.0
+                } else {
+                    prev
+                };
+                let total: f32 = base + input.get_detents();
+                let whole: i32 = total.trunc() as i32;
+                self.set_crown_accumulator(total - (whole as f32));
+                let code: KeyCode = if whole > 0 {
+                    KeyCode::ArrowDown
+                } else {
+                    KeyCode::ArrowUp
+                };
+                let steps: usize = whole.unsigned_abs().min(16) as usize;
+                for _ in 0..steps {
+                    emitted.push(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(code, Modifiers::default(), false),
+                    ));
+                    emitted.push(WindowEvent::KeyUp(
+                        wid,
+                        KeyEvent::new(code, Modifiers::default(), false),
+                    ));
+                }
+            }
+        }
+        if input.get_haptic_detent() && !emitted.is_empty() {
+            let next_h: u64 = self.get_haptic_detent_count().saturating_add(1);
+            self.set_haptic_detent_count(next_h);
+        }
+        self.get_mut_pending_events().extend(emitted.clone());
+        emitted
+    }
+
+    /// Transitions the watch into low-power Always-On Display (AOD) ambient mode, freezing interactive pumping.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized ambient transition events.
+    pub fn enter_ambient(&mut self) -> Vec<WindowEvent> {
+        if !self.get_profile().get_supports_aod() {
+            return self.enter_screen_off();
+        }
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        self.set_ambient_mode(WearableAmbientMode::AlwaysOnAmbient);
+        self.set_pump_paused(true);
+        let mut events: Vec<WindowEvent> =
+            self.get_mut_touch_tracker().cancel_all_on_focus_loss(wid);
+        events.push(WindowEvent::System(SystemEvent::LowPowerModeChanged(true)));
+        events.push(WindowEvent::System(SystemEvent::Inactive));
+        self.get_mut_pending_events().extend(events.clone());
+        events
+    }
+
+    /// Delivers a single low-power 1Hz AOD ambient redraw pulse while remaining in `AlwaysOnAmbient` mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowEvent>` - `RedrawRequested` event when currently in `AlwaysOnAmbient` mode.
+    pub fn pulse_ambient_tick(&mut self) -> Option<WindowEvent> {
+        if self.get_ambient_mode() != WearableAmbientMode::AlwaysOnAmbient {
+            return None;
+        }
+        let wid: WindowId = self.primary_window_id()?;
+        if let Some(rec) = self.get_mut_windows().get_mut(&wid) {
+            rec.set_ambient_tick_count(rec.get_ambient_tick_count().saturating_add(1));
+        }
+        let ev: WindowEvent = WindowEvent::RedrawRequested(wid);
+        self.get_mut_pending_events().push(ev.clone());
+        Some(ev)
+    }
+
+    /// Transitions the watch into full `ScreenOff` background freeze (0% CPU/GPU).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized background freeze events.
+    pub fn enter_screen_off(&mut self) -> Vec<WindowEvent> {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        self.set_ambient_mode(WearableAmbientMode::ScreenOff);
+        self.set_pump_paused(true);
+        let mut events: Vec<WindowEvent> =
+            self.get_mut_touch_tracker().cancel_all_on_focus_loss(wid);
+        events.push(WindowEvent::System(SystemEvent::Disappear));
+        events.push(WindowEvent::System(SystemEvent::Background));
+        self.get_mut_pending_events().extend(events.clone());
+        events
+    }
+
+    /// Wakes the watch from `AlwaysOnAmbient` or `ScreenOff` back into full interactive mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized interactive resume events.
+    pub fn exit_ambient(&mut self) -> Vec<WindowEvent> {
+        self.set_ambient_mode(WearableAmbientMode::Interactive);
+        self.set_pump_paused(false);
+        let events: Vec<WindowEvent> = vec![
+            WindowEvent::System(SystemEvent::LowPowerModeChanged(false)),
+            WindowEvent::System(SystemEvent::Appear),
+            WindowEvent::System(SystemEvent::Foreground),
+        ];
+        self.get_mut_pending_events().extend(events.clone());
+        events
+    }
+
+    /// Translates physical wrist, palm-cover, double-pinch, and side-button hardware gestures into standard EUV events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `WearableHardwareGesture` - Hardware gesture detected by the watch OS.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized standard EUV window/system events.
+    pub fn handle_hardware_gesture(
+        &mut self,
+        gesture: WearableHardwareGesture,
+    ) -> Vec<WindowEvent> {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        match gesture {
+            WearableHardwareGesture::WristRaise => self.exit_ambient(),
+            WearableHardwareGesture::WristLower => {
+                if self.get_profile().get_supports_aod() {
+                    self.enter_ambient()
+                } else {
+                    self.enter_screen_off()
+                }
+            }
+            WearableHardwareGesture::PalmCover => self.enter_screen_off(),
+            WearableHardwareGesture::DoublePinch => {
+                let events: Vec<WindowEvent> = vec![
+                    WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+                    ),
+                    WindowEvent::KeyUp(
+                        wid,
+                        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+                    ),
+                ];
+                self.get_mut_pending_events().extend(events.clone());
+                events
+            }
+            WearableHardwareGesture::SideButtonPress => {
+                let events: Vec<WindowEvent> = vec![
+                    WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+                    ),
+                    WindowEvent::System(SystemEvent::BackPressed),
+                ];
+                self.get_mut_pending_events().extend(events.clone());
+                events
+            }
+            WearableHardwareGesture::SideButtonLongPress => {
+                let events: Vec<WindowEvent> = vec![WindowEvent::System(SystemEvent::Inactive)];
+                self.get_mut_pending_events().extend(events.clone());
+                events
+            }
+        }
+    }
+}
+
+/// `WindowController` implementation for `WearablePlatform`.
+impl WindowController for WearablePlatform {
+    /// Applies a `WindowCommand` against the smartwatch window record.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `WindowCommand` - Command to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Execution status.
+    fn apply_command(&mut self, command: WindowCommand) -> Result<(), PlatformError> {
+        match command {
+            WindowCommand::SetTitle(id, title) => {
+                let rec: &mut WearableWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.get_mut_config().set_title(title);
+                Ok(())
+            }
+            WindowCommand::SetSize(id, width, height) => {
+                let shape: WearableShape = self.get_profile().get_shape();
+                let chin: f32 = self.get_profile().get_chin_height_dp();
+                let safe: SafeAreaInsets = compute_wearable_safe_area(
+                    shape,
+                    width.max(1) as f32,
+                    height.max(1) as f32,
+                    chin,
+                );
+                let compact: f32 =
+                    compute_wearable_compact_scale(width.max(1) as f32, height.max(1) as f32);
+                self.set_safe_area(safe);
+                self.set_compact_scale(compact);
+                let scale: f32 = {
+                    let rec: &mut WearableWindowRecord = self
+                        .get_mut_windows()
+                        .get_mut(&id)
+                        .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                    let s: f32 = rec.get_state().get_scale_factor();
+                    rec.get_mut_config().set_size(width.max(1), height.max(1));
+                    rec.get_mut_state()
+                        .set_logical_width(width.max(1) as f32)
+                        .set_logical_height(height.max(1) as f32)
+                        .set_physical_width(((width.max(1) as f32) * s).round() as u32)
+                        .set_physical_height(((height.max(1) as f32) * s).round() as u32)
+                        .set_safe_area(safe);
+                    s
+                };
+                self.get_mut_pending_events().push(WindowEvent::Resized(
+                    id,
+                    width.max(1),
+                    height.max(1),
+                    scale,
+                ));
+                self.get_mut_pending_events()
+                    .push(WindowEvent::SafeAreaChanged(id, safe));
+                Ok(())
+            }
+            WindowCommand::SetRenderMode(id, mode) => {
+                let rec: &mut WearableWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.get_mut_config().get_mut_render().set_mode(mode);
+                Ok(())
+            }
+            WindowCommand::RequestRedraw(id) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                self.get_mut_pending_events()
+                    .push(WindowEvent::RedrawRequested(id));
+                Ok(())
+            }
+            WindowCommand::Close(id) => {
+                if self.get_mut_windows().remove(&id).is_none() {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                Ok(())
+            }
+            WindowCommand::SetPosition(id, _, _)
+            | WindowCommand::SetResizable(id, _)
+            | WindowCommand::SetDecorations(id, _)
+            | WindowCommand::SetAlwaysOnTop(id, _)
+            | WindowCommand::SetFullscreen(id, _)
+            | WindowCommand::SetVisible(id, _)
+            | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetIme(id, _, _)
+            | WindowCommand::SetStatusBarStyle(id, _) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// `PlatformBackend` implementation for `WearablePlatform`.
+impl PlatformBackend for WearablePlatform {
+    /// Returns `PlatformKind::Wearable`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformKind` - `PlatformKind::Wearable`.
+    fn kind(&self) -> PlatformKind {
+        PlatformKind::Wearable
+    }
+
+    /// Returns smartwatch capabilities refined by the active hardware profile.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformCapabilities` - Wearable capability flags.
+    fn capabilities(&self) -> PlatformCapabilities {
+        let mut caps: PlatformCapabilities =
+            PlatformCapabilities::for_platform(PlatformKind::Wearable);
+        caps.rotary_input = self.get_profile().get_has_rotary_crown();
+        caps.always_on_display = self.get_profile().get_supports_aod();
+        caps
+    }
+
+    /// Creates a watch surface window with automatic round/squircle inscribed safe-area insets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `&WindowConfig` - Declarative window configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<WindowState, PlatformError>` - Initialized watch window state.
+    fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
+        let id: WindowId = WindowId::new(self.get_next_id());
+        self.set_next_id(self.get_next_id().wrapping_add(1));
+        let profile: WearableProfile = self.get_profile();
+        let mut watch_cfg: WindowConfig = config.clone();
+        watch_cfg.set_size(profile.get_logical_width(), profile.get_logical_height());
+        let mut state: WindowState =
+            WindowState::from_config(id, &watch_cfg, profile.get_scale_factor());
+        state.set_safe_area(self.get_safe_area());
+        state.set_system_theme(self.get_theme());
+        state
+            .get_mut_display()
+            .set_refresh_rate_hz(profile.get_refresh_rate_hz().round() as u32);
+        let record: WearableWindowRecord = WearableWindowRecord {
+            config: watch_cfg,
+            state,
+            native_surface: 0,
+            last_frame: Framebuffer::allocate(
+                state.get_physical_width(),
+                state.get_physical_height(),
+            ),
+            present_count: 0,
+            ambient_tick_count: 0,
+        };
+        self.get_mut_windows().insert(id, record);
+        if self.primary_window_id().is_none() {
+            self.set_primary_window(Some(id));
+        }
+        Ok(state)
+    }
+
+    /// Queries live `WindowState` for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    /// - `WindowId` - Window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowState>` - Window state if alive.
+    fn window_state(&self, id: WindowId) -> Option<WindowState> {
+        self.get_windows()
+            .get(&id)
+            .map(WearableWindowRecord::get_state)
+    }
+
+    /// Returns `RawWindowHandle::WearableSurface` tagged with the active `WearableVendor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    /// - `WindowId` - Window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `RawWindowHandle` - Wearable surface handle.
+    fn raw_window_handle(&self, id: WindowId) -> RawWindowHandle {
+        match self.get_windows().get(&id) {
+            Some(rec) => RawWindowHandle::WearableSurface {
+                native_handle: rec.get_native_surface(),
+                vendor_tag: self.get_profile().get_vendor().tag(),
+            },
+            None => RawWindowHandle::Headless,
+        }
+    }
+
+    /// Drains queued wearable input, rotary crown, gesture, and AOD lifecycle events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Pending events.
+    fn poll_events(&mut self) -> Vec<WindowEvent> {
+        take(self.get_mut_pending_events())
+    }
+
+    /// Updates frame pump pause state for AOD / screen-off freeze.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `bool` - `true` to pause frame pumping.
+    fn set_frame_pump_paused(&mut self, paused: bool) {
+        self.set_pump_paused(paused);
+    }
+
+    /// Returns whether the watch frame pump is paused.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Pause state.
+    fn is_frame_pump_paused(&self) -> bool {
+        self.get_pump_paused()
+    }
+
+    /// Presents `framebuffer` to the active watch window record.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Presentation status.
+    fn present_framebuffer(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+    ) -> Result<(), PlatformError> {
+        let rec: &mut WearableWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        rec.set_last_frame(framebuffer.clone());
+        rec.set_present_count(rec.get_present_count().wrapping_add(1));
+        Ok(())
+    }
+
+    /// Returns `None` because smartwatches do not expose a system clipboard.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Always `None`.
+    fn read_clipboard(&self) -> Option<String> {
+        None
+    }
+
+    /// Rejects clipboard writes cleanly as `Unsupported` on smartwatches.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `&str` - Ignored clipboard text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - `Err(PlatformError::Unsupported(_))`.
+    fn write_clipboard(&mut self, _text: &str) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported(format!(
+            "Clipboard is unsupported on {}",
+            self.get_profile().get_vendor().as_str()
+        )))
+    }
+
+    /// Returns the active wearable OLED theme mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Active watch theme mode.
+    fn system_theme(&self) -> ThemeMode {
+        self.get_theme()
+    }
+
+    /// Returns `1.0` Hz during AOD ambient mode or the watch profile's interactive refresh rate otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active watch refresh rate in Hertz.
+    fn display_refresh_rate_hz(&self) -> f32 {
+        if self.get_ambient_mode() == WearableAmbientMode::AlwaysOnAmbient {
+            WEARABLE_AOD_REFRESH_HZ
+        } else {
+            self.get_profile().get_refresh_rate_hz()
+        }
+    }
+}
+
+/// `PlatformStorage` implementation for `WearablePlatform`.
+impl PlatformStorage for WearablePlatform {
+    /// Reads a key from wearable local sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Stored value, if present.
+    fn storage_get(&self, key: &str) -> Option<String> {
+        self.get_storage().get(key).cloned()
+    }
+
+    /// Stores a key-value pair in wearable sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `&str` - Storage key.
+    /// - `&str` - UTF-8 value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Persistence status.
+    fn storage_set(&mut self, key: &str, value: &str) -> Result<(), PlatformError> {
+        let _: Option<String> = self
+            .get_mut_storage()
+            .insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    /// Removes `key` from wearable sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `&str` - Storage key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Removal status.
+    fn storage_remove(&mut self, key: &str) -> Result<(), PlatformError> {
+        let _: Option<String> = self.get_mut_storage().remove(key);
+        Ok(())
+    }
+
+    /// Clears all keys from wearable sandbox storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Clear status.
+    fn storage_clear(&mut self) -> Result<(), PlatformError> {
+        self.get_mut_storage().clear();
+        Ok(())
+    }
+}
+
+/// `PlatformNavigation` implementation for `WearablePlatform`.
+impl PlatformNavigation for WearablePlatform {
+    /// Navigates to `route` on the wearable page stack.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `&str` - Target route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Navigation status.
+    fn navigate_to(&mut self, route: &str) -> Result<(), PlatformError> {
+        if !route.is_empty() {
+            self.get_mut_route_stack().push(route.to_string());
+        }
+        Ok(())
+    }
+
+    /// Pops `delta` entries from the wearable navigation stack, keeping the root watch screen.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    /// - `u32` - Pages to pop.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Navigation status.
+    fn navigate_back(&mut self, delta: u32) -> Result<(), PlatformError> {
+        for _ in 0..delta.max(1) {
+            if self.get_route_stack().len() > 1 {
+                let _: Option<String> = self.get_mut_route_stack().pop();
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the active wearable logical route path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Active route string.
+    fn current_route(&self) -> &str {
+        self.get_route_stack()
+            .last()
+            .map(String::as_str)
+            .unwrap_or(WEARABLE_DEFAULT_ROUTE)
+    }
+}
+
+/// `PlatformLifecycleBridge` implementation for `WearablePlatform`.
+impl PlatformLifecycleBridge for WearablePlatform {
+    /// Freezes the watch surface into `ScreenOff` or `AlwaysOnAmbient` freeze state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized freeze events.
+    fn freeze_surface(&mut self) -> Vec<WindowEvent> {
+        self.enter_screen_off()
+    }
+
+    /// Wakes and resumes the watch surface into full interactive mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized resume events.
+    fn resume_surface(&mut self) -> Vec<WindowEvent> {
+        self.exit_ambient()
+    }
+
+    /// Cancels touches, pauses frame pumping, and emits `Terminate`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized destroy events.
+    fn destroy_surface(&mut self) -> Vec<WindowEvent> {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        self.set_ambient_mode(WearableAmbientMode::ScreenOff);
+        self.set_pump_paused(true);
+        let mut events: Vec<WindowEvent> =
+            self.get_mut_touch_tracker().cancel_all_on_focus_loss(wid);
+        events.push(WindowEvent::System(SystemEvent::Terminate));
+        events
+    }
+}
+
+/// `PlatformHostAdapter` implementation for `WearablePlatform`.
+impl PlatformHostAdapter for WearablePlatform {
+    /// Returns `DeviceFormFactor::Watch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `DeviceFormFactor` - `DeviceFormFactor::Watch`.
+    fn device_form_factor(&self) -> DeviceFormFactor {
+        DeviceFormFactor::Watch
+    }
+
+    /// Returns the canonical vendor identifier string (e.g. `"wearos"`, `"watchos"`, `"harmony-watch"`, `"hyperos-vela"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wearable platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Vendor string identifier.
+    fn host_vendor_name(&self) -> &'static str {
+        self.get_profile().get_vendor().as_str()
+    }
+}

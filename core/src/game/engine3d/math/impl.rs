@@ -1003,6 +1003,36 @@ impl Camera3D {
         self.set_pitch(dir.get_y().clamp(-0.98, 0.98).asin());
     }
 
+    /// Linearly interpolates camera position, shortest-arc yaw, pitch, and lens parameters between `self` and `other`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Previous fixed-step 3D camera state.
+    /// - `Self` - Current fixed-step 3D camera state.
+    /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Interpolated 3D camera.
+    #[must_use]
+    pub fn lerp(self, other: Self, alpha: f32) -> Self {
+        let k: f32 = alpha.clamp(0.0, 1.0);
+        let raw_yaw_delta: f32 = (other.get_yaw() - self.get_yaw()).rem_euclid(TAU);
+        let shortest_yaw: f32 = if raw_yaw_delta > PI {
+            raw_yaw_delta - TAU
+        } else {
+            raw_yaw_delta
+        };
+        Self {
+            position: self.get_position().lerp(other.get_position(), k),
+            yaw: self.get_yaw() + shortest_yaw * k,
+            pitch: (self.get_pitch() + (other.get_pitch() - self.get_pitch()) * k).clamp(-1.4, 1.4),
+            fov_deg: self.get_fov_deg() + (other.get_fov_deg() - self.get_fov_deg()) * k,
+            near: self.get_near() + (other.get_near() - self.get_near()) * k,
+            far: self.get_far() + (other.get_far() - self.get_far()) * k,
+        }
+    }
+
     /// Computes the combined `projection * view` matrix for viewport `aspect`.
     ///
     /// # Arguments

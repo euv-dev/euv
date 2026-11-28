@@ -44,8 +44,10 @@ pub fn mount_docs_viewer(
             brand: site.get_title().clone()
             sidebar: view! {
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_MD
+                    }
                     EuvInput {
                         value: search_query
                         placeholder: SEARCH_PLACEHOLDER.to_string()
@@ -78,8 +80,10 @@ pub fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
     let p: ThemePalette = tokens.get_palette();
     view! {
         column {
-            width: Length::Percent(100.0)
-            gap: SPACE_MD
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_MD
+            }
             EuvBadge {
                 label: page.get_section().clone()
                 tone: EuvTone::Primary
@@ -96,8 +100,10 @@ pub fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
                     tokens: tokens
                     for item in page.get_toc().iter() {
                         text {
-                            font_size: 13.0
-                            color: p.get_muted_foreground()
+                            style: {
+                                font_size: 13.0
+                                color: p.get_muted_foreground()
+                            }
                             { item.get_title().clone() }
                         }
                     }
@@ -111,8 +117,10 @@ pub fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
                 }
             } else {
                 column {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
+                    style: {
+                        width: Length::Percent(100.0)
+                        gap: SPACE_MD
+                    }
                     for block in page.get_blocks().iter() {
                         match block {
                             DocBlock::Heading { level, text, .. } => {

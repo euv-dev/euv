@@ -6,8 +6,23 @@ pub enum AiLayoutState {
     /// Node participated in layout and holds valid computed geometry.
     #[default]
     Measured,
-    /// Node is hidden (`Display::None`), unmounted, or unlaid-out without valid geometry.
+    /// Node is hidden (`Display::None`), unmounted virtual row, or unlaid-out portal without valid geometry.
     Unmeasured,
+}
+
+/// Authoritative pixel capture source recorded on `AiSameFrameCapture`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiCaptureSource {
+    /// Synchronized CPU software or hybrid RGBA8 framebuffer capture.
+    SoftwareBuffer,
+    /// Synchronized GPU readback pixel capture.
+    GpuReadback,
+    /// Synchronized OS window surface capture.
+    OsWindow,
+    /// Frame pixels could not be verified synchronized with `scene_revision` (ineligible for strict pixel checks).
+    #[default]
+    Unsynced,
 }
 
 /// Categories of layout or visual defects automatically detected for AI diagnostics.
@@ -190,11 +205,11 @@ pub enum AiSchemaRequest {
         /// When `true`, includes the full recursive `layout_tree`.
         include_layout_tree: bool,
     },
-    /// Captures a same-frame AI Schema v2 diagnostic bundle pairing `frame_id`, `scene_revision`, snapshot, and optional RGBA hash.
+    /// Captures a same-frame AI Schema v2 diagnostic bundle pairing `frame_id`, `scene_revision`, asset version, snapshot, logical/paint trees, redacted regions, and optional RGBA hash.
     SnapshotV2 {
         /// When `true`, includes the full recursive `layout_tree`.
         include_layout_tree: bool,
-        /// When `true`, computes deterministic FNV-1a RGBA digest from the matching frame's CPU framebuffer.
+        /// When `true`, computes deterministic FNV-1a RGBA digest from the matching frame's redacted CPU framebuffer.
         #[serde(default)]
         include_rgba_hash: bool,
     },
@@ -203,6 +218,44 @@ pub enum AiSchemaRequest {
     /// Queries all visible nodes matching `selector` directly over `SceneTree` and returns their screen bounds and metadata.
     QueryNodes {
         /// Declarative UI locator.
+        selector: UiSelector,
+    },
+    /// Queries matching visible nodes directly over `SceneTree` with field projection and pagination.
+    QueryNodesProjected {
+        /// Declarative UI locator.
+        selector: UiSelector,
+        /// Optional field whitelist projected onto each matched node JSON object (empty returns full node).
+        #[serde(default)]
+        fields: Vec<String>,
+        /// Zero-based pagination offset.
+        #[serde(default)]
+        offset: usize,
+        /// Maximum matched nodes returned (`0` means unbounded).
+        #[serde(default)]
+        limit: usize,
+    },
+    /// Queries only a bounded subtree rooted at the first node matching `root_selector` without building the full tree.
+    QuerySubtree {
+        /// Root locator selecting the subtree entry node.
+        root_selector: UiSelector,
+        /// Optional maximum traversal depth relative to the subtree root (`None` = full subtree).
+        #[serde(default)]
+        max_depth: Option<usize>,
+        /// Optional field whitelist projected onto every node in the returned subtree.
+        #[serde(default)]
+        fields: Vec<String>,
+    },
+    /// Computes an incremental revision delta since `since_revision` (or signals `requires_full_snapshot` when baseline is missing).
+    QueryDelta {
+        /// Baseline scene revision previously held by the caller.
+        since_revision: u64,
+        /// Optional field whitelist projected onto added/updated node records.
+        #[serde(default)]
+        fields: Vec<String>,
+    },
+    /// Checks strict actionability (unique match, visible, enabled, and real hit-test occlusion check) for `selector`.
+    CheckActionable {
+        /// Target UI locator to verify.
         selector: UiSelector,
     },
     /// Performs a live top-layer-aware hit test at logical coordinates `(x, y)`.

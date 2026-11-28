@@ -19,18 +19,24 @@ impl EuvLabel {
         let Self { text, .. } = self;
         view! {
             row {
-                gap: 4.0
+                style: {
+                    gap: 4.0
+                }
                 text {
-                    font_size: 13.0
-                    font_weight: FontWeight::Medium
-                    color: p.get_foreground()
+                    style: {
+                        font_size: 13.0
+                        font_weight: FontWeight::Medium
+                        color: p.get_foreground()
+                    }
                     { text.clone() }
                 }
                 if required {
                     text {
-                        font_size: 13.0
-                        font_weight: FontWeight::Bold
-                        color: p.get_destructive()
+                        style: {
+                            font_size: 13.0
+                            font_weight: FontWeight::Bold
+                            color: p.get_destructive()
+                        }
                         { STAR_FILLED }
                     }
                 }
@@ -76,8 +82,10 @@ impl EuvForm {
         let Self { fields, .. } = self;
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
             }
         };
         if !fields.is_empty() {
@@ -119,15 +127,17 @@ impl EuvTextarea {
                 placeholder: placeholder.clone()
                 caret: caret
                 multiline: true
-                width: Length::Percent(100.0)
-                height: Length::Px(h)
-                padding: Edges::all(SPACE_SM)
-                background: p.get_card()
-                border: (g.get_border_width(), p.get_border())
-                radius: g.get_radius_md()
-                focus_ring: Border::new(g.get_ring_width(), p.get_ring())
-                color: p.get_foreground()
-                font_size: g.get_font_body()
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(h)
+                    padding: Edges::all(SPACE_SM)
+                    background: p.get_card()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                    focus_ring: Border::new(g.get_ring_width(), p.get_ring())
+                    color: p.get_foreground()
+                    font_size: g.get_font_body()
+                }
                 role: A11yRole::TextInput
                 on_change: on_change_cb
             }
@@ -200,8 +210,10 @@ impl EuvNumberInput {
         let max_v: i64 = max.unwrap_or(i64::MAX / 2);
         view! {
             row {
-                align: AlignItems::Center
-                gap: SPACE_SM
+                style: {
+                    align: AlignItems::Center
+                    gap: SPACE_SM
+                }
                 EuvButton {
                     label: STEP_MINUS.to_string()
                     tokens: tokens
@@ -212,18 +224,22 @@ impl EuvNumberInput {
                     }
                 }
                 row {
-                    width: Length::Px(72.0)
-                    height: Length::Px(g.get_control_sm())
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_sm()
+                    style: {
+                        width: Length::Px(72.0)
+                        height: Length::Px(g.get_control_sm())
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                    }
                     text {
-                        font_size: 14.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
-                        text_align: TextAlign::Center
+                        style: {
+                            font_size: 14.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_foreground()
+                            text_align: TextAlign::Center
+                        }
                         { move || sig.get().to_string() }
                     }
                 }
@@ -273,24 +289,30 @@ impl EuvRadioGroup {
             };
             let item: NodeId = view! {
                 row {
-                    align: AlignItems::Center
-                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                    radius: g.get_radius_sm()
-                    gap: SPACE_SM
-                    cursor: CursorIcon::Pointer
+                    style: {
+                        align: AlignItems::Center
+                        padding: Edges::symmetric(SPACE_XS, SPACE_SM)
+                        radius: g.get_radius_sm()
+                        gap: SPACE_SM
+                        cursor: CursorIcon::Pointer
+                    }
                     on_click: on_pick
                     view {
                         node_ref: dot
-                        width: Length::Px(18.0)
-                        height: Length::Px(18.0)
-                        radius: 9.0
-                        border: (g.get_border_width(), on_bg)
-                        background: if active { on_bg } else { off_bg }
+                        style: {
+                            width: Length::Px(18.0)
+                            height: Length::Px(18.0)
+                            radius: 9.0
+                            border: (g.get_border_width(), on_bg)
+                            background: if active { on_bg } else { off_bg }
+                        }
                     }
                     text {
-                        flex_grow: 1.0
-                        font_size: 14.0
-                        color: p.get_foreground()
+                        style: {
+                            flex_grow: 1.0
+                            font_size: 14.0
+                            color: p.get_foreground()
+                        }
                         { opt.clone() }
                     }
                 }
@@ -300,7 +322,9 @@ impl EuvRadioGroup {
         }
         let root: NodeId = view! {
             column {
-                gap: SPACE_SM
+                style: {
+                    gap: SPACE_SM
+                }
             }
         };
         if !row_nodes.is_empty() {
@@ -371,19 +395,21 @@ impl EuvSlider {
         let mut track: NodeId = NodeId::default();
         let row: NodeId = view! {
             row {
-                width: Length::Percent(100.0)
-                height: Length::Px(42.0)
-                align: AlignItems::Center
-                gap: SPACE_SM
-                stop_scroll_propagation: true
-                stop_event_propagation: true
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(42.0)
+                    align: AlignItems::Center
+                    gap: SPACE_SM
+                    stop_event_propagation: true
+                }
                 canvas {
                     node_ref: track
-                    flex_grow: 1.0
-                    height: Length::Px(42.0)
-                    stop_scroll_propagation: true
-                    stop_event_propagation: true
-                    cursor: CursorIcon::Pointer
+                    style: {
+                        flex_grow: 1.0
+                        height: Length::Px(42.0)
+                        stop_event_propagation: true
+                        cursor: CursorIcon::Pointer
+                    }
                     painter: move |bounds: Rect, dl: &mut DisplayList| {
                         let pct: f32 = ((value.get_untracked() - min_v) / span).clamp(0.0, 1.0);
                         let track_h: f32 = 6.0;
@@ -421,13 +447,17 @@ impl EuvSlider {
                     }
                 }
                 row {
-                    width: Length::Px(40.0)
-                    justify: JustifyContent::End
-                    align: AlignItems::Center
+                    style: {
+                        width: Length::Px(40.0)
+                        justify: JustifyContent::End
+                        align: AlignItems::Center
+                    }
                     text {
-                        font_size: 12.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 12.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_muted_foreground()
+                        }
                         { move || format!("{:.1}", value.get()) }
                     }
                 }
@@ -555,19 +585,23 @@ impl EuvSelect {
                 };
                 view! {
                     row {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(g.get_control_sm())
-                        padding: Edges::symmetric(0.0, SPACE_MD)
-                        align: AlignItems::Center
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(g.get_control_sm())
+                            padding: Edges::symmetric(0.0, SPACE_MD)
+                            align: AlignItems::Center
+                            radius: g.get_radius_sm()
+                            overflow: Overflow::Hidden
+                            cursor: CursorIcon::Pointer
+                        }
                         on_click: on_pick
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            color: p.get_foreground()
-                            text_overflow: TextOverflow::Ellipsis
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 13.0
+                                color: p.get_foreground()
+                                text_overflow: TextOverflow::Ellipsis
+                            }
                             { opt.clone() }
                         }
                     }
@@ -576,49 +610,59 @@ impl EuvSelect {
             .collect();
         let wrapper: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
-                row {
+                style: {
                     width: Length::Percent(100.0)
-                    height: Length::Px(g.get_control_md())
-                    padding: Edges::symmetric(0.0, SPACE_MD)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: p.get_background()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
+                    gap: SPACE_XS
+                }
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(g.get_control_md())
+                        padding: Edges::symmetric(0.0, SPACE_MD)
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        overflow: Overflow::Hidden
+                        cursor: CursorIcon::Pointer
+                    }
                     on_click: on_toggle
                     text {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 14.0
-                        color: p.get_foreground()
-                        text_overflow: TextOverflow::Ellipsis
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            font_size: 14.0
+                            color: p.get_foreground()
+                            text_overflow: TextOverflow::Ellipsis
+                        }
                         { selected_text }
                     }
                     canvas {
-                        width: Length::Px(12.0)
-                        height: Length::Px(12.0)
-                        flex_shrink: 0.0
+                        style: {
+                            width: Length::Px(12.0)
+                            height: Length::Px(12.0)
+                            flex_shrink: 0.0
+                        }
                         painter: paint_chevron
                     }
                 }
                 column {
                     node_ref: menu
-                    display: if init_open { Display::Flex } else { Display::None }
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_XS)
-                    gap: 2.0
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    shadow: g.get_shadow_md()
-                    overflow: Overflow::Hidden
-                    z_index: Z_INDEX_FLOATING
+                    style: {
+                        display: if init_open { Display::Flex } else { Display::None }
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_XS)
+                        gap: 2.0
+                        background: p.get_card()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_md()
+                        shadow: g.get_shadow_md()
+                        overflow: Overflow::Hidden
+                        z_index: Z_INDEX_FLOATING
+                    }
                     ..option_rows
                 }
             }
@@ -712,21 +756,27 @@ impl EuvRating {
         let mut badges: Vec<NodeId> = Vec::with_capacity(max_s);
         let row: NodeId = view! {
             row {
-                align: AlignItems::Center
-                gap: SPACE_XS
+                style: {
+                    align: AlignItems::Center
+                    gap: SPACE_XS
+                }
                 for star_idx in 1..=max_s {
                     row {
-                        padding: Edges::all(2.0)
-                        radius: 4.0
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            padding: Edges::all(2.0)
+                            radius: 4.0
+                            cursor: CursorIcon::Pointer
+                        }
                         role: A11yRole::Button
                         a11y_label: format!("Rate {star_idx} of {max_s}")
                         on_click: move |_: &UiEvent| {
                             let _: bool = value.set_if_changed(star_idx);
                         }
                         canvas {
-                            width: Length::Px(20.0)
-                            height: Length::Px(20.0)
+                            style: {
+                                width: Length::Px(20.0)
+                                height: Length::Px(20.0)
+                            }
                             painter: move |bounds: Rect, dl: &mut DisplayList| {
                                 let active: bool = value.get_untracked() >= star_idx;
                                 let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
@@ -861,12 +911,14 @@ impl EuvColorPicker {
                 };
                 view! {
                     view {
-                        width: Length::Px(26.0)
-                        height: Length::Px(26.0)
-                        radius: g.get_radius_sm()
-                        background: swatch_color
-                        border: (if active { 2.0 } else { border_w }, if active { p.get_foreground() } else { p.get_border() })
-                        cursor: CursorIcon::Pointer
+                        style: {
+                            width: Length::Px(26.0)
+                            height: Length::Px(26.0)
+                            radius: g.get_radius_sm()
+                            background: swatch_color
+                            border: (if active { 2.0 } else { border_w }, if active { p.get_foreground() } else { p.get_border() })
+                            cursor: CursorIcon::Pointer
+                        }
                         on_click: on_pick
                     }
                 }
@@ -878,32 +930,42 @@ impl EuvColorPicker {
         };
         let root: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-                row {
-                    align: AlignItems::Center
+                style: {
+                    width: Length::Percent(100.0)
                     gap: SPACE_SM
+                }
+                row {
+                    style: {
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                    }
                     view {
                         node_ref: preview
-                        width: Length::Px(24.0)
-                        height: Length::Px(24.0)
-                        radius: g.get_radius_sm()
-                        background: init_color
-                        border: (border_w, p.get_border())
+                        style: {
+                            width: Length::Px(24.0)
+                            height: Length::Px(24.0)
+                            radius: g.get_radius_sm()
+                            background: init_color
+                            border: (border_w, p.get_border())
+                        }
                     }
                     text {
-                        font_family: FontFamily::Monospace
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
+                        style: {
+                            font_family: FontFamily::Monospace
+                            font_size: 13.0
+                            font_weight: FontWeight::Medium
+                            color: p.get_foreground()
+                        }
                         { hex_text }
                     }
                 }
                 row {
                     node_ref: swatch_row
-                    flex_wrap: FlexWrap::Wrap
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
+                    style: {
+                        flex_wrap: FlexWrap::Wrap
+                        width: Length::Percent(100.0)
+                        gap: SPACE_XS
+                    }
                 }
             }
         };
@@ -987,15 +1049,21 @@ impl EuvTimePicker {
         };
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_SM
+                }
                 row {
-                    flex_wrap: FlexWrap::Wrap
-                    align: AlignItems::Center
-                    gap: SPACE_XS
+                    style: {
+                        flex_wrap: FlexWrap::Wrap
+                        align: AlignItems::Center
+                        gap: SPACE_XS
+                    }
                     text {
-                        font_size: 11.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 11.0
+                            color: p.get_muted_foreground()
+                        }
                         { TIME_HOUR_LABEL }
                     }
                     EuvButton {
@@ -1021,22 +1089,26 @@ impl EuvTimePicker {
                         }
                     }
                     row {
-                        height: Length::Px(g.get_control_sm())
-                        min_width: Length::Px(76.0)
-                        flex_shrink: 0.0
-                        padding: Edges::symmetric(0.0, SPACE_MD)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        background: p.get_card()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
+                        style: {
+                            height: Length::Px(g.get_control_sm())
+                            min_width: Length::Px(76.0)
+                            flex_shrink: 0.0
+                            padding: Edges::symmetric(0.0, SPACE_MD)
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            background: p.get_card()
+                            border: (g.get_border_width(), p.get_border())
+                            radius: g.get_radius_sm()
+                        }
                         text {
-                            font_family: FontFamily::Monospace
-                            font_size: 14.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                            text_align: TextAlign::Center
-                            text_overflow: TextOverflow::Clip
+                            style: {
+                                font_family: FontFamily::Monospace
+                                font_size: 14.0
+                                font_weight: FontWeight::SemiBold
+                                color: p.get_foreground()
+                                text_align: TextAlign::Center
+                                text_overflow: TextOverflow::Clip
+                            }
                             { time_readout_text }
                         }
                     }
@@ -1063,15 +1135,19 @@ impl EuvTimePicker {
                         }
                     }
                     text {
-                        font_size: 11.0
-                        color: p.get_muted_foreground()
+                        style: {
+                            font_size: 11.0
+                            color: p.get_muted_foreground()
+                        }
                         { TIME_MIN_LABEL }
                     }
                 }
                 row {
-                    flex_wrap: FlexWrap::Wrap
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
+                    style: {
+                        flex_wrap: FlexWrap::Wrap
+                        width: Length::Percent(100.0)
+                        gap: SPACE_XS
+                    }
                     for (ph, pm) in TIME_PRESETS.iter().copied() {
                         EuvButton {
                             label: format!("{ph:02}:{pm:02}")
@@ -1138,12 +1214,16 @@ impl EuvTagInput {
         let draft: Signal<String> = Signal::new(String::new());
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-                row {
-                    flex_wrap: FlexWrap::Wrap
+                style: {
                     width: Length::Percent(100.0)
-                    gap: SPACE_XS
+                    gap: SPACE_SM
+                }
+                row {
+                    style: {
+                        flex_wrap: FlexWrap::Wrap
+                        width: Length::Percent(100.0)
+                        gap: SPACE_XS
+                    }
                     bind_children: move || {
                         tags_sig
                         .get()
@@ -1152,14 +1232,16 @@ impl EuvTagInput {
                         .map(|(idx, tag): (usize, String)| {
                             view! {
                                 row {
-                                    justify: JustifyContent::Center
-                                    align: AlignItems::Center
-                                    padding: Edges::symmetric(4.0, SPACE_SM)
-                                    gap: 6.0
-                                    background: p.get_secondary()
-                                    border: (g.get_border_width(), p.get_border())
-                                    radius: g.get_radius_sm()
-                                    cursor: CursorIcon::Pointer
+                                    style: {
+                                        justify: JustifyContent::Center
+                                        align: AlignItems::Center
+                                        padding: Edges::symmetric(4.0, SPACE_SM)
+                                        gap: 6.0
+                                        background: p.get_secondary()
+                                        border: (g.get_border_width(), p.get_border())
+                                        radius: g.get_radius_sm()
+                                        cursor: CursorIcon::Pointer
+                                    }
                                     on_click: move |_: &UiEvent| {
                                         let _: bool = tags_sig.update(|list: &mut Vec<String>| {
                                             if idx < list.len() {
@@ -1168,10 +1250,12 @@ impl EuvTagInput {
                                         });
                                     }
                                     text {
-                                        font_size: 12.0
-                                        font_weight: FontWeight::Medium
-                                        color: p.get_secondary_foreground()
-                                        text_align: TextAlign::Center
+                                        style: {
+                                            font_size: 12.0
+                                            font_weight: FontWeight::Medium
+                                            color: p.get_secondary_foreground()
+                                            text_align: TextAlign::Center
+                                        }
                                         { format!("{tag}  x") }
                                     }
                                 }
@@ -1181,12 +1265,16 @@ impl EuvTagInput {
                     }
                 }
                 row {
-                    width: Length::Percent(100.0)
-                    align: AlignItems::Center
-                    gap: SPACE_XS
+                    style: {
+                        width: Length::Percent(100.0)
+                        align: AlignItems::Center
+                        gap: SPACE_XS
+                    }
                     column {
-                        flex_grow: 1.0
-                        min_width: Length::Px(80.0)
+                        style: {
+                            flex_grow: 1.0
+                            min_width: Length::Px(80.0)
+                        }
                         EuvInput {
                             value: draft
                             placeholder: resolved_ph

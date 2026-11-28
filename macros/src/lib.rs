@@ -1,9 +1,9 @@
 //! euv-macros
 //!
 //! Zero-overhead native procedural macros for the cross-platform euv UI framework,
-//! compiling declarative `view!`, `style!`, `tokens!`, `watch!`, `computed!`, and
-//! `euv_main!` directly into arena scene graph operations with span-preserving
-//! IDE completion and actionable compile-time diagnostics.
+//! compiling declarative `view!`, `style!`, `design_tokens!`, `watch!`, `computed!`,
+//! `state!`, `#[state_store]`, and `#[euv]` directly into arena scene graph operations
+//! with span-preserving IDE completion and actionable compile-time diagnostics.
 
 mod component;
 mod diagnostic;
@@ -28,9 +28,9 @@ use {
     quote::{quote, quote_spanned},
     syn::{
         Attribute, Data, DeriveInput, Error, Expr, ExprRange, Field, Fields, FnArg, Ident,
-        ImplGenerics, ImplItem, ImplItemFn, ItemImpl, ItemStruct, LitStr, Meta, Pat, Path,
-        PathArguments, PathSegment, RangeLimits, Result, ReturnType, Stmt, Token, Type,
-        TypeGenerics, Visibility, WhereClause, braced, parenthesized,
+        ImplGenerics, ImplItem, ImplItemFn, ItemFn, ItemImpl, ItemStruct, LitBool, LitInt, LitStr,
+        Meta, Pat, Path, PathArguments, PathSegment, RangeLimits, Result, ReturnType, Stmt, Token,
+        Type, TypeGenerics, Visibility, WhereClause, braced, parenthesized,
         parse::{Parse, ParseBuffer, ParseStream},
         parse_macro_input,
         punctuated::Punctuated,
@@ -61,6 +61,20 @@ use {
 /// fn invalid() -> NodeId {
 ///     view! {
 ///         DemoBtn("positional")
+///     }
+/// }
+/// ```
+///
+/// All styling on primitive `view!` elements must live inside `style: { ... }`, `style: style! { ... }`, or `style: expr`; loose top-level style properties are rejected at compile time:
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// fn invalid_loose_style() -> NodeId {
+///     view! {
+///         column {
+///             width: Length::Px(100.0)
+///         }
 ///     }
 /// }
 /// ```
@@ -114,30 +128,30 @@ pub fn style(input: TokenStream) -> TokenStream {
     expand_style(parsed).into()
 }
 
-/// Compile-time design token macro generating typed `const` items.
+/// Compile-time design token macro generating span-preserving typed `const` items.
 ///
 /// # Arguments
 ///
-/// - `TokenStream` - Token definition entries.
+/// - `TokenStream` - Design token definition entries.
 ///
 /// # Returns
 ///
 /// - `TokenStream` - Expanded constant declarations.
 #[proc_macro]
-pub fn tokens(input: TokenStream) -> TokenStream {
-    let parsed: TokenBlockInput = parse_macro_input!(input as TokenBlockInput);
-    expand_tokens(parsed).into()
+pub fn design_tokens(input: TokenStream) -> TokenStream {
+    let parsed: DesignTokenBlockInput = parse_macro_input!(input as DesignTokenBlockInput);
+    expand_design_tokens(parsed).into()
 }
 
-/// Ergonomic reactive side-effect macro watching one or more signals.
+/// Ergonomic reactive side-effect macro watching one or more signals or a global state type.
 ///
 /// # Arguments
 ///
-/// - `TokenStream` - Signal list and effect closure tokens.
+/// - `TokenStream` - Signal list or `global Type` and effect closure tokens.
 ///
 /// # Returns
 ///
-/// - `TokenStream` - Expanded `Effect::new` expression.
+/// - `TokenStream` - Expanded `Effect::new` or `GlobalState::watch` expression.
 #[proc_macro]
 pub fn watch(input: TokenStream) -> TokenStream {
     let parsed: WatchInput = parse_macro_input!(input as WatchInput);
@@ -159,19 +173,24 @@ pub fn computed(input: TokenStream) -> TokenStream {
     expand_computed(parsed).into()
 }
 
-/// Cross-platform entry-point macro generating native desktop, mobile, and WebAssembly bootstraps.
+/// Unified cross-platform application entry-point attribute macro (`#[euv]` or `#[euv(title = "...", width = 1280, height = 800)]`).
+///
+/// Generates native desktop/TUI/CLI, WebAssembly/MiniApp/QuickApp, Android/WearOS, iOS/iPadOS,
+/// HarmonyOS, and wearable/spatial entry points from a single annotated root function.
 ///
 /// # Arguments
 ///
-/// - `TokenStream` - Application builder function identifier.
+/// - `TokenStream` - Optional window/runtime attribute options (`title`, `width`, `height`, `render`, `headless`, `fullscreen`).
+/// - `TokenStream` - Target root view, `App` builder, or `main` function item tokens.
 ///
 /// # Returns
 ///
-/// - `TokenStream` - Target-specific entry point declarations.
-#[proc_macro]
-pub fn euv_main(input: TokenStream) -> TokenStream {
-    let parsed: EntryInput = parse_macro_input!(input as EntryInput);
-    expand_entry(parsed).into()
+/// - `TokenStream` - Original entry function plus target-specific platform bootstrap entry points.
+#[proc_macro_attribute]
+pub fn euv(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let args: EuvAttrArgs = parse_macro_input!(attr as EuvAttrArgs);
+    let func: ItemFn = parse_macro_input!(item as ItemFn);
+    expand_euv_attr(args, func).into()
 }
 
 /// Attribute macro marking a struct as a typed cross-component `CustomEvent` with ergonomic `::emit` and `::on` helpers.
@@ -220,7 +239,7 @@ pub fn on_event(input: TokenStream) -> TokenStream {
     expand_on_event(parsed).into()
 }
 
-/// Attribute macro turning a struct into a typed app-wide `GlobalState` with `.provide()`, `::use_global()`, `::get_global()`, `::set_global()`, `::update_global()`, and `::watch_global()`.
+/// Attribute macro turning a struct into a typed app-wide `GlobalState` store with `.provide()`, `::use_global()`, `::get_global()`, `::set_global()`, `::update_global()`, and `::watch_global()`.
 ///
 /// # Arguments
 ///
@@ -229,41 +248,30 @@ pub fn on_event(input: TokenStream) -> TokenStream {
 ///
 /// # Returns
 ///
-/// - `TokenStream` - Expanded struct plus global state methods.
+/// - `TokenStream` - Expanded struct plus global state store methods.
 #[proc_macro_attribute]
-pub fn global_state_store(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn state_store(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let parsed: ItemStruct = parse_macro_input!(item as ItemStruct);
-    expand_global_state_attr(parsed).into()
+    expand_state_store_attr(parsed).into()
 }
 
-/// Creates a scoped reactive `LocalState<T>` owned by the active component/page `Scope`.
+/// Unified reactive state macro for scoped local state and typed app-wide global state.
+///
+/// - `state!(init_expr)` creates a scope-owned `::euv::LocalState::new(init_expr)`
+/// - `state!(global Type)` looks up `::euv::GlobalState::use_state::<Type>()`
+/// - `state!(global Type = init_expr)` lazily initializes or looks up `::euv::GlobalState::use_or_init::<Type, _>(...)`
 ///
 /// # Arguments
 ///
-/// - `TokenStream` - Initial value expression tokens.
+/// - `TokenStream` - Local initializer expression or `global Type [= init_expr]` tokens.
 ///
 /// # Returns
 ///
-/// - `TokenStream` - Expanded `::euv::LocalState::new(...)` expression.
+/// - `TokenStream` - Expanded `LocalState` or `GlobalState` expression.
 #[proc_macro]
-pub fn local_state(input: TokenStream) -> TokenStream {
-    let expr: Expr = parse_macro_input!(input as Expr);
-    expand_local_state(expr).into()
-}
-
-/// Accesses or lazily initializes a typed app-wide `GlobalState` (`global_state!(MyState)` or `global_state!(MyState = init)`).
-///
-/// # Arguments
-///
-/// - `TokenStream` - `Type` or `Type = init_expr` tokens.
-///
-/// # Returns
-///
-/// - `TokenStream` - Expanded `::euv::GlobalState` lookup or lazy init call.
-#[proc_macro]
-pub fn global_state(input: TokenStream) -> TokenStream {
-    let parsed: GlobalStateInput = parse_macro_input!(input as GlobalStateInput);
-    expand_global_state(parsed).into()
+pub fn state(input: TokenStream) -> TokenStream {
+    let parsed: StateInput = parse_macro_input!(input as StateInput);
+    expand_state(parsed).into()
 }
 
 /// Attribute macro splitting an `impl MyComponent { fn render(&self) -> NodeId { ... } ... }` block into clean `impl Lifecycle` and `impl Component` blocks.

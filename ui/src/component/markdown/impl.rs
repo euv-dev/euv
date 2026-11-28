@@ -408,167 +408,207 @@ impl EuvCodeBlock {
         let mut modal_copy_icon: NodeId = NodeId::default();
         let card: NodeId = view! {
             column {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                flex_grow: 1.0
-                padding: Edges::all(0.0)
-                margin: Edges::all(0.0)
-                background: live_eva.get_background()
-                border: (0.0, COLOR_TRANSPARENT)
-                radius: 0.0
-                overflow: Overflow::Hidden
-                stop_event_propagation: true
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    flex_grow: 1.0
+                    padding: Edges::all(0.0)
+                    margin: Edges::all(0.0)
+                    background: live_eva.get_background()
+                    border: (0.0, COLOR_TRANSPARENT)
+                    radius: 0.0
+                    overflow: Overflow::Hidden
+                    stop_event_propagation: true
+                }
                 row {
                     node_ref: top_bar_node
-                    width: Length::Percent(100.0)
-                    flex_shrink: 0.0
-                    padding: Edges::new(
-                        SPACE_SM + init_safe.get_top(),
-                        SPACE_MD + init_safe.get_right(),
-                        SPACE_SM,
-                        SPACE_MD + init_safe.get_left()
-                    )
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: live_eva.get_header_bg()
-                    selectable: false
-                    row {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                        flex_shrink: 0.0
+                        padding: Edges::new(
+                            SPACE_SM + init_safe.get_top(),
+                            SPACE_MD + init_safe.get_right(),
+                            SPACE_SM,
+                            SPACE_MD + init_safe.get_left()
+                        )
+                        justify: JustifyContent::SpaceBetween
                         align: AlignItems::Center
                         gap: SPACE_SM
-                        overflow: Overflow::Hidden
-                        row {
-                            flex_shrink: 0.0
-                            gap: 5.0
+                        background: live_eva.get_header_bg()
+                        selectable: false
+                    }
+                    row {
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
                             align: AlignItems::Center
-                            view {
-                                width: Length::Px(9.0)
-                                height: Length::Px(9.0)
-                                radius: 99.0
-                                background: Color::hex(CODE_DOT_RED)
+                            gap: SPACE_SM
+                            overflow: Overflow::Hidden
+                        }
+                        row {
+                            style: {
+                                flex_shrink: 0.0
+                                gap: 5.0
+                                align: AlignItems::Center
                             }
                             view {
-                                width: Length::Px(9.0)
-                                height: Length::Px(9.0)
-                                radius: 99.0
-                                background: Color::hex(CODE_DOT_YELLOW)
+                                style: {
+                                    width: Length::Px(9.0)
+                                    height: Length::Px(9.0)
+                                    radius: 99.0
+                                    background: Color::hex(CODE_DOT_RED)
+                                }
                             }
                             view {
-                                width: Length::Px(9.0)
-                                height: Length::Px(9.0)
-                                radius: 99.0
-                                background: Color::hex(CODE_DOT_GREEN)
+                                style: {
+                                    width: Length::Px(9.0)
+                                    height: Length::Px(9.0)
+                                    radius: 99.0
+                                    background: Color::hex(CODE_DOT_YELLOW)
+                                }
+                            }
+                            view {
+                                style: {
+                                    width: Length::Px(9.0)
+                                    height: Length::Px(9.0)
+                                    radius: 99.0
+                                    background: Color::hex(CODE_DOT_GREEN)
+                                }
                             }
                         }
                         text {
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            overflow: Overflow::Hidden
-                            text_overflow: TextOverflow::Ellipsis
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: live_eva.get_foreground()
+                            style: {
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                overflow: Overflow::Hidden
+                                text_overflow: TextOverflow::Ellipsis
+                                font_size: 13.0
+                                font_weight: FontWeight::SemiBold
+                                color: live_eva.get_foreground()
+                            }
                             { m_title }
                         }
                     }
                     row {
-                        flex_shrink: 0.0
-                        align: AlignItems::Center
-                        gap: SPACE_XS
+                        style: {
+                            flex_shrink: 0.0
+                            align: AlignItems::Center
+                            gap: SPACE_XS
+                        }
                         row {
-                            padding: Edges::symmetric(3.0, 8.0)
-                            radius: live_g.get_radius_sm()
-                            background: live_eva.get_background()
-                            border: (1.0, live_eva.get_border())
+                            style: {
+                                padding: Edges::symmetric(3.0, 8.0)
+                                radius: live_g.get_radius_sm()
+                                background: live_eva.get_background()
+                                border: (1.0, live_eva.get_border())
+                            }
                             text {
-                                font_size: 10.5
-                                font_weight: FontWeight::Bold
-                                color: live_eva.get_keyword()
-                                text_overflow: TextOverflow::Clip
+                                style: {
+                                    font_size: 10.5
+                                    font_weight: FontWeight::Bold
+                                    color: live_eva.get_keyword()
+                                    text_overflow: TextOverflow::Clip
+                                }
                                 { m_lang }
                             }
                         }
                         row {
-                            padding: Edges::symmetric(3.0, 7.0)
-                            radius: live_g.get_radius_sm()
-                            background: live_eva.get_background()
-                            border: (1.0, live_eva.get_border())
+                            style: {
+                                padding: Edges::symmetric(3.0, 7.0)
+                                radius: live_g.get_radius_sm()
+                                background: live_eva.get_background()
+                                border: (1.0, live_eva.get_border())
+                            }
                             text {
-                                font_size: 10.5
-                                font_family: FontFamily::Monospace
-                                color: live_eva.get_line_number()
-                                text_overflow: TextOverflow::Clip
+                                style: {
+                                    font_size: 10.5
+                                    font_family: FontFamily::Monospace
+                                    color: live_eva.get_line_number()
+                                    text_overflow: TextOverflow::Clip
+                                }
                                 { lines_badge }
                             }
                         }
                         row {
                             node_ref: modal_copy_btn
-                            width: Length::Px(28.0)
-                            height: Length::Px(28.0)
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            radius: live_g.get_radius_sm()
-                            cursor: CursorIcon::Pointer
-                            background: live_eva.get_background()
-                            border: (1.0, live_eva.get_border())
+                            style: {
+                                width: Length::Px(28.0)
+                                height: Length::Px(28.0)
+                                justify: JustifyContent::Center
+                                align: AlignItems::Center
+                                radius: live_g.get_radius_sm()
+                                cursor: CursorIcon::Pointer
+                                background: live_eva.get_background()
+                                border: (1.0, live_eva.get_border())
+                            }
                             role: A11yRole::Button
                             a11y_label: init_copy_label.to_string()
                             on_click: on_modal_copy
                             canvas {
                                 node_ref: modal_copy_icon
-                                width: Length::Px(14.0)
-                                height: Length::Px(14.0)
+                                style: {
+                                    width: Length::Px(14.0)
+                                    height: Length::Px(14.0)
+                                }
                                 painter: paint_modal_copy_icon
                             }
                         }
                         row {
-                            width: Length::Px(28.0)
-                            height: Length::Px(28.0)
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            radius: live_g.get_radius_sm()
-                            cursor: CursorIcon::Pointer
-                            background: live_p.get_secondary()
-                            border: (1.0, live_p.get_border())
+                            style: {
+                                width: Length::Px(28.0)
+                                height: Length::Px(28.0)
+                                justify: JustifyContent::Center
+                                align: AlignItems::Center
+                                radius: live_g.get_radius_sm()
+                                cursor: CursorIcon::Pointer
+                                background: live_p.get_secondary()
+                                border: (1.0, live_p.get_border())
+                            }
                             role: A11yRole::Button
                             a11y_label: CODE_BTN_CLOSE.to_string()
                             on_click: on_close_btn
                             canvas {
-                                width: Length::Px(14.0)
-                                height: Length::Px(14.0)
+                                style: {
+                                    width: Length::Px(14.0)
+                                    height: Length::Px(14.0)
+                                }
                                 painter: paint_close_icon
                             }
                         }
                     }
                 }
                 view {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(1.0)
-                    background: live_eva.get_border()
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1.0)
+                        background: live_eva.get_border()
+                    }
                 }
                 scroll {
                     node_ref: body_scroll_node
-                    style: modal_scroll_st
-                    flex_grow: 1.0
-                    flex_shrink: 1.0
-                    min_height: Length::Px(0.0)
-                    width: Length::Percent(100.0)
-                    padding: Edges::new(
-                        SPACE_MD,
-                        SPACE_SM + init_safe.get_right(),
-                        SPACE_MD + init_safe.get_bottom(),
-                        SPACE_SM + init_safe.get_left()
-                    )
-                    stop_scroll_propagation: true
-                    column {
-                        min_width: Length::Px(modal_nat_w)
+                    style: {
+                        modal_scroll_st
+                        flex_grow: 1.0
+                        flex_shrink: 1.0
+                        min_height: Length::Px(0.0)
                         width: Length::Percent(100.0)
-                        flex_shrink: 0.0
-                        gap: 2.0
-                        selectable: true
+                        padding: Edges::new(
+                            SPACE_MD,
+                            SPACE_SM + init_safe.get_right(),
+                            SPACE_MD + init_safe.get_bottom(),
+                            SPACE_SM + init_safe.get_left()
+                        )
+                        stop_scroll_propagation: true
+                    }
+                    column {
+                        style: {
+                            min_width: Length::Px(modal_nat_w)
+                            width: Length::Percent(100.0)
+                            flex_shrink: 0.0
+                            gap: 2.0
+                            selectable: true
+                        }
                         ..modal_line_nodes
                     }
                 }
@@ -853,7 +893,6 @@ impl EuvCodeBlock {
             .set_width(Length::Percent(100.0))
             .set_max_height(Length::Px(inline_max_h))
             .set_padding(Edges::symmetric(SPACE_SM, SPACE_XS));
-        scroll_st.get_mut_paint().set_stop_scroll_propagation(true);
         let scroll_node: NodeId = tree.create_scroll_view(scroll_st);
         let mut code_col_st: Style = Style::default().selectable(is_selectable);
         code_col_st
@@ -1352,13 +1391,15 @@ impl EuvMarkdownMath {
             .map(|line_str: String| {
                 view! {
                     text {
-                        width: Length::Percent(100.0)
-                        font_size: 16.0
-                        font_family: FontFamily::Monospace
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
-                        text_align: TextAlign::Center
-                        selectable: is_selectable
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 16.0
+                            font_family: FontFamily::Monospace
+                            font_weight: FontWeight::Medium
+                            color: p.get_foreground()
+                            text_align: TextAlign::Center
+                            selectable: is_selectable
+                        }
                         { line_str }
                     }
                 }
@@ -1366,28 +1407,36 @@ impl EuvMarkdownMath {
             .collect();
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::symmetric(SPACE_MD, SPACE_MD)
-                gap: SPACE_XS
-                background: eva.get_header_bg()
-                border: (1.0, eva.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
-                row {
+                style: {
                     width: Length::Percent(100.0)
-                    justify: JustifyContent::End
-                    selectable: false
+                    padding: Edges::symmetric(SPACE_MD, SPACE_MD)
+                    gap: SPACE_XS
+                    background: eva.get_header_bg()
+                    border: (1.0, eva.get_border())
+                    radius: g.get_radius_md()
+                    overflow: Overflow::Hidden
+                }
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        justify: JustifyContent::End
+                        selectable: false
+                    }
                     row {
-                        flex_shrink: 0.0
-                        padding: Edges::symmetric(2.0, 6.0)
-                        radius: g.get_radius_sm()
-                        background: eva.get_background()
-                        border: (1.0, eva.get_border())
+                        style: {
+                            flex_shrink: 0.0
+                            padding: Edges::symmetric(2.0, 6.0)
+                            radius: g.get_radius_sm()
+                            background: eva.get_background()
+                            border: (1.0, eva.get_border())
+                        }
                         text {
-                            font_size: 9.5
-                            font_weight: FontWeight::Bold
-                            color: eva.get_keyword()
-                            text_overflow: TextOverflow::Clip
+                            style: {
+                                font_size: 9.5
+                                font_weight: FontWeight::Bold
+                                color: eva.get_keyword()
+                                text_overflow: TextOverflow::Clip
+                            }
                             { MD_MATH_BADGE }
                         }
                     }
@@ -2531,8 +2580,7 @@ impl EuvMarkdownTable {
         table_scroll_st
             .get_mut_paint()
             .set_border(Border::new(1.0, p.get_border()))
-            .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)))
-            .set_stop_scroll_propagation(true);
+            .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)));
         let scroll_id: NodeId = tree.create_scroll_view(table_scroll_st);
         let mut inner_col_st: Style = Style::default().selectable(is_selectable);
         inner_col_st
@@ -2735,11 +2783,13 @@ impl EuvMarkdownDefList {
                 let term_node: NodeId = if !has_inline_markdown_trigger(term) {
                     view! {
                         text {
-                            width: Length::Percent(100.0)
-                            font_size: 14.0
-                            font_weight: FontWeight::Bold
-                            color: p.get_foreground()
-                            selectable: is_selectable
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 14.0
+                                font_weight: FontWeight::Bold
+                                color: p.get_foreground()
+                                selectable: is_selectable
+                            }
                             { term }
                         }
                     }
@@ -2775,23 +2825,31 @@ impl EuvMarkdownDefList {
                     .collect();
                 view! {
                     column {
-                        width: Length::Percent(100.0)
-                        gap: 3.0
+                        style: {
+                            width: Length::Percent(100.0)
+                            gap: 3.0
+                        }
                         { term_node }
                         row {
-                            width: Length::Percent(100.0)
-                            padding: Edges::new(0.0, 0.0, 0.0, SPACE_SM)
-                            gap: SPACE_SM
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::new(0.0, 0.0, 0.0, SPACE_SM)
+                                gap: SPACE_SM
+                            }
                             view {
-                                width: Length::Px(2.0)
-                                flex_shrink: 0.0
-                                background: eva.get_border()
+                                style: {
+                                    width: Length::Px(2.0)
+                                    flex_shrink: 0.0
+                                    background: eva.get_border()
+                                }
                             }
                             column {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                gap: 3.0
+                                style: {
+                                    flex_grow: 1.0
+                                    flex_shrink: 1.0
+                                    min_width: Length::Px(0.0)
+                                    gap: 3.0
+                                }
                                 ..def_nodes
                             }
                         }
@@ -2801,9 +2859,11 @@ impl EuvMarkdownDefList {
             .collect();
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-                selectable: is_selectable
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_SM
+                    selectable: is_selectable
+                }
                 ..entry_nodes
             }
         }
@@ -2890,27 +2950,35 @@ impl EuvMarkdownFootnotes {
                 };
                 view! {
                     row {
-                        width: Length::Percent(100.0)
-                        align: AlignItems::Start
-                        gap: SPACE_SM
+                        style: {
+                            width: Length::Percent(100.0)
+                            align: AlignItems::Start
+                            gap: SPACE_SM
+                        }
                         row {
-                            padding: Edges::symmetric(2.0, 6.0)
-                            radius: g.get_radius_sm().min(4.0)
-                            background: p.get_primary().with_alpha(24)
-                            flex_shrink: 0.0
+                            style: {
+                                padding: Edges::symmetric(2.0, 6.0)
+                                radius: g.get_radius_sm().min(4.0)
+                                background: p.get_primary().with_alpha(24)
+                                flex_shrink: 0.0
+                            }
                             text {
-                                font_size: 11.0
-                                font_family: FontFamily::Monospace
-                                font_weight: FontWeight::Bold
-                                color: p.get_primary()
+                                style: {
+                                    font_size: 11.0
+                                    font_family: FontFamily::Monospace
+                                    font_weight: FontWeight::Bold
+                                    color: p.get_primary()
+                                }
                                 { id_lbl }
                             }
                         }
                         column {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            overflow: Overflow::Hidden
+                            style: {
+                                flex_grow: 1.0
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                overflow: Overflow::Hidden
+                            }
                             { para_node }
                         }
                     }
@@ -2919,19 +2987,25 @@ impl EuvMarkdownFootnotes {
             .collect();
         view! {
             column {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
-                padding: Edges::new(SPACE_SM, 0.0, 0.0, 0.0)
-                selectable: is_selectable
-                view {
+                style: {
                     width: Length::Percent(100.0)
-                    height: Length::Px(1.0)
-                    background: p.get_border()
+                    gap: SPACE_XS
+                    padding: Edges::new(SPACE_SM, 0.0, 0.0, 0.0)
+                    selectable: is_selectable
+                }
+                view {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1.0)
+                        background: p.get_border()
+                    }
                 }
                 text {
-                    font_size: 12.0
-                    font_weight: FontWeight::Bold
-                    color: p.get_muted_foreground()
+                    style: {
+                        font_size: 12.0
+                        font_weight: FontWeight::Bold
+                        color: p.get_muted_foreground()
+                    }
                     { MD_FOOTNOTES_TITLE }
                 }
                 ..rows
@@ -3008,28 +3082,34 @@ impl EuvMarkdownImage {
         let url: &str = self.get_url().as_str();
         view! {
             column {
-                width: Length::Percent(100.0)
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_XS
-                background: eva.get_header_bg()
-                border: (1.0, eva.get_border())
-                radius: g.get_radius_md()
-                overflow: Overflow::Hidden
-                row {
+                style: {
                     width: Length::Percent(100.0)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    gap: SPACE_SM
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_XS
+                    background: eva.get_header_bg()
+                    border: (1.0, eva.get_border())
+                    radius: g.get_radius_md()
                     overflow: Overflow::Hidden
-                    text {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
+                }
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
                         overflow: Overflow::Hidden
-                        text_overflow: TextOverflow::Ellipsis
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
+                    }
+                    text {
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            overflow: Overflow::Hidden
+                            text_overflow: TextOverflow::Ellipsis
+                            font_size: 13.5
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
                         { alt }
                     }
                     EuvBadge {
@@ -3039,12 +3119,14 @@ impl EuvMarkdownImage {
                     }
                 }
                 text {
-                    width: Length::Percent(100.0)
-                    overflow: Overflow::Hidden
-                    text_overflow: TextOverflow::Ellipsis
-                    font_size: 12.0
-                    font_family: FontFamily::Monospace
-                    color: eva.get_link()
+                    style: {
+                        width: Length::Percent(100.0)
+                        overflow: Overflow::Hidden
+                        text_overflow: TextOverflow::Ellipsis
+                        font_size: 12.0
+                        font_family: FontFamily::Monospace
+                        color: eva.get_link()
+                    }
                     { url }
                 }
             }

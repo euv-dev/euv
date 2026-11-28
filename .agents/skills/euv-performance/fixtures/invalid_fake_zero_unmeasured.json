@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "android",
+    "os": "Android 15",
+    "device": "Pixel 9",
+    "backend": "vulkan",
+    "mode": "native"
+  },
+  "build": {
+    "commit": "bc45193e",
+    "profile": "release+symbols"
+  },
+  "tools": [
+    {
+      "name": "Perfetto",
+      "version": "47.0",
+      "scope": "native_heap"
+    }
+  ],
+  "workload": {
+    "fixture": "orders-route-lifecycle@1",
+    "cycles": 50,
+    "checkpoint": "after_drain"
+  },
+  "status": "inconclusive",
+  "coverage": [
+    {
+      "scope": "gpu_resources",
+      "required": true,
+      "status": "missing",
+      "reason": "no GPU resource profiler enabled"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "gpu.live_allocations",
+      "scope": "gpu_resources",
+      "unit": "count",
+      "status": "unmeasured",
+      "window": "post-fence",
+      "statistic": "live_count",
+      "baseline": 0,
+      "after_drain": 0,
+      "slope_per_cycle": 0,
+      "threshold": null
+    }
+  ],
+  "findings": [],
+  "evidence": []
+}

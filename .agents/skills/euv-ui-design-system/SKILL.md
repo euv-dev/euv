@@ -4,12 +4,13 @@ description: 'Use when authoring euv-ui design tokens, 17 Light/Dark themes, lay
 license: MIT
 metadata:
   hermes:
-    related_skills: [euv, euv-design-restoration, euv-ui-standards, rust-standards]
+    related_skills:
+      [euv, euv-design-restoration, euv-ui-standards, rust-standards]
 ---
 
 # Euv-ui Design System & Component Specification
 
-Authoritative token, theme, geometry, layout, chrome, fullscreen, and component architecture standard for `euv-ui` across Web, Android, iOS, iPadOS, macOS, Windows, and Linux. (For pixel/keyframe restoration from mockups, images, or videos, use [`euv-design-restoration`](../euv-design-restoration/SKILL.md).)
+Authoritative token, theme, geometry, layout, chrome, fullscreen, and component architecture standard for `euv-ui` across all 13 `euv` targets (Web, Android, iOS, iPadOS, macOS, Windows, Linux, HarmonyOS, Wearables, MiniApps, QuickApps, Terminal TUI/CLI). (For pixel/keyframe restoration from mockups, images, or videos, use [`euv-design-restoration`](../euv-design-restoration/SKILL.md).)
 
 ## 1. Spatial Grid, Breakpoints & `EuvAppShell`
 
@@ -24,7 +25,7 @@ All surfaces snap to the **4px spatial grid** (`ui/src/theme/token/const.rs`):
 | `NAV_SIDEBAR_WIDTH`    | `240px` | Expanded sidebar width (`204px` on Medium rail); `CONTENT_MAX_WIDTH: 960` |
 
 - **Breakpoints (`Breakpoint::from_width`)**: `Compact` (`< 768px`, top bar + `224..256px` left slide drawer expandable to `380px`, `SPACE_MD` canvas pad, 1-col KPI grid), `Medium` (`768px..1023px`, `204px` rail, `SPACE_LG` pad, 2-col KPI), `Expanded` (`>= 1024px`, `240px` rail, `SPACE_XL` pad, 3-col KPI).
-- **Shell Chrome & Brand Identity**: `EuvAppShell` renders the unified `26x26px` `Euv Studio` Emperor-Armor Winged Golden Dragon vector emblem (imperial gold, obsidian chassis, wide solar-gold wings, crimson ruby core & wingtips) across navbar, sidebar, and drawer, optional centered floating capsule `EuvBottomNav` (`60px` high, `max-width: 436px`, float `14px` compact / `18px` wide + `safe.bottom`), optional live FPS pill (`show_fps`), and zero-teardown `UiThemeState` in-place restyling (`remap_subtree_theme_in_place`).
+- **Shell Chrome & Brand Identity**: `EuvAppShell` renders the unified `26x26px` `Euv Studio` Emperor-Armor Winged Golden Dragon vector emblem across navbar, sidebar, and drawer, optional centered floating capsule `EuvBottomNav` (`60px` high, `max-width: 436px`, pure percentage-flex active pill tracking with zero resize drift and immediate resize transition reset), optional live FPS pill (`show_fps`), and zero-teardown `UiThemeState` in-place restyling (`remap_subtree_theme_in_place`).
 - **Reactive `SafeAreaInsets`**: Bind `EuvAppShell` (`page_padding`), `EuvRouterOutlet` double-back exit toast, `EuvDrawer`, `EuvSheet`, `EuvToast`, and `EuvNotification` reactively to `Context::get_safe_area()` (`Signal<SafeAreaInsets>`) so notches, Dynamic/Atomic Island pills, and OS bars reflow immediately.
 
 ## 2. Multi-Theme Tokens (`ThemePalette` & `ThemeGeometry`)
@@ -43,19 +44,20 @@ All surfaces snap to the **4px spatial grid** (`ui/src/theme/token/const.rs`):
 
 1. **Macro & Props Discipline (`AGENTS.md` §2)**: Compose `euv-ui` components inside `view!` exclusively with named `#[derive(Props)]` attributes (`Component { prop: value }`); positional `Component(...)` calls are rejected at compile time. Bind event handlers, painters, and reactive closures to sibling `let` bindings or helper `fn`s before `view!`. Keep `style! { ... }` to one rule per line with zero semicolons.
 
-  ```rust
-  let on_save = move |_: &UiEvent| {
-      let _: bool = saved.set_if_changed(true);
-  };
-  let save_btn: NodeId = view! {
-      EuvButton {
-          label: "Save".to_string()
-          tokens: tokens
-          fill: true
-          on_click: on_save
-      }
-  };
-  ```
+```rust
+let on_save = move |_: &UiEvent| {
+    let _: bool = saved.set_if_changed(true);
+};
+let save_btn: NodeId = view! {
+    EuvButton {
+        label: "Save".to_string()
+        tokens: tokens
+        fill: true
+        on_click: on_save
+    }
+};
+```
+
 2. **Compact Icon-Only Chrome**: Prefer crisp native vector `EuvIcon` glyphs via `EuvIconName` (`Copy`, `Check`, `Maximize`, `Minimize`, `Close`, `Search`, `Sun`, `Moon`, `Palette`, `Menu`, `Play`, `Pause`, `Refresh`, `Trash`, `ChevronDown`, `ArrowLeft`, `ArrowRight`) with explicit `a11y_label` and `test_id:` hints over verbose toolbar text. Keep navbar titles to 1–2 concise words with `TextOverflow::Ellipsis`.
 3. **Auto-Fill Wrapped Button Rows**: Use `EuvActionRow` (sets `FlexWrap::Wrap`, `AlignItems::Center`, `SPACE_SM` gap, `flex_grow: 1.0`, and content-safe `min_width` clamped `76..210px` or `136px` for switches/checkboxes), `EuvButton { fill: true, min_width: ... }`, or `EuvButtonGroup { wrap_fill: true }` so every wrapped row fills 100% width with zero trailing empty gap. Allow at most one `EuvButtonVariant::Primary` per action group.
 4. **Unified 1:1 Dropdowns**: `EuvDropdown`, `EuvSelect`, `EuvCombobox`, `EuvNativeSelect`, and `EuvDatePicker` MUST use the full-width `control_md` trigger (`Edges::symmetric(0.0, SPACE_MD)`, `p.get_background()`, vector `ChevronDown`) and match popup list width 1:1 to the trigger width.
@@ -76,7 +78,7 @@ All surfaces snap to the **4px spatial grid** (`ui/src/theme/token/const.rs`):
 
 - **`EuvCodeBlock` & `EuvMarkdown`**: Render GFM (`EuvMarkdown`: alerts, math, tables, `<details>`, footnotes, checklists) and native monospace `EuvCodeBlock` with `TextOverflow::Clip` (preserving leading indentation), VS Code `Eva Light Bold` (`#EBEEF5`) / `Eva Dark Bold` (`#282C34`) `CodeThemePalette`, H+V scrolling, copy action, and edge-to-edge fullscreen.
 - **`EuvMermaid` & `EuvEChart`**: `EuvMermaid` renders native vector diagrams (flowchart, sequence, state, class, ER, pie, Gantt) with H+V scrolling and fullscreen. `EuvEChart` renders Apache ECharts via `EuvChartOption` across 20+ series (`EuvChartSeriesData`: `Line`, `Bar`, `Pie`, `Scatter`, `EffectScatter`, `Radar`, `Candlestick`, `Boxplot`, `Heatmap`, `Treemap`, `Sunburst`, `Sankey`, `Funnel`, `Gauge`, `Graph`, `Tree`, `Parallel`, `Lines`, `ThemeRiver`, `PictorialBar`, `Custom`, `GeoMap`) with cached vector `DisplayList`, tooltips, legends, DataZoom, VisualMap, and compact icon Toolbox (`EuvChart` covers lightweight Bar/Line/Area).
-- **GestureArena Single-Owner Scroll Containment**: Honor exclusive `ActiveGesture` arbitration (`10dp` touch slop, `1.25x` axis hysteresis across `VerticalScroll`, `HorizontalScroll`, `RouteSwipe`, `DirectDrag`, `ScrollbarDrag`, `TextSelection`, `Pinch`). Horizontal scrollables (`EuvCodeBlock`, `EuvMarkdownTable`, `EuvMermaid`, `EuvTable`, `EuvTabs`, `EuvScrollArea`) isolate horizontal deltas without leaking into `EuvAppShell`/`EuvRouterOutlet` swipes or outer vertical scrolls.
+- **Universal Scroll Chaining & GestureArena**: Enforce exclusive `ActiveGesture` arbitration (`10dp` touch slop, `1.25x` axis hysteresis across `VerticalScroll`, `HorizontalScroll`, `RouteSwipe`, `DirectDrag`, `ScrollbarDrag`, `TextSelection`, `Pinch`) plus universal scroll chaining (`core/src/scene/event/`): Rule A non-overflowing containers never intercept; Rule B boundary overscroll clamps and chains leftover delta to the nearest scrollable ancestor across wheel, smooth wheel, touch drag, and inertial fling. Do NOT set `stop_scroll_propagation: true` on ordinary inline scrollables (`EuvCodeBlock`, `EuvMarkdownTable`, `EuvMermaid`, `EuvScrollArea`, `EuvVirtualList`, `EuvSlider`, `EuvCombobox`); reserve explicit scroll locks for Tier 0 overlay barriers (`Portal`/`Position::Fixed`) and interactive charts (`EuvEChart` DataZoom).
 
 ## 6. Verification & Related Skills
 

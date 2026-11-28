@@ -2188,3 +2188,182 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
     );
     assert!(chrome_restored);
 }
+
+#[test]
+fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    fn check_showcase_pill(a: &App, expected_idx: usize, vp_w: f32) {
+        let (dock, ind_opt, tabs): (Rect, Option<(Rect, f32)>, Vec<Rect>) =
+            a.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut d: Rect = Rect::default();
+                    let mut ind: Option<(Rect, f32)> = None;
+                    let mut t_list: Vec<Rect> = Vec::new();
+                    for (idx, n) in tree.get_nodes().iter().enumerate() {
+                        if !n.get_alive() {
+                            continue;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                        let lay: LayoutStyle = n.style_ref().get_layout();
+                        let b: Rect = tree
+                            .node_screen_bounds(nid)
+                            .unwrap_or_else(|| n.get_layout_box().get_bounds());
+                        if lay.get_position() == Position::Fixed
+                            && lay.get_z_index() == Z_INDEX_CHROME
+                            && (b.get_height() - 60.0).abs() < 1.5
+                        {
+                            d = b;
+                        }
+                        if lay.get_position() == Position::Absolute
+                            && lay.get_z_index() == 0
+                            && lay.get_height() == Length::Px(46.0)
+                            && lay.get_display() == Display::Flex
+                        {
+                            let tx: f32 =
+                                n.style_ref().get_paint().get_transform().get_translate_x();
+                            ind = Some((b, tx));
+                        }
+                        if lay.get_z_index() == 1
+                            && lay.get_height() == Length::Px(46.0)
+                            && b.get_width() > 10.0
+                        {
+                            t_list.push(b);
+                        }
+                    }
+                    t_list.sort_by(|x: &Rect, y: &Rect| x.get_x().total_cmp(&y.get_x()));
+                    (d, ind, t_list)
+                },
+                (Rect::default(), None, Vec::new()),
+            );
+        assert_eq!(tabs.len(), 5);
+        let (ind_r, tx): (Rect, f32) = ind_opt.expect("showcase bottom nav pill must be visible");
+        assert!(tx.abs() <= 0.5);
+        assert!((ind_r.get_x() - tabs[expected_idx].get_x()).abs() <= 0.5);
+        assert!((ind_r.get_width() - tabs[expected_idx].get_width()).abs() <= 0.5);
+        assert!((ind_r.get_y() - tabs[expected_idx].get_y()).abs() <= 0.5);
+        assert!(ind_r.get_x() >= dock.get_x() - 0.5);
+        assert!(ind_r.right() <= dock.right() + 0.5);
+        assert!(dock.right() <= vp_w + 0.5);
+    }
+    let _: FrameStats = click_label(&mut app, BNAV_STRESS_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_STRESS);
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    for &(w, h, dpr) in &[
+        (360_u32, 800_u32, 2.0_f32),
+        (480, 800, 2.0),
+        (768, 1024, 2.0),
+        (1280, 800, 1.0),
+        (360, 800, 3.0),
+        (844, 390, 3.0),
+        (390, 844, 3.0),
+    ] {
+        app.queue_window_command(WindowCommand::SetSize(wid, w, h));
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, dpr));
+        let _: FrameStats = app.step_frame().unwrap();
+        check_showcase_pill(&app, 3, w as f32);
+    }
+    let _: FrameStats = click_label(&mut app, BNAV_DOCS_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    check_showcase_pill(&app, 1, 390.0);
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    check_showcase_pill(&app, 1, 1280.0);
+    let (page_scroll_opt, code_pt_opt): (Option<NodeId>, Option<Point>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut code_pt: Option<Point> = None;
+                let mut page_scroll: Option<NodeId> = None;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if n.style_ref().get_layout().get_overflow() == Overflow::Scroll {
+                        let lbox: LayoutBox = n.get_layout_box();
+                        let max_x: f32 = (lbox.get_content_size().get_width()
+                            - lbox.get_content_bounds().get_width())
+                        .max(0.0);
+                        let max_y: f32 = (lbox.get_content_size().get_height()
+                            - lbox.get_content_bounds().get_height())
+                        .max(0.0);
+                        if max_x > 20.0
+                            && max_y <= 1.0
+                            && code_pt.is_none()
+                            && let Some(b) = tree.node_screen_bounds(nid)
+                            && b.get_y() >= 60.0
+                            && b.bottom() <= 720.0
+                        {
+                            let mut walk: Option<NodeId> = n.parent_id();
+                            while let Some(pid) = walk {
+                                if let Some(pn) = tree.get_node(pid) {
+                                    if pn.style_ref().get_layout().get_overflow()
+                                        == Overflow::Scroll
+                                    {
+                                        let plb: LayoutBox = pn.get_layout_box();
+                                        let pmax_y: f32 = (plb.get_content_size().get_height()
+                                            - plb.get_content_bounds().get_height())
+                                        .max(0.0);
+                                        if pmax_y > 100.0 {
+                                            page_scroll = Some(pid);
+                                            code_pt = Some(Point::new(
+                                                b.get_x() + b.get_width() * 0.5,
+                                                b.get_y() + b.get_height() * 0.5,
+                                            ));
+                                            break;
+                                        }
+                                    }
+                                    walk = pn.parent_id();
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                (page_scroll, code_pt)
+            },
+            (None, None),
+        );
+    if let (Some(page_id), Some(code_pt)) = (page_scroll_opt, code_pt_opt) {
+        let before_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(page_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y()
+            },
+            0.0,
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(code_pt.get_x(), code_pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let after_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(page_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y()
+            },
+            0.0,
+        );
+        assert!(after_y >= before_y + 100.0);
+    }
+}

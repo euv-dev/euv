@@ -112,5 +112,13 @@ pub(crate) const DEFAULT_TAG_NATIVE: &str = "Native";
 pub(crate) const DEFAULT_TAG_WASM: &str = "WASM";
 pub(crate) const GAME_HUD_CONTROLS_HINT: &str =
     "WASD/Arrows Move | Space/Click Fire | E Dash | R Wave";
+pub(crate) const MEDIA_GIF_TITLE: &str = "Neon Pulse Loop";
+pub(crate) const MEDIA_VIDEO_TITLE: &str = "euv Engine HDR Showcase Reel";
+pub(crate) const MEDIA_VIDEO_CAPTIONS: [&str; 4] = [
+    "Cross-platform native raster + GPU hybrid pipeline.",
+    "Zero JavaScript WebAssembly bundle running at 60Hz.",
+    "Real-time BVH ray-traced shadows and reflections.",
+    "Immersive iOS, Android, HarmonyOS, macOS, Windows, and Linux.",
+];
 pub(crate) const SAMPLE_OBJ_MONUMENT: &str = "o CyberObelisk\nv -1.4 0.0 -1.4\nv 1.4 0.0 -1.4\nv 1.4 0.0 1.4\nv -1.4 0.0 1.4\nv 0.0 7.5 0.0\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5\nf 1 4 3 2\n";
 pub(crate) const SAMPLE_GLTF_TOWER: &str = r#"{"asset":{"version":"2.0","generator":"euv-gltf-tower"},"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.12,0.86,0.98,1.0],"metallicFactor":0.85,"roughnessFactor":0.12}}],"meshes":[{"name":"PrismBeacon","primitives":[{"extras":{"positions":[-1.2,0.0,-1.2,1.2,0.0,-1.2,1.2,0.0,1.2,-1.2,0.0,1.2,-0.8,5.8,-0.8,0.8,5.8,-0.8,0.8,5.8,0.8,-0.8,5.8,0.8],"indices":[0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7,4,5,6,4,6,7]}}]}]}"#;

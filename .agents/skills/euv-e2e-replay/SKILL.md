@@ -4,7 +4,8 @@ description: 'Use when recording, authoring, replaying, migrating, or gating euv
 license: MIT
 metadata:
   hermes:
-    related_skills: [euv, euv-ai-automation, euv-design-restoration, rust-standards]
+    related_skills:
+      [euv, euv-ai-automation, euv-design-restoration, rust-standards]
 ---
 
 # Euv UI E2E Recording, Replay, and Verdict Gating
@@ -20,19 +21,21 @@ metadata:
 
 ## 2. Versioned Flow Schema (`UiE2eFlowV1` — `"euv.ui-e2e.v1"`)
 
-- Validate schema version via `UiE2eFlowV1::from_json(raw)` (`UI_E2E_FLOW_SCHEMA_V1 = "euv.ui-e2e.v1"`).
+- Validate schema version via `UiE2eFlowV1::from_json(raw)` or `UiE2eFlowV1::from_yaml(raw)` / `to_yaml()` (`UI_E2E_FLOW_SCHEMA_V1 = "euv.ui-e2e.v1"`).
 - Every `UiE2eStepV1` carries a stable `id`, a bounded `timeout_ms` clamped by `UiE2eStepV1::clamp_timeout_ms` to `[1, 30_000]` (`UI_E2E_DEFAULT_TIMEOUT_MS = 5_000`, `UI_E2E_MAX_TIMEOUT_MS = 30_000`), and one `UiE2eStepOp`:
   - `Do` (`UiE2eActionKind`): `Launch`, `Click`, `DoubleClick`, `Hover`, `Focus`, `TypeText` (with `text`, `secret_ref`, or `fixture_ref`), `ClearInput`, `PressKey`, `Scroll`, `Drag`, `Resize`.
   - `Wait` (`UiE2eWaitKind`): `Visible`, `NotVisible`, `Actionable`, `TextEquals`.
   - `Assert` (`UiE2eAssertKind`): `Visible`, `NotVisible`, `TextEquals`, `NoHorizontalOverflow`, `NoTextOverlap`.
-- **Strict Unique-Locator Resolution (`UiE2eLocator::resolve_unique`)**:
+- **Strict Unique-Locator & Pre-Action Occlusion Resolution (`UiE2eLocator::resolve_unique`, `check_actionable`)**:
   - `0` matching visible nodes fails with `LOCATOR_NOT_FOUND` (`E2E_ERR_LOCATOR_NOT_FOUND`).
   - `> 1` matching visible nodes fails with `AMBIGUOUS_LOCATOR` (`E2E_ERR_AMBIGUOUS_LOCATOR`) without clicking an arbitrary first match.
+  - Occluded targets fail pre-action hit-testing with `OCCLUDED` (`E2E_ERR_OCCLUDED`, `UiE2eFailureCategory::Occluded`) without clicking through covering layers.
 
-## 3. Deterministic Replay & 6-Verdict Engine (`UiE2eReplayer` / `UiE2eResultV1`)
+## 3. Deterministic Replay, Clocks, Multi-Platform Matrix & 6-Verdict Engine (`UiE2eReplayer` / `UiE2eResultV1`)
 
-- Configure `UiE2eReplayer::for_build(app_build)` with `.with_max_retries(0..=3)` (`UI_E2E_MAX_RETRIES = 3`), `.with_max_wait_frames(n)`, `.with_secret(key, val)`, `.with_fixture(key, val)`, `.with_supported_adapters(list)`, and `.with_blocked_reason(reason)`.
-- Execute single attempt via `replay_once(&mut app, &flow, run_id)` (or HTTP `POST /ai/e2e` / `AiSchemaRequest::RunE2eFlow`) or bounded clean retries via `replay_with_clean_retries(&flow, run_id, build_clean_app)`.
+- Configure `UiE2eReplayer::for_build(app_build)` with `.with_max_retries(0..=3)` (`UI_E2E_MAX_RETRIES = 3`), real monotonic clock or injectable `UiE2eVirtualClock`, `.with_max_wait_frames(n)`, `.with_secret(key, val)`, `.with_fixture(key, val)`, `.with_supported_adapters(list)`, and `.with_blocked_reason(reason)`.
+- Execute single attempt via `replay_once(&mut app, &flow, run_id)` (or HTTP `POST /ai/e2e`), clean retries via `replay_with_clean_retries(...)`, render self-contained HTML5 evidence via `UiE2eHtmlReport::render(...)`, and evaluate platform coverage via `UiE2ePlatformAdapter` (`HeadlessE2eAdapter`, `DeclaredPlatformAdapter`, `TerminalCliPipeAdapter`, `TerminalTuiGridAdapter`) and `UiE2ePlatformMatrixReport::evaluate` (headless never substitutes for real devices).
+- Validate closed-loop regression scenarios using `OrderWorkspaceFixture` (`automation/src/fixture/`, `automation/tests/orders/fn.rs`).
 - Output artifact schema is `UI_E2E_RESULT_SCHEMA_V1 = "euv.ui-e2e.result.v1"` classifying into 6 mutually exclusive `UiE2eVerdict` values:
 
 | Verdict       | Meaning & Mandatory Invariant                                                                                                                   |
@@ -56,19 +59,22 @@ metadata:
 
 1. **Automation & E2E Unit/Replay Suites** (debug + release):
 
-  ```sh
-  cargo test -p euv-automation --all-features
-  RUSTFLAGS="-D warnings" cargo test -p euv-automation --release
-  ```
+```sh
+cargo test -p euv-automation --all-features
+RUSTFLAGS="-D warnings" cargo test -p euv-automation --release
+```
+
 2. **50-Cycle Exit/Re-Enter & Full Showcase Interactivity Stress**:
-  - Run `cargo test --workspace --all-features` to verify real interactive showcase flows (`example/tests/showcase/fn.rs`), multi-touch handoff, background freeze/restore, and 50-cycle rapid same-process exit/background/terminate -> re-enter -> click/scroll responsiveness (`core/tests/`, `ui/tests/`, `example/tests/`).
+
+- Run `cargo test --workspace --all-features` to verify real interactive showcase flows (`example/tests/showcase/fn.rs`), multi-touch handoff, background freeze/restore, and 50-cycle rapid same-process exit/background/terminate -> re-enter -> click/scroll responsiveness (`core/tests/`, `ui/tests/`, `example/tests/`).
 
 3. **Full End-to-End Gate & Release Stripping Proof**:
 
-  ```sh
-  ./scripts/test/e2e-all.sh
-  ```
-  Verifies `cargo fmt --all -- --check`, workspace `clippy -D warnings`, `--all-features` + `--no-default-features` + `euv-automation --release` tests, all 7 cross-platform target triples, debug-present / release-zero `euv.ai.schema.v1` binary stripping, and release `euv-performance`.
+```sh
+./scripts/test/e2e-all.sh
+```
+
+Verifies `cargo fmt --all -- --check`, workspace `clippy -D warnings`, `--all-features` + `--no-default-features` + `euv-automation --release` tests, all 8 cross-platform target triples, debug-present / release-zero `euv.ai.schema.v1` binary stripping, and release `euv-performance`.
 
 ## Related Skills
 

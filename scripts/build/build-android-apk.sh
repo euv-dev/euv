@@ -6,6 +6,53 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../env/common.sh"
 load_local_env
 
+TARGET_KIND="${EUV_ANDROID_TARGET:-phone}"
+RENDER_MODE_ARG="${EUV_ANDROID_RENDER_MODE:-auto}"
+INSTALL_APK=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --install)
+      INSTALL_APK=1
+      shift
+      ;;
+    --wearos)
+      TARGET_KIND="wearos"
+      shift
+      ;;
+    --target)
+      TARGET_KIND="${2:-phone}"
+      shift 2
+      ;;
+    --render-mode)
+      RENDER_MODE_ARG="${2:-auto}"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
+IS_WEAROS=0
+if [ "${TARGET_KIND}" = "wearos" ] || [ "${TARGET_KIND}" = "watch" ]; then
+  IS_WEAROS=1
+fi
+
+case "${RENDER_MODE_ARG}" in
+  hardware|gpu)
+    HOST_RENDER_MODE_EXPR="RenderMode::Hardware"
+    ;;
+  hybrid)
+    HOST_RENDER_MODE_EXPR="RenderMode::Hybrid"
+    ;;
+  software|cpu)
+    HOST_RENDER_MODE_EXPR="RenderMode::Software"
+    ;;
+  *)
+    HOST_RENDER_MODE_EXPR="RenderMode::Auto"
+    ;;
+esac
+
 if [ -z "${ANDROID_HOME:-}" ] || [ ! -x "${ANDROID_HOME}/platform-tools/adb" ]; then
   log_info "Android environment missing; running scripts/env/setup-android.sh..."
   "${REPO_ROOT}/scripts/env/setup-android.sh"
@@ -14,7 +61,21 @@ fi
 
 API_LEVEL="${ANDROID_API_LEVEL:-35}"
 BUILD_TOOLS="${ANDROID_BUILD_TOOLS:-35.0.0}"
-AVD_NAME="${ANDROID_AVD_NAME:-euv_android_${API_LEVEL}}"
+if [ "${IS_WEAROS}" -eq 1 ]; then
+  AVD_NAME="${ANDROID_WEAR_AVD_NAME:-euv_wearos_watch}"
+  BUILD_DIR="${REPO_ROOT}/target/mobile-hosts/wearos-host"
+  OUT_DIR="${REPO_ROOT}/dist/wearos"
+  APK_OUT="${OUT_DIR}/EuvShowcaseWearOS.apk"
+  HOST_PLATFORM_EXPR="PlatformKind::Wearable"
+  APP_LABEL="Euv Watch"
+else
+  AVD_NAME="${ANDROID_AVD_NAME:-euv_android_phone}"
+  BUILD_DIR="${REPO_ROOT}/target/mobile-hosts/android-host"
+  OUT_DIR="${REPO_ROOT}/dist/android"
+  APK_OUT="${OUT_DIR}/EuvShowcase.apk"
+  HOST_PLATFORM_EXPR="PlatformKind::Android"
+  APP_LABEL="Euv Studio"
+fi
 ANDROID_JAR="${ANDROID_HOME}/platforms/android-${API_LEVEL}/android.jar"
 BT_DIR="${ANDROID_HOME}/build-tools/${BUILD_TOOLS}"
 AAPT2="${BT_DIR}/aapt2"
@@ -22,17 +83,22 @@ D8="${BT_DIR}/d8"
 ZIPALIGN="${BT_DIR}/zipalign"
 APKSIGNER="${BT_DIR}/apksigner"
 
-BUILD_DIR="${REPO_ROOT}/target/mobile-hosts/android-host"
-OUT_DIR="${REPO_ROOT}/dist/android"
-APK_OUT="${OUT_DIR}/EuvShowcase.apk"
 mkdir -p "${BUILD_DIR}/rust/src" "${BUILD_DIR}/java/vip/ltpp/euv/showcase" "${BUILD_DIR}/stage/lib/arm64-v8a" "${OUT_DIR}"
+
+cat > "${BUILD_DIR}/rust/src/host_config.rs" <<EOF
+use euv::{PlatformKind, RenderMode};
+
+pub const HOST_PLATFORM_KIND: PlatformKind = ${HOST_PLATFORM_EXPR};
+pub const HOST_RENDER_MODE: RenderMode = ${HOST_RENDER_MODE_EXPR};
+pub const HOST_IS_WEAROS: bool = $([ "${IS_WEAROS}" -eq 1 ] && echo "true" || echo "false");
+EOF
 
 cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 [workspace]
 
 [package]
 name = "euv-android-host"
-version = "0.45.0"
+version = "0.46.0"
 edition = "2024"
 
 [lib]
@@ -51,13 +117,15 @@ strip = "symbols"
 EOF
 
 cat > "${BUILD_DIR}/rust/src/lib.rs" <<'EOF'
+mod host_config;
+
 use std::cell::Cell;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
     App, GlyphKey, ImeEvent, KeyCode, KeyEvent, MemoryPressure, Modifiers, NativeSystemFont,
-    NetworkStatus, PlatformKind, PointerEvent, RasterizedGlyph, RenderMode, SafeAreaInsets,
+    NetworkStatus, PlatformKind, Point, PointerEvent, RasterizedGlyph, RenderMode, SafeAreaInsets,
     SystemEvent, SystemTheme, WindowEvent, WindowId, register_external_glyph_rasterizer,
     register_native_action_bridge, reset_reactive_runtime,
 };
@@ -248,6 +316,15 @@ const EGL_BLUE_SIZE: i32 = 0x3022;
 const EGL_ALPHA_SIZE: i32 = 0x3021;
 const EGL_NONE: i32 = 0x3038;
 const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098;
+const EGL_CONTEXT_LOST: i32 = 0x300E;
+const EGL_MAX_CONTEXT_RECOVERIES: u32 = 2;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EglPresentStatus {
+    Presented,
+    ContextLost,
+    Failed,
+}
 
 const GL_VERTEX_SHADER: u32 = 0x8B31;
 const GL_FRAGMENT_SHADER: u32 = 0x8B30;
@@ -270,6 +347,7 @@ const GL_TRIANGLES: u32 = 0x0004;
 
 #[link(name = "EGL")]
 unsafe extern "C" {
+    fn eglGetError() -> i32;
     fn eglGetDisplay(display_id: *mut c_void) -> *mut c_void;
     fn eglInitialize(dpy: *mut c_void, major: *mut i32, minor: *mut i32) -> u32;
     fn eglChooseConfig(
@@ -488,12 +566,25 @@ impl EglPresenter {
         }
     }
 
-    fn present(&mut self, pixels: &[u8], fb_w: u32, fb_h: u32, dirty: Option<ARect>) -> bool {
+    fn present(
+        &mut self,
+        pixels: &[u8],
+        fb_w: u32,
+        fb_h: u32,
+        dirty: Option<ARect>,
+    ) -> EglPresentStatus {
         let needed: usize = (fb_w as usize).saturating_mul(fb_h as usize).saturating_mul(4);
         if fb_w == 0 || fb_h == 0 || pixels.len() < needed {
-            return false;
+            return EglPresentStatus::Failed;
         }
         unsafe {
+            if eglMakeCurrent(self.display, self.surface, self.surface, self.context) == 0 {
+                return if eglGetError() == EGL_CONTEXT_LOST {
+                    EglPresentStatus::ContextLost
+                } else {
+                    EglPresentStatus::Failed
+                };
+            }
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, self.texture);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -555,7 +646,13 @@ impl EglPresenter {
             glUseProgram(self.program);
             glBindVertexArray(self.vao);
             glDrawArrays(GL_TRIANGLES, 0, 3);
-            eglSwapBuffers(self.display, self.surface) != 0
+            if eglSwapBuffers(self.display, self.surface) != 0 {
+                EglPresentStatus::Presented
+            } else if eglGetError() == EGL_CONTEXT_LOST {
+                EglPresentStatus::ContextLost
+            } else {
+                EglPresentStatus::Failed
+            }
         }
     }
 
@@ -601,6 +698,12 @@ pub struct EuvAndroidHandle {
     wid: WindowId,
     native_window: *mut ANativeWindow,
     egl: Option<EglPresenter>,
+    surface_generation: u64,
+    pending_retry_present: bool,
+    pending_retry_surface_gen: u64,
+    egl_recovery_attempts: u32,
+    egl_fallback_software: bool,
+    submit_failure_count: u64,
     target_refresh_hz: f32,
     surface_w: u32,
     surface_h: u32,
@@ -768,7 +871,10 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
     }
     let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
     reset_reactive_runtime();
-    let Ok((mut app, state)) = create_showcase_app_for_platform(PlatformKind::Android, RenderMode::Software) else {
+    let Ok((mut app, state)) = create_showcase_app_for_platform(
+        host_config::HOST_PLATFORM_KIND,
+        host_config::HOST_RENDER_MODE,
+    ) else {
         return 0;
     };
     app.get_mut_renderer()
@@ -796,6 +902,12 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
         wid,
         native_window: std::ptr::null_mut(),
         egl: None,
+        surface_generation: 0,
+        pending_retry_present: false,
+        pending_retry_surface_gen: 0,
+        egl_recovery_attempts: 0,
+        egl_fallback_software: host_config::HOST_RENDER_MODE == RenderMode::Software,
+        submit_failure_count: 0,
         target_refresh_hz: hz,
         surface_w: 0,
         surface_h: 0,
@@ -871,6 +983,10 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSur
     }
     let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    h.surface_generation = h.surface_generation.wrapping_add(1);
+    h.pending_retry_present = false;
+    h.pending_retry_surface_gen = h.surface_generation;
+    h.egl_recovery_attempts = 0;
     if let Some(mut egl) = h.egl.take() {
         egl.destroy();
     }
@@ -887,7 +1003,10 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSur
             let ph: u32 = phys_height.max(200) as u32;
             let s: f32 = scale.clamp(1.0, 4.5);
             let _: bool = euv::android_set_native_window_frame_rate(win as usize, h.target_refresh_hz);
-            h.egl = EglPresenter::create(win, pw, ph);
+            h.egl_fallback_software = host_config::HOST_RENDER_MODE == RenderMode::Software;
+            if !h.egl_fallback_software {
+                h.egl = EglPresenter::create(win, pw, ph);
+            }
             if h.egl.is_none() {
                 unsafe {
                     let _ = ANativeWindow_setBuffersGeometry(
@@ -927,12 +1046,16 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
     let Ok(stats) = step_res else {
         return 0;
     };
-    let changed: bool = stats.get_pixels_shaded() > 0 || h.width == 0 || force_present != 0;
+    let retry_needed: bool =
+        h.pending_retry_present && h.pending_retry_surface_gen == h.surface_generation;
+    let changed: bool =
+        stats.get_pixels_shaded() > 0 || h.width == 0 || force_present != 0 || retry_needed;
     if !changed || h.native_window.is_null() {
         h.last_blit_us = 0;
         return 0;
     }
     let t_blit = std::time::Instant::now();
+    let mut submitted: bool = false;
     if let Some(fb) = h.app.get_renderer().framebuffer() {
         let w: u32 = fb.get_width();
         let ht: u32 = fb.get_height();
@@ -947,6 +1070,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
                 bottom: ht as i32,
             };
             let use_partial: bool = force_present == 0
+                && !retry_needed
                 && !dmg.get_full_damage()
                 && dmg.resolve(w, ht).map(|r| {
                     let rx0: i32 = (r.get_x().floor().max(0.0) as i32).clamp(0, w as i32);
@@ -961,16 +1085,35 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
                     };
                     (rx1 - rx0) > 0 && (ry1 - ry0) > 0
                 }).unwrap_or(false);
-            let mut presented_egl: bool = false;
-            if let Some(egl) = h.egl.as_mut() {
-                presented_egl = egl.present(
-                    fb.get_pixels().as_slice(),
-                    w,
-                    ht,
-                    if use_partial { Some(dirty_box) } else { None },
-                );
+            if !h.egl_fallback_software {
+                let mut egl_status: EglPresentStatus = EglPresentStatus::Failed;
+                if let Some(egl) = h.egl.as_mut() {
+                    egl_status = egl.present(
+                        fb.get_pixels().as_slice(),
+                        w,
+                        ht,
+                        if use_partial { Some(dirty_box) } else { None },
+                    );
+                }
+                if egl_status == EglPresentStatus::ContextLost {
+                    if let Some(mut stale) = h.egl.take() {
+                        stale.destroy();
+                    }
+                    if h.egl_recovery_attempts < EGL_MAX_CONTEXT_RECOVERIES {
+                        h.egl_recovery_attempts = h.egl_recovery_attempts.saturating_add(1);
+                        if let Some(mut rebuilt) = EglPresenter::create(h.native_window, w, ht) {
+                            egl_status = rebuilt.present(fb.get_pixels().as_slice(), w, ht, None);
+                            h.egl = Some(rebuilt);
+                        }
+                    } else {
+                        h.egl_fallback_software = true;
+                    }
+                }
+                if egl_status == EglPresentStatus::Presented {
+                    submitted = true;
+                }
             }
-            if !presented_egl {
+            if !submitted {
                 if h.surface_w != w || h.surface_h != ht {
                     unsafe {
                         let _ = ANativeWindow_setBuffersGeometry(
@@ -994,7 +1137,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
                 let lock_rc: i32 = unsafe {
                     ANativeWindow_lock(h.native_window, &mut buf, std::ptr::null_mut())
                 };
-                if lock_rc == 0 {
+                if lock_rc == 0 && !buf.bits.is_null() {
                     copy_rgba_rect_to_native_window(
                         fb.get_pixels().as_slice(),
                         w as usize,
@@ -1002,15 +1145,63 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
                         &buf,
                         None,
                     );
-                    unsafe {
-                        let _ = ANativeWindow_unlockAndPost(h.native_window);
-                    }
+                    let post_rc: i32 = unsafe { ANativeWindow_unlockAndPost(h.native_window) };
+                    submitted = post_rc == 0;
                 }
             }
         }
     }
     h.last_blit_us = t_blit.elapsed().as_micros() as u64;
-    1
+    if submitted {
+        h.pending_retry_present = false;
+        1
+    } else {
+        h.pending_retry_present = true;
+        h.pending_retry_surface_gen = h.surface_generation;
+        h.submit_failure_count = h.submit_failure_count.saturating_add(1);
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeRotaryScroll(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    dx: f32,
+    dy: f32,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let clean_x: f32 = if dx.is_finite() { dx } else { 0.0 };
+    let clean_y: f32 = if dy.is_finite() { dy } else { 0.0 };
+    h.app
+        .dispatch_window_event(WindowEvent::Scroll(h.wid, Point::new(clean_x, clean_y)));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeAmbientModeChanged(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    ambient: i32,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let is_ambient: bool = ambient != 0;
+    h.app
+        .dispatch_system_event(SystemEvent::LowPowerModeChanged(is_ambient));
+    if is_ambient {
+        h.app.dispatch_system_event(SystemEvent::Inactive);
+    } else {
+        h.app.dispatch_system_event(SystemEvent::Foreground);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1927,6 +2118,8 @@ public final class EuvNativeBridge {
     public static native void nativeTouchUp(long handle, int pointerId, float x, float y);
     public static native void nativeTouchCancel(long handle, int pointerId);
     public static native void nativeTouchSyncMask(long handle, long activeMask);
+    public static native void nativeRotaryScroll(long handle, float dx, float dy);
+    public static native void nativeAmbientModeChanged(long handle, int ambient);
     public static native void nativeSystemBack(long handle);
     public static native void nativeTextInput(long handle, byte[] utf8Bytes);
     public static native void nativeKeyDown(long handle, int keyTag);
@@ -1962,12 +2155,14 @@ import android.util.Log;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.DisplayCutout;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -2432,6 +2627,8 @@ public final class EuvActivity extends Activity {
         private int surfaceH = 0;
         private long lastNanos = 0;
         private boolean running = false;
+        private boolean pendingForcePresent = false;
+        private long submitRetries = 0;
         private boolean imeWasVisible = false;
         private long renderedFrames = 0;
         private double accumTotalMs = 0.0;
@@ -2446,13 +2643,39 @@ public final class EuvActivity extends Activity {
                 long gen = activeLoopGen;
                 Choreographer.getInstance().postFrameCallback(this);
                 float hz = targetFps > 24.0f ? targetFps : 60.0f;
-                float dt = (lastNanos > 0) ? ((frameTimeNanos - lastNanos) / 1_000_000_000.0f) : (1.0f / hz);
+                float rawDt = (lastNanos > 0)
+                    ? ((frameTimeNanos - lastNanos) / 1_000_000_000.0f)
+                    : (1.0f / hz);
+                float dt = Math.max(1.0f / 480.0f, Math.min(0.05f, rawDt));
                 lastNanos = frameTimeNanos;
                 flushPendingMovesOnRenderThread();
                 if (!running || destroyed || activeLoopGen != gen) return;
-                stepAndPresentOnRenderThread(dt, false);
+                boolean forceNow = pendingForcePresent;
+                pendingForcePresent = false;
+                stepAndPresentOnRenderThread(dt, forceNow);
             }
         };
+
+        private void scheduleNextFrameOnRenderThread(boolean forcePresent) {
+            if (forcePresent) {
+                pendingForcePresent = true;
+            }
+            if (activityResumed && surfaceReady && !running && !destroyed) {
+                startLoopOnRenderThread();
+            }
+        }
+
+        private float computeRoundWatchSafeInsetDp(Context ctx) {
+            if (ctx == null || immersiveFullscreen) return 0.0f;
+            Configuration cfg = ctx.getResources().getConfiguration();
+            if (!cfg.isScreenRound()) return 0.0f;
+            int wPx = ctx.getResources().getDisplayMetrics().widthPixels;
+            int hPx = ctx.getResources().getDisplayMetrics().heightPixels;
+            int diameterPx = Math.min(wPx, hPx);
+            if (diameterPx <= 0) return 0.0f;
+            float insetPx = diameterPx * (1.0f - 0.70710678f) * 0.5f;
+            return insetPx / Math.max(1.0f, displayDensity);
+        }
 
         EuvCanvasView(Context ctx, Window window, float preferredHz, Runnable firstFrameCallback) {
             super(ctx);
@@ -2545,11 +2768,12 @@ public final class EuvActivity extends Activity {
                 }
             } catch (Throwable ignored) {
             }
+            float roundInset = computeRoundWatchSafeInsetDp(ctx);
             synchronized (safeLock) {
-                cachedSafeTop = Math.max(28.0f, topPx / d);
-                cachedSafeRight = 0.0f;
-                cachedSafeBottom = Math.max(0.0f, navPx / d);
-                cachedSafeLeft = 0.0f;
+                cachedSafeTop = Math.max(roundInset, Math.max(28.0f, topPx / d));
+                cachedSafeRight = Math.max(roundInset, 0.0f);
+                cachedSafeBottom = Math.max(roundInset, Math.max(0.0f, navPx / d));
+                cachedSafeLeft = Math.max(roundInset, 0.0f);
             }
         }
 
@@ -2565,7 +2789,7 @@ public final class EuvActivity extends Activity {
                 renderHandler.post(() -> {
                     if (handle != 0) {
                         EuvNativeBridge.nativeSetSafeArea(handle, 0.0f, 0.0f, 0.0f, 0.0f);
-                        stepAndPresentOnRenderThread(1.0f / targetFps, true);
+                        scheduleNextFrameOnRenderThread(true);
                     }
                 });
             }
@@ -2623,10 +2847,11 @@ public final class EuvActivity extends Activity {
                 int rightPx = Math.max(visibleBars.right, ignoringBars.right);
                 int bottomPx = Math.max(Math.max(visibleBars.bottom, ignoringBars.bottom), ime.bottom);
                 int leftPx = Math.max(visibleBars.left, ignoringBars.left);
-                top = topPx / d;
-                right = rightPx / d;
-                bottom = bottomPx / d;
-                left = leftPx / d;
+                float roundInset = computeRoundWatchSafeInsetDp(ctx);
+                top = Math.max(roundInset, topPx / d);
+                right = Math.max(roundInset, rightPx / d);
+                bottom = Math.max(roundInset, bottomPx / d);
+                left = Math.max(roundInset, leftPx / d);
             }
             float imeHeight = ime.bottom / d;
             boolean changed;
@@ -2649,7 +2874,7 @@ public final class EuvActivity extends Activity {
                     }
                     EuvNativeBridge.nativeSetSafeArea(handle, top, right, bottom, left);
                     if (shouldRedraw && surfaceReady) {
-                        stepAndPresentOnRenderThread(1.0f / targetFps, true);
+                        scheduleNextFrameOnRenderThread(true);
                     }
                 }
             });
@@ -2810,7 +3035,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeTextInput(handle, utf8);
-                    stepAndPresentOnRenderThread(1.0f / targetFps, false);
+                    scheduleNextFrameOnRenderThread(false);
                 }
             });
         }
@@ -2819,7 +3044,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeKeyDown(handle, keyTag);
-                    stepAndPresentOnRenderThread(1.0f / targetFps, false);
+                    scheduleNextFrameOnRenderThread(false);
                 }
             });
         }
@@ -2885,11 +3110,8 @@ public final class EuvActivity extends Activity {
                 if (handle == 0) return;
                 EuvNativeBridge.nativeSetSurface(handle, surface, width, height, scale);
                 surfaceReady = true;
-                if (activityResumed && !running) {
-                    startLoopOnRenderThread();
-                }
+                scheduleNextFrameOnRenderThread(true);
                 post(this::requestSafeAreaRefresh);
-                stepAndPresentOnRenderThread(1.0f / targetFps, true);
             });
         }
 
@@ -2940,7 +3162,7 @@ public final class EuvActivity extends Activity {
                     if (handle != 0 && surfaceReady) {
                         EuvNativeBridge.nativeSetSurface(handle, surface, w, h, scale);
                         post(this::requestApplyInsets);
-                        stepAndPresentOnRenderThread(1.0f / targetFps, true);
+                        scheduleNextFrameOnRenderThread(true);
                     }
                 });
             }
@@ -2950,10 +3172,19 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeSystemBack(handle);
-                    stepAndPresentOnRenderThread(1.0f / targetFps, false);
+                    scheduleNextFrameOnRenderThread(false);
                 }
             });
             return true;
+        }
+
+        void dispatchAmbientMode(boolean ambient) {
+            renderHandler.post(() -> {
+                if (handle != 0) {
+                    EuvNativeBridge.nativeAmbientModeChanged(handle, ambient ? 1 : 0);
+                    scheduleNextFrameOnRenderThread(true);
+                }
+            });
         }
 
         void dispatchSystemLifecycle(int tag) {
@@ -3077,7 +3308,7 @@ public final class EuvActivity extends Activity {
                 }
                 startLoopOnRenderThread();
                 if (handle != 0 && surfaceReady) {
-                    stepAndPresentOnRenderThread(1.0f / targetFps, true);
+                    scheduleNextFrameOnRenderThread(true);
                 }
             });
         }
@@ -3172,7 +3403,15 @@ public final class EuvActivity extends Activity {
             if (handle == 0 || !surfaceReady) return;
             long t0 = System.nanoTime();
             int presented = EuvNativeBridge.nativeStepSurface(handle, dt, force ? 1 : 0);
-            if (presented != 0) {
+            if (presented < 0) {
+                pendingForcePresent = true;
+                submitRetries += 1;
+                if (submitRetries <= 5 || submitRetries % 60 == 0) {
+                    Log.w("euv-fps", "android surface submit failed; retrying pending frame on next VSync (retries=" + submitRetries + ")");
+                }
+                return;
+            }
+            if (presented > 0) {
                 if (!firstPresentNotified) {
                     firstPresentNotified = true;
                     if (onFirstFramePresented != null) {
@@ -3193,13 +3432,14 @@ public final class EuvActivity extends Activity {
                     int bw = EuvNativeBridge.nativeGetWidth(handle);
                     int bh = EuvNativeBridge.nativeGetHeight(handle);
                     Log.i("euv-fps", String.format(
-                        "android rendered=%d avg=%.2fms (step=%.2fms blit=%.2fms) max=%.2fms dropped=%d target=%.0fHz res=%dx%d",
+                        "android rendered=%d avg=%.2fms (step=%.2fms blit=%.2fms) max=%.2fms dropped=%d retries=%d target=%.0fHz res=%dx%d",
                         renderedFrames,
                         accumTotalMs / 60.0,
                         accumStepMs / 60.0,
                         accumBlitMs / 60.0,
                         maxRenderMs,
                         droppedFrames,
+                        submitRetries,
                         targetFps,
                         bw,
                         bh
@@ -3210,6 +3450,28 @@ public final class EuvActivity extends Activity {
                     maxRenderMs = 0.0;
                 }
             }
+        }
+
+        @Override
+        public boolean onGenericMotionEvent(MotionEvent event) {
+            if (destroyed || event == null) return super.onGenericMotionEvent(event);
+            if (event.getAction() == MotionEvent.ACTION_SCROLL
+                && (event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
+                    || event.isFromSource(InputDevice.SOURCE_MOUSE))) {
+                float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+                if (axis != 0.0f) {
+                    float factor = ViewConfiguration.get(getContext()).getScaledVerticalScrollFactor();
+                    if (factor <= 0.0f) factor = 48.0f;
+                    float dy = -axis * factor / Math.max(1.0f, renderScale);
+                    renderHandler.post(() -> {
+                        if (destroyed || handle == 0) return;
+                        EuvNativeBridge.nativeRotaryScroll(handle, 0.0f, dy);
+                        scheduleNextFrameOnRenderThread(false);
+                    });
+                    return true;
+                }
+            }
+            return super.onGenericMotionEvent(event);
         }
 
         void cancelAllTouches() {
@@ -3330,13 +3592,21 @@ public final class EuvActivity extends Activity {
 }
 EOF
 
-cat > "${BUILD_DIR}/AndroidManifest.xml" <<'EOF'
+WEAROS_FEATURE_XML=""
+WEAROS_META_XML=""
+if [ "${IS_WEAROS}" -eq 1 ]; then
+  WEAROS_FEATURE_XML='    <uses-feature android:name="android.hardware.type.watch" />'
+  WEAROS_META_XML='        <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />'
+fi
+
+cat > "${BUILD_DIR}/AndroidManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vip.ltpp.euv.showcase"
-    android:versionCode="8"
-    android:versionName="0.45.0">
+    android:versionCode="9"
+    android:versionName="0.46.0">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+${WEAROS_FEATURE_XML}
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -3351,12 +3621,13 @@ cat > "${BUILD_DIR}/AndroidManifest.xml" <<'EOF'
     <uses-permission android:name="android.permission.BODY_SENSORS" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
     <application
-        android:label="Euv Studio"
+        android:label="${APP_LABEL}"
         android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/EuvLaunchTheme"
         android:hardwareAccelerated="true">
+${WEAROS_META_XML}
         <activity
             android:name=".EuvActivity"
             android:exported="true"
@@ -3480,7 +3751,7 @@ fi
 "${APKSIGNER}" verify "${APK_OUT}"
 log_info "Signed APK ready: ${APK_OUT} ($(du -h "${APK_OUT}" | cut -f1))"
 
-if [ "${1:-}" = "--install" ]; then
+if [ "${INSTALL_APK}" -eq 1 ]; then
   adb start-server >/dev/null 2>&1 || true
   DEV_COUNT="$(adb devices | awk 'NR>1 && $2=="device" {print $1}' | wc -l | tr -d ' ')"
   if [ "${DEV_COUNT}" -eq 0 ]; then
