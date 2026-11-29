@@ -1,5 +1,40 @@
 use super::*;
 
+/// Android NDK `ARect` dirty-bounds ABI struct for `ANativeWindow_lock`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AndroidRect {
+    /// Left inclusive pixel coordinate.
+    pub(crate) left: i32,
+    /// Top inclusive pixel coordinate.
+    pub(crate) top: i32,
+    /// Right exclusive pixel coordinate.
+    pub(crate) right: i32,
+    /// Bottom exclusive pixel coordinate.
+    pub(crate) bottom: i32,
+}
+
+/// Decoded single touch sample packed in the direct `ByteBuffer` JNI batch ring (20 bytes per record).
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct AndroidTouchBatchEntry {
+    /// Masked Android `MotionEvent` action code (`ACTION_DOWN`, `ACTION_MOVE`, `ACTION_UP`, etc.).
+    #[get(type(copy))]
+    pub(crate) action: i32,
+    /// Pointer index within the multi-touch action batch.
+    #[get(type(copy))]
+    pub(crate) action_index: i32,
+    /// Stable Android hardware pointer identifier.
+    #[get(type(copy))]
+    pub(crate) pointer_id: i32,
+    /// Surface-local horizontal coordinate in logical or physical pixels.
+    #[get(type(copy))]
+    pub(crate) x: f32,
+    /// Surface-local vertical coordinate in logical or physical pixels.
+    #[get(type(copy))]
+    pub(crate) y: f32,
+}
+
 /// Android NDK `ANativeWindow_Buffer` ABI struct.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

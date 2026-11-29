@@ -90,6 +90,7 @@ impl WindowController for WindowsPlatform {
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 win32_set_visible(rec.get_hwnd(), visible);
+                rec.set_revealed(visible);
                 rec.get_mut_config().set_visible(visible);
                 Ok(())
             }
@@ -122,6 +123,16 @@ impl WindowController for WindowsPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                let was_fs: bool = rec.get_state().get_fullscreen() != FullscreenMode::Windowed;
+                let want_fs: bool = mode != FullscreenMode::Windowed;
+                if was_fs != want_fs {
+                    let hwnd: usize = rec.get_hwnd();
+                    let mut saved_style: i32 = rec.get_saved_window_style();
+                    let mut saved_placement: Win32WindowPlacement = rec.get_saved_placement();
+                    win32_set_fullscreen(hwnd, want_fs, &mut saved_style, &mut saved_placement);
+                    rec.set_saved_window_style(saved_style);
+                    rec.set_saved_placement(saved_placement);
+                }
                 rec.get_mut_config().set_fullscreen(mode);
                 rec.get_mut_state().set_fullscreen(mode);
                 Ok(())
@@ -191,6 +202,7 @@ impl PlatformBackend for WindowsPlatform {
         state
             .get_mut_display()
             .set_refresh_rate_hz(hz.round() as u32);
+        let dxgi_config: Win32DxgiSwapChainConfig = win32_probe_dxgi_swapchain_config();
         self.get_mut_windows().insert(
             id,
             WindowsWindowRecord {
@@ -198,6 +210,10 @@ impl PlatformBackend for WindowsPlatform {
                 state,
                 hwnd,
                 hinstance,
+                revealed: false,
+                saved_window_style: 0,
+                saved_placement: Win32WindowPlacement::default(),
+                dxgi_config,
             },
         );
         Ok(state)
@@ -313,12 +329,49 @@ impl PlatformBackend for WindowsPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
-        let hwnd: usize = self
+        self.present_framebuffer_region(id, framebuffer, DamageRegion::full())
+    }
+
+    /// Blits `framebuffer` (or only `damage` on 1:1 surfaces) onto the Win32 `HWND` and reveals the window after Frame 1.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Window handle.
+    /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+    /// - `DamageRegion` - Damaged pixel region updated this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Presentation status.
+    fn present_framebuffer_region(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+        damage: DamageRegion,
+    ) -> Result<(), PlatformError> {
+        let dirty_rect: Option<Rect> = if damage.get_full_damage() {
+            None
+        } else {
+            damage.bounds_rect()
+        };
+        let (hwnd, should_reveal): (usize, bool) = self
             .get_windows()
             .get(&id)
-            .map(WindowsWindowRecord::get_hwnd)
+            .map(|rec: &WindowsWindowRecord| {
+                (
+                    rec.get_hwnd(),
+                    !rec.get_revealed() && rec.get_config().get_visible(),
+                )
+            })
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        win32_present_dib(hwnd, framebuffer)
+        let res: Result<(), PlatformError> = win32_present_dib(hwnd, framebuffer, dirty_rect);
+        if res.is_ok() && should_reveal {
+            win32_set_visible(hwnd, true);
+            if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                rec.set_revealed(true);
+            }
+        }
+        res
     }
 
     /// Reads cached clipboard text.

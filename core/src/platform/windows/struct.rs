@@ -128,7 +128,118 @@ pub(crate) struct Win32Msg {
     pub(crate) pt_y: i32,
 }
 
-/// Native Win32 window record storing `HWND` and `HINSTANCE`.
+/// Win32 `MONITORINFOEXW` ABI struct for per-monitor bounds and device name lookup.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Win32MonitorInfoExW {
+    /// Structure size in bytes (`size_of::<Win32MonitorInfoExW>()`).
+    pub(crate) cb_size: u32,
+    /// Full physical monitor rectangle in virtual-screen coordinates.
+    pub(crate) rc_monitor: Win32Rect,
+    /// Monitor work-area rectangle excluding taskbar.
+    pub(crate) rc_work: Win32Rect,
+    /// Monitor flags (`MONITORINFOF_PRIMARY = 1`).
+    pub(crate) dw_flags: u32,
+    /// Null-terminated UTF-16 GDI display device name (e.g. `\\.\DISPLAY1`).
+    pub(crate) sz_device: [u16; 32],
+}
+
+/// Win32 `DEVMODEW` ABI struct (`220` bytes) for per-monitor `EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Win32DevModeW {
+    /// UTF-16 device name.
+    pub(crate) dm_device_name: [u16; 32],
+    /// Specification version.
+    pub(crate) dm_spec_version: u16,
+    /// Driver version.
+    pub(crate) dm_driver_version: u16,
+    /// Structure byte size (`220`).
+    pub(crate) dm_size: u16,
+    /// Extra private driver bytes.
+    pub(crate) dm_driver_extra: u16,
+    /// Active field bitmask.
+    pub(crate) dm_fields: u32,
+    /// Display position/orientation union words (`16` bytes).
+    pub(crate) dm_position_and_orientation: [u32; 4],
+    /// Printer color mode.
+    pub(crate) dm_color: i16,
+    /// Printer duplex mode.
+    pub(crate) dm_duplex: i16,
+    /// Printer Y resolution.
+    pub(crate) dm_y_resolution: i16,
+    /// TrueType option.
+    pub(crate) dm_tt_option: i16,
+    /// Collate setting.
+    pub(crate) dm_collate: i16,
+    /// UTF-16 form name.
+    pub(crate) dm_form_name: [u16; 32],
+    /// Logical pixels per inch.
+    pub(crate) dm_log_pixels: u16,
+    /// Color depth in bits per pixel.
+    pub(crate) dm_bits_per_pel: u32,
+    /// Active horizontal resolution in pixels.
+    pub(crate) dm_pels_width: u32,
+    /// Active vertical resolution in pixels.
+    pub(crate) dm_pels_height: u32,
+    /// Display flags (`DM_GRAYSCALE` / `DM_INTERLACED`).
+    pub(crate) dm_display_flags: u32,
+    /// Active vertical refresh rate in Hertz (`60`, `144`, `240`, `360`, `480`, ...).
+    pub(crate) dm_display_frequency: u32,
+    /// ICM method.
+    pub(crate) dm_icm_method: u32,
+    /// ICM intent.
+    pub(crate) dm_icm_intent: u32,
+    /// Media type.
+    pub(crate) dm_media_type: u32,
+    /// Dither type.
+    pub(crate) dm_dither_type: u32,
+    /// Reserved word 1.
+    pub(crate) dm_reserved1: u32,
+    /// Reserved word 2.
+    pub(crate) dm_reserved2: u32,
+    /// Panning width.
+    pub(crate) dm_panning_width: u32,
+    /// Panning height.
+    pub(crate) dm_panning_height: u32,
+}
+
+/// Win32 `WINDOWPLACEMENT` ABI struct used to save and restore windowed bounds across borderless fullscreen.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32WindowPlacement {
+    /// Structure size in bytes (`44`).
+    pub(crate) length: u32,
+    /// Placement flags.
+    pub(crate) flags: u32,
+    /// Show state (`SW_SHOWNORMAL`, `SW_SHOWMAXIMIZED`, etc.).
+    pub(crate) show_cmd: u32,
+    /// Minimized upper-left corner coordinates.
+    pub(crate) pt_min_position: [i32; 2],
+    /// Maximized upper-left corner coordinates.
+    pub(crate) pt_max_position: [i32; 2],
+    /// Restored windowed bounding rectangle.
+    pub(crate) rc_normal_position: Win32Rect,
+}
+
+/// D3D12 / DXGI waitable swapchain configuration descriptor probed for low-latency high-Hz presentation.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq, Eq)]
+pub struct Win32DxgiSwapChainConfig {
+    /// Whether `dxgi.dll` DXGI 1.6 waitable swapchain creation is available.
+    #[get(type(copy))]
+    pub(crate) dxgi_available: bool,
+    /// Whether `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` / VRR tearing present is enabled.
+    #[get(type(copy))]
+    pub(crate) allow_tearing: bool,
+    /// Swapchain creation flags (`FRAME_LATENCY_WAITABLE_OBJECT | ALLOW_TEARING`).
+    #[get(type(copy))]
+    pub(crate) swap_chain_flags: u32,
+    /// `IDXGISwapChain::Present` flags (`DXGI_PRESENT_ALLOW_TEARING` when tearing unlocked).
+    #[get(type(copy))]
+    pub(crate) present_flags: u32,
+}
+
+/// Native Win32 window record storing `HWND`, `HINSTANCE`, reveal state, and fullscreen restore geometry.
 #[derive(Clone, Data, Debug)]
 pub struct WindowsWindowRecord {
     /// Window configuration.
@@ -142,6 +253,20 @@ pub struct WindowsWindowRecord {
     /// Win32 `HINSTANCE`.
     #[get(type(copy))]
     pub(crate) hinstance: usize,
+    /// Whether `ShowWindow(hwnd, SW_SHOW)` has been called after Frame 1 presentation.
+    #[get(type(copy))]
+    pub(crate) revealed: bool,
+    /// Saved pre-fullscreen Win32 style bitmask (`GWL_STYLE`).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) saved_window_style: i32,
+    /// Saved pre-fullscreen `WINDOWPLACEMENT` for exact windowed restoration.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) saved_placement: Win32WindowPlacement,
+    /// Probed D3D12/DXGI waitable swapchain configuration for this window.
+    #[get(type(copy))]
+    pub(crate) dxgi_config: Win32DxgiSwapChainConfig,
 }
 
 /// Direct Windows Win32 / GDI32 / Direct3D platform backend.

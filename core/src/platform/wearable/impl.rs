@@ -380,7 +380,42 @@ impl WearablePlatform {
             theme: ThemeMode::Dark,
             pump_paused: false,
             haptic_detent_count: 0,
+            capture_last_frame: false,
         }
+    }
+
+    /// Enables or disables retaining a cloned snapshot of the last presented framebuffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to capture snapshots on each present; `false` for zero-clone production mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated wearable platform backend.
+    #[must_use]
+    pub fn with_capture_last_frame(mut self, enabled: bool) -> Self {
+        self.set_capture_last_frame(enabled);
+        self
+    }
+
+    /// Returns the last presented framebuffer snapshot for `id` when `capture_last_frame` is enabled.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Watch window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Framebuffer>` - Cloned framebuffer reference when capture is enabled and `id` exists.
+    #[must_use]
+    pub fn last_framebuffer(&self, id: WindowId) -> Option<&Framebuffer> {
+        if !self.get_capture_last_frame() {
+            return None;
+        }
+        self.get_windows()
+            .get(&id)
+            .map(WearableWindowRecord::get_last_frame)
     }
 
     /// Returns the primary watch window identifier, if created.
@@ -785,10 +820,7 @@ impl PlatformBackend for WearablePlatform {
             config: watch_cfg,
             state,
             native_surface: 0,
-            last_frame: Framebuffer::allocate(
-                state.get_physical_width(),
-                state.get_physical_height(),
-            ),
+            last_frame: Framebuffer::allocate(1, 1),
             present_count: 0,
             ambient_tick_count: 0,
         };
@@ -887,11 +919,14 @@ impl PlatformBackend for WearablePlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
+        let capture: bool = self.get_capture_last_frame();
         let rec: &mut WearableWindowRecord = self
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        rec.set_last_frame(framebuffer.clone());
+        if capture {
+            rec.set_last_frame(framebuffer.clone());
+        }
         rec.set_present_count(rec.get_present_count().wrapping_add(1));
         Ok(())
     }

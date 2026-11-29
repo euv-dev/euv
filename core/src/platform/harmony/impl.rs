@@ -164,7 +164,11 @@ impl HarmonyPlatform {
     /// - `Self` - Configured HarmonyOS platform backend.
     #[must_use]
     pub fn for_device_type(device_type: HarmonyDeviceType) -> Self {
-        let profile: HarmonyDeviceProfile = HarmonyDeviceProfile::for_device_type(device_type);
+        let mut profile: HarmonyDeviceProfile = HarmonyDeviceProfile::for_device_type(device_type);
+        let vsync_handle: usize = harmony_create_native_vsync();
+        if let Some(live_hz) = harmony_query_vsync_refresh_hz(vsync_handle) {
+            profile.set_refresh_rate_hz(live_hz);
+        }
         let safe_area: SafeAreaInsets = resolve_harmony_avoid_area(
             device_type,
             HarmonyAvoidArea::default(),
@@ -189,6 +193,108 @@ impl HarmonyPlatform {
             route_stack: vec![HARMONY_DEFAULT_ROUTE.to_string()],
             theme: ThemeMode::Light,
             pump_paused: false,
+            capture_last_frame: false,
+            vsync_handle,
+            last_vsync_timestamp_ns: 0,
+        }
+    }
+
+    /// Enables or disables retaining a cloned snapshot of the last presented framebuffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to capture snapshots on each present; `false` for zero-clone production mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated HarmonyOS platform backend.
+    #[must_use]
+    pub fn with_capture_last_frame(mut self, enabled: bool) -> Self {
+        self.set_capture_last_frame(enabled);
+        self
+    }
+
+    /// Returns the last presented framebuffer snapshot for `id` when `capture_last_frame` is enabled.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - XComponent window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Framebuffer>` - Cloned framebuffer reference when capture is enabled and `id` exists.
+    #[must_use]
+    pub fn last_framebuffer(&self, id: WindowId) -> Option<&Framebuffer> {
+        if !self.get_capture_last_frame() {
+            return None;
+        }
+        self.get_windows()
+            .get(&id)
+            .map(HarmonyWindowRecord::get_last_frame)
+    }
+
+    /// Handles a hardware `OH_NativeVSync` frame callback timestamp, updating live display Hz and scheduling a redraw when active.
+    ///
+    /// # Arguments
+    ///
+    /// - `i64` - Hardware VSync timestamp in nanoseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active display refresh rate in Hertz after processing this VSync tick.
+    pub fn on_vsync_frame(&mut self, timestamp_ns: i64) -> f32 {
+        let prev_ns: i64 = self.get_last_vsync_timestamp_ns();
+        self.set_last_vsync_timestamp_ns(timestamp_ns);
+        if prev_ns > 0 && timestamp_ns > prev_ns {
+            let delta_ns: i64 = timestamp_ns.saturating_sub(prev_ns);
+            if (HARMONY_VSYNC_MIN_PERIOD_NS..=HARMONY_VSYNC_MAX_PERIOD_NS).contains(&delta_ns) {
+                let measured_hz: f32 = ((1_000_000_000.0_f64 / (delta_ns as f64)) as f32)
+                    .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+                self.get_mut_profile().set_refresh_rate_hz(measured_hz);
+                let rounded_hz: u32 = measured_hz.round() as u32;
+                for rec in self.get_mut_windows().values_mut() {
+                    rec.get_mut_state()
+                        .get_mut_display()
+                        .set_refresh_rate_hz(rounded_hz);
+                }
+            }
+        }
+        if !self.get_pump_paused()
+            && let Some(wid) = self.primary_window_id()
+        {
+            self.get_mut_pending_events()
+                .push(WindowEvent::RedrawRequested(wid));
+        }
+        self.get_profile().get_refresh_rate_hz()
+    }
+
+    /// Schedules the next native `OH_NativeVSync` frame callback using `callback` and opaque `user_data`.
+    ///
+    /// # Arguments
+    ///
+    /// - `unsafe extern "C" fn(i64, usize)` - Native C callback receiving `(timestamp_ns, user_data)`.
+    /// - `usize` - Opaque context pointer forwarded to `callback`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `OH_NativeVSync_RequestFrame` accepted the request.
+    pub fn request_native_vsync_frame(
+        &self,
+        callback: unsafe extern "C" fn(i64, usize),
+        user_data: usize,
+    ) -> bool {
+        if self.get_pump_paused() {
+            return false;
+        }
+        harmony_request_vsync_frame(self.get_vsync_handle(), callback, user_data)
+    }
+
+    /// Releases the native `OH_NativeVSync*` handle if active.
+    pub fn destroy_native_vsync(&mut self) {
+        let handle: usize = self.get_vsync_handle();
+        if handle != 0 {
+            harmony_destroy_native_vsync(handle);
+            self.set_vsync_handle(0);
         }
     }
 
@@ -394,6 +500,7 @@ impl HarmonyPlatform {
             HarmonyLifecycleHook::OnDestroy => {
                 self.set_attached_native_window(0);
                 self.set_attached_xcomponent(0);
+                self.destroy_native_vsync();
                 self.get_mut_lifecycle().on_terminate();
                 self.set_pump_paused(true);
                 emitted.push(WindowEvent::System(SystemEvent::Terminate));
@@ -741,10 +848,7 @@ impl PlatformBackend for HarmonyPlatform {
             graphics_api: profile.get_graphics_api(),
             surface_width: state.get_physical_width(),
             surface_height: state.get_physical_height(),
-            last_frame: Framebuffer::allocate(
-                state.get_physical_width(),
-                state.get_physical_height(),
-            ),
+            last_frame: Framebuffer::allocate(1, 1),
             present_count: 0,
         };
         self.get_mut_windows().insert(id, record);
@@ -842,6 +946,32 @@ impl PlatformBackend for HarmonyPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
+        self.present_framebuffer_region(id, framebuffer, DamageRegion::full())
+    }
+
+    /// Presents `framebuffer` (or only `damage`) to the attached `OHNativeWindow*` buffer without cloning when capture is disabled.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Window identifier.
+    /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+    /// - `DamageRegion` - Damaged pixel region updated this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Presentation status.
+    fn present_framebuffer_region(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+        damage: DamageRegion,
+    ) -> Result<(), PlatformError> {
+        let capture: bool = self.get_capture_last_frame();
+        let dirty_rect: Option<Rect> = if damage.get_full_damage() {
+            None
+        } else {
+            damage.bounds_rect()
+        };
         let rec: &mut HarmonyWindowRecord = self
             .get_mut_windows()
             .get_mut(&id)
@@ -850,10 +980,12 @@ impl PlatformBackend for HarmonyPlatform {
         let mut sw: u32 = rec.get_surface_width();
         let mut sh: u32 = rec.get_surface_height();
         let res: Result<(), PlatformError> =
-            harmony_present_native_window(nw, framebuffer, &mut sw, &mut sh);
+            harmony_present_native_window(nw, framebuffer, &mut sw, &mut sh, dirty_rect);
         rec.set_surface_width(sw);
         rec.set_surface_height(sh);
-        rec.set_last_frame(framebuffer.clone());
+        if capture {
+            rec.set_last_frame(framebuffer.clone());
+        }
         rec.set_present_count(rec.get_present_count().wrapping_add(1));
         res
     }

@@ -1,5 +1,14 @@
 use super::*;
 
+/// Automatic drain of per-tick macOS Objective-C autorelease pools.
+impl Drop for MacOsAutoreleasePoolGuard {
+    /// Pops the Objective-C autorelease pool created when this guard was constructed.
+    fn drop(&mut self) {
+        let Self { pool } = self;
+        macos_pop_autorelease_pool(*pool);
+    }
+}
+
 /// Default initialization for `MacOsPlatform`.
 impl Default for MacOsPlatform {
     /// Creates an empty macOS native platform backend.
@@ -8,37 +17,86 @@ impl Default for MacOsPlatform {
     ///
     /// - `Self` - Initialized macOS backend.
     fn default() -> Self {
-        let initial_theme: ThemeMode = macos_system_theme();
-        let initial_low_power: bool = macos_low_power_mode();
-        let initial_pb: isize = macos_pasteboard_change_count();
-        Self {
-            next_id: 1,
-            windows: HashMap::new(),
-            pending_events: Vec::new(),
-            clipboard_cache: None,
-            cached_color_space: 0,
-            last_app_active: true,
-            last_miniaturized: false,
-            last_low_power: initial_low_power,
-            last_pasteboard_count: initial_pb,
-            last_theme: initial_theme,
-            last_app_hidden: false,
-            pump_paused: false,
-        }
+        macos_with_autorelease_pool(|| -> Self {
+            let initial_theme: ThemeMode = macos_system_theme();
+            let initial_low_power: bool = macos_low_power_mode();
+            let initial_pb: isize = macos_pasteboard_change_count();
+            let initial_hz: f32 = macos_display_refresh_rate_hz();
+            Self {
+                next_id: 1,
+                windows: HashMap::new(),
+                pending_events: Vec::new(),
+                clipboard_cache: None,
+                cached_color_space: 0,
+                last_app_active: true,
+                last_miniaturized: false,
+                last_low_power: initial_low_power,
+                last_pasteboard_count: initial_pb,
+                last_theme: initial_theme,
+                last_app_hidden: false,
+                pump_paused: false,
+                display_link: 0,
+                cached_refresh_hz: initial_hz,
+                last_system_poll: Instant::now(),
+            }
+        })
     }
 }
 
-/// AppKit system event injection helpers for `MacOsPlatform`.
+/// AppKit system event injection and deferred-reveal helpers for `MacOsPlatform`.
 impl MacOsPlatform {
     /// Enqueues a normalized macOS `SystemEvent` to be drained on the next `poll_events()` tick.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable macOS platform backend.
     /// - `SystemEvent` - System event to enqueue.
     pub fn push_system_event(&mut self, event: SystemEvent) {
         self.get_mut_pending_events()
             .push(WindowEvent::System(event));
+    }
+
+    /// Reveals `id` if it is configured visible and has not yet been ordered front after Frame 1.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if the window was revealed by this call.
+    pub fn reveal_window_after_first_present(&mut self, id: WindowId) -> bool {
+        macos_with_autorelease_pool(|| -> bool {
+            let Some(rec) = self.get_mut_windows().get_mut(&id) else {
+                return false;
+            };
+            if rec.get_revealed() || !rec.get_config().get_visible() {
+                return false;
+            }
+            macos_reveal_native_window(rec.get_ns_window());
+            rec.set_revealed(true);
+            true
+        })
+    }
+
+    /// Returns whether the last system metadata poll is older than `MACOS_SYSTEM_POLL_INTERVAL_MS`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when throttled system queries (pasteboard, appearance, low-power) are due.
+    #[must_use]
+    fn should_poll_slow_system_state(&self) -> bool {
+        let Self {
+            last_system_poll, ..
+        } = self;
+        last_system_poll.elapsed() >= Duration::from_millis(MACOS_SYSTEM_POLL_INTERVAL_MS)
+    }
+
+    /// Resets the slow system metadata poll timestamp to now.
+    fn mark_slow_system_polled(&mut self) {
+        let Self {
+            last_system_poll, ..
+        } = self;
+        *last_system_poll = Instant::now();
     }
 }
 
@@ -139,6 +197,7 @@ impl WindowController for MacOsPlatform {
                         null_mut(),
                     );
                 }
+                record.set_revealed(visible);
                 record.get_mut_config().set_visible(visible);
                 Ok(())
             }
@@ -170,6 +229,10 @@ impl WindowController for MacOsPlatform {
                         record.get_ns_window() as *mut c_void,
                         objc_sel(OBJC_SEL_CLOSE),
                     );
+                }
+                if self.get_windows().is_empty() && self.get_display_link() != 0 {
+                    macos_destroy_display_link(self.get_display_link());
+                    self.set_display_link(0);
                 }
                 Ok(())
             }
@@ -300,31 +363,47 @@ impl PlatformBackend for MacOsPlatform {
     ///
     /// - `Result<WindowState, PlatformError>` - Initial window state.
     fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
-        let (ns_window, ns_view, metal_layer): (usize, usize, usize) =
-            macos_create_native_window(config)?;
-        let id: WindowId = WindowId::new(self.get_next_id());
-        self.set_next_id(self.get_next_id().wrapping_add(1));
-        let scale: f32 = macos_backing_scale_factor();
-        let hz: f32 = macos_window_refresh_rate_hz(ns_window as *mut c_void);
-        let mut state: WindowState = WindowState::from_config(id, config, scale);
-        state
-            .get_mut_display()
-            .set_refresh_rate_hz(hz.round() as u32);
-        state.set_system_theme(macos_system_theme());
-        if config.get_decorations() {
-            state.set_safe_area(SafeAreaInsets::new(28.0, 0.0, 0.0, 0.0));
-        }
-        self.get_mut_windows().insert(
-            id,
-            MacOsWindowRecord {
-                config: config.clone(),
-                state,
-                ns_window,
-                ns_view,
-                metal_layer,
-            },
-        );
-        Ok(state)
+        macos_with_autorelease_pool(|| -> Result<WindowState, PlatformError> {
+            let (ns_window, ns_view, metal_layer): (usize, usize, usize) =
+                macos_create_native_window(config)?;
+            if self.get_display_link() == 0 {
+                let dl: usize = macos_create_display_link();
+                self.set_display_link(dl);
+                if self.get_pump_paused() {
+                    macos_set_display_link_paused(dl, true);
+                }
+            }
+            let id: WindowId = WindowId::new(self.get_next_id());
+            self.set_next_id(self.get_next_id().wrapping_add(1));
+            let scale: f32 = macos_backing_scale_factor();
+            let win_ptr: *mut c_void = ns_window as *mut c_void;
+            let screen_ptr: usize = macos_window_screen_ptr(win_ptr);
+            let hz: f32 = macos_display_link_refresh_hz(self.get_display_link())
+                .unwrap_or_else(|| macos_window_refresh_rate_hz(win_ptr))
+                .max(macos_window_refresh_rate_hz(win_ptr));
+            self.set_cached_refresh_hz(hz);
+            let mut state: WindowState = WindowState::from_config(id, config, scale);
+            state
+                .get_mut_display()
+                .set_refresh_rate_hz(hz.round() as u32);
+            state.set_system_theme(macos_system_theme());
+            if config.get_decorations() {
+                state.set_safe_area(SafeAreaInsets::new(28.0, 0.0, 0.0, 0.0));
+            }
+            self.get_mut_windows().insert(
+                id,
+                MacOsWindowRecord {
+                    config: config.clone(),
+                    state,
+                    ns_window,
+                    ns_view,
+                    metal_layer,
+                    revealed: false,
+                    last_screen_ptr: screen_ptr,
+                },
+            );
+            Ok(state)
+        })
     }
 
     /// Returns live `WindowState` for `id`.
@@ -374,131 +453,153 @@ impl PlatformBackend for MacOsPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
-        let mut pumped: Vec<WindowEvent> = Vec::new();
-        macos_pump_events(self.get_windows(), &mut pumped);
-        let mut resized_events: Vec<(WindowId, u32, u32, f32)> = Vec::new();
-        let mut focus_events: Vec<(WindowId, bool)> = Vec::new();
-        let mut closed_ids: Vec<WindowId> = Vec::new();
-        let app_hidden: bool = macos_app_is_hidden();
-        let mut any_miniaturized: bool = false;
-        let mut primary_wid: Option<WindowId> = None;
-        for (id, rec) in self.get_mut_windows().iter_mut() {
-            if primary_wid.is_none() {
-                primary_wid = Some(*id);
-            }
-            let win_ptr: *mut c_void = rec.get_ns_window() as *mut c_void;
-            if !win_ptr.is_null() {
-                let is_mini: bool = objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_MINIATURIZED));
-                if is_mini {
-                    any_miniaturized = true;
-                    continue;
+        macos_with_autorelease_pool(|| -> Vec<WindowEvent> {
+            let mut pumped: Vec<WindowEvent> = Vec::new();
+            macos_pump_events(self.get_windows(), &mut pumped);
+            let mut resized_events: Vec<(WindowId, u32, u32, f32)> = Vec::new();
+            let mut focus_events: Vec<(WindowId, bool)> = Vec::new();
+            let mut closed_ids: Vec<WindowId> = Vec::new();
+            let app_hidden: bool = macos_app_is_hidden();
+            let mut any_miniaturized: bool = false;
+            let mut primary_wid: Option<WindowId> = None;
+            let mut updated_refresh_hz: Option<f32> = None;
+            for (id, rec) in self.get_mut_windows().iter_mut() {
+                if primary_wid.is_none() {
+                    primary_wid = Some(*id);
                 }
-                if app_hidden {
-                    continue;
-                }
-                if rec.get_config().get_visible()
-                    && !objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_VISIBLE))
-                {
-                    closed_ids.push(*id);
-                    continue;
-                }
-                let is_key: bool = objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_KEY_WINDOW));
-                if is_key != rec.get_state().get_focused() {
-                    rec.get_mut_state().set_focused(is_key);
-                    focus_events.push((*id, is_key));
-                }
-            }
-            let view_ptr: *mut c_void = rec.get_ns_view() as *mut c_void;
-            if let Some((w, h)) = macos_view_logical_size(view_ptr) {
-                let prev_w: u32 = rec.get_state().get_logical_width().round() as u32;
-                let prev_h: u32 = rec.get_state().get_logical_height().round() as u32;
-                let prev_scale: f32 = rec.get_state().get_scale_factor();
-                let scale: f32 = macos_window_backing_scale(win_ptr);
-                if w != prev_w || h != prev_h || (scale - prev_scale).abs() > 0.01 {
-                    let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
-                    if !layer_ptr.is_null() && (scale - prev_scale).abs() > 0.01 {
-                        objc_send_void_f64(
-                            layer_ptr,
-                            objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
-                            scale as f64,
-                        );
+                let win_ptr: *mut c_void = rec.get_ns_window() as *mut c_void;
+                if !win_ptr.is_null() {
+                    let is_mini: bool =
+                        objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_MINIATURIZED));
+                    if is_mini {
+                        any_miniaturized = true;
+                        continue;
                     }
-                    rec.get_mut_state().set_logical_width(w as f32);
-                    rec.get_mut_state().set_logical_height(h as f32);
-                    rec.get_mut_state().set_scale_factor(scale);
-                    rec.get_mut_state()
-                        .set_physical_width(((w as f32) * scale).round() as u32);
-                    rec.get_mut_state()
-                        .set_physical_height(((h as f32) * scale).round() as u32);
-                    resized_events.push((*id, w, h, scale));
+                    if app_hidden {
+                        continue;
+                    }
+                    let is_visible: bool = objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_VISIBLE));
+                    if !rec.get_revealed() && is_visible {
+                        rec.set_revealed(true);
+                    }
+                    if rec.get_revealed() && rec.get_config().get_visible() && !is_visible {
+                        closed_ids.push(*id);
+                        continue;
+                    }
+                    let is_key: bool = objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_KEY_WINDOW));
+                    if is_key != rec.get_state().get_focused() {
+                        rec.get_mut_state().set_focused(is_key);
+                        focus_events.push((*id, is_key));
+                    }
+                    let cur_screen: usize = macos_window_screen_ptr(win_ptr);
+                    if cur_screen != 0 && cur_screen != rec.get_last_screen_ptr() {
+                        rec.set_last_screen_ptr(cur_screen);
+                        let screen_hz: f32 = macos_window_refresh_rate_hz(win_ptr);
+                        rec.get_mut_state()
+                            .get_mut_display()
+                            .set_refresh_rate_hz(screen_hz.round() as u32);
+                        updated_refresh_hz = Some(screen_hz);
+                    }
+                }
+                let view_ptr: *mut c_void = rec.get_ns_view() as *mut c_void;
+                if let Some((w, h)) = macos_view_logical_size(view_ptr) {
+                    let prev_w: u32 = rec.get_state().get_logical_width().round() as u32;
+                    let prev_h: u32 = rec.get_state().get_logical_height().round() as u32;
+                    let prev_scale: f32 = rec.get_state().get_scale_factor();
+                    let scale: f32 = macos_window_backing_scale(win_ptr);
+                    if w != prev_w || h != prev_h || (scale - prev_scale).abs() > 0.01 {
+                        let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
+                        if !layer_ptr.is_null() && (scale - prev_scale).abs() > 0.01 {
+                            objc_send_void_f64(
+                                layer_ptr,
+                                objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
+                                scale as f64,
+                            );
+                        }
+                        rec.get_mut_state().set_logical_width(w as f32);
+                        rec.get_mut_state().set_logical_height(h as f32);
+                        rec.get_mut_state().set_scale_factor(scale);
+                        rec.get_mut_state()
+                            .set_physical_width(((w as f32) * scale).round() as u32);
+                        rec.get_mut_state()
+                            .set_physical_height(((h as f32) * scale).round() as u32);
+                        resized_events.push((*id, w, h, scale));
+                    }
                 }
             }
-        }
-        let was_background: bool = self.get_last_miniaturized() || self.get_last_app_hidden();
-        let in_background: bool = any_miniaturized || app_hidden;
-        self.set_last_miniaturized(any_miniaturized);
-        self.set_last_app_hidden(app_hidden);
-        if in_background != was_background {
-            let lc_ev: SystemEvent = if in_background {
-                SystemEvent::Background
-            } else {
-                SystemEvent::Foreground
-            };
-            self.get_mut_pending_events()
-                .push(WindowEvent::System(lc_ev));
-        }
-        let app_active: bool = macos_app_is_active();
-        if app_active != self.get_last_app_active() {
-            self.set_last_app_active(app_active);
-            if !in_background {
-                let act_ev: SystemEvent = if app_active {
-                    SystemEvent::Foreground
+            if let Some(hz) = updated_refresh_hz {
+                self.set_cached_refresh_hz(hz);
+            }
+            let was_background: bool = self.get_last_miniaturized() || self.get_last_app_hidden();
+            let in_background: bool = any_miniaturized || app_hidden;
+            self.set_last_miniaturized(any_miniaturized);
+            self.set_last_app_hidden(app_hidden);
+            if in_background != was_background {
+                let lc_ev: SystemEvent = if in_background {
+                    SystemEvent::Background
                 } else {
-                    SystemEvent::Inactive
+                    SystemEvent::Foreground
                 };
                 self.get_mut_pending_events()
-                    .push(WindowEvent::System(act_ev));
+                    .push(WindowEvent::System(lc_ev));
             }
-        }
-        let cur_theme: ThemeMode = macos_system_theme();
-        if cur_theme != self.get_last_theme() {
-            self.set_last_theme(cur_theme);
-            if let Some(wid) = primary_wid {
-                self.get_mut_pending_events()
-                    .push(WindowEvent::ThemeChanged(wid, cur_theme));
-            } else {
-                self.get_mut_pending_events()
-                    .push(WindowEvent::System(SystemEvent::ThemeChanged(cur_theme)));
+            let app_active: bool = macos_app_is_active();
+            let became_active: bool = app_active && !self.get_last_app_active();
+            if app_active != self.get_last_app_active() {
+                self.set_last_app_active(app_active);
+                if !in_background {
+                    let act_ev: SystemEvent = if app_active {
+                        SystemEvent::Foreground
+                    } else {
+                        SystemEvent::Inactive
+                    };
+                    self.get_mut_pending_events()
+                        .push(WindowEvent::System(act_ev));
+                }
             }
-        }
-        let cur_low_power: bool = macos_low_power_mode();
-        if cur_low_power != self.get_last_low_power() {
-            self.set_last_low_power(cur_low_power);
-            self.get_mut_pending_events().push(WindowEvent::System(
-                SystemEvent::LowPowerModeChanged(cur_low_power),
-            ));
-        }
-        let cur_pb: isize = macos_pasteboard_change_count();
-        let prev_pb: isize = self.get_last_pasteboard_count();
-        if prev_pb >= 0 && cur_pb != prev_pb {
-            self.get_mut_pending_events()
-                .push(WindowEvent::System(SystemEvent::ClipboardChanged));
-        }
-        self.set_last_pasteboard_count(cur_pb);
-        for (id, focused) in focus_events.into_iter() {
-            self.get_mut_pending_events()
-                .push(WindowEvent::Focused(id, focused));
-        }
-        for (id, w, h, scale) in resized_events.into_iter() {
-            self.get_mut_pending_events()
-                .push(WindowEvent::Resized(id, w, h, scale));
-        }
-        self.get_mut_pending_events().extend(pumped);
-        for id in closed_ids.into_iter() {
-            self.get_mut_pending_events()
-                .push(WindowEvent::CloseRequested(id));
-        }
-        take(self.get_mut_pending_events())
+            if became_active || self.should_poll_slow_system_state() {
+                self.mark_slow_system_polled();
+                let cur_theme: ThemeMode = macos_system_theme();
+                if cur_theme != self.get_last_theme() {
+                    self.set_last_theme(cur_theme);
+                    if let Some(wid) = primary_wid {
+                        self.get_mut_pending_events()
+                            .push(WindowEvent::ThemeChanged(wid, cur_theme));
+                    } else {
+                        self.get_mut_pending_events()
+                            .push(WindowEvent::System(SystemEvent::ThemeChanged(cur_theme)));
+                    }
+                }
+                let cur_low_power: bool = macos_low_power_mode();
+                if cur_low_power != self.get_last_low_power() {
+                    self.set_last_low_power(cur_low_power);
+                    self.get_mut_pending_events().push(WindowEvent::System(
+                        SystemEvent::LowPowerModeChanged(cur_low_power),
+                    ));
+                }
+                let cur_pb: isize = macos_pasteboard_change_count();
+                let prev_pb: isize = self.get_last_pasteboard_count();
+                if prev_pb >= 0 && cur_pb != prev_pb {
+                    self.get_mut_pending_events()
+                        .push(WindowEvent::System(SystemEvent::ClipboardChanged));
+                }
+                self.set_last_pasteboard_count(cur_pb);
+            }
+            for (id, focused) in focus_events.into_iter() {
+                self.get_mut_pending_events()
+                    .push(WindowEvent::Focused(id, focused));
+            }
+            for (id, w, h, scale) in resized_events.into_iter() {
+                self.get_mut_pending_events()
+                    .push(WindowEvent::Resized(id, w, h, scale));
+            }
+            self.get_mut_pending_events().extend(pumped);
+            for id in closed_ids.into_iter() {
+                self.get_mut_pending_events()
+                    .push(WindowEvent::CloseRequested(id));
+            }
+            take(self.get_mut_pending_events())
+        })
     }
 
     /// Blocks inside AppKit's kernel run loop until an OS event arrives, consuming zero CPU while backgrounded.
@@ -511,15 +612,17 @@ impl PlatformBackend for MacOsPlatform {
     ///
     /// - `Vec<WindowEvent>` - Events received upon wake.
     fn wait_for_events(&mut self) -> Vec<WindowEvent> {
-        if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
-            let mut waited: Vec<WindowEvent> = Vec::new();
-            macos_wait_next_event(self.get_windows(), &mut waited);
-            self.get_mut_pending_events().extend(waited);
-        }
+        macos_with_autorelease_pool(|| {
+            if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
+                let mut waited: Vec<WindowEvent> = Vec::new();
+                macos_wait_next_event(self.get_windows(), &mut waited);
+                self.get_mut_pending_events().extend(waited);
+            }
+        });
         self.poll_events()
     }
 
-    /// Updates macOS background frame-pump pause state.
+    /// Updates macOS background frame-pump pause state and stops/starts `CVDisplayLink`.
     ///
     /// # Arguments
     ///
@@ -527,6 +630,7 @@ impl PlatformBackend for MacOsPlatform {
     /// - `bool` - `true` when paused in background; `false` when active.
     fn set_frame_pump_paused(&mut self, paused: bool) {
         self.set_pump_paused(paused);
+        macos_set_display_link_paused(self.get_display_link(), paused);
     }
 
     /// Returns whether the macOS frame pump is currently paused for background freeze.
@@ -558,17 +662,33 @@ impl PlatformBackend for MacOsPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
-        let layer_ptr: usize = self
-            .get_windows()
-            .get(&id)
-            .map(MacOsWindowRecord::get_metal_layer)
-            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        let mut color_space: usize = self.get_cached_color_space();
-        if color_space == 0 {
-            color_space = macos_create_device_rgb_space();
-            self.set_cached_color_space(color_space);
-        }
-        macos_present_cg_image(layer_ptr, color_space, framebuffer)
+        macos_with_autorelease_pool(|| -> Result<(), PlatformError> {
+            let (layer_ptr, ns_window, should_reveal): (usize, usize, bool) = self
+                .get_windows()
+                .get(&id)
+                .map(|rec: &MacOsWindowRecord| {
+                    (
+                        rec.get_metal_layer(),
+                        rec.get_ns_window(),
+                        !rec.get_revealed() && rec.get_config().get_visible(),
+                    )
+                })
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let mut color_space: usize = self.get_cached_color_space();
+            if color_space == 0 {
+                color_space = macos_create_device_rgb_space();
+                self.set_cached_color_space(color_space);
+            }
+            let res: Result<(), PlatformError> =
+                macos_present_cg_image(layer_ptr, color_space, framebuffer);
+            if res.is_ok() && should_reveal {
+                macos_reveal_native_window(ns_window);
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    rec.set_revealed(true);
+                }
+            }
+            res
+        })
     }
 
     /// Reads cached clipboard text.
@@ -626,6 +746,13 @@ impl PlatformBackend for MacOsPlatform {
     ///
     /// - `f32` - Active display refresh rate in Hertz.
     fn display_refresh_rate_hz(&self) -> f32 {
+        let cached: f32 = self.get_cached_refresh_hz();
+        if let Some(dl_hz) = macos_display_link_refresh_hz(self.get_display_link()) {
+            return dl_hz.max(cached);
+        }
+        if cached >= MIN_REFRESH_RATE_HZ {
+            return cached;
+        }
         let win_ptr: *mut c_void = self
             .get_windows()
             .values()

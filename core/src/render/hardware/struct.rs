@@ -1,5 +1,70 @@
 use super::*;
 
+/// Unified 64-byte `#[repr(C)]` instanced GPU draw primitive consumed identically across WGSL, MSL, GLSL ES 3.0, and HLSL uber-shaders.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct GpuPrimitiveInstance {
+    /// Destination physical rectangle `[x, y, width, height]` (layer-local or post-scroll).
+    #[get(type(copy))]
+    pub(crate) rect: [f32; 4],
+    /// Exact scissor/clip bounds `[x0, y0, x1, y1]` in physical pixels.
+    #[get(type(copy))]
+    pub(crate) clip_rect: [f32; 4],
+    /// Packed premultiplied RGBA8 primary color (or linear gradient stop 0).
+    #[get(type(copy))]
+    pub(crate) color_rgba: u32,
+    /// Packed premultiplied RGBA8 secondary color (border color, gradient stop 1, shadow, or packed vertex anchor).
+    #[get(type(copy))]
+    pub(crate) aux_color_rgba: u32,
+    /// Normalized atlas/texture UV bounds `[u0, v0, u1, v1]` in `[0..=65535]` (or packed line/triangle vertex coordinates).
+    #[get(type(copy))]
+    pub(crate) uv_rect: [u16; 4],
+    /// Packed Q12.4 fixed-point corner radii `[r_tl, r_tr, r_br, r_bl]` (`1/16` px units) or shape parameters.
+    #[get(type(copy))]
+    pub(crate) radii_border: [u16; 4],
+    /// Bitfield: `bits[0..4] = PrimKind`, `bits[4..16] = clip_mask_id / sub_kind`, `bits[16..24] = tex_slot`, `bits[24..32] = layer_id`.
+    #[get(type(copy))]
+    pub(crate) kind_flags: u32,
+    /// Packed IEEE-754 `f16x2` `(stroke_or_blur, angle_or_pad)` or effect-table index.
+    #[get(type(copy))]
+    pub(crate) extra_param: u32,
+}
+
+/// Per-layer 16-byte uniform buffer uploading physical viewport dimensions and GPU scroll offset.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct GpuLayerUniform {
+    /// Physical viewport `[width, height]` in pixels.
+    #[get(type(copy))]
+    pub(crate) viewport_size: [f32; 2],
+    /// Retained scroll-layer translation `[scroll_x, scroll_y]` in physical pixels.
+    #[get(type(copy))]
+    pub(crate) scroll_offset: [f32; 2],
+}
+
+/// Effect-dependency Dual-Kawase / separable Gaussian `BackdropBlur` pass descriptor executed on GPU.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct GpuBackdropBlurPass {
+    /// Destination blur card bounds in physical pixels.
+    #[get(type(copy))]
+    pub(crate) bounds: Rect,
+    /// Inflated input sampling halo (`bounds.inflate(blur_radius)`) tracking exact effect dependencies.
+    #[get(type(copy))]
+    pub(crate) input_bounds: Rect,
+    /// Active physical scissor clip rectangle.
+    #[get(type(copy))]
+    pub(crate) clip_rect: Rect,
+    /// Per-corner physical clip radii `[tl, tr, br, bl]`.
+    #[get(type(copy))]
+    pub(crate) radii: [f32; 4],
+    /// Full configured blur radius in physical pixels (never degraded).
+    #[get(type(copy))]
+    pub(crate) blur_radius: f32,
+    /// Owning retained layer identifier.
+    #[get(type(copy))]
+    pub(crate) layer_id: u8,
+}
+
 /// Tightly packed GPU instance payload uploaded directly to Metal, Vulkan, D3D12, WebGPU, or WebGL2 buffers.
 #[repr(C)]
 #[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
@@ -39,8 +104,19 @@ pub struct GpuBatch {
     /// Active scissor rectangle in physical pixels.
     #[get(type(copy))]
     pub(crate) scissor: Rect,
-    /// Instanced quad stream belonging to this batch.
+    /// Instanced legacy 96-byte quad stream belonging to this batch.
     pub(crate) instances: Vec<GpuQuadInstance>,
+    /// Unified 64-byte `GpuPrimitiveInstance` stream uploaded directly to GPU instance buffers.
+    pub(crate) primitives: Vec<GpuPrimitiveInstance>,
+    /// Retained scroll-layer offset `[scroll_x, scroll_y]` bound as vertex uniform for this batch.
+    #[get(type(copy))]
+    pub(crate) scroll_offset: [f32; 2],
+    /// Bound texture array/slot identifier for this batch (`0` = default R8/RGBA8 glyph atlases).
+    #[get(type(copy))]
+    pub(crate) texture_slot: u8,
+    /// Owning retained layer identifier (`0` = root layer).
+    #[get(type(copy))]
+    pub(crate) layer_id: u8,
 }
 
 /// Recording GPU driver used on headless targets and as a hardware-contract validator.
@@ -69,6 +145,10 @@ pub(crate) struct GpuBatchCoalesceState {
     pub(crate) has_backdrop_blur: bool,
     /// Conservative physical bounding box covering all instances in the active tail batch.
     pub(crate) bounds: Rect,
+    /// Active retained-layer scroll offset propagated into batch uniforms.
+    pub(crate) scroll_offset: [f32; 2],
+    /// Active retained-layer identifier encoded in `GpuPrimitiveInstance::kind_flags`.
+    pub(crate) layer_id: u8,
 }
 
 /// Active physical clip scope pairing the scissor rectangle with its corner-free interior safe rectangle.
@@ -157,4 +237,17 @@ pub struct HardwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_fence_id: u64,
+    /// Active GPU effect-dependency `BackdropBlur` pass queue populated for the latest frame.
+    pub(crate) blur_passes: Vec<GpuBackdropBlurPass>,
+    /// Active retained-layer scroll offset `[scroll_x, scroll_y]` propagated to GPU layer uniforms.
+    #[get(type(copy))]
+    pub(crate) active_scroll_offset: [f32; 2],
+    /// Active retained layer identifier (`0` = root).
+    #[get(type(copy))]
+    pub(crate) active_layer_id: u8,
+    /// Packed 64-byte `GpuPrimitiveInstance` byte payload uploaded in the latest frame.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_uploaded_primitive_bytes: usize,
 }

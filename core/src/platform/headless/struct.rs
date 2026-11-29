@@ -62,4 +62,7 @@ pub struct HeadlessPlatform {
     /// Count of blocking `wait_for_events()` invocations recorded during background sleep.
     #[get(type(copy))]
     pub(crate) wait_calls: u64,
+    /// When `true`, snapshots each presented framebuffer for offscreen pixel inspection (`false` avoids multi-MB per-frame clones).
+    #[get(type(copy))]
+    pub(crate) capture_last_frame: bool,
 }

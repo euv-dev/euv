@@ -20,6 +20,7 @@ impl Default for HeadlessPlatform {
             clipboard: None,
             pump_paused: false,
             wait_calls: 0,
+            capture_last_frame: false,
         }
     }
 }
@@ -84,18 +85,35 @@ impl HeadlessPlatform {
             .push(WindowEvent::System(event));
     }
 
-    /// Returns a reference to the last presented `Framebuffer` for `id`.
+    /// Enables or disables per-frame `Framebuffer` snapshot capture (`false` by default to avoid dead multi-MB clones).
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Headless platform reference.
+    /// - `bool` - `true` to capture each presented framebuffer for pixel inspection; `false` for zero-clone presentation.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated headless backend.
+    #[must_use]
+    pub fn with_capture_last_frame(mut self, enabled: bool) -> Self {
+        self.set_capture_last_frame(enabled);
+        self
+    }
+
+    /// Returns a reference to the last presented `Framebuffer` for `id` when `capture_last_frame` is enabled.
+    ///
+    /// # Arguments
+    ///
     /// - `WindowId` - Window identifier.
     ///
     /// # Returns
     ///
-    /// - `Option<&Framebuffer>` - Most recently presented pixel buffer.
+    /// - `Option<&Framebuffer>` - Most recently captured pixel buffer, or `None` when snapshot capture is disabled.
     #[must_use]
     pub fn last_framebuffer(&self, id: WindowId) -> Option<&Framebuffer> {
+        if !self.get_capture_last_frame() {
+            return None;
+        }
         self.get_windows()
             .get(&id)
             .map(HeadlessWindowRecord::get_last_frame)
@@ -300,10 +318,7 @@ impl PlatformBackend for HeadlessPlatform {
             config: config.clone(),
             state,
             cursor: CursorIcon::Default,
-            last_frame: Framebuffer::allocate(
-                state.get_physical_width(),
-                state.get_physical_height(),
-            ),
+            last_frame: Framebuffer::allocate(1, 1),
             present_count: 0,
             ime_active: false,
             ime_rect: Rect::default(),
@@ -409,11 +424,14 @@ impl PlatformBackend for HeadlessPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
+        let capture: bool = self.get_capture_last_frame();
         let record: &mut HeadlessWindowRecord = self
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        record.set_last_frame(framebuffer.clone());
+        if capture {
+            record.set_last_frame(framebuffer.clone());
+        }
         record.set_present_count(record.get_present_count().wrapping_add(1));
         Ok(())
     }

@@ -124,10 +124,10 @@ use std::ffi::{CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
-    App, GlyphKey, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
+    App, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
     MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, Point, PointerEvent,
-    RasterizedGlyph, RenderMode, SafeAreaInsets, SystemEvent, SystemTheme, WindowEvent, WindowId,
-    register_external_glyph_rasterizer, register_native_action_bridge, reset_reactive_runtime,
+    RenderMode, SafeAreaInsets, SystemEvent, SystemTheme, WindowEvent, WindowId,
+    register_native_action_bridge, reset_reactive_runtime,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -181,7 +181,6 @@ thread_local! {
 }
 static BRIDGE_INIT_LOCK: Mutex<()> = Mutex::new(());
 static BRIDGE_CLASS_REF: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
-static RASTERIZE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static ACTION_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 struct JniEnvGuard(*mut c_void);
@@ -240,55 +239,6 @@ fn android_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
     }
 }
 
-fn android_native_glyph_rasterizer(key: GlyphKey) -> Option<RasterizedGlyph> {
-    let env_ptr: *mut c_void = ACTIVE_JNI_ENV.with(Cell::get);
-    let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
-    let mid_ptr: JMethodId = RASTERIZE_METHOD.load(Ordering::Acquire);
-    if env_ptr.is_null() || cls_ptr.is_null() || mid_ptr.is_null() {
-        return None;
-    }
-    let env: JniEnv = env_ptr.cast();
-    let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(6.0);
-    let mut style_flags: i32 = 0;
-    if key.get_bold() {
-        style_flags |= 1;
-    }
-    if key.get_monospace() {
-        style_flags |= 2;
-    }
-    if key.get_italic() {
-        style_flags |= 4;
-    }
-    let args: [JValue; 3] = [
-        JValue { i: key.get_codepoint() as i32 },
-        JValue { f: size_px },
-        JValue { i: style_flags },
-    ];
-    unsafe {
-        let table: &JniNativeInterface = &*(*env);
-        let arr: JByteArray = (table.call_static_object_method_a)(env, cls_ptr, mid_ptr, args.as_ptr());
-        if arr.is_null() {
-            return None;
-        }
-        let len: i32 = (table.get_array_length)(env, arr);
-        if len < 6 {
-            (table.delete_local_ref)(env, arr);
-            return None;
-        }
-        let mut buf: Vec<u8> = vec![0; len as usize];
-        (table.get_byte_array_region)(env, arr, 0, len, buf.as_mut_ptr().cast::<i8>());
-        (table.delete_local_ref)(env, arr);
-        let w: u32 = u16::from_le_bytes([buf[0], buf[1]]) as u32;
-        let h: u32 = u16::from_le_bytes([buf[2], buf[3]]) as u32;
-        let adv: u32 = u16::from_le_bytes([buf[4], buf[5]]) as u32;
-        let expected: usize = (w as usize).saturating_mul(h as usize);
-        if w == 0 || h == 0 || buf.len() < 6 + expected {
-            return None;
-        }
-        Some(RasterizedGlyph::new(w, h, adv.max(1), buf[6..6 + expected].to_vec()))
-    }
-}
-
 pub struct EglPresenter {
     display: *mut c_void,
     context: *mut c_void,
@@ -300,11 +250,19 @@ pub struct EglPresenter {
     tex_h: u32,
     surface_w: u32,
     surface_h: u32,
+    context_bound: bool,
+    last_sync: *mut c_void,
+    egl_create_sync_khr: Option<unsafe extern "C" fn(*mut c_void, u32, *const i32) -> *mut c_void>,
+    egl_client_wait_sync_khr: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, i32, u64) -> i32>,
+    egl_destroy_sync_khr: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32>,
+    egl_swap_with_damage_khr: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *const i32, i32) -> u32>,
+    egl_presentation_time_android: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, i64) -> u32>,
 }
 
 const EGL_NO_DISPLAY: *mut c_void = std::ptr::null_mut();
 const EGL_NO_CONTEXT: *mut c_void = std::ptr::null_mut();
 const EGL_NO_SURFACE: *mut c_void = std::ptr::null_mut();
+const EGL_NO_SYNC_KHR: *mut c_void = std::ptr::null_mut();
 const EGL_DEFAULT_DISPLAY: *mut c_void = std::ptr::null_mut();
 const EGL_SURFACE_TYPE: i32 = 0x3033;
 const EGL_WINDOW_BIT: i32 = 0x0004;
@@ -317,7 +275,33 @@ const EGL_ALPHA_SIZE: i32 = 0x3021;
 const EGL_NONE: i32 = 0x3038;
 const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098;
 const EGL_CONTEXT_LOST: i32 = 0x300E;
+const EGL_SYNC_FENCE_KHR: u32 = 0x30F9;
+const EGL_SYNC_FLUSH_COMMANDS_BIT_KHR: i32 = 0x0001;
+const EGL_SYNC_WAIT_TIMEOUT_NS: u64 = 16_000_000;
 const EGL_MAX_CONTEXT_RECOVERIES: u32 = 2;
+const CLOCK_MONOTONIC: i32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PosixTimespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+unsafe extern "C" {
+    fn clock_gettime(clk_id: i32, tp: *mut PosixTimespec) -> i32;
+}
+
+fn monotonic_time_ns() -> i64 {
+    let mut ts: PosixTimespec = PosixTimespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe {
+        if clock_gettime(CLOCK_MONOTONIC, &mut ts) == 0 {
+            ts.tv_sec.saturating_mul(1_000_000_000).saturating_add(ts.tv_nsec)
+        } else {
+            0
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EglPresentStatus {
@@ -348,6 +332,7 @@ const GL_TRIANGLES: u32 = 0x0004;
 #[link(name = "EGL")]
 unsafe extern "C" {
     fn eglGetError() -> i32;
+    fn eglGetProcAddress(procname: *const c_char) -> *const c_void;
     fn eglGetDisplay(display_id: *mut c_void) -> *mut c_void;
     fn eglInitialize(dpy: *mut c_void, major: *mut i32, minor: *mut i32) -> u32;
     fn eglChooseConfig(
@@ -551,6 +536,13 @@ impl EglPresenter {
             if loc >= 0 {
                 glUniform1i(loc, 0);
             }
+            let create_sync_ptr: *const c_void = eglGetProcAddress(c"eglCreateSyncKHR".as_ptr());
+            let wait_sync_ptr: *const c_void = eglGetProcAddress(c"eglClientWaitSyncKHR".as_ptr());
+            let destroy_sync_ptr: *const c_void = eglGetProcAddress(c"eglDestroySyncKHR".as_ptr());
+            let swap_dmg_ptr: *const c_void =
+                eglGetProcAddress(c"eglSwapBuffersWithDamageKHR".as_ptr());
+            let pres_time_ptr: *const c_void =
+                eglGetProcAddress(c"eglPresentationTimeANDROID".as_ptr());
             Some(Self {
                 display,
                 context,
@@ -562,6 +554,33 @@ impl EglPresenter {
                 tex_h: 0,
                 surface_w,
                 surface_h,
+                context_bound: true,
+                last_sync: EGL_NO_SYNC_KHR,
+                egl_create_sync_khr: if create_sync_ptr.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute(create_sync_ptr))
+                },
+                egl_client_wait_sync_khr: if wait_sync_ptr.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute(wait_sync_ptr))
+                },
+                egl_destroy_sync_khr: if destroy_sync_ptr.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute(destroy_sync_ptr))
+                },
+                egl_swap_with_damage_khr: if swap_dmg_ptr.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute(swap_dmg_ptr))
+                },
+                egl_presentation_time_android: if pres_time_ptr.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute(pres_time_ptr))
+                },
             })
         }
     }
@@ -578,16 +597,34 @@ impl EglPresenter {
             return EglPresentStatus::Failed;
         }
         unsafe {
-            if eglMakeCurrent(self.display, self.surface, self.surface, self.context) == 0 {
-                return if eglGetError() == EGL_CONTEXT_LOST {
-                    EglPresentStatus::ContextLost
-                } else {
-                    EglPresentStatus::Failed
-                };
+            if !self.context_bound {
+                if eglMakeCurrent(self.display, self.surface, self.surface, self.context) == 0 {
+                    return if eglGetError() == EGL_CONTEXT_LOST {
+                        EglPresentStatus::ContextLost
+                    } else {
+                        EglPresentStatus::Failed
+                    };
+                }
+                self.context_bound = true;
+            }
+            if self.last_sync != EGL_NO_SYNC_KHR {
+                if let Some(wait_fn) = self.egl_client_wait_sync_khr {
+                    let _: i32 = wait_fn(
+                        self.display,
+                        self.last_sync,
+                        EGL_SYNC_FLUSH_COMMANDS_BIT_KHR,
+                        EGL_SYNC_WAIT_TIMEOUT_NS,
+                    );
+                }
+                if let Some(destroy_fn) = self.egl_destroy_sync_khr {
+                    let _: u32 = destroy_fn(self.display, self.last_sync);
+                }
+                self.last_sync = EGL_NO_SYNC_KHR;
             }
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, self.texture);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            let mut damage_egl: Option<[i32; 4]> = None;
             if self.tex_w != fb_w || self.tex_h != fb_h {
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
                 glTexImage2D(
@@ -627,6 +664,8 @@ impl EglPresenter {
                         pixels.as_ptr().add(byte_off).cast::<c_void>(),
                     );
                     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                    let y_bottom_up: i32 = (self.surface_h as i32).saturating_sub(y1).max(0);
+                    damage_egl = Some([x0, y_bottom_up, dw, dh]);
                 }
             } else {
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
@@ -646,12 +685,28 @@ impl EglPresenter {
             glUseProgram(self.program);
             glBindVertexArray(self.vao);
             glDrawArrays(GL_TRIANGLES, 0, 3);
-            if eglSwapBuffers(self.display, self.surface) != 0 {
+            if let Some(create_fn) = self.egl_create_sync_khr {
+                self.last_sync = create_fn(self.display, EGL_SYNC_FENCE_KHR, std::ptr::null());
+            }
+            if let Some(pres_fn) = self.egl_presentation_time_android {
+                let ts_ns: i64 = monotonic_time_ns();
+                if ts_ns > 0 {
+                    let _: u32 = pres_fn(self.display, self.surface, ts_ns);
+                }
+            }
+            let swapped: u32 = match (self.egl_swap_with_damage_khr, damage_egl) {
+                (Some(dmg_fn), Some(rect)) => dmg_fn(self.display, self.surface, rect.as_ptr(), 1),
+                _ => eglSwapBuffers(self.display, self.surface),
+            };
+            if swapped != 0 {
                 EglPresentStatus::Presented
-            } else if eglGetError() == EGL_CONTEXT_LOST {
-                EglPresentStatus::ContextLost
             } else {
-                EglPresentStatus::Failed
+                self.context_bound = false;
+                if eglGetError() == EGL_CONTEXT_LOST {
+                    EglPresentStatus::ContextLost
+                } else {
+                    EglPresentStatus::Failed
+                }
             }
         }
     }
@@ -659,7 +714,14 @@ impl EglPresenter {
     fn destroy(&mut self) {
         unsafe {
             if self.display != EGL_NO_DISPLAY {
+                if self.last_sync != EGL_NO_SYNC_KHR {
+                    if let Some(destroy_fn) = self.egl_destroy_sync_khr {
+                        let _: u32 = destroy_fn(self.display, self.last_sync);
+                    }
+                    self.last_sync = EGL_NO_SYNC_KHR;
+                }
                 let _ = eglMakeCurrent(self.display, self.surface, self.surface, self.context);
+                self.context_bound = false;
                 if self.texture != 0 {
                     glDeleteTextures(1, &self.texture);
                     self.texture = 0;
@@ -843,12 +905,6 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
             let table: &JniNativeInterface = &*(*env);
             if BRIDGE_CLASS_REF.load(Ordering::Acquire).is_null() {
                 let global_cls: JClass = (table.new_global_ref)(env, cls);
-                let mid: JMethodId = (table.get_static_method_id)(
-                    env,
-                    global_cls,
-                    c"rasterizeGlyph".as_ptr(),
-                    c"(IFI)[B".as_ptr(),
-                );
                 let act_mid: JMethodId = (table.get_static_method_id)(
                     env,
                     global_cls,
@@ -857,10 +913,6 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
                 );
                 if !global_cls.is_null() {
                     BRIDGE_CLASS_REF.store(global_cls, Ordering::Release);
-                    if !mid.is_null() {
-                        RASTERIZE_METHOD.store(mid, Ordering::Release);
-                        register_external_glyph_rasterizer(android_native_glyph_rasterizer);
-                    }
                     if !act_mid.is_null() {
                         ACTION_METHOD.store(act_mid, Ordering::Release);
                         register_native_action_bridge(android_native_action_bridge);
@@ -1353,6 +1405,77 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchC
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeFlushTouchBatch(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    direct_buf: JObject,
+    count: i32,
+    active_mask: i64,
+) {
+    if ptr == 0 || env.is_null() || direct_buf.is_null() {
+        return;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let rec_count: usize = count.max(0) as usize;
+    let byte_len: usize = rec_count.saturating_mul(euv::ANDROID_TOUCH_BATCH_RECORD_BYTES);
+    if byte_len > 0 {
+        unsafe {
+            let table: &JniNativeInterface = &*(*env);
+            let raw_ptr: *mut c_void = (table.get_direct_buffer_address)(env, direct_buf);
+            let cap: i64 = (table.get_direct_buffer_capacity)(env, direct_buf);
+            if !raw_ptr.is_null() && cap >= byte_len as i64 {
+                let bytes: &[u8] = std::slice::from_raw_parts(raw_ptr.cast::<u8>(), byte_len);
+                let entries: Vec<euv::AndroidTouchBatchEntry> =
+                    euv::android_decode_touch_batch(bytes);
+                for entry in entries.into_iter() {
+                    let pid: u64 = (entry.get_pointer_id().max(0) as u64).saturating_add(1);
+                    let x: f32 = entry.get_x();
+                    let y: f32 = entry.get_y();
+                    match entry.get_action() {
+                        0 | 5 => {
+                            h.app.dispatch_window_event(WindowEvent::PointerDown(
+                                h.wid,
+                                PointerEvent::touch(pid, x, y),
+                            ));
+                        }
+                        2 => {
+                            h.app.dispatch_window_event(WindowEvent::PointerMove(
+                                h.wid,
+                                PointerEvent::touch(pid, x, y),
+                            ));
+                        }
+                        1 | 6 => {
+                            h.app.dispatch_window_event(WindowEvent::PointerUp(
+                                h.wid,
+                                PointerEvent::touch(pid, x, y),
+                            ));
+                        }
+                        3 => {
+                            let cancel_id: u64 = if entry.get_pointer_id() < 0 { 0 } else { pid };
+                            h.app.dispatch_window_event(WindowEvent::PointerCancel(
+                                h.wid,
+                                cancel_id,
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    let bits: u64 = active_mask as u64;
+    let mut live_ids: Vec<u64> = Vec::with_capacity(bits.count_ones() as usize);
+    for bit in 0_u64..63_u64 {
+        if (bits & (1_u64 << bit)) != 0 {
+            live_ids.push(bit + 1);
+        }
+    }
+    h.app.reconcile_active_touch_ids(&live_ids);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTouchSyncMask(
     env: JniEnv,
     _cls: JObject,
@@ -1835,11 +1958,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.Typeface;
 import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -1852,25 +1970,22 @@ import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 
 public final class EuvNativeBridge {
-    private static final ThreadLocal<Paint> GLYPH_PAINT = ThreadLocal.withInitial(
-        () -> new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG)
-    );
-    private static final Typeface FACE_REGULAR = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL);
-    private static final Typeface FACE_BOLD = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
-    private static final Typeface FACE_ITALIC = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC);
-    private static final Typeface FACE_BOLD_ITALIC = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC);
-    private static final Typeface FACE_MONO_REGULAR = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL);
-    private static final Typeface FACE_MONO_BOLD = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
-    private static final Typeface FACE_MONO_ITALIC = Typeface.create(Typeface.MONOSPACE, Typeface.ITALIC);
-    private static final Typeface FACE_MONO_BOLD_ITALIC = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD_ITALIC);
     private static final String CHANNEL_ID = "euv_native_alerts";
     private static final Object HOST_LOCK = new Object();
+    private static final Object NATIVE_LOAD_LOCK = new Object();
+    private static volatile boolean nativeLibLoaded = false;
     private static WeakReference<Activity> hostActivity = new WeakReference<>(null);
     private static long activeSessionGen = 0L;
     private static int notifSeq = 100;
 
-    static {
-        System.loadLibrary("euv_android_host");
+    public static void ensureNativeLibraryLoaded() {
+        if (nativeLibLoaded) return;
+        synchronized (NATIVE_LOAD_LOCK) {
+            if (!nativeLibLoaded) {
+                System.loadLibrary("euv_android_host");
+                nativeLibLoaded = true;
+            }
+        }
     }
 
     public static long registerHostActivity(Activity activity) {
@@ -2044,45 +2159,6 @@ public final class EuvNativeBridge {
         return true;
     }
 
-    public static byte[] rasterizeGlyph(int codepoint, float sizePx, int styleFlags) {
-        String text = new String(Character.toChars(codepoint));
-        boolean bold = (styleFlags & 1) != 0;
-        boolean mono = (styleFlags & 2) != 0;
-        boolean italic = (styleFlags & 4) != 0;
-        Typeface face;
-        if (mono) {
-            face = bold ? (italic ? FACE_MONO_BOLD_ITALIC : FACE_MONO_BOLD)
-                        : (italic ? FACE_MONO_ITALIC : FACE_MONO_REGULAR);
-        } else {
-            face = bold ? (italic ? FACE_BOLD_ITALIC : FACE_BOLD)
-                        : (italic ? FACE_ITALIC : FACE_REGULAR);
-        }
-        Paint paint = GLYPH_PAINT.get();
-        paint.setTypeface(face);
-        paint.setTextSize(Math.max(6.0f, sizePx));
-        paint.setColor(Color.WHITE);
-        Paint.FontMetrics fm = paint.getFontMetrics();
-        float advF = paint.measureText(text);
-        int adv = Math.max(2, (int) Math.ceil(advF));
-        int w = Math.max(4, adv + 4);
-        int h = Math.max(8, (int) Math.ceil(fm.descent - fm.ascent) + 4);
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8);
-        Canvas canvas = new Canvas(bmp);
-        canvas.drawText(text, 1.0f, -fm.ascent + 2.0f, paint);
-        ByteBuffer alpha = ByteBuffer.allocate(w * h);
-        bmp.copyPixelsToBuffer(alpha);
-        bmp.recycle();
-        byte[] out = new byte[6 + w * h];
-        out[0] = (byte) (w & 0xFF);
-        out[1] = (byte) ((w >> 8) & 0xFF);
-        out[2] = (byte) (h & 0xFF);
-        out[3] = (byte) ((h >> 8) & 0xFF);
-        out[4] = (byte) (adv & 0xFF);
-        out[5] = (byte) ((adv >> 8) & 0xFF);
-        System.arraycopy(alpha.array(), 0, out, 6, w * h);
-        return out;
-    }
-
     public static native long nativeCreate(
         int physWidth,
         int physHeight,
@@ -2117,6 +2193,7 @@ public final class EuvNativeBridge {
     public static native void nativeTouchMove(long handle, int pointerId, float x, float y);
     public static native void nativeTouchUp(long handle, int pointerId, float x, float y);
     public static native void nativeTouchCancel(long handle, int pointerId);
+    public static native void nativeFlushTouchBatch(long handle, ByteBuffer directBuf, int count, long activeMask);
     public static native void nativeTouchSyncMask(long handle, long activeMask);
     public static native void nativeRotaryScroll(long handle, float dx, float dy);
     public static native void nativeAmbientModeChanged(long handle, int ambient);
@@ -2174,6 +2251,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
@@ -2274,14 +2353,28 @@ public final class EuvActivity extends Activity {
             if (display == null) return;
             Display.Mode current = display.getMode();
             Display.Mode best = current;
+            float bestHz = current.getRefreshRate();
             for (Display.Mode m : display.getSupportedModes()) {
                 if (m.getPhysicalWidth() == current.getPhysicalWidth()
-                    && m.getPhysicalHeight() == current.getPhysicalHeight()
-                    && m.getRefreshRate() > best.getRefreshRate()) {
-                    best = m;
+                    && m.getPhysicalHeight() == current.getPhysicalHeight()) {
+                    float modeMaxHz = m.getRefreshRate();
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        float[] alts = m.getAlternativeRefreshRates();
+                        if (alts != null) {
+                            for (float altHz : alts) {
+                                if (altHz > modeMaxHz) {
+                                    modeMaxHz = altHz;
+                                }
+                            }
+                        }
+                    }
+                    if (modeMaxHz > bestHz) {
+                        best = m;
+                        bestHz = modeMaxHz;
+                    }
                 }
             }
-            targetRefreshHz = Math.max(60.0f, best.getRefreshRate());
+            targetRefreshHz = Math.max(60.0f, bestHz);
             int bestModeId = best.getModeId();
             if (appliedDisplayModeId != bestModeId) {
                 WindowManager.LayoutParams lp = win.getAttributes();
@@ -2603,11 +2696,12 @@ public final class EuvActivity extends Activity {
         private final Handler renderHandler;
         private final Object moveLock = new Object();
         private final Object safeLock = new Object();
+        private static final int TOUCH_BATCH_CAP = 32;
+        private static final int TOUCH_RECORD_BYTES = 20;
         private boolean hasPendingMove = false;
         private int pendingMoveCount = 0;
-        private final int[] pendingMoveIds = new int[16];
-        private final float[] pendingMoveXs = new float[16];
-        private final float[] pendingMoveYs = new float[16];
+        private final ByteBuffer touchRingStaging = ByteBuffer.allocateDirect(TOUCH_BATCH_CAP * TOUCH_RECORD_BYTES).order(ByteOrder.nativeOrder());
+        private final ByteBuffer touchRingFlush = ByteBuffer.allocateDirect(TOUCH_BATCH_CAP * TOUCH_RECORD_BYTES).order(ByteOrder.nativeOrder());
         private long pendingMoveMask = 0L;
         private long handle = 0;
         private volatile boolean destroyed = false;
@@ -2687,6 +2781,7 @@ public final class EuvActivity extends Activity {
             renderThread = new HandlerThread("euv-render", Process.THREAD_PRIORITY_DISPLAY);
             renderThread.start();
             renderHandler = new Handler(renderThread.getLooper());
+            renderHandler.post(EuvNativeBridge::ensureNativeLibraryLoaded);
             getHolder().setFormat(PixelFormat.RGBA_8888);
             getHolder().addCallback(this);
             setFocusable(true);
@@ -2906,7 +3001,7 @@ public final class EuvActivity extends Activity {
                     surface.setFrameRate(
                         targetFps,
                         Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                        Surface.CHANGE_FRAME_RATE_ALWAYS
                     );
                 } catch (Throwable ignored) {
                 }
@@ -3064,6 +3159,7 @@ public final class EuvActivity extends Activity {
 
         private void ensureLiveHandleOnRenderThread(int width, int height, float scale) {
             if (destroyed) return;
+            EuvNativeBridge.ensureNativeLibraryLoaded();
             final float initTop;
             final float initRight;
             final float initBottom;
@@ -3110,7 +3206,9 @@ public final class EuvActivity extends Activity {
                 if (handle == 0) return;
                 EuvNativeBridge.nativeSetSurface(handle, surface, width, height, scale);
                 surfaceReady = true;
-                scheduleNextFrameOnRenderThread(true);
+                float initDt = 1.0f / Math.max(60.0f, targetFps);
+                stepAndPresentOnRenderThread(initDt, true);
+                scheduleNextFrameOnRenderThread(false);
                 post(this::requestSafeAreaRefresh);
             });
         }
@@ -3374,29 +3472,25 @@ public final class EuvActivity extends Activity {
 
         private void flushPendingMovesOnRenderThread() {
             int count;
-            int[] ids = null;
-            float[] xs = null;
-            float[] ys = null;
             long mask;
             synchronized (moveLock) {
                 if (!hasPendingMove) return;
                 hasPendingMove = false;
                 count = pendingMoveCount;
+                pendingMoveCount = 0;
                 mask = pendingMoveMask;
                 if (count > 0) {
-                    ids = new int[count];
-                    xs = new float[count];
-                    ys = new float[count];
-                    System.arraycopy(pendingMoveIds, 0, ids, 0, count);
-                    System.arraycopy(pendingMoveXs, 0, xs, 0, count);
-                    System.arraycopy(pendingMoveYs, 0, ys, 0, count);
+                    int byteLen = count * TOUCH_RECORD_BYTES;
+                    touchRingStaging.position(0);
+                    touchRingStaging.limit(byteLen);
+                    touchRingFlush.clear();
+                    touchRingFlush.put(touchRingStaging);
+                    touchRingFlush.flip();
+                    touchRingStaging.clear();
                 }
             }
             if (handle == 0 || count <= 0) return;
-            for (int i = 0; i < count; i++) {
-                EuvNativeBridge.nativeTouchMove(handle, ids[i], xs[i], ys[i]);
-            }
-            EuvNativeBridge.nativeTouchSyncMask(handle, mask);
+            EuvNativeBridge.nativeFlushTouchBatch(handle, touchRingFlush, count, mask);
         }
 
         private void stepAndPresentOnRenderThread(float dt, boolean force) {
@@ -3539,16 +3633,19 @@ public final class EuvActivity extends Activity {
                     return true;
                 }
                 case MotionEvent.ACTION_MOVE: {
-                    int count = Math.min(16, event.getPointerCount());
+                    int count = Math.min(TOUCH_BATCH_CAP, event.getPointerCount());
                     long mask = buildActiveTouchMask(event, -1);
                     synchronized (moveLock) {
+                        touchRingStaging.clear();
+                        for (int i = 0; i < count; i++) {
+                            touchRingStaging.putInt(MotionEvent.ACTION_MOVE);
+                            touchRingStaging.putInt(i);
+                            touchRingStaging.putInt(event.getPointerId(i));
+                            touchRingStaging.putFloat(event.getX(i) / d);
+                            touchRingStaging.putFloat(event.getY(i) / d);
+                        }
                         pendingMoveCount = count;
                         pendingMoveMask = mask;
-                        for (int i = 0; i < count; i++) {
-                            pendingMoveIds[i] = event.getPointerId(i);
-                            pendingMoveXs[i] = event.getX(i) / d;
-                            pendingMoveYs[i] = event.getY(i) / d;
-                        }
                         hasPendingMove = true;
                     }
                     return true;
@@ -3741,7 +3838,7 @@ cp "${SO_PATH}" "${BUILD_DIR}/stage/lib/arm64-v8a/libeuv_android_host.so"
   cd "${BUILD_DIR}/stage"
   zip -q -0 -r "${UNALIGNED_APK}" classes.dex lib/arm64-v8a/libeuv_android_host.so
 )
-"${ZIPALIGN}" -f -p 4 "${UNALIGNED_APK}" "${ALIGNED_APK}"
+"${ZIPALIGN}" -f -P 16 4 "${UNALIGNED_APK}" "${ALIGNED_APK}"
 
 KEYSTORE="${HOME}/.android/debug.keystore"
 if [ ! -f "${KEYSTORE}" ]; then

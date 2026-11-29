@@ -118,4 +118,7 @@ pub struct WearablePlatform {
     /// Count of rotary haptic detent pulses emitted.
     #[get(type(copy))]
     pub(crate) haptic_detent_count: u64,
+    /// Whether `present_framebuffer` retains a cloned RGBA8 snapshot for diagnostic inspection (default `false`).
+    #[get(type(copy))]
+    pub(crate) capture_last_frame: bool,
 }

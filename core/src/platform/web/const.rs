@@ -1,14 +1,108 @@
 /// HTML tag name created when mounting a cross-platform canvas surface.
 pub(crate) const WEB_CANVAS_TAG: &str = "canvas";
 
-/// HTML tag name used for zero-cost hidden safe-area CSS `env()` measurement probes.
-pub(crate) const WEB_DIV_TAG: &str = "div";
+/// CSS custom property exposing `env(safe-area-inset-top)` without DOM mutation or layout reflow.
+pub(crate) const WEB_CSS_SAFE_TOP: &str = "--euv-safe-top";
 
-/// Hidden probe style measuring CSS `env(safe-area-inset-left)` as width and `env(safe-area-inset-top)` as height.
-pub(crate) const WEB_SAFE_AREA_TOP_LEFT_STYLE: &str = "position:fixed;top:0;left:0;width:env(safe-area-inset-left,0px);height:env(safe-area-inset-top,0px);pointer-events:none;visibility:hidden;";
+/// CSS custom property exposing `env(safe-area-inset-right)` without DOM mutation or layout reflow.
+pub(crate) const WEB_CSS_SAFE_RIGHT: &str = "--euv-safe-right";
 
-/// Hidden probe style measuring CSS `env(safe-area-inset-right)` as width and `env(safe-area-inset-bottom)` as height.
-pub(crate) const WEB_SAFE_AREA_BOTTOM_RIGHT_STYLE: &str = "position:fixed;top:0;left:0;width:env(safe-area-inset-right,0px);height:env(safe-area-inset-bottom,0px);pointer-events:none;visibility:hidden;";
+/// CSS custom property exposing `env(safe-area-inset-bottom)` without DOM mutation or layout reflow.
+pub(crate) const WEB_CSS_SAFE_BOTTOM: &str = "--euv-safe-bottom";
+
+/// CSS custom property exposing `env(safe-area-inset-left)` without DOM mutation or layout reflow.
+pub(crate) const WEB_CSS_SAFE_LEFT: &str = "--euv-safe-left";
+
+/// `window.getComputedStyle` property name.
+pub(crate) const WEB_METHOD_GET_COMPUTED_STYLE: &str = "getComputedStyle";
+
+/// `CSSStyleDeclaration.getPropertyValue` property name.
+pub(crate) const WEB_METHOD_GET_PROPERTY_VALUE: &str = "getPropertyValue";
+
+/// `navigator.gpu` WebGPU capability property name.
+pub(crate) const WEB_PROP_GPU: &str = "gpu";
+
+/// WebGPU rendering context identifier passed to `HTMLCanvasElement.getContext`.
+pub(crate) const WEB_CONTEXT_WEBGPU: &str = "webgpu";
+
+/// WebGL2 rendering context identifier passed to `HTMLCanvasElement.getContext`.
+pub(crate) const WEB_CONTEXT_WEBGL2: &str = "webgl2";
+
+/// WebGL2 context option key disabling alpha compositing overhead.
+pub(crate) const WEB_GL_OPT_ALPHA: &str = "alpha";
+
+/// WebGL2 context option key disabling MSAA overhead.
+pub(crate) const WEB_GL_OPT_ANTIALIAS: &str = "antialias";
+
+/// WebGL2 context option key disabling depth buffer allocation.
+pub(crate) const WEB_GL_OPT_DEPTH: &str = "depth";
+
+/// WebGL2 context option key requesting low-latency desynchronized presentation.
+pub(crate) const WEB_GL_OPT_DESYNCHRONIZED: &str = "desynchronized";
+
+/// WebGL2 context option key requesting discrete/high-performance GPU adapter.
+pub(crate) const WEB_GL_OPT_POWER_PREF: &str = "powerPreference";
+
+/// WebGL2 `powerPreference` value selecting the highest-throughput GPU.
+pub(crate) const WEB_GL_OPT_HIGH_PERFORMANCE: &str = "high-performance";
+
+/// WebGL2 context option key avoiding redundant drawing buffer copies.
+pub(crate) const WEB_GL_OPT_PRESERVE_DRAWING: &str = "preserveDrawingBuffer";
+
+/// Global browser `ResizeObserver` constructor name.
+pub(crate) const WEB_CTOR_RESIZE_OBSERVER: &str = "ResizeObserver";
+
+/// `ResizeObserver.observe` method name.
+pub(crate) const WEB_METHOD_OBSERVE: &str = "observe";
+
+/// `ResizeObserver.disconnect` method name.
+pub(crate) const WEB_METHOD_DISCONNECT: &str = "disconnect";
+
+/// WebGL2 `createTexture` method name.
+pub(crate) const WEB_GL_CREATE_TEXTURE: &str = "createTexture";
+
+/// WebGL2 `activeTexture` method name.
+pub(crate) const WEB_GL_ACTIVE_TEXTURE: &str = "activeTexture";
+
+/// WebGL2 `bindTexture` method name.
+pub(crate) const WEB_GL_BIND_TEXTURE: &str = "bindTexture";
+
+/// WebGL2 `texParameteri` method name.
+pub(crate) const WEB_GL_TEX_PARAMETERI: &str = "texParameteri";
+
+/// WebGL2 `texImage2D` method name.
+pub(crate) const WEB_GL_TEX_IMAGE_2D: &str = "texImage2D";
+
+/// WebGL2 `texSubImage2D` method name.
+pub(crate) const WEB_GL_TEX_SUB_IMAGE_2D: &str = "texSubImage2D";
+
+/// Fullscreen triangle vertex shader for WebGL2 GPU-composited framebuffer/dirty-rect presentation.
+pub(crate) const WEB_GL2_BLIT_VERT_SHADER: &str = "#version 300 es\n\
+out vec2 v_uv;\n\
+void main() {\n\
+    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n\
+    v_uv = vec2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);\n\
+    gl_Position = vec4(pos, 0.0, 1.0);\n\
+}\n";
+
+/// Fullscreen triangle fragment shader sampling the uploaded RGBA8 WebGL2 texture.
+pub(crate) const WEB_GL2_BLIT_FRAG_SHADER: &str = "#version 300 es\n\
+precision mediump float;\n\
+in vec2 v_uv;\n\
+uniform sampler2D u_tex;\n\
+out vec4 out_color;\n\
+void main() {\n\
+    out_color = texture(u_tex, v_uv);\n\
+}\n";
+
+/// Uniform name binding sampler unit 0 in `WEB_GL2_BLIT_FRAG_SHADER`.
+pub(crate) const WEB_GL2_UNIFORM_TEX: &str = "u_tex";
+
+/// CSS pixel unit suffix stripped when parsing `getComputedStyle` inset strings.
+pub(crate) const WEB_CSS_PX_SUFFIX: &str = "px";
+
+/// Argument index key for single-argument `Reflect::construct` invocation.
+pub(crate) const WEB_REFLECT_ARG0_KEY: &str = "0";
 
 /// Inline style HTML attribute name.
 pub(crate) const WEB_ATTR_STYLE: &str = "style";

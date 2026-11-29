@@ -378,6 +378,31 @@ impl PlatformBackend for AndroidPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
+        self.present_framebuffer_region(id, framebuffer, DamageRegion::full())
+    }
+
+    /// Blits `framebuffer` (or only `damage`) directly into the locked `ANativeWindow` hardware buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Window handle.
+    /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+    /// - `DamageRegion` - Damaged pixel region updated this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Presentation status.
+    fn present_framebuffer_region(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+        damage: DamageRegion,
+    ) -> Result<(), PlatformError> {
+        let dirty_rect: Option<Rect> = if damage.get_full_damage() {
+            None
+        } else {
+            damage.bounds_rect()
+        };
         let rec: &mut AndroidWindowRecord = self
             .get_mut_windows()
             .get_mut(&id)
@@ -386,7 +411,7 @@ impl PlatformBackend for AndroidPlatform {
         let mut surf_w: u32 = rec.get_surface_width();
         let mut surf_h: u32 = rec.get_surface_height();
         let res: Result<(), PlatformError> =
-            android_present_native_window(nw, framebuffer, &mut surf_w, &mut surf_h);
+            android_present_native_window(nw, framebuffer, &mut surf_w, &mut surf_h, dirty_rect);
         rec.set_surface_width(surf_w);
         rec.set_surface_height(surf_h);
         res

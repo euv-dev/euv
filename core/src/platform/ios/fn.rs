@@ -32,6 +32,28 @@ unsafe extern "C" {}
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {}
 
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    /// Copies pixel bytes into an immutable CoreFoundation `CFDataRef` safe for async CoreAnimation retention.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Optional allocator (`null` for default).
+    /// - `*const u8` - Source RGBA8 pixel bytes.
+    /// - `isize` - Byte count.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained `CFDataRef`.
+    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *mut c_void;
+    /// Releases a retained CoreFoundation object.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - CoreFoundation object pointer.
+    fn CFRelease(cf: *const c_void);
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     /// Body of the `CGColorSpaceCreateDeviceRGB` free function.
@@ -46,24 +68,16 @@ unsafe extern "C" {
     ///
     /// - `*mut c_void` - A `*mut c_void` parameter.
     fn CGColorSpaceRelease(space: *mut c_void);
-    /// Body of the `CGDataProviderCreateWithData` free function.
+    /// Creates a `CGDataProviderRef` retaining an immutable `CFDataRef` without dangling pointers.
     ///
     /// # Arguments
     ///
-    /// - `*mut c_void` - A `*mut c_void` parameter.
-    /// - `*const c_void` - A `*const c_void` parameter.
-    /// - `usize` - A non-negative integer (`usize`).
-    /// - `*const c_void` - A `*const c_void` parameter.
+    /// - `*mut c_void` - Retained `CFDataRef` backing the image pixels.
     ///
     /// # Returns
     ///
-    /// - `*mut c_void` - A `*mut c_void` value.
-    fn CGDataProviderCreateWithData(
-        info: *mut c_void,
-        data: *const c_void,
-        size: usize,
-        release_data: *const c_void,
-    ) -> *mut c_void;
+    /// - `*mut c_void` - Retained `CGDataProviderRef`.
+    fn CGDataProviderCreateWithCFData(data: *mut c_void) -> *mut c_void;
     /// Body of the `CGDataProviderRelease` free function.
     ///
     /// # Arguments
@@ -305,11 +319,16 @@ pub(crate) fn ios_create_native_handles() -> (usize, usize, usize) {
     let ui_view: *mut c_void = uikit_send_ptr0(uikit_send_ptr0(view_cls, sel_alloc), sel_init);
     let metal_layer: *mut c_void = uikit_send_ptr0(layer_cls, sel_layer);
     if !metal_layer.is_null() {
-        // SAFETY: `-[CAMetalLayer setMaximumDrawableCount:]` takes `NSUInteger` (`usize`) on 64-bit iOS.
+        // SAFETY: Configures `CAMetalLayer` with `framebufferOnly = YES` and triple-buffered drawable count.
         unsafe {
-            let func: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
+            let sel_fb_only: *mut c_void =
+                sel_registerName(UIKIT_SEL_SET_FRAMEBUFFER_ONLY.as_ptr().cast::<c_char>());
+            let set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
                 transmute(objc_msgSend as *const ());
-            func(
+            set_bool(metal_layer, sel_fb_only, 1);
+            let set_usize: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
+                transmute(objc_msgSend as *const ());
+            set_usize(
                 metal_layer,
                 sel_max_drawables,
                 IOS_METAL_TRIPLE_BUFFER_COUNT,
@@ -319,11 +338,22 @@ pub(crate) fn ios_create_native_handles() -> (usize, usize, usize) {
     (ui_window as usize, ui_view as usize, metal_layer as usize)
 }
 
-/// Presents an RGBA8 `Framebuffer` directly onto a UIKit `CALayer` / `CAMetalLayer` via CoreGraphics.
+/// Allocates a CoreGraphics device RGB color space pointer suitable for caching across frames.
+///
+/// # Returns
+///
+/// - `usize` - Raw `CGColorSpaceRef` pointer as `usize`.
+pub(crate) fn ios_create_device_rgb_space() -> usize {
+    // SAFETY: `CGColorSpaceCreateDeviceRGB` returns a retained `CGColorSpaceRef` valid for reuse.
+    unsafe { CGColorSpaceCreateDeviceRGB() as usize }
+}
+
+/// Presents an RGBA8 `Framebuffer` directly onto a UIKit `CALayer` / `CAMetalLayer` via safe `CFData` + cached `CGColorSpace`.
 ///
 /// # Arguments
 ///
 /// - `usize` - Raw `CALayer*` pointer.
+/// - `usize` - Cached `CGColorSpaceRef` pointer (`0` allocates a transient fallback).
 /// - `&Framebuffer` - Rendered RGBA8 pixel buffer.
 ///
 /// # Returns
@@ -331,6 +361,7 @@ pub(crate) fn ios_create_native_handles() -> (usize, usize, usize) {
 /// - `Result<(), PlatformError>` - Presentation status.
 pub(crate) fn ios_present_cg_image(
     layer_ptr: usize,
+    cached_space: usize,
     framebuffer: &Framebuffer,
 ) -> Result<(), PlatformError> {
     if layer_ptr == 0 {
@@ -339,28 +370,37 @@ pub(crate) fn ios_present_cg_image(
     let width: usize = framebuffer.get_width() as usize;
     let height: usize = framebuffer.get_height() as usize;
     let bytes: &[u8] = framebuffer.get_pixels().as_slice();
-    // SAFETY: CoreGraphics wraps `bytes` synchronously during `setContents:` and releases all CF refs.
+    // SAFETY: `CFDataCreate` copies `bytes` into Apple-owned immutable storage retained safely by CoreAnimation.
     unsafe {
-        let color_space: *mut c_void = CGColorSpaceCreateDeviceRGB();
-        let provider: *mut c_void = CGDataProviderCreateWithData(
-            null_mut(),
-            bytes.as_ptr().cast::<c_void>(),
-            bytes.len(),
-            null(),
-        );
-        let cg_image: *mut c_void = CGImageCreate(
-            width,
-            height,
-            8,
-            32,
-            width * 4,
-            color_space,
-            IOS_CG_BITMAP_INFO_RGBA8,
-            provider,
-            null(),
-            false,
-            0,
-        );
+        let owned_space: bool = cached_space == 0;
+        let color_space: *mut c_void = if owned_space {
+            CGColorSpaceCreateDeviceRGB()
+        } else {
+            cached_space as *mut c_void
+        };
+        let cf_data: *mut c_void = CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize);
+        let provider: *mut c_void = if cf_data.is_null() {
+            null_mut()
+        } else {
+            CGDataProviderCreateWithCFData(cf_data)
+        };
+        let cg_image: *mut c_void = if provider.is_null() {
+            null_mut()
+        } else {
+            CGImageCreate(
+                width,
+                height,
+                8,
+                32,
+                width * 4,
+                color_space,
+                IOS_CG_BITMAP_INFO_RGBA8,
+                provider,
+                null(),
+                false,
+                0,
+            )
+        };
         if !cg_image.is_null() {
             let sel: *mut c_void =
                 sel_registerName(UIKIT_SEL_SET_CONTENTS.as_ptr().cast::<c_char>());
@@ -372,28 +412,35 @@ pub(crate) fn ios_present_cg_image(
         if !provider.is_null() {
             CGDataProviderRelease(provider);
         }
-        if !color_space.is_null() {
+        if !cf_data.is_null() {
+            CFRelease(cf_data.cast_const());
+        }
+        if owned_space && !color_space.is_null() {
             CGColorSpaceRelease(color_space);
         }
     }
     Ok(())
 }
 
-/// Configures a UIKit `CADisplayLink*` for ProMotion high-refresh rendering via `setPreferredFrameRateRange:` (iOS 15+) or `setPreferredFramesPerSecond:`.
+/// Configures a UIKit `CADisplayLink*` for uncapped ProMotion high-refresh rendering (`60..maxHz`, preferred `maxHz`).
 ///
 /// # Arguments
 ///
 /// - `usize` - Raw `CADisplayLink*` pointer (`0` when detached).
-/// - `f32` - Target maximum display refresh rate in Hertz (`60.0`..`240.0`).
+/// - `f32` - Target maximum display refresh rate in Hertz (`60.0`..`MAX_REFRESH_RATE_HZ`).
 pub(crate) fn uikit_configure_display_link_refresh(display_link: usize, max_hz: f32) {
     if display_link == 0 {
         return;
     }
     let pacing: FramePacingConfig = compute_frame_pacing(max_hz);
+    let preferred_hz: f32 = pacing.get_preferred_hz();
     let range: CaFrameRateRange = CaFrameRateRange {
-        minimum: pacing.get_min_hz(),
-        maximum: pacing.get_max_hz().max(240.0),
-        preferred: pacing.get_preferred_hz(),
+        minimum: FALLBACK_REFRESH_RATE_HZ.min(preferred_hz),
+        maximum: pacing
+            .get_max_hz()
+            .max(preferred_hz)
+            .max(MAX_REFRESH_RATE_HZ),
+        preferred: preferred_hz,
     };
     // SAFETY: Checks `respondsToSelector:` before sending iOS 15+ `CAFrameRateRange` or fallback `NSInteger` FPS.
     unsafe {

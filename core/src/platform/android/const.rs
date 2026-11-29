@@ -1,11 +1,14 @@
+/// Byte size of one packed little-endian touch event inside the direct `ByteBuffer` JNI batch.
+pub const ANDROID_TOUCH_BATCH_RECORD_BYTES: usize = 20;
+
 /// Android `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM` pixel format constant (`1`).
 pub(crate) const ANDROID_WINDOW_FORMAT_RGBA_8888: i32 = 1;
 
 /// Android `ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE` constant (`1`).
 pub(crate) const ANDROID_FRAME_RATE_COMPAT_FIXED_SOURCE: i8 = 1;
 
-/// Android `ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS` constant (`0`).
-pub(crate) const ANDROID_CHANGE_FRAME_RATE_SEAMLESS: i8 = 0;
+/// Android `ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS` constant (`1`) unlocking non-seamless 90/120/144/240Hz display mode switches.
+pub(crate) const ANDROID_CHANGE_FRAME_RATE_ALWAYS: i8 = 1;
 
 /// POSIX `RTLD_LAZY` flag for dynamically resolving Android API 30+/31+ NDK symbols.
 pub(crate) const ANDROID_RTLD_LAZY: i32 = 1;

@@ -21,12 +21,118 @@ impl Default for WebPlatform {
             last_safe_area: SafeAreaInsets::default(),
             refresh_rate_hz: FALLBACK_REFRESH_RATE_HZ,
             pump_paused: initial_hidden,
+            needs_frame: true,
+            raf_scheduled: false,
+            raf_handle: 0,
         }
     }
 }
 
-/// Browser system event injection helpers for `WebPlatform`.
+/// Browser system event injection, demand-driven `rAF`, and `ResizeObserver` helpers for `WebPlatform`.
 impl WebPlatform {
+    /// Marks the web surface dirty so the demand-driven `requestAnimationFrame` scheduler wakes immediately.
+    pub fn request_demand_frame(&mut self) {
+        self.set_needs_frame(true);
+    }
+
+    /// Marks the web surface idle so `requestAnimationFrame` sleeps at 0 Hz until input, signal, or animation wakes it.
+    pub fn mark_frame_idle(&mut self) {
+        self.set_needs_frame(false);
+        self.set_raf_scheduled(false);
+        self.set_raf_handle(0);
+    }
+
+    /// Returns whether a new `requestAnimationFrame` callback should be scheduled right now.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when unpaused, dirty, and no `rAF` callback is already pending.
+    #[must_use]
+    pub fn should_schedule_raf(&self) -> bool {
+        !self.get_pump_paused() && self.get_needs_frame() && !self.get_raf_scheduled()
+    }
+
+    /// Schedules a demand-driven `window.requestAnimationFrame(callback)` only if dirty and not already armed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Function` - JavaScript `requestAnimationFrame` callback function.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a new `rAF` callback was scheduled.
+    pub fn schedule_demand_raf(&mut self, callback: &Function) -> bool {
+        if !self.should_schedule_raf() {
+            return false;
+        }
+        if let Some(win) = window()
+            && let Ok(handle) = win.request_animation_frame(callback)
+        {
+            self.set_raf_scheduled(true);
+            self.set_raf_handle(handle);
+            return true;
+        }
+        false
+    }
+
+    /// Cancels any pending browser `requestAnimationFrame` callback so hidden/idle tabs burn zero CPU.
+    pub fn cancel_pending_raf(&mut self) {
+        let handle: i32 = self.get_raf_handle();
+        if handle != 0 {
+            if let Some(win) = window() {
+                drop(win.cancel_animation_frame(handle));
+            }
+            self.set_raf_handle(0);
+        }
+        self.set_raf_scheduled(false);
+    }
+
+    /// Attaches a `ResizeObserver` to the canvas backing `id` so resize events arrive without layout polling.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window handle.
+    /// - `&Function` - Callback invoked when the canvas box changes.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `ResizeObserver` was created and attached.
+    pub fn attach_resize_observer(&mut self, id: WindowId, callback: &Function) -> bool {
+        let Some(rec) = self.get_mut_windows().get_mut(&id) else {
+            return false;
+        };
+        let WebWindowRecord {
+            canvas,
+            resize_observer,
+            ..
+        } = rec;
+        if let Some(prev) = resize_observer.take() {
+            web_disconnect_resize_observer(&prev);
+        }
+        if let Some(el) = canvas.as_ref()
+            && let Some(obs) = web_attach_resize_observer(el, callback)
+        {
+            *resize_observer = Some(obs);
+            return true;
+        }
+        false
+    }
+
+    /// Returns the active browser graphics context tier (`WebGpu`, `WebGl2`, or `Canvas2d`) for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Web window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WebCanvasContextKind>` - Active context kind if `id` exists.
+    #[must_use]
+    pub fn canvas_context_kind(&self, id: WindowId) -> Option<WebCanvasContextKind> {
+        self.get_windows()
+            .get(&id)
+            .map(WebWindowRecord::get_context_kind)
+    }
     /// Updates the measured browser `requestAnimationFrame` refresh rate across open web windows.
     ///
     /// # Arguments
@@ -208,6 +314,7 @@ impl WindowController for WebPlatform {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
                 }
+                self.set_needs_frame(true);
                 self.get_mut_pending_events()
                     .push(WindowEvent::RedrawRequested(id));
                 Ok(())
@@ -217,7 +324,14 @@ impl WindowController for WebPlatform {
                     .get_mut_windows()
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                let WebWindowRecord { canvas, .. } = rec;
+                let WebWindowRecord {
+                    canvas,
+                    resize_observer,
+                    ..
+                } = rec;
+                if let Some(obs) = resize_observer {
+                    web_disconnect_resize_observer(&obs);
+                }
                 if let Some(el) = canvas {
                     el.remove();
                 }
@@ -304,14 +418,13 @@ impl PlatformBackend for WebPlatform {
     /// - `Result<WindowState, PlatformError>` - Initial window state.
     fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
         let dpr: f32 = web_device_pixel_ratio();
-        let (canvas, ctx2d): (HtmlCanvasElement, CanvasRenderingContext2d) =
-            web_create_canvas(config, dpr)?;
+        let surface: WebCanvasSurface = web_create_canvas(config, dpr)?;
         let raw_id: u64 = self.get_next_id();
         let id: WindowId = WindowId::new(raw_id);
         self.set_next_id(raw_id.wrapping_add(1));
         let mut state: WindowState = WindowState::from_config(id, config, dpr);
-        let phys_w: u32 = canvas.width().max(1);
-        let phys_h: u32 = canvas.height().max(1);
+        let phys_w: u32 = surface.canvas.width().max(1);
+        let phys_h: u32 = surface.canvas.height().max(1);
         state.set_physical_width(phys_w);
         state.set_physical_height(phys_h);
         state.set_logical_width((phys_w as f32) / dpr);
@@ -327,14 +440,23 @@ impl PlatformBackend for WebPlatform {
             .get_mut_display()
             .set_refresh_rate_hz(self.get_refresh_rate_hz().round() as u32);
         self.set_last_safe_area(safe_area);
+        self.set_needs_frame(true);
         self.get_mut_windows().insert(
             id,
             WebWindowRecord {
                 config: config.clone(),
                 state,
                 canvas_id: raw_id as u32,
-                canvas: Some(canvas),
-                ctx2d: Some(ctx2d),
+                context_kind: surface.context_kind,
+                canvas: Some(surface.canvas),
+                webgpu_ctx: surface.webgpu_ctx,
+                gl2: surface.gl2,
+                gl2_program: surface.gl2_program,
+                gl2_texture: surface.gl2_texture,
+                gl2_tex_width: 0,
+                gl2_tex_height: 0,
+                ctx2d: surface.ctx2d,
+                resize_observer: None,
             },
         );
         Ok(state)
@@ -434,6 +556,11 @@ impl PlatformBackend for WebPlatform {
     /// - `bool` - `true` when hidden/backgrounded; `false` when foregrounded.
     fn set_frame_pump_paused(&mut self, paused: bool) {
         self.set_pump_paused(paused);
+        if paused {
+            self.cancel_pending_raf();
+        } else {
+            self.set_needs_frame(true);
+        }
     }
 
     /// Returns whether the web `requestAnimationFrame` pump is currently paused for background freeze.
@@ -449,7 +576,7 @@ impl PlatformBackend for WebPlatform {
         self.get_pump_paused()
     }
 
-    /// Blits `framebuffer` directly onto the browser `CanvasRenderingContext2d`.
+    /// Blits `framebuffer` directly onto the browser WebGL2 or Canvas2D context.
     ///
     /// # Arguments
     ///
@@ -465,18 +592,10 @@ impl PlatformBackend for WebPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
-        let rec: &WebWindowRecord = self
-            .get_windows()
-            .get(&id)
-            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        let WebWindowRecord { ctx2d, .. } = rec;
-        if let Some(ctx) = ctx2d.as_ref() {
-            web_present_image_data(ctx, framebuffer)?;
-        }
-        Ok(())
+        self.present_framebuffer_region(id, framebuffer, DamageRegion::full())
     }
 
-    /// Blits only the damaged physical rectangle of `framebuffer` onto the browser `CanvasRenderingContext2d`.
+    /// Blits only the damaged physical rectangle of `framebuffer` onto the browser WebGL2 texture or Canvas2D fallback.
     ///
     /// # Arguments
     ///
@@ -494,11 +613,33 @@ impl PlatformBackend for WebPlatform {
         framebuffer: &Framebuffer,
         damage: DamageRegion,
     ) -> Result<(), PlatformError> {
-        let rec: &WebWindowRecord = self
-            .get_windows()
-            .get(&id)
+        let rec: &mut WebWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        let WebWindowRecord { ctx2d, .. } = rec;
+        let WebWindowRecord {
+            gl2,
+            gl2_program,
+            gl2_texture,
+            gl2_tex_width,
+            gl2_tex_height,
+            ctx2d,
+            ..
+        } = rec;
+        if let (Some(gl), Some(prog), Some(tex)) =
+            (gl2.as_ref(), gl2_program.as_ref(), gl2_texture.as_ref())
+        {
+            web_present_gl2_region(
+                gl,
+                prog,
+                tex,
+                gl2_tex_width,
+                gl2_tex_height,
+                framebuffer,
+                damage,
+            )?;
+            return Ok(());
+        }
         if let Some(ctx) = ctx2d.as_ref() {
             web_present_image_data_region(ctx, framebuffer, damage)?;
         }
