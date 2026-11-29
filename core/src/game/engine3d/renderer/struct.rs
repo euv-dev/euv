@@ -190,6 +190,12 @@ pub(crate) struct RtProbeGridSoa {
     pub(crate) ny: Vec<f32>,
     /// Surface normal Z for bilateral edge stopping.
     pub(crate) nz: Vec<f32>,
+    /// World-space surface X coordinate for temporal probe reprojection validation.
+    pub(crate) world_x: Vec<f32>,
+    /// World-space surface Y coordinate for temporal probe reprojection validation.
+    pub(crate) world_y: Vec<f32>,
+    /// World-space surface Z coordinate for temporal probe reprojection validation.
+    pub(crate) world_z: Vec<f32>,
     /// Non-zero when this probe sits on valid scene geometry.
     pub(crate) valid: Vec<u8>,
 }
@@ -397,6 +403,12 @@ pub(crate) struct RtProbeGridMutPtrs {
     pub(crate) ny: usize,
     /// Base pointer for `nz`.
     pub(crate) nz: usize,
+    /// Base pointer for `world_x`.
+    pub(crate) world_x: usize,
+    /// Base pointer for `world_y`.
+    pub(crate) world_y: usize,
+    /// Base pointer for `world_z`.
+    pub(crate) world_z: usize,
     /// Base pointer for `valid`.
     pub(crate) valid: usize,
 }
@@ -417,6 +429,10 @@ pub(crate) struct TileRasterProbeInputs<'a> {
     pub(crate) dyn_instances: &'a [DynamicRayInstance],
     /// Local-space BVH4/BVH8 cache indexed by `mesh_id`.
     pub(crate) local_bvhs: &'a [Option<Bvh3D>],
+    /// Previous frame coarse RT probe grid for world-space-validated temporal checkerboard reuse.
+    pub(crate) prev_probes: Option<&'a RtProbeGridSoa>,
+    /// Alternating checkerboard parity (`0` or `1`) selecting which 2x2 probe blocks refresh vs reuse.
+    pub(crate) probe_checker_parity: usize,
     /// Tile edge dimension in pixels (`<= 64`, multiple of `rt_step` when RT active).
     pub(crate) tile_px: usize,
     /// Number of tiles horizontally.
@@ -546,6 +562,36 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) rt_probes: RtProbeGridSoa,
+    /// Previous frame coarse RT probe grid swapped in O(1) for temporal checkerboard probe reuse.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) prev_rt_probes: RtProbeGridSoa,
+    /// Whether `prev_rt_probes` holds valid history matching `(prev_probe_gw, prev_probe_gh, prev_probe_rt_mode)`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) has_probe_history: bool,
+    /// Coarse probe width stored in `prev_rt_probes`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) prev_probe_gw: usize,
+    /// Coarse probe height stored in `prev_rt_probes`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) prev_probe_gh: usize,
+    /// Ray-tracing mode stored in `prev_rt_probes`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) prev_probe_rt_mode: RayTracingMode,
+    /// Previous frame directional sun vector for invalidating temporal probes on lighting changes.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) prev_sun_dir: Vec3,
     /// Fallback full-grid denoised SoA probe buffer used only when `gw > 256` (4K+).
     #[get(skip)]
     #[get_mut(skip)]

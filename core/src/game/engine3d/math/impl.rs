@@ -396,7 +396,57 @@ impl Vec3 {
                 (out[3].clamp(0, 1024)) as u32,
             ]
         }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            let mut out: [u32; 4] = [0; 4];
+            // SAFETY: `vals` and `out` are valid 16-byte stack arrays; `simd128` is enabled on `wasm32`.
+            unsafe {
+                let zero: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(0.0);
+                let one: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(1.0);
+                let x: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmax(
+                    core::arch::wasm32::v128_load(vals.as_ptr().cast()),
+                    zero,
+                );
+                let num: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_mul(
+                    x,
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(x, core::arch::wasm32::f32x4_splat(2.51)),
+                        core::arch::wasm32::f32x4_splat(0.03),
+                    ),
+                );
+                let den: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(
+                        x,
+                        core::arch::wasm32::f32x4_add(
+                            core::arch::wasm32::f32x4_mul(x, core::arch::wasm32::f32x4_splat(2.43)),
+                            core::arch::wasm32::f32x4_splat(0.59),
+                        ),
+                    ),
+                    core::arch::wasm32::f32x4_splat(0.14),
+                );
+                let mapped: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmin(
+                    core::arch::wasm32::f32x4_pmax(core::arch::wasm32::f32x4_div(num, den), zero),
+                    one,
+                );
+                let scaled: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(mapped, core::arch::wasm32::f32x4_splat(1024.0)),
+                    core::arch::wasm32::f32x4_splat(0.5),
+                );
+                core::arch::wasm32::v128_store(
+                    out.as_mut_ptr().cast(),
+                    core::arch::wasm32::u32x4_trunc_sat_f32x4(scaled),
+                );
+            }
+            [
+                out[0].min(1024),
+                out[1].min(1024),
+                out[2].min(1024),
+                out[3].min(1024),
+            ]
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let mut out: [u32; 4] = [0; 4];
             for i in 0..4 {

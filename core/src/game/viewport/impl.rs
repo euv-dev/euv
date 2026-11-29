@@ -1107,7 +1107,7 @@ impl GameEngineHost {
         }
     }
 
-    /// Marks all mounted live game viewport nodes paint-dirty and prunes disposed `NodeId`s automatically.
+    /// Marks all mounted live visible game viewport nodes paint-dirty and prunes disposed `NodeId`s automatically.
     ///
     /// # Arguments
     ///
@@ -1115,8 +1115,19 @@ impl GameEngineHost {
     pub fn mark_viewports_dirty(&self) {
         if let Ok(mut nodes) = self.get_viewport_nodes().try_borrow_mut() {
             nodes.retain(|(scene_handle, node_id): &(SceneHandle, NodeId)| {
-                let alive: bool = scene_handle.node_screen_bounds(*node_id).is_some();
-                if alive {
+                let (alive, visible): (bool, bool) = scene_handle.with_read(
+                    |tree: &SceneTree| -> (bool, bool) {
+                        let exists: bool = tree.get_node(*node_id).is_some();
+                        let vis: bool = exists
+                            && tree.is_node_visible(*node_id)
+                            && tree
+                                .node_screen_bounds(*node_id)
+                                .is_some_and(|b: Rect| b.get_width() > 0.0 && b.get_height() > 0.0);
+                        (exists, vis)
+                    },
+                    (false, false),
+                );
+                if visible {
                     scene_handle.mark_dirty(*node_id, DIRTY_PAINT);
                 }
                 alive
@@ -1231,7 +1242,9 @@ impl GameEngineHost {
             },
         );
         if let Ok(mut nodes) = self.get_viewport_nodes().try_borrow_mut() {
-            nodes.retain(|(sh, nid): &(SceneHandle, NodeId)| sh.node_screen_bounds(*nid).is_some());
+            nodes.retain(|(sh, nid): &(SceneHandle, NodeId)| {
+                sh.with_read(|tree: &SceneTree| tree.get_node(*nid).is_some(), false)
+            });
             nodes.push((ctx.get_scene().clone(), node));
         }
         let drag_origin: Rc<RefCell<Option<Point>>> = Rc::new(RefCell::new(None));
