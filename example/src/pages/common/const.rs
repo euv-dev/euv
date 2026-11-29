@@ -15,3 +15,8 @@ pub(crate) const BNAV_STRESS_LABEL: &str = "Stress";
 pub(crate) const HOME_DIR_TITLE: &str = "Modules";
 /// Label displayed in showcase telemetry readouts when no active frame presentation is occurring.
 pub(crate) const LABEL_FPS_IDLE: &str = "Idle";
+pub(crate) const GRID_BP_TWO_COLS: f32 = 720.0;
+pub(crate) const GRID_BP_THREE_COLS: f32 = 1280.0;
+pub(crate) const GRID_BP_FOUR_COLS: f32 = 1920.0;
+pub(crate) const GRID_BP_STUDIO_SPLIT: f32 = 1100.0;
+pub(crate) const STUDIO_RAIL_WIDTH: f32 = 340.0;

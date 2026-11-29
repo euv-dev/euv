@@ -1,6 +1,6 @@
 use super::*;
 
-/// Registers all 16 showcase routes lazily onto `router` using typed `#[component(retention = Freeze)]` pages.
+/// Registers every `SHOWCASE_ROUTES` entry lazily onto `router` using typed `#[component(retention = Freeze)]` pages.
 ///
 /// # Arguments
 ///
@@ -9,28 +9,11 @@ pub(crate) fn ensure_showcase_routes_registered(state: &ShowcaseState) {
     if state.get_router_ready().replace(true) {
         return;
     }
-    let all_routes: [(&'static str, &'static str); 16] = [
-        (ROUTE_OVERVIEW, NAV_LABEL_OVERVIEW),
-        (ROUTE_CHARTS, NAV_LABEL_CHARTS),
-        (ROUTE_MARKDOWN, NAV_LABEL_MARKDOWN),
-        (ROUTE_REACTIVE, NAV_LABEL_REACTIVE),
-        (ROUTE_RENDER, NAV_LABEL_RENDER),
-        (ROUTE_WINDOW, NAV_LABEL_WINDOW),
-        (ROUTE_FORMS, NAV_LABEL_FORMS),
-        (ROUTE_THEMES, NAV_LABEL_THEMES),
-        (ROUTE_DATA, NAV_LABEL_DATA),
-        (ROUTE_GAME, NAV_LABEL_GAME),
-        (ROUTE_GAME_3D, NAV_LABEL_GAME_3D),
-        (ROUTE_MEDIA, NAV_LABEL_MEDIA),
-        (ROUTE_LAB, NAV_LABEL_LAB),
-        (ROUTE_OVERLAYS, NAV_LABEL_OVERLAYS),
-        (ROUTE_DYNAMIC, NAV_LABEL_DYNAMIC),
-        (ROUTE_STRESS, NAV_LABEL_STRESS),
-    ];
     let mut router: EuvRouter = state.get_router().clone();
-    for (path, label) in all_routes.into_iter() {
+    for spec in SHOWCASE_ROUTES.iter() {
+        let path: &'static str = spec.get_path();
         let st: ShowcaseState = state.clone();
-        router = router.route_component(path, label, move |_: &EuvRouteMatch| {
+        router = router.route_component(path, spec.get_label(), move |_: &EuvRouteMatch| {
             let tok: ThemeTokens = untracked(|| st.get_theme().get_tokens().get());
             ShowcasePage::new(path, st.clone(), tok)
         });
@@ -51,19 +34,13 @@ pub(crate) fn ensure_showcase_routes_registered(state: &ShowcaseState) {
 pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let cmd_open: Signal<bool> = state.get_cmd_palette_open();
     let cmd_query: Signal<String> = state.get_cmd_palette_query();
-    let cmd_items: Vec<String> = vec![
-        CMD_ITEM_OVERVIEW.to_string(),
-        CMD_ITEM_MARKDOWN.to_string(),
-        CMD_ITEM_LAB.to_string(),
-        CMD_ITEM_GAME_3D.to_string(),
-        CMD_ITEM_MEDIA.to_string(),
-        CMD_ITEM_DYNAMIC.to_string(),
-        CMD_ITEM_STRESS.to_string(),
-        CMD_ITEM_WINDOW.to_string(),
-        CMD_ITEM_THEMES.to_string(),
-        CMD_ITEM_CHARTS.to_string(),
-        CMD_ITEM_TOGGLE_MODE.to_string(),
-    ];
+    let mut cmd_items: Vec<String> = SHOWCASE_ROUTES
+        .iter()
+        .map(|spec: &ShowcaseRouteSpec| {
+            format!("Go to {} ({})", spec.get_label(), spec.get_section())
+        })
+        .collect();
+    cmd_items.push(CMD_ITEM_TOGGLE_MODE.to_string());
     let cmd_sel: Signal<Option<usize>> = Signal::new(None);
     let cmd_route: Signal<String> = state.get_route();
     let cmd_state: ShowcaseState = state.clone();
@@ -79,38 +56,11 @@ pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeT
     let (cmd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             if let Some(idx) = cmd_sel.get() {
-                match idx {
-                    0 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_OVERVIEW.to_string());
+                match SHOWCASE_ROUTES.get(idx) {
+                    Some(spec) => {
+                        let _: bool = cmd_route.set_if_changed(spec.get_path().to_string());
                     }
-                    1 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_MARKDOWN.to_string());
-                    }
-                    2 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_LAB.to_string());
-                    }
-                    3 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_GAME_3D.to_string());
-                    }
-                    4 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_MEDIA.to_string());
-                    }
-                    5 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_DYNAMIC.to_string());
-                    }
-                    6 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_STRESS.to_string());
-                    }
-                    7 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_WINDOW.to_string());
-                    }
-                    8 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_THEMES.to_string());
-                    }
-                    9 => {
-                        let _: bool = cmd_route.set_if_changed(ROUTE_CHARTS.to_string());
-                    }
-                    _ => {
+                    None => {
                         cmd_state.toggle_theme_mode();
                     }
                 }
@@ -324,24 +274,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                                     tokens: tokens
                                 }
                             };
-                            let swipe_order: Vec<String> = vec![
-                                ROUTE_OVERVIEW.to_string(),
-                                ROUTE_MARKDOWN.to_string(),
-                                ROUTE_LAB.to_string(),
-                                ROUTE_STRESS.to_string(),
-                                ROUTE_GAME_3D.to_string(),
-                                ROUTE_CHARTS.to_string(),
-                                ROUTE_FORMS.to_string(),
-                                ROUTE_MEDIA.to_string(),
-                                ROUTE_OVERLAYS.to_string(),
-                                ROUTE_THEMES.to_string(),
-                                ROUTE_DATA.to_string(),
-                                ROUTE_REACTIVE.to_string(),
-                                ROUTE_RENDER.to_string(),
-                                ROUTE_WINDOW.to_string(),
-                                ROUTE_GAME.to_string(),
-                                ROUTE_DYNAMIC.to_string(),
-                            ];
+                            let swipe_order: Vec<String> = showcase_swipe_order();
                             let state_for_outlet: ShowcaseState = state_shell.clone();
                             let router: EuvRouter = state_shell
                             .get_router()
@@ -393,186 +326,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                                 },
                                 (),
                             );
-                            let st_dark_top: ShowcaseState = state_shell.clone();
-                            let st_scheme_top: ShowcaseState = state_shell.clone();
-                            let st_dark_mobile: ShowcaseState = state_shell.clone();
-                            let st_scheme_mobile: ShowcaseState = state_shell.clone();
-                            let icon_btn_style_desk = move || -> Style {
-                                let live_tok: ThemeTokens = use_live_tokens(tokens);
-                                let live_p: ThemePalette = live_tok.get_palette();
-                                let live_g: ThemeGeometry = live_tok.get_geometry();
-                                Style::default()
-                                .row()
-                                .width(Length::Px(30.0))
-                                .height(Length::Px(30.0))
-                                .justify(JustifyContent::Center)
-                                .align(AlignItems::Center)
-                                .background(live_p.get_background())
-                                .border(live_g.get_border_width(), live_p.get_border())
-                                .radius(live_g.get_radius_md())
-                                .cursor(CursorIcon::Pointer)
-                            };
-                            let icon_btn_style_mob = move || -> Style {
-                                let live_tok: ThemeTokens = use_live_tokens(tokens);
-                                let live_p: ThemePalette = live_tok.get_palette();
-                                let live_g: ThemeGeometry = live_tok.get_geometry();
-                                Style::default()
-                                .row()
-                                .width(Length::Px(28.0))
-                                .height(Length::Px(28.0))
-                                .justify(JustifyContent::Center)
-                                .align(AlignItems::Center)
-                                .background(live_p.get_background())
-                                .border(live_g.get_border_width(), live_p.get_border())
-                                .radius(live_g.get_radius_md())
-                                .cursor(CursorIcon::Pointer)
-                            };
-                            let paint_search_desk = move |bounds: Rect, dl: &mut DisplayList| {
-                                let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                                draw_euv_icon(EuvIconName::Search, bounds, dl, live_p.get_foreground());
-                            };
-                            let paint_search_mob = move |bounds: Rect, dl: &mut DisplayList| {
-                                let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                                draw_euv_icon(EuvIconName::Search, bounds, dl, live_p.get_foreground());
-                            };
-                            let paint_scheme_desk = move |bounds: Rect, dl: &mut DisplayList| {
-                                let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                                draw_euv_icon(EuvIconName::Palette, bounds, dl, live_p.get_primary());
-                            };
-                            let paint_scheme_mob = move |bounds: Rect, dl: &mut DisplayList| {
-                                let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                                draw_euv_icon(EuvIconName::Palette, bounds, dl, live_p.get_primary());
-                            };
-                            let paint_mode_desk = move |bounds: Rect, dl: &mut DisplayList| {
-                                let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-                                let live_p: ThemePalette = live_tok.get_palette();
-                                let glyph: EuvIconName = match live_tok.get_mode() {
-                                    ThemeMode::Dark => EuvIconName::Sun,
-                                    ThemeMode::Light => EuvIconName::Moon,
-                                };
-                                draw_euv_icon(glyph, bounds, dl, live_p.get_foreground());
-                            };
-                            let paint_mode_mob = move |bounds: Rect, dl: &mut DisplayList| {
-                                let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-                                let live_p: ThemePalette = live_tok.get_palette();
-                                let glyph: EuvIconName = match live_tok.get_mode() {
-                                    ThemeMode::Dark => EuvIconName::Sun,
-                                    ThemeMode::Light => EuvIconName::Moon,
-                                };
-                                draw_euv_icon(glyph, bounds, dl, live_p.get_foreground());
-                            };
-                            let on_open_cmd_desktop = move |_: &UiEvent| {
-                                let _: bool = cmd_open.set_if_changed(true);
-                            };
-                            let on_open_cmd_mobile = move |_: &UiEvent| {
-                                let _: bool = cmd_open.set_if_changed(true);
-                            };
-                            let on_cycle_scheme_desktop = move |_: &UiEvent| {
-                                st_scheme_top.next_scheme();
-                            };
-                            let on_cycle_scheme_mobile = move |_: &UiEvent| {
-                                st_scheme_mobile.next_scheme();
-                            };
-                            let on_toggle_mode_desktop = move |_: &UiEvent| {
-                                st_dark_top.toggle_theme_mode();
-                            };
-                            let on_toggle_mode_mobile = move |_: &UiEvent| {
-                                st_dark_mobile.toggle_theme_mode();
-                            };
-                            let top_actions: NodeId = view! {
-                                row {
-                                    style: {
-                                        gap: SPACE_XS
-                                        align: AlignItems::Center
-                                    }
-                                    row {
-                                        bind_style: icon_btn_style_desk
-                                        role: A11yRole::Button
-                                        a11y_label: BTN_SEARCH_A11Y.to_string()
-                                        on_click: on_open_cmd_desktop
-                                        canvas {
-                                            style: {
-                                                width: Length::Px(15.0)
-                                                height: Length::Px(15.0)
-                                            }
-                                            painter: paint_search_desk
-                                        }
-                                    }
-                                    row {
-                                        bind_style: icon_btn_style_desk
-                                        role: A11yRole::Button
-                                        a11y_label: BTN_SCHEME_A11Y.to_string()
-                                        on_click: on_cycle_scheme_desktop
-                                        canvas {
-                                            style: {
-                                                width: Length::Px(15.0)
-                                                height: Length::Px(15.0)
-                                            }
-                                            painter: paint_scheme_desk
-                                        }
-                                    }
-                                    row {
-                                        bind_style: icon_btn_style_desk
-                                        role: A11yRole::Button
-                                        a11y_label: BTN_MODE_A11Y.to_string()
-                                        on_click: on_toggle_mode_desktop
-                                        canvas {
-                                            style: {
-                                                width: Length::Px(15.0)
-                                                height: Length::Px(15.0)
-                                            }
-                                            painter: paint_mode_desk
-                                        }
-                                    }
-                                }
-                            };
-                            let mobile_actions: NodeId = view! {
-                                row {
-                                    style: {
-                                        gap: SPACE_XS
-                                        align: AlignItems::Center
-                                    }
-                                    row {
-                                        bind_style: icon_btn_style_mob
-                                        role: A11yRole::Button
-                                        a11y_label: BTN_SEARCH_A11Y.to_string()
-                                        on_click: on_open_cmd_mobile
-                                        canvas {
-                                            style: {
-                                                width: Length::Px(14.0)
-                                                height: Length::Px(14.0)
-                                            }
-                                            painter: paint_search_mob
-                                        }
-                                    }
-                                    row {
-                                        bind_style: icon_btn_style_mob
-                                        role: A11yRole::Button
-                                        a11y_label: BTN_SCHEME_A11Y.to_string()
-                                        on_click: on_cycle_scheme_mobile
-                                        canvas {
-                                            style: {
-                                                width: Length::Px(14.0)
-                                                height: Length::Px(14.0)
-                                            }
-                                            painter: paint_scheme_mob
-                                        }
-                                    }
-                                    row {
-                                        bind_style: icon_btn_style_mob
-                                        role: A11yRole::Button
-                                        a11y_label: BTN_MODE_A11Y.to_string()
-                                        on_click: on_toggle_mode_mobile
-                                        canvas {
-                                            style: {
-                                                width: Length::Px(14.0)
-                                                height: Length::Px(14.0)
-                                            }
-                                            painter: paint_mode_mob
-                                        }
-                                    }
-                                }
-                            };
+                            let top_actions: NodeId = mount_topbar_actions(&state_shell, tokens);
+                            let mobile_actions: NodeId = mount_topbar_actions(&state_shell, tokens);
                             view! {
                                 EuvAppShell {
                                     brand: SHOWCASE_BRAND.to_string()
@@ -639,22 +394,132 @@ pub(crate) fn mount_route_by_name(
     state: &ShowcaseState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    match route {
-        ROUTE_CHARTS => mount_charts_page(state, tokens),
-        ROUTE_MARKDOWN => mount_markdown_page(state, tokens),
-        ROUTE_REACTIVE => mount_reactive_page(state, tokens),
-        ROUTE_RENDER => mount_render_page(state, tokens),
-        ROUTE_WINDOW => mount_window_page(state, tokens),
-        ROUTE_FORMS => mount_forms_page(state, tokens),
-        ROUTE_THEMES => mount_themes_page(state, tokens),
-        ROUTE_DATA => mount_data_page(state, tokens),
-        ROUTE_GAME => mount_game_page(state, tokens),
-        ROUTE_GAME_3D => mount_game3d_page(state, tokens),
-        ROUTE_MEDIA => mount_media_page(state, tokens),
-        ROUTE_LAB => mount_lab_page(state, tokens),
-        ROUTE_OVERLAYS => mount_overlays_page(state, tokens),
-        ROUTE_DYNAMIC => mount_dynamic_page(state, tokens),
-        ROUTE_STRESS => mount_stress_page(state, tokens),
-        _ => mount_overview_page(state, tokens),
+    let builder: fn(&ShowcaseState, ThemeTokens) -> NodeId = SHOWCASE_ROUTES
+        .iter()
+        .find(|spec: &&ShowcaseRouteSpec| spec.get_path() == route)
+        .map(|spec: &ShowcaseRouteSpec| spec.get_mount())
+        .unwrap_or(mount_overview_page);
+    builder(state, tokens)
+}
+
+/// Builds the horizontal swipe route order: the five bottom-nav destinations first, then every remaining registry route in sidebar order.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered swipe route paths.
+pub(crate) fn showcase_swipe_order() -> Vec<String> {
+    let mut order: Vec<String> = BOTTOM_NAV_ROUTES
+        .iter()
+        .map(|path: &&str| (*path).to_string())
+        .collect();
+    for spec in SHOWCASE_ROUTES.iter() {
+        if !BOTTOM_NAV_ROUTES.contains(&spec.get_path()) {
+            order.push(spec.get_path().to_string());
+        }
+    }
+    order
+}
+
+/// Mounts one uniform topbar action cluster (command palette, scheme cycle, Light/Dark toggle) whose square icon buttons share the shell control-line height and `radius_md`.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared reactive showcase state.
+/// - `ThemeTokens` - Active design tokens at mount time.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted action row handle.
+pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let cmd_open: Signal<bool> = state.get_cmd_palette_open();
+    let st_scheme: ShowcaseState = state.clone();
+    let st_mode: ShowcaseState = state.clone();
+    let icon_btn_style = move || -> Style {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_p: ThemePalette = live_tok.get_palette();
+        let live_g: ThemeGeometry = live_tok.get_geometry();
+        Style::default()
+            .row()
+            .width(Length::Px(TOPBAR_CONTROL_SIZE))
+            .height(Length::Px(TOPBAR_CONTROL_SIZE))
+            .flex_shrink(0.0)
+            .justify(JustifyContent::Center)
+            .align(AlignItems::Center)
+            .background(live_p.get_background())
+            .border(live_g.get_border_width(), live_p.get_border())
+            .radius(live_g.get_radius_md())
+            .cursor(CursorIcon::Pointer)
+    };
+    let paint_search = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_euv_icon(EuvIconName::Search, bounds, dl, live_p.get_foreground());
+    };
+    let paint_scheme = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_euv_icon(EuvIconName::Palette, bounds, dl, live_p.get_primary());
+    };
+    let paint_mode = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let glyph: EuvIconName = match live_tok.get_mode() {
+            ThemeMode::Dark => EuvIconName::Sun,
+            ThemeMode::Light => EuvIconName::Moon,
+        };
+        draw_euv_icon(glyph, bounds, dl, live_tok.get_palette().get_foreground());
+    };
+    let on_open_cmd = move |_: &UiEvent| {
+        let _: bool = cmd_open.set_if_changed(true);
+    };
+    let on_cycle_scheme = move |_: &UiEvent| {
+        st_scheme.next_scheme();
+    };
+    let on_toggle_mode = move |_: &UiEvent| {
+        st_mode.toggle_theme_mode();
+    };
+    view! {
+        row {
+            style: {
+                gap: SPACE_XS
+                align: AlignItems::Center
+            }
+            row {
+                bind_style: icon_btn_style
+                role: A11yRole::Button
+                a11y_label: BTN_SEARCH_A11Y.to_string()
+                on_click: on_open_cmd
+                canvas {
+                    style: {
+                        width: Length::Px(TOPBAR_ICON_SIZE)
+                        height: Length::Px(TOPBAR_ICON_SIZE)
+                    }
+                    painter: paint_search
+                }
+            }
+            row {
+                bind_style: icon_btn_style
+                role: A11yRole::Button
+                a11y_label: BTN_SCHEME_A11Y.to_string()
+                on_click: on_cycle_scheme
+                canvas {
+                    style: {
+                        width: Length::Px(TOPBAR_ICON_SIZE)
+                        height: Length::Px(TOPBAR_ICON_SIZE)
+                    }
+                    painter: paint_scheme
+                }
+            }
+            row {
+                bind_style: icon_btn_style
+                role: A11yRole::Button
+                a11y_label: BTN_MODE_A11Y.to_string()
+                on_click: on_toggle_mode
+                canvas {
+                    style: {
+                        width: Length::Px(TOPBAR_ICON_SIZE)
+                        height: Length::Px(TOPBAR_ICON_SIZE)
+                    }
+                    painter: paint_mode
+                }
+            }
+        }
     }
 }

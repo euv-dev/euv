@@ -24,100 +24,14 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let local_counter: LocalState<u32> = state!(1_u32);
     let global_banner: Signal<ShowcaseGlobalBanner> =
         state!(global ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
-    let dir_items: [(&str, &str, &str, &str); 15] = [
-        (
-            ROUTE_CHARTS,
-            HOME_DIR_TAG_CH,
-            NAV_LABEL_CHARTS,
-            HOME_DIR_DESC_CH,
-        ),
-        (
-            ROUTE_MARKDOWN,
-            HOME_DIR_TAG_MD,
-            NAV_LABEL_MARKDOWN,
-            HOME_DIR_DESC_MD,
-        ),
-        (ROUTE_LAB, HOME_DIR_TAG_LB, NAV_LABEL_LAB, HOME_DIR_DESC_LB),
-        (
-            ROUTE_STRESS,
-            HOME_DIR_TAG_ST,
-            NAV_LABEL_STRESS,
-            HOME_DIR_DESC_ST,
-        ),
-        (
-            ROUTE_GAME_3D,
-            HOME_DIR_TAG_3D,
-            NAV_LABEL_GAME_3D,
-            HOME_DIR_DESC_3D,
-        ),
-        (
-            ROUTE_FORMS,
-            HOME_DIR_TAG_FM,
-            NAV_LABEL_FORMS,
-            HOME_DIR_DESC_FM,
-        ),
-        (
-            ROUTE_MEDIA,
-            HOME_DIR_TAG_ME,
-            NAV_LABEL_MEDIA,
-            HOME_DIR_DESC_ME,
-        ),
-        (
-            ROUTE_OVERLAYS,
-            HOME_DIR_TAG_OV,
-            NAV_LABEL_OVERLAYS,
-            HOME_DIR_DESC_OV,
-        ),
-        (
-            ROUTE_THEMES,
-            HOME_DIR_TAG_TH,
-            NAV_LABEL_THEMES,
-            HOME_DIR_DESC_TH,
-        ),
-        (
-            ROUTE_DATA,
-            HOME_DIR_TAG_DT,
-            NAV_LABEL_DATA,
-            HOME_DIR_DESC_DT,
-        ),
-        (
-            ROUTE_REACTIVE,
-            HOME_DIR_TAG_RX,
-            NAV_LABEL_REACTIVE,
-            HOME_DIR_DESC_RX,
-        ),
-        (
-            ROUTE_RENDER,
-            HOME_DIR_TAG_RN,
-            NAV_LABEL_RENDER,
-            HOME_DIR_DESC_RN,
-        ),
-        (
-            ROUTE_WINDOW,
-            HOME_DIR_TAG_OS,
-            NAV_LABEL_WINDOW,
-            HOME_DIR_DESC_OS,
-        ),
-        (
-            ROUTE_GAME,
-            HOME_DIR_TAG_2D,
-            NAV_LABEL_GAME,
-            HOME_DIR_DESC_2D,
-        ),
-        (
-            ROUTE_DYNAMIC,
-            HOME_DIR_TAG_OT,
-            NAV_LABEL_DYNAMIC,
-            HOME_DIR_DESC_OT,
-        ),
-    ];
-    let dir_rows: Vec<NodeId> = dir_items
+    let dir_rows: Vec<NodeId> = SHOWCASE_ROUTES
         .iter()
-        .map(|(path, tag, label, desc): &(&str, &str, &str, &str)| {
-            let target: String = (*path).to_string();
-            let badge_txt: String = (*tag).to_string();
-            let title_txt: String = (*label).to_string();
-            let desc_txt: String = (*desc).to_string();
+        .filter(|spec: &&ShowcaseRouteSpec| spec.get_path() != ROUTE_OVERVIEW)
+        .map(|spec: &ShowcaseRouteSpec| {
+            let target: String = spec.get_path().to_string();
+            let badge_txt: String = spec.get_tag().to_string();
+            let title_txt: String = spec.get_label().to_string();
+            let desc_txt: String = spec.get_summary().to_string();
             let on_dir_click = move |_: &UiEvent| {
                 let _: bool = route_sig.set_if_changed(target.clone());
             };
@@ -289,6 +203,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let on_open_window = move |_: &UiEvent| {
         let _: bool = route_sig.set_if_changed(ROUTE_WINDOW.to_string());
     };
+    let quick_grid: NodeId = mount_responsive_grid(dir_rows, 4);
     let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
     view! {
         EuvPage {
@@ -299,13 +214,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 title: HOME_DIR_TITLE.to_string()
                 tokens: tokens
                 subtitle: HOME_DIR_SUBTITLE
-                column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
-                    ..dir_rows
-                }
+                { quick_grid }
             }
             view {
                 style: hero_style
