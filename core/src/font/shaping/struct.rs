@@ -80,35 +80,43 @@ pub struct ShapedGlyphRun {
     pub(crate) last_used_tick: u64,
 }
 
-/// Cached wrapped line-break entry stored independently of GPU/CPU glyph bitmap atlas residency.
-#[derive(Clone, Data, Debug, Default, PartialEq)]
-pub(crate) struct CachedLineBreakEntry {
-    /// Wrapped line metrics and sliced line strings.
+/// Typed intrusive LRU slot storing a cached `ShapedGlyphRun` and its exact key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ShapingRunSlot {
+    /// Whether this slot currently holds a live entry (`false` when on `shape_free_slots`).
+    pub(crate) occupied: bool,
+    /// Precomputed 64-bit FxHash of `key` for O(1) eviction and rehash.
+    pub(crate) hash: u64,
+    /// Exact shaping lookup key verified after 31-bit tag match.
+    pub(crate) key: TextShapingKey,
+    /// Cached shaped glyph run payload.
+    pub(crate) run: ShapedGlyphRun,
+    /// Tagged handle of the more-recently-used neighbor (`SHAPING_NODE_NONE` at head).
+    pub(crate) prev: u32,
+    /// Tagged handle of the less-recently-used neighbor (`SHAPING_NODE_NONE` at tail).
+    pub(crate) next: u32,
+}
+
+/// Typed intrusive LRU slot storing a cached wrapped `TextLayoutResult` and its exact key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LineBreakSlot {
+    /// Whether this slot currently holds a live entry (`false` when on `line_break_free_slots`).
+    pub(crate) occupied: bool,
+    /// Precomputed 64-bit FxHash of `key` for O(1) eviction and rehash.
+    pub(crate) hash: u64,
+    /// Tracked resident byte footprint of this wrapped layout entry.
+    pub(crate) byte_size: usize,
+    /// Exact line-break lookup key verified after 31-bit tag match.
+    pub(crate) key: LineBreakKey,
+    /// Cached wrapped text layout result.
     pub(crate) layout: TextLayoutResult,
-    /// Tracked resident byte footprint of this entry.
-    #[get(type(copy))]
-    pub(crate) byte_size: usize,
-    /// Monotonic LRU access tick.
-    #[get(type(copy))]
-    pub(crate) last_used_tick: u64,
+    /// Tagged handle of the more-recently-used neighbor (`SHAPING_NODE_NONE` at head).
+    pub(crate) prev: u32,
+    /// Tagged handle of the less-recently-used neighbor (`SHAPING_NODE_NONE` at tail).
+    pub(crate) next: u32,
 }
 
-/// Candidate eviction descriptor pairing LRU tick, table tag, and key for `TextShapingCache`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ShapingEvictVictim {
-    /// Monotonic last-used tick governing LRU eviction order.
-    pub(crate) last_used_tick: u64,
-    /// True when this candidate belongs to `shaped_runs`, false for `line_breaks`.
-    pub(crate) is_shape: bool,
-    /// Shaping table key when `is_shape` is `true`.
-    pub(crate) shape_key: TextShapingKey,
-    /// Line-break table key when `is_shape` is `false`.
-    pub(crate) line_break_key: LineBreakKey,
-    /// Tracked resident byte footprint of this candidate.
-    pub(crate) byte_size: usize,
-}
-
-/// Bounded DPI-independent text shaping and line-break cache split cleanly from the bitmap `GlyphAtlas`.
+/// Bounded DPI-independent single-probe FxHash text shaping and line-break cache with O(1) intrusive LRU eviction.
 #[derive(Clone, Data, Debug)]
 pub struct TextShapingCache {
     /// Configured aggregate memory budget in bytes across shaping runs and wrapped line layouts.
@@ -129,16 +137,66 @@ pub struct TextShapingCache {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) lru_clock: u64,
-    /// Cached shaping runs keyed by `TextShapingKey`.
-    #[get(pub(crate))]
-    #[get_mut(pub(crate))]
+    /// Open-addressed power-of-two shaping lookup table packing `(hash_tag_31 << 32) | slot_idx`.
+    #[get(skip)]
+    #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) shaped_runs: HashMap<TextShapingKey, ShapedGlyphRun>,
-    /// Cached wrapped line-break results keyed by `LineBreakKey`.
-    #[get(pub(crate))]
-    #[get_mut(pub(crate))]
+    pub(crate) shape_index: Vec<u64>,
+    /// Open-addressed power-of-two line-break lookup table packing `(hash_tag_31 << 32) | slot_idx`.
+    #[get(skip)]
+    #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) line_breaks: HashMap<LineBreakKey, CachedLineBreakEntry>,
+    pub(crate) line_break_index: Vec<u64>,
+    /// Contiguous flat arena of shaped glyph run slots.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) shape_slots: Vec<ShapingRunSlot>,
+    /// Contiguous flat arena of wrapped line-break slots.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) line_break_slots: Vec<LineBreakSlot>,
+    /// Recycled shaping slot indices for zero-allocation O(1) reuse.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) shape_free_slots: Vec<u32>,
+    /// Recycled line-break slot indices for zero-allocation O(1) reuse.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) line_break_free_slots: Vec<u32>,
+    /// Tagged handle of the most-recently-used entry (`SHAPING_NODE_NONE` when empty).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) lru_head: u32,
+    /// Tagged handle of the least-recently-used eviction victim (`SHAPING_NODE_NONE` when empty).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) lru_tail: u32,
+    /// Active live entry count in `shape_slots`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) shape_count: usize,
+    /// Active live entry count in `line_break_slots`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) line_break_count: usize,
+    /// Live plus tombstone slot count in `shape_index` governing load-factor rehash triggers.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) shape_occupied: usize,
+    /// Live plus tombstone slot count in `line_break_index` governing load-factor rehash triggers.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) line_break_occupied: usize,
     /// Cumulative shaping cache hits.
     #[get(type(copy))]
     #[get_mut(skip)]

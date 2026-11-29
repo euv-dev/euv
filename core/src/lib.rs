@@ -28,7 +28,12 @@ pub use {
     scene::*, style::*, system::*, window::*,
 };
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "android"
+))]
 use std::ffi::CStr;
 #[cfg(unix)]
 use std::ffi::CString;
@@ -42,8 +47,6 @@ use std::mem::size_of;
 use std::mem::size_of_val;
 #[cfg(unix)]
 use std::mem::zeroed;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-use std::path::Path;
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", windows))]

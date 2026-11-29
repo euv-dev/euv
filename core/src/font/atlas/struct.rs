@@ -32,6 +32,16 @@ pub struct GlyphAtlas {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) ascii_tables: Vec<AsciiGlyphStyleTable>,
+    /// Most recently matched ASCII style signature for 1-branch hot-run table lookup.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_ascii_style_sig: u32,
+    /// Table index inside `ascii_tables` corresponding to `last_ascii_style_sig`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_ascii_table_idx: usize,
     /// Monotonic counter incremented when new glyphs are inserted or evicted for GPU texture sync.
     #[get(type(copy))]
     #[get_mut(pub(crate))]
