@@ -286,11 +286,8 @@ impl ShowcaseState {
                 accents[idx % accents.len()],
                 idx + 1,
             );
-            let payload: Vec<u8> = SoftwareVideoDecoder::encode_intra_rgba_packet(
-                width,
-                height,
-                img.get_pixels().as_slice(),
-            );
+            let payload: Vec<u8> =
+                SoftwareVideoDecoder::encode_intra_rgba_packet(width, height, img.get_pixels());
             let mut sample: Mp4BuilderSample = Mp4BuilderSample::default();
             sample
                 .set_duration_ticks(1_000)

@@ -386,7 +386,7 @@ impl GifDecoder {
             return Err(GIF_ERR_NO_FRAMES.to_string());
         }
         Ok(Self {
-            bytes: bytes.to_vec(),
+            bytes: Arc::from(bytes),
             version,
             logical_width,
             logical_height,
@@ -397,6 +397,20 @@ impl GifDecoder {
             frames,
             config,
         })
+    }
+
+    /// Returns a zero-copy borrowed slice over the backing encoded GIF stream bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - GIF decoder reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Backing GIF byte stream.
+    #[must_use]
+    pub fn get_bytes(&self) -> &[u8] {
+        self.bytes.as_ref()
     }
 
     /// Normalizes a GIF89a centisecond frame delay according to `GifDecodeConfig`.
@@ -643,7 +657,7 @@ impl GifDecoder {
         let idx: usize = color_idx as usize;
         if let Some((start, end)) = desc.local_color_table_range() {
             let off: usize = start.saturating_add(idx.saturating_mul(3));
-            let raw: &[u8] = self.get_bytes().as_slice();
+            let raw: &[u8] = self.get_bytes();
             if off + 3 <= end && off + 3 <= raw.len() {
                 return [raw[off], raw[off + 1], raw[off + 2]];
             }
@@ -739,7 +753,7 @@ impl GifStreamPlayer {
             canvas: vec![0; canvas_len],
             restore_snapshot: Vec::new(),
             index_scratch: Vec::new(),
-            cache: Vec::new(),
+            cache: VecDeque::new(),
             cache_bytes: 0,
             last_composited_index: None,
             pending_disposal_rect: None,
@@ -888,12 +902,20 @@ impl GifStreamPlayer {
         if target_index >= total {
             return Err(GIF_ERR_FRAME_OOB.to_string());
         }
-        if let Some(cached) = self
+        if let Some(pos) = self
             .get_cache()
             .iter()
-            .find(|entry: &&GifDecodedFrame| entry.get_frame_index() == target_index)
-            .cloned()
+            .position(|entry: &GifDecodedFrame| entry.get_frame_index() == target_index)
         {
+            let cached: GifDecodedFrame = if pos + 1 == self.get_cache().len() {
+                self.get_cache()[pos].clone()
+            } else if let Some(entry) = self.get_mut_cache().remove(pos) {
+                let shared_copy: GifDecodedFrame = entry.clone();
+                self.get_mut_cache().push_back(entry);
+                shared_copy
+            } else {
+                return Err(GIF_ERR_FRAME_OOB.to_string());
+            };
             let next_hits: u64 = self.get_cache_hits().saturating_add(1);
             self.set_cache_hits(next_hits);
             self.set_last_dirty_rect(cached.get_dirty_rect());
@@ -1093,7 +1115,7 @@ impl GifStreamPlayer {
         self.set_pending_disposal(desc.get_disposal());
         let next_decodes: u64 = self.get_decode_count().saturating_add(1);
         self.set_decode_count(next_decodes);
-        let image: ImageBuffer = ImageBuffer::new(canvas_w, canvas_h, self.get_canvas().clone());
+        let image: ImageBuffer = ImageBuffer::new(canvas_w, canvas_h, self.get_canvas().as_slice());
         Ok(GifDecodedFrame {
             frame_index: frame_idx,
             image,
@@ -1152,7 +1174,9 @@ impl GifStreamPlayer {
             && (self.get_cache().len() >= cfg.get_max_predecode_frames()
                 || self.get_cache_bytes().saturating_add(frame_bytes) > cfg.get_max_cache_bytes())
         {
-            let evicted: GifDecodedFrame = self.get_mut_cache().remove(0);
+            let Some(evicted) = self.get_mut_cache().pop_front() else {
+                break;
+            };
             let next_bytes: usize = self
                 .get_cache_bytes()
                 .saturating_sub(evicted.get_image().get_pixels().len());
@@ -1160,7 +1184,7 @@ impl GifStreamPlayer {
         }
         let next_bytes: usize = self.get_cache_bytes().saturating_add(frame_bytes);
         self.set_cache_bytes(next_bytes);
-        self.get_mut_cache().push(frame);
+        self.get_mut_cache().push_back(frame);
     }
 }
 
@@ -1199,6 +1223,81 @@ impl GifEncodeFrameInput {
     }
 }
 
+/// Generation-stamped O(1) flat LZW dictionary operations for `GifLzwEncodeScratch`.
+impl GifLzwEncodeScratch {
+    /// Allocates a single reusable flat LZW dictionary table and bitstream buffer for an encode pass.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready scratch state.
+    #[must_use]
+    fn new_scratch() -> Self {
+        Self {
+            table: vec![0; GIF_LZW_HASH_TABLE_SIZE],
+            generation: 1,
+            packed_bytes: Vec::new(),
+        }
+    }
+
+    /// Invalidates all entries in the flat LZW dictionary table in O(1) time via generation bump.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable LZW encode scratch.
+    fn reset_table(&mut self) {
+        let next_gen: u32 = self.get_generation().wrapping_add(1);
+        if next_gen == 0 {
+            self.get_mut_table().fill(0);
+            self.set_generation(1);
+        } else {
+            self.set_generation(next_gen);
+        }
+    }
+
+    /// Looks up `(prefix, sym)` in the fixed flat LZW table and optionally inserts `next_code` on miss.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable LZW encode scratch.
+    /// - `u16` - Active LZW prefix code (`< 4096`).
+    /// - `u8` - Next palette index symbol.
+    /// - `u16` - Code value to record if absent and `can_insert` is `true`.
+    /// - `bool` - Whether the dictionary has room to insert a new entry (`next_code < 4096`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u16>` - Existing code on hit, or `None` on miss.
+    fn find_or_insert(
+        &mut self,
+        prefix: u16,
+        sym: u8,
+        next_code: u16,
+        can_insert: bool,
+    ) -> Option<u16> {
+        let key: u32 = ((prefix as u32) << 8) | (sym as u32);
+        let cur_gen: u32 = self.get_generation();
+        let table: &mut [u64] = self.get_mut_table().as_mut_slice();
+        let mut slot: usize = (((key.wrapping_mul(GIF_LZW_HASH_MULT)) >> GIF_LZW_HASH_SHIFT)
+            as usize)
+            & GIF_LZW_HASH_TABLE_MASK;
+        loop {
+            let entry: u64 = table[slot];
+            if ((entry >> 32) as u32) != cur_gen {
+                if can_insert {
+                    table[slot] = ((cur_gen as u64) << 32)
+                        | (((next_code as u64) & GIF_LZW_CODE_MASK) << 20)
+                        | (key as u64);
+                }
+                return None;
+            }
+            if ((entry & GIF_LZW_KEY_MASK) as u32) == key {
+                return Some(((entry >> 20) & GIF_LZW_CODE_MASK) as u16);
+            }
+            slot = (slot + 1) & GIF_LZW_HASH_TABLE_MASK;
+        }
+    }
+}
+
 /// Spec-compliant pure-Rust GIF89a LZW encoding for `GifEncoder`.
 impl GifEncoder {
     /// Computes the power-of-two color table bits `(table_size_code, padded_entries, min_lzw_bits)` for a palette of length `len`.
@@ -1222,21 +1321,32 @@ impl GifEncoder {
         (bits - 1, entries, min_lzw)
     }
 
-    /// Compresses `indices` into GIF variable-width LSB-first LZW data sub-blocks.
+    /// Compresses `indices` into GIF variable-width LSB-first LZW data sub-blocks using a fixed reusable flat table.
     ///
     /// # Arguments
     ///
     /// - `&[u8]` - Stream-ordered palette indices.
     /// - `u8` - Initial LZW minimum code size (`2..=8`).
+    /// - `&mut GifLzwEncodeScratch` - Reusable flat LZW dictionary table and packed byte scratch buffer.
     /// - `&mut Vec<u8>` - Destination GIF byte buffer.
-    fn encode_lzw_subblocks(indices: &[u8], min_code_size: u8, out: &mut Vec<u8>) {
+    fn encode_lzw_subblocks(
+        indices: &[u8],
+        min_code_size: u8,
+        scratch: &mut GifLzwEncodeScratch,
+        out: &mut Vec<u8>,
+    ) {
         out.push(min_code_size);
         let clear_code: u16 = 1_u16 << min_code_size;
         let eoi_code: u16 = clear_code + 1;
         let mut code_size: u8 = min_code_size + 1;
         let mut next_code: u16 = eoi_code + 1;
-        let mut dict: HashMap<(u16, u8), u16> = HashMap::new();
-        let mut packed_bytes: Vec<u8> = Vec::with_capacity(indices.len() + 16);
+        scratch.reset_table();
+        scratch.get_mut_packed_bytes().clear();
+        let needed_cap: usize = indices.len().saturating_add(16);
+        if scratch.get_packed_bytes().capacity() < needed_cap {
+            let extra: usize = needed_cap - scratch.get_packed_bytes().capacity();
+            scratch.get_mut_packed_bytes().reserve(extra);
+        }
         let mut bit_buf: u32 = 0;
         let mut bit_count: u8 = 0;
         Self::emit_lzw_code(
@@ -1244,12 +1354,13 @@ impl GifEncoder {
             code_size,
             &mut bit_buf,
             &mut bit_count,
-            &mut packed_bytes,
+            scratch.get_mut_packed_bytes(),
         );
         if let Some(&first_px) = indices.first() {
             let mut prefix: u16 = first_px as u16;
             for &sym in indices[1..].iter() {
-                if let Some(&existing) = dict.get(&(prefix, sym)) {
+                let can_insert: bool = (next_code as usize) < GIF_LZW_MAX_TABLE;
+                if let Some(existing) = scratch.find_or_insert(prefix, sym, next_code, can_insert) {
                     prefix = existing;
                 } else {
                     Self::emit_lzw_code(
@@ -1257,10 +1368,9 @@ impl GifEncoder {
                         code_size,
                         &mut bit_buf,
                         &mut bit_count,
-                        &mut packed_bytes,
+                        scratch.get_mut_packed_bytes(),
                     );
-                    if (next_code as usize) < GIF_LZW_MAX_TABLE {
-                        let _: Option<u16> = dict.insert((prefix, sym), next_code);
+                    if can_insert {
                         next_code += 1;
                         if next_code > (1_u16 << code_size) && code_size < GIF_LZW_MAX_BITS {
                             code_size += 1;
@@ -1271,9 +1381,9 @@ impl GifEncoder {
                             code_size,
                             &mut bit_buf,
                             &mut bit_count,
-                            &mut packed_bytes,
+                            scratch.get_mut_packed_bytes(),
                         );
-                        dict.clear();
+                        scratch.reset_table();
                         code_size = min_code_size + 1;
                         next_code = eoi_code + 1;
                     }
@@ -1285,7 +1395,7 @@ impl GifEncoder {
                 code_size,
                 &mut bit_buf,
                 &mut bit_count,
-                &mut packed_bytes,
+                scratch.get_mut_packed_bytes(),
             );
         }
         Self::emit_lzw_code(
@@ -1293,12 +1403,12 @@ impl GifEncoder {
             code_size,
             &mut bit_buf,
             &mut bit_count,
-            &mut packed_bytes,
+            scratch.get_mut_packed_bytes(),
         );
         if bit_count > 0 {
-            packed_bytes.push((bit_buf & 0xFF) as u8);
+            scratch.get_mut_packed_bytes().push((bit_buf & 0xFF) as u8);
         }
-        for chunk in packed_bytes.chunks(255) {
+        for chunk in scratch.get_packed_bytes().chunks(255) {
             out.push(chunk.len() as u8);
             out.extend_from_slice(chunk);
         }
@@ -1374,6 +1484,8 @@ impl GifEncoder {
             out.extend_from_slice(&loops.to_le_bytes());
             out.push(0x00);
         }
+        let mut lzw_scratch: GifLzwEncodeScratch = GifLzwEncodeScratch::new_scratch();
+        let mut frame_scratch: Vec<u8> = Vec::new();
         for frame in frames.iter() {
             let trans_opt: Option<u8> = frame.transparent_color_index();
             let gce_packed: u8 =
@@ -1409,32 +1521,39 @@ impl GifEncoder {
             let fw: usize = frame.get_width() as usize;
             let fh: usize = frame.get_height() as usize;
             let expected: usize = fw.saturating_mul(fh);
-            let stream_indices: Vec<u8> = if frame.get_interlaced() && fh > 0 && fw > 0 {
-                let mut reordered: Vec<u8> = Vec::with_capacity(expected);
-                let src: &[u8] = frame.get_indices().as_slice();
+            let src_indices: &[u8] = frame.get_indices().as_slice();
+            let stream_slice: &[u8] = if frame.get_interlaced() && fh > 0 && fw > 0 {
+                frame_scratch.clear();
+                if frame_scratch.capacity() < expected {
+                    frame_scratch.reserve(expected - frame_scratch.capacity());
+                }
                 for pass in 0..4 {
                     let mut row: usize = GIF_INTERLACE_STARTS[pass];
                     let step: usize = GIF_INTERLACE_STEPS[pass];
                     while row < fh {
                         let start: usize = row * fw;
-                        let end: usize = (start + fw).min(src.len());
+                        let end: usize = (start + fw).min(src_indices.len());
                         if start < end {
-                            reordered.extend_from_slice(&src[start..end]);
+                            frame_scratch.extend_from_slice(&src_indices[start..end]);
                         }
-                        while reordered.len() < (reordered.len().div_ceil(fw)) * fw {
-                            reordered.push(0);
+                        while frame_scratch.len() < (frame_scratch.len().div_ceil(fw)) * fw {
+                            frame_scratch.push(0);
                         }
                         row += step;
                     }
                 }
-                reordered.resize(expected, 0);
-                reordered
+                frame_scratch.resize(expected, 0);
+                frame_scratch.as_slice()
+            } else if src_indices.len() == expected {
+                src_indices
             } else {
-                let mut flat: Vec<u8> = frame.get_indices().clone();
-                flat.resize(expected, 0);
-                flat
+                frame_scratch.clear();
+                let copy_len: usize = src_indices.len().min(expected);
+                frame_scratch.extend_from_slice(&src_indices[..copy_len]);
+                frame_scratch.resize(expected, 0);
+                frame_scratch.as_slice()
             };
-            Self::encode_lzw_subblocks(stream_indices.as_slice(), lzw_min, &mut out);
+            Self::encode_lzw_subblocks(stream_slice, lzw_min, &mut lzw_scratch, &mut out);
         }
         out.push(GIF_TRAILER);
         out

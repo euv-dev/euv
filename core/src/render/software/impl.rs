@@ -6442,7 +6442,7 @@ impl SoftwareRenderer {
         let cy: f32 = rect.get_y() + half_h;
         let src_w: u32 = buffer.get_width();
         let src_h: u32 = buffer.get_height();
-        let src_bytes: &[u8] = buffer.get_pixels().as_slice();
+        let src_bytes: &[u8] = buffer.get_pixels();
         let inv_dst_w: f32 = 1.0 / rect.get_width().max(1.0);
         let inv_dst_h: f32 = 1.0 / rect.get_height().max(1.0);
         let use_bilinear: bool = aa != AntialiasingMode::None
@@ -7446,7 +7446,7 @@ impl SoftwareRenderer {
         }
         let buf_w: u32 = buffer.get_width();
         let buf_h: u32 = buffer.get_height();
-        let src_bytes: &[u8] = buffer.get_pixels().as_slice();
+        let src_bytes: &[u8] = buffer.get_pixels();
         let use_bilinear: bool = aa != AntialiasingMode::None
             && ((rect.get_width() - src_rect.get_width()).abs() > 0.5
                 || (rect.get_height() - src_rect.get_height()).abs() > 0.5);
