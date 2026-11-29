@@ -98,7 +98,7 @@ cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 
 [package]
 name = "euv-android-host"
-version = "0.46.1"
+version = "0.47.0"
 edition = "2024"
 
 [lib]
@@ -126,7 +126,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
     App, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
     MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, Point, PointerEvent,
-    RenderMode, SafeAreaInsets, SystemEvent, SystemTheme, WindowEvent, WindowId,
+    RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
     register_native_action_bridge, reset_reactive_runtime,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
@@ -1618,10 +1618,10 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeThemeC
     }
     let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let mode: SystemTheme = if is_dark != 0 {
-        SystemTheme::Dark
+    let mode: ThemeMode = if is_dark != 0 {
+        ThemeMode::Dark
     } else {
-        SystemTheme::Light
+        ThemeMode::Light
     };
     h.app.dispatch_system_event(SystemEvent::ThemeChanged(mode));
 }
@@ -3701,7 +3701,7 @@ cat > "${BUILD_DIR}/AndroidManifest.xml" <<EOF
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vip.ltpp.euv.showcase"
     android:versionCode="10"
-    android:versionName="0.46.1">
+    android:versionName="0.47.0">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
 ${WEAROS_FEATURE_XML}
     <uses-permission android:name="android.permission.VIBRATE" />

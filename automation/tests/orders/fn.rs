@@ -212,11 +212,11 @@ fn orders_negative_delayed_load_consumes_step_timeout_with_virtual_and_monotonic
     assert_eq!(long_res.get_verdict(), UiE2eVerdict::Passed);
     assert_eq!(store_long.quantity_of("demo-001"), Some(7));
     let (mut app_real, _): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_load_delay_frames(100))
+        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_load_delay_frames(50_000))
             .unwrap();
     let real_clock_flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow_with_load_timeout(2);
     let real_replayer: UiE2eReplayer =
-        UiE2eReplayer::for_build("build-real-clock").with_max_wait_frames(1_000);
+        UiE2eReplayer::for_build("build-real-clock").with_max_wait_frames(100_000);
     let real_res: UiE2eResultV1 =
         real_replayer.replay_once(&mut app_real, &real_clock_flow, "run-real-clock");
     assert_eq!(real_res.get_verdict(), UiE2eVerdict::Failed);

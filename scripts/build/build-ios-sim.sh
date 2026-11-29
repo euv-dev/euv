@@ -57,7 +57,7 @@ cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 
 [package]
 name = "euv-ios-host"
-version = "0.46.1"
+version = "0.47.0"
 edition = "2024"
 
 [lib]
@@ -81,7 +81,7 @@ use std::ffi::{CStr, CString, c_char};
 use euv::{
     App, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ, MemoryPressure,
     Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, PointerEvent, SafeAreaInsets,
-    SystemEvent, SystemTheme, WindowEvent, WindowId, register_native_action_bridge,
+    SystemEvent, ThemeMode, WindowEvent, WindowId, register_native_action_bridge,
     reset_reactive_runtime,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
@@ -254,10 +254,10 @@ pub unsafe extern "C" fn euv_ios_theme(handle: *mut EuvIosHandle, is_dark: i32) 
         return;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
-    let mode: SystemTheme = if is_dark != 0 {
-        SystemTheme::Dark
+    let mode: ThemeMode = if is_dark != 0 {
+        ThemeMode::Dark
     } else {
-        SystemTheme::Light
+        ThemeMode::Light
     };
     h.app.dispatch_system_event(SystemEvent::ThemeChanged(mode));
 }
@@ -1569,7 +1569,7 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Euv Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.46.1</string>
+    <key>CFBundleShortVersionString</key><string>0.47.0</string>
     <key>CFBundleVersion</key><string>8</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>LSRequiresIPhoneOS</key><true/>
