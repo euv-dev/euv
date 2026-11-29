@@ -243,7 +243,8 @@ impl EuvEChart {
     fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
-        let tokens: ThemeTokens = self.get_tokens();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let width: Length = self.get_width();
@@ -278,7 +279,7 @@ impl EuvEChart {
         let paint_opt_rev: Rc<Cell<u64>> = Rc::clone(&opt_rev);
         let inline_cache: RefCell<Option<ChartPaintCache>> = RefCell::new(None);
         let paint_inline = move |bounds: Rect, dl: &mut DisplayList| {
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let cur_state: EuvChartState = state_sig.get_untracked();
             let cur_rev: u64 = paint_opt_rev.get();
             if let Ok(mut b_guard) = paint_bounds.try_borrow_mut() {
@@ -330,9 +331,10 @@ impl EuvEChart {
             if !st.get_data_view_open() {
                 return Vec::new();
             }
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
+            let dv_inner_r: f32 = concentric_radius(live_g.get_radius_md(), CONTROL_INSET);
             let opt_snapshot: EuvChartOption = match opt_sig_opt {
                 Some(sig) => sig.get(),
                 None => (*dv_opt_rc).clone(),
@@ -344,8 +346,8 @@ impl EuvEChart {
                 column {
                     style: {
                         width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
+                        padding: Edges::all(CONTROL_INSET)
+                        gap: CONTROL_INSET
                         background: live_p.get_muted().multiply_alpha(0.35)
                         border: (1.0, live_p.get_border())
                         radius: live_g.get_radius_md()
@@ -367,7 +369,8 @@ impl EuvEChart {
                             padding: Edges::symmetric(4.0, SPACE_SM)
                             gap: SPACE_SM
                             background: live_p.get_card()
-                            radius: live_g.get_radius_sm()
+                            radius: dv_inner_r
+                            overflow: Overflow::Hidden
                         }
                     }
                     column {
@@ -448,7 +451,7 @@ impl EuvEChart {
                     }
                 };
                 toolbox_nodes.push(build_toolbox_icon_btn(
-                    tokens,
+                    base_tokens,
                     EuvIconName::Refresh,
                     ECHART_BTN_RESTORE,
                     on_restore,
@@ -461,7 +464,7 @@ impl EuvEChart {
                     });
                 };
                 toolbox_nodes.push(build_toolbox_icon_btn(
-                    tokens,
+                    base_tokens,
                     EuvIconName::Palette,
                     ECHART_BTN_MAGIC_TYPE,
                     on_magic,
@@ -474,7 +477,7 @@ impl EuvEChart {
                     });
                 };
                 toolbox_nodes.push(build_toolbox_icon_btn(
-                    tokens,
+                    base_tokens,
                     EuvIconName::Menu,
                     ECHART_BTN_DATA_VIEW,
                     on_dv,
@@ -485,7 +488,7 @@ impl EuvEChart {
                     let _: bool = fs_open.set_if_changed(true);
                 };
                 toolbox_nodes.push(build_toolbox_icon_btn(
-                    tokens,
+                    base_tokens,
                     EuvIconName::Maximize,
                     ECHART_BTN_FULLSCREEN,
                     on_fs,
@@ -498,14 +501,13 @@ impl EuvEChart {
         let fs_click_cb: Option<EuvChartHitCallback> = on_point_click.clone();
         let fs_legend_cb: Option<EuvChartLegendCallback> = on_legend_change.clone();
         let fs_zoom_cb: Option<Rc<dyn Fn(f32, f32)>> = on_zoom_change.clone();
-        let build_fs_children = move || -> Vec<NodeId> {
-            if !fs_open.get() {
-                return Vec::new();
-            }
+        let build_fs_panel = move || -> NodeId {
             let mut local_fs_ctx: Context = ctx_fs.clone();
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
+            let modal_ctrl_h: f32 = live_g.get_control_sm();
+            let close_surface: SurfaceColors = live_p.surface(SurfaceRole::Primary);
             let cur_opt: EuvChartOption = match opt_sig_opt {
                 Some(sig) => sig.get_untracked(),
                 None => (*fs_opt_rc).clone(),
@@ -527,7 +529,7 @@ impl EuvEChart {
             let modal_rev_paint: Rc<Cell<u64>> = Rc::clone(&fs_opt_rev);
             let modal_cache: RefCell<Option<ChartPaintCache>> = RefCell::new(None);
             let paint_modal = move |bounds: Rect, dl: &mut DisplayList| {
-                let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
                 let cur_st: EuvChartState = state_sig.get_untracked();
                 let cur_rev: u64 = modal_rev_paint.get();
                 if let Ok(mut b_guard) = modal_bounds_paint.try_borrow_mut() {
@@ -572,13 +574,9 @@ impl EuvEChart {
                 }
             };
             let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                draw_euv_icon(
-                    EuvIconName::Minimize,
-                    bounds,
-                    dl,
-                    cur_p.get_primary_foreground(),
-                );
+                let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+                let close_fg: Color = cur_p.surface(SurfaceRole::Primary).get_fg();
+                draw_euv_icon(EuvIconName::Minimize, bounds, dl, close_fg);
             };
             let on_close_fs = move |_: &UiEvent| {
                 let _: bool = fs_open.set_if_changed(false);
@@ -654,6 +652,7 @@ impl EuvEChart {
                             justify: JustifyContent::SpaceBetween
                             align: AlignItems::Center
                             gap: SPACE_SM
+                            overflow: Overflow::Hidden
                             background: live_p.get_muted().multiply_alpha(0.4)
                         }
                         text {
@@ -676,11 +675,12 @@ impl EuvEChart {
                             }
                             row {
                                 style: {
-                                    width: Length::Px(28.0)
-                                    height: Length::Px(28.0)
+                                    width: Length::Px(modal_ctrl_h)
+                                    height: Length::Px(modal_ctrl_h)
                                     justify: JustifyContent::Center
                                     align: AlignItems::Center
                                     radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
                                     cursor: CursorIcon::Pointer
                                     background: live_p.get_card()
                                     border: (1.0, live_p.get_border())
@@ -700,11 +700,12 @@ impl EuvEChart {
                             }
                             row {
                                 style: {
-                                    height: Length::Px(28.0)
-                                    padding: Edges::symmetric(0.0, 8.0)
+                                    height: Length::Px(modal_ctrl_h)
+                                    padding: Edges::symmetric(0.0, SPACE_SM)
                                     justify: JustifyContent::Center
                                     align: AlignItems::Center
                                     radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
                                     cursor: CursorIcon::Pointer
                                     background: live_p.get_card()
                                     border: (1.0, live_p.get_border())
@@ -726,11 +727,12 @@ impl EuvEChart {
                             }
                             row {
                                 style: {
-                                    width: Length::Px(28.0)
-                                    height: Length::Px(28.0)
+                                    width: Length::Px(modal_ctrl_h)
+                                    height: Length::Px(modal_ctrl_h)
                                     justify: JustifyContent::Center
                                     align: AlignItems::Center
                                     radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
                                     cursor: CursorIcon::Pointer
                                     background: live_p.get_card()
                                     border: (1.0, live_p.get_border())
@@ -750,13 +752,14 @@ impl EuvEChart {
                             }
                             row {
                                 style: {
-                                    width: Length::Px(28.0)
-                                    height: Length::Px(28.0)
+                                    width: Length::Px(modal_ctrl_h)
+                                    height: Length::Px(modal_ctrl_h)
                                     justify: JustifyContent::Center
                                     align: AlignItems::Center
                                     radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
                                     cursor: CursorIcon::Pointer
-                                    background: live_p.get_primary()
+                                    background: close_surface.get_bg()
                                 }
                                 role: A11yRole::Button
                                 a11y_label: ECHART_BTN_CLOSE.to_string()
@@ -898,7 +901,7 @@ impl EuvEChart {
                 },
                 (),
             );
-            vec![panel]
+            panel
         };
         let mut toolbox_row: NodeId = NodeId::default();
         let mut chart_canvas: NodeId = NodeId::default();
@@ -962,7 +965,6 @@ impl EuvEChart {
                         stop_event_propagation: true
                         z_index: Z_INDEX_FULLSCREEN
                     }
-                    bind_children: build_fs_children
                 }
             }
         };
@@ -990,6 +992,7 @@ impl EuvEChart {
         }
         let scene_dirty: SceneHandle = ctx.get_scene().clone();
         let scene_fs: SceneHandle = ctx.get_scene().clone();
+        let ctx_build: Context = ctx.clone();
         let app_state_sig: Signal<AppState> = ctx.get_app_state();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -1033,21 +1036,34 @@ impl EuvEChart {
                     if !fs_acquired.replace(true) {
                         enter_fullscreen();
                     }
-                    let live_bg: Color = live_tokens_untracked(tokens).get_palette().get_card();
+                    let live_bg: Color =
+                        live_tokens_untracked(base_tokens).get_palette().get_card();
+                    let panel: NodeId = with_context(ctx_build.clone(), &build_fs_panel);
                     scene_fs.with_write(
                         |tree: &mut SceneTree| {
+                            let from_op: f32 = tree
+                                .get_node(fs_portal)
+                                .filter(|n: &&SceneNode| {
+                                    n.style_ref().get_layout().get_display() != Display::None
+                                })
+                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .unwrap_or(0.0);
                             tree.cancel_subtree_transitions(fs_portal);
+                            tree.replace_children(fs_portal, vec![panel]);
                             if let Some(n) = tree.get_node_mut(fs_portal) {
                                 let st: &mut Style = n.get_mut_style();
                                 st.get_mut_layout().set_display(Display::Flex);
                                 st.get_mut_paint()
                                     .set_background(Some(live_bg))
                                     .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(1.0)
+                                    .set_opacity(from_op)
                                     .set_transform(Transform2D::default());
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            tree.start_transition(NodeTransition::fade(
+                                fs_portal, from_op, 1.0, 0.18, false,
+                            ));
                         },
                         (),
                     );
@@ -1057,17 +1073,20 @@ impl EuvEChart {
                     }
                     scene_fs.with_write(
                         |tree: &mut SceneTree| {
+                            let cur_op: f32 = tree
+                                .get_node(fs_portal)
+                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .unwrap_or(1.0);
                             tree.cancel_subtree_transitions(fs_portal);
                             if let Some(n) = tree.get_node_mut(fs_portal) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::None);
-                                st.get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_pointer_events(PointerEvents::None);
                             }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            tree.mark_dirty(fs_portal, DIRTY_PAINT);
+                            tree.start_transition(NodeTransition::fade(
+                                fs_portal, cur_op, 0.0, 0.18, true,
+                            ));
                         },
                         (),
                     );
