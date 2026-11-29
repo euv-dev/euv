@@ -2,11 +2,11 @@
 pub const FONT_FAMILY_DETERMINISTIC: &str = "euv-deterministic";
 /// Display family name for Apple CoreText system UI font.
 pub const FONT_FAMILY_APPLE_SYSTEM: &str = "SF Pro / PingFang SC";
-/// Display family name for Windows GDI system UI font.
+/// Display family name for Windows GDI/DirectWrite system UI font.
 pub const FONT_FAMILY_WINDOWS_SYSTEM: &str = "Segoe UI / Microsoft YaHei";
 /// Display family name for Linux FreeType system UI font.
 pub const FONT_FAMILY_LINUX_SYSTEM: &str = "DejaVu Sans / Noto Sans";
-/// Display family name for Android system UI font.
+/// Display family name for Android NDK FreeType/AFontMatcher system UI font.
 pub const FONT_FAMILY_ANDROID_SYSTEM: &str = "Roboto / Noto Sans CJK";
 /// Display family name for Web browser Canvas system font.
 pub const FONT_FAMILY_WEB_SYSTEM: &str =
@@ -14,6 +14,8 @@ pub const FONT_FAMILY_WEB_SYSTEM: &str =
 /// Display family name for Web browser Canvas monospace code font.
 pub const FONT_FAMILY_WEB_MONO: &str =
     "\"JetBrains Mono\", \"SF Mono\", Menlo, Monaco, Consolas, ui-monospace, monospace";
+/// Maximum default strip width in pixels when packing batched missing Web glyphs.
+pub const WEB_GLYPH_STRIP_MAX_WIDTH: u32 = 2048;
 
 pub(crate) const CJK_UNIFIED_START: u32 = 0x4E00;
 pub(crate) const CJK_UNIFIED_END: u32 = 0x9FFF;
@@ -26,6 +28,11 @@ pub(crate) const FULLWIDTH_END: u32 = 0xFFEF;
 pub(crate) const HANGUL_START: u32 = 0xAC00;
 pub(crate) const HANGUL_END: u32 = 0xD7AF;
 pub(crate) const ATLAS_DEFAULT_WIDTH: u32 = 512;
+pub(crate) const WEB_FONT_CSS_CACHE_MAX: usize = 64;
+pub(crate) const WEB_GLYPH_STRIP_PADDING: u32 = 1;
+pub(crate) const WEB_FONT_STYLE_ITALIC: &str = "italic ";
+pub(crate) const WEB_FONT_WEIGHT_BOLD: &str = "700";
+pub(crate) const WEB_FONT_WEIGHT_NORMAL: &str = "400";
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const CT_FONT_UI_FIXED_PITCH: u32 = 1;
@@ -40,14 +47,22 @@ pub(crate) const CT_FONT_TRAIT_BOLD: u32 = 1 << 1;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const CT_FONT_ORIENTATION_DEFAULT: u32 = 0;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub(crate) const CORETEXT_FONT_CACHE_MAX: usize = 64;
+pub(crate) const CORETEXT_FONT_CACHE_SLOTS: usize = 32;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const CORETEXT_FONT_INDEX_CAP: usize = 64;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const CORETEXT_INDEX_EMPTY: u8 = u8::MAX;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const CORETEXT_FALLBACK_SLOTS: usize = 4;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const CORETEXT_SCRATCH_INIT_DIM: usize = 128;
 
 #[cfg(target_os = "windows")]
-pub(crate) const WIN32_FONT_CACHE_MAX: usize = 64;
+pub(crate) const WIN32_FONT_CACHE_SLOTS: usize = 32;
+#[cfg(target_os = "windows")]
+pub(crate) const WIN32_FONT_INDEX_CAP: usize = 64;
+#[cfg(target_os = "windows")]
+pub(crate) const WIN32_INDEX_EMPTY: u8 = u8::MAX;
 #[cfg(target_os = "windows")]
 pub(crate) const WIN_GGO_GRAY8_BITMAP: u32 = 6;
 #[cfg(target_os = "windows")]
@@ -56,6 +71,19 @@ pub(crate) const WIN_FW_NORMAL: i32 = 400;
 pub(crate) const WIN_FW_BOLD: i32 = 700;
 #[cfg(target_os = "windows")]
 pub(crate) const WIN_DEFAULT_CHARSET: u32 = 1;
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_FACTORY_TYPE_SHARED: u32 = 0;
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_DLL_NAME: &[u8] = b"dwrite.dll\0";
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_CREATE_FACTORY_SYM: &[u8] = b"DWriteCreateFactory\0";
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_IID_IDWRITE_FACTORY: (u32, u16, u16, [u8; 8]) = (
+    0xb859_ee5a,
+    0xd838,
+    0x4b5b,
+    [0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48],
+);
 #[cfg(target_os = "windows")]
 pub(crate) const WIN_FONT_NAME_UTF16: [u16; 9] = [
     b'S' as u16,
@@ -101,15 +129,18 @@ pub(crate) const WIN_FONT_CJK_UTF16: [u16; 16] = [
 ];
 
 #[cfg(target_os = "linux")]
-pub(crate) const LIB_FREETYPE_SONAME: &str = "libfreetype.so.6";
+pub(crate) const LIB_FREETYPE_CANDIDATES: [&str; 2] = ["libfreetype.so.6", "libfreetype.so"];
 #[cfg(target_os = "android")]
-pub(crate) const LIB_FREETYPE_SONAME: &str = "libft2.so";
+pub(crate) const LIB_FREETYPE_CANDIDATES: [&str; 3] =
+    ["libfreetype.so", "libft2.so", "libfreetype.so.6"];
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_INIT: &str = "FT_Init_FreeType";
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_DONE: &str = "FT_Done_FreeType";
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_NEW_FACE: &str = "FT_New_Face";
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const SYM_FT_DONE_FACE: &str = "FT_Done_Face";
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_SET_PIXEL_SIZES: &str = "FT_Set_Pixel_Sizes";
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -168,6 +199,32 @@ pub(crate) const LINUX_CJK_FONT_CANDIDATES: [&str; 4] = [
     "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
 ];
 #[cfg(target_os = "android")]
+pub(crate) const LIB_ANDROID_SONAME: &str = "libandroid.so";
+#[cfg(target_os = "android")]
+pub(crate) const SYM_AFONT_MATCHER_CREATE: &str = "AFontMatcher_create";
+#[cfg(target_os = "android")]
+pub(crate) const SYM_AFONT_MATCHER_DESTROY: &str = "AFontMatcher_destroy";
+#[cfg(target_os = "android")]
+pub(crate) const SYM_AFONT_MATCHER_SET_STYLE: &str = "AFontMatcher_setStyle";
+#[cfg(target_os = "android")]
+pub(crate) const SYM_AFONT_MATCHER_MATCH: &str = "AFontMatcher_match";
+#[cfg(target_os = "android")]
+pub(crate) const SYM_AFONT_GET_FILE_PATH: &str = "AFont_getFontFilePath";
+#[cfg(target_os = "android")]
+pub(crate) const SYM_AFONT_GET_COLLECTION_INDEX: &str = "AFont_getCollectionIndex";
+#[cfg(target_os = "android")]
+pub(crate) const SYM_AFONT_CLOSE: &str = "AFont_close";
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_FAMILY_SANS: &str = "sans-serif";
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_FAMILY_MONO: &str = "monospace";
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_FALLBACK_CACHE_SLOTS: usize = 8;
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_WEIGHT_NORMAL: u16 = 400;
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_WEIGHT_BOLD: u16 = 700;
+#[cfg(target_os = "android")]
 pub(crate) const ANDROID_FONT_CANDIDATES: [&str; 4] = [
     "/system/fonts/Roboto-Regular.ttf",
     "/system/fonts/RobotoStatic-Regular.ttf",
@@ -203,5 +260,7 @@ pub(crate) const WEB_FONT_CANVAS_TAG: &str = "canvas";
 pub(crate) const WEB_FONT_CTX_2D: &str = "2d";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_FONT_WHITE: &str = "#ffffff";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_FONT_WILL_READ_FREQUENTLY: &str = "willReadFrequently";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_FONT_SCRATCH_INIT_DIM: u32 = 128;

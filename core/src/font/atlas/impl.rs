@@ -230,6 +230,8 @@ impl GlyphAtlas {
             entry_last_used,
             entry_fence_ids,
             ascii_tables,
+            last_ascii_style_sig,
+            last_ascii_table_idx,
             revision,
             resident_bytes,
             completed_fence_id,
@@ -254,6 +256,8 @@ impl GlyphAtlas {
         entry_last_used.clear();
         entry_fence_ids.clear();
         ascii_tables.clear();
+        *last_ascii_style_sig = 0;
+        *last_ascii_table_idx = 0;
         *resident_bytes = 0;
         *revision = revision.wrapping_add(1);
     }
@@ -463,9 +467,19 @@ impl GlyphAtlas {
         italic: bool,
     ) -> usize {
         let style_sig: u32 = Self::pack_style_sig(size_tenths, bold, monospace, italic);
-        let Self { ascii_tables, .. } = self;
+        let Self {
+            ascii_tables,
+            last_ascii_style_sig,
+            last_ascii_table_idx,
+            ..
+        } = self;
+        if *last_ascii_style_sig == style_sig && *last_ascii_table_idx < ascii_tables.len() {
+            return *last_ascii_table_idx;
+        }
         for (idx, table) in ascii_tables.iter().enumerate() {
             if table.style_sig == style_sig {
+                *last_ascii_style_sig = style_sig;
+                *last_ascii_table_idx = idx;
                 return idx;
             }
         }
@@ -474,7 +488,248 @@ impl GlyphAtlas {
             style_sig,
             slots: [u32::MAX; 128],
         });
+        *last_ascii_style_sig = style_sig;
+        *last_ascii_table_idx = idx;
         idx
+    }
+
+    /// Performs a zero-allocation read-only lookup of the flat arena slot for `key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Glyph atlas reference.
+    /// - `GlyphKey` - Quantized glyph lookup key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Cached arena slot index when resident.
+    #[inline]
+    #[must_use]
+    pub fn lookup_slot(&self, key: GlyphKey) -> Option<u32> {
+        let Self {
+            glyph_index,
+            ascii_tables,
+            last_ascii_style_sig,
+            last_ascii_table_idx,
+            ..
+        } = self;
+        let code: u32 = key.get_codepoint() as u32;
+        if code < 128 && !ascii_tables.is_empty() {
+            let style_sig: u32 = Self::pack_style_sig(
+                key.get_size_tenths(),
+                key.get_bold(),
+                key.get_monospace(),
+                key.get_italic(),
+            );
+            if *last_ascii_style_sig == style_sig && *last_ascii_table_idx < ascii_tables.len() {
+                let cached: u32 = ascii_tables[*last_ascii_table_idx].slots[code as usize];
+                if cached != u32::MAX {
+                    return Some(cached);
+                }
+            } else {
+                for table in ascii_tables.iter() {
+                    if table.style_sig == style_sig {
+                        let cached: u32 = table.slots[code as usize];
+                        if cached != u32::MAX {
+                            return Some(cached);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        let packed_key: u64 = Self::pack_glyph_key(key);
+        Self::lookup_index(glyph_index, packed_key)
+    }
+
+    /// Performs a zero-allocation read-only lookup of a cached `RasterizedGlyph`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Glyph atlas reference.
+    /// - `GlyphKey` - Quantized glyph lookup key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&RasterizedGlyph>` - Cached glyph bitmap when resident.
+    #[inline]
+    #[must_use]
+    pub fn lookup(&self, key: GlyphKey) -> Option<&RasterizedGlyph> {
+        let slot: u32 = self.lookup_slot(key)?;
+        self.get_glyph_by_slot(slot)
+    }
+
+    /// Performs a zero-hash, zero-allocation read-only lookup of an ASCII glyph slot in `ascii_tables[table_idx]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Glyph atlas reference.
+    /// - `usize` - Style table index previously obtained from `ascii_table_index`.
+    /// - `u8` - ASCII byte in `0..128`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Cached arena slot index when resident.
+    #[inline(always)]
+    #[must_use]
+    pub fn lookup_ascii_slot(&self, table_idx: usize, byte: u8) -> Option<u32> {
+        let Self { ascii_tables, .. } = self;
+        if byte >= 128 {
+            return None;
+        }
+        let table: &AsciiGlyphStyleTable = ascii_tables.get(table_idx)?;
+        let slot: u32 = table.slots[byte as usize];
+        if slot == u32::MAX { None } else { Some(slot) }
+    }
+
+    /// Returns a bounds-checked zero-allocation reference to the cached glyph at arena `slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Glyph atlas reference.
+    /// - `u32` - Arena slot index returned by `lookup_slot` or `lookup_ascii_slot`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&RasterizedGlyph>` - Cached glyph bitmap when `slot` is in bounds.
+    #[inline(always)]
+    #[must_use]
+    pub fn get_glyph_by_slot(&self, slot: u32) -> Option<&RasterizedGlyph> {
+        let Self { entries, .. } = self;
+        entries
+            .get(slot as usize)
+            .map(|entry: &(GlyphKey, RasterizedGlyph)| &entry.1)
+    }
+
+    /// Appends unique uncached `GlyphKey` entries from `keys` into caller-provided `out_missing` with zero temporary allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Glyph atlas reference.
+    /// - `&[GlyphKey]` - Candidate glyph keys to probe.
+    /// - `&mut Vec<GlyphKey>` - Reusable output buffer receiving deduplicated missing keys.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of newly appended missing glyph keys.
+    pub fn collect_missing_keys(
+        &self,
+        keys: &[GlyphKey],
+        out_missing: &mut Vec<GlyphKey>,
+    ) -> usize {
+        let start: usize = out_missing.len();
+        for &key in keys.iter() {
+            if self.lookup_slot(key).is_none() {
+                out_missing.push(key);
+            }
+        }
+        let added_raw: usize = out_missing.len() - start;
+        if added_raw <= 1 {
+            return added_raw;
+        }
+        out_missing[start..].sort_unstable();
+        let mut write: usize = start + 1;
+        for read in (start + 1)..out_missing.len() {
+            if out_missing[read] != out_missing[write - 1] {
+                out_missing[write] = out_missing[read];
+                write += 1;
+            }
+        }
+        out_missing.truncate(write);
+        write - start
+    }
+
+    /// Batch-rasterizes all missing unique glyphs in `keys` through `provider` in a single pass and inserts them into the atlas.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `&[GlyphKey]` - Glyph keys needed for the current frame or text run.
+    /// - `&dyn SystemFontProvider` - Native or deterministic font provider supporting batched rasterization.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of newly rasterized and inserted glyphs (`0` when all keys were already cached).
+    pub fn prewarm_batch_with(
+        &mut self,
+        keys: &[GlyphKey],
+        provider: &dyn SystemFontProvider,
+    ) -> usize {
+        let mut missing: Vec<GlyphKey> = Vec::new();
+        let missing_count: usize = self.collect_missing_keys(keys, &mut missing);
+        if missing_count == 0 {
+            return 0;
+        }
+        let mut rasterized: Vec<Option<RasterizedGlyph>> = provider.rasterize_batch(&missing);
+        let mut inserted: usize = 0;
+        for (idx, key) in missing.into_iter().enumerate() {
+            let glyph: RasterizedGlyph = rasterized
+                .get_mut(idx)
+                .and_then(Option::take)
+                .unwrap_or_else(|| rasterize_glyph(key));
+            let packed_key: u64 = Self::pack_glyph_key(key);
+            let style_sig: u32 = Self::pack_style_sig(
+                key.get_size_tenths(),
+                key.get_bold(),
+                key.get_monospace(),
+                key.get_italic(),
+            );
+            let _: u32 = self.insert_rasterized_glyph(key, packed_key, style_sig, glyph, true);
+            inserted += 1;
+        }
+        inserted
+    }
+
+    /// Prewarms all missing unique glyphs for `text` under `(physical_size, style)` in a single provider batch (`0` allocations when warm).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `&str` - UTF-8 text string whose missing glyphs should be rasterized together.
+    /// - `f32` - Physical font size in pixels.
+    /// - `TextStyle` - Typography style parameters.
+    /// - `&dyn SystemFontProvider` - Native or deterministic font provider.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of newly rasterized and inserted glyphs.
+    pub fn prewarm_text_with(
+        &mut self,
+        text: &str,
+        physical_size: f32,
+        style: TextStyle,
+        provider: &dyn SystemFontProvider,
+    ) -> usize {
+        let mut missing: Vec<GlyphKey> = Vec::new();
+        for ch in text.chars() {
+            let key: GlyphKey = GlyphKey::from_text_style(ch, physical_size, style);
+            if self.lookup_slot(key).is_none() {
+                missing.push(key);
+            }
+        }
+        if missing.is_empty() {
+            return 0;
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        let mut rasterized: Vec<Option<RasterizedGlyph>> = provider.rasterize_batch(&missing);
+        let mut inserted: usize = 0;
+        for (idx, key) in missing.into_iter().enumerate() {
+            let glyph: RasterizedGlyph = rasterized
+                .get_mut(idx)
+                .and_then(Option::take)
+                .unwrap_or_else(|| rasterize_glyph(key));
+            let packed_key: u64 = Self::pack_glyph_key(key);
+            let style_sig: u32 = Self::pack_style_sig(
+                key.get_size_tenths(),
+                key.get_bold(),
+                key.get_monospace(),
+                key.get_italic(),
+            );
+            let _: u32 = self.insert_rasterized_glyph(key, packed_key, style_sig, glyph, true);
+            inserted += 1;
+        }
+        inserted
     }
 
     /// Resolves an ASCII byte directly through `ascii_tables[table_idx]` with zero hash probing on hits.
@@ -727,26 +982,46 @@ impl GlyphAtlas {
                 entry_fence_ids,
                 active_fence_id,
                 ascii_tables,
+                last_ascii_style_sig,
+                last_ascii_table_idx,
                 lru_clock,
                 cache_hits,
                 ..
             } = self;
             if code < 128 && !ascii_tables.is_empty() {
-                for table in ascii_tables.iter() {
-                    if table.style_sig == style_sig {
-                        let cached: u32 = table.slots[code as usize];
-                        if cached != u32::MAX {
-                            *cache_hits = cache_hits.wrapping_add(1);
-                            *lru_clock = lru_clock.wrapping_add(1);
-                            if let Some(tick) = entry_last_used.get_mut(cached as usize) {
-                                *tick = *lru_clock;
-                            }
-                            if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
-                                *fence = (*fence).max(*active_fence_id);
-                            }
-                            return cached;
+                if *last_ascii_style_sig == style_sig && *last_ascii_table_idx < ascii_tables.len()
+                {
+                    let cached: u32 = ascii_tables[*last_ascii_table_idx].slots[code as usize];
+                    if cached != u32::MAX {
+                        *cache_hits = cache_hits.wrapping_add(1);
+                        *lru_clock = lru_clock.wrapping_add(1);
+                        if let Some(tick) = entry_last_used.get_mut(cached as usize) {
+                            *tick = *lru_clock;
                         }
-                        break;
+                        if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
+                            *fence = (*fence).max(*active_fence_id);
+                        }
+                        return cached;
+                    }
+                } else {
+                    for (idx, table) in ascii_tables.iter().enumerate() {
+                        if table.style_sig == style_sig {
+                            *last_ascii_style_sig = style_sig;
+                            *last_ascii_table_idx = idx;
+                            let cached: u32 = table.slots[code as usize];
+                            if cached != u32::MAX {
+                                *cache_hits = cache_hits.wrapping_add(1);
+                                *lru_clock = lru_clock.wrapping_add(1);
+                                if let Some(tick) = entry_last_used.get_mut(cached as usize) {
+                                    *tick = *lru_clock;
+                                }
+                                if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
+                                    *fence = (*fence).max(*active_fence_id);
+                                }
+                                return cached;
+                            }
+                            break;
+                        }
                     }
                 }
             }
@@ -759,13 +1034,23 @@ impl GlyphAtlas {
                 if let Some(fence) = entry_fence_ids.get_mut(slot as usize) {
                     *fence = (*fence).max(*active_fence_id);
                 }
+                if code < 128 {
+                    for (idx, table) in ascii_tables.iter_mut().enumerate() {
+                        if table.style_sig == style_sig {
+                            table.slots[code as usize] = slot;
+                            *last_ascii_style_sig = style_sig;
+                            *last_ascii_table_idx = idx;
+                            break;
+                        }
+                    }
+                }
                 return slot;
             }
         }
         let glyph: RasterizedGlyph = provider
             .rasterize(key)
             .unwrap_or_else(|| rasterize_glyph(key));
-        self.insert_rasterized_glyph(key, packed_key, style_sig, glyph, false)
+        self.insert_rasterized_glyph(key, packed_key, style_sig, glyph, true)
     }
 
     /// Returns a read-only reference to the `RasterizedGlyph` at flat arena index `slot`.
