@@ -54,48 +54,57 @@ fn size_mode_label(idx: usize) -> &'static str {
     }
 }
 
-/// Mutates text selectability flags in-place across a mounted subtree without tearing down `bind_children` or mounted canvases.
+/// Mutates text selectability modes in-place across a mounted subtree without tearing down `bind_children` or mounted canvases.
 ///
 /// # Arguments
 ///
 /// - `&mut SceneTree` - Active retained scene tree.
 /// - `NodeId` - Root node of the subtree to update.
 /// - `bool` - Target selectability state (`true` restores content nodes, `false` disables selectable content nodes).
-/// - `&mut Vec<NodeId>` - Stored list of content node IDs disabled while `enabled == false`.
+/// - `&mut Vec<(NodeId, TextSelectMode)>` - Stored list of `(node_id, previous_mode)` pairs disabled while `enabled == false`.
 pub(crate) fn apply_subtree_selectable_in_place(
     tree: &mut SceneTree,
     root: NodeId,
     enabled: bool,
-    disabled_ids: &mut Vec<NodeId>,
+    disabled_ids: &mut Vec<(NodeId, TextSelectMode)>,
 ) {
     if !enabled {
         disabled_ids.clear();
         let mut stack: Vec<NodeId> = vec![root];
         while let Some(id) = stack.pop() {
-            let mut should_disable: bool = false;
+            let mut prev_mode: Option<TextSelectMode> = None;
             if let Some(node) = tree.get_node(id) {
                 if !node.get_alive() {
                     continue;
                 }
-                should_disable = node.style_ref().get_text().get_selectable();
+                if let Some(mode) = node.style_ref().get_text().text_select_mode()
+                    && mode != TextSelectMode::None
+                {
+                    prev_mode = Some(mode);
+                }
             }
             stack.extend(tree.children_iter(id));
-            if should_disable && let Some(node_mut) = tree.get_node_mut(id) {
+            if let Some(mode) = prev_mode
+                && let Some(node_mut) = tree.get_node_mut(id)
+            {
                 node_mut
                     .get_mut_style()
                     .get_mut_text()
-                    .set_selectable(false);
-                disabled_ids.push(id);
+                    .set_text_select(Some(TextSelectMode::None));
+                disabled_ids.push((id, mode));
                 tree.mark_dirty(id, DIRTY_PAINT);
             }
         }
         tree.clear_text_selection();
     } else {
-        for id in disabled_ids.drain(..) {
+        for (id, prev_mode) in disabled_ids.drain(..) {
             if let Some(node_mut) = tree.get_node_mut(id)
                 && node_mut.get_alive()
             {
-                node_mut.get_mut_style().get_mut_text().set_selectable(true);
+                node_mut
+                    .get_mut_style()
+                    .get_mut_text()
+                    .set_text_select(Some(prev_mode));
                 tree.mark_dirty(id, DIRTY_PAINT);
             }
         }
@@ -124,8 +133,8 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let copy_log_doc: Signal<String> = copy_log;
     let link_log_doc: Signal<String> = link_log;
     let tasks_doc: Signal<u32> = tasks_toggled;
-    let disabled_code_ids: Signal<Vec<NodeId>> = Signal::new(Vec::new());
-    let disabled_doc_ids: Signal<Vec<NodeId>> = Signal::new(Vec::new());
+    let disabled_code_ids: Signal<Vec<(NodeId, TextSelectMode)>> = Signal::new(Vec::new());
+    let disabled_doc_ids: Signal<Vec<(NodeId, TextSelectMode)>> = Signal::new(Vec::new());
     let md_ctx: Context = current_context();
     let active_theme_desc = move || -> String {
         match theme_mode_sig.get() {
@@ -226,7 +235,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             .highlight_lines(vec![1, 4])
             .size_mode(mode)
             .max_height(MD_CODE_MAX_HEIGHT)
-            .selectable(true)
+            .text_select(TextSelectMode::SelectAndCopy)
             .on_copy(move |txt: &str| {
                 let _: bool = cb_log.set(format!(
                     "Copied {} bytes ({lang}) via Eva Bold EuvCodeBlock",
@@ -234,7 +243,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 ));
             })
             .mount();
-        let _: bool = disabled_code_ids.update(|ids: &mut Vec<NodeId>| {
+        let _: bool = disabled_code_ids.update(|ids: &mut Vec<(NodeId, TextSelectMode)>| {
             ids.clear();
             if !is_sel {
                 code_ctx.get_scene().with_write(
@@ -271,7 +280,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let live_tok_doc: ThemeTokens = live_tokens_untracked(tokens);
     let md_doc_node: NodeId = EuvMarkdown::new(MD_FULL_DOCUMENT.to_string(), live_tok_doc)
-        .selectable(true)
+        .text_select(TextSelectMode::SelectAndCopy)
         .on_link(move |url: &str| {
             let _: bool = link_log_doc.set(url.to_string());
         })
@@ -409,7 +418,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             if prev_sel.replace(next_sel) == next_sel {
                 return;
             }
-            let _: bool = disabled_code_ids.update(|ids: &mut Vec<NodeId>| {
+            let _: bool = disabled_code_ids.update(|ids: &mut Vec<(NodeId, TextSelectMode)>| {
                 sel_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         apply_subtree_selectable_in_place(tree, code_host_id, next_sel, ids);
@@ -417,7 +426,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     (),
                 );
             });
-            let _: bool = disabled_doc_ids.update(|ids: &mut Vec<NodeId>| {
+            let _: bool = disabled_doc_ids.update(|ids: &mut Vec<(NodeId, TextSelectMode)>| {
                 sel_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         apply_subtree_selectable_in_place(tree, md_doc_node, next_sel, ids);

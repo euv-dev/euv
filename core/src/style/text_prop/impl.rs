@@ -21,8 +21,7 @@ impl Default for TextStyle {
             italic: false,
             underline: false,
             strikethrough: false,
-            selectable: false,
-            selectable_explicit: false,
+            text_select: None,
             selection_color: None,
         }
     }
@@ -30,6 +29,75 @@ impl Default for TextStyle {
 
 /// Optional selection highlight helpers for `TextStyle`.
 impl TextStyle {
+    /// Returns the explicitly configured `TextSelectMode` on this node, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Text style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TextSelectMode>` - Explicit selection mode, or `None` to inherit from ancestors.
+    #[must_use]
+    #[inline(always)]
+    pub const fn text_select_mode(&self) -> Option<TextSelectMode> {
+        let Self { text_select, .. } = *self;
+        text_select
+    }
+
+    /// Returns the local `TextSelectMode` configured on this node (`TextSelectMode::None` when unset).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Text style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `TextSelectMode` - Local text selection mode.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get_text_select(&self) -> TextSelectMode {
+        match self.text_select_mode() {
+            Some(mode) => mode,
+            None => TextSelectMode::None,
+        }
+    }
+
+    /// Returns whether this node locally enables text selection (`get_text_select() != TextSelectMode::None`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Text style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when this node locally configures a selectable mode.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get_selectable(&self) -> bool {
+        !matches!(self.get_text_select(), TextSelectMode::None)
+    }
+
+    /// Sets an explicit boolean selectability flag mapped onto `TextSelectMode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable text style reference.
+    /// - `bool` - `true` maps to `TextSelectMode::SelectAndCopy`, `false` maps to `TextSelectMode::None`.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable text style reference for chaining.
+    #[inline(always)]
+    pub fn set_selectable(&mut self, selectable: bool) -> &mut Self {
+        let mode: TextSelectMode = if selectable {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.set_text_select(Some(mode))
+    }
+
     /// Returns the optional custom selection highlight fill color.
     ///
     /// # Arguments

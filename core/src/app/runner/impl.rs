@@ -4737,10 +4737,15 @@ impl App {
                         }
                     }
                     if let Some(sel_id) = text_sel_node {
-                        let focus_char: usize = Self::hit_test_text_node_char(tree, sel_id, pos);
+                        let (focus_node, focus_char): (NodeId, usize) = tree
+                            .hit_test_selectable_scope(sel_id, pos)
+                            .unwrap_or_else(|| {
+                                (sel_id, Self::hit_test_text_node_char(tree, sel_id, pos))
+                            });
                         tree.set_text_selection(Some(SelectionState::new(
                             sel_id,
                             text_sel_anchor,
+                            focus_node,
                             focus_char,
                         )));
                     }
@@ -5176,6 +5181,12 @@ impl App {
                         break;
                     }
                 }
+                let hit_enabled_input: bool = focus_target
+                    .and_then(|fid: NodeId| tree.get_node(fid))
+                    .map(|n: &SceneNode| {
+                        matches!(n.get_kind(), NodeKind::Input(inp) if !inp.get_disabled())
+                    })
+                    .unwrap_or(false);
                 let mut started_sel: Option<(NodeId, usize, u8, bool)> = None;
                 if !arrested_fling
                     && ptr.get_button() == PointerButton::Primary
@@ -5183,66 +5194,83 @@ impl App {
                     && let Some(hit_id) = hit
                     && tree.is_node_selectable(hit_id)
                 {
-                    let text_meta: Option<(String, bool)> =
+                    let resolved_hit: Option<(NodeId, String, bool, usize)> =
                         tree.get_node(hit_id).and_then(|n: &SceneNode| {
                             if let NodeKind::Text(content) = n.get_kind() {
-                                Some((content.clone(), n.get_style().get_text().get_selectable()))
+                                let ch: usize = Self::hit_test_text_node_char(tree, hit_id, pos);
+                                Some((
+                                    hit_id,
+                                    content.clone(),
+                                    n.get_style().get_text().get_selectable(),
+                                    ch,
+                                ))
+                            } else if press_target.is_none() {
+                                let (scoped_id, ch): (NodeId, usize) =
+                                    tree.hit_test_selectable_scope(hit_id, pos)?;
+                                let scoped_node: &SceneNode = tree.get_node(scoped_id)?;
+                                if let NodeKind::Text(content) = scoped_node.get_kind() {
+                                    Some((scoped_id, content.clone(), false, ch))
+                                } else {
+                                    None
+                                }
                             } else {
                                 None
                             }
                         });
-                    if let Some((content, explicit_self)) = text_meta
+                    if let Some((target_text_id, content, explicit_self, char_idx)) = resolved_hit
                         && (explicit_self || press_target.is_none())
                     {
-                        let char_idx: usize = Self::hit_test_text_node_char(tree, hit_id, pos);
-                        let same_spot: bool = prev_click_node == Some(hit_id)
-                            && prev_click_age <= TEXT_MULTI_CLICK_MAX_SECS
-                            && prev_click_pos
-                                .map(|p: Point| {
-                                    (p.get_x() - pos.get_x()).hypot(p.get_y() - pos.get_y())
-                                        <= TEXT_MULTI_CLICK_MAX_DIST_DP
-                                })
-                                .unwrap_or(false);
-                        let click_count: u8 = if same_spot {
-                            if prev_click_count >= 3 {
-                                1
-                            } else {
-                                prev_click_count + 1
+                        let effective_mode: TextSelectMode =
+                            tree.effective_text_select_mode(target_text_id);
+                        if effective_mode == TextSelectMode::All {
+                            if tree.select_all_text(target_text_id) {
+                                started_sel = Some((target_text_id, 0, 1, false));
                             }
                         } else {
-                            1
-                        };
-                        if click_count == 1 {
-                            tree.set_text_selection(Some(SelectionState::new(
-                                hit_id, char_idx, char_idx,
-                            )));
-                            started_sel = Some((hit_id, char_idx, 1, true));
-                        } else if click_count == 2 {
-                            let (ws, we): (usize, usize) =
-                                word_bounds_at_char(content.as_str(), char_idx);
-                            tree.set_text_selection(Some(SelectionState::new(hit_id, ws, we)));
-                            started_sel = Some((hit_id, ws, 2, false));
-                        } else {
-                            let total_chars: usize = content.chars().count();
-                            tree.set_text_selection(Some(SelectionState::new(
-                                hit_id,
-                                0,
-                                total_chars,
-                            )));
-                            started_sel = Some((hit_id, 0, 3, false));
+                            let same_spot: bool = prev_click_node == Some(target_text_id)
+                                && prev_click_age <= TEXT_MULTI_CLICK_MAX_SECS
+                                && prev_click_pos
+                                    .map(|p: Point| {
+                                        (p.get_x() - pos.get_x()).hypot(p.get_y() - pos.get_y())
+                                            <= TEXT_MULTI_CLICK_MAX_DIST_DP
+                                    })
+                                    .unwrap_or(false);
+                            let click_count: u8 = if same_spot {
+                                if prev_click_count >= 3 {
+                                    1
+                                } else {
+                                    prev_click_count + 1
+                                }
+                            } else {
+                                1
+                            };
+                            if click_count == 1 {
+                                tree.set_text_selection(Some(SelectionState::single(
+                                    target_text_id,
+                                    char_idx,
+                                    char_idx,
+                                )));
+                                started_sel = Some((target_text_id, char_idx, 1, true));
+                            } else if click_count == 2 {
+                                let (ws, we): (usize, usize) =
+                                    word_bounds_at_char(content.as_str(), char_idx);
+                                tree.set_text_selection(Some(SelectionState::single(
+                                    target_text_id,
+                                    ws,
+                                    we,
+                                )));
+                                started_sel = Some((target_text_id, ws, 2, false));
+                            } else {
+                                let _: bool = tree.select_line_text(target_text_id);
+                                started_sel = Some((target_text_id, 0, 3, false));
+                            }
                         }
-                    } else {
+                    } else if press_target.is_none() || hit_enabled_input {
                         tree.clear_text_selection();
                     }
-                } else {
+                } else if press_target.is_none() || hit_enabled_input {
                     tree.clear_text_selection();
                 }
-                let hit_enabled_input: bool = focus_target
-                    .and_then(|fid: NodeId| tree.get_node(fid))
-                    .map(|n: &SceneNode| {
-                        matches!(n.get_kind(), NodeKind::Input(inp) if !inp.get_disabled())
-                    })
-                    .unwrap_or(false);
                 let mut out: Vec<(UiEventHandler, UiEvent)> = sb_callbacks;
                 if !arrested_fling {
                     out.extend(tree.update_focus(focus_target));
@@ -5512,6 +5540,11 @@ impl App {
         self.set_scrollbar_dragging(false);
         self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
         self.set_text_selecting_node(None);
+        if was_text_selecting && selected_non_empty {
+            self.set_text_click_count(0);
+            self.set_text_last_click_node(None);
+            self.set_text_last_click_pos(None);
+        }
         let scene: SceneHandle = self.get_scene().clone();
         let (callbacks, tapped_focused_input): (Vec<(UiEventHandler, UiEvent)>, bool) = scene
             .with_write(
@@ -6102,20 +6135,16 @@ impl App {
                 |tree: &mut SceneTree| {
                     let target: Option<NodeId> = tree
                         .text_selection()
-                        .map(|s: SelectionState| s.get_node_id())
+                        .map(|s: SelectionState| s.get_anchor_node())
                         .or_else(|| {
-                            tree.get_focus().focused_node().filter(|id: &NodeId| {
-                                tree.get_node(*id)
-                                    .map(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Text(_)))
-                                    .unwrap_or(false)
-                            })
+                            tree.get_focus()
+                                .focused_node()
+                                .filter(|id: &NodeId| tree.is_node_selectable(*id))
                         })
                         .or_else(|| {
-                            tree.get_focus().hovered_node().filter(|id: &NodeId| {
-                                tree.get_node(*id)
-                                    .map(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Text(_)))
-                                    .unwrap_or(false)
-                            })
+                            tree.get_focus()
+                                .hovered_node()
+                                .filter(|id: &NodeId| tree.is_node_selectable(*id))
                         });
                     target
                         .map(|id: NodeId| tree.select_all_text(id))

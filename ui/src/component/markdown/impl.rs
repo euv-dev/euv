@@ -263,6 +263,22 @@ impl EuvCodeBlock {
         self
     }
 
+    /// Sets the interactive text selection and copy mode for code lines (`TextSelectMode::SelectAndCopy` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `TextSelectMode` - Selection mode applied to code lines (header and line numbers remain non-selectable).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether the code lines inside the block are selectable.
     ///
     /// # Arguments
@@ -274,9 +290,13 @@ impl EuvCodeBlock {
     ///
     /// - `Self` - Updated code block.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Registers a callback invoked when the user clicks the Copy button.
@@ -306,7 +326,7 @@ impl EuvCodeBlock {
     /// - `&Rc<str>` - Shared raw code string.
     /// - `&Rc<str>` - Uppercase language badge label.
     /// - `Option<&str>` - Optional display filename.
-    /// - `(CodeLang, bool, usize, Signal<bool>, NodeId)` - Modal metadata `(code_lang, show_nums, line_count, fs_open, inline_copy_txt)`.
+    /// - `(CodeLang, bool, usize, Signal<bool>, NodeId, TextSelectMode)` - Modal metadata `(code_lang, show_nums, line_count, fs_open, inline_copy_txt, select_mode)`.
     /// - `(&[usize], &Rc<Cell<bool>>, Option<&MarkdownStrCallback>)` - Highlight lines, shared copied flag, and optional copy callback.
     ///
     /// # Returns
@@ -318,15 +338,16 @@ impl EuvCodeBlock {
         modal_code_rc: &Rc<str>,
         modal_lang: &Rc<str>,
         modal_filename: Option<&str>,
-        meta: (CodeLang, bool, usize, Signal<bool>, NodeId),
+        meta: (CodeLang, bool, usize, Signal<bool>, NodeId, TextSelectMode),
         extra: (&[usize], &Rc<Cell<bool>>, Option<&MarkdownStrCallback>),
     ) -> NodeId {
-        let (code_lang, show_nums, line_count, fs_open, inline_copy_txt): (
+        let (code_lang, show_nums, line_count, fs_open, inline_copy_txt, select_mode): (
             CodeLang,
             bool,
             usize,
             Signal<bool>,
             NodeId,
+            TextSelectMode,
         ) = meta;
         let (modal_hl, copied_cell, modal_on_copy): (
             &[usize],
@@ -344,7 +365,7 @@ impl EuvCodeBlock {
             show_nums,
             modal_hl,
             CODE_MODAL_FONT_SIZE,
-            true,
+            select_mode,
         );
         let m_copy_str: Rc<str> = Rc::clone(modal_code_rc);
         let m_copy_cb: Option<MarkdownStrCallback> = modal_on_copy.cloned();
@@ -360,8 +381,14 @@ impl EuvCodeBlock {
         let modal_copy_btn_cb: Rc<Cell<NodeId>> = Rc::clone(&modal_copy_btn_cell);
         let modal_copy_icon_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let modal_copy_icon_cb: Rc<Cell<NodeId>> = Rc::clone(&modal_copy_icon_cell);
+        let modal_code_col_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let modal_code_col_cb: Rc<Cell<NodeId>> = Rc::clone(&modal_code_col_cell);
         let on_modal_copy = move |_: &UiEvent| {
-            let _: bool = m_ctx.copy_to_clipboard(&m_copy_str);
+            let selected_opt: Option<String> = m_ctx
+                .get_scene()
+                .get_selected_text_within(modal_code_col_cb.get());
+            let payload: String = selected_opt.unwrap_or_else(|| m_copy_str.to_string());
+            let _: bool = m_ctx.copy_to_clipboard(payload.as_str());
             m_copied.set(true);
             let m_btn: NodeId = modal_copy_btn_cb.get();
             let m_icon: NodeId = modal_copy_icon_cb.get();
@@ -379,7 +406,7 @@ impl EuvCodeBlock {
                 (),
             );
             if let Some(cb) = m_copy_cb.as_ref() {
-                cb(&m_copy_str);
+                cb(payload.as_str());
             }
         };
         let paint_modal_copy_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -420,6 +447,7 @@ impl EuvCodeBlock {
         let mut body_scroll_node: NodeId = NodeId::default();
         let mut modal_copy_btn: NodeId = NodeId::default();
         let mut modal_copy_icon: NodeId = NodeId::default();
+        let mut modal_code_col: NodeId = NodeId::default();
         let card: NodeId = view! {
             column {
                 style: {
@@ -432,6 +460,7 @@ impl EuvCodeBlock {
                     border: (0.0, COLOR_TRANSPARENT)
                     radius: 0.0
                     overflow: Overflow::Hidden
+                    text_select: TextSelectMode::None
                     stop_event_propagation: true
                 }
                 row {
@@ -450,7 +479,7 @@ impl EuvCodeBlock {
                         gap: SPACE_SM
                         background: live_eva.get_header_bg()
                         overflow: Overflow::Hidden
-                        selectable: false
+                        text_select: TextSelectMode::None
                     }
                     row {
                         style: {
@@ -628,12 +657,13 @@ impl EuvCodeBlock {
                         stop_scroll_propagation: true
                     }
                     column {
+                        node_ref: modal_code_col
                         style: {
                             min_width: Length::Px(modal_nat_w)
                             width: Length::Percent(100.0)
                             flex_shrink: 0.0
                             gap: 2.0
-                            selectable: true
+                            text_select: select_mode
                         }
                         ..modal_line_nodes
                     }
@@ -678,6 +708,7 @@ impl EuvCodeBlock {
         );
         modal_copy_btn_cell.set(modal_copy_btn);
         modal_copy_icon_cell.set(modal_copy_icon);
+        modal_code_col_cell.set(modal_code_col);
         card
     }
 
@@ -706,11 +737,11 @@ impl EuvCodeBlock {
             highlight_lines,
             max_height,
             size_mode,
-            selectable,
+            text_select,
             on_copy,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let select_mode: TextSelectMode = text_select.unwrap_or(TextSelectMode::SelectAndCopy);
         let active_size_mode: EuvCodeBlockSizeMode = *size_mode;
         let constrain_height: bool = matches!(
             active_size_mode,
@@ -742,7 +773,7 @@ impl EuvCodeBlock {
                 code_lang,
                 eva,
                 highlight_lines,
-                (show_nums, CODE_FONT_SIZE, is_selectable),
+                (show_nums, CODE_FONT_SIZE, select_mode),
             );
         let copied_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
@@ -751,7 +782,7 @@ impl EuvCodeBlock {
         let eva_bg: Color = eva.get_background();
         let eva_border: Border = Border::new(1.0, eva.get_border());
         let expanded_w: f32 = (natural_w + SPACE_XS * 2.0 + 2.0).max(240.0);
-        let mut root_st: Style = Style::default();
+        let mut root_st: Style = Style::default().text_select(TextSelectMode::None);
         if expand_width_unbounded {
             root_st
                 .get_mut_layout()
@@ -775,7 +806,7 @@ impl EuvCodeBlock {
             .set_border(eva_border)
             .set_radius(radius_lg);
         let root: NodeId = tree.create_view(root_st);
-        let mut header_st: Style = Style::default().selectable(false);
+        let mut header_st: Style = Style::default().text_select(TextSelectMode::None);
         header_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
@@ -953,7 +984,7 @@ impl EuvCodeBlock {
                 .set_max_height(Length::Px(inline_max_h));
         }
         let scroll_node: NodeId = tree.create_scroll_view(scroll_st);
-        let mut code_col_st: Style = Style::default().selectable(is_selectable);
+        let mut code_col_st: Style = Style::default().text_select(select_mode);
         code_col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
@@ -999,7 +1030,10 @@ impl EuvCodeBlock {
         let code_for_copy: Rc<str> = Rc::clone(&code_rc);
         let copied_for_copy: Rc<Cell<bool>> = Rc::clone(&copied_cell);
         let on_copy_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
-            let _: bool = ctx_copy.copy_to_clipboard(&code_for_copy);
+            let selected_opt: Option<String> =
+                ctx_copy.get_scene().get_selected_text_within(code_col);
+            let payload: String = selected_opt.unwrap_or_else(|| code_for_copy.to_string());
+            let _: bool = ctx_copy.copy_to_clipboard(payload.as_str());
             copied_for_copy.set(true);
             ctx_copy.get_scene().with_write(
                 |t: &mut SceneTree| {
@@ -1014,7 +1048,7 @@ impl EuvCodeBlock {
                 (),
             );
             if let Some(cb) = on_copy_inline.as_ref() {
-                cb(&code_for_copy);
+                cb(payload.as_str());
             }
         }));
         if let Some(node) = tree.get_node_mut(copy_btn) {
@@ -1081,7 +1115,14 @@ impl EuvCodeBlock {
                                 &code_build,
                                 &lang_build,
                                 file_build.as_deref(),
-                                (code_lang, show_nums, line_count, fs_open, copy_txt_node),
+                                (
+                                    code_lang,
+                                    show_nums,
+                                    line_count,
+                                    fs_open,
+                                    copy_txt_node,
+                                    select_mode,
+                                ),
                                 (&hl_build, &copied_build, cb_build.as_ref()),
                             )
                         });
@@ -1198,6 +1239,22 @@ impl EuvCodeBlock {
 
 /// Fluent builder helpers for `EuvMarkdownHeading`.
 impl EuvMarkdownHeading {
+    /// Sets the interactive text selection and copy mode for the heading (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source heading.
+    /// - `TextSelectMode` - Selection mode applied to the heading text.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated heading.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether the heading text is selectable.
     ///
     /// # Arguments
@@ -1209,9 +1266,13 @@ impl EuvMarkdownHeading {
     ///
     /// - `Self` - Updated heading.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
     /// Mounts a Markdown heading (`H1`–`H6`) directly into an already-borrowed `SceneTree`.
     ///
@@ -1237,9 +1298,8 @@ impl EuvMarkdownHeading {
             _ => 12.5,
         };
         let Self {
-            text, selectable, ..
+            text, text_select, ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
         let show_rule: bool = lvl <= 2;
         let heading_str: String = if text.contains(':') {
             expand_emoji_shortcodes(text.as_str())
@@ -1269,7 +1329,10 @@ impl EuvMarkdownHeading {
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
         let row_id: NodeId = tree.create_view(row_st);
-        let mut txt_st: Style = Style::default().selectable(is_selectable);
+        let mut txt_st: Style = Style::default();
+        if let Some(mode) = *text_select {
+            txt_st = txt_st.text_select(mode);
+        }
         txt_st
             .get_mut_layout()
             .set_flex_grow(1.0)
@@ -1421,6 +1484,22 @@ impl EuvMarkdownInlineCode {
 
 /// Fluent builder helpers for `EuvMarkdownMath`.
 impl EuvMarkdownMath {
+    /// Sets the interactive text selection and copy mode for the math block (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source math block.
+    /// - `TextSelectMode` - Selection mode applied to the formula text.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated math block.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether the math expression text is selectable.
     ///
     /// # Arguments
@@ -1432,9 +1511,13 @@ impl EuvMarkdownMath {
     ///
     /// - `Self` - Updated math block.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 }
 
@@ -1458,10 +1541,10 @@ impl EuvMarkdownMath {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             expression,
-            selectable,
+            text_select,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let math_select: Option<TextSelectMode> = *text_select;
         let formatted_lines: Vec<String> = expression
             .lines()
             .map(format_latex_math)
@@ -1472,20 +1555,22 @@ impl EuvMarkdownMath {
         } else {
             formatted_lines
         };
+        let mut line_base_st: Style = Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(16.0)
+            .font_family(FontFamily::Monospace)
+            .font_weight(FontWeight::Medium)
+            .color(p.get_foreground())
+            .text_align(TextAlign::Center);
+        if let Some(mode) = math_select {
+            line_base_st = line_base_st.text_select(mode);
+        }
         let line_nodes: Vec<NodeId> = display_lines
             .into_iter()
             .map(|line_str: String| {
                 view! {
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 16.0
-                            font_family: FontFamily::Monospace
-                            font_weight: FontWeight::Medium
-                            color: p.get_foreground()
-                            text_align: TextAlign::Center
-                            selectable: is_selectable
-                        }
+                        style: line_base_st
                         { line_str }
                     }
                 }
@@ -1506,7 +1591,7 @@ impl EuvMarkdownMath {
                     style: {
                         width: Length::Percent(100.0)
                         justify: JustifyContent::End
-                        selectable: false
+                        text_select: TextSelectMode::None
                     }
                     row {
                         style: {
@@ -1535,6 +1620,22 @@ impl EuvMarkdownMath {
 
 /// Fluent builder helpers for `EuvMarkdownParagraph`.
 impl EuvMarkdownParagraph {
+    /// Sets the interactive text selection and copy mode for the paragraph (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source paragraph.
+    /// - `TextSelectMode` - Selection mode applied to the paragraph text.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated paragraph.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether paragraph text is selectable.
     ///
     /// # Arguments
@@ -1546,9 +1647,13 @@ impl EuvMarkdownParagraph {
     ///
     /// - `Self` - Updated paragraph.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Registers a hyperlink click handler.
@@ -1577,7 +1682,7 @@ impl EuvMarkdownParagraph {
     /// - `&mut SceneTree` - Mutable scene tree.
     /// - `&str` - Plain body text slice.
     /// - `ThemePalette` - Resolved active theme palette.
-    /// - `bool` - Whether text selection is enabled.
+    /// - `Option<TextSelectMode>` - Optional explicit text selection mode.
     ///
     /// # Returns
     ///
@@ -1587,9 +1692,12 @@ impl EuvMarkdownParagraph {
         tree: &mut SceneTree,
         text: &str,
         p: ThemePalette,
-        is_selectable: bool,
+        text_select: Option<TextSelectMode>,
     ) -> NodeId {
-        let mut st: Style = Style::default().selectable(is_selectable);
+        let mut st: Style = Style::default();
+        if let Some(mode) = text_select {
+            st = st.text_select(mode);
+        }
         st.get_mut_layout().set_width(Length::Percent(100.0));
         st.get_mut_text()
             .set_font_size(14.0)
@@ -1603,16 +1711,20 @@ impl EuvMarkdownParagraph {
     ///
     /// - `&str` - Plain body text slice.
     /// - `ThemePalette` - Resolved active theme palette.
-    /// - `bool` - Whether text selection is enabled.
+    /// - `Option<TextSelectMode>` - Optional explicit text selection mode.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted body text node handle.
     #[inline(always)]
-    pub(crate) fn mount_plain_text(text: &str, p: ThemePalette, is_selectable: bool) -> NodeId {
+    pub(crate) fn mount_plain_text(
+        text: &str,
+        p: ThemePalette,
+        text_select: Option<TextSelectMode>,
+    ) -> NodeId {
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
-            |tree: &mut SceneTree| Self::mount_plain_in_tree(tree, text, p, is_selectable),
+            |tree: &mut SceneTree| Self::mount_plain_in_tree(tree, text, p, text_select),
             NodeId::default(),
         )
     }
@@ -1626,7 +1738,7 @@ impl EuvMarkdownParagraph {
     /// - `ThemeTokens` - Active theme tokens.
     /// - `CodeThemePalette` - Resolved Eva palette.
     /// - `(Color, Color)` - Highlight background and foreground colors.
-    /// - `bool` - Whether text is selectable.
+    /// - `Option<TextSelectMode>` - Optional explicit text selection mode.
     /// - `Option<&MarkdownStrCallback>` - Optional link-click handler.
     ///
     /// # Returns
@@ -1638,15 +1750,19 @@ impl EuvMarkdownParagraph {
         tokens: ThemeTokens,
         eva: CodeThemePalette,
         hl_colors: (Color, Color),
-        is_selectable: bool,
+        text_select: Option<TextSelectMode>,
         on_link: Option<&MarkdownStrCallback>,
     ) -> NodeId {
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let (hl_bg, hl_fg): (Color, Color) = hl_colors;
+        let base_sel_st: Style = match text_select {
+            Some(mode) => Style::default().text_select(mode),
+            None => Style::default(),
+        };
         match seg {
             EuvMarkdownInline::Text(t) => {
-                let mut st: Style = Style::default().selectable(is_selectable);
+                let mut st: Style = base_sel_st;
                 st.get_mut_layout().set_max_width(Length::Percent(100.0));
                 st.get_mut_text()
                     .set_font_size(14.0)
@@ -1654,7 +1770,7 @@ impl EuvMarkdownParagraph {
                 tree.create_text(t.clone(), st)
             }
             EuvMarkdownInline::Bold(t) => {
-                let mut st: Style = Style::default().selectable(is_selectable);
+                let mut st: Style = base_sel_st;
                 st.get_mut_layout().set_max_width(Length::Percent(100.0));
                 st.get_mut_text()
                     .set_font_size(14.0)
@@ -1663,7 +1779,7 @@ impl EuvMarkdownParagraph {
                 tree.create_text(t.clone(), st)
             }
             EuvMarkdownInline::Italic(t) => {
-                let mut st: Style = Style::default().selectable(is_selectable);
+                let mut st: Style = base_sel_st;
                 st.get_mut_layout().set_max_width(Length::Percent(100.0));
                 st.get_mut_text()
                     .set_font_size(14.0)
@@ -1672,7 +1788,7 @@ impl EuvMarkdownParagraph {
                 tree.create_text(t.clone(), st)
             }
             EuvMarkdownInline::BoldItalic(t) => {
-                let mut st: Style = Style::default().selectable(is_selectable);
+                let mut st: Style = base_sel_st;
                 st.get_mut_layout().set_max_width(Length::Percent(100.0));
                 st.get_mut_text()
                     .set_font_size(14.0)
@@ -1682,7 +1798,7 @@ impl EuvMarkdownParagraph {
                 tree.create_text(t.clone(), st)
             }
             EuvMarkdownInline::Strike(t) => {
-                let mut st: Style = Style::default().selectable(is_selectable);
+                let mut st: Style = base_sel_st;
                 st.get_mut_layout().set_max_width(Length::Percent(100.0));
                 st.get_mut_text()
                     .set_font_size(14.0)
@@ -1702,7 +1818,7 @@ impl EuvMarkdownParagraph {
                     .get_mut_paint()
                     .set_radius(CornerRadius::all(g.get_radius_sm()))
                     .set_background(Some(hl_bg));
-                let mut txt_st: Style = Style::default().selectable(is_selectable);
+                let mut txt_st: Style = base_sel_st;
                 txt_st
                     .get_mut_layout()
                     .set_max_width(Length::Percent(100.0));
@@ -1722,7 +1838,7 @@ impl EuvMarkdownParagraph {
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
                     .set_padding(Edges::new(0.0, 1.0, 6.0, 1.0));
-                let mut txt_st: Style = Style::default().selectable(is_selectable);
+                let mut txt_st: Style = base_sel_st;
                 txt_st
                     .get_mut_text()
                     .set_font_size(10.5)
@@ -1739,7 +1855,7 @@ impl EuvMarkdownParagraph {
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
                     .set_padding(Edges::new(6.0, 1.0, 0.0, 1.0));
-                let mut txt_st: Style = Style::default().selectable(is_selectable);
+                let mut txt_st: Style = base_sel_st;
                 txt_st
                     .get_mut_text()
                     .set_font_size(10.5)
@@ -1766,7 +1882,7 @@ impl EuvMarkdownParagraph {
                     .set_radius(CornerRadius::all(g.get_radius_sm()))
                     .set_background(Some(eva.get_inline_code_bg()))
                     .set_border(Border::new(1.0, eva.get_border()));
-                let mut txt_st: Style = Style::default().selectable(is_selectable);
+                let mut txt_st: Style = base_sel_st;
                 txt_st
                     .get_mut_layout()
                     .set_max_width(Length::Percent(100.0));
@@ -1893,7 +2009,7 @@ impl EuvMarkdownParagraph {
                     .get_mut_paint()
                     .set_radius(CornerRadius::all(g.get_radius_sm()))
                     .set_cursor(CursorIcon::Pointer);
-                let mut link_st: Style = Style::default().selectable(is_selectable);
+                let mut link_st: Style = base_sel_st;
                 link_st
                     .get_mut_layout()
                     .set_max_width(Length::Percent(100.0));
@@ -1938,15 +2054,15 @@ impl EuvMarkdownParagraph {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             inlines,
-            selectable,
+            text_select,
             on_link,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let para_select: Option<TextSelectMode> = *text_select;
         if inlines.len() == 1
             && let EuvMarkdownInline::Text(plain) = &inlines[0]
         {
-            return Self::mount_plain_in_tree(tree, plain.as_str(), p, is_selectable);
+            return Self::mount_plain_in_tree(tree, plain.as_str(), p, para_select);
         }
         let has_rich: bool = inlines
             .iter()
@@ -1965,7 +2081,7 @@ impl EuvMarkdownParagraph {
                     plain.push_str(s);
                 }
             }
-            return Self::mount_plain_in_tree(tree, &plain, p, is_selectable);
+            return Self::mount_plain_in_tree(tree, &plain, p, para_select);
         }
         let hl_colors: (Color, Color) = match tokens.get_mode() {
             ThemeMode::Light => (
@@ -1978,7 +2094,10 @@ impl EuvMarkdownParagraph {
             ),
         };
         let on_link_ref: Option<&MarkdownStrCallback> = on_link.as_ref();
-        let mut wrap_row_st: Style = Style::default().selectable(is_selectable);
+        let mut wrap_row_st: Style = match para_select {
+            Some(mode) => Style::default().text_select(mode),
+            None => Style::default(),
+        };
         wrap_row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
@@ -2001,7 +2120,7 @@ impl EuvMarkdownParagraph {
                     tokens,
                     eva,
                     hl_colors,
-                    is_selectable,
+                    para_select,
                     on_link_ref,
                 ));
             }
@@ -2025,7 +2144,7 @@ impl EuvMarkdownParagraph {
                     tokens,
                     eva,
                     hl_colors,
-                    is_selectable,
+                    para_select,
                     on_link_ref,
                 ));
             }
@@ -2038,7 +2157,10 @@ impl EuvMarkdownParagraph {
         if line_rows.len() == 1 {
             return line_rows.remove(0);
         }
-        let mut col_st: Style = Style::default().selectable(is_selectable);
+        let mut col_st: Style = match para_select {
+            Some(mode) => Style::default().text_select(mode),
+            None => Style::default(),
+        };
         col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
@@ -2077,6 +2199,22 @@ impl EuvMarkdownParagraph {
 
 /// Fluent builder helpers for `EuvMarkdownQuote`.
 impl EuvMarkdownQuote {
+    /// Sets the interactive text selection and copy mode for the quote (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source quote.
+    /// - `TextSelectMode` - Selection mode applied to the quote subtree.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated quote.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether quote text is selectable.
     ///
     /// # Arguments
@@ -2088,9 +2226,13 @@ impl EuvMarkdownQuote {
     ///
     /// - `Self` - Updated quote.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Registers a link-click handler for hyperlinks inside the quote.
@@ -2129,11 +2271,11 @@ impl EuvMarkdownQuote {
         let kind: EuvMarkdownAlertKind = self.get_kind();
         let Self {
             lines,
-            selectable,
+            text_select,
             on_link,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let quote_select: Option<TextSelectMode> = *text_select;
         let (accent, badge_opt): (Color, Option<&str>) = match kind {
             EuvMarkdownAlertKind::Quote => (eva.get_quote_border(), None),
             EuvMarkdownAlertKind::Note => (eva.get_link(), Some(MD_ALERT_LABEL_NOTE)),
@@ -2190,8 +2332,10 @@ impl EuvMarkdownQuote {
                     let (inner_kind, clean_inner): (EuvMarkdownAlertKind, Vec<String>) =
                         classify_quote_alert(inner_lines);
                     let mut nested: EuvMarkdownQuote =
-                        EuvMarkdownQuote::new(inner_kind, clean_inner, tokens)
-                            .selectable(is_selectable);
+                        EuvMarkdownQuote::new(inner_kind, clean_inner, tokens);
+                    if let Some(mode) = quote_select {
+                        nested = nested.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         nested.set_on_link(Some(cb));
                     }
@@ -2203,12 +2347,14 @@ impl EuvMarkdownQuote {
                             tree,
                             line,
                             p,
-                            is_selectable,
+                            quote_select,
                         ));
                     } else {
                         let mut para: EuvMarkdownParagraph =
-                            EuvMarkdownParagraph::new(parse_markdown_inlines(line), tokens)
-                                .selectable(is_selectable);
+                            EuvMarkdownParagraph::new(parse_markdown_inlines(line), tokens);
+                        if let Some(mode) = quote_select {
+                            para = para.text_select(mode);
+                        }
                         if let Some(cb) = on_link.clone() {
                             para.set_on_link(Some(cb));
                         }
@@ -2222,13 +2368,19 @@ impl EuvMarkdownQuote {
             let (inner_kind, clean_inner): (EuvMarkdownAlertKind, Vec<String>) =
                 classify_quote_alert(inner_lines);
             let mut nested: EuvMarkdownQuote =
-                EuvMarkdownQuote::new(inner_kind, clean_inner, tokens).selectable(is_selectable);
+                EuvMarkdownQuote::new(inner_kind, clean_inner, tokens);
+            if let Some(mode) = quote_select {
+                nested = nested.text_select(mode);
+            }
             if let Some(cb) = on_link.clone() {
                 nested.set_on_link(Some(cb));
             }
             body_nodes.push(nested.mount_in_tree(tree));
         }
-        let mut root_st: Style = Style::default().selectable(is_selectable);
+        let mut root_st: Style = match quote_select {
+            Some(mode) => Style::default().text_select(mode),
+            None => Style::default(),
+        };
         root_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
@@ -2307,6 +2459,22 @@ impl EuvMarkdownList {
         self
     }
 
+    /// Sets the interactive text selection and copy mode for list items (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source list.
+    /// - `TextSelectMode` - Selection mode applied to list item text.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated list.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether list item text is selectable.
     ///
     /// # Arguments
@@ -2318,9 +2486,13 @@ impl EuvMarkdownList {
     ///
     /// - `Self` - Updated list.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Registers a link-click handler for hyperlinks inside list items.
@@ -2380,12 +2552,12 @@ impl EuvMarkdownList {
         let start_num: usize = self.get_start().max(1);
         let Self {
             items,
-            selectable,
+            text_select,
             on_link,
             on_toggle_task,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let list_select: Option<TextSelectMode> = *text_select;
         let mut para_col_st: Style = Style::default();
         para_col_st
             .get_mut_layout()
@@ -2394,7 +2566,7 @@ impl EuvMarkdownList {
             .set_flex_shrink(1.0)
             .set_min_width(Length::Px(0.0))
             .set_overflow(Overflow::Hidden);
-        let mut chk_box_st: Style = Style::default().selectable(false);
+        let mut chk_box_st: Style = Style::default().text_select(TextSelectMode::None);
         chk_box_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
@@ -2417,7 +2589,7 @@ impl EuvMarkdownList {
             .set_color(eva.get_keyword())
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Clip);
-        let mut marker_st: Style = Style::default().selectable(false);
+        let mut marker_st: Style = Style::default().text_select(TextSelectMode::None);
         marker_st
             .get_mut_text()
             .set_font_size(14.0)
@@ -2428,11 +2600,13 @@ impl EuvMarkdownList {
             let indent: f32 = (item.get_depth() as f32) * 18.0;
             let text_ref: &str = item.get_text().as_str();
             let para_node: NodeId = if !has_inline_markdown_trigger(text_ref) {
-                EuvMarkdownParagraph::mount_plain_in_tree(tree, text_ref, p, is_selectable)
+                EuvMarkdownParagraph::mount_plain_in_tree(tree, text_ref, p, list_select)
             } else {
                 let mut para: EuvMarkdownParagraph =
-                    EuvMarkdownParagraph::new(parse_markdown_inlines(text_ref), tokens)
-                        .selectable(is_selectable);
+                    EuvMarkdownParagraph::new(parse_markdown_inlines(text_ref), tokens);
+                if let Some(mode) = list_select {
+                    para = para.text_select(mode);
+                }
                 if let Some(cb) = on_link.clone() {
                     para.set_on_link(Some(cb));
                 }
@@ -2552,6 +2726,22 @@ impl EuvMarkdownList {
 
 /// Fluent builder helpers for `EuvMarkdownTable`.
 impl EuvMarkdownTable {
+    /// Sets the interactive text selection and copy mode for table cells (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source table.
+    /// - `TextSelectMode` - Selection mode applied to table cells.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated table.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether table cell text is selectable.
     ///
     /// # Arguments
@@ -2563,9 +2753,13 @@ impl EuvMarkdownTable {
     ///
     /// - `Self` - Updated table.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Registers a link-click handler for hyperlinks inside table cells.
@@ -2613,7 +2807,7 @@ impl EuvMarkdownTable {
     /// - `(&[String], &[EuvMarkdownAlign], &[Vec<String>])` - Tuple of `(headers, alignments, rows)`.
     /// - `(&[f32], f32)` - Tuple of `(col_widths, total_w)` in logical pixels.
     /// - `ThemeTokens` - Active design tokens.
-    /// - `bool` - Whether table cell text is selectable.
+    /// - `Option<TextSelectMode>` - Optional explicit text selection mode for table cells.
     /// - `Option<&MarkdownStrCallback>` - Optional link click callback for cell links.
     ///
     /// # Returns
@@ -2624,7 +2818,7 @@ impl EuvMarkdownTable {
         table_data: (&[String], &[EuvMarkdownAlign], &[Vec<String>]),
         layout_spec: (&[f32], f32),
         tokens: ThemeTokens,
-        is_selectable: bool,
+        text_select: Option<TextSelectMode>,
         on_link: Option<&MarkdownStrCallback>,
     ) -> NodeId {
         let (headers, alignments, rows): (&[String], &[EuvMarkdownAlign], &[Vec<String>]) =
@@ -2648,7 +2842,11 @@ impl EuvMarkdownTable {
                 .set_overflow(Overflow::Hidden);
             cell_styles.push(st);
         }
-        let mut base_cell_txt_st: Style = Style::default().selectable(is_selectable);
+        let base_sel_st: Style = match text_select {
+            Some(mode) => Style::default().text_select(mode),
+            None => Style::default(),
+        };
+        let mut base_cell_txt_st: Style = base_sel_st;
         base_cell_txt_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0));
@@ -2678,7 +2876,7 @@ impl EuvMarkdownTable {
             .set_align_items(AlignItems::Stretch);
         let even_bg: Color = p.get_card();
         let odd_bg: Color = p.get_muted().with_alpha(96);
-        let mut inner_col_st: Style = Style::default().selectable(is_selectable);
+        let mut inner_col_st: Style = base_sel_st;
         inner_col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
@@ -2696,7 +2894,7 @@ impl EuvMarkdownTable {
             .get_mut_paint()
             .set_background(Some(eva.get_header_bg()));
         let head_row: NodeId = tree.create_view(head_row_st);
-        let mut base_hdr_txt_st: Style = Style::default().selectable(is_selectable);
+        let mut base_hdr_txt_st: Style = base_sel_st;
         base_hdr_txt_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0));
@@ -2721,8 +2919,10 @@ impl EuvMarkdownTable {
                 tree.append_child(h_cell, h_txt);
             } else {
                 let h_inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(header);
-                let mut para: EuvMarkdownParagraph =
-                    EuvMarkdownParagraph::new(h_inlines, tokens).selectable(is_selectable);
+                let mut para: EuvMarkdownParagraph = EuvMarkdownParagraph::new(h_inlines, tokens);
+                if let Some(mode) = text_select {
+                    para = para.text_select(mode);
+                }
                 if let Some(cb) = on_link {
                     para.set_on_link(Some(Rc::clone(cb)));
                 }
@@ -2775,7 +2975,10 @@ impl EuvMarkdownTable {
                         tree.append_child(cell_id, t_id);
                     } else {
                         let mut para: EuvMarkdownParagraph =
-                            EuvMarkdownParagraph::new(inlines, tokens).selectable(is_selectable);
+                            EuvMarkdownParagraph::new(inlines, tokens);
+                        if let Some(mode) = text_select {
+                            para = para.text_select(mode);
+                        }
                         if let Some(cb) = on_link {
                             para.set_on_link(Some(Rc::clone(cb)));
                         }
@@ -2810,7 +3013,7 @@ impl EuvMarkdownTable {
     /// - `ThemeTokens` - Fallback design tokens resolved against live ambient theme.
     /// - `(&[String], &[EuvMarkdownAlign], &[Vec<String>])` - Tuple of `(headers, alignments, rows)`.
     /// - `(&[f32], f32)` - Tuple of `(col_widths, total_w)` in logical pixels.
-    /// - `(bool, Signal<bool>)` - Tuple of `(is_selectable, fs_open)`.
+    /// - `(Option<TextSelectMode>, Signal<bool>)` - Tuple of `(text_select, fs_open)`.
     /// - `Option<&MarkdownStrCallback>` - Optional link click callback.
     ///
     /// # Returns
@@ -2821,12 +3024,12 @@ impl EuvMarkdownTable {
         tokens: ThemeTokens,
         table_data: (&[String], &[EuvMarkdownAlign], &[Vec<String>]),
         layout_spec: (&[f32], f32),
-        opts: (bool, Signal<bool>),
+        opts: (Option<TextSelectMode>, Signal<bool>),
         on_link: Option<&MarkdownStrCallback>,
     ) -> NodeId {
         let (_, _, rows): (&[String], &[EuvMarkdownAlign], &[Vec<String>]) = table_data;
         let (col_widths, _): (&[f32], f32) = layout_spec;
-        let (is_selectable, fs_open): (bool, Signal<bool>) = opts;
+        let (text_select, fs_open): (Option<TextSelectMode>, Signal<bool>) = opts;
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -2845,7 +3048,7 @@ impl EuvMarkdownTable {
                     table_data,
                     layout_spec,
                     live_tok,
-                    is_selectable,
+                    text_select,
                     on_link,
                 )
             },
@@ -2890,6 +3093,7 @@ impl EuvMarkdownTable {
                         gap: SPACE_SM
                         background: live_eva.get_header_bg()
                         overflow: Overflow::Hidden
+                        text_select: TextSelectMode::None
                     }
                     text {
                         style: {
@@ -3017,11 +3221,11 @@ impl EuvMarkdownTable {
             headers,
             alignments,
             rows,
-            selectable,
+            text_select,
             on_link,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let table_select: Option<TextSelectMode> = *text_select;
         let (col_widths, total_w): (Vec<f32>, f32) =
             compute_markdown_table_column_widths(headers, rows);
         let summary_text: String = format!(
@@ -3043,7 +3247,7 @@ impl EuvMarkdownTable {
             .set_border(Border::new(1.0, p.get_border()))
             .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
-        let mut toolbar_st: Style = Style::default().selectable(false);
+        let mut toolbar_st: Style = Style::default().text_select(TextSelectMode::None);
         toolbar_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
@@ -3122,7 +3326,7 @@ impl EuvMarkdownTable {
             (headers, alignments, rows),
             (&col_widths, total_w),
             tokens,
-            is_selectable,
+            table_select,
             on_link.as_ref(),
         );
         tree.append_child(scroll_id, inner_col);
@@ -3205,7 +3409,7 @@ impl EuvMarkdownTable {
                                 base_tokens,
                                 (&headers_build, &aligns_build, &rows_build),
                                 (&widths_build, total_w),
-                                (is_selectable, fs_open),
+                                (table_select, fs_open),
                                 link_build.as_ref(),
                             )
                         });
@@ -3321,6 +3525,22 @@ impl EuvMarkdownTable {
 
 /// Fluent builder helpers for `EuvMarkdownDefList`.
 impl EuvMarkdownDefList {
+    /// Sets the interactive text selection and copy mode for the definition list (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source definition list.
+    /// - `TextSelectMode` - Selection mode applied to term and definition text.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated definition list.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether definition list text is selectable.
     ///
     /// # Arguments
@@ -3332,9 +3552,13 @@ impl EuvMarkdownDefList {
     ///
     /// - `Self` - Updated definition list.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Registers a link-click handler for hyperlinks inside definitions.
@@ -3376,11 +3600,19 @@ impl EuvMarkdownDefList {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             items,
-            selectable,
+            text_select,
             on_link,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let def_select: Option<TextSelectMode> = *text_select;
+        let mut term_base_st: Style = Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(14.0)
+            .font_weight(FontWeight::Bold)
+            .color(p.get_foreground());
+        if let Some(mode) = def_select {
+            term_base_st = term_base_st.text_select(mode);
+        }
         let entry_nodes: Vec<NodeId> = items
             .iter()
             .map(|entry: &EuvMarkdownDefItem| {
@@ -3388,20 +3620,16 @@ impl EuvMarkdownDefList {
                 let term_node: NodeId = if !has_inline_markdown_trigger(term) {
                     view! {
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 14.0
-                                font_weight: FontWeight::Bold
-                                color: p.get_foreground()
-                                selectable: is_selectable
-                            }
+                            style: term_base_st
                             { term }
                         }
                     }
                 } else {
                     let mut term_para: EuvMarkdownParagraph =
-                        EuvMarkdownParagraph::new(parse_markdown_inlines(term), tokens)
-                            .selectable(is_selectable);
+                        EuvMarkdownParagraph::new(parse_markdown_inlines(term), tokens);
+                    if let Some(mode) = def_select {
+                        term_para = term_para.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         term_para.set_on_link(Some(cb));
                     }
@@ -3413,15 +3641,13 @@ impl EuvMarkdownDefList {
                     .map(|desc: &String| {
                         let desc_str: &str = desc.as_str();
                         if !has_inline_markdown_trigger(desc_str) {
-                            return EuvMarkdownParagraph::mount_plain_text(
-                                desc_str,
-                                p,
-                                is_selectable,
-                            );
+                            return EuvMarkdownParagraph::mount_plain_text(desc_str, p, def_select);
                         }
                         let mut para: EuvMarkdownParagraph =
-                            EuvMarkdownParagraph::new(parse_markdown_inlines(desc_str), tokens)
-                                .selectable(is_selectable);
+                            EuvMarkdownParagraph::new(parse_markdown_inlines(desc_str), tokens);
+                        if let Some(mode) = def_select {
+                            para = para.text_select(mode);
+                        }
                         if let Some(cb) = on_link.clone() {
                             para.set_on_link(Some(cb));
                         }
@@ -3462,13 +3688,16 @@ impl EuvMarkdownDefList {
                 }
             })
             .collect();
+        let mut root_st: Style = Style::default()
+            .column()
+            .width(Length::Percent(100.0))
+            .gap(SPACE_SM);
+        if let Some(mode) = def_select {
+            root_st = root_st.text_select(mode);
+        }
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    selectable: is_selectable
-                }
+                style: root_st
                 ..entry_nodes
             }
         }
@@ -3477,6 +3706,22 @@ impl EuvMarkdownDefList {
 
 /// Fluent builder helpers for `EuvMarkdownFootnotes`.
 impl EuvMarkdownFootnotes {
+    /// Sets the interactive text selection and copy mode for footnotes (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source footnotes section.
+    /// - `TextSelectMode` - Selection mode applied to footnote text.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated footnotes section.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether footnote text is selectable.
     ///
     /// # Arguments
@@ -3488,9 +3733,13 @@ impl EuvMarkdownFootnotes {
     ///
     /// - `Self` - Updated footnotes section.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Registers a link-click handler for hyperlinks inside footnotes.
@@ -3535,22 +3784,24 @@ impl EuvMarkdownFootnotes {
             .readable_foreground_with(p.get_primary(), blend_over(fn_badge_bg, p.get_background()));
         let Self {
             footnotes,
-            selectable,
+            text_select,
             on_link,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let fn_select: Option<TextSelectMode> = *text_select;
         let rows: Vec<NodeId> = footnotes
             .iter()
             .map(|entry: &EuvMarkdownFootnote| {
                 let id_lbl: String = format!("[{}]", entry.get_id());
                 let content_str: &str = entry.get_content().as_str();
                 let para_node: NodeId = if !has_inline_markdown_trigger(content_str) {
-                    EuvMarkdownParagraph::mount_plain_text(content_str, p, is_selectable)
+                    EuvMarkdownParagraph::mount_plain_text(content_str, p, fn_select)
                 } else {
                     let mut para: EuvMarkdownParagraph =
-                        EuvMarkdownParagraph::new(parse_markdown_inlines(content_str), tokens)
-                            .selectable(is_selectable);
+                        EuvMarkdownParagraph::new(parse_markdown_inlines(content_str), tokens);
+                    if let Some(mode) = fn_select {
+                        para = para.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         para.set_on_link(Some(cb));
                     }
@@ -3594,14 +3845,17 @@ impl EuvMarkdownFootnotes {
                 }
             })
             .collect();
+        let mut root_st: Style = Style::default()
+            .column()
+            .width(Length::Percent(100.0))
+            .gap(SPACE_XS)
+            .padding(Edges::new(SPACE_SM, 0.0, 0.0, 0.0));
+        if let Some(mode) = fn_select {
+            root_st = root_st.text_select(mode);
+        }
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
-                    padding: Edges::new(SPACE_SM, 0.0, 0.0, 0.0)
-                    selectable: is_selectable
-                }
+                style: root_st
                 view {
                     style: {
                         width: Length::Percent(100.0)
@@ -3761,6 +4015,22 @@ impl EuvMarkdownDetails {
         self
     }
 
+    /// Sets the interactive text selection and copy mode for `<details>` content (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source disclosure block.
+    /// - `TextSelectMode` - Selection mode applied to nested Markdown content.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated disclosure block.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether content inside `<details>` is selectable.
     ///
     /// # Arguments
@@ -3772,9 +4042,13 @@ impl EuvMarkdownDetails {
     ///
     /// - `Self` - Updated disclosure block.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Registers a link-click handler for hyperlinks inside expanded details.
@@ -3854,19 +4128,20 @@ impl EuvMarkdownDetails {
         let Self {
             summary,
             body,
-            selectable,
+            text_select,
             code_block_size_mode,
             on_link,
             on_copy,
             on_toggle_task,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let nested_src: String = body.join("\n");
-        let mut inner_md: EuvMarkdown = EuvMarkdown::new(nested_src, tokens)
-            .selectable(is_selectable)
-            .code_block_size_mode(active_cb_mode);
+        let mut inner_md: EuvMarkdown =
+            EuvMarkdown::new(nested_src, tokens).code_block_size_mode(active_cb_mode);
+        if let Some(mode) = *text_select {
+            inner_md = inner_md.text_select(mode);
+        }
         if let Some(cb) = on_link.clone() {
             inner_md.set_on_link(Some(cb));
         }
@@ -3907,6 +4182,22 @@ impl EuvMarkdown {
         self
     }
 
+    /// Sets the interactive text selection and copy mode for the Markdown document (`TextSelectMode::None` by default; fenced code blocks default to `TextSelectMode::SelectAndCopy` unless overridden here).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `TextSelectMode` - Selection mode applied across document blocks.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether text inside the rendered Markdown document is selectable.
     ///
     /// # Arguments
@@ -3918,9 +4209,13 @@ impl EuvMarkdown {
     ///
     /// - `Self` - Updated Markdown renderer.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(Some(enabled));
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Attaches a link-click handler for hyperlinks inside the Markdown document.
@@ -4000,14 +4295,14 @@ impl EuvMarkdown {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let Self {
             source,
-            selectable,
+            text_select,
             code_block_size_mode,
             on_link,
             on_copy,
             on_toggle_task,
             ..
         } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
+        let md_select: Option<TextSelectMode> = *text_select;
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(source);
         let all_pure: bool = blocks.iter().all(|blk: &EuvMarkdownBlock| {
@@ -4022,7 +4317,10 @@ impl EuvMarkdown {
                     | EuvMarkdownBlock::Divider
             )
         });
-        let mut col_st: Style = Style::default().selectable(is_selectable);
+        let mut col_st: Style = match md_select {
+            Some(mode) => Style::default().text_select(mode),
+            None => Style::default(),
+        };
         col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
@@ -4037,14 +4335,19 @@ impl EuvMarkdown {
                     for blk in blocks.into_iter() {
                         let node_id: NodeId = match blk {
                             EuvMarkdownBlock::Heading { level, text } => {
-                                EuvMarkdownHeading::new(level, text, tokens)
-                                    .selectable(is_selectable)
-                                    .mount_in_tree(tree)
+                                let mut heading: EuvMarkdownHeading =
+                                    EuvMarkdownHeading::new(level, text, tokens);
+                                if let Some(mode) = md_select {
+                                    heading = heading.text_select(mode);
+                                }
+                                heading.mount_in_tree(tree)
                             }
                             EuvMarkdownBlock::Paragraph(inlines) => {
                                 let mut para: EuvMarkdownParagraph =
-                                    EuvMarkdownParagraph::new(inlines, tokens)
-                                        .selectable(is_selectable);
+                                    EuvMarkdownParagraph::new(inlines, tokens);
+                                if let Some(mode) = md_select {
+                                    para = para.text_select(mode);
+                                }
                                 if let Some(cb) = on_link.clone() {
                                     para.set_on_link(Some(cb));
                                 }
@@ -4059,8 +4362,10 @@ impl EuvMarkdown {
                                 let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code, tokens)
                                     .language(language)
                                     .line_numbers(true)
-                                    .size_mode(active_cb_mode)
-                                    .selectable(is_selectable);
+                                    .size_mode(active_cb_mode);
+                                if let Some(mode) = md_select {
+                                    cb_block = cb_block.text_select(mode);
+                                }
                                 if let Some(fname) = title {
                                     cb_block = cb_block.filename(fname);
                                 }
@@ -4074,8 +4379,10 @@ impl EuvMarkdown {
                             }
                             EuvMarkdownBlock::Quote { kind, lines, .. } => {
                                 let mut quote: EuvMarkdownQuote =
-                                    EuvMarkdownQuote::new(kind, lines, tokens)
-                                        .selectable(is_selectable);
+                                    EuvMarkdownQuote::new(kind, lines, tokens);
+                                if let Some(mode) = md_select {
+                                    quote = quote.text_select(mode);
+                                }
                                 if let Some(cb) = on_link.clone() {
                                     quote.set_on_link(Some(cb));
                                 }
@@ -4087,9 +4394,10 @@ impl EuvMarkdown {
                                 items,
                             } => {
                                 let mut list: EuvMarkdownList =
-                                    EuvMarkdownList::new(ordered, items, tokens)
-                                        .start(start)
-                                        .selectable(is_selectable);
+                                    EuvMarkdownList::new(ordered, items, tokens).start(start);
+                                if let Some(mode) = md_select {
+                                    list = list.text_select(mode);
+                                }
                                 if let Some(cb) = on_link.clone() {
                                     list.set_on_link(Some(cb));
                                 }
@@ -4104,8 +4412,10 @@ impl EuvMarkdown {
                                 rows,
                             } => {
                                 let mut tbl: EuvMarkdownTable =
-                                    EuvMarkdownTable::new(headers, alignments, rows, tokens)
-                                        .selectable(is_selectable);
+                                    EuvMarkdownTable::new(headers, alignments, rows, tokens);
+                                if let Some(mode) = md_select {
+                                    tbl = tbl.text_select(mode);
+                                }
                                 if let Some(cb) = on_link.clone() {
                                     tbl.set_on_link(Some(cb));
                                 }
@@ -4130,17 +4440,19 @@ impl EuvMarkdown {
         let children: Vec<NodeId> = blocks
             .into_iter()
             .map(|blk: EuvMarkdownBlock| match blk {
-                EuvMarkdownBlock::Heading { level, text } => view! {
-                    EuvMarkdownHeading {
-                        level: level
-                        text: text
-                        tokens: tokens
-                        selectable: is_selectable
+                EuvMarkdownBlock::Heading { level, text } => {
+                    let mut heading: EuvMarkdownHeading =
+                        EuvMarkdownHeading::new(level, text, tokens);
+                    if let Some(mode) = md_select {
+                        heading = heading.text_select(mode);
                     }
-                },
+                    heading.mount()
+                }
                 EuvMarkdownBlock::Paragraph(inlines) => {
-                    let mut para: EuvMarkdownParagraph =
-                        EuvMarkdownParagraph::new(inlines, tokens).selectable(is_selectable);
+                    let mut para: EuvMarkdownParagraph = EuvMarkdownParagraph::new(inlines, tokens);
+                    if let Some(mode) = md_select {
+                        para = para.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         para.set_on_link(Some(cb));
                     }
@@ -4155,8 +4467,10 @@ impl EuvMarkdown {
                     let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code, tokens)
                         .language(language)
                         .line_numbers(true)
-                        .size_mode(active_cb_mode)
-                        .selectable(is_selectable);
+                        .size_mode(active_cb_mode);
+                    if let Some(mode) = md_select {
+                        cb_block = cb_block.text_select(mode);
+                    }
                     if let Some(fname) = title {
                         cb_block = cb_block.filename(fname);
                     }
@@ -4181,16 +4495,18 @@ impl EuvMarkdown {
                         .height(Length::Px(MD_ECHART_HEIGHT))
                         .mount()
                 }
-                EuvMarkdownBlock::MathBlock(expr) => view! {
-                    EuvMarkdownMath {
-                        expression: expr
-                        tokens: tokens
-                        selectable: is_selectable
+                EuvMarkdownBlock::MathBlock(expr) => {
+                    let mut math: EuvMarkdownMath = EuvMarkdownMath::new(expr, tokens);
+                    if let Some(mode) = md_select {
+                        math = math.text_select(mode);
                     }
-                },
+                    math.mount()
+                }
                 EuvMarkdownBlock::Quote { kind, lines, .. } => {
-                    let mut quote: EuvMarkdownQuote =
-                        EuvMarkdownQuote::new(kind, lines, tokens).selectable(is_selectable);
+                    let mut quote: EuvMarkdownQuote = EuvMarkdownQuote::new(kind, lines, tokens);
+                    if let Some(mode) = md_select {
+                        quote = quote.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         quote.set_on_link(Some(cb));
                     }
@@ -4201,9 +4517,11 @@ impl EuvMarkdown {
                     start,
                     items,
                 } => {
-                    let mut list: EuvMarkdownList = EuvMarkdownList::new(ordered, items, tokens)
-                        .start(start)
-                        .selectable(is_selectable);
+                    let mut list: EuvMarkdownList =
+                        EuvMarkdownList::new(ordered, items, tokens).start(start);
+                    if let Some(mode) = md_select {
+                        list = list.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         list.set_on_link(Some(cb));
                     }
@@ -4218,16 +4536,20 @@ impl EuvMarkdown {
                     rows,
                 } => {
                     let mut tbl: EuvMarkdownTable =
-                        EuvMarkdownTable::new(headers, alignments, rows, tokens)
-                            .selectable(is_selectable);
+                        EuvMarkdownTable::new(headers, alignments, rows, tokens);
+                    if let Some(mode) = md_select {
+                        tbl = tbl.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         tbl.set_on_link(Some(cb));
                     }
                     tbl.mount()
                 }
                 EuvMarkdownBlock::DefinitionList(items) => {
-                    let mut def_list: EuvMarkdownDefList =
-                        EuvMarkdownDefList::new(items, tokens).selectable(is_selectable);
+                    let mut def_list: EuvMarkdownDefList = EuvMarkdownDefList::new(items, tokens);
+                    if let Some(mode) = md_select {
+                        def_list = def_list.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         def_list.set_on_link(Some(cb));
                     }
@@ -4235,7 +4557,10 @@ impl EuvMarkdown {
                 }
                 EuvMarkdownBlock::Footnotes(entries) => {
                     let mut fn_sec: EuvMarkdownFootnotes =
-                        EuvMarkdownFootnotes::new(entries, tokens).selectable(is_selectable);
+                        EuvMarkdownFootnotes::new(entries, tokens);
+                    if let Some(mode) = md_select {
+                        fn_sec = fn_sec.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         fn_sec.set_on_link(Some(cb));
                     }
@@ -4261,8 +4586,10 @@ impl EuvMarkdown {
                     let open_sig: Signal<bool> = Signal::new(open);
                     let mut details: EuvMarkdownDetails =
                         EuvMarkdownDetails::new(summary, body, open_sig, tokens)
-                            .selectable(is_selectable)
                             .code_block_size_mode(active_cb_mode);
+                    if let Some(mode) = md_select {
+                        details = details.text_select(mode);
+                    }
                     if let Some(cb) = on_link.clone() {
                         details.set_on_link(Some(cb));
                     }

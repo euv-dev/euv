@@ -113,6 +113,9 @@ impl StyleProps {
     /// Enables or disables native text selection (`bool`, inherited by descendant text nodes unless overridden).
     pub const fn selectable() {}
 
+    /// Sets the interactive text selection and copy mode (`TextSelectMode`, inherited by descendant text nodes unless overridden).
+    pub const fn text_select() {}
+
     /// Sets the highlight fill color used for selected text ranges (`Color`).
     pub const fn selection_color() {}
 

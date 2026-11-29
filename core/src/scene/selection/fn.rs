@@ -1,5 +1,39 @@
 use super::*;
 
+/// Extracts the UTF-8 substring slice spanning `[start_char, end_char)` from `text`, safely clamping to valid character boundaries.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+/// - `usize` - Inclusive starting character index.
+/// - `usize` - Exclusive ending character index.
+///
+/// # Returns
+///
+/// - `&str` - Extracted UTF-8 slice (empty when `start_char >= end_char`).
+#[must_use]
+pub(crate) fn extract_char_range(text: &str, start_char: usize, end_char: usize) -> &str {
+    if start_char >= end_char || text.is_empty() {
+        return "";
+    }
+    let mut start_byte: usize = text.len();
+    let mut end_byte: usize = text.len();
+    for (char_idx, (byte_idx, _)) in text.char_indices().enumerate() {
+        if char_idx == start_char {
+            start_byte = byte_idx;
+        }
+        if char_idx == end_char {
+            end_byte = byte_idx;
+            break;
+        }
+    }
+    if start_byte >= end_byte {
+        ""
+    } else {
+        &text[start_byte..end_byte]
+    }
+}
+
 /// Maps each wrapped `TextLine` back to its inclusive-start, exclusive-end character indices inside `text`.
 ///
 /// # Arguments

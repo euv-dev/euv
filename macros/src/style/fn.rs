@@ -267,6 +267,7 @@ pub(crate) fn expand_style_body_with_init(
                     STYLE_KEY_TEXT_ALIGN => quote! { __s.get_mut_text().set_align(#value); },
                     STYLE_KEY_TEXT_OVERFLOW => quote! { __s.get_mut_text().set_overflow(#value); },
                     STYLE_KEY_SELECTABLE => quote! { __s = __s.selectable(#value); },
+                    STYLE_KEY_TEXT_SELECT => quote! { __s = __s.text_select(#value); },
                     STYLE_KEY_SELECTION_COLOR => quote! {
                         __s.get_mut_text()
                             .set_selection_color(::core::option::Option::Some(#value));
