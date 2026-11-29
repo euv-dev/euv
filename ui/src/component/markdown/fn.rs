@@ -1271,20 +1271,95 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                 }
             }
             CODE_BYTE_COLON => {
-                let after_col: &str = &rest[1..];
-                if let Some(end) = after_col.find(':')
-                    && end > 0
-                    && end <= MD_EMOJI_MAX_LEN
-                    && after_col[..end].bytes().all(|b: u8| {
-                        b.is_ascii_alphanumeric()
-                            || b == CODE_BYTE_UNDERSCORE
-                            || b == MD_BYTE_PLUS
-                            || b == MD_BYTE_DASH
-                    })
-                    && let Some(glyph) = resolve_emoji_shortcode(&after_col[..end])
-                {
-                    plain_buf.push_str(glyph);
-                    advanced = 2 + end;
+                if rest.starts_with(CODE_SCHEME_SEP) {
+                    let matched_scheme: Option<&str> = if plain_buf.len()
+                        >= CODE_SCHEME_HTTPS_WORD.len()
+                        && plain_buf[plain_buf.len() - CODE_SCHEME_HTTPS_WORD.len()..]
+                            .eq_ignore_ascii_case(CODE_SCHEME_HTTPS_WORD)
+                    {
+                        let prev_ok: bool = plain_buf.len() == CODE_SCHEME_HTTPS_WORD.len()
+                            || !plain_buf.as_bytes()
+                                [plain_buf.len() - CODE_SCHEME_HTTPS_WORD.len() - 1]
+                                .is_ascii_alphanumeric();
+                        if prev_ok {
+                            Some(CODE_SCHEME_HTTPS_WORD)
+                        } else {
+                            None
+                        }
+                    } else if plain_buf.len() >= CODE_SCHEME_HTTP_WORD.len()
+                        && plain_buf[plain_buf.len() - CODE_SCHEME_HTTP_WORD.len()..]
+                            .eq_ignore_ascii_case(CODE_SCHEME_HTTP_WORD)
+                    {
+                        let prev_ok: bool = plain_buf.len() == CODE_SCHEME_HTTP_WORD.len()
+                            || !plain_buf.as_bytes()
+                                [plain_buf.len() - CODE_SCHEME_HTTP_WORD.len() - 1]
+                                .is_ascii_alphanumeric();
+                        if prev_ok {
+                            Some(CODE_SCHEME_HTTP_WORD)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(scheme_word) = matched_scheme {
+                        let mut url_end: usize = CODE_SCHEME_SEP.len();
+                        let rb: &[u8] = rest.as_bytes();
+                        while url_end < rb.len() {
+                            let ub: u8 = rb[url_end];
+                            if ub.is_ascii_whitespace()
+                                || ub == b'<'
+                                || ub == b'>'
+                                || ub == b'"'
+                                || ub == b'\''
+                            {
+                                break;
+                            }
+                            url_end += 1;
+                        }
+                        while url_end > CODE_SCHEME_SEP.len() {
+                            let last_b: u8 = rb[url_end - 1];
+                            let is_trail: bool = b".,;:!?".contains(&last_b)
+                                || (last_b == b')'
+                                    && !rest[CODE_SCHEME_SEP.len()..url_end].contains('('));
+                            if is_trail {
+                                url_end -= 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        if url_end > CODE_SCHEME_SEP.len() {
+                            let keep_len: usize = plain_buf.len() - scheme_word.len();
+                            let prefix_orig: String = plain_buf.split_off(keep_len);
+                            flush_plain(&mut plain_buf, &mut out);
+                            let mut full_url: String =
+                                String::with_capacity(prefix_orig.len() + url_end);
+                            full_url.push_str(&prefix_orig);
+                            full_url.push_str(&rest[..url_end]);
+                            out.push(EuvMarkdownInline::Link {
+                                label: full_url.clone(),
+                                url: full_url,
+                            });
+                            advanced = url_end;
+                        }
+                    }
+                }
+                if advanced == 0 {
+                    let after_col: &str = &rest[1..];
+                    if let Some(end) = after_col.find(':')
+                        && end > 0
+                        && end <= MD_EMOJI_MAX_LEN
+                        && after_col[..end].bytes().all(|b: u8| {
+                            b.is_ascii_alphanumeric()
+                                || b == CODE_BYTE_UNDERSCORE
+                                || b == MD_BYTE_PLUS
+                                || b == MD_BYTE_DASH
+                        })
+                        && let Some(glyph) = resolve_emoji_shortcode(&after_col[..end])
+                    {
+                        plain_buf.push_str(glyph);
+                        advanced = 2 + end;
+                    }
                 }
             }
             _ => {}
@@ -1417,7 +1492,7 @@ fn parse_footnote_def(trimmed: &str) -> Option<(String, String)> {
 ///
 /// # Returns
 ///
-/// - `Option<(u8, usize, &str)>` - `(fence_byte, fence_len, borrowed_language_tag)`.
+/// - `Option<(u8, usize, &str)>` - `(fence_byte, fence_len, borrowed_full_info_string)`.
 #[inline(always)]
 fn parse_code_fence_open(trimmed: &str) -> Option<(u8, usize, &str)> {
     let first: u8 = *trimmed.as_bytes().first()?;
@@ -1432,8 +1507,395 @@ fn parse_code_fence_open(trimmed: &str) -> Option<(u8, usize, &str)> {
     if first == CODE_BYTE_BACKTICK && info.as_bytes().contains(&CODE_BYTE_BACKTICK) {
         return None;
     }
-    let lang: &str = info.split_whitespace().next().unwrap_or("");
-    Some((first, count, lang))
+    Some((first, count, info))
+}
+
+/// Parses a fenced code info string into language, optional title/filename, and sorted 1-based highlighted line numbers.
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed code fence info string (e.g. `rust title="src/main.rs" {1,3-5}`).
+///
+/// # Returns
+///
+/// - `(String, Option<String>, Vec<usize>)` - Resolved language tag, optional title/filename, and sorted highlight lines.
+#[must_use]
+pub fn parse_code_fence_info(info: &str) -> (String, Option<String>, Vec<usize>) {
+    let trimmed: &str = info.trim();
+    if trimmed.is_empty() {
+        return (CODE_DEFAULT_LANG.to_string(), None, Vec::new());
+    }
+    let lang_end: usize = trimmed
+        .find(|c: char| c.is_whitespace() || c == '{')
+        .unwrap_or(trimmed.len());
+    let lang_raw: &str = trimmed[..lang_end].trim();
+    let language: String = if lang_raw.is_empty() {
+        CODE_DEFAULT_LANG.to_string()
+    } else {
+        lang_raw.to_string()
+    };
+    let rest: &str = trimmed[lang_end..].trim();
+    let mut title: Option<String> = None;
+    let mut highlight_lines: Vec<usize> = Vec::new();
+    let lower_rest: String = rest.to_ascii_lowercase();
+    for prefix in [CODE_META_TITLE_PREFIX, CODE_META_FILENAME_PREFIX] {
+        if let Some(pos) = lower_rest.find(prefix) {
+            let val_part: &str = rest[pos + prefix.len()..].trim_start();
+            let extracted: &str = if let Some(after_q) = val_part.strip_prefix('"') {
+                after_q
+                    .find('"')
+                    .map(|end: usize| &after_q[..end])
+                    .unwrap_or(after_q)
+            } else if let Some(after_q) = val_part.strip_prefix('\'') {
+                after_q
+                    .find('\'')
+                    .map(|end: usize| &after_q[..end])
+                    .unwrap_or(after_q)
+            } else {
+                val_part.split_whitespace().next().unwrap_or("")
+            };
+            if !extracted.is_empty() {
+                title = Some(extracted.to_string());
+                break;
+            }
+        }
+    }
+    if let Some(lb) = rest.find('{')
+        && let Some(rb_rel) = rest[lb + 1..].find('}')
+    {
+        let spec: &str = &rest[lb + 1..lb + 1 + rb_rel];
+        for seg in spec.split(',') {
+            let item: &str = seg.trim();
+            if item.is_empty() {
+                continue;
+            }
+            if let Some((start_s, end_s)) = item.split_once('-') {
+                let start_n: usize = start_s.trim().parse::<usize>().unwrap_or(0);
+                let end_n: usize = end_s.trim().parse::<usize>().unwrap_or(0);
+                if start_n > 0 && end_n >= start_n {
+                    let capped_end: usize = end_n.min(start_n.saturating_add(256));
+                    for ln in start_n..=capped_end {
+                        highlight_lines.push(ln);
+                    }
+                }
+            } else if let Ok(ln) = item.parse::<usize>()
+                && ln > 0
+            {
+                highlight_lines.push(ln);
+            }
+        }
+        highlight_lines.sort_unstable();
+        highlight_lines.dedup();
+    }
+    (language, title, highlight_lines)
+}
+
+/// Converts a Markdown heading title into a lowercase Unicode-safe URL anchor slug.
+///
+/// # Arguments
+///
+/// - `&str` - Heading title text.
+///
+/// # Returns
+///
+/// - `String` - Hyphenated URL anchor slug.
+#[must_use]
+pub fn markdown_heading_slug(text: &str) -> String {
+    let mut out: String = String::with_capacity(text.len());
+    let mut prev_dash: bool = false;
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                out.push(lower);
+            }
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        let _: Option<char> = out.pop();
+    }
+    out
+}
+
+/// Extracts a quoted or bare scalar value immediately following a JSON key in `src`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON-like chart spec slice.
+/// - `&str` - Lowercase key name to locate.
+///
+/// # Returns
+///
+/// - `Option<String>` - Extracted trimmed scalar string value when present.
+fn extract_json_string_field(src: &str, key: &str) -> Option<String> {
+    let lower: String = src.to_ascii_lowercase();
+    let needle: String = format!("\"{key}\"");
+    let pos: usize = lower.find(&needle)?;
+    let after_key: &str = src[pos + needle.len()..].trim_start();
+    let after_colon: &str = after_key.strip_prefix(':')?.trim_start();
+    if let Some(after_q) = after_colon.strip_prefix('"') {
+        let end: usize = after_q.find('"')?;
+        return Some(after_q[..end].to_string());
+    }
+    if let Some(after_q) = after_colon.strip_prefix('\'') {
+        let end: usize = after_q.find('\'')?;
+        return Some(after_q[..end].to_string());
+    }
+    None
+}
+
+/// Extracts a bracketed string array (`["a", "b"]`) following a JSON key in `src`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON-like chart spec slice.
+/// - `&str` - Lowercase key name preceding the array.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Parsed array string elements.
+fn extract_json_string_array(src: &str, key: &str) -> Vec<String> {
+    let lower: String = src.to_ascii_lowercase();
+    let needle: String = format!("\"{key}\"");
+    let Some(pos) = lower.find(&needle) else {
+        return Vec::new();
+    };
+    let rest: &str = &src[pos + needle.len()..];
+    let Some(lb) = rest.find('[') else {
+        return Vec::new();
+    };
+    let Some(rb) = rest[lb + 1..].find(']') else {
+        return Vec::new();
+    };
+    rest[lb + 1..lb + 1 + rb]
+        .split(',')
+        .map(|s: &str| s.trim().trim_matches('"').trim_matches('\'').to_string())
+        .filter(|s: &String| !s.is_empty())
+        .collect()
+}
+
+/// Extracts a bracketed numeric array (`[10, 20.5, 30]`) following a JSON key in `src`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON-like chart spec slice.
+/// - `&str` - Lowercase key name preceding the numeric array.
+///
+/// # Returns
+///
+/// - `Vec<f32>` - Parsed numeric series values.
+fn extract_json_number_array(src: &str, key: &str) -> Vec<f32> {
+    let lower: String = src.to_ascii_lowercase();
+    let needle: String = format!("\"{key}\"");
+    let Some(pos) = lower.find(&needle) else {
+        return Vec::new();
+    };
+    let rest: &str = &src[pos + needle.len()..];
+    let Some(lb) = rest.find('[') else {
+        return Vec::new();
+    };
+    let Some(rb) = rest[lb + 1..].find(']') else {
+        return Vec::new();
+    };
+    rest[lb + 1..lb + 1 + rb]
+        .split(',')
+        .filter_map(|s: &str| s.trim().parse::<f32>().ok())
+        .collect()
+}
+
+/// Parses an embedded Markdown `` ```echart `` / `` ```echarts `` JSON or key-value spec into an `EuvChartOption`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw Markdown chart fence source text.
+///
+/// # Returns
+///
+/// - `EuvChartOption` - Ready-to-render native vector chart option.
+#[must_use]
+pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
+    let trimmed: &str = source.trim();
+    let mut chart_type: String = String::new();
+    let mut title_text: String = String::new();
+    let mut labels: Vec<String> = Vec::new();
+    let mut series_list: Vec<(String, Vec<f32>)> = Vec::new();
+    if trimmed.starts_with('{') {
+        if let Some(ty) = extract_json_string_field(trimmed, MD_ECHART_KEY_TYPE) {
+            chart_type = ty.to_ascii_lowercase();
+        }
+        if let Some(t) = extract_json_string_field(trimmed, MD_ECHART_KEY_TITLE) {
+            title_text = t;
+        }
+        labels = extract_json_string_array(trimmed, MD_ECHART_KEY_LABELS);
+        if labels.is_empty() {
+            let lower: String = trimmed.to_ascii_lowercase();
+            let xa_needle: String = format!("\"{MD_ECHART_KEY_XAXIS}\"");
+            if let Some(xa_pos) = lower.find(&xa_needle) {
+                labels = extract_json_string_array(&trimmed[xa_pos..], MD_ECHART_KEY_DATA);
+            }
+        }
+        let lower: String = trimmed.to_ascii_lowercase();
+        let ser_needle: String = format!("\"{MD_ECHART_KEY_SERIES}\"");
+        if let Some(ser_pos) = lower.find(&ser_needle) {
+            let ser_slice: &str = &trimmed[ser_pos..];
+            let mut cursor: usize = 0;
+            while let Some(obj_start_rel) = ser_slice[cursor..].find('{') {
+                let obj_start: usize = cursor + obj_start_rel;
+                let Some(obj_end_rel) = ser_slice[obj_start..].find('}') else {
+                    break;
+                };
+                let obj_end: usize = obj_start + obj_end_rel + 1;
+                let obj: &str = &ser_slice[obj_start..obj_end];
+                if chart_type.is_empty()
+                    && let Some(ty) = extract_json_string_field(obj, MD_ECHART_KEY_TYPE)
+                {
+                    chart_type = ty.to_ascii_lowercase();
+                }
+                let s_name: String = extract_json_string_field(obj, MD_ECHART_KEY_NAME)
+                    .unwrap_or_else(|| {
+                        format!("{MD_ECHART_DEFAULT_SERIES} {}", series_list.len() + 1)
+                    });
+                let nums: Vec<f32> = extract_json_number_array(obj, MD_ECHART_KEY_DATA);
+                if !nums.is_empty() {
+                    series_list.push((s_name, nums));
+                }
+                cursor = obj_end;
+            }
+        }
+        if series_list.is_empty() {
+            let nums: Vec<f32> = extract_json_number_array(trimmed, MD_ECHART_KEY_DATA);
+            if !nums.is_empty() {
+                series_list.push((MD_ECHART_DEFAULT_SERIES.to_string(), nums));
+            }
+        }
+    } else {
+        for raw_line in trimmed.lines() {
+            let line: &str = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+                continue;
+            }
+            let Some((key_raw, val_raw)) = line.split_once(':') else {
+                continue;
+            };
+            let key: String = key_raw.trim().to_ascii_lowercase();
+            let val: &str = val_raw.trim();
+            if key == MD_ECHART_KEY_TYPE {
+                chart_type = val.trim_matches('"').to_ascii_lowercase();
+            } else if key == MD_ECHART_KEY_TITLE {
+                title_text = val.trim_matches('"').trim_matches('\'').to_string();
+            } else if key == MD_ECHART_KEY_LABELS || key == MD_ECHART_KEY_XAXIS {
+                labels = val
+                    .trim_matches(|c: char| c == '[' || c == ']')
+                    .split(',')
+                    .map(|s: &str| s.trim().trim_matches('"').trim_matches('\'').to_string())
+                    .filter(|s: &String| !s.is_empty())
+                    .collect();
+            } else if key == MD_ECHART_KEY_SERIES {
+                let (s_name, num_part): (String, &str) = if let Some((n, rhs)) = val.split_once('=')
+                {
+                    (n.trim().to_string(), rhs.trim())
+                } else {
+                    (
+                        format!("{MD_ECHART_DEFAULT_SERIES} {}", series_list.len() + 1),
+                        val,
+                    )
+                };
+                let nums: Vec<f32> = num_part
+                    .trim_matches(|c: char| c == '[' || c == ']')
+                    .split(',')
+                    .filter_map(|s: &str| s.trim().parse::<f32>().ok())
+                    .collect();
+                if !nums.is_empty() {
+                    series_list.push((s_name, nums));
+                }
+            } else if key == MD_ECHART_KEY_DATA {
+                let nums: Vec<f32> = val
+                    .trim_matches(|c: char| c == '[' || c == ']')
+                    .split(',')
+                    .filter_map(|s: &str| s.trim().parse::<f32>().ok())
+                    .collect();
+                if !nums.is_empty() {
+                    series_list.push((MD_ECHART_DEFAULT_SERIES.to_string(), nums));
+                }
+            } else if let Ok(v) = val.parse::<f32>() {
+                labels.push(key_raw.trim().trim_matches('"').to_string());
+                if series_list.is_empty() {
+                    series_list.push((MD_ECHART_DEFAULT_SERIES.to_string(), vec![v]));
+                } else {
+                    series_list[0].1.push(v);
+                }
+            }
+        }
+    }
+    if series_list.is_empty() {
+        series_list.push((MD_ECHART_DEFAULT_SERIES.to_string(), vec![10.0, 24.0, 18.0]));
+    }
+    let max_len: usize = series_list
+        .iter()
+        .map(|(_, v): &(String, Vec<f32>)| v.len())
+        .max()
+        .unwrap_or(0);
+    if labels.len() < max_len {
+        for idx in labels.len()..max_len {
+            labels.push(format!("{MD_ECHART_FALLBACK_ITEM} {}", idx + 1));
+        }
+    }
+    let mut opt: EuvChartOption = EuvChartOption::new();
+    if !title_text.is_empty() {
+        opt = opt.title(EuvChartTitle::new(title_text));
+    }
+    if chart_type == MD_ECHART_TYPE_PIE || chart_type == MD_ECHART_TYPE_DONUT {
+        let mut slices: Vec<EuvChartPieSlice> = Vec::with_capacity(labels.len());
+        let first_vals: &[f32] = series_list
+            .first()
+            .map(|(_, v): &(String, Vec<f32>)| v.as_slice())
+            .unwrap_or(&[]);
+        for (idx, val) in first_vals.iter().enumerate() {
+            let lbl: String = labels
+                .get(idx)
+                .cloned()
+                .unwrap_or_else(|| format!("{MD_ECHART_FALLBACK_ITEM} {}", idx + 1));
+            slices.push(EuvChartPieSlice::new(lbl, val.max(0.0)));
+        }
+        let mut pie: EuvChartPieSeries = EuvChartPieSeries::new(slices);
+        if chart_type == MD_ECHART_TYPE_DONUT {
+            pie = pie.donut(0.5);
+        }
+        opt = opt
+            .legend(EuvChartLegend::at(EuvChartPosition::Bottom))
+            .tooltip(EuvChartTooltip::item())
+            .add_series(EuvChartSeries::new(
+                MD_ECHART_DEFAULT_SERIES,
+                EuvChartSeriesData::Pie(pie),
+            ));
+        return opt;
+    }
+    opt = opt
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Line))
+        .x_axis(EuvChartAxis::category(labels))
+        .y_axis(EuvChartAxis::value());
+    let is_line: bool = chart_type == MD_ECHART_TYPE_LINE || chart_type == MD_ECHART_TYPE_AREA;
+    let is_area: bool = chart_type == MD_ECHART_TYPE_AREA;
+    for (s_name, vals) in series_list {
+        let data: EuvChartSeriesData = if is_line {
+            let mut ls: EuvChartLineSeries = EuvChartLineSeries::from_values(vals).smooth(true);
+            if is_area {
+                ls = ls.area(0.24);
+            }
+            EuvChartSeriesData::Line(ls)
+        } else {
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vals).bar_radius(4.0))
+        };
+        opt = opt.add_series(EuvChartSeries::new(s_name, data));
+    }
+    opt
 }
 
 /// Checks whether a trimmed line closes a fenced code block opened with `(fence_byte, min_len)`.
@@ -1523,6 +1985,65 @@ fn parse_container_callout_open(trimmed: &str) -> Option<EuvMarkdownAlertKind> {
         Some(EuvMarkdownAlertKind::Caution)
     } else {
         Some(EuvMarkdownAlertKind::Note)
+    }
+}
+
+/// Checks whether a container callout line opens a collapsible `::: details [Title]` disclosure block.
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed input line.
+///
+/// # Returns
+///
+/// - `Option<String>` - Disclosure summary title when the line opens a `::: details` container.
+fn parse_container_details_open(trimmed: &str) -> Option<String> {
+    let after: &str = trimmed.strip_prefix(MD_CALLOUT_FENCE)?.trim();
+    let kw: &str = after.split_whitespace().next()?;
+    if !kw.eq_ignore_ascii_case(MD_CALLOUT_DETAILS) {
+        return None;
+    }
+    let title: &str = after[kw.len()..].trim();
+    Some(if title.is_empty() {
+        MD_DETAILS_DEFAULT_SUMMARY.to_string()
+    } else {
+        title.to_string()
+    })
+}
+
+/// Checks whether a raw line starts a 4-space or tab indented Markdown code block.
+///
+/// # Arguments
+///
+/// - `&str` - Raw input line.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the line is indented as a code block and is not blank or a list item.
+#[inline(always)]
+fn is_indented_code_line(raw: &str) -> bool {
+    !raw.trim().is_empty()
+        && (raw.starts_with(MD_INDENT_CODE_SPACES) || raw.starts_with('\t'))
+        && !is_list_line(raw)
+}
+
+/// Strips one 4-space or single-tab code indentation level from `raw`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw indented code line.
+///
+/// # Returns
+///
+/// - `&str` - Line slice with one level of code indentation removed.
+#[inline(always)]
+fn strip_code_indent(raw: &str) -> &str {
+    if let Some(rest) = raw.strip_prefix(MD_INDENT_CODE_SPACES) {
+        rest
+    } else if let Some(rest) = raw.strip_prefix('\t') {
+        rest
+    } else {
+        raw.trim_start_matches(' ')
     }
 }
 
@@ -1649,7 +2170,9 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
             idx += 1;
             continue;
         }
-        if let Some((fb, fl, lang)) = parse_code_fence_open(trimmed) {
+        if let Some((fb, fl, info)) = parse_code_fence_open(trimmed) {
+            let (lang, title, highlight_lines): (String, Option<String>, Vec<usize>) =
+                parse_code_fence_info(info);
             idx += 1;
             let code_start: usize = idx;
             while idx < total && !is_code_fence_close(body_lines[idx].trim(), fb, fl) {
@@ -1661,20 +2184,48 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
             }
             if lang.eq_ignore_ascii_case(CODE_LANG_MERMAID) {
                 blocks.push(EuvMarkdownBlock::Mermaid { source: joined });
+            } else if lang.eq_ignore_ascii_case(CODE_LANG_ECHART)
+                || lang.eq_ignore_ascii_case(CODE_LANG_ECHARTS)
+            {
+                blocks.push(EuvMarkdownBlock::EChart { source: joined });
             } else if lang.eq_ignore_ascii_case(CODE_LANG_MATH)
                 || lang.eq_ignore_ascii_case(CODE_LANG_LATEX)
             {
                 blocks.push(EuvMarkdownBlock::MathBlock(joined));
             } else {
                 blocks.push(EuvMarkdownBlock::CodeBlock {
-                    language: if lang.is_empty() {
-                        CODE_DEFAULT_LANG.to_string()
-                    } else {
-                        lang.to_string()
-                    },
+                    language: lang,
+                    title,
+                    highlight_lines,
                     code: joined,
                 });
             }
+            continue;
+        }
+        if is_indented_code_line(raw) {
+            let mut code_lines: Vec<&str> = Vec::new();
+            while idx < total {
+                let line_raw: &str = body_lines[idx];
+                if line_raw.starts_with(MD_INDENT_CODE_SPACES) || line_raw.starts_with('\t') {
+                    code_lines.push(strip_code_indent(line_raw));
+                    idx += 1;
+                } else if line_raw.trim().is_empty()
+                    && idx + 1 < total
+                    && (body_lines[idx + 1].starts_with(MD_INDENT_CODE_SPACES)
+                        || body_lines[idx + 1].starts_with('\t'))
+                {
+                    code_lines.push("");
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            blocks.push(EuvMarkdownBlock::CodeBlock {
+                language: CODE_DEFAULT_LANG.to_string(),
+                title: None,
+                highlight_lines: Vec::new(),
+                code: code_lines.join("\n"),
+            });
             continue;
         }
         if let Some(after_math) = trimmed.strip_prefix("$$") {
@@ -1709,6 +2260,23 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
             blocks.push(EuvMarkdownBlock::MathBlock(math_lines.join("\n")));
             continue;
         }
+        if let Some(details_summary) = parse_container_details_open(trimmed) {
+            idx += 1;
+            let mut body: Vec<String> = Vec::new();
+            while idx < total && body_lines[idx].trim() != MD_CALLOUT_FENCE {
+                body.push(body_lines[idx].to_string());
+                idx += 1;
+            }
+            if idx < total {
+                idx += 1;
+            }
+            blocks.push(EuvMarkdownBlock::Details {
+                summary: details_summary,
+                open: false,
+                body,
+            });
+            continue;
+        }
         if let Some(callout_kind) = parse_container_callout_open(trimmed) {
             idx += 1;
             let mut c_lines: Vec<String> = Vec::new();
@@ -1730,9 +2298,42 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
             continue;
         }
         if trimmed.starts_with(MD_DETAILS_OPEN_TAG) {
-            idx += 1;
+            let tag_end: usize = trimmed.find('>').unwrap_or(trimmed.len());
+            let open_tag_slice: &str = &trimmed[..tag_end];
+            let starts_open: bool = open_tag_slice
+                .to_ascii_lowercase()
+                .contains(MD_DETAILS_OPEN_ATTR);
             let mut summary: String = MD_DETAILS_DEFAULT_SUMMARY.to_string();
             let mut body: Vec<String> = Vec::new();
+            let inline_after: &str = if tag_end < trimmed.len() {
+                trimmed[tag_end + 1..].trim()
+            } else {
+                ""
+            };
+            if let Some(after_sum) = inline_after.strip_prefix(MD_SUMMARY_OPEN_TAG) {
+                if let Some(close_pos) = after_sum.find(MD_SUMMARY_CLOSE_TAG) {
+                    summary = after_sum[..close_pos].trim().to_string();
+                    let tail: &str = after_sum[close_pos + MD_SUMMARY_CLOSE_TAG.len()..].trim();
+                    if let Some(before_close) = tail.strip_suffix(MD_DETAILS_CLOSE_TAG) {
+                        if !before_close.trim().is_empty() {
+                            body.push(before_close.trim().to_string());
+                        }
+                        idx += 1;
+                        blocks.push(EuvMarkdownBlock::Details {
+                            summary,
+                            open: starts_open,
+                            body,
+                        });
+                        continue;
+                    }
+                    if !tail.is_empty() {
+                        body.push(tail.to_string());
+                    }
+                } else {
+                    summary = after_sum.trim().to_string();
+                }
+            }
+            idx += 1;
             while idx < total && !body_lines[idx].trim().starts_with(MD_DETAILS_CLOSE_TAG) {
                 let lt: &str = body_lines[idx].trim();
                 if let Some(after) = lt.strip_prefix(MD_SUMMARY_OPEN_TAG) {
@@ -1749,7 +2350,11 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
             if idx < total {
                 idx += 1;
             }
-            blocks.push(EuvMarkdownBlock::Details { summary, body });
+            blocks.push(EuvMarkdownBlock::Details {
+                summary,
+                open: starts_open,
+                body,
+            });
             continue;
         }
         if is_horizontal_rule(trimmed) {
@@ -2055,7 +2660,7 @@ fn try_parse_table_alignments(trimmed: &str) -> Option<Vec<EuvMarkdownAlign>> {
     Some(alignments)
 }
 
-/// Splits a pipe-delimited Markdown table row into trimmed cell strings.
+/// Splits a pipe-delimited Markdown table row into trimmed cell strings while respecting escaped `\|` and inline code spans.
 ///
 /// # Arguments
 ///
@@ -2065,10 +2670,39 @@ fn try_parse_table_alignments(trimmed: &str) -> Option<Vec<EuvMarkdownAlign>> {
 ///
 /// - `Vec<String>` - Cell strings.
 fn split_table_row(trimmed: &str) -> Vec<String> {
-    table_row_inner(trimmed)
-        .split('|')
-        .map(|cell: &str| cell.trim().to_string())
-        .collect()
+    let inner: &str = table_row_inner(trimmed);
+    let mut cells: Vec<String> = Vec::new();
+    let mut current: String = String::new();
+    let mut in_code: bool = false;
+    let mut chars: Chars<'_> = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next_ch) = chars.next() {
+                if next_ch == '|' {
+                    current.push('|');
+                } else {
+                    current.push('\\');
+                    current.push(next_ch);
+                }
+                continue;
+            }
+            current.push('\\');
+            continue;
+        }
+        if ch == '`' {
+            in_code = !in_code;
+            current.push(ch);
+            continue;
+        }
+        if ch == '|' && !in_code {
+            cells.push(current.trim().to_string());
+            current.clear();
+            continue;
+        }
+        current.push(ch);
+    }
+    cells.push(current.trim().to_string());
+    cells
 }
 
 /// Checks whether a raw line starts an unordered, ordered, or task list item without heap allocation.
@@ -2084,7 +2718,7 @@ fn split_table_row(trimmed: &str) -> Vec<String> {
 fn is_list_line(raw: &str) -> bool {
     let bytes: &[u8] = raw.as_bytes();
     let mut leading: usize = 0;
-    while leading < bytes.len() && bytes[leading] == CODE_BYTE_SPACE {
+    while leading < bytes.len() && (bytes[leading] == CODE_BYTE_SPACE || bytes[leading] == b'\t') {
         leading += 1;
     }
     let trimmed: &str = raw[leading..].trim_end();
@@ -2113,18 +2747,27 @@ fn is_list_line(raw: &str) -> bool {
 ///
 /// # Arguments
 ///
-/// - `&str` - Raw input line (leading spaces determine nesting depth).
+/// - `&str` - Raw input line (leading spaces or tabs determine nesting depth).
 ///
 /// # Returns
 ///
 /// - `Option<(bool, usize, EuvMarkdownListItem)>` - `(ordered, ordinal_start, parsed_item)` when the line is a list item.
 fn parse_list_line(raw: &str) -> Option<(bool, usize, EuvMarkdownListItem)> {
     let bytes: &[u8] = raw.as_bytes();
+    let mut leading_bytes: usize = 0;
     let mut leading_spaces: usize = 0;
-    while leading_spaces < bytes.len() && bytes[leading_spaces] == CODE_BYTE_SPACE {
-        leading_spaces += 1;
+    while leading_bytes < bytes.len() {
+        if bytes[leading_bytes] == CODE_BYTE_SPACE {
+            leading_spaces += 1;
+            leading_bytes += 1;
+        } else if bytes[leading_bytes] == b'\t' {
+            leading_spaces += 2;
+            leading_bytes += 1;
+        } else {
+            break;
+        }
     }
-    let trimmed: &str = raw[leading_spaces..].trim_end();
+    let trimmed: &str = raw[leading_bytes..].trim_end();
     let first: u8 = *trimmed.as_bytes().first()?;
     if first == MD_BYTE_DASH || first == MD_BYTE_STAR || first == MD_BYTE_PLUS {
         let after: &str = trimmed[1..].strip_prefix(' ')?;

@@ -60,7 +60,10 @@ pub fn generate_static_docs_with_options(
     options: &DocsBuildOptions,
 ) -> io::Result<GeneratedSiteReport> {
     fs::create_dir_all(out_dir)?;
+    #[cfg(not(target_arch = "wasm32"))]
     let generated_at: String = Utc::now().to_rfc3339();
+    #[cfg(target_arch = "wasm32")]
+    let generated_at: String = String::new();
     let entries: Vec<SearchIndexEntry> = site.search_entries();
     let search_json_compact: String = match to_string(&entries) {
         Ok(text) => text.replace(SCRIPT_ESC_CLOSE_FROM, SCRIPT_ESC_CLOSE_TO),
@@ -265,11 +268,6 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
     let base: &str = options.get_base_url().trim_end_matches('/');
     let has_toc: bool = !page.get_toc().is_empty();
     let brand_char: char = brand_monogram(site.get_title());
-    let is_euv_brand: bool = site
-        .get_title()
-        .trim()
-        .to_ascii_lowercase()
-        .starts_with(BRAND_PREFIX_EUV);
     let mut out: String = String::with_capacity(
         16384 + ctx.get_search_json_compact().len() + page.get_markdown_body().len() * 2,
     );
@@ -280,7 +278,7 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
     out.push_str(HTML_STYLES_AND_HEAD_END);
     out.push_str(HTML_TOPBAR_START);
     out.push_str(ctx.get_home_href_escaped());
-    if is_euv_brand {
+    if starts_with_ascii_ignore_case(site.get_title().trim(), BRAND_PREFIX_EUV) {
         out.push_str(HTML_TOPBAR_LOGO_IMG);
     } else {
         out.push_str(HTML_TOPBAR_MARK_OPEN);
@@ -663,12 +661,24 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
         if let Some((_, ref mut code_buf)) = active_code {
             match event {
                 Event::End(TagEnd::CodeBlock) => {
-                    if let Some((lang, code)) = active_code.take() {
+                    if let Some((info, code)) = active_code.take() {
                         let trimmed: &str = code.trim_end_matches('\n');
+                        let (lang, title_opt, hl_lines): (String, Option<String>, Vec<usize>) =
+                            parse_code_fence_info(&info);
                         if lang.eq_ignore_ascii_case(CODE_LANG_MERMAID) {
                             render_mermaid_svg_html(trimmed, state.out);
+                        } else if lang.eq_ignore_ascii_case(CODE_LANG_ECHART)
+                            || lang.eq_ignore_ascii_case(CODE_LANG_ECHARTS)
+                        {
+                            render_echart_svg_html(trimmed, state.out);
                         } else {
-                            render_highlighted_code_html(&lang, trimmed, state.out);
+                            render_highlighted_code_html_with_meta(
+                                &lang,
+                                title_opt.as_deref(),
+                                &hl_lines,
+                                trimmed,
+                                state.out,
+                            );
                         }
                     }
                 }
@@ -786,18 +796,18 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
             Event::Start(Tag::DefinitionListDefinition) => state.out.push_str(HTML_DD_OPEN),
             Event::End(TagEnd::DefinitionListDefinition) => state.out.push_str(HTML_DD_CLOSE),
             Event::Start(Tag::CodeBlock(kind)) => {
-                let lang: String = match kind {
+                let info: String = match kind {
                     CodeBlockKind::Fenced(tag) => {
-                        let first: &str = tag.split_whitespace().next().unwrap_or("");
-                        if first.is_empty() {
+                        let t: &str = tag.trim();
+                        if t.is_empty() {
                             DEFAULT_CODE_LABEL.to_string()
                         } else {
-                            first.to_string()
+                            t.to_string()
                         }
                     }
                     CodeBlockKind::Indented => DEFAULT_CODE_LABEL.to_string(),
                 };
-                active_code = Some((lang, String::new()));
+                active_code = Some((info, String::new()));
             }
             Event::Start(Tag::Link {
                 dest_url, title, ..
@@ -1496,15 +1506,45 @@ fn clean_html_path_for_route(out_dir: &Path, route: &str) -> PathBuf {
 /// - `&str` - Trimmed source code body.
 /// - `&mut String` - HTML output buffer.
 fn render_highlighted_code_html(language: &str, code: &str, out: &mut String) {
+    render_highlighted_code_html_with_meta(language, None, &[], code, out);
+}
+
+/// Renders a fenced code block with optional title/filename header, highlighted line tint, line numbers, and Eva Bold syntax classes.
+///
+/// # Arguments
+///
+/// - `&str` - Language label from the fenced code info string.
+/// - `Option<&str>` - Optional title or filename displayed in the code header bar.
+/// - `&[usize]` - Sorted 1-based highlighted line numbers.
+/// - `&str` - Trimmed source code body.
+/// - `&mut String` - HTML output buffer.
+fn render_highlighted_code_html_with_meta(
+    language: &str,
+    title: Option<&str>,
+    highlight_lines: &[usize],
+    code: &str,
+    out: &mut String,
+) {
     let resolved_lang: CodeLang = CodeLang::from_name(language);
     out.push_str(HTML_CODE_WRAP_OPEN);
+    if let Some(fname) = title {
+        push_escaped_html(out, fname);
+        out.push_str(" · ");
+    }
     push_escaped_html(out, language);
     out.push_str(HTML_CODE_HEAD_MID);
     push_escaped_html(out, language);
     out.push_str(HTML_LINK_MID);
     for (idx, line) in code.split('\n').enumerate() {
-        out.push_str(HTML_CODE_LINE_OPEN);
-        let _: fmt::Result = write!(out, "{}", idx + 1);
+        let line_no: usize = idx + 1;
+        let is_hl: bool =
+            !highlight_lines.is_empty() && highlight_lines.binary_search(&line_no).is_ok();
+        if is_hl {
+            out.push_str(HTML_CODE_LINE_HL_OPEN);
+        } else {
+            out.push_str(HTML_CODE_LINE_OPEN);
+        }
+        let _: fmt::Result = write!(out, "{line_no}");
         out.push_str(HTML_CODE_LINE_MID);
         let spans: Vec<CodeSpan> = tokenize_code_line_with_lang(line, resolved_lang);
         for span in spans.iter() {
@@ -1539,6 +1579,69 @@ fn render_highlighted_code_html(language: &str, code: &str, out: &mut String) {
         out.push_str(HTML_CODE_LINE_CLOSE);
     }
     out.push_str(HTML_CODE_CLOSE);
+}
+
+/// Renders an embedded `` ```echart `` / `` ```echarts `` Markdown fence into a themed zero-JS inline SVG chart card.
+///
+/// # Arguments
+///
+/// - `&str` - Raw chart JSON or key-value specification text.
+/// - `&mut String` - Destination HTML output buffer.
+fn render_echart_svg_html(source: &str, out: &mut String) {
+    let opt: EuvChartOption = parse_markdown_echart_option(source);
+    let title: &str = opt
+        .title_opt()
+        .map(|t: &EuvChartTitle| t.get_text().as_str())
+        .filter(|s: &&str| !s.is_empty())
+        .unwrap_or("Chart");
+    out.push_str(ECHART_CARD_OPEN);
+    push_escaped_html(out, title);
+    out.push_str(MERMAID_CARD_MID);
+    let labels: Vec<String> = opt
+        .get_x_axes()
+        .first()
+        .map(|a: &EuvChartAxis| a.get_categories().clone())
+        .unwrap_or_default();
+    if let Some(first_ser) = opt.get_series().first()
+        && let EuvChartSeriesData::Pie(pie) = first_ser.get_data()
+    {
+        let mut slices: Vec<MermaidPieSlice> = Vec::with_capacity(pie.get_slices().len());
+        for s in pie.get_slices().iter() {
+            slices.push(MermaidPieSlice::new(s.get_name().clone(), s.get_value()));
+        }
+        let mut chart: MermaidPieChart = MermaidPieChart::default();
+        chart.set_title(title.to_string()).set_slices(slices);
+        render_mermaid_pie_svg(&chart, out);
+        out.push_str(MERMAID_CARD_CLOSE);
+        return;
+    }
+    let mut xy: MermaidXyChart = MermaidXyChart::default();
+    xy.set_title(title.to_string()).set_x_labels(labels);
+    let mut series_vec: Vec<MermaidXySeries> = Vec::new();
+    for ser in opt.get_series().iter() {
+        match ser.get_data() {
+            EuvChartSeriesData::Bar(bar) => {
+                let vals: Vec<f32> = bar
+                    .get_values()
+                    .iter()
+                    .map(|v: &Option<f32>| v.unwrap_or(0.0))
+                    .collect();
+                series_vec.push(MermaidXySeries::new(true, vals));
+            }
+            EuvChartSeriesData::Line(line) => {
+                let vals: Vec<f32> = line
+                    .get_values()
+                    .iter()
+                    .map(|v: &Option<f32>| v.unwrap_or(0.0))
+                    .collect();
+                series_vec.push(MermaidXySeries::new(false, vals));
+            }
+            _ => {}
+        }
+    }
+    xy.set_series(series_vec);
+    render_mermaid_xychart_svg(&xy, out);
+    out.push_str(MERMAID_CARD_CLOSE);
 }
 
 /// Appends HTML-escaped text directly into `out` via bulk slice copies with zero intermediate allocations.
@@ -1697,7 +1800,7 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
     }
 }
 
-/// Renders a fenced Mermaid diagram block into a zero-JS themed inline SVG card.
+/// Renders a fenced Mermaid diagram block into a zero-JS themed inline SVG card supporting all 11 Mermaid diagram families.
 ///
 /// # Arguments
 ///
@@ -1713,6 +1816,10 @@ fn render_mermaid_svg_html(source: &str, out: &mut String) {
         MermaidDiagram::Er(_) => MERMAID_BADGE_ER,
         MermaidDiagram::Pie(_) => MERMAID_BADGE_PIE,
         MermaidDiagram::Gantt(_) => MERMAID_BADGE_GANTT,
+        MermaidDiagram::Timeline(_) => MERMAID_BADGE_TIMELINE,
+        MermaidDiagram::Mindmap(_) => MERMAID_BADGE_MINDMAP,
+        MermaidDiagram::XyChart(_) => MERMAID_BADGE_XYCHART,
+        MermaidDiagram::GitGraph(_) => MERMAID_BADGE_GITGRAPH,
     };
     out.push_str(MERMAID_CARD_OPEN);
     out.push_str(badge);
@@ -1735,6 +1842,18 @@ fn render_mermaid_svg_html(source: &str, out: &mut String) {
         }
         MermaidDiagram::Gantt(gantt) => {
             render_mermaid_gantt_svg(gantt, out);
+        }
+        MermaidDiagram::Timeline(tl) => {
+            render_mermaid_timeline_svg(tl, out);
+        }
+        MermaidDiagram::Mindmap(mm) => {
+            render_mermaid_mindmap_svg(mm, out);
+        }
+        MermaidDiagram::XyChart(xy) => {
+            render_mermaid_xychart_svg(xy, out);
+        }
+        MermaidDiagram::GitGraph(git) => {
+            render_mermaid_gitgraph_svg(git, out);
         }
     }
     out.push_str(MERMAID_CARD_CLOSE);
@@ -1767,7 +1886,91 @@ fn dfs_svg_dag_edges(
     state[u] = 2;
 }
 
-/// Renders a Mermaid flowchart or state machine AST as a themed inline SVG.
+/// Validates and escapes a Mermaid CSS color literal (`#hex` or safe alphanumeric name) for inline SVG attributes.
+///
+/// # Arguments
+///
+/// - `Option<&String>` - Optional CSS color string from `style` or `classDef`.
+/// - `&str` - Fallback CSS color value.
+///
+/// # Returns
+///
+/// - `String` - Safe SVG fill/stroke/text color attribute string.
+fn safe_svg_color(opt: Option<&String>, fallback: &str) -> String {
+    if let Some(raw) = opt {
+        let trimmed: &str = raw.trim();
+        let valid: bool = !trimmed.is_empty()
+            && trimmed.len() <= 32
+            && trimmed
+                .bytes()
+                .all(|b: u8| b.is_ascii_alphanumeric() || b == b'#' || b == b'-');
+        if valid {
+            return trimmed.to_string();
+        }
+    }
+    fallback.to_string()
+}
+
+/// Returns whether a Mermaid flowchart node belongs to subgraph `target_sg` directly or via ancestor subgraphs.
+///
+/// # Arguments
+///
+/// - `Option<usize>` - Node's direct enclosing subgraph index.
+/// - `usize` - Candidate enclosing subgraph index.
+/// - `&[MermaidSubgraph]` - All subgraphs in the flowchart.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the node lies inside `target_sg`.
+fn node_in_subgraph(
+    mut cur: Option<usize>,
+    target_sg: usize,
+    subgraphs: &[MermaidSubgraph],
+) -> bool {
+    let mut hops: usize = 0;
+    while let Some(idx) = cur {
+        if idx == target_sg {
+            return true;
+        }
+        hops += 1;
+        if hops > subgraphs.len() {
+            break;
+        }
+        cur = subgraphs
+            .get(idx)
+            .and_then(|sg: &MermaidSubgraph| sg.get_parent());
+    }
+    false
+}
+
+/// Computes the nesting depth of a subgraph for layered padding and outer-to-inner rendering order.
+///
+/// # Arguments
+///
+/// - `usize` - Subgraph index.
+/// - `&[MermaidSubgraph]` - All subgraphs in the flowchart.
+///
+/// # Returns
+///
+/// - `usize` - Nesting depth (`0` = top-level subgraph).
+fn subgraph_depth(sg_idx: usize, subgraphs: &[MermaidSubgraph]) -> usize {
+    let mut depth: usize = 0;
+    let mut cur: Option<usize> = subgraphs
+        .get(sg_idx)
+        .and_then(|sg: &MermaidSubgraph| sg.get_parent());
+    while let Some(parent_idx) = cur {
+        depth += 1;
+        if depth > subgraphs.len() {
+            break;
+        }
+        cur = subgraphs
+            .get(parent_idx)
+            .and_then(|sg: &MermaidSubgraph| sg.get_parent());
+    }
+    depth
+}
+
+/// Renders a Mermaid flowchart or state machine AST as a themed inline SVG supporting all 18 node shapes, nested subgraphs, custom styling, and all edge styles.
 ///
 /// # Arguments
 ///
@@ -1854,28 +2057,49 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
     let node_sizes: Vec<(f32, f32)> = fc
         .get_nodes()
         .iter()
-        .map(|node: &MermaidFlowNode| match node.get_shape() {
-            MermaidNodeShape::StateStart | MermaidNodeShape::StateEnd => (24.0, 24.0),
-            MermaidNodeShape::Circle => {
-                let d: f32 =
-                    ((node.get_label().chars().count() as f32) * 7.6 + 26.0).clamp(52.0, 96.0);
-                (d, d)
-            }
-            MermaidNodeShape::Diamond => {
-                let w: f32 =
-                    ((node.get_label().chars().count() as f32) * 8.0 + 46.0).clamp(108.0, 196.0);
-                (w, 58.0)
-            }
-            _ => {
-                let w: f32 =
-                    ((node.get_label().chars().count() as f32) * 7.6 + 34.0).clamp(96.0, 210.0);
-                (w, 40.0)
+        .map(|node: &MermaidFlowNode| {
+            let chars: f32 = node.get_label().chars().count() as f32;
+            match node.get_shape() {
+                MermaidNodeShape::StateStart | MermaidNodeShape::StateEnd => (24.0, 24.0),
+                MermaidNodeShape::ForkJoin => {
+                    if horiz {
+                        (10.0, 64.0)
+                    } else {
+                        (88.0, 10.0)
+                    }
+                }
+                MermaidNodeShape::Circle | MermaidNodeShape::DoubleCircle => {
+                    let d: f32 = (chars * 7.6 + 28.0).clamp(54.0, 102.0);
+                    (d, d)
+                }
+                MermaidNodeShape::Diamond => {
+                    let w: f32 = (chars * 8.0 + 48.0).clamp(112.0, 204.0);
+                    (w, 60.0)
+                }
+                MermaidNodeShape::Hexagon
+                | MermaidNodeShape::Parallelogram
+                | MermaidNodeShape::ParallelogramAlt
+                | MermaidNodeShape::Trapezoid
+                | MermaidNodeShape::TrapezoidAlt
+                | MermaidNodeShape::Asymmetric => {
+                    let w: f32 = (chars * 7.8 + 46.0).clamp(112.0, 224.0);
+                    (w, 42.0)
+                }
+                MermaidNodeShape::Cylinder => {
+                    let w: f32 = (chars * 7.6 + 38.0).clamp(104.0, 212.0);
+                    (w, 48.0)
+                }
+                _ => {
+                    let w: f32 = (chars * 7.6 + 36.0).clamp(96.0, 216.0);
+                    (w, 40.0)
+                }
             }
         })
         .collect();
-    let pad: f32 = 28.0;
-    let main_gap: f32 = if horiz { 54.0 } else { 44.0 };
-    let cross_gap: f32 = 24.0;
+    let has_sg: bool = !fc.get_subgraphs().is_empty();
+    let pad: f32 = if has_sg { 44.0 } else { 28.0 };
+    let main_gap: f32 = if horiz { 58.0 } else { 48.0 };
+    let cross_gap: f32 = 28.0;
     let layer_count: usize = buckets.len();
     let mut layer_main: Vec<f32> = vec![0.0; layer_count];
     let mut layer_cross: Vec<f32> = vec![0.0; layer_count];
@@ -1927,13 +2151,13 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
     }
     let (svg_w, svg_h): (f32, f32) = if horiz {
         (
-            (total_main + pad * 2.0).max(360.0),
-            (total_cross + pad * 2.0).max(140.0),
+            (total_main + pad * 2.0).max(380.0),
+            (total_cross + pad * 2.0).max(160.0),
         )
     } else {
         (
-            (total_cross + pad * 2.0).max(360.0),
-            (total_main + pad * 2.0).max(140.0),
+            (total_cross + pad * 2.0).max(380.0),
+            (total_main + pad * 2.0).max(160.0),
         )
     };
     let _: fmt::Result = write!(
@@ -1941,6 +2165,52 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {svg_w:.1} {svg_h:.1}\" width=\"{svg_w:.0}\" height=\"{svg_h:.0}\" role=\"img\" aria-label=\"Mermaid diagram\">"
     );
     out.push_str(MERMAID_SVG_ARROW_MARKER);
+    if has_sg {
+        let mut sg_order: Vec<(usize, usize)> = (0..fc.get_subgraphs().len())
+            .map(|i: usize| (subgraph_depth(i, fc.get_subgraphs()), i))
+            .collect();
+        sg_order.sort_by_key(|&(d, i): &(usize, usize)| (d, i));
+        let max_depth: usize = sg_order
+            .iter()
+            .map(|&(d, _): &(usize, usize)| d)
+            .max()
+            .unwrap_or(0);
+        for (depth, sg_idx) in sg_order.into_iter() {
+            let mut min_x: f32 = f32::MAX;
+            let mut min_y: f32 = f32::MAX;
+            let mut max_x: f32 = f32::MIN;
+            let mut max_y: f32 = f32::MIN;
+            let mut found: bool = false;
+            for (ni, node) in fc.get_nodes().iter().enumerate() {
+                if node_in_subgraph(node.get_subgraph(), sg_idx, fc.get_subgraphs()) {
+                    let (rx, ry, rw, rh): (f32, f32, f32, f32) = rects[ni];
+                    min_x = min_x.min(rx);
+                    min_y = min_y.min(ry);
+                    max_x = max_x.max(rx + rw);
+                    max_y = max_y.max(ry + rh);
+                    found = true;
+                }
+            }
+            if !found {
+                continue;
+            }
+            let extra: f32 = ((max_depth - depth) as f32) * 10.0;
+            let sx: f32 = (min_x - 14.0 - extra).max(4.0);
+            let sy: f32 = (min_y - 26.0 - extra).max(4.0);
+            let sw: f32 = (max_x - min_x + 28.0 + extra * 2.0).min(svg_w - sx - 4.0);
+            let sh: f32 = (max_y - min_y + 40.0 + extra * 2.0).min(svg_h - sy - 4.0);
+            let accent: &str = MERMAID_SVG_PALETTE[sg_idx % MERMAID_SVG_PALETTE.len()];
+            let sg_title: &str = fc.get_subgraphs()[sg_idx].get_title().as_str();
+            let _: fmt::Result = write!(
+                out,
+                "<rect x=\"{sx:.1}\" y=\"{sy:.1}\" width=\"{sw:.1}\" height=\"{sh:.1}\" rx=\"8\" fill=\"var(--muted)\" fill-opacity=\"0.42\" stroke=\"{accent}\" stroke-width=\"1.3\" stroke-dasharray=\"5 3\"/><text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" font-weight=\"700\" fill=\"{accent}\">",
+                sx + 10.0,
+                sy + 15.0
+            );
+            push_escaped_html(out, sg_title);
+            out.push_str(SVG_TEXT_CLOSE);
+        }
+    }
     for edge in fc.get_edges().iter() {
         if let (Some(&u), Some(&v)) = (
             id_map.get(edge.get_from().as_str()),
@@ -1957,23 +2227,46 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
                 let ty: f32 = if vy >= uy { vy } else { vy + vh };
                 (ux + uw * 0.5, sy, vx + vw * 0.5, ty)
             };
-            let dash: &str = match edge.get_style() {
-                MermaidEdgeStyle::Dashed => MERMAID_SVG_DASH_ATTR,
+            let style: MermaidEdgeStyle = edge.get_style();
+            let dash: &str = match style {
+                MermaidEdgeStyle::Dashed
+                | MermaidEdgeStyle::DashedPlain
+                | MermaidEdgeStyle::DashedBidir
+                | MermaidEdgeStyle::DashedOpenArrow
+                | MermaidEdgeStyle::DashedAsyncArrow
+                | MermaidEdgeStyle::DashedCrossArrow => MERMAID_SVG_DASH_ATTR,
                 _ => "",
             };
-            let sw: f32 = if edge.get_style() == MermaidEdgeStyle::Thick {
-                2.6
-            } else {
-                1.6
+            let sw: f32 = match style {
+                MermaidEdgeStyle::Thick
+                | MermaidEdgeStyle::ThickPlain
+                | MermaidEdgeStyle::ThickBidir => 2.6,
+                _ => 1.6,
             };
-            let marker: &str = if edge.get_style() == MermaidEdgeStyle::Plain {
-                ""
-            } else {
-                MERMAID_SVG_MARKER_ATTR
+            let marker_start: &str = match style {
+                MermaidEdgeStyle::Bidir
+                | MermaidEdgeStyle::DashedBidir
+                | MermaidEdgeStyle::ThickBidir => MERMAID_SVG_MARKER_START_ATTR,
+                MermaidEdgeStyle::CircleBoth => MERMAID_SVG_MARKER_CIRCLE_START,
+                MermaidEdgeStyle::CrossBoth => MERMAID_SVG_MARKER_CROSS_START,
+                _ => "",
+            };
+            let marker_end: &str = match style {
+                MermaidEdgeStyle::Plain
+                | MermaidEdgeStyle::DashedPlain
+                | MermaidEdgeStyle::ThickPlain => "",
+                MermaidEdgeStyle::CircleEnd | MermaidEdgeStyle::CircleBoth => {
+                    MERMAID_SVG_MARKER_CIRCLE_END
+                }
+                MermaidEdgeStyle::CrossEnd
+                | MermaidEdgeStyle::CrossBoth
+                | MermaidEdgeStyle::CrossArrow
+                | MermaidEdgeStyle::DashedCrossArrow => MERMAID_SVG_MARKER_CROSS_END,
+                _ => MERMAID_SVG_MARKER_ATTR,
             };
             let _: fmt::Result = write!(
                 out,
-                "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"{sw:.1}\"{dash}{marker}/>"
+                "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"{sw:.1}\"{dash}{marker_start}{marker_end}/>"
             );
             let lbl: &str = edge.get_label().trim();
             if !lbl.is_empty() {
@@ -1996,7 +2289,11 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
         let (rx, ry, rw, rh): (f32, f32, f32, f32) = rects[idx];
         let cx: f32 = rx + rw * 0.5;
         let cy: f32 = ry + rh * 0.5;
-        let accent: &str = MERMAID_SVG_PALETTE[idx % MERMAID_SVG_PALETTE.len()];
+        let default_accent: &str = MERMAID_SVG_PALETTE[idx % MERMAID_SVG_PALETTE.len()];
+        let fill: String = safe_svg_color(node.try_get_fill().as_ref(), MERMAID_SVG_VAR_MUTED);
+        let stroke: String = safe_svg_color(node.try_get_stroke().as_ref(), default_accent);
+        let text_col: String =
+            safe_svg_color(node.try_get_text_color().as_ref(), MERMAID_SVG_VAR_FG);
         match node.get_shape() {
             MermaidNodeShape::StateStart => {
                 let _: fmt::Result = write!(
@@ -2010,46 +2307,165 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
                     "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"10\" fill=\"none\" stroke=\"var(--fg)\" stroke-width=\"2\"/><circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"5.5\" fill=\"var(--fg)\"/>"
                 );
             }
+            MermaidNodeShape::ForkJoin => {
+                let _: fmt::Result = write!(
+                    out,
+                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"4\" fill=\"var(--fg)\"/>"
+                );
+            }
             MermaidNodeShape::Diamond => {
                 let _: fmt::Result = write!(
                     out,
-                    "<polygon points=\"{cx:.1},{ry:.1} {:.1},{cy:.1} {cx:.1},{:.1} {rx:.1},{cy:.1}\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.8\"/>",
+                    "<polygon points=\"{cx:.1},{ry:.1} {:.1},{cy:.1} {cx:.1},{:.1} {rx:.1},{cy:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>",
                     rx + rw,
                     ry + rh
+                );
+            }
+            MermaidNodeShape::Hexagon => {
+                let ins: f32 = 14.0;
+                let _: fmt::Result = write!(
+                    out,
+                    "<polygon points=\"{:.1},{ry:.1} {:.1},{ry:.1} {:.1},{cy:.1} {:.1},{:.1} {:.1},{:.1} {rx:.1},{cy:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>",
+                    rx + ins,
+                    rx + rw - ins,
+                    rx + rw,
+                    rx + rw - ins,
+                    ry + rh,
+                    rx + ins,
+                    ry + rh
+                );
+            }
+            MermaidNodeShape::Parallelogram => {
+                let skew: f32 = 14.0;
+                let _: fmt::Result = write!(
+                    out,
+                    "<polygon points=\"{:.1},{ry:.1} {:.1},{ry:.1} {:.1},{:.1} {rx:.1},{:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>",
+                    rx + skew,
+                    rx + rw,
+                    rx + rw - skew,
+                    ry + rh,
+                    ry + rh
+                );
+            }
+            MermaidNodeShape::ParallelogramAlt => {
+                let skew: f32 = 14.0;
+                let _: fmt::Result = write!(
+                    out,
+                    "<polygon points=\"{rx:.1},{ry:.1} {:.1},{ry:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>",
+                    rx + rw - skew,
+                    rx + rw,
+                    ry + rh,
+                    rx + skew,
+                    ry + rh
+                );
+            }
+            MermaidNodeShape::Trapezoid => {
+                let ins: f32 = 14.0;
+                let _: fmt::Result = write!(
+                    out,
+                    "<polygon points=\"{:.1},{ry:.1} {:.1},{ry:.1} {:.1},{:.1} {rx:.1},{:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>",
+                    rx + ins,
+                    rx + rw - ins,
+                    rx + rw,
+                    ry + rh,
+                    ry + rh
+                );
+            }
+            MermaidNodeShape::TrapezoidAlt => {
+                let ins: f32 = 14.0;
+                let _: fmt::Result = write!(
+                    out,
+                    "<polygon points=\"{rx:.1},{ry:.1} {:.1},{ry:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>",
+                    rx + rw,
+                    rx + rw - ins,
+                    ry + rh,
+                    rx + ins,
+                    ry + rh
+                );
+            }
+            MermaidNodeShape::Asymmetric => {
+                let notch: f32 = 12.0;
+                let _: fmt::Result = write!(
+                    out,
+                    "<polygon points=\"{rx:.1},{ry:.1} {:.1},{ry:.1} {:.1},{:.1} {rx:.1},{:.1} {:.1},{cy:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>",
+                    rx + rw,
+                    rx + rw,
+                    ry + rh,
+                    ry + rh,
+                    rx + notch
                 );
             }
             MermaidNodeShape::Circle => {
                 let r: f32 = rw.min(rh) * 0.5;
                 let _: fmt::Result = write!(
                     out,
-                    "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{r:.1}\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.8\"/>"
+                    "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{r:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>"
+                );
+            }
+            MermaidNodeShape::DoubleCircle => {
+                let r: f32 = rw.min(rh) * 0.5;
+                let r_in: f32 = (r - 4.5).max(4.0);
+                let _: fmt::Result = write!(
+                    out,
+                    "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{r:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/><circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{r_in:.1}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"1.4\"/>"
+                );
+            }
+            MermaidNodeShape::Subroutine => {
+                let _: fmt::Result = write!(
+                    out,
+                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"4\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/><line x1=\"{:.1}\" y1=\"{ry:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{stroke}\" stroke-width=\"1.4\"/><line x1=\"{:.1}\" y1=\"{ry:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{stroke}\" stroke-width=\"1.4\"/>",
+                    rx + 9.0,
+                    rx + 9.0,
+                    ry + rh,
+                    rx + rw - 9.0,
+                    rx + rw - 9.0,
+                    ry + rh
+                );
+            }
+            MermaidNodeShape::Cylinder => {
+                let rx_e: f32 = rw * 0.5;
+                let ry_e: f32 = 7.0;
+                let body_y: f32 = ry + ry_e;
+                let body_h: f32 = (rh - ry_e * 2.0).max(12.0);
+                let bot_y: f32 = body_y + body_h;
+                let _: fmt::Result = write!(
+                    out,
+                    "<path d=\"M {rx:.1} {body_y:.1} L {rx:.1} {bot_y:.1} A {rx_e:.1} {ry_e:.1} 0 0 0 {:.1} {bot_y:.1} L {:.1} {body_y:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/><ellipse cx=\"{cx:.1}\" cy=\"{body_y:.1}\" rx=\"{rx_e:.1}\" ry=\"{ry_e:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>",
+                    rx + rw,
+                    rx + rw
                 );
             }
             MermaidNodeShape::Stadium => {
                 let rad: f32 = rh * 0.5;
                 let _: fmt::Result = write!(
                     out,
-                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"{rad:.1}\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.8\"/>"
+                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"{rad:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>"
                 );
             }
             MermaidNodeShape::Rounded => {
                 let _: fmt::Result = write!(
                     out,
-                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"10\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.8\"/>"
+                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"10\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>"
+                );
+            }
+            MermaidNodeShape::Note => {
+                let _: fmt::Result = write!(
+                    out,
+                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"5\" fill=\"{fill}\" stroke=\"var(--warn)\" stroke-width=\"1.5\" stroke-dasharray=\"4 2\"/>"
                 );
             }
             MermaidNodeShape::Box => {
                 let _: fmt::Result = write!(
                     out,
-                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"5\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.8\"/>"
+                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"5\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>"
                 );
             }
         }
         let lbl: &str = node.get_label().trim();
-        if !lbl.is_empty() {
+        if !lbl.is_empty() && !matches!(node.get_shape(), MermaidNodeShape::ForkJoin) {
             let _: fmt::Result = write!(
                 out,
-                "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"var(--fg)\">",
+                "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"{text_col}\">",
                 cy + 4.0
             );
             push_escaped_html(out, lbl);
@@ -2059,7 +2475,7 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
     out.push_str(MERMAID_SVG_CLOSE);
 }
 
-/// Renders a Mermaid `sequenceDiagram` AST as a themed inline SVG.
+/// Renders a Mermaid `sequenceDiagram` AST as a themed inline SVG supporting actors, autonumbering, activations, notes, and nested control blocks.
 ///
 /// # Arguments
 ///
@@ -2071,15 +2487,15 @@ fn render_mermaid_sequence_svg(seq: &MermaidSequence, out: &mut String) {
         return;
     }
     let col_w: f32 = 176.0;
-    let pad: f32 = 24.0;
+    let pad: f32 = 28.0;
     let box_w: f32 = 132.0;
-    let box_h: f32 = 34.0;
+    let box_h: f32 = 38.0;
     let row_h: f32 = 44.0;
     let msg_count: usize = seq.get_messages().len();
-    let svg_w: f32 = ((p_count as f32) * col_w + pad * 2.0).max(380.0);
+    let svg_w: f32 = ((p_count as f32) * col_w + pad * 2.0).max(400.0);
     let top_y: f32 = pad;
     let life_top: f32 = top_y + box_h;
-    let life_bot: f32 = life_top + 22.0 + (msg_count as f32) * row_h + 18.0;
+    let life_bot: f32 = life_top + 28.0 + (msg_count as f32) * row_h + 22.0;
     let svg_h: f32 = life_bot + box_h + pad;
     let _: fmt::Result = write!(
         out,
@@ -2091,28 +2507,124 @@ fn render_mermaid_sequence_svg(seq: &MermaidSequence, out: &mut String) {
         let cx: f32 = pad + (idx as f32) * col_w + col_w * 0.5;
         centers.push(cx);
         let accent: &str = MERMAID_SVG_PALETTE[idx % MERMAID_SVG_PALETTE.len()];
+        let is_actor: bool = seq.get_actor_flags().get(idx).copied().unwrap_or(false);
         let _: fmt::Result = write!(
             out,
             "<line x1=\"{cx:.1}\" y1=\"{life_top:.1}\" x2=\"{cx:.1}\" y2=\"{life_bot:.1}\" stroke=\"var(--border)\" stroke-width=\"1.4\" stroke-dasharray=\"5 4\"/>"
         );
         for by in [top_y, life_bot].into_iter() {
-            let bx: f32 = cx - box_w * 0.5;
-            let _: fmt::Result = write!(
-                out,
-                "<rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"{box_w:.1}\" height=\"{box_h:.1}\" rx=\"7\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.6\"/><text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"var(--fg)\">",
-                by + 21.0
-            );
-            push_escaped_html(out, label);
-            out.push_str(SVG_TEXT_CLOSE);
+            if is_actor {
+                let head_y: f32 = by + 8.0;
+                let _: fmt::Result = write!(
+                    out,
+                    "<circle cx=\"{cx:.1}\" cy=\"{head_y:.1}\" r=\"5\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.6\"/><path d=\"M {cx:.1} {:.1} L {cx:.1} {:.1} M {:.1} {:.1} L {:.1} {:.1} M {cx:.1} {:.1} L {:.1} {:.1} M {cx:.1} {:.1} L {:.1} {:.1}\" stroke=\"{accent}\" stroke-width=\"1.5\" fill=\"none\"/><text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"600\" fill=\"var(--fg)\">",
+                    head_y + 5.0,
+                    head_y + 15.0,
+                    cx - 8.0,
+                    head_y + 9.0,
+                    cx + 8.0,
+                    head_y + 9.0,
+                    head_y + 15.0,
+                    cx - 6.0,
+                    head_y + 22.0,
+                    head_y + 15.0,
+                    cx + 6.0,
+                    head_y + 22.0,
+                    by + 36.0
+                );
+                push_escaped_html(out, label);
+                out.push_str(SVG_TEXT_CLOSE);
+            } else {
+                let bx: f32 = cx - box_w * 0.5;
+                let _: fmt::Result = write!(
+                    out,
+                    "<rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"{box_w:.1}\" height=\"{box_h:.1}\" rx=\"7\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.6\"/><text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"var(--fg)\">",
+                    by + 23.0
+                );
+                push_escaped_html(out, label);
+                out.push_str(SVG_TEXT_CLOSE);
+            }
         }
     }
+    for blk in seq.get_blocks().iter() {
+        let inset: f32 = 12.0 + (blk.get_depth() as f32) * 8.0;
+        let bx: f32 = inset;
+        let bw: f32 = (svg_w - inset * 2.0).max(80.0);
+        let by: f32 = life_top + 12.0 + (blk.get_start_row() as f32) * row_h;
+        let bh: f32 =
+            ((blk.get_end_row().saturating_sub(blk.get_start_row()) + 1) as f32) * row_h + 16.0;
+        let kw: &str = match blk.get_kind() {
+            MermaidSeqBlockKind::Loop => "loop",
+            MermaidSeqBlockKind::Alt => "alt",
+            MermaidSeqBlockKind::Opt => "opt",
+            MermaidSeqBlockKind::Par => "par",
+            MermaidSeqBlockKind::Critical => "critical",
+            MermaidSeqBlockKind::Break => "break",
+            MermaidSeqBlockKind::Rect => "rect",
+        };
+        let _: fmt::Result = write!(
+            out,
+            "<rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"{bw:.1}\" height=\"{bh:.1}\" rx=\"6\" fill=\"var(--muted)\" fill-opacity=\"0.28\" stroke=\"var(--important)\" stroke-width=\"1.2\" stroke-dasharray=\"4 3\"/><rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"58\" height=\"18\" rx=\"4\" fill=\"var(--important)\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"700\" fill=\"#ffffff\">{kw}</text>",
+            bx + 29.0,
+            by + 12.5
+        );
+        if !blk.get_label().is_empty() {
+            let _: fmt::Result = write!(
+                out,
+                "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10.5\" font-weight=\"600\" fill=\"var(--muted-fg)\">[",
+                bx + 66.0,
+                by + 13.0
+            );
+            push_escaped_html(out, blk.get_label());
+            out.push_str(SVG_BRACKET_TEXT_CLOSE);
+        }
+        for div in blk.get_dividers().iter() {
+            let dy: f32 = life_top + 14.0 + (div.get_row_idx() as f32) * row_h;
+            let _: fmt::Result = write!(
+                out,
+                "<line x1=\"{bx:.1}\" y1=\"{dy:.1}\" x2=\"{:.1}\" y2=\"{dy:.1}\" stroke=\"var(--important)\" stroke-width=\"1\" stroke-dasharray=\"4 3\"/>",
+                bx + bw
+            );
+            if !div.get_label().is_empty() {
+                let _: fmt::Result = write!(
+                    out,
+                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10\" fill=\"var(--muted-fg)\">[",
+                    bx + 10.0,
+                    dy + 12.0
+                );
+                push_escaped_html(out, div.get_label());
+                out.push_str(SVG_BRACKET_TEXT_CLOSE);
+            }
+        }
+    }
+    for act in seq.get_activations().iter() {
+        if let Some(&cx) = centers.get(act.get_participant_idx()) {
+            let ay: f32 = life_top + 24.0 + (act.get_start_row() as f32) * row_h;
+            let ah: f32 =
+                ((act.get_end_row().saturating_sub(act.get_start_row()) + 1) as f32) * row_h;
+            let _: fmt::Result = write!(
+                out,
+                "<rect x=\"{:.1}\" y=\"{ay:.1}\" width=\"10\" height=\"{ah:.1}\" rx=\"2\" fill=\"var(--link)\" fill-opacity=\"0.35\" stroke=\"var(--link)\" stroke-width=\"1.2\"/>",
+                cx - 5.0
+            );
+        }
+    }
+    let mut seq_num: usize = 0;
     for (idx, msg) in seq.get_messages().iter().enumerate() {
-        let y: f32 = life_top + 28.0 + (idx as f32) * row_h;
+        let y: f32 = life_top + 32.0 + (idx as f32) * row_h;
         let x1: f32 = centers.get(msg.get_from_idx()).copied().unwrap_or(pad);
         let x2: f32 = centers.get(msg.get_to_idx()).copied().unwrap_or(pad);
         if msg.get_is_note() {
-            let nx: f32 = x1.min(x2) - 48.0;
-            let nw: f32 = (x2 - x1).abs().max(96.0) + 96.0;
+            let nw: f32 = ((msg.get_text().chars().count() as f32) * 7.2 + 28.0)
+                .max((x2 - x1).abs() + 72.0)
+                .clamp(112.0, svg_w - 24.0);
+            let nx: f32 = match msg.get_note_placement() {
+                MermaidSeqNotePlacement::LeftOf => (x1 - nw - 12.0).max(8.0),
+                MermaidSeqNotePlacement::RightOf => (x1 + 12.0).min(svg_w - nw - 8.0),
+                MermaidSeqNotePlacement::Over => {
+                    ((x1 + x2) * 0.5 - nw * 0.5).clamp(8.0, svg_w - nw - 8.0)
+                }
+            };
             let _: fmt::Result = write!(
                 out,
                 "<rect x=\"{nx:.1}\" y=\"{:.1}\" width=\"{nw:.1}\" height=\"26\" rx=\"5\" fill=\"var(--muted)\" stroke=\"var(--warn)\" stroke-width=\"1.4\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11.5\" fill=\"var(--fg)\">",
@@ -2123,16 +2635,47 @@ fn render_mermaid_sequence_svg(seq: &MermaidSequence, out: &mut String) {
             push_escaped_html(out, msg.get_text());
             out.push_str(SVG_TEXT_CLOSE);
         } else {
-            let dash: &str = match msg.get_style() {
-                MermaidEdgeStyle::Dashed => MERMAID_SVG_DASH_ATTR,
+            seq_num += 1;
+            let style: MermaidEdgeStyle = msg.get_style();
+            let dash: &str = match style {
+                MermaidEdgeStyle::Dashed
+                | MermaidEdgeStyle::DashedOpenArrow
+                | MermaidEdgeStyle::DashedAsyncArrow
+                | MermaidEdgeStyle::DashedCrossArrow => MERMAID_SVG_DASH_ATTR,
                 _ => "",
             };
-            let _: fmt::Result = write!(
-                out,
-                "<line x1=\"{x1:.1}\" y1=\"{y:.1}\" x2=\"{x2:.1}\" y2=\"{y:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"1.6\"{dash} marker-end=\"url(#euv-m-arrow)\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"500\" fill=\"var(--fg)\">",
-                (x1 + x2) * 0.5,
-                y - 7.0
-            );
+            let marker: &str = match style {
+                MermaidEdgeStyle::CrossArrow | MermaidEdgeStyle::DashedCrossArrow => {
+                    MERMAID_SVG_MARKER_CROSS_END
+                }
+                MermaidEdgeStyle::OpenArrow | MermaidEdgeStyle::DashedOpenArrow => "",
+                _ => MERMAID_SVG_MARKER_ATTR,
+            };
+            if msg.get_from_idx() == msg.get_to_idx() {
+                let loop_w: f32 = 34.0;
+                let _: fmt::Result = write!(
+                    out,
+                    "<path d=\"M {x1:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1} L {x1:.1} {:.1}\" fill=\"none\" stroke=\"var(--muted-fg)\" stroke-width=\"1.6\"{dash}{marker}/><text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11.5\" font-weight=\"500\" fill=\"var(--fg)\">",
+                    y - 8.0,
+                    x1 + loop_w,
+                    y - 8.0,
+                    x1 + loop_w,
+                    y + 10.0,
+                    y + 10.0,
+                    x1 + loop_w + 6.0,
+                    y + 3.0
+                );
+            } else {
+                let _: fmt::Result = write!(
+                    out,
+                    "<line x1=\"{x1:.1}\" y1=\"{y:.1}\" x2=\"{x2:.1}\" y2=\"{y:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"1.6\"{dash}{marker}/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"500\" fill=\"var(--fg)\">",
+                    (x1 + x2) * 0.5,
+                    y - 7.0
+                );
+            }
+            if seq.get_autonumber() {
+                let _: fmt::Result = write!(out, "{seq_num}. ");
+            }
             push_escaped_html(out, msg.get_text());
             out.push_str(SVG_TEXT_CLOSE);
         }
@@ -2140,7 +2683,7 @@ fn render_mermaid_sequence_svg(seq: &MermaidSequence, out: &mut String) {
     out.push_str(MERMAID_SVG_CLOSE);
 }
 
-/// Renders a Mermaid `classDiagram` AST as a themed inline SVG.
+/// Renders a Mermaid `classDiagram` AST as a themed inline SVG with stereotypes and UML relationship markers.
 ///
 /// # Arguments
 ///
@@ -2152,15 +2695,20 @@ fn render_mermaid_class_svg(cls: &MermaidClassDiagram, out: &mut String) {
         return;
     }
     let pad: f32 = 24.0;
-    let gap: f32 = 28.0;
-    let box_w: f32 = 180.0;
-    let mut max_h: f32 = 64.0;
+    let gap: f32 = 44.0;
+    let box_w: f32 = 188.0;
+    let mut max_h: f32 = 68.0;
     for c in cls.get_classes().iter() {
-        let h: f32 = 34.0 + (c.get_members().len() as f32) * 18.0 + 12.0;
+        let extra: f32 = if c.get_stereotype().is_empty() {
+            0.0
+        } else {
+            16.0
+        };
+        let h: f32 = 34.0 + extra + (c.get_members().len() as f32) * 18.0 + 12.0;
         max_h = max_h.max(h);
     }
     let svg_w: f32 = pad * 2.0 + (count as f32) * box_w + (count.saturating_sub(1) as f32) * gap;
-    let svg_h: f32 = pad * 2.0 + max_h + 24.0;
+    let svg_h: f32 = pad * 2.0 + max_h + 28.0;
     let _: fmt::Result = write!(
         out,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {svg_w:.1} {svg_h:.1}\" width=\"{svg_w:.0}\" height=\"{svg_h:.0}\" role=\"img\" aria-label=\"Mermaid class diagram\">"
@@ -2169,17 +2717,33 @@ fn render_mermaid_class_svg(cls: &MermaidClassDiagram, out: &mut String) {
     let mut pos_map: HashMap<&str, (f32, f32, f32)> = HashMap::with_capacity(count);
     for (idx, c) in cls.get_classes().iter().enumerate() {
         let x: f32 = pad + (idx as f32) * (box_w + gap);
-        let h: f32 = 34.0 + (c.get_members().len() as f32) * 18.0 + 12.0;
+        let has_stereo: bool = !c.get_stereotype().is_empty();
+        let header_h: f32 = if has_stereo { 46.0 } else { 30.0 };
+        let h: f32 = header_h + (c.get_members().len() as f32) * 18.0 + 16.0;
         let _: Option<(f32, f32, f32)> = pos_map.insert(c.get_name().as_str(), (x, pad, h));
         let accent: &str = MERMAID_SVG_PALETTE[idx % MERMAID_SVG_PALETTE.len()];
         let _: fmt::Result = write!(
             out,
-            "<rect x=\"{x:.1}\" y=\"{pad:.1}\" width=\"{box_w:.1}\" height=\"{h:.1}\" rx=\"7\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.6\"/><line x1=\"{x:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"var(--border)\" stroke-width=\"1\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"700\" fill=\"var(--fg)\">",
-            pad + 30.0,
+            "<rect x=\"{x:.1}\" y=\"{pad:.1}\" width=\"{box_w:.1}\" height=\"{h:.1}\" rx=\"7\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.6\"/><line x1=\"{x:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"var(--border)\" stroke-width=\"1\"/>",
+            pad + header_h,
             x + box_w,
-            pad + 30.0,
-            x + box_w * 0.5,
-            pad + 20.0
+            pad + header_h
+        );
+        if has_stereo {
+            let _: fmt::Result = write!(
+                out,
+                "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10\" font-style=\"italic\" fill=\"{accent}\">&lt;&lt;",
+                x + box_w * 0.5,
+                pad + 15.0
+            );
+            push_escaped_html(out, c.get_stereotype());
+            out.push_str("&gt;&gt;</text>");
+        }
+        let name_y: f32 = if has_stereo { pad + 34.0 } else { pad + 20.0 };
+        let _: fmt::Result = write!(
+            out,
+            "<text x=\"{:.1}\" y=\"{name_y:.1}\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"700\" fill=\"var(--fg)\">",
+            x + box_w * 0.5
         );
         push_escaped_html(out, c.get_name());
         out.push_str(SVG_TEXT_CLOSE);
@@ -2188,7 +2752,7 @@ fn render_mermaid_class_svg(cls: &MermaidClassDiagram, out: &mut String) {
                 out,
                 "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" fill=\"var(--muted-fg)\">",
                 x + 10.0,
-                pad + 48.0 + (mi as f32) * 18.0
+                pad + header_h + 18.0 + (mi as f32) * 18.0
             );
             push_escaped_html(out, mem);
             out.push_str(SVG_TEXT_CLOSE);
@@ -2201,18 +2765,80 @@ fn render_mermaid_class_svg(cls: &MermaidClassDiagram, out: &mut String) {
         ) {
             let sx: f32 = if x2 >= x1 { x1 + box_w } else { x1 };
             let tx: f32 = if x2 >= x1 { x2 } else { x2 + box_w };
+            let sy: f32 = y1 + h1 * 0.5;
+            let ty: f32 = y2 + h2 * 0.5;
+            let dash: &str = match rel.get_style() {
+                MermaidEdgeStyle::Dashed | MermaidEdgeStyle::DashedPlain => MERMAID_SVG_DASH_ATTR,
+                _ => "",
+            };
+            let (m_start, m_end): (&str, &str) = match rel.get_rel_kind() {
+                MermaidClassRelKind::Inheritance | MermaidClassRelKind::Realization => {
+                    ("", MERMAID_SVG_MARKER_INHERIT_END)
+                }
+                MermaidClassRelKind::Composition => (MERMAID_SVG_MARKER_COMP_START, ""),
+                MermaidClassRelKind::Aggregation => (MERMAID_SVG_MARKER_AGGR_START, ""),
+                MermaidClassRelKind::Link => ("", ""),
+                MermaidClassRelKind::Association | MermaidClassRelKind::Dependency => {
+                    ("", MERMAID_SVG_MARKER_ATTR)
+                }
+            };
             let _: fmt::Result = write!(
                 out,
-                "<line x1=\"{sx:.1}\" y1=\"{:.1}\" x2=\"{tx:.1}\" y2=\"{:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"1.5\" marker-end=\"url(#euv-m-arrow)\"/>",
-                y1 + h1 * 0.5,
-                y2 + h2 * 0.5
+                "<line x1=\"{sx:.1}\" y1=\"{sy:.1}\" x2=\"{tx:.1}\" y2=\"{ty:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"1.5\"{dash}{m_start}{m_end}/>"
             );
+            if !rel.get_label().is_empty() {
+                let _: fmt::Result = write!(
+                    out,
+                    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"var(--muted-fg)\">",
+                    (sx + tx) * 0.5,
+                    (sy + ty) * 0.5 - 6.0
+                );
+                push_escaped_html(out, rel.get_label());
+                out.push_str(SVG_TEXT_CLOSE);
+            }
         }
     }
     out.push_str(MERMAID_SVG_CLOSE);
 }
 
-/// Renders a Mermaid `erDiagram` AST as a themed inline SVG.
+/// Renders an ER crow's-foot cardinality glyph at endpoint `(ex, ey)` pointing inward along `dir_x`.
+///
+/// # Arguments
+///
+/// - `&str` - Cardinality token (e.g. `"||"`, `"o{"`, `"|{"`, `"o|"`).
+/// - `f32` - Endpoint X coordinate adjacent to the entity edge.
+/// - `f32` - Endpoint Y coordinate.
+/// - `f32` - Unit horizontal direction toward the middle of the connector (`1.0` or `-1.0`).
+/// - `&mut String` - Destination SVG buffer.
+fn render_er_card_svg(card: &str, ex: f32, ey: f32, dir_x: f32, out: &mut String) {
+    let inner_x: f32 = ex + dir_x * 11.0;
+    if card.contains('{') || card.contains('}') {
+        let _: fmt::Result = write!(
+            out,
+            "<path d=\"M {inner_x:.1} {ey:.1} L {ex:.1} {:.1} M {inner_x:.1} {ey:.1} L {ex:.1} {:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"1.4\" fill=\"none\"/>",
+            ey - 6.0,
+            ey + 6.0
+        );
+    }
+    if card.contains('o') {
+        let _: fmt::Result = write!(
+            out,
+            "<circle cx=\"{:.1}\" cy=\"{ey:.1}\" r=\"3.5\" fill=\"var(--card)\" stroke=\"var(--muted-fg)\" stroke-width=\"1.4\"/>",
+            ex + dir_x * 13.0
+        );
+    }
+    if card.contains('|') {
+        let bar_x: f32 = ex + dir_x * 6.0;
+        let _: fmt::Result = write!(
+            out,
+            "<line x1=\"{bar_x:.1}\" y1=\"{:.1}\" x2=\"{bar_x:.1}\" y2=\"{:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"1.5\"/>",
+            ey - 6.0,
+            ey + 6.0
+        );
+    }
+}
+
+/// Renders a Mermaid `erDiagram` AST as a themed inline SVG with typed entity fields and crow's-foot cardinality connectors.
 ///
 /// # Arguments
 ///
@@ -2224,15 +2850,15 @@ fn render_mermaid_er_svg(er: &MermaidErDiagram, out: &mut String) {
         return;
     }
     let pad: f32 = 24.0;
-    let gap: f32 = 52.0;
-    let box_w: f32 = 160.0;
+    let gap: f32 = 72.0;
+    let box_w: f32 = 176.0;
     let mut max_h: f32 = 56.0;
     for ent in er.get_entities().iter() {
-        let h: f32 = 34.0 + (ent.get_attributes().len() as f32) * 18.0 + 10.0;
+        let h: f32 = 34.0 + (ent.get_attributes().len() as f32) * 18.0 + 12.0;
         max_h = max_h.max(h);
     }
     let svg_w: f32 = pad * 2.0 + (count as f32) * box_w + (count.saturating_sub(1) as f32) * gap;
-    let svg_h: f32 = pad * 2.0 + max_h + 16.0;
+    let svg_h: f32 = pad * 2.0 + max_h + 20.0;
     let _: fmt::Result = write!(
         out,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {svg_w:.1} {svg_h:.1}\" width=\"{svg_w:.0}\" height=\"{svg_h:.0}\" role=\"img\" aria-label=\"Mermaid ER diagram\">"
@@ -2240,23 +2866,33 @@ fn render_mermaid_er_svg(er: &MermaidErDiagram, out: &mut String) {
     let mut pos_map: HashMap<&str, (f32, f32, f32)> = HashMap::with_capacity(count);
     for (idx, ent) in er.get_entities().iter().enumerate() {
         let x: f32 = pad + (idx as f32) * (box_w + gap);
-        let h: f32 = 34.0 + (ent.get_attributes().len() as f32) * 18.0 + 10.0;
+        let h: f32 = 34.0 + (ent.get_attributes().len() as f32) * 18.0 + 12.0;
         let _: Option<(f32, f32, f32)> = pos_map.insert(ent.get_name().as_str(), (x, pad, h));
         let accent: &str = MERMAID_SVG_PALETTE[idx % MERMAID_SVG_PALETTE.len()];
         let _: fmt::Result = write!(
             out,
-            "<rect x=\"{x:.1}\" y=\"{pad:.1}\" width=\"{box_w:.1}\" height=\"{h:.1}\" rx=\"6\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.6\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"700\" fill=\"var(--fg)\">",
+            "<rect x=\"{x:.1}\" y=\"{pad:.1}\" width=\"{box_w:.1}\" height=\"{h:.1}\" rx=\"6\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.6\"/><line x1=\"{x:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"var(--border)\" stroke-width=\"1\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"700\" fill=\"var(--fg)\">",
+            pad + 28.0,
+            x + box_w,
+            pad + 28.0,
             x + box_w * 0.5,
-            pad + 21.0
+            pad + 19.0
         );
         push_escaped_html(out, ent.get_name());
         out.push_str(SVG_TEXT_CLOSE);
         for (ai, attr) in ent.get_attributes().iter().enumerate() {
+            let is_key: bool = attr.contains(" PK") || attr.contains(" FK") || attr.contains(" UK");
+            let col: &str = if is_key {
+                MERMAID_SVG_VAR_FG
+            } else {
+                MERMAID_SVG_VAR_MUTED_FG
+            };
+            let fw: &str = if is_key { "600" } else { "400" };
             let _: fmt::Result = write!(
                 out,
-                "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" fill=\"var(--muted-fg)\">",
+                "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" font-weight=\"{fw}\" fill=\"{col}\">",
                 x + 10.0,
-                pad + 44.0 + (ai as f32) * 18.0
+                pad + 46.0 + (ai as f32) * 18.0
             );
             push_escaped_html(out, attr);
             out.push_str(SVG_TEXT_CLOSE);
@@ -2267,20 +2903,29 @@ fn render_mermaid_er_svg(er: &MermaidErDiagram, out: &mut String) {
             pos_map.get(rel.get_left().as_str()),
             pos_map.get(rel.get_right().as_str()),
         ) {
-            let sx: f32 = if x2 >= x1 { x1 + box_w } else { x1 };
-            let tx: f32 = if x2 >= x1 { x2 } else { x2 + box_w };
+            let ltr: bool = x2 >= x1;
+            let sx: f32 = if ltr { x1 + box_w } else { x1 };
+            let tx: f32 = if ltr { x2 } else { x2 + box_w };
             let sy: f32 = y1 + h1 * 0.5;
             let ty: f32 = y2 + h2 * 0.5;
+            let dash: &str = if rel.get_dashed() {
+                MERMAID_SVG_DASH_ATTR
+            } else {
+                ""
+            };
             let _: fmt::Result = write!(
                 out,
-                "<line x1=\"{sx:.1}\" y1=\"{sy:.1}\" x2=\"{tx:.1}\" y2=\"{ty:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"1.5\"/>"
+                "<line x1=\"{sx:.1}\" y1=\"{sy:.1}\" x2=\"{tx:.1}\" y2=\"{ty:.1}\" stroke=\"var(--muted-fg)\" stroke-width=\"1.5\"{dash}/>"
             );
+            let dir_s: f32 = if ltr { 1.0 } else { -1.0 };
+            render_er_card_svg(rel.get_left_card(), sx, sy, dir_s, out);
+            render_er_card_svg(rel.get_right_card(), tx, ty, -dir_s, out);
             if !rel.get_label().is_empty() {
                 let _: fmt::Result = write!(
                     out,
                     "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"var(--muted-fg)\">",
                     (sx + tx) * 0.5,
-                    (sy + ty) * 0.5 - 6.0
+                    (sy + ty) * 0.5 - 7.0
                 );
                 push_escaped_html(out, rel.get_label());
                 out.push_str(SVG_TEXT_CLOSE);
@@ -2365,7 +3010,7 @@ fn render_mermaid_pie_svg(pie: &MermaidPieChart, out: &mut String) {
     out.push_str(MERMAID_SVG_CLOSE);
 }
 
-/// Renders a Mermaid `gantt` chart AST as a themed inline SVG timeline.
+/// Renders a Mermaid `gantt` chart AST as a themed inline SVG timeline including milestone diamonds.
 ///
 /// # Arguments
 ///
@@ -2409,6 +3054,7 @@ fn render_mermaid_gantt_svg(gantt: &MermaidGanttChart, out: &mut String) {
             MermaidGanttStatus::Done => MERMAID_SVG_VAR_TIP,
             MermaidGanttStatus::Active => MERMAID_SVG_VAR_LINK,
             MermaidGanttStatus::Critical => MERMAID_SVG_VAR_DANGER,
+            MermaidGanttStatus::Milestone => MERMAID_SVG_VAR_WARN,
             MermaidGanttStatus::Normal => MERMAID_SVG_VAR_IMPORTANT,
         };
         let _: fmt::Result = write!(
@@ -2418,11 +3064,356 @@ fn render_mermaid_gantt_svg(gantt: &MermaidGanttChart, out: &mut String) {
             y + 15.0
         );
         push_escaped_html(out, task.get_label());
+        out.push_str(SVG_TEXT_CLOSE);
+        if task.get_status() == MermaidGanttStatus::Milestone {
+            let cy: f32 = y + 11.0;
+            let _: fmt::Result = write!(
+                out,
+                "<polygon points=\"{bx:.1},{:.1} {:.1},{cy:.1} {bx:.1},{:.1} {:.1},{cy:.1}\" fill=\"{fill}\"/>",
+                cy - 8.0,
+                bx + 8.0,
+                cy + 8.0,
+                bx - 8.0
+            );
+        } else {
+            let _: fmt::Result = write!(
+                out,
+                "<rect x=\"{bx:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"18\" rx=\"5\" fill=\"{fill}\"/>",
+                y + 2.0
+            );
+        }
+    }
+    out.push_str(MERMAID_SVG_CLOSE);
+}
+
+/// Renders a Mermaid `timeline` diagram AST as a horizontal milestone inline SVG.
+///
+/// # Arguments
+///
+/// - `&MermaidTimeline` - Parsed timeline diagram.
+/// - `&mut String` - Destination HTML/SVG buffer.
+fn render_mermaid_timeline_svg(tl: &MermaidTimeline, out: &mut String) {
+    let count: usize = tl.get_events().len();
+    if count == 0 {
+        return;
+    }
+    let has_title: bool = !tl.get_title().is_empty();
+    let top: f32 = if has_title { 44.0 } else { 24.0 };
+    let col_w: f32 = 154.0;
+    let pad: f32 = 24.0;
+    let max_items: usize = tl
+        .get_events()
+        .iter()
+        .map(|ev: &MermaidTimelineEvent| ev.get_items().len())
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let svg_w: f32 = (pad * 2.0 + (count as f32) * col_w).max(380.0);
+    let axis_y: f32 = top + 30.0;
+    let svg_h: f32 = axis_y + 24.0 + (max_items as f32) * 32.0 + 20.0;
+    let _: fmt::Result = write!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {svg_w:.1} {svg_h:.1}\" width=\"{svg_w:.0}\" height=\"{svg_h:.0}\" role=\"img\" aria-label=\"Mermaid timeline\">"
+    );
+    if has_title {
         let _: fmt::Result = write!(
             out,
-            "</text><rect x=\"{bx:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"18\" rx=\"5\" fill=\"{fill}\"/>",
-            y + 2.0
+            "<text x=\"{:.1}\" y=\"22\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"700\" fill=\"var(--fg)\">",
+            svg_w * 0.5
         );
+        push_escaped_html(out, tl.get_title());
+        out.push_str(SVG_TEXT_CLOSE);
+    }
+    let _: fmt::Result = write!(
+        out,
+        "<line x1=\"{pad:.1}\" y1=\"{axis_y:.1}\" x2=\"{:.1}\" y2=\"{axis_y:.1}\" stroke=\"var(--border)\" stroke-width=\"2.5\"/>",
+        svg_w - pad
+    );
+    for (idx, ev) in tl.get_events().iter().enumerate() {
+        let cx: f32 = pad + (idx as f32) * col_w + col_w * 0.5;
+        let accent: &str = MERMAID_SVG_PALETTE[idx % MERMAID_SVG_PALETTE.len()];
+        let _: fmt::Result = write!(
+            out,
+            "<circle cx=\"{cx:.1}\" cy=\"{axis_y:.1}\" r=\"6.5\" fill=\"{accent}\"/><text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"700\" fill=\"var(--fg)\">",
+            axis_y - 12.0
+        );
+        push_escaped_html(out, ev.get_period());
+        out.push_str(SVG_TEXT_CLOSE);
+        for (ii, item) in ev.get_items().iter().enumerate() {
+            let iy: f32 = axis_y + 18.0 + (ii as f32) * 32.0;
+            let bw: f32 = col_w - 18.0;
+            let bx: f32 = cx - bw * 0.5;
+            let _: fmt::Result = write!(
+                out,
+                "<rect x=\"{bx:.1}\" y=\"{iy:.1}\" width=\"{bw:.1}\" height=\"24\" rx=\"5\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.2\"/><text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11\" fill=\"var(--fg)\">",
+                iy + 16.0
+            );
+            push_escaped_html(out, item);
+            out.push_str(SVG_TEXT_CLOSE);
+        }
+    }
+    out.push_str(MERMAID_SVG_CLOSE);
+}
+
+/// Renders a Mermaid `mindmap` AST as an indented horizontal tree inline SVG.
+///
+/// # Arguments
+///
+/// - `&MermaidMindmap` - Parsed mindmap hierarchy.
+/// - `&mut String` - Destination HTML/SVG buffer.
+fn render_mermaid_mindmap_svg(mm: &MermaidMindmap, out: &mut String) {
+    let count: usize = mm.get_nodes().len();
+    if count == 0 {
+        return;
+    }
+    let pad: f32 = 22.0;
+    let row_h: f32 = 34.0;
+    let indent_w: f32 = 44.0;
+    let max_depth: usize = mm
+        .get_nodes()
+        .iter()
+        .map(|node: &MermaidMindmapNode| node.get_depth())
+        .max()
+        .unwrap_or(0);
+    let svg_w: f32 = (pad * 2.0 + (max_depth as f32) * indent_w + 220.0).max(380.0);
+    let svg_h: f32 = pad * 2.0 + (count as f32) * row_h;
+    let _: fmt::Result = write!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {svg_w:.1} {svg_h:.1}\" width=\"{svg_w:.0}\" height=\"{svg_h:.0}\" role=\"img\" aria-label=\"Mermaid mindmap\">"
+    );
+    let mut last_at_depth: Vec<Option<(f32, f32)>> = vec![None; max_depth + 2];
+    for (idx, node) in mm.get_nodes().iter().enumerate() {
+        let d: usize = node.get_depth();
+        let nx: f32 = pad + (d as f32) * indent_w;
+        let ny: f32 = pad + (idx as f32) * row_h;
+        let nw: f32 = ((node.get_label().chars().count() as f32) * 7.4 + 28.0).clamp(84.0, 210.0);
+        let nh: f32 = 26.0;
+        let accent: &str = MERMAID_SVG_PALETTE[d % MERMAID_SVG_PALETTE.len()];
+        if d > 0
+            && let Some((px, py)) = last_at_depth[d - 1]
+        {
+            let _: fmt::Result = write!(
+                out,
+                "<path d=\"M {px:.1} {py:.1} L {px:.1} {:.1} L {nx:.1} {:.1}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.4\"/>",
+                ny + nh * 0.5,
+                ny + nh * 0.5
+            );
+        }
+        let rad: f32 = match node.get_shape() {
+            MermaidNodeShape::Circle
+            | MermaidNodeShape::DoubleCircle
+            | MermaidNodeShape::Stadium => nh * 0.5,
+            MermaidNodeShape::Rounded => 8.0,
+            _ => 4.0,
+        };
+        let _: fmt::Result = write!(
+            out,
+            "<rect x=\"{nx:.1}\" y=\"{ny:.1}\" width=\"{nw:.1}\" height=\"{nh:.1}\" rx=\"{rad:.1}\" fill=\"var(--muted)\" stroke=\"{accent}\" stroke-width=\"1.6\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"600\" fill=\"var(--fg)\">",
+            nx + nw * 0.5,
+            ny + 17.0
+        );
+        push_escaped_html(out, node.get_label());
+        out.push_str(SVG_TEXT_CLOSE);
+        last_at_depth[d] = Some((nx + 14.0, ny + nh));
+    }
+    out.push_str(MERMAID_SVG_CLOSE);
+}
+
+/// Renders a Mermaid `xychart-beta` AST as a Cartesian bar/line inline SVG chart.
+///
+/// # Arguments
+///
+/// - `&MermaidXyChart` - Parsed XY chart.
+/// - `&mut String` - Destination HTML/SVG buffer.
+fn render_mermaid_xychart_svg(xy: &MermaidXyChart, out: &mut String) {
+    let x_count: usize = xy.get_x_labels().len().max(
+        xy.get_series()
+            .iter()
+            .map(|s: &MermaidXySeries| s.get_values().len())
+            .max()
+            .unwrap_or(0),
+    );
+    if x_count == 0 {
+        return;
+    }
+    let has_title: bool = !xy.get_title().is_empty();
+    let top: f32 = if has_title { 38.0 } else { 18.0 };
+    let left: f32 = 54.0;
+    let right: f32 = 22.0;
+    let bottom: f32 = 34.0;
+    let plot_w: f32 = ((x_count as f32) * 56.0).clamp(320.0, 620.0);
+    let plot_h: f32 = 176.0;
+    let svg_w: f32 = left + plot_w + right;
+    let svg_h: f32 = top + plot_h + bottom;
+    let mut y_min: f32 = xy.get_y_min();
+    let mut y_max: f32 = xy.get_y_max();
+    if (y_max - y_min).abs() < 1e-3 {
+        y_min = 0.0;
+        y_max = xy
+            .get_series()
+            .iter()
+            .flat_map(|s: &MermaidXySeries| s.get_values().iter().copied())
+            .fold(1.0_f32, f32::max);
+    }
+    let span: f32 = (y_max - y_min).max(1.0);
+    let _: fmt::Result = write!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {svg_w:.1} {svg_h:.1}\" width=\"{svg_w:.0}\" height=\"{svg_h:.0}\" role=\"img\" aria-label=\"Mermaid XY chart\">"
+    );
+    if has_title {
+        let _: fmt::Result = write!(
+            out,
+            "<text x=\"{:.1}\" y=\"22\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"700\" fill=\"var(--fg)\">",
+            svg_w * 0.5
+        );
+        push_escaped_html(out, xy.get_title());
+        out.push_str(SVG_TEXT_CLOSE);
+    }
+    for step in 0..=4 {
+        let frac: f32 = (step as f32) / 4.0;
+        let gy: f32 = top + plot_h * (1.0 - frac);
+        let tick_val: f32 = y_min + span * frac;
+        let _: fmt::Result = write!(
+            out,
+            "<line x1=\"{left:.1}\" y1=\"{gy:.1}\" x2=\"{:.1}\" y2=\"{gy:.1}\" stroke=\"var(--border)\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" font-size=\"10\" fill=\"var(--muted-fg)\">{tick_val:.0}</text>",
+            left + plot_w,
+            left - 8.0,
+            gy + 3.5
+        );
+    }
+    let slot_w: f32 = plot_w / (x_count as f32);
+    for (si, ser) in xy.get_series().iter().enumerate() {
+        let accent: &str = MERMAID_SVG_PALETTE[si % MERMAID_SVG_PALETTE.len()];
+        if ser.get_is_bar() {
+            let bw: f32 = (slot_w * 0.54).clamp(12.0, 38.0);
+            for (vi, &v) in ser.get_values().iter().enumerate() {
+                let norm: f32 = ((v - y_min) / span).clamp(0.0, 1.0);
+                let bh: f32 = (norm * plot_h).max(2.0);
+                let bx: f32 = left + (vi as f32) * slot_w + (slot_w - bw) * 0.5;
+                let by: f32 = top + plot_h - bh;
+                let _: fmt::Result = write!(
+                    out,
+                    "<rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"{bw:.1}\" height=\"{bh:.1}\" rx=\"4\" fill=\"{accent}\" fill-opacity=\"0.85\"/>"
+                );
+            }
+        } else {
+            let mut pts: String = String::new();
+            for (vi, &v) in ser.get_values().iter().enumerate() {
+                let norm: f32 = ((v - y_min) / span).clamp(0.0, 1.0);
+                let px: f32 = left + (vi as f32) * slot_w + slot_w * 0.5;
+                let py: f32 = top + plot_h - norm * plot_h;
+                if !pts.is_empty() {
+                    pts.push(' ');
+                }
+                let _: fmt::Result = write!(pts, "{px:.1},{py:.1}");
+            }
+            if !pts.is_empty() {
+                let _: fmt::Result = write!(
+                    out,
+                    "<polyline points=\"{pts}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"2.2\"/>"
+                );
+                for (vi, &v) in ser.get_values().iter().enumerate() {
+                    let norm: f32 = ((v - y_min) / span).clamp(0.0, 1.0);
+                    let px: f32 = left + (vi as f32) * slot_w + slot_w * 0.5;
+                    let py: f32 = top + plot_h - norm * plot_h;
+                    let _: fmt::Result = write!(
+                        out,
+                        "<circle cx=\"{px:.1}\" cy=\"{py:.1}\" r=\"3.5\" fill=\"{accent}\"/>"
+                    );
+                }
+            }
+        }
+    }
+    for idx in 0..x_count {
+        let cx: f32 = left + (idx as f32) * slot_w + slot_w * 0.5;
+        let lbl: &str = xy.get_x_labels().get(idx).map(String::as_str).unwrap_or("");
+        let _: fmt::Result = write!(
+            out,
+            "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"var(--muted-fg)\">",
+            top + plot_h + 18.0
+        );
+        push_escaped_html(out, lbl);
+        out.push_str(SVG_TEXT_CLOSE);
+    }
+    out.push_str(MERMAID_SVG_CLOSE);
+}
+
+/// Renders a Mermaid `gitGraph` AST as a multi-lane commit & merge inline SVG.
+///
+/// # Arguments
+///
+/// - `&MermaidGitGraph` - Parsed Git commit graph.
+/// - `&mut String` - Destination HTML/SVG buffer.
+fn render_mermaid_gitgraph_svg(git: &MermaidGitGraph, out: &mut String) {
+    let c_count: usize = git.get_commits().len();
+    let b_count: usize = git.get_branches().len().max(1);
+    if c_count == 0 {
+        return;
+    }
+    let label_w: f32 = 104.0;
+    let step_x: f32 = 64.0;
+    let lane_h: f32 = 44.0;
+    let top: f32 = 24.0;
+    let svg_w: f32 = (label_w + (c_count as f32) * step_x + 40.0).max(380.0);
+    let svg_h: f32 = top + (b_count as f32) * lane_h + 26.0;
+    let _: fmt::Result = write!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {svg_w:.1} {svg_h:.1}\" width=\"{svg_w:.0}\" height=\"{svg_h:.0}\" role=\"img\" aria-label=\"Mermaid gitGraph\">"
+    );
+    for (bi, bname) in git.get_branches().iter().enumerate() {
+        let ly: f32 = top + (bi as f32) * lane_h + lane_h * 0.5;
+        let accent: &str = MERMAID_SVG_PALETTE[bi % MERMAID_SVG_PALETTE.len()];
+        let _: fmt::Result = write!(
+            out,
+            "<line x1=\"{label_w:.1}\" y1=\"{ly:.1}\" x2=\"{:.1}\" y2=\"{ly:.1}\" stroke=\"{accent}\" stroke-opacity=\"0.35\" stroke-width=\"2\"/><text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" font-size=\"11.5\" font-weight=\"700\" fill=\"{accent}\">",
+            svg_w - 20.0,
+            label_w - 12.0,
+            ly + 4.0
+        );
+        push_escaped_html(out, bname);
+        out.push_str(SVG_TEXT_CLOSE);
+    }
+    let mut coords: Vec<(f32, f32)> = Vec::with_capacity(c_count);
+    for (ci, commit) in git.get_commits().iter().enumerate() {
+        let cx: f32 = label_w + 24.0 + (ci as f32) * step_x;
+        let cy: f32 = top + (commit.get_lane() as f32) * lane_h + lane_h * 0.5;
+        coords.push((cx, cy));
+        let accent: &str = MERMAID_SVG_PALETTE[commit.get_lane() % MERMAID_SVG_PALETTE.len()];
+        if let Some(p_idx) = commit.get_parent_idx()
+            && let Some(&(px, py)) = coords.get(p_idx)
+        {
+            let _: fmt::Result = write!(
+                out,
+                "<line x1=\"{px:.1}\" y1=\"{py:.1}\" x2=\"{cx:.1}\" y2=\"{cy:.1}\" stroke=\"{accent}\" stroke-width=\"2\"/>"
+            );
+        }
+        if let Some(m_lane) = commit.get_merge_from_lane() {
+            let my: f32 = top + (m_lane as f32) * lane_h + lane_h * 0.5;
+            let mx: f32 = (cx - step_x).max(label_w + 16.0);
+            let m_acc: &str = MERMAID_SVG_PALETTE[m_lane % MERMAID_SVG_PALETTE.len()];
+            let _: fmt::Result = write!(
+                out,
+                "<line x1=\"{mx:.1}\" y1=\"{my:.1}\" x2=\"{cx:.1}\" y2=\"{cy:.1}\" stroke=\"{m_acc}\" stroke-width=\"1.8\" stroke-dasharray=\"4 3\"/>"
+            );
+        }
+        let _: fmt::Result = write!(
+            out,
+            "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"7\" fill=\"{accent}\" stroke=\"var(--card)\" stroke-width=\"2\"/><text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--muted-fg)\">",
+            cy + 20.0
+        );
+        push_escaped_html(out, commit.get_id());
+        out.push_str(SVG_TEXT_CLOSE);
+        if !commit.get_tag().is_empty() {
+            let _: fmt::Result = write!(
+                out,
+                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"46\" height=\"15\" rx=\"4\" fill=\"var(--warn)\"/><text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"9.5\" font-weight=\"700\" fill=\"#ffffff\">",
+                cx - 23.0,
+                cy - 24.0,
+                cy - 13.0
+            );
+            push_escaped_html(out, commit.get_tag());
+            out.push_str(SVG_TEXT_CLOSE);
+        }
     }
     out.push_str(MERMAID_SVG_CLOSE);
 }

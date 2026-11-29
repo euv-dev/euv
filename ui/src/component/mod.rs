@@ -3,6 +3,7 @@ mod card;
 mod chart;
 mod data_display;
 mod display;
+mod doc_kit;
 mod form;
 mod form_extra;
 mod layout;
@@ -18,9 +19,9 @@ mod shadcn_extra;
 mod surface;
 
 pub use {
-    button::*, card::*, chart::*, data_display::*, display::*, form::*, form_extra::*, layout::*,
-    markdown::*, media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*,
-    shadcn_complete::*, shadcn_extra::*, surface::*,
+    button::*, card::*, chart::*, data_display::*, display::*, doc_kit::*, form::*, form_extra::*,
+    layout::*, markdown::*, media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*,
+    overlay_extra::*, shadcn_complete::*, shadcn_extra::*, surface::*,
 };
 
 pub(crate) use shadcn_complete::contains_ascii_ignore_case;

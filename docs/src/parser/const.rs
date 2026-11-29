@@ -1,6 +1,7 @@
 pub(crate) const FRONTMATTER_DELIMITER: &str = "---";
 pub(crate) const MARKDOWN_EXT: &str = "md";
 pub(crate) const README_STEM: &str = "README";
+pub(crate) const README_FILENAME: &str = "README.md";
 pub(crate) const INDEX_STEM: &str = "index";
 pub(crate) const DEFAULT_SECTION: &str = "General";
 pub(crate) const GUIDE_SECTION: &str = "Guide";
