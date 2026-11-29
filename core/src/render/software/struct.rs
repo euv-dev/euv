@@ -164,10 +164,73 @@ pub(crate) struct PositionedGlyph {
     pub(crate) height: u16,
 }
 
-/// Shared read-only frame dispatch state consumed lock-free by persistent band workers during a single `render` call.
+/// Cache-line-isolated 128-byte aligned atomic counter preventing Apple Silicon (128B) and x86 (64B) false sharing.
 #[cfg(not(target_arch = "wasm32"))]
+#[repr(align(128))]
+#[derive(Debug, Default)]
+pub(crate) struct AlignedAtomicUsize {
+    /// Underlying atomic word padded to its own 128-byte cache line.
+    pub(crate) value: AtomicUsize,
+}
+
+/// Shared read-only descriptor for separable sliding-window `BackdropBlur` passes executed serially or in parallel.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BlurPassDesc {
+    /// Raw mutable framebuffer RGBA8 pixel base pointer (`*mut u8 as usize`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fb_ptr: usize,
+    /// Total framebuffer RGBA8 byte length.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fb_len: usize,
+    /// Full framebuffer physical width in pixels.
+    pub(crate) fb_w: u32,
+    /// Raw mutable persistent horizontal-pass scratch base pointer (`*mut [u8; 4] as usize`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) horiz_ptr: usize,
+    /// Element count (`sw * sh`) of the active slice inside `blur_horiz_scratch`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) horiz_len: usize,
+    /// Inclusive halo source start X in physical pixels.
+    pub(crate) sx0: u32,
+    /// Inclusive halo source start Y in physical pixels.
+    pub(crate) sy0: u32,
+    /// Halo source width in physical pixels (`sx1 - sx0`).
+    pub(crate) sw: u32,
+    /// Halo source height in physical pixels (`sy1 - sy0`).
+    pub(crate) sh: u32,
+    /// Inclusive destination blur start X in physical pixels.
+    pub(crate) x0: u32,
+    /// Inclusive destination blur start Y in physical pixels.
+    pub(crate) y0: u32,
+    /// Exclusive destination blur end X in physical pixels.
+    pub(crate) x1: u32,
+    /// Exclusive destination blur end Y in physical pixels.
+    pub(crate) y1: u32,
+    /// Clamped integer box-filter half-radius (`1..=24`).
+    pub(crate) rad: u32,
+    /// Exact fixed-point Q24 reciprocal `ceil(2^24 / (2*rad + 1))` matching integer division bit-for-bit.
+    pub(crate) inv_win_q24: u64,
+    /// Physical destination rectangle for rounded-corner clipping.
+    pub(crate) rect: Rect,
+    /// Physical corner radii for rounded-corner clipping.
+    pub(crate) radius: CornerRadius,
+    /// True when `radius.max_radius() > 0.25`.
+    pub(crate) has_radius: bool,
+    /// Number of rows processed per work-stealing strip in parallel blur passes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) strip_rows: u32,
+    /// Total number of parallel blur strips for the current pass.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) strip_count: usize,
+}
+
+/// Shared 128-byte aligned frame dispatch state consumed lock-free by persistent band workers during a single job epoch.
+#[cfg(not(target_arch = "wasm32"))]
+#[repr(align(128))]
 #[derive(Debug)]
 pub(crate) struct BandJob {
+    /// Active job execution mode (`RasterBands`, `BlurHoriz`, or `BlurVert`).
+    pub(crate) kind: BandJobKind,
     /// Base address of the caller-owned `BandTaskSlice` slice.
     pub(crate) tasks_ptr: usize,
     /// Number of horizontal strips in the frame job.
@@ -204,12 +267,14 @@ pub(crate) struct BandJob {
     pub(crate) scale: f32,
     /// Active anti-aliasing policy.
     pub(crate) aa: AntialiasingMode,
-    /// Atomic work-stealing strip cursor shared by the caller and all worker threads.
-    pub(crate) next_idx: AtomicUsize,
-    /// Atomic count of worker threads that finished observing this epoch.
-    pub(crate) workers_done: AtomicUsize,
-    /// Atomic accumulated shaded pixel count across all strips.
-    pub(crate) total_shaded: AtomicUsize,
+    /// Descriptor used when `kind` is `BlurHoriz` or `BlurVert`.
+    pub(crate) blur_desc: BlurPassDesc,
+    /// Cache-line-isolated atomic work-stealing strip cursor shared by the caller and all worker threads.
+    pub(crate) next_idx: AlignedAtomicUsize,
+    /// Cache-line-isolated atomic count of worker threads that finished observing this epoch.
+    pub(crate) workers_done: AlignedAtomicUsize,
+    /// Cache-line-isolated atomic accumulated shaded pixel count across all strips.
+    pub(crate) total_shaded: AlignedAtomicUsize,
 }
 
 /// Per-worker cache-line-isolated wake slot eliminating N-way mutex convoys and false sharing.
@@ -227,18 +292,21 @@ pub(crate) struct BandWorkerSlot {
     pub(crate) wake: Condvar,
 }
 
-/// Lock-free atomic dispatch header and per-worker wake slots shared between the caller and persistent band workers.
+/// Lock-free 128-byte aligned dispatch header and per-worker wake slots shared between the caller and persistent band workers.
 #[cfg(not(target_arch = "wasm32"))]
+#[repr(align(128))]
 #[derive(Debug, Default)]
 pub(crate) struct BandPoolShared {
     /// Raw pointer address of the active `BandJob` (`0` while idle).
     pub(crate) active_job: AtomicUsize,
     /// Number of background workers dispatched for the current epoch.
     pub(crate) active_workers: AtomicUsize,
-    /// Non-zero when the calling thread is parked waiting for workers to finish.
-    pub(crate) caller_parked: AtomicUsize,
+    /// Adaptive hybrid spin limit (`~3072` during active animation/scroll, `0` immediately on idle).
+    pub(crate) spin_limit: AtomicUsize,
     /// Non-zero when the worker pool is shutting down during `Drop`.
     pub(crate) shutdown: AtomicUsize,
+    /// Cache-line-isolated flag set while the calling thread is parked waiting for workers to finish.
+    pub(crate) caller_parked: AlignedAtomicUsize,
     /// Mutex guarding caller parking transitions (bypassed on the spin fast-path).
     pub(crate) caller_lock: Mutex<()>,
     /// Condition variable waking a parked caller once all dispatched workers finish an epoch.
@@ -340,14 +408,69 @@ pub(crate) struct TextLayoutCache {
     pub(crate) evictions: u64,
 }
 
+/// Single open-addressed slot in `PositionedGlyphRunCache` keyed by `(text_style_hash, width_bits, phys_scale_milli)`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PositionedGlyphRunSlot {
+    /// Deterministic 64-bit FxHash of source text bytes and typography style.
+    pub(crate) key_hash: u64,
+    /// IEEE-754 bits of the logical text box width.
+    pub(crate) width_bits: u32,
+    /// Quantized physical scale factor `(scale * 1000.0).round() as u32`.
+    pub(crate) phys_scale_milli: u32,
+    /// Arena index into `PositionedGlyphRunCache::entries` (`u32::MAX` marks an empty slot).
+    pub(crate) entry_idx: u32,
+}
+
+/// Cached relative-offset glyph sequence reused across scrolling frames without touching `GlyphAtlas` LRU state.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CachedPositionedGlyphRun {
+    /// Pre-positioned glyphs with `(x, y)` relative to the run's snapped physical origin `(base_x_phys, base_y_phys)`.
+    pub(crate) glyphs: Vec<PositionedGlyph>,
+    /// True when any glyph had a non-integer relative X offset before rounding (guards negative-origin tie parity).
+    pub(crate) has_fractional_x: bool,
+    /// Maximum `GlyphAtlas` slot index referenced by this run for O(1) validity checks.
+    pub(crate) max_glyph_slot: u32,
+}
+
+/// Bounded open-addressed cache of `CachedPositionedGlyphRun` entries keyed by `(text_hash, width_bits, phys_scale_milli)`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PositionedGlyphRunCache {
+    /// Power-of-two linear-probing slot table (`entry_idx == u32::MAX` marks an empty slot).
+    pub(crate) slots: Vec<PositionedGlyphRunSlot>,
+    /// Contiguous arena of cached relative-positioned glyph runs.
+    pub(crate) entries: Vec<CachedPositionedGlyphRun>,
+    /// Lookup keys `(key_hash, width_bits, phys_scale_milli)` aligned 1:1 with `entries`.
+    pub(crate) entry_keys: Vec<(u64, u32, u32)>,
+    /// Monotonic LRU access ticks aligned 1:1 with `entries`.
+    pub(crate) entry_last_used: Vec<u64>,
+    /// Monotonic access clock incremented on lookups.
+    pub(crate) lru_clock: u64,
+    /// `GlyphAtlas::evictions` watermark last observed when populating cached slot indices.
+    pub(crate) atlas_evictions: u64,
+    /// `GlyphAtlas::font_chain_revision` watermark last observed when populating cached slot indices.
+    pub(crate) font_chain_revision: u64,
+    /// Highest `GlyphAtlas` slot index referenced across all cached runs.
+    pub(crate) max_cached_slot: u32,
+    /// Cumulative positioned glyph run cache hits (reused without `GlyphAtlas` mutation).
+    pub(crate) cache_hits: u64,
+    /// Cumulative positioned glyph run cache misses.
+    pub(crate) cache_misses: u64,
+    /// Cumulative evicted cold positioned glyph runs.
+    pub(crate) evictions: u64,
+}
+
 /// High-performance CPU tile and analytical-SDF software rasterizer with zero GPU dependencies.
 #[derive(Clone, Data, Debug, Default)]
 pub struct SoftwareRenderer {
-    /// Persistent RGBA8 framebuffer reused across frames.
-    pub(crate) framebuffer: Framebuffer,
+    /// Lazily allocated RGBA8 framebuffer (`None` when GPU direct-draw is active with zero CPU FB bytes).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) framebuffer: Option<Framebuffer>,
     /// Shared glyph rasterization atlas.
     pub(crate) glyph_atlas: GlyphAtlas,
     /// Native or deterministic font rasterization provider.
+    #[set(skip)]
     pub(crate) font_provider: NativeSystemFont,
     /// Deterministic text measurer matching `LayoutEngine` metrics.
     #[get(type(copy))]
@@ -357,6 +480,31 @@ pub struct SoftwareRenderer {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) text_layout_cache: TextLayoutCache,
+    /// Relative-offset `PositionedGlyphRun` cache keyed by `(text_hash, width_bits, phys_scale_milli)` for zero-LRU-mutation scroll reuse.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) positioned_glyph_run_cache: PositionedGlyphRunCache,
+    /// Persistent scratch buffer for Pass 1 of separable sliding-window `BackdropBlur` (zero steady-state per-frame allocs).
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) blur_horiz_scratch: Vec<[u8; 4]>,
+    /// Persistent keep-flag buffer reused by `cull_occluded_prepped_commands` across frames.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cull_keep_scratch: Vec<bool>,
+    /// Persistent compacted command buffer reused by `cull_occluded_prepped_commands` across frames.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cull_compacted_scratch: Vec<PreppedCommand>,
+    /// Persistent open-sentinel stack reused by `cull_occluded_prepped_commands` across frames.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cull_sentinels_scratch: Vec<(usize, usize)>,
     /// Active physical clip-rectangle stack.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
@@ -490,6 +638,18 @@ pub struct SoftwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_parallel_us: u64,
+    /// Total frames rendered by this `SoftwareRenderer` (Frame 1 runs serially before async worker pool warm-up).
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) rendered_frames: u64,
+    /// Gates `Instant::now()` microsecond timing instrumentation inside `execute_prepared_bands` (`false` by default).
+    #[get(type(copy))]
+    pub(crate) telemetry_enabled: bool,
+    /// Tracks whether active animation or scrolling keeps `BandWorkerPool` adaptive hybrid spin enabled (`false` = `0` spin).
+    #[get(type(copy))]
+    #[set(skip)]
+    pub(crate) high_frequency_active: bool,
 }
 
 /// Compact 16-byte hot per-column cache entry reused across every vertical shadow strip scanline.

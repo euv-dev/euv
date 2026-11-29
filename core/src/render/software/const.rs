@@ -1,5 +1,13 @@
 use super::*;
 
+/// Active adaptive spin-loop iterations performed by band workers during animation/scroll before parking (~30-60us).
+#[cfg(not(target_arch = "wasm32"))]
+pub const BAND_WORKER_SPIN_LIMIT_ACTIVE: u32 = 3_072;
+
+/// Idle spin-loop iterations performed by band workers when no active animation/scroll is running (`0` = immediate park).
+#[cfg(not(target_arch = "wasm32"))]
+pub const BAND_WORKER_SPIN_LIMIT_IDLE: u32 = 0;
+
 /// Half-domain extent in standard deviations covered by `GAUSSIAN_ERFC_LUT` (`[-3.2σ, +3.2σ]`).
 pub(crate) const GAUSSIAN_LUT_RANGE: f32 = 3.2;
 
@@ -38,6 +46,23 @@ pub(crate) const EMPTY_TEXT_LAYOUT_SLOT: TextLayoutSlot = TextLayoutSlot {
     entry_idx: u32::MAX,
 };
 
+/// Maximum cached `PositionedGlyphRun` entries retained across scroll/animation frames.
+pub(crate) const POSITIONED_RUN_CACHE_LIMIT: usize = 512;
+
+/// Initial power-of-two slot table size for `PositionedGlyphRunCache`.
+pub(crate) const POSITIONED_RUN_CACHE_SLOTS: usize = 1024;
+
+/// Maximum UTF-8 byte length eligible for whole-run `PositionedGlyphRun` caching (prevents rasterizing giant off-screen blocks).
+pub(crate) const POSITIONED_RUN_MAX_TEXT_LEN: usize = 1024;
+
+/// Sentinel empty slot for `PositionedGlyphRunCache` open-addressed probing.
+pub(crate) const EMPTY_POSITIONED_RUN_SLOT: PositionedGlyphRunSlot = PositionedGlyphRunSlot {
+    key_hash: 0,
+    width_bits: 0,
+    phys_scale_milli: 0,
+    entry_idx: u32::MAX,
+};
+
 /// Maximum stack-cached width in physical pixels for precomputed 1D vertical rounded-rect edge strips.
 pub(crate) const ROUNDED_EDGE_STRIP_CAP: usize = 16;
 
@@ -51,17 +76,33 @@ pub(crate) const CORNER_MASK_CACHE_LIMIT: usize = 128;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BAND_WORKER_THREAD_PREFIX: &str = "euv-band";
 
+/// Background initializer thread name warming `BandWorkerPool` asynchronously after Frame 1.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BAND_POOL_INIT_THREAD_NAME: &str = "euv-band-init";
+
 /// Maximum total rasterizer threads (caller plus background workers) in `BandWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BAND_WORKER_MAX_THREADS: usize = 16;
 
-/// Short spin-loop iterations performed by idle band workers before parking on the condition variable.
+/// Active spin-loop iterations performed by the calling thread before parking on `wake_caller`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_WORKER_SPIN_LIMIT: u32 = 256;
+pub(crate) const BAND_CALLER_SPIN_LIMIT_ACTIVE: u32 = 3_072;
 
-/// Short spin-loop iterations performed by the calling thread before parking on `wake_caller`.
+/// Idle spin-loop iterations performed by the calling thread before parking on `wake_caller`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_CALLER_SPIN_LIMIT: u32 = 256;
+pub(crate) const BAND_CALLER_SPIN_LIMIT_IDLE: u32 = 64;
+
+/// Atomic state value indicating `BAND_WORKER_POOL` has not yet been requested.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BAND_POOL_UNINITIALIZED: usize = 0;
+
+/// Atomic state value indicating `BAND_WORKER_POOL` is warming asynchronously on a background thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BAND_POOL_SPAWNING: usize = 1;
+
+/// Atomic state value indicating `BAND_WORKER_POOL` is warm and ready for lock-free dispatch.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BAND_POOL_READY: usize = 2;
 
 /// Maximum damaged pixel area executed directly on the calling thread without touching `BandWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -79,6 +120,14 @@ pub(crate) const BAND_DISPATCH_MIN_PIXELS: usize = 65_536;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BAND_DISPATCH_MIN_HEIGHT: u32 = 64;
 
+/// Minimum blur area in physical pixels before splitting separable `BackdropBlur` passes across `BandWorkerPool`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BLUR_PARALLEL_MIN_PIXELS: usize = 16_384;
+
+/// Minimum blur height in physical rows before splitting separable `BackdropBlur` passes across `BandWorkerPool`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BLUR_PARALLEL_MIN_HEIGHT: u32 = 32;
+
 /// Lower bound in physical pixels for the adaptive serial-vs-parallel stripe threshold.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ADAPTIVE_PARALLEL_MIN_PIXELS: usize = 32_768;
@@ -92,3 +141,6 @@ pub(crate) const ADAPTIVE_PARALLEL_MAX_PIXELS: usize = 262_144;
 
 /// Maximum opaque occluder rectangles tracked concurrently during order-preserving occlusion culling.
 pub(crate) const OCCLUSION_MAX_OCCLUDERS: usize = 16;
+
+/// Coarse 8x8 viewport tile grid dimension for 64-bit bitmask union occlusion tests.
+pub(crate) const OCCLUSION_TILE_GRID_DIM: u32 = 8;

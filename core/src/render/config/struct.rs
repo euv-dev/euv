@@ -24,9 +24,12 @@ pub struct RenderConfig {
     /// Tile edge size in pixels for CPU tile rasterization.
     #[get(type(copy))]
     pub(crate) tile_size: u32,
-    /// Target maximum frame rate cap.
+    /// Target maximum frame rate cap (`0` = uncapped, matching hardware VSync).
     #[get(type(copy))]
     pub(crate) max_fps: u32,
+    /// Maximum bounded in-flight frames queued to the swapchain (`1` minimizes input-to-photon latency).
+    #[get(type(copy))]
+    pub(crate) max_frames_in_flight: u32,
     /// Whether high dynamic range presentation is requested when supported.
     #[get(type(copy))]
     pub(crate) hdr: bool,
@@ -77,4 +80,7 @@ pub struct FrameStats {
     /// Explicit submission outcome separating idle skip, successful submit, and retryable submit failure.
     #[get(type(copy))]
     pub(crate) submit_outcome: FrameSubmitOutcome,
+    /// True when the tick was deferred by bounded in-flight pipelining (`PresentOutcome::WaitInFlight`).
+    #[get(type(copy))]
+    pub(crate) wait_in_flight: bool,
 }

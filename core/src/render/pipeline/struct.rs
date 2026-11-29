@@ -1,5 +1,16 @@
 use super::*;
 
+/// Shared font provider, glyph coverage atlas, and text shaping service reused across active and fallback backends.
+#[derive(Clone, Data, Debug, Default)]
+pub struct FontAtlasService {
+    /// Active native OS or deterministic font provider.
+    pub(crate) font_provider: NativeSystemFont,
+    /// Shared glyph coverage atlas transferred to fallback or switched backends without 3x duplication.
+    pub(crate) glyph_atlas: GlyphAtlas,
+    /// Shared DPI-independent text shaping and line-break cache.
+    pub(crate) text_shaping_cache: TextShapingCache,
+}
+
 /// Fluent per-frame parameter bundle for `Renderer::render_with`.
 #[derive(Clone, Copy, Data, Debug, PartialEq)]
 pub struct FrameRenderParams {
@@ -20,7 +31,7 @@ pub struct FrameRenderParams {
     pub(crate) damage: DamageRegion,
 }
 
-/// Unified multi-mode rendering facade orchestrating Auto, Software, Hardware, and Hybrid execution.
+/// Unified single-backend rendering facade orchestrating lazy Software, Hardware, and Hybrid execution.
 #[derive(Data, Debug)]
 pub struct Renderer {
     /// Active render configuration.
@@ -32,12 +43,28 @@ pub struct Renderer {
     /// Resolved active graphics backend.
     #[get(type(copy))]
     pub(crate) active_backend: GraphicsBackend,
-    /// Dedicated CPU software renderer instance.
-    pub(crate) software: SoftwareRenderer,
-    /// Dedicated hardware GPU instanced renderer instance.
-    pub(crate) hardware: HardwareRenderer,
-    /// Dedicated hybrid CPU-tile + GPU-compositor renderer instance.
-    pub(crate) hybrid: HybridRenderer,
+    /// Strictly single active rendering backend instantiated for the resolved mode.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) active_backend_impl: ActiveRenderBackend,
+    /// Lazily allocated CPU reference software fallback instantiated only on fallback or reference readback.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) fallback_software: Option<Box<SoftwareRenderer>>,
+    /// Single shared font provider, glyph atlas, and text shaping service across all render paths.
+    pub(crate) font_service: FontAtlasService,
+    /// Tracked physical surface width in pixels for lazy backend instantiation.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) surface_width: u32,
+    /// Tracked physical surface height in pixels for lazy backend instantiation.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) surface_height: u32,
     /// Reusable scene-to-display-list compiler handle.
     #[get(skip)]
     #[get_mut(skip)]
@@ -56,6 +83,9 @@ pub struct Renderer {
     /// Whether to compute full-framebuffer FNV-1a pixel hashes on each frame (enabled for headless parity tests).
     #[get(type(copy))]
     pub(crate) compute_pixel_hash: bool,
+    /// Whether per-frame timing instrumentation (`Instant::now`) is active inside software band scheduling.
+    #[get(type(copy))]
+    pub(crate) telemetry_enabled: bool,
     /// Active render mode of the most recent hashed frame (`None` before first render or after mode switch).
     #[get(skip)]
     #[get_mut(skip)]
