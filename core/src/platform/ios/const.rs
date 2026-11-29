@@ -52,6 +52,9 @@ pub(crate) const UIKIT_SEL_MAX_FPS: &str = "maximumFramesPerSecond\0";
 /// Objective-C selector for `setMaximumDrawableCount:` on `CAMetalLayer`.
 pub(crate) const UIKIT_SEL_SET_MAX_DRAWABLE_COUNT: &str = "setMaximumDrawableCount:\0";
 
+/// Objective-C selector for `setFramebufferOnly:` on `CAMetalLayer`.
+pub(crate) const UIKIT_SEL_SET_FRAMEBUFFER_ONLY: &str = "setFramebufferOnly:\0";
+
 /// Objective-C selector for `setPreferredFramesPerSecond:` on `CADisplayLink`.
 pub(crate) const UIKIT_SEL_SET_PREFERRED_FPS: &str = "setPreferredFramesPerSecond:\0";
 

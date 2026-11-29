@@ -90,9 +90,12 @@ impl HybridRenderer {
             kind: GpuPrimitiveKind::TexturedQuad as u32,
             reserved: tiles as u32,
         };
+        let composite_prim: GpuPrimitiveInstance =
+            GpuPrimitiveInstance::from_quad_instance(&composite_quad, 0, 0);
         let mut batch: GpuBatch = GpuBatch::default();
         batch.set_scissor(full_rect);
         batch.get_mut_instances().push(composite_quad);
+        batch.get_mut_primitives().push(composite_prim);
         let _: usize =
             self.get_mut_compositor()
                 .submit_batches(w, h, COLOR_TRANSPARENT, &[batch])?;

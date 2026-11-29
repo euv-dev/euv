@@ -74,7 +74,45 @@ impl GpuResourceRing {
             pending_reclaim: Vec::new(),
             pending_reclaim_bytes: 0,
             reclaimed_count: 0,
+            pending_texture_uploads: Vec::new(),
+            total_texture_upload_bytes: 0,
         }
+    }
+
+    /// Returns whether `fence_id` has retired relative to `completed_fence_id` with wrap-around safety.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Fence identifier guarding a GPU resource or staging slot.
+    /// - `u64` - Latest completed GPU fence identifier (`0` when no fence has completed yet).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `fence_id` is retired and safe for CPU reuse.
+    #[must_use]
+    pub fn fence_is_completed(fence_id: u64, completed_fence_id: u64) -> bool {
+        if fence_id == 0 {
+            return true;
+        }
+        if completed_fence_id == 0 {
+            return false;
+        }
+        (completed_fence_id.wrapping_sub(fence_id) as i64) >= 0
+    }
+
+    /// Advances `fence_id` monotonically across the non-zero 64-bit fence space.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Current fence identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Next non-zero monotonic fence identifier.
+    #[must_use]
+    pub fn next_monotonic_fence(fence_id: u64) -> u64 {
+        let next: u64 = fence_id.wrapping_add(1);
+        if next == 0 { 1 } else { next }
     }
 
     /// Allocates the next monotonic `RenderResourceHandle` of `kind` and `byte_size`.
@@ -123,7 +161,7 @@ impl GpuResourceRing {
         for step in 0..slot_count {
             let idx: usize = (start + step) % slot_count;
             let slot: GpuStagingSlot = self.get_slots()[idx];
-            if !slot.get_in_flight() || slot.get_fence_id() <= completed {
+            if !slot.get_in_flight() || Self::fence_is_completed(slot.get_fence_id(), completed) {
                 chosen = Some(idx);
                 break;
             }
@@ -145,7 +183,7 @@ impl GpuResourceRing {
             };
         };
         let fence_id: u64 = self.get_next_fence_id();
-        self.set_next_fence_id(fence_id.wrapping_add(1).max(1));
+        self.set_next_fence_id(Self::next_monotonic_fence(fence_id));
         let prev_slot: GpuStagingSlot = self.get_slots()[slot_idx];
         let old_cap: usize = prev_slot.get_capacity_bytes();
         let mut total_other_bytes: usize = 0;
@@ -172,7 +210,7 @@ impl GpuResourceRing {
                 );
                 return GpuRingAcquireResult::DroppedPrefetchRingFull;
             }
-            if old_cap > 0 && prev_slot.get_fence_id() > completed {
+            if old_cap > 0 && !Self::fence_is_completed(prev_slot.get_fence_id(), completed) {
                 self.queue_deferred_reclaim(prev_slot.get_handle(), prev_slot.get_fence_id());
             }
             reused = false;
@@ -224,12 +262,15 @@ impl GpuResourceRing {
     ///
     /// - `usize` - Number of deferred GPU resources reclaimed by this fence completion.
     pub fn complete_fence(&mut self, fence_id: u64) -> usize {
-        if fence_id > self.get_completed_fence_id() {
+        let prev_completed: u64 = self.get_completed_fence_id();
+        if fence_id != 0
+            && (prev_completed == 0 || (fence_id.wrapping_sub(prev_completed) as i64) > 0)
+        {
             self.set_completed_fence_id(fence_id);
         }
         let completed: u64 = self.get_completed_fence_id();
         for slot in self.get_mut_slots().iter_mut() {
-            if slot.get_in_flight() && slot.get_fence_id() <= completed {
+            if slot.get_in_flight() && Self::fence_is_completed(slot.get_fence_id(), completed) {
                 slot.set_in_flight(false);
             }
         }
@@ -242,7 +283,7 @@ impl GpuResourceRing {
         let before: usize = pending_reclaim.len();
         let mut reclaimed_bytes: usize = 0;
         pending_reclaim.retain(|item: &DeferredGpuReclaim| {
-            if item.get_retire_fence_id() <= completed {
+            if Self::fence_is_completed(item.get_retire_fence_id(), completed) {
                 reclaimed_bytes = reclaimed_bytes.saturating_add(item.get_byte_size());
                 false
             } else {
@@ -269,7 +310,9 @@ impl GpuResourceRing {
         let completed: u64 = self.get_completed_fence_id();
         self.get_slots()
             .iter()
-            .filter(|s: &&GpuStagingSlot| s.get_in_flight() && s.get_fence_id() > completed)
+            .filter(|s: &&GpuStagingSlot| {
+                s.get_in_flight() && !Self::fence_is_completed(s.get_fence_id(), completed)
+            })
             .count()
     }
 
@@ -300,7 +343,7 @@ impl GpuResourceRing {
     /// - `u64` - Fence ID that must complete before release.
     fn queue_deferred_reclaim(&mut self, handle: RenderResourceHandle, retire_fence_id: u64) {
         let bytes: usize = handle.get_byte_size();
-        if retire_fence_id <= self.get_completed_fence_id() {
+        if Self::fence_is_completed(retire_fence_id, self.get_completed_fence_id()) {
             self.set_reclaimed_count(self.get_reclaimed_count().saturating_add(1));
             return;
         }
@@ -519,5 +562,37 @@ impl GpuResourceRing {
         self.staging_allocated_bytes()
             .saturating_add(self.get_tile_resident_bytes())
             .saturating_add(self.get_pending_reclaim_bytes())
+    }
+
+    /// Queues a dirty-rectangle R8 or RGBA8 atlas/image sub-region upload for the active frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `GpuTextureUploadRect` - Dirty sub-region upload descriptor.
+    pub fn queue_texture_dirty_rect(&mut self, upload: GpuTextureUploadRect) {
+        if upload.get_width() == 0 || upload.get_height() == 0 {
+            return;
+        }
+        let bpp: u64 = match upload.get_format() {
+            GpuAtlasPixelFormat::R8Unorm => 1,
+            GpuAtlasPixelFormat::Rgba8Unorm => 4,
+        };
+        let bytes: u64 = (upload.get_width() as u64)
+            .saturating_mul(upload.get_height() as u64)
+            .saturating_mul(bpp);
+        self.set_total_texture_upload_bytes(
+            self.get_total_texture_upload_bytes().saturating_add(bytes),
+        );
+        self.get_mut_pending_texture_uploads().push(upload);
+    }
+
+    /// Drains all queued dirty-rectangle R8/RGBA8 texture uploads for GPU command encoding.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GpuTextureUploadRect>` - Pending dirty-rectangle sub-region uploads.
+    #[must_use]
+    pub fn drain_texture_uploads(&mut self) -> Vec<GpuTextureUploadRect> {
+        take(self.get_mut_pending_texture_uploads())
     }
 }

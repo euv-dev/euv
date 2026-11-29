@@ -46,6 +46,48 @@ pub(crate) struct CfRunLoopTimerContext {
     pub(crate) copy_description: *const c_void,
 }
 
+/// CoreVideo `CVTime` ABI layout returned by `CVDisplayLinkGetNominalOutputVideoRefreshPeriod`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CvTime {
+    /// Numerator time value in `time_scale` units.
+    pub(crate) time_value: i64,
+    /// Denominator time scale in ticks per second.
+    pub(crate) time_scale: i32,
+    /// `CVTimeFlags` bitmask (`kCVTimeIsIndefinite = 1`).
+    pub(crate) flags: i32,
+}
+
+/// CoreVideo `CVTimeStamp` ABI layout passed to `CVDisplayLinkOutputCallback`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CvTimeStamp {
+    /// Structure version (`0`).
+    pub(crate) version: u32,
+    /// Video time scale in ticks per second.
+    pub(crate) video_time_scale: i32,
+    /// Current video time tick.
+    pub(crate) video_time: i64,
+    /// Monotonic Mach host time.
+    pub(crate) host_time: u64,
+    /// Instantaneous playback rate scalar.
+    pub(crate) rate_scalar: f64,
+    /// Video refresh period in `video_time_scale` ticks.
+    pub(crate) video_refresh_period: i64,
+    /// Embedded `CVSMPTETime` struct (24 bytes).
+    pub(crate) smpte_time: [u32; 6],
+    /// Validity flags (`CVTimeStampFlags`).
+    pub(crate) flags: u64,
+    /// Reserved padding word.
+    pub(crate) reserved: u64,
+}
+
+/// RAII Objective-C autorelease pool guard draining per-tick Cocoa objects automatically.
+pub(crate) struct MacOsAutoreleasePoolGuard {
+    /// Opaque pool token returned by `objc_autoreleasePoolPush`.
+    pub(crate) pool: *mut c_void,
+}
+
 /// Native macOS window record storing direct Cocoa/AppKit/QuartzCore pointers.
 #[derive(Clone, Data, Debug)]
 pub struct MacOsWindowRecord {
@@ -63,6 +105,12 @@ pub struct MacOsWindowRecord {
     /// Raw `CAMetalLayer*` pointer attached to `ns_view`.
     #[get(type(copy))]
     pub(crate) metal_layer: usize,
+    /// Whether the native `NSWindow` has been ordered front after Frame 1 presentation.
+    #[get(type(copy))]
+    pub(crate) revealed: bool,
+    /// Last observed `NSScreen*` pointer used to detect monitor changes and refresh Hz live.
+    #[get(type(copy))]
+    pub(crate) last_screen_ptr: usize,
 }
 
 /// Direct macOS Cocoa / AppKit / CoreGraphics / Metal platform backend.
@@ -112,4 +160,15 @@ pub struct MacOsPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) pump_paused: bool,
+    /// Active CoreVideo `CVDisplayLinkRef` handle (`0` when running headless or stopped).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) display_link: usize,
+    /// Cached live display refresh rate in Hertz updated on screen change or `CVDisplayLink` tick.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) cached_refresh_hz: f32,
+    /// Timestamp of the last slow system metadata poll (throttling `NSPasteboard` Mach IPC).
+    #[get(skip)]
+    pub(crate) last_system_poll: Instant,
 }

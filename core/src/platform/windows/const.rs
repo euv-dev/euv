@@ -145,6 +145,48 @@ pub(crate) const VK_RWIN: i32 = 0x5C;
 /// Win32 default 96 DPI baseline.
 pub(crate) const WIN32_DEFAULT_DPI: f32 = 96.0;
 
+/// Win32 `dxgi.dll` module name for dynamic DXGI 1.5/1.6 waitable swapchain & tearing probe.
+pub(crate) const WIN32_DLL_DXGI: &str = "dxgi.dll";
+
+/// Win32 dynamic symbol name for `CreateDXGIFactory1` in `dxgi.dll`.
+pub(crate) const WIN32_SYM_CREATE_DXGI_FACTORY1: &str = "CreateDXGIFactory1\0";
+
+/// Win32 `SWP_NOOWNERZORDER | SWP_FRAMECHANGED` flags for borderless fullscreen transition.
+pub(crate) const SWP_FULLSCREEN_ENTER: u32 = 0x0220;
+
+/// Win32 `SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED` flags for fullscreen restore.
+pub(crate) const SWP_FULLSCREEN_EXIT: u32 = 0x0227;
+
+/// Win32 `GWL_STYLE` index (`-16`).
+pub(crate) const GWL_STYLE: i32 = -16;
+
+/// Win32 `MONITOR_DEFAULTTONEAREST` flag (`2`) for `MonitorFromWindow`.
+pub(crate) const MONITOR_DEFAULTTONEAREST: u32 = 2;
+
+/// Win32 `ENUM_CURRENT_SETTINGS` sentinel (`u32::MAX`) for `EnumDisplaySettingsW`.
+pub(crate) const ENUM_CURRENT_SETTINGS: u32 = u32::MAX;
+
+/// Win32 `WM_DISPLAYCHANGE` message constant (`0x007E`).
+pub(crate) const WM_DISPLAYCHANGE: u32 = 0x007E;
+
+/// Win32 `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` flag (`0x0000_0002`, Windows 10 1803+) breaking the 15.625ms sleep cap.
+pub(crate) const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: u32 = 0x0000_0002;
+
+/// Win32 `TIMER_ALL_ACCESS` desired access mask (`0x001F_0003`) for `CreateWaitableTimerExW`.
+pub(crate) const TIMER_ALL_ACCESS: u32 = 0x001F_0003;
+
+/// Win32 `INFINITE` wait timeout (`u32::MAX`) for `WaitForSingleObject`.
+pub(crate) const WIN32_WAIT_INFINITE: u32 = u32::MAX;
+
+/// DXGI `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` (`0x0040`).
+pub(crate) const DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT: u32 = 0x0040;
+
+/// DXGI `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` (`0x0800`).
+pub(crate) const DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING: u32 = 0x0800;
+
+/// DXGI `DXGI_PRESENT_ALLOW_TEARING` (`0x0200`) flag for low-latency VRR / unlocked high-Hz presentation.
+pub(crate) const DXGI_PRESENT_ALLOW_TEARING: u32 = 0x0200;
+
 /// Win32 `CW_USEDEFAULT` position sentinel.
 pub(crate) const CW_USEDEFAULT: i32 = -2_147_483_648;
 

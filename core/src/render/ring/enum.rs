@@ -1,3 +1,13 @@
+/// Pixel storage format for GPU atlas and image dirty-rect texture uploads.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum GpuAtlasPixelFormat {
+    /// Single-channel 8-bit coverage mask used for monochrome alpha glyph atlases (`R8Unorm`).
+    #[default]
+    R8Unorm,
+    /// Four-channel 8-bit premultiplied RGBA texture used for color emoji atlases and images (`Rgba8Unorm`).
+    Rgba8Unorm,
+}
+
 /// Priority class governing bounded GPU staging ring backpressure when all slots are in flight.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum GpuUploadPriority {

@@ -17,6 +17,7 @@ impl Default for IosPlatform {
             display_link: 0,
             refresh_rate_hz: ios_display_refresh_rate_hz(),
             pump_paused: false,
+            cached_color_space: 0,
         }
     }
 }
@@ -351,7 +352,12 @@ impl PlatformBackend for IosPlatform {
             .get(&id)
             .map(IosWindowRecord::get_metal_layer)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        ios_present_cg_image(layer_ptr, framebuffer)
+        let mut color_space: usize = self.get_cached_color_space();
+        if color_space == 0 {
+            color_space = ios_create_device_rgb_space();
+            self.set_cached_color_space(color_space);
+        }
+        ios_present_cg_image(layer_ptr, color_space, framebuffer)
     }
 
     /// Reads cached clipboard text.

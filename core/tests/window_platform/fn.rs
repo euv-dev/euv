@@ -93,3 +93,319 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
     assert!(router.forward());
     assert_eq!(router.path(), "/settings");
 }
+
+#[test]
+fn gpu_primitive_instance_64_bytes_and_all_8_kinds() {
+    assert_eq!(size_of::<GpuPrimitiveInstance>(), 64);
+    assert_eq!(GPU_PRIMITIVE_INSTANCE_BYTES, 64);
+    assert_eq!(size_of::<GpuLayerUniform>(), 16);
+    let kinds: [PrimKind; 8] = [
+        PrimKind::RoundedRect,
+        PrimKind::LinearGradientRect,
+        PrimKind::Shadow,
+        PrimKind::GlyphAlpha8,
+        PrimKind::GlyphColorRgba8,
+        PrimKind::ImageTexture,
+        PrimKind::VectorShape,
+        PrimKind::ExternalGpuSurface,
+    ];
+    for (idx, kind) in kinds.iter().enumerate() {
+        let sub: u16 = if *kind == PrimKind::VectorShape {
+            VectorSubKind::Triangle as u16
+        } else {
+            idx as u16
+        };
+        let slot: u8 = (idx as u8) + 1;
+        let layer: u8 = (idx as u8) + 10;
+        let flags: u32 = GpuPrimitiveInstance::pack_kind_flags(*kind, sub, slot, layer);
+        let mut inst: GpuPrimitiveInstance = GpuPrimitiveInstance::default();
+        inst.set_rect([10.0, 20.0, 100.0, 40.0])
+            .set_clip_rect([0.0, 0.0, 320.0, 240.0])
+            .set_color_rgba(GpuPrimitiveInstance::pack_color_rgba8(Color::rgba(
+                255, 128, 64, 255,
+            )))
+            .set_aux_color_rgba(GpuPrimitiveInstance::pack_color_rgba8(Color::rgba(
+                16, 32, 48, 255,
+            )))
+            .set_radii_border([GpuPrimitiveInstance::pack_u16_q4(8.0); 4])
+            .set_kind_flags(flags)
+            .set_extra_param(GpuPrimitiveInstance::pack_f16x2(2.0, 1.5));
+        assert_eq!(inst.prim_kind(), *kind);
+        assert_eq!(inst.clip_or_sub_kind(), sub);
+        assert_eq!(inst.texture_slot(), slot);
+        assert_eq!(inst.layer_id(), layer);
+    }
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(320.0, 240.0), 1.0);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(4.0, 4.0, 40.0, 24.0),
+        color: Color::hex(0x2563EB),
+        radius: CornerRadius::all(6.0),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::LinearGradientRect {
+        rect: Rect::new(50.0, 4.0, 40.0, 24.0),
+        gradient: LinearGradient::new(45.0, Color::hex(0x2563EB), Color::hex(0x9333EA)),
+        radius: CornerRadius::all(4.0),
+    });
+    dl.push(DrawCommand::BoxShadow {
+        rect: Rect::new(4.0, 40.0, 40.0, 24.0),
+        radius: CornerRadius::all(4.0),
+        shadow: Shadow::new(0.0, 4.0, 8.0, 0.0, Color::rgba(0, 0, 0, 120)),
+    });
+    dl.push(DrawCommand::Circle {
+        center: Point::new(80.0, 60.0),
+        radius: 12.0,
+        color: Color::hex(0x10B981),
+    });
+    dl.push(DrawCommand::Line {
+        from: Point::new(10.0, 90.0),
+        to: Point::new(100.0, 110.0),
+        color: Color::hex(0xF59E0B),
+        width: 2.0,
+    });
+    dl.push(DrawCommand::Triangle {
+        p0: Point::new(120.0, 80.0),
+        p1: Point::new(150.0, 120.0),
+        p2: Point::new(100.0, 120.0),
+        color: Color::hex(0xEF4444),
+    });
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(8.0, 130.0, 100.0, 40.0),
+        radius: CornerRadius::all(8.0),
+        blur_radius: 12.0,
+    });
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Headless,
+        320,
+        240,
+        RenderConfig::hardware(),
+        false,
+    );
+    let (submitted, _): (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    assert!(submitted >= 1);
+    assert_eq!(hw.get_last_cpu_rgba_upload_bytes(), 0);
+    assert_eq!(hw.get_blur_passes().len(), 1);
+    assert_eq!(
+        hw.get_last_uploaded_primitive_bytes(),
+        hw.get_last_uploaded_instances() * 64
+    );
+}
+
+#[test]
+fn all_four_uber_shaders_and_blur_passes_complete() {
+    let required_kind_tokens: [&str; 7] = [
+        "kind == 1u",
+        "kind == 2u",
+        "kind == 3u",
+        "kind == 4u",
+        "kind == 5u",
+        "kind == 6u",
+        "kind == 7u",
+    ];
+    let shaders: [&str; 4] = [
+        WGSL_UI_SHADER,
+        MSL_UI_SHADER,
+        GLSL_ES3_UI_FRAGMENT_SHADER,
+        HLSL_UI_SHADER,
+    ];
+    for shader in shaders.iter() {
+        for token in required_kind_tokens.iter() {
+            assert!(shader.contains(token));
+        }
+        assert!(shader.contains("clip_rect"));
+    }
+    assert!(WGSL_UI_SHADER.contains("scroll_offset"));
+    assert!(MSL_UI_SHADER.contains("scroll_offset"));
+    assert!(GLSL_ES3_UI_VERTEX_SHADER.contains("u_scroll_offset"));
+    assert!(HLSL_UI_SHADER.contains("VSMain"));
+    assert!(HLSL_UI_SHADER.contains("PSMain"));
+    assert!(HLSL_UI_SHADER.contains("scroll_offset"));
+    assert!(WGSL_BACKDROP_BLUR_SHADER.contains("fs_blur_downsample"));
+    assert!(WGSL_BACKDROP_BLUR_SHADER.contains("fs_blur_upsample"));
+    assert!(MSL_BACKDROP_BLUR_SHADER.contains("euv_blur_downsample"));
+    assert!(MSL_BACKDROP_BLUR_SHADER.contains("euv_blur_upsample"));
+    assert!(GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER.contains("u_blur_pass_mode"));
+    assert!(HLSL_BACKDROP_BLUR_SHADER.contains("PSBlurDownsample"));
+    assert!(HLSL_BACKDROP_BLUR_SHADER.contains("PSBlurUpsample"));
+}
+
+#[test]
+fn gpu_resource_ring_fence_wrapping_and_dirty_texture_uploads() {
+    assert_eq!(GpuResourceRing::next_monotonic_fence(u64::MAX), 1);
+    assert!(GpuResourceRing::fence_is_completed(0, 0));
+    assert!(!GpuResourceRing::fence_is_completed(1, 0));
+    assert!(GpuResourceRing::fence_is_completed(u64::MAX, 1));
+    assert!(!GpuResourceRing::fence_is_completed(2, u64::MAX));
+    let mut ring: GpuResourceRing = GpuResourceRing::with_limits(2, 65536, 1024 * 1024);
+    let r0: GpuRingAcquireResult = ring.acquire_staging(4096, GpuUploadPriority::RequiredFrame);
+    let f0: u64 = match r0 {
+        GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
+        _ => panic!("expected first slot"),
+    };
+    let r1: GpuRingAcquireResult = ring.acquire_staging(4096, GpuUploadPriority::RequiredFrame);
+    assert!(matches!(r1, GpuRingAcquireResult::Acquired { .. }));
+    assert_eq!(ring.in_flight_slot_count(), 2);
+    assert_eq!(
+        ring.acquire_staging(4096, GpuUploadPriority::OptionalPrefetch),
+        GpuRingAcquireResult::DroppedPrefetchRingFull
+    );
+    assert_eq!(
+        ring.acquire_staging(4096, GpuUploadPriority::RequiredFrame),
+        GpuRingAcquireResult::DeferredFrameRingFull
+    );
+    let _: usize = ring.complete_fence(f0);
+    let r2: GpuRingAcquireResult = ring.acquire_staging(2048, GpuUploadPriority::RequiredFrame);
+    assert!(matches!(
+        r2,
+        GpuRingAcquireResult::Acquired { reused: true, .. }
+    ));
+    ring.queue_texture_dirty_rect(GpuTextureUploadRect::new(
+        GpuAtlasPixelFormat::R8Unorm,
+        0,
+        4,
+        8,
+        32,
+        16,
+        f0,
+    ));
+    ring.queue_texture_dirty_rect(GpuTextureUploadRect::new(
+        GpuAtlasPixelFormat::Rgba8Unorm,
+        1,
+        0,
+        0,
+        16,
+        16,
+        f0,
+    ));
+    assert_eq!(ring.get_total_texture_upload_bytes(), 32 * 16 + 16 * 16 * 4);
+    let drained: Vec<GpuTextureUploadRect> = ring.drain_texture_uploads();
+    assert_eq!(drained.len(), 2);
+    assert!(ring.drain_texture_uploads().is_empty());
+}
+
+#[test]
+fn capture_last_frame_zero_clone_headless_harmony_wearable() {
+    let mut fb: Framebuffer = Framebuffer::allocate(16, 16);
+    fb.clear(Color::rgba(12, 34, 56, 255));
+    let cfg: WindowConfig = WindowConfig::default();
+
+    let mut headless_off: HeadlessPlatform = HeadlessPlatform::default();
+    assert!(!headless_off.get_capture_last_frame());
+    let h_wid: WindowId = headless_off.create_window(&cfg).unwrap().get_id();
+    headless_off.present_framebuffer(h_wid, &fb).unwrap();
+    assert!(headless_off.last_framebuffer(h_wid).is_none());
+    let mut headless_on: HeadlessPlatform =
+        HeadlessPlatform::default().with_capture_last_frame(true);
+    let h_wid2: WindowId = headless_on.create_window(&cfg).unwrap().get_id();
+    headless_on.present_framebuffer(h_wid2, &fb).unwrap();
+    assert_eq!(
+        headless_on
+            .last_framebuffer(h_wid2)
+            .unwrap()
+            .get_pixels()
+            .len(),
+        fb.get_pixels().len()
+    );
+
+    let mut harmony_off: HarmonyPlatform = HarmonyPlatform::default();
+    assert!(!harmony_off.get_capture_last_frame());
+    let hm_wid: WindowId = harmony_off.create_window(&cfg).unwrap().get_id();
+    harmony_off.present_framebuffer(hm_wid, &fb).unwrap();
+    assert!(harmony_off.last_framebuffer(hm_wid).is_none());
+    let mut harmony_on: HarmonyPlatform = HarmonyPlatform::default().with_capture_last_frame(true);
+    let hm_wid2: WindowId = harmony_on.create_window(&cfg).unwrap().get_id();
+    harmony_on.present_framebuffer(hm_wid2, &fb).unwrap();
+    assert_eq!(
+        harmony_on
+            .last_framebuffer(hm_wid2)
+            .unwrap()
+            .get_pixels()
+            .as_slice()[0..4],
+        [12, 34, 56, 255]
+    );
+
+    let mut wearable_off: WearablePlatform = WearablePlatform::default();
+    assert!(!wearable_off.get_capture_last_frame());
+    let w_wid: WindowId = wearable_off.create_window(&cfg).unwrap().get_id();
+    wearable_off.present_framebuffer(w_wid, &fb).unwrap();
+    assert!(wearable_off.last_framebuffer(w_wid).is_none());
+    let mut wearable_on: WearablePlatform =
+        WearablePlatform::default().with_capture_last_frame(true);
+    let w_wid2: WindowId = wearable_on.create_window(&cfg).unwrap().get_id();
+    wearable_on.present_framebuffer(w_wid2, &fb).unwrap();
+    assert_eq!(
+        wearable_on
+            .last_framebuffer(w_wid2)
+            .unwrap()
+            .get_pixels()
+            .as_slice()[0..4],
+        [12, 34, 56, 255]
+    );
+}
+
+#[test]
+fn harmony_strided_copy_and_vsync_refresh_estimation() {
+    let mut fb: Framebuffer = Framebuffer::allocate(8, 8);
+    fb.clear(Color::rgba(90, 120, 150, 255));
+    let stride: usize = 8 * 4 + 16;
+    let mut dst: Vec<u8> = vec![0xAA; stride * 8];
+    let dirty: Rect = Rect::new(2.0, 2.0, 4.0, 3.0);
+    let copied: usize =
+        harmony_copy_rgba_to_strided_buffer(&fb, &mut dst, 8, 8, stride, Some(dirty));
+    assert_eq!(copied, 4 * 3 * 4);
+    assert_eq!(dst[0], 0xAA);
+    let row2_col2: usize = 2 * stride + 2 * 4;
+    assert_eq!(&dst[row2_col2..row2_col2 + 4], &[90, 120, 150, 255]);
+    let row5_col2: usize = 5 * stride + 2 * 4;
+    assert_eq!(dst[row5_col2], 0xAA);
+
+    let mut plat: HarmonyPlatform = HarmonyPlatform::default();
+    let wid: WindowId = plat
+        .create_window(&WindowConfig::default())
+        .unwrap()
+        .get_id();
+    let _: Vec<WindowEvent> = plat.poll_events();
+    let _: f32 = plat.on_vsync_frame(1_000_000_000);
+    let hz: f32 = plat.on_vsync_frame(1_004_166_667);
+    assert!((235.0..=245.0).contains(&hz));
+    let events: Vec<WindowEvent> = plat.poll_events();
+    assert!(events.contains(&WindowEvent::RedrawRequested(wid)));
+    let _: Vec<WindowEvent> = plat.handle_lifecycle_hook(HarmonyLifecycleHook::OnBackground);
+    let _: Vec<WindowEvent> = plat.poll_events();
+    let _: f32 = plat.on_vsync_frame(1_008_333_334);
+    assert!(plat.poll_events().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_metal_cached_pipeline_and_display_helpers() {
+    let mut driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+    assert_eq!(driver.backend(), GraphicsBackend::Metal);
+    assert_ne!(driver.get_device_handle(), 0);
+    assert_ne!(driver.get_queue_handle(), 0);
+    assert_ne!(driver.get_pipeline_handle(), 0);
+    assert_ne!(driver.get_blur_pipeline_handle(), 0);
+    let r8_pixels: Vec<u8> = vec![255; 16 * 16];
+    assert!(driver.upload_texture_dirty_rect(
+        GpuAtlasPixelFormat::R8Unorm,
+        0,
+        (64, 64),
+        (0, 0, 16, 16),
+        &r8_pixels,
+        16,
+    ));
+    let rgba_pixels: Vec<u8> = vec![200; 8 * 8 * 4];
+    assert!(driver.upload_texture_dirty_rect(
+        GpuAtlasPixelFormat::Rgba8Unorm,
+        1,
+        (64, 64),
+        (4, 4, 8, 8),
+        &rgba_pixels,
+        8 * 4,
+    ));
+    let hz: f32 = macos_display_refresh_rate_hz();
+    assert!((MIN_REFRESH_RATE_HZ..=MAX_REFRESH_RATE_HZ).contains(&hz));
+    let mut plat: MacOsPlatform = MacOsPlatform::default();
+    assert!(!plat.reveal_window_after_first_present(WindowId::new(999)));
+}

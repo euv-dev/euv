@@ -1,5 +1,339 @@
 use super::*;
 
+/// Packing, conversion, and compile-time ABI stride verification helpers for `GpuPrimitiveInstance`.
+impl GpuPrimitiveInstance {
+    /// Packs normalized `[r, g, b, a]` floating-point channels into little-endian RGBA8 `u32`.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Normalized RGBA channels in `[0.0..=1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Packed RGBA8 color word (`R` in low byte, `A` in high byte).
+    #[must_use]
+    pub fn pack_rgba8_f32(rgba: [f32; 4]) -> u32 {
+        let r: u32 = (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let g: u32 = (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let b: u32 = (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let a: u32 = (rgba[3].clamp(0.0, 1.0) * 255.0).round() as u32;
+        r | (g << 8) | (b << 16) | (a << 24)
+    }
+
+    /// Packs a `Color` into little-endian RGBA8 `u32`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Source sRGB color with alpha.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Packed RGBA8 color word.
+    #[must_use]
+    pub fn pack_color_rgba8(color: Color) -> u32 {
+        (color.get_r() as u32)
+            | ((color.get_g() as u32) << 8)
+            | ((color.get_b() as u32) << 16)
+            | ((color.get_a() as u32) << 24)
+    }
+
+    /// Packs a non-negative physical pixel radius into Q12.4 unsigned fixed-point (`1/16` px).
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Physical pixel measurement (`>= 0.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Q12.4 quantized fixed-point value.
+    #[must_use]
+    pub fn pack_u16_q4(value: f32) -> u16 {
+        (value.clamp(0.0, 4095.9375) * 16.0).round() as u16
+    }
+
+    /// Converts a finite `f32` into IEEE-754 binary16 (`f16`) raw bit representation.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Single-precision floating-point value.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - IEEE-754 binary16 encoded bits.
+    #[must_use]
+    pub fn f32_to_f16_bits(value: f32) -> u16 {
+        let bits: u32 = value.to_bits();
+        let sign: u32 = (bits >> 16) & 0x8000;
+        let exp: i32 = ((bits >> 23) & 0xFF) as i32 - 127 + 15;
+        let frac: u32 = bits & 0x007F_FFFF;
+        if exp <= 0 {
+            if exp < -10 {
+                return sign as u16;
+            }
+            let mant: u32 = (frac | 0x0080_0000) >> (1 - exp);
+            return (sign | ((mant + 0x1000) >> 13)) as u16;
+        }
+        if exp >= 31 {
+            return (sign | 0x7C00) as u16;
+        }
+        let rounded: u32 = frac + 0x1000;
+        if (rounded & 0x0080_0000) != 0 {
+            (sign | (((exp + 1) as u32) << 10)) as u16
+        } else {
+            (sign | ((exp as u32) << 10) | (rounded >> 13)) as u16
+        }
+    }
+
+    /// Packs two `f32` values into an IEEE-754 `f16x2` `u32` matching GPU `unpack2x16float` / `half2`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Low-lane parameter (`stroke_or_blur`).
+    /// - `f32` - High-lane parameter (`angle_or_pad`).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Packed `f16x2` parameter word.
+    #[must_use]
+    pub fn pack_f16x2(lo: f32, hi: f32) -> u32 {
+        (Self::f32_to_f16_bits(lo) as u32) | ((Self::f32_to_f16_bits(hi) as u32) << 16)
+    }
+
+    /// Encodes `PrimKind`, `clip_mask_or_sub`, `tex_slot`, and `layer_id` into `kind_flags`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PrimKind` - Unified 8-variant primitive discriminant (`bits[0..4]`).
+    /// - `u16` - Clip-mask identifier or `VectorSubKind` (`bits[4..16]`).
+    /// - `u8` - Bound texture slot index (`bits[16..24]`).
+    /// - `u8` - Owning retained layer identifier (`bits[24..32]`).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Packed `kind_flags` bitfield.
+    #[must_use]
+    pub const fn pack_kind_flags(
+        kind: PrimKind,
+        clip_mask_or_sub: u16,
+        tex_slot: u8,
+        layer_id: u8,
+    ) -> u32 {
+        ((kind as u32) & 0xF)
+            | (((clip_mask_or_sub as u32) & 0xFFF) << 4)
+            | ((tex_slot as u32) << 16)
+            | ((layer_id as u32) << 24)
+    }
+
+    /// Decodes the `PrimKind` variant stored in `kind_flags` bits `[0..4]`.
+    ///
+    /// # Returns
+    ///
+    /// - `PrimKind` - Decoded primitive variant.
+    #[must_use]
+    pub fn prim_kind(&self) -> PrimKind {
+        match self.get_kind_flags() & 0xF {
+            1 => PrimKind::LinearGradientRect,
+            2 => PrimKind::Shadow,
+            3 => PrimKind::GlyphAlpha8,
+            4 => PrimKind::GlyphColorRgba8,
+            5 => PrimKind::ImageTexture,
+            6 => PrimKind::VectorShape,
+            7 => PrimKind::ExternalGpuSurface,
+            _ => PrimKind::RoundedRect,
+        }
+    }
+
+    /// Returns the `clip_mask_id` / `VectorSubKind` stored in `kind_flags` bits `[4..16]`.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Encoded clip-mask ID or vector sub-kind.
+    #[must_use]
+    pub fn clip_or_sub_kind(&self) -> u16 {
+        ((self.get_kind_flags() >> 4) & 0xFFF) as u16
+    }
+
+    /// Returns the texture slot index stored in `kind_flags` bits `[16..24]`.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Bound texture slot.
+    #[must_use]
+    pub fn texture_slot(&self) -> u8 {
+        ((self.get_kind_flags() >> 16) & 0xFF) as u8
+    }
+
+    /// Returns the retained layer identifier stored in `kind_flags` bits `[24..32]`.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Owning layer identifier.
+    #[must_use]
+    pub fn layer_id(&self) -> u8 {
+        ((self.get_kind_flags() >> 24) & 0xFF) as u8
+    }
+
+    /// Compiles a 64-byte `GpuPrimitiveInstance` from a legacy 96-byte `GpuQuadInstance`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&GpuQuadInstance` - Source quad descriptor.
+    /// - `u8` - Active texture slot index.
+    /// - `u8` - Active retained layer identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Tightly packed 64-byte GPU primitive instance.
+    #[must_use]
+    pub fn from_quad_instance(quad: &GpuQuadInstance, tex_slot: u8, layer_id: u8) -> Self {
+        const {
+            assert!(size_of::<GpuPrimitiveInstance>() == GPU_PRIMITIVE_INSTANCE_BYTES);
+        }
+        let rect: [f32; 4] = quad.get_rect();
+        let clip_rect: [f32; 4] = quad.get_clip();
+        let color_rgba: u32 = Self::pack_rgba8_f32(quad.get_color());
+        let mut aux_color_rgba: u32 = Self::pack_rgba8_f32(quad.get_secondary_color());
+        let mut uv_rect: [u16; 4] = [0, 0, u16::MAX, u16::MAX];
+        let mut radii_border: [u16; 4] = [
+            Self::pack_u16_q4(quad.get_radii()[0]),
+            Self::pack_u16_q4(quad.get_radii()[1]),
+            Self::pack_u16_q4(quad.get_radii()[2]),
+            Self::pack_u16_q4(quad.get_radii()[3]),
+        ];
+        let (prim_kind, sub_kind): (PrimKind, u16) = match quad.get_kind() {
+            1 => (PrimKind::LinearGradientRect, 0),
+            2 => (PrimKind::Shadow, 0),
+            3 => {
+                let is_color_glyph: bool = (quad.get_reserved() & 0x8000_0000) != 0;
+                if is_color_glyph {
+                    (PrimKind::GlyphColorRgba8, 0)
+                } else {
+                    (PrimKind::GlyphAlpha8, 0)
+                }
+            }
+            4 => (PrimKind::ImageTexture, 0),
+            5 => (PrimKind::VectorShape, VectorSubKind::Circle as u16),
+            6 => {
+                let inv_w: f32 = 1.0 / rect[2].max(1.0);
+                let inv_h: f32 = 1.0 / rect[3].max(1.0);
+                let r: [f32; 4] = quad.get_radii();
+                uv_rect = [
+                    (((r[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((r[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((r[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((r[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                ];
+                radii_border = [0; 4];
+                (PrimKind::VectorShape, VectorSubKind::Line as u16)
+            }
+            7 => {
+                let inv_w: f32 = 1.0 / rect[2].max(1.0);
+                let inv_h: f32 = 1.0 / rect[3].max(1.0);
+                let p0: [f32; 4] = quad.get_secondary_color();
+                let r: [f32; 4] = quad.get_radii();
+                aux_color_rgba = Self::pack_rgba8_f32([
+                    ((p0[0] - rect[0]) * inv_w).clamp(0.0, 1.0),
+                    ((p0[1] - rect[1]) * inv_h).clamp(0.0, 1.0),
+                    0.0,
+                    1.0,
+                ]);
+                uv_rect = [
+                    (((r[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((r[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((r[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((r[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                ];
+                radii_border = [0; 4];
+                (PrimKind::VectorShape, VectorSubKind::Triangle as u16)
+            }
+            8 => (PrimKind::ExternalGpuSurface, 0),
+            _ => (PrimKind::RoundedRect, 0),
+        };
+        let kind_flags: u32 = Self::pack_kind_flags(prim_kind, sub_kind, tex_slot, layer_id);
+        let extra_param: u32 = Self::pack_f16x2(quad.get_stroke_or_blur(), quad.get_angle_rad());
+        Self {
+            rect,
+            clip_rect,
+            color_rgba,
+            aux_color_rgba,
+            uv_rect,
+            radii_border,
+            kind_flags,
+            extra_param,
+        }
+    }
+
+    /// Constructs a 64-byte `PrimKind::ExternalGpuSurface` instance for shared-device 3D game or video textures.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Destination physical bounds.
+    /// - `Rect` - Active physical scissor clip rectangle.
+    /// - `[f32; 4]` - Per-corner physical clip radii `[tl, tr, br, bl]`.
+    /// - `[u16; 4]` - Normalized texture UV rectangle `[u0, v0, u1, v1]`.
+    /// - `u8` - External GPU texture slot.
+    /// - `u8` - Retained layer identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Packed 64-byte external GPU surface primitive instance.
+    #[must_use]
+    pub fn external_surface(
+        bounds: Rect,
+        clip: Rect,
+        radii: [f32; 4],
+        uv_rect: [u16; 4],
+        tex_slot: u8,
+        layer_id: u8,
+    ) -> Self {
+        Self {
+            rect: [
+                bounds.get_x(),
+                bounds.get_y(),
+                bounds.get_width(),
+                bounds.get_height(),
+            ],
+            clip_rect: [clip.get_x(), clip.get_y(), clip.right(), clip.bottom()],
+            color_rgba: 0xFFFF_FFFF,
+            aux_color_rgba: 0,
+            uv_rect,
+            radii_border: [
+                Self::pack_u16_q4(radii[0]),
+                Self::pack_u16_q4(radii[1]),
+                Self::pack_u16_q4(radii[2]),
+                Self::pack_u16_q4(radii[3]),
+            ],
+            kind_flags: Self::pack_kind_flags(PrimKind::ExternalGpuSurface, 0, tex_slot, layer_id),
+            extra_param: 0,
+        }
+    }
+}
+
+/// Construction helper for `GpuLayerUniform`.
+impl GpuLayerUniform {
+    /// Creates a 16-byte layer uniform carrying physical viewport dimensions and scroll translation.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Physical viewport width in pixels.
+    /// - `f32` - Physical viewport height in pixels.
+    /// - `[f32; 2]` - Retained layer scroll offset `[scroll_x, scroll_y]` in physical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Packed 16-byte GPU layer uniform.
+    #[must_use]
+    pub fn new(viewport_w: f32, viewport_h: f32, scroll_offset: [f32; 2]) -> Self {
+        const {
+            assert!(size_of::<GpuLayerUniform>() == GPU_LAYER_UNIFORM_BYTES);
+        }
+        Self {
+            viewport_size: [viewport_w.max(1.0), viewport_h.max(1.0)],
+            scroll_offset,
+        }
+    }
+}
+
 /// `GpuDriver` implementation for `RecordingGpuDriver`.
 impl GpuDriver for RecordingGpuDriver {
     /// Returns the configured backend tag.
@@ -143,6 +477,10 @@ impl HardwareRenderer {
             last_cpu_rgba_upload_bytes: 0,
             has_unsupported_effect: false,
             last_fence_id: 0,
+            blur_passes: Vec::with_capacity(4),
+            active_scroll_offset: [0.0, 0.0],
+            active_layer_id: 0,
+            last_uploaded_primitive_bytes: 0,
         }
     }
 
@@ -376,12 +714,24 @@ impl HardwareRenderer {
             last_cpu_rgba_upload_bytes,
             has_unsupported_effect,
             last_fence_id,
+            blur_passes,
+            active_scroll_offset,
+            active_layer_id,
+            last_uploaded_primitive_bytes,
         } = self;
         clip_stack.clear();
         clip_stack.push(full_entry);
+        blur_passes.clear();
         *active_batches = 0;
         *has_unsupported_effect = false;
-        let mut tail_state: GpuBatchCoalesceState = GpuBatchCoalesceState::default();
+        let layer_scroll: [f32; 2] = *active_scroll_offset;
+        let layer_id: u8 = *active_layer_id;
+        let gpu_supports_blur: bool = driver.supports_backdrop_blur_pass();
+        let mut tail_state: GpuBatchCoalesceState = GpuBatchCoalesceState {
+            scroll_offset: layer_scroll,
+            layer_id,
+            ..GpuBatchCoalesceState::default()
+        };
         let mut coalesced_merges: usize = 0;
         let mut culled_instances: usize = 0;
         let mut uploaded_instances: usize = 0;
@@ -586,7 +936,9 @@ impl HardwareRenderer {
                     radius,
                     blur_radius,
                 } => {
-                    *has_unsupported_effect = true;
+                    if !gpu_supports_blur {
+                        *has_unsupported_effect = true;
+                    }
                     let snapped: Rect = snap_physical_rect(*rect, scale);
                     let quad: [f32; 4] = [
                         snapped.get_x(),
@@ -598,6 +950,27 @@ impl HardwareRenderer {
                         culled_instances += 1;
                         continue;
                     }
+                    let phys_blur: f32 = (*blur_radius * scale).clamp(0.5, 96.0);
+                    let radii_px: [f32; 4] = [
+                        radius.get_top_left() * scale,
+                        radius.get_top_right() * scale,
+                        radius.get_bottom_right() * scale,
+                        radius.get_bottom_left() * scale,
+                    ];
+                    let halo: Rect = Rect::new(
+                        (snapped.get_x() - phys_blur).max(0.0),
+                        (snapped.get_y() - phys_blur).max(0.0),
+                        (snapped.get_width() + phys_blur * 2.0).min(phys_w as f32),
+                        (snapped.get_height() + phys_blur * 2.0).min(phys_h as f32),
+                    );
+                    blur_passes.push(GpuBackdropBlurPass {
+                        bounds: snapped,
+                        input_bounds: halo,
+                        clip_rect: active_clip,
+                        radii: radii_px,
+                        blur_radius: phys_blur,
+                        layer_id,
+                    });
                     let inst: GpuQuadInstance = GpuQuadInstance {
                         rect: quad,
                         clip: [
@@ -608,13 +981,8 @@ impl HardwareRenderer {
                         ],
                         color: [1.0, 1.0, 1.0, 1.0],
                         secondary_color: [0.0; 4],
-                        radii: [
-                            radius.get_top_left() * scale,
-                            radius.get_top_right() * scale,
-                            radius.get_bottom_right() * scale,
-                            radius.get_bottom_left() * scale,
-                        ],
-                        stroke_or_blur: (*blur_radius * scale).clamp(0.5, 96.0),
+                        radii: radii_px,
+                        stroke_or_blur: phys_blur,
                         angle_rad: 0.0,
                         kind: GpuPrimitiveKind::BackdropBlur as u32,
                         reserved: 0,
@@ -975,16 +1343,20 @@ impl HardwareRenderer {
                 }
             }
         }
-        let upload_bytes: usize = uploaded_instances.saturating_mul(GPU_QUAD_INSTANCE_BYTES);
+        let prim_upload_bytes: usize =
+            uploaded_instances.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+        let upload_bytes: usize = prim_upload_bytes;
         let acquired_fence: u64 = match resource_ring
-            .acquire_staging(upload_bytes, GpuUploadPriority::RequiredFrame)
+            .acquire_staging(prim_upload_bytes, GpuUploadPriority::RequiredFrame)
         {
             GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
             GpuRingAcquireResult::DeferredFrameRingFull
             | GpuRingAcquireResult::DroppedPrefetchRingFull => {
-                let prev: u64 = resource_ring.get_completed_fence_id().saturating_add(1);
+                let prev: u64 =
+                    GpuResourceRing::next_monotonic_fence(resource_ring.get_completed_fence_id());
                 let _: usize = resource_ring.complete_fence(prev);
-                match resource_ring.acquire_staging(upload_bytes, GpuUploadPriority::RequiredFrame)
+                match resource_ring
+                    .acquire_staging(prim_upload_bytes, GpuUploadPriority::RequiredFrame)
                 {
                     GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
                     GpuRingAcquireResult::DeferredFrameRingFull
@@ -1006,6 +1378,7 @@ impl HardwareRenderer {
         *last_culled_instances = culled_instances;
         *last_uploaded_instances = uploaded_instances;
         *last_uploaded_bytes = upload_bytes;
+        *last_uploaded_primitive_bytes = prim_upload_bytes;
         let pixels: usize = if *enable_readback {
             let (_, px): (usize, usize) = readback.render(display_list, damage);
             *cpu_readback_frames = cpu_readback_frames.saturating_add(1);
@@ -1027,7 +1400,7 @@ impl HardwareRenderer {
     ///
     /// - `&mut Vec<GpuBatch>` - Persistent batch pool vector.
     /// - `&mut usize` - Active batch watermark for the current frame.
-    /// - `&mut GpuBatchCoalesceState` - Unclipped containment metadata for the active tail batch.
+    /// - `&mut GpuBatchCoalesceState` - Unclipped containment and layer metadata for the active tail batch.
     /// - `GpuClipEntry` - Active physical scissor and corner-free interior safe clip rectangle.
     /// - `GpuQuadInstance` - Instance data to batch in exact back-to-front order.
     /// - `&mut usize` - Running counter of cross-clip batch splits avoided by coalescing.
@@ -1043,14 +1416,20 @@ impl HardwareRenderer {
         let is_blur: bool = instance.kind == GpuPrimitiveKind::BackdropBlur as u32;
         let inst_unclipped: bool =
             !is_blur && Self::quad_inside_rect(instance.rect, clip_entry.safe_inner);
+        let prim: GpuPrimitiveInstance =
+            GpuPrimitiveInstance::from_quad_instance(&instance, 0, tail_state.layer_id);
         let count: usize = *active_batches;
         if count > 0 {
             let last: &mut GpuBatch = &mut batches[count - 1];
-            if last.get_instances().len() < MAX_QUADS_PER_BATCH {
+            if last.get_instances().len() < MAX_QUADS_PER_BATCH
+                && last.get_layer_id() == tail_state.layer_id
+                && last.get_scroll_offset() == tail_state.scroll_offset
+            {
                 let last_scissor: Rect = last.get_scissor();
                 let blur_boundary: bool = tail_state.has_backdrop_blur || is_blur;
                 if last_scissor == scissor && !blur_boundary {
                     last.get_mut_instances().push(instance);
+                    last.get_mut_primitives().push(prim);
                     tail_state.all_unclipped = tail_state.all_unclipped && inst_unclipped;
                     tail_state.bounds = Self::union_rect_quad(tail_state.bounds, instance.rect);
                     return;
@@ -1060,6 +1439,7 @@ impl HardwareRenderer {
                     && Self::quad_inside_rect(instance.rect, last_scissor)
                 {
                     last.get_mut_instances().push(instance);
+                    last.get_mut_primitives().push(prim);
                     tail_state.bounds = Self::union_rect_quad(tail_state.bounds, instance.rect);
                     *coalesced_merges += 1;
                     return;
@@ -1070,6 +1450,7 @@ impl HardwareRenderer {
                 {
                     last.set_scissor(scissor);
                     last.get_mut_instances().push(instance);
+                    last.get_mut_primitives().push(prim);
                     tail_state.all_unclipped = inst_unclipped;
                     tail_state.bounds = Self::union_rect_quad(tail_state.bounds, instance.rect);
                     *coalesced_merges += 1;
@@ -1080,12 +1461,19 @@ impl HardwareRenderer {
         if count < batches.len() {
             let slot: &mut GpuBatch = &mut batches[count];
             slot.set_scissor(scissor);
+            slot.set_scroll_offset(tail_state.scroll_offset);
+            slot.set_layer_id(tail_state.layer_id);
             slot.get_mut_instances().clear();
             slot.get_mut_instances().push(instance);
+            slot.get_mut_primitives().clear();
+            slot.get_mut_primitives().push(prim);
         } else {
             let mut batch: GpuBatch = GpuBatch::default();
             batch.set_scissor(scissor);
+            batch.set_scroll_offset(tail_state.scroll_offset);
+            batch.set_layer_id(tail_state.layer_id);
             batch.get_mut_instances().push(instance);
+            batch.get_mut_primitives().push(prim);
             batches.push(batch);
         }
         *active_batches = count + 1;

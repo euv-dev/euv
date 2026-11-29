@@ -24,6 +24,87 @@ unsafe extern "C" {
     fn sel_registerName(name: *const c_char) -> *mut c_void;
     /// Body of the `objc_msgSend` free function.
     fn objc_msgSend();
+    /// Struct-return `objc_msgSend_stret` entry point required for `CGRect` returns on x86_64 macOS.
+    #[cfg(target_arch = "x86_64")]
+    fn objc_msgSend_stret();
+    /// Pushes a thread-local Objective-C autorelease pool frame.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Opaque pool token for `objc_autoreleasePoolPop`.
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    /// Drains and pops an Objective-C autorelease pool frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Pool token previously returned by `objc_autoreleasePoolPush`.
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+#[link(name = "CoreVideo", kind = "framework")]
+unsafe extern "C" {
+    /// Creates a `CVDisplayLink` synchronized with all active macOS CoreGraphics displays.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut *mut c_void` - Out-pointer receiving the retained `CVDisplayLinkRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `kCVReturnSuccess` (`0`) on success.
+    fn CVDisplayLinkCreateWithActiveCGDisplays(display_link_out: *mut *mut c_void) -> i32;
+    /// Registers the hardware VSync callback invoked on the CoreVideo display link thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Active `CVDisplayLinkRef`.
+    /// - `*const c_void` - C output callback function pointer.
+    /// - `*mut c_void` - Opaque user context pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success.
+    fn CVDisplayLinkSetOutputCallback(
+        display_link: *mut c_void,
+        callback: *const c_void,
+        user_info: *mut c_void,
+    ) -> i32;
+    /// Starts the hardware `CVDisplayLink` VSync callback thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Active `CVDisplayLinkRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success.
+    fn CVDisplayLinkStart(display_link: *mut c_void) -> i32;
+    /// Stops the hardware `CVDisplayLink` VSync callback thread with zero background wakeups.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Active `CVDisplayLinkRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success.
+    fn CVDisplayLinkStop(display_link: *mut c_void) -> i32;
+    /// Releases a retained `CVDisplayLinkRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - `CVDisplayLinkRef` to release.
+    fn CVDisplayLinkRelease(display_link: *mut c_void);
+    /// Queries the nominal display refresh period from a `CVDisplayLinkRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Active `CVDisplayLinkRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `CvTime` - Nominal display refresh interval (`time_value / time_scale` seconds).
+    fn CVDisplayLinkGetNominalOutputVideoRefreshPeriod(display_link: *mut c_void) -> CvTime;
 }
 
 #[link(name = "AppKit", kind = "framework")]
@@ -181,6 +262,195 @@ unsafe extern "C" {
     ///
     /// - `*mut c_void` - A `*mut c_void` parameter.
     fn CGImageRelease(image: *mut c_void);
+}
+
+/// Pushes an Objective-C autorelease pool for the duration of `f` so temporary Cocoa objects never accumulate across frames.
+///
+/// # Arguments
+///
+/// - `F` - Closure executing Objective-C runtime calls.
+///
+/// # Returns
+///
+/// - `R` - Return value produced by `f`.
+pub(crate) fn macos_with_autorelease_pool<R, F>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    // SAFETY: `objc_autoreleasePoolPush` returns an opaque token popped by `MacOsAutoreleasePoolGuard::drop`.
+    let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let _guard: MacOsAutoreleasePoolGuard = MacOsAutoreleasePoolGuard { pool };
+    f()
+}
+
+/// Drains an Objective-C autorelease pool token obtained from `objc_autoreleasePoolPush`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pool token to pop.
+pub(crate) fn macos_pop_autorelease_pool(pool: *mut c_void) {
+    if !pool.is_null() {
+        // SAFETY: `pool` was returned by `objc_autoreleasePoolPush` on the current thread.
+        unsafe {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+}
+
+/// Hardware `CVDisplayLink` callback recording monotonic VSync ticks and live refresh rate.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Active `CVDisplayLinkRef`.
+/// - `*const CvTimeStamp` - Current display timestamp.
+/// - `*const CvTimeStamp` - Target output display timestamp.
+/// - `u64` - Input flags.
+/// - `*mut u64` - Output flags.
+/// - `*mut c_void` - Opaque user context pointer.
+///
+/// # Returns
+///
+/// - `i32` - `kCVReturnSuccess` (`0`).
+unsafe extern "C" fn macos_cv_display_link_callback(
+    _display_link: *mut c_void,
+    _in_now: *const CvTimeStamp,
+    in_output_time: *const CvTimeStamp,
+    _flags_in: u64,
+    _flags_out: *mut u64,
+    _user_info: *mut c_void,
+) -> i32 {
+    let _: u64 = MACOS_CV_DISPLAY_LINK_TICKS.fetch_add(1, Ordering::Relaxed);
+    if !in_output_time.is_null() {
+        // SAFETY: CoreVideo passes a valid `CVTimeStamp` pointer for the duration of the callback.
+        let ts: CvTimeStamp = unsafe { *in_output_time };
+        if ts.video_refresh_period > 0 && ts.video_time_scale > 0 {
+            let hz: f32 = ((ts.video_time_scale as f64) / (ts.video_refresh_period as f64)) as f32;
+            let clamped: f32 = hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+            MACOS_CV_DISPLAY_LINK_HZ_BITS.store(u64::from(clamped.to_bits()), Ordering::Relaxed);
+        }
+    }
+    0
+}
+
+/// Creates and starts a native CoreVideo `CVDisplayLink` synchronized to the active macOS displays.
+///
+/// # Returns
+///
+/// - `usize` - Raw `CVDisplayLinkRef` pointer, or `0` if headless/unavailable.
+#[must_use]
+pub(crate) fn macos_create_display_link() -> usize {
+    let mut link: *mut c_void = null_mut();
+    // SAFETY: Standard CoreVideo `CVDisplayLink` creation, callback registration, and start.
+    unsafe {
+        if CVDisplayLinkCreateWithActiveCGDisplays(&mut link) != 0 || link.is_null() {
+            return 0;
+        }
+        let _: i32 = CVDisplayLinkSetOutputCallback(
+            link,
+            macos_cv_display_link_callback as *const c_void,
+            null_mut(),
+        );
+        let _: i32 = CVDisplayLinkStart(link);
+    }
+    link as usize
+}
+
+/// Pauses or resumes a live `CVDisplayLinkRef` so backgrounded macOS apps trigger zero VSync wakeups.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CVDisplayLinkRef` pointer.
+/// - `bool` - `true` to stop the display link; `false` to start it.
+pub(crate) fn macos_set_display_link_paused(link: usize, paused: bool) {
+    if link == 0 {
+        return;
+    }
+    // SAFETY: `link` was returned by `CVDisplayLinkCreateWithActiveCGDisplays`.
+    unsafe {
+        if paused {
+            let _: i32 = CVDisplayLinkStop(link as *mut c_void);
+        } else {
+            let _: i32 = CVDisplayLinkStart(link as *mut c_void);
+        }
+    }
+}
+
+/// Stops and releases a `CVDisplayLinkRef`.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CVDisplayLinkRef` pointer (`0` is a no-op).
+pub(crate) fn macos_destroy_display_link(link: usize) {
+    if link == 0 {
+        return;
+    }
+    // SAFETY: `link` was created by `macos_create_display_link` and is released once.
+    unsafe {
+        let _: i32 = CVDisplayLinkStop(link as *mut c_void);
+        CVDisplayLinkRelease(link as *mut c_void);
+    }
+}
+
+/// Queries the hardware display refresh rate from an active `CVDisplayLinkRef` or its latest VSync callback sample.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CVDisplayLinkRef` pointer.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Detected refresh rate in Hertz if valid.
+#[must_use]
+pub(crate) fn macos_display_link_refresh_hz(link: usize) -> Option<f32> {
+    let sampled_bits: u64 = MACOS_CV_DISPLAY_LINK_HZ_BITS.load(Ordering::Relaxed);
+    if sampled_bits != 0 {
+        let hz: f32 = f32::from_bits(sampled_bits as u32);
+        if hz.is_finite() && hz >= MIN_REFRESH_RATE_HZ {
+            return Some(hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ));
+        }
+    }
+    if link == 0 {
+        return None;
+    }
+    // SAFETY: `link` is a valid `CVDisplayLinkRef`.
+    let period: CvTime =
+        unsafe { CVDisplayLinkGetNominalOutputVideoRefreshPeriod(link as *mut c_void) };
+    if (period.flags & 1) == 0 && period.time_value > 0 && period.time_scale > 0 {
+        let hz: f32 = ((period.time_scale as f64) / (period.time_value as f64)) as f32;
+        if hz.is_finite() && hz >= MIN_REFRESH_RATE_HZ {
+            return Some(hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ));
+        }
+    }
+    None
+}
+
+/// Returns the monotonic tick count emitted by the active macOS `CVDisplayLink`.
+///
+/// # Returns
+///
+/// - `u64` - Total `CVDisplayLink` callbacks observed in this process.
+#[must_use]
+pub fn macos_display_link_tick_count() -> u64 {
+    MACOS_CV_DISPLAY_LINK_TICKS.load(Ordering::Relaxed)
+}
+
+/// Sends a single `usize` argument Objective-C message returning void.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `usize` - Unsigned integer argument (`NSUInteger`).
+pub(crate) fn objc_send_void_usize(receiver: *mut c_void, sel: *mut c_void, value: usize) {
+    if receiver.is_null() {
+        return;
+    }
+    // SAFETY: `objc_msgSend` matches `void (id, SEL, NSUInteger)` ABI on 64-bit Apple targets.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel, value);
+    }
 }
 
 /// Looks up an Objective-C class pointer from a null-terminated class name constant.
@@ -498,7 +768,38 @@ pub(crate) fn macos_view_logical_size(ns_view: *mut c_void) -> Option<(u32, u32)
     }
 }
 
-/// Fallback logical size query for non-arm64 macOS hosts.
+/// Queries an `NSView`'s logical bounds size on x86_64 macOS via `objc_msgSend_stret`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `NSView*` pointer.
+///
+/// # Returns
+///
+/// - `Option<(u32, u32)>` - Current logical `(width, height)` in points if measurable.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn macos_view_logical_size(ns_view: *mut c_void) -> Option<(u32, u32)> {
+    if ns_view.is_null() {
+        return None;
+    }
+    let mut rect: CgRect = CgRect::default();
+    // SAFETY: On x86_64 macOS, `CGRect` (32 bytes) exceeds the 16-byte register return limit and uses `objc_msgSend_stret`.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut CgRect, *mut c_void, *mut c_void) =
+            transmute(objc_msgSend_stret as *const ());
+        func(&mut rect, ns_view, objc_sel(OBJC_SEL_BOUNDS));
+    }
+    if rect.size.width >= 1.0 && rect.size.height >= 1.0 {
+        Some((
+            rect.size.width.round() as u32,
+            rect.size.height.round() as u32,
+        ))
+    } else {
+        None
+    }
+}
+
+/// Fallback logical size query for unsupported macOS architectures.
 ///
 /// # Arguments
 ///
@@ -506,8 +807,8 @@ pub(crate) fn macos_view_logical_size(ns_view: *mut c_void) -> Option<(u32, u32)
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32)>` - Always `None` on non-arm64 fallback.
-#[cfg(not(target_arch = "aarch64"))]
+/// - `Option<(u32, u32)>` - Always `None` on unsupported architectures.
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub(crate) fn macos_view_logical_size(_ns_view: *mut c_void) -> Option<(u32, u32)> {
     None
 }
@@ -958,6 +1259,41 @@ pub(crate) fn macos_window_backing_scale(ns_window: *mut c_void) -> f32 {
     macos_backing_scale_factor()
 }
 
+/// Returns the raw `NSScreen*` pointer currently hosting `ns_window` (`0` when unattached).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `NSWindow*` pointer.
+///
+/// # Returns
+///
+/// - `usize` - Raw `NSScreen*` address or `0`.
+#[must_use]
+pub(crate) fn macos_window_screen_ptr(ns_window: *mut c_void) -> usize {
+    if ns_window.is_null() {
+        return 0;
+    }
+    objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_SCREEN)) as usize
+}
+
+/// Reveals a macOS `NSWindow` and activates the application after Frame 1 has been presented.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `NSWindow*` pointer.
+pub(crate) fn macos_reveal_native_window(ns_window: usize) {
+    if ns_window == 0 {
+        return;
+    }
+    let win_ptr: *mut c_void = ns_window as *mut c_void;
+    let _: *mut c_void = objc_send_ptr1(win_ptr, objc_sel(OBJC_SEL_MAKE_KEY_FRONT), null_mut());
+    let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
+    let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
+    if !app.is_null() {
+        objc_send_void_bool(app, objc_sel(OBJC_SEL_ACTIVATE_IGNORING), true);
+    }
+}
+
 /// Queries the native hardware refresh rate of a specific `NSWindow`'s screen (or main screen fallback).
 ///
 /// # Arguments
@@ -1228,6 +1564,17 @@ pub(crate) fn macos_create_native_window(
     if !ns_view.is_null() && !metal_layer.is_null() {
         let scale: f64 = macos_backing_scale_factor() as f64;
         objc_send_void_f64(metal_layer, objc_sel(OBJC_SEL_SET_CONTENTS_SCALE), scale);
+        objc_send_void_bool(metal_layer, objc_sel(OBJC_SEL_SET_FRAMEBUFFER_ONLY), true);
+        objc_send_void_usize(
+            metal_layer,
+            objc_sel(OBJC_SEL_SET_MAX_DRAWABLE_COUNT),
+            MACOS_METAL_MAX_DRAWABLE_COUNT,
+        );
+        objc_send_void_bool(
+            metal_layer,
+            objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
+            true,
+        );
         objc_send_void_bool(ns_view, objc_sel(OBJC_SEL_SET_WANTS_LAYER), true);
         let _: *mut c_void = objc_send_ptr1(ns_view, objc_sel(OBJC_SEL_SET_LAYER), metal_layer);
     }
@@ -1241,11 +1588,6 @@ pub(crate) fn macos_create_native_window(
     if config.get_visible() {
         objc_send_void_bool(ns_window, objc_sel(OBJC_SEL_SET_ACCEPTS_MOUSE_MOVED), true);
         let _: *mut c_void = objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_CENTER));
-        let _: *mut c_void =
-            objc_send_ptr1(ns_window, objc_sel(OBJC_SEL_MAKE_KEY_FRONT), null_mut());
-        if !app.is_null() {
-            objc_send_void_bool(app, objc_sel(OBJC_SEL_ACTIVATE_IGNORING), true);
-        }
     }
     Ok((ns_window as usize, ns_view as usize, metal_layer as usize))
 }

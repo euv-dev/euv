@@ -169,6 +169,15 @@ pub(crate) const OBJC_SEL_SET_CONTENTS: &str = "setContents:\0";
 /// Objective-C selector for `setContentsScale:`.
 pub(crate) const OBJC_SEL_SET_CONTENTS_SCALE: &str = "setContentsScale:\0";
 
+/// Objective-C selector for `setFramebufferOnly:` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_SET_FRAMEBUFFER_ONLY: &str = "setFramebufferOnly:\0";
+
+/// Objective-C selector for `setMaximumDrawableCount:` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_SET_MAX_DRAWABLE_COUNT: &str = "setMaximumDrawableCount:\0";
+
+/// Objective-C selector for `setDisplaySyncEnabled:` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_SET_DISPLAY_SYNC_ENABLED: &str = "setDisplaySyncEnabled:\0";
+
 /// Objective-C selector for `setActivationPolicy:`.
 pub(crate) const OBJC_SEL_SET_ACTIVATION_POLICY: &str = "setActivationPolicy:\0";
 
@@ -309,6 +318,12 @@ pub(crate) const NS_NORMAL_WINDOW_LEVEL: isize = 0;
 
 /// CoreGraphics bitmap info flags for RGBA8 straight-alpha (`kCGBitmapByteOrder32Big | kCGImageAlphaLast`).
 pub(crate) const CG_BITMAP_INFO_RGBA8: u32 = (4 << 12) | 3;
+
+/// Triple-buffered `CAMetalLayer.maximumDrawableCount` preventing CPU/GPU swapchain stalls.
+pub(crate) const MACOS_METAL_MAX_DRAWABLE_COUNT: usize = 3;
+
+/// Minimum interval in milliseconds between slow system metadata polls (pasteboard, theme, low-power).
+pub(crate) const MACOS_SYSTEM_POLL_INTERVAL_MS: u64 = 250;
 
 /// Error message when `objc_getClass` fails to resolve AppKit class.
 pub(crate) const ERR_MACOS_APPKIT_MISSING: &str = "AppKit class resolution failed";

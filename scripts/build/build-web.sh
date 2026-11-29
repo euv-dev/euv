@@ -113,8 +113,8 @@ rm -rf "${OUT_DIR}"
 mkdir -p "${OUT_DIR}"
 
 cd "${REPO_ROOT}/example"
-log_info "Building Release WebAssembly binary (euv-example, wasm32-unknown-unknown)..."
-cargo build --release --target wasm32-unknown-unknown --lib
+log_info "Building Release WebAssembly binary (euv-example, wasm32-unknown-unknown, panic=abort)..."
+CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release --target wasm32-unknown-unknown --lib
 
 cd "${REPO_ROOT}"
 EXPECTED_WB="$(cargo metadata --format-version 1 --manifest-path "${REPO_ROOT}/example/Cargo.toml" --filter-platform wasm32-unknown-unknown | python3 -c '
@@ -146,6 +146,7 @@ wasm-bindgen --target web --no-typescript --out-dir "${OUT_DIR}" --out-name euv_
 if [ "${SKIP_WASM_OPT}" != "1" ] && command -v wasm-opt >/dev/null 2>&1; then
   log_info "Optimizing WebAssembly binary with $(wasm-opt --version 2>/dev/null || echo wasm-opt)..."
   if wasm-opt -Oz \
+    --enable-simd \
     --enable-bulk-memory \
     --enable-nontrapping-float-to-int \
     --enable-sign-ext \
@@ -205,9 +206,12 @@ for line in inline_runtime.splitlines():
     cleaned.append(line)
 cleaned_loader = "\n".join(cleaned)
 
+preload_tag = f'<link rel="preload" href="{wasm_href}" as="fetch" type="application/wasm" crossorigin/>'
+
 html = (
     '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8"/>\n'
     '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>\n'
+    f'{preload_tag}\n'
     f'{favicon_tag}\n'
     '<title>Euv Studio</title>\n'
     '<style>:root{--euv-safe-top:env(safe-area-inset-top,0px);--euv-safe-right:env(safe-area-inset-right,0px);--euv-safe-bottom:env(safe-area-inset-bottom,0px);--euv-safe-left:env(safe-area-inset-left,0px);}html,body{margin:0;padding:0;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#09090b;touch-action:none;}</style>\n'
@@ -255,6 +259,9 @@ assert (out_dir / ".nojekyll").is_file(), "Missing .nojekyll marker"
 html = index_bytes.decode("utf-8")
 expected_wasm_href = f"{asset_base}euv_example_bg.wasm"
 assert f"'{expected_wasm_href}'" in html, f"index.html missing expected WASM path {expected_wasm_href}"
+assert f'<link rel="preload" href="{expected_wasm_href}" as="fetch" type="application/wasm" crossorigin/>' in html, (
+    "index.html missing <link rel=\"preload\"> hint for WASM binary"
+)
 if asset_base == "./":
     assert "'/euv_example_bg.wasm'" not in html and '"/euv_example_bg.wasm"' not in html, (
         "index.html contains forbidden root-absolute /euv_example_bg.wasm path"

@@ -7,6 +7,51 @@ pub(crate) const LINUX_LIB_WAYLAND: &str = "libwayland-client.so.0\0";
 /// Shared library name for Linux XRandR extension runtime.
 pub(crate) const LINUX_LIB_XRANDR: &str = "libXrandr.so.2\0";
 
+/// Shared library name for Linux MIT-SHM Xext extension runtime.
+pub(crate) const LINUX_LIB_XEXT: &str = "libXext.so.6\0";
+
+/// Shared library name for Linux Vulkan loader (probed for `VK_KHR_wayland_surface` WSI).
+pub(crate) const LINUX_LIB_VULKAN: &str = "libvulkan.so.1\0";
+
+/// Environment variable detecting an active native Wayland compositor socket.
+pub(crate) const LINUX_WAYLAND_DISPLAY_ENV: &str = "WAYLAND_DISPLAY";
+
+/// Optional environment variable forcing legacy X11 over native Wayland when set to `"1"`.
+pub(crate) const LINUX_FORCE_X11_ENV: &str = "EUV_LINUX_FORCE_X11";
+
+/// Dynamic symbol for `XShmQueryExtension`.
+pub(crate) const SYM_XSHM_QUERY_EXTENSION: &str = "XShmQueryExtension\0";
+
+/// Dynamic symbol for `XShmCreateImage`.
+pub(crate) const SYM_XSHM_CREATE_IMAGE: &str = "XShmCreateImage\0";
+
+/// Dynamic symbol for `XShmAttach`.
+pub(crate) const SYM_XSHM_ATTACH: &str = "XShmAttach\0";
+
+/// Dynamic symbol for `XShmDetach`.
+pub(crate) const SYM_XSHM_DETACH: &str = "XShmDetach\0";
+
+/// Dynamic symbol for `XShmPutImage`.
+pub(crate) const SYM_XSHM_PUT_IMAGE: &str = "XShmPutImage\0";
+
+/// Dynamic symbol for `wl_display_dispatch_pending`.
+pub(crate) const SYM_WL_DISPLAY_DISPATCH_PENDING: &str = "wl_display_dispatch_pending\0";
+
+/// Dynamic symbol for `wl_display_dispatch`.
+pub(crate) const SYM_WL_DISPLAY_DISPATCH: &str = "wl_display_dispatch\0";
+
+/// Dynamic symbol for `wl_display_flush`.
+pub(crate) const SYM_WL_DISPLAY_FLUSH: &str = "wl_display_flush\0";
+
+/// Dynamic symbol for `wl_display_roundtrip`.
+pub(crate) const SYM_WL_DISPLAY_ROUNDTRIP: &str = "wl_display_roundtrip\0";
+
+/// Dynamic symbol for `wl_display_disconnect`.
+pub(crate) const SYM_WL_DISPLAY_DISCONNECT: &str = "wl_display_disconnect\0";
+
+/// Dynamic symbol for `vkCreateWaylandSurfaceKHR` in `libvulkan.so.1`.
+pub(crate) const SYM_VK_CREATE_WAYLAND_SURFACE: &str = "vkCreateWaylandSurfaceKHR\0";
+
 /// Dynamic symbol for `XRRGetScreenInfo`.
 pub(crate) const SYM_XRR_GET_SCREEN_INFO: &str = "XRRGetScreenInfo\0";
 
