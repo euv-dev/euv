@@ -281,6 +281,52 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let route_sig: Signal<String> = state.get_route();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
+    let vp_sig: Signal<Size> = use_viewport_size();
+    let hero_header_style = move || -> Style {
+        let vp: Size = vp_sig.get();
+        let is_compact: bool = vp.get_width() < 640.0;
+        Style::default()
+            .row()
+            .width(Length::Percent(100.0))
+            .align(AlignItems::Start)
+            .gap(if is_compact { SPACE_SM } else { SPACE_MD })
+    };
+    let hero_logo_style = move || -> Style {
+        let vp: Size = vp_sig.get();
+        let size: f32 = if vp.get_width() < 640.0 {
+            OVERVIEW_LOGO_MOBILE_SIZE
+        } else {
+            OVERVIEW_LOGO_SIZE
+        };
+        Style::default()
+            .width(Length::Px(size))
+            .height(Length::Px(size))
+            .flex_shrink(0.0)
+    };
+    let targets_badge_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let live_p: ThemePalette = live.get_palette();
+        let live_g: ThemeGeometry = live.get_geometry();
+        Style::default()
+            .row()
+            .height(Length::Px(24.0))
+            .justify(JustifyContent::Center)
+            .align(AlignItems::Center)
+            .padding(Edges::symmetric(0.0, 10.0))
+            .overflow(Overflow::Hidden)
+            .background(live_p.get_secondary())
+            .border(live_g.get_border_width().max(1.0), live_p.get_border())
+            .radius(OVERVIEW_PILL_RADIUS)
+    };
+    let targets_badge_text_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        Style::default()
+            .font_size(11.0)
+            .font_weight(FontWeight::SemiBold)
+            .color(live.get_palette().get_secondary_foreground())
+            .text_align(TextAlign::Center)
+            .text_overflow(TextOverflow::Ellipsis)
+    };
     let hero_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
@@ -443,18 +489,10 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             view {
                 bind_style: hero_style
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        align: AlignItems::Center
-                        gap: SPACE_MD
-                    }
+                    bind_style: hero_header_style
                     image {
                         source: hero_brand_logo
-                        style: {
-                            width: Length::Px(OVERVIEW_LOGO_SIZE)
-                            height: Length::Px(OVERVIEW_LOGO_SIZE)
-                            flex_shrink: 0.0
-                        }
+                        bind_style: hero_logo_style
                     }
                     column {
                         style: {
@@ -481,10 +519,12 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                                 tone: EuvTone::Success
                                 tokens: tokens
                             }
-                            EuvBadge {
-                                label: HERO_BADGE_TARGETS.to_string()
-                                tone: EuvTone::Neutral
-                                tokens: tokens
+                            view {
+                                bind_style: targets_badge_style
+                                text {
+                                    bind_style: targets_badge_text_style
+                                    { HERO_BADGE_TARGETS }
+                                }
                             }
                             EuvBadge {
                                 label: HERO_BADGE_FREEZE.to_string()

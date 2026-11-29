@@ -1803,14 +1803,10 @@ fn showcase_lazy_cold_start_icon_chrome_and_50_cycle_exit_reenter_stay_responsiv
         state.get_theme().get_mode().get_untracked(),
         ThemeMode::Dark
     );
-    let scheme_before: DesignScheme = state.get_theme().get_scheme().get_untracked();
-    let scheme_btn: Point = find_a11y_center(&app, BTN_SCHEME_A11Y);
-    assert!(scheme_btn.get_x() >= 0.0);
-    let _: FrameStats = click_at(&mut app, scheme_btn);
-    assert_ne!(
-        state.get_theme().get_scheme().get_untracked(),
-        scheme_before
-    );
+    let settings_btn: Point = find_a11y_center(&app, BTN_SETTINGS_A11Y);
+    assert!(settings_btn.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, settings_btn);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_SETTINGS);
     let search_btn: Point = find_a11y_center(&app, BTN_SEARCH_A11Y);
     assert!(search_btn.get_x() >= 0.0);
     let _: FrameStats = click_at(&mut app, search_btn);

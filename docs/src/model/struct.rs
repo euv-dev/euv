@@ -248,6 +248,7 @@ pub struct DocPage {
     /// Short summary or tagline.
     pub(crate) summary: String,
     /// Structured Markdown content blocks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) blocks: Vec<DocBlock>,
     /// Table-of-contents headings.
     pub(crate) toc: Vec<DocTocItem>,
