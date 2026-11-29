@@ -19,6 +19,41 @@ impl EuvNavItem {
     }
 }
 
+/// Theme-aware contrast-safe color helpers for `EuvSidebarNav`.
+impl EuvSidebarNav {
+    /// Resolves `(row_bg, indicator_bg, label_fg)` colors for a sidebar item state.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether the item matches the active route.
+    /// - `bool` - Whether the pointer is currently hovering the item.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color, Color)` - Paired row background, accent bar fill, and readable label color.
+    #[must_use]
+    pub fn item_colors(
+        palette: ThemePalette,
+        active: bool,
+        hovered: bool,
+    ) -> (Color, Color, Color) {
+        if active {
+            let row_bg: Color = palette.get_primary().with_alpha(24);
+            let effective_bg: Color = blend_over(row_bg, palette.get_card());
+            let fg: Color =
+                palette.readable_foreground_with(palette.get_foreground(), effective_bg);
+            (row_bg, palette.get_primary(), fg)
+        } else if hovered {
+            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
+            (accent.get_bg(), COLOR_TRANSPARENT, accent.get_fg())
+        } else {
+            let card: SurfaceColors = palette.surface(SurfaceRole::Card);
+            (COLOR_TRANSPARENT, COLOR_TRANSPARENT, card.get_fg())
+        }
+    }
+}
+
 /// Declarative `#[component]` implementation for `EuvSidebarNav`.
 #[component]
 /// Inherent implementation of [`EuvSidebarNav`].
@@ -39,6 +74,7 @@ impl EuvSidebarNav {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let active_route: Signal<String> = self.get_active_route();
+        let hovered_idx: Signal<Option<usize>> = Signal::new(None);
         let Self { items, .. } = self;
         let route_paths: Rc<[String]> = items
             .iter()
@@ -74,7 +110,8 @@ impl EuvSidebarNav {
             .set_align_items(AlignItems::Center)
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM)
-            .set_padding(Edges::symmetric(0.0, SPACE_SM));
+            .set_padding(Edges::symmetric(0.0, SPACE_SM))
+            .set_overflow(Overflow::Hidden);
         base_row_st
             .get_mut_paint()
             .set_radius(row_rad)
@@ -83,17 +120,23 @@ impl EuvSidebarNav {
         base_ind_st
             .get_mut_layout()
             .set_width(Length::Px(3.5))
-            .set_height(Length::Px(18.0));
+            .set_height(Length::Px(18.0))
+            .set_flex_shrink(0.0);
         base_ind_st
             .get_mut_paint()
-            .set_radius(CornerRadius::all(99.0));
+            .set_radius(CornerRadius::all(RADIUS_PILL));
         let mut base_lbl_st: Style = Style::default();
+        base_lbl_st
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Px(0.0))
+            .set_overflow(Overflow::Hidden);
         base_lbl_st
             .get_mut_text()
             .set_font_size(13.5)
             .set_weight(FontWeight::SemiBold)
-            .set_color(init_p.get_foreground())
-            .set_overflow(TextOverflow::Clip);
+            .set_overflow(TextOverflow::Ellipsis);
         let scene: SceneHandle = ctx.get_scene().clone();
         let (root, section_lbl_nodes, bound_items): (
             NodeId,
@@ -105,9 +148,8 @@ impl EuvSidebarNav {
                 let mut children: Vec<NodeId> = Vec::with_capacity(items.len() * 2);
                 let mut sec_lbls: Vec<NodeId> = Vec::new();
                 let mut bound: Vec<(NodeId, NodeId, NodeId)> = Vec::with_capacity(items.len());
+                let mut owned: Vec<NodeId> = Vec::with_capacity(items.len() * 3 + 8);
                 let mut last_section: &str = "";
-                let active_row_bg: Color = init_p.get_primary().with_alpha(24);
-                let active_ind_bg: Color = init_p.get_primary();
                 for (idx, item) in items.iter().enumerate() {
                     let sec: &str = item.get_section().as_str();
                     if !sec.is_empty() && sec != last_section {
@@ -123,48 +165,62 @@ impl EuvSidebarNav {
                         let sec_txt: NodeId = tree.create_text(sec.to_string(), base_sec_txt_st);
                         tree.append_child(sec_row, sec_txt);
                         sec_lbls.push(sec_txt);
+                        owned.push(sec_txt);
                         children.push(sec_row);
                     }
                     let is_active: bool = init_idx == Some(idx);
+                    let (row_bg, ind_bg, lbl_fg): (Color, Color, Color) =
+                        Self::item_colors(init_p, is_active, false);
                     let mut row_st: Style = base_row_st;
-                    row_st.get_mut_paint().set_background(Some(if is_active {
-                        active_row_bg
-                    } else {
-                        COLOR_TRANSPARENT
-                    }));
+                    row_st.get_mut_paint().set_background(Some(row_bg));
                     let row_node: NodeId = tree.create_view(row_st);
                     let click_path: String = item.get_path().clone();
                     let click_handler: UiEventHandler =
                         Rc::new(RefCell::new(move |_: &UiEvent| {
                             let _: bool = active_route.set_if_changed(click_path.clone());
                         }));
+                    let enter_handler: UiEventHandler =
+                        Rc::new(RefCell::new(move |_: &UiEvent| {
+                            let _: bool = hovered_idx.set_if_changed(Some(idx));
+                        }));
+                    let leave_handler: UiEventHandler =
+                        Rc::new(RefCell::new(move |_: &UiEvent| {
+                            if hovered_idx.get_untracked() == Some(idx) {
+                                let _: bool = hovered_idx.set_if_changed(None);
+                            }
+                        }));
                     if let Some(node) = tree.get_node_mut(row_node) {
-                        node.get_mut_handlers().set_on_click(Some(click_handler));
+                        node.get_mut_handlers()
+                            .set_on_click(Some(click_handler))
+                            .set_on_pointer_enter(Some(enter_handler))
+                            .set_on_pointer_leave(Some(leave_handler));
                         node.get_mut_interaction().set_focusable(true);
                     }
                     let mut ind_st: Style = base_ind_st;
-                    ind_st.get_mut_paint().set_background(Some(if is_active {
-                        active_ind_bg
-                    } else {
-                        COLOR_TRANSPARENT
-                    }));
+                    ind_st.get_mut_paint().set_background(Some(ind_bg));
                     let ind_node: NodeId = tree.create_view(ind_st);
-                    let lbl_node: NodeId = tree.create_text(item.get_label().clone(), base_lbl_st);
+                    let mut lbl_st: Style = base_lbl_st;
+                    lbl_st.get_mut_text().set_color(lbl_fg);
+                    let lbl_node: NodeId = tree.create_text(item.get_label().clone(), lbl_st);
                     tree.append_children(row_node, &[ind_node, lbl_node]);
                     bound.push((row_node, ind_node, lbl_node));
+                    owned.push(row_node);
+                    owned.push(ind_node);
+                    owned.push(lbl_node);
                     children.push(row_node);
                 }
                 if !children.is_empty() {
                     tree.append_children(root_id, &children);
                 }
+                mark_theme_owned(tree, owned.as_slice());
                 (root_id, sec_lbls, bound)
             },
             (NodeId::default(), Vec::new(), Vec::new()),
         );
         let scene_eff: SceneHandle = scene.clone();
+        let prev_state: Cell<(Option<usize>, Option<usize>, ThemeKey)> =
+            Cell::new((init_idx, None, init_tok.key()));
         let (nav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let mut prev_tok: ThemeTokens = init_tok;
-            let mut prev_idx: Option<usize> = init_idx;
             Effect::new(move || {
                 let next_idx: Option<usize> = active_route
                     .with(|cur: &String| {
@@ -173,27 +229,18 @@ impl EuvSidebarNav {
                             .position(|p: &String| p.as_str() == cur.as_str())
                     })
                     .flatten();
+                let next_hover: Option<usize> = hovered_idx.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-                let theme_changed: bool = live_tok != prev_tok;
-                if !theme_changed && next_idx == prev_idx {
+                let (old_idx, old_hover, old_key): (Option<usize>, Option<usize>, ThemeKey) =
+                    prev_state.replace((next_idx, next_hover, live_tok.key()));
+                let theme_changed: bool = old_key != live_tok.key();
+                if !theme_changed && old_idx == next_idx && old_hover == next_hover {
                     return;
                 }
-                let old_idx: Option<usize> = prev_idx;
-                prev_tok = live_tok;
-                prev_idx = next_idx;
                 let live_p: ThemePalette = live_tok.get_palette();
-                let live_g: ThemeGeometry = live_tok.get_geometry();
-                let active_row_bg: Color = live_p.get_primary().with_alpha(24);
-                let active_ind_bg: Color = live_p.get_primary();
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
                         if theme_changed {
-                            let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            let row_dirty: u16 = dirty_layout | DIRTY_PAINT;
-                            let next_h: Length = Length::Px(live_g.get_control_sm().max(34.0));
-                            let next_rad: CornerRadius =
-                                CornerRadius::all(live_g.get_radius_md().max(0.0));
-                            let fg: Color = live_p.get_foreground();
                             let muted_fg: Color = live_p.get_muted_foreground();
                             for &sec_id in section_lbl_nodes.iter() {
                                 if let Some(node) = tree.get_node_mut(sec_id) {
@@ -201,69 +248,37 @@ impl EuvSidebarNav {
                                     tree.mark_dirty(sec_id, DIRTY_PAINT);
                                 }
                             }
-                            for (idx, &(row_node, ind_node, lbl_node)) in
-                                bound_items.iter().enumerate()
-                            {
-                                let is_active: bool = next_idx == Some(idx);
-                                if let Some(node) = tree.get_node_mut(row_node) {
-                                    let st: &mut Style = node.get_mut_style();
-                                    st.get_mut_layout().set_height(next_h);
-                                    st.get_mut_paint().set_radius(next_rad).set_background(Some(
-                                        if is_active {
-                                            active_row_bg
-                                        } else {
-                                            COLOR_TRANSPARENT
-                                        },
-                                    ));
-                                }
-                                if let Some(node) = tree.get_node_mut(ind_node) {
-                                    node.get_mut_style().get_mut_paint().set_background(Some(
-                                        if is_active {
-                                            active_ind_bg
-                                        } else {
-                                            COLOR_TRANSPARENT
-                                        },
-                                    ));
-                                }
-                                if let Some(node) = tree.get_node_mut(lbl_node) {
-                                    node.get_mut_style().get_mut_text().set_color(fg);
-                                }
-                                tree.mark_dirty(row_node, row_dirty);
+                        }
+                        for (idx, &(row_node, ind_node, lbl_node)) in bound_items.iter().enumerate()
+                        {
+                            let was_affected: bool = theme_changed
+                                || old_idx == Some(idx)
+                                || next_idx == Some(idx)
+                                || old_hover == Some(idx)
+                                || next_hover == Some(idx);
+                            if !was_affected {
+                                continue;
+                            }
+                            let (row_bg, ind_bg, lbl_fg): (Color, Color, Color) = Self::item_colors(
+                                live_p,
+                                next_idx == Some(idx),
+                                next_hover == Some(idx),
+                            );
+                            if let Some(node) = tree.get_node_mut(row_node) {
+                                node.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(row_bg));
+                                tree.mark_dirty(row_node, DIRTY_PAINT);
+                            }
+                            if let Some(node) = tree.get_node_mut(ind_node) {
+                                node.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(ind_bg));
                                 tree.mark_dirty(ind_node, DIRTY_PAINT);
+                            }
+                            if let Some(node) = tree.get_node_mut(lbl_node) {
+                                node.get_mut_style().get_mut_text().set_color(lbl_fg);
                                 tree.mark_dirty(lbl_node, DIRTY_PAINT);
-                            }
-                        } else {
-                            if let Some(old_i) = old_idx
-                                && let Some(&(row_node, ind_node, _)) = bound_items.get(old_i)
-                            {
-                                if let Some(node) = tree.get_node_mut(row_node) {
-                                    node.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_background(Some(COLOR_TRANSPARENT));
-                                }
-                                if let Some(node) = tree.get_node_mut(ind_node) {
-                                    node.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_background(Some(COLOR_TRANSPARENT));
-                                }
-                                tree.mark_dirty(row_node, DIRTY_PAINT);
-                                tree.mark_dirty(ind_node, DIRTY_PAINT);
-                            }
-                            if let Some(new_i) = next_idx
-                                && let Some(&(row_node, ind_node, _)) = bound_items.get(new_i)
-                            {
-                                if let Some(node) = tree.get_node_mut(row_node) {
-                                    node.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_background(Some(active_row_bg));
-                                }
-                                if let Some(node) = tree.get_node_mut(ind_node) {
-                                    node.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_background(Some(active_ind_bg));
-                                }
-                                tree.mark_dirty(row_node, DIRTY_PAINT);
-                                tree.mark_dirty(ind_node, DIRTY_PAINT);
                             }
                         }
                     },
@@ -278,6 +293,46 @@ impl EuvSidebarNav {
             (),
         );
         root
+    }
+}
+
+/// Theme-aware contrast-safe paint helpers for `EuvTabs`.
+impl EuvTabs {
+    /// Resolves `(tab_bg, border_color, shadow, label_fg)` for a tab item state.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Live theme tokens.
+    /// - `bool` - Whether the tab is currently active.
+    /// - `bool` - Whether the pointer is currently hovering the tab.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color, Option<Shadow>, Color)` - Paired fill, border color, elevation, and readable label color.
+    #[must_use]
+    pub fn tab_colors(
+        tokens: ThemeTokens,
+        active: bool,
+        hovered: bool,
+    ) -> (Color, Color, Option<Shadow>, Color) {
+        let p: ThemePalette = tokens.get_palette();
+        let g: ThemeGeometry = tokens.get_geometry();
+        if active {
+            let card: SurfaceColors = p.surface(SurfaceRole::Card);
+            (
+                card.get_bg(),
+                card.get_border(),
+                Some(g.get_shadow_xs()),
+                card.get_fg(),
+            )
+        } else if hovered {
+            let accent: SurfaceColors = p.surface(SurfaceRole::Accent);
+            (accent.get_bg(), COLOR_TRANSPARENT, None, accent.get_fg())
+        } else {
+            let muted_bg: Color = p.surface(SurfaceRole::Muted).get_bg();
+            let fg: Color = p.readable_foreground_with(p.get_muted_foreground(), muted_bg);
+            (COLOR_TRANSPARENT, COLOR_TRANSPARENT, None, fg)
+        }
     }
 }
 
@@ -301,22 +356,25 @@ impl EuvTabs {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let active: Signal<usize> = self.get_active();
+        let hovered_tab: Signal<Option<usize>> = Signal::new(None);
         let init_active: usize = active.get_untracked();
         let Self { labels, .. } = self;
+        let track_radius: f32 = init_g.get_radius_lg();
+        let tab_radius: f32 = concentric_radius(track_radius, CONTROL_INSET);
         let mut bar_st: Style = Style::default();
         bar_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_flex_wrap(FlexWrap::Wrap)
             .set_width(Length::Percent(100.0))
-            .set_row_gap(SPACE_XS)
-            .set_column_gap(SPACE_XS)
-            .set_padding(Edges::all(SPACE_XS))
+            .set_row_gap(CONTROL_INSET)
+            .set_column_gap(CONTROL_INSET)
+            .set_padding(Edges::all(CONTROL_INSET))
             .set_overflow(Overflow::Hidden);
         bar_st
             .get_mut_paint()
             .set_background(Some(init_p.get_muted()))
-            .set_radius(CornerRadius::all(init_g.get_radius_md().max(0.0)));
+            .set_radius(CornerRadius::all(track_radius));
         let mut base_tab_st: Style = Style::default();
         base_tab_st
             .get_mut_layout()
@@ -328,146 +386,135 @@ impl EuvTabs {
             .set_overflow(Overflow::Hidden);
         base_tab_st
             .get_mut_paint()
-            .set_radius(CornerRadius::all(init_g.get_radius_sm().max(0.0)))
+            .set_radius(CornerRadius::all(tab_radius))
             .set_cursor(CursorIcon::Pointer);
         let mut base_lbl_st: Style = Style::default();
         base_lbl_st
             .get_mut_text()
             .set_font_size(13.0)
             .set_weight(FontWeight::Medium)
-            .set_color(init_p.get_foreground())
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Ellipsis);
         let scene: SceneHandle = ctx.get_scene().clone();
         let (bar_node, bound_tabs): (NodeId, Vec<(NodeId, NodeId)>) = scene.with_write(
             |tree: &mut SceneTree| {
                 let bar_id: NodeId = tree.create_view(bar_st);
+                if let Some(node) = tree.get_node_mut(bar_id) {
+                    node.set_a11y(Some(A11yProps::new(A11yRole::TabList, String::new())));
+                }
                 let mut tab_ids: Vec<NodeId> = Vec::with_capacity(labels.len());
                 let mut bound: Vec<(NodeId, NodeId)> = Vec::with_capacity(labels.len());
+                let mut owned: Vec<NodeId> = Vec::with_capacity(labels.len() * 2 + 1);
+                owned.push(bar_id);
                 let bw: f32 = init_g.get_border_width().max(0.0);
-                let border_col: Color = init_p.get_border();
-                let shadow_xs: Shadow = init_g.get_shadow_xs();
-                let card_bg: Color = init_p.get_card();
                 for (idx, label) in labels.iter().enumerate() {
                     let selected: bool = idx == init_active;
+                    let (tab_bg, border_col, shadow_opt, lbl_fg): (
+                        Color,
+                        Color,
+                        Option<Shadow>,
+                        Color,
+                    ) = Self::tab_colors(init_tok, selected, false);
                     let mut tab_st: Style = base_tab_st;
                     tab_st
                         .get_mut_paint()
-                        .set_background(Some(if selected { card_bg } else { COLOR_TRANSPARENT }))
-                        .set_border(Border::new(
-                            bw,
-                            if selected {
-                                border_col
-                            } else {
-                                COLOR_TRANSPARENT
-                            },
-                        ))
-                        .set_shadow(if selected { Some(shadow_xs) } else { None });
+                        .set_background(Some(tab_bg))
+                        .set_border(Border::new(bw, border_col))
+                        .set_shadow(shadow_opt);
                     let tab_id: NodeId = tree.create_view(tab_st);
                     let click_handler: UiEventHandler =
                         Rc::new(RefCell::new(move |_: &UiEvent| {
                             let _: bool = active.set_if_changed(idx);
                         }));
+                    let enter_handler: UiEventHandler =
+                        Rc::new(RefCell::new(move |_: &UiEvent| {
+                            let _: bool = hovered_tab.set_if_changed(Some(idx));
+                        }));
+                    let leave_handler: UiEventHandler =
+                        Rc::new(RefCell::new(move |_: &UiEvent| {
+                            if hovered_tab.get_untracked() == Some(idx) {
+                                let _: bool = hovered_tab.set_if_changed(None);
+                            }
+                        }));
                     if let Some(node) = tree.get_node_mut(tab_id) {
-                        node.get_mut_handlers().set_on_click(Some(click_handler));
+                        node.get_mut_handlers()
+                            .set_on_click(Some(click_handler))
+                            .set_on_pointer_enter(Some(enter_handler))
+                            .set_on_pointer_leave(Some(leave_handler));
                         node.get_mut_interaction().set_focusable(true);
+                        node.set_a11y(Some(A11yProps::new(A11yRole::Tab, label.clone())));
                     }
-                    let lbl_id: NodeId = tree.create_text(label.clone(), base_lbl_st);
+                    let mut lbl_st: Style = base_lbl_st;
+                    lbl_st.get_mut_text().set_color(lbl_fg);
+                    let lbl_id: NodeId = tree.create_text(label.clone(), lbl_st);
                     tree.append_child(tab_id, lbl_id);
                     bound.push((tab_id, lbl_id));
+                    owned.push(tab_id);
+                    owned.push(lbl_id);
                     tab_ids.push(tab_id);
                 }
                 if !tab_ids.is_empty() {
                     tree.append_children(bar_id, &tab_ids);
                 }
+                mark_theme_owned(tree, owned.as_slice());
                 (bar_id, bound)
             },
             (NodeId::default(), Vec::new()),
         );
         let scene_eff: SceneHandle = scene.clone();
+        let prev_state: Cell<(usize, Option<usize>, ThemeKey)> =
+            Cell::new((init_active, None, init_tok.key()));
         let (tabs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let mut prev_tok: ThemeTokens = init_tok;
-            let mut prev_idx: usize = init_active;
             Effect::new(move || {
                 let next_idx: usize = active.get();
+                let next_hover: Option<usize> = hovered_tab.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-                let theme_changed: bool = live_tok != prev_tok;
-                if !theme_changed && next_idx == prev_idx {
+                let (old_idx, old_hover, old_key): (usize, Option<usize>, ThemeKey) =
+                    prev_state.replace((next_idx, next_hover, live_tok.key()));
+                let theme_changed: bool = old_key != live_tok.key();
+                if !theme_changed && old_idx == next_idx && old_hover == next_hover {
                     return;
                 }
-                let old_idx: usize = prev_idx;
-                prev_tok = live_tok;
-                prev_idx = next_idx;
                 let live_p: ThemePalette = live_tok.get_palette();
-                let live_g: ThemeGeometry = live_tok.get_geometry();
-                let card_bg: Color = live_p.get_card();
-                let border_col: Color = live_p.get_border();
-                let bw: f32 = live_g.get_border_width().max(0.0);
-                let shadow_xs: Shadow = live_g.get_shadow_xs();
+                let bw: f32 = live_tok.get_geometry().get_border_width().max(0.0);
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
-                        if theme_changed {
-                            let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            let dirty_all: u16 = dirty_layout | DIRTY_PAINT;
-                            if let Some(node) = tree.get_node_mut(bar_node) {
+                        if theme_changed && let Some(node) = tree.get_node_mut(bar_node) {
+                            node.get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(live_p.get_muted()));
+                            tree.mark_dirty(bar_node, DIRTY_PAINT);
+                        }
+                        for (idx, &(tab_id, lbl_id)) in bound_tabs.iter().enumerate() {
+                            let affected: bool = theme_changed
+                                || idx == old_idx
+                                || idx == next_idx
+                                || old_hover == Some(idx)
+                                || next_hover == Some(idx);
+                            if !affected {
+                                continue;
+                            }
+                            let (tab_bg, border_col, shadow_opt, lbl_fg): (
+                                Color,
+                                Color,
+                                Option<Shadow>,
+                                Color,
+                            ) = Self::tab_colors(
+                                live_tok,
+                                idx == next_idx,
+                                next_hover == Some(idx),
+                            );
+                            if let Some(node) = tree.get_node_mut(tab_id) {
                                 node.get_mut_style()
                                     .get_mut_paint()
-                                    .set_background(Some(live_p.get_muted()))
-                                    .set_radius(CornerRadius::all(live_g.get_radius_md().max(0.0)));
-                                tree.mark_dirty(bar_node, DIRTY_PAINT);
+                                    .set_background(Some(tab_bg))
+                                    .set_border(Border::new(bw, border_col))
+                                    .set_shadow(shadow_opt);
+                                tree.mark_dirty(tab_id, DIRTY_PAINT);
                             }
-                            let tab_h: Length = Length::Px(live_g.get_control_sm());
-                            let tab_rad: CornerRadius =
-                                CornerRadius::all(live_g.get_radius_sm().max(0.0));
-                            let fg: Color = live_p.get_foreground();
-                            for (idx, &(tab_id, lbl_id)) in bound_tabs.iter().enumerate() {
-                                let selected: bool = idx == next_idx;
-                                if let Some(node) = tree.get_node_mut(tab_id) {
-                                    let st: &mut Style = node.get_mut_style();
-                                    st.get_mut_layout().set_height(tab_h);
-                                    st.get_mut_paint()
-                                        .set_radius(tab_rad)
-                                        .set_background(Some(if selected {
-                                            card_bg
-                                        } else {
-                                            COLOR_TRANSPARENT
-                                        }))
-                                        .set_border(Border::new(
-                                            bw,
-                                            if selected {
-                                                border_col
-                                            } else {
-                                                COLOR_TRANSPARENT
-                                            },
-                                        ))
-                                        .set_shadow(if selected { Some(shadow_xs) } else { None });
-                                }
-                                if let Some(node) = tree.get_node_mut(lbl_id) {
-                                    node.get_mut_style().get_mut_text().set_color(fg);
-                                }
-                                tree.mark_dirty(tab_id, dirty_all);
+                            if let Some(node) = tree.get_node_mut(lbl_id) {
+                                node.get_mut_style().get_mut_text().set_color(lbl_fg);
                                 tree.mark_dirty(lbl_id, DIRTY_PAINT);
-                            }
-                        } else {
-                            if let Some(&(old_tab, _)) = bound_tabs.get(old_idx) {
-                                if let Some(node) = tree.get_node_mut(old_tab) {
-                                    node.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_background(Some(COLOR_TRANSPARENT))
-                                        .set_border(Border::new(bw, COLOR_TRANSPARENT))
-                                        .set_shadow(None);
-                                }
-                                tree.mark_dirty(old_tab, DIRTY_PAINT);
-                            }
-                            if let Some(&(new_tab, _)) = bound_tabs.get(next_idx) {
-                                if let Some(node) = tree.get_node_mut(new_tab) {
-                                    node.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_background(Some(card_bg))
-                                        .set_border(Border::new(bw, border_col))
-                                        .set_shadow(Some(shadow_xs));
-                                }
-                                tree.mark_dirty(new_tab, DIRTY_PAINT);
                             }
                         }
                     },
@@ -485,11 +532,41 @@ impl EuvTabs {
     }
 }
 
+/// Theme-aware contrast-safe paint helpers for `EuvBottomNav`.
+impl EuvBottomNav {
+    /// Resolves `(tab_bg, content_fg)` for a bottom navigation tab given active and hover state.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether the sliding active pill currently sits behind this tab.
+    /// - `bool` - Whether the pointer is currently hovering this tab.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color)` - Inner hover pill fill and paired readable icon/label foreground color.
+    #[must_use]
+    pub fn tab_colors(palette: ThemePalette, active: bool, hovered: bool) -> (Color, Color) {
+        if active {
+            let primary: SurfaceColors = palette.surface(SurfaceRole::Primary);
+            (COLOR_TRANSPARENT, primary.get_fg())
+        } else if hovered {
+            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
+            (accent.get_bg(), accent.get_fg())
+        } else {
+            let card_bg: Color = palette.surface(SurfaceRole::Card).get_bg();
+            let idle_fg: Color =
+                palette.readable_foreground_with(palette.get_muted_foreground(), card_bg);
+            (COLOR_TRANSPARENT, idle_fg)
+        }
+    }
+}
+
 /// Declarative `#[component]` implementation for `EuvBottomNav`.
 #[component]
 /// Inherent implementation of [`EuvBottomNav`].
 impl EuvBottomNav {
-    /// Renders `EuvBottomNav` as a floating dock with disciplined design-token corner radii and a smooth monotonic sliding active-tab indicator tracking clicks, route switches, and live swipe drag progress.
+    /// Renders `EuvBottomNav` as a floating dock with equal-inset concentric pills and a smooth monotonic sliding active-tab indicator tracking clicks, route switches, hover feedback, and live swipe drag progress.
     ///
     /// # Arguments
     ///
@@ -501,8 +578,11 @@ impl EuvBottomNav {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let init_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        let init_p: ThemePalette = init_tok.get_palette();
+        let init_g: ThemeGeometry = init_tok.get_geometry();
         let active_route: Signal<String> = self.get_active_route();
+        let hovered_tab: Signal<Option<usize>> = Signal::new(None);
         let Self { items, .. } = self;
         let item_count: usize = items.len().max(1);
         let slot_pct: f32 = 100.0 / (item_count as f32);
@@ -518,26 +598,9 @@ impl EuvBottomNav {
         };
         let drag_sig: Signal<f32> = ctx.get_swipe_drag_offset();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
-        let pill_radius_init: f32 = base_tokens
-            .get_geometry()
-            .get_radius_md()
-            .clamp(NAV_INDICATOR_MIN_RADIUS, NAV_INDICATOR_MAX_RADIUS);
-        let pill_style = move || -> Style {
-            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-            let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let pill_radius: f32 = live_g
-                .get_radius_md()
-                .clamp(NAV_INDICATOR_MIN_RADIUS, NAV_INDICATOR_MAX_RADIUS);
-            let mut st: Style = Style::default();
-            st.get_mut_layout()
-                .set_width(Length::Percent(100.0))
-                .set_height(Length::Percent(100.0));
-            st.get_mut_paint()
-                .set_radius(CornerRadius::all(pill_radius.max(0.0)))
-                .set_background(Some(live_p.get_primary()));
-            st
-        };
+        let slot_h_pad: f32 = CONTROL_INSET * 0.5;
+        let pill_radius: f32 = concentric_radius(init_g.get_radius_lg(), CONTROL_INSET);
+        let init_primary: SurfaceColors = init_p.surface(SurfaceRole::Primary);
         let initial_display: Display = if initial_idx.is_some() {
             Display::Flex
         } else {
@@ -550,6 +613,7 @@ impl EuvBottomNav {
             Display::None
         };
         let initial_spacer_pct: f32 = (initial_spacer_idx as f32) * slot_pct;
+        let mut pill_node: NodeId = NodeId::default();
         let indicator_node: NodeId = view! {
             row {
                 style: {
@@ -557,13 +621,20 @@ impl EuvBottomNav {
                     position: Position::Absolute
                     inset: (Some(0.0), None, None, Some(0.0))
                     width: Length::Percent(100.0)
-                    height: Length::Px(46.0)
-                    padding: Edges::symmetric(0.0, 2.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::symmetric(0.0, slot_h_pad)
                     z_index: 0
                     pointer_events: PointerEvents::None
                 }
                 view {
-                    bind_style: pill_style
+                    node_ref: pill_node
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        radius: pill_radius
+                        background: init_primary.get_bg()
+                        overflow: Overflow::Hidden
+                    }
                 }
             }
         };
@@ -597,7 +668,7 @@ impl EuvBottomNav {
                     node_ref: indicator_slot_anchor
                     style: {
                         width: Length::Percent(slot_pct)
-                        height: Length::Px(46.0)
+                        height: Length::Percent(100.0)
                         flex_shrink: 0.0
                         pointer_events: PointerEvents::None
                     }
@@ -605,26 +676,36 @@ impl EuvBottomNav {
                 }
             }
         };
-        let mut tab_nodes: Vec<NodeId> = Vec::with_capacity(items.len());
-        let mut bound_tabs: Vec<(usize, NodeId, NodeId, Rc<Cell<bool>>)> =
-            Vec::with_capacity(items.len());
+        let mut tab_slots: Vec<NodeId> = Vec::with_capacity(items.len());
+        let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(items.len() * 3 + 1);
+        owned_nodes.push(pill_node);
+        let mut bound_tabs: Vec<BottomNavTabEntry> = Vec::with_capacity(items.len());
         for (tab_idx, item) in items.iter().enumerate() {
             let click_path: String = item.get_path().clone();
             let icon_path: String = click_path.clone();
             let icon_label: String = item.get_label().clone();
             let init_under: bool = initial_idx == Some(tab_idx);
             let under_cell: Rc<Cell<bool>> = Rc::new(Cell::new(init_under));
+            let hover_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let under_paint: Rc<Cell<bool>> = Rc::clone(&under_cell);
+            let hover_paint: Rc<Cell<bool>> = Rc::clone(&hover_cell);
+            let (init_tab_bg, init_fg): (Color, Color) =
+                Self::tab_colors(init_p, init_under, false);
             let on_tab_click = move |_: &UiEvent| {
                 let _: bool = active_route.set_if_changed(click_path.clone());
             };
+            let on_tab_enter = move |_: &UiEvent| {
+                let _: bool = hovered_tab.set_if_changed(Some(tab_idx));
+            };
+            let on_tab_leave = move |_: &UiEvent| {
+                if hovered_tab.get_untracked() == Some(tab_idx) {
+                    let _: bool = hovered_tab.set_if_changed(None);
+                }
+            };
             let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
                 let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-                let col: Color = if under_paint.get() {
-                    live_p.get_primary_foreground()
-                } else {
-                    live_p.get_muted_foreground()
-                };
+                let (_, col): (Color, Color) =
+                    Self::tab_colors(live_p, under_paint.get(), hover_paint.get());
                 draw_bottom_nav_icon(bounds, dl, &icon_path, &icon_label, col);
             };
             let icon_canvas: NodeId = view! {
@@ -636,47 +717,66 @@ impl EuvBottomNav {
                     painter: paint_icon
                 }
             };
+            let mut tab_col: NodeId = NodeId::default();
             let mut label_node: NodeId = NodeId::default();
-            let tab_col: NodeId = view! {
-                column {
+            let tab_slot: NodeId = view! {
+                row {
                     style: {
                         flex_grow: 1.0
                         flex_shrink: 1.0
                         min_width: Length::Px(0.0)
-                        height: Length::Px(46.0)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        gap: 2.0
-                        padding: Edges::symmetric(3.0, 6.0)
-                        radius: pill_radius_init
-                        overflow: Overflow::Hidden
-                        background: COLOR_TRANSPARENT
+                        height: Length::Percent(100.0)
+                        padding: Edges::symmetric(0.0, slot_h_pad)
                         z_index: 1
-                        cursor: CursorIcon::Pointer
                     }
-                    on_click: on_tab_click
-                    { icon_canvas }
-                    text {
-                        node_ref: label_node
+                    column {
+                        node_ref: tab_col
                         style: {
-                            font_size: 10.5
-                            font_weight: if init_under { FontWeight::Bold } else { FontWeight::Medium }
-                            color: if init_under {
-                                init_p.get_primary_foreground()
-                            } else {
-                                init_p.get_muted_foreground()
-                            }
-                            text_align: TextAlign::Center
-                            text_overflow: TextOverflow::Clip
+                            width: Length::Percent(100.0)
+                            height: Length::Percent(100.0)
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            gap: 2.0
+                            padding: Edges::symmetric(2.0, 4.0)
+                            radius: pill_radius
+                            overflow: Overflow::Hidden
+                            background: init_tab_bg
+                            cursor: CursorIcon::Pointer
                         }
-                        { item.get_label().as_str() }
+                        role: A11yRole::Tab
+                        a11y_label: item.get_label().clone()
+                        on_click: on_tab_click
+                        on_pointer_enter: on_tab_enter
+                        on_pointer_leave: on_tab_leave
+                        { icon_canvas }
+                        text {
+                            node_ref: label_node
+                            style: {
+                                font_size: 10.5
+                                font_weight: if init_under { FontWeight::Bold } else { FontWeight::Medium }
+                                color: init_fg
+                                text_align: TextAlign::Center
+                                text_overflow: TextOverflow::Clip
+                            }
+                            { item.get_label().as_str() }
+                        }
                     }
                 }
             };
-            bound_tabs.push((tab_idx, icon_canvas, label_node, under_cell));
-            tab_nodes.push(tab_col);
+            owned_nodes.push(tab_col);
+            owned_nodes.push(icon_canvas);
+            owned_nodes.push(label_node);
+            bound_tabs.push(BottomNavTabEntry {
+                tab_idx,
+                tab_col,
+                icon_canvas,
+                label_node,
+                under_cell,
+                hover_cell,
+            });
+            tab_slots.push(tab_slot);
         }
-        let tab_nodes_rc: Rc<[NodeId]> = Rc::from(tab_nodes.as_slice());
+        let tab_slots_rc: Rc<[NodeId]> = Rc::from(tab_slots.as_slice());
         let bar_node: NodeId = view! {
             row {
                 style: {
@@ -688,15 +788,14 @@ impl EuvBottomNav {
                     overflow: Overflow::Hidden
                 }
                 { indicator_track }
-                ..tab_nodes
+                ..tab_slots
             }
         };
         let scene_tabs: SceneHandle = ctx.get_scene().clone();
         let paths_for_pill: Rc<[String]> = Rc::clone(&route_paths);
-        let tab_nodes_theme: Rc<[NodeId]> = Rc::clone(&tab_nodes_rc);
+        let prev_tab_state: Cell<(Option<usize>, Option<usize>, ThemeKey)> =
+            Cell::new((initial_idx, None, init_tok.key()));
         let (tabs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let mut prev_under: Option<usize> = initial_idx;
-            let mut prev_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             Effect::new(move || {
                 let cur_idx: Option<usize> = active_route
                     .with(|cur: &String| {
@@ -714,80 +813,61 @@ impl EuvBottomNav {
                         bottom_nav_tab_under_pill(*i, cur_idx, item_count, dx, vp_w)
                     })
                 };
+                let next_hover: Option<usize> = hovered_tab.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-                let live_p: ThemePalette = live_tok.get_palette();
-                let live_g: ThemeGeometry = live_tok.get_geometry();
-                let theme_changed: bool = live_tok != prev_tok;
-                if !theme_changed && next_under == prev_under {
+                let (old_under, old_hover, old_key): (Option<usize>, Option<usize>, ThemeKey) =
+                    prev_tab_state.replace((next_under, next_hover, live_tok.key()));
+                let theme_changed: bool = old_key != live_tok.key();
+                if !theme_changed && next_under == old_under && next_hover == old_hover {
                     return;
                 }
-                let old_under: Option<usize> = prev_under;
-                prev_under = next_under;
-                prev_tok = live_tok;
-                let active_fg: Color = live_p.get_primary_foreground();
-                let muted_fg: Color = live_p.get_muted_foreground();
-                let next_tab_r: CornerRadius = CornerRadius::all(
-                    live_g
-                        .get_radius_md()
-                        .clamp(NAV_INDICATOR_MIN_RADIUS, NAV_INDICATOR_MAX_RADIUS)
-                        .max(0.0),
-                );
+                let live_p: ThemePalette = live_tok.get_palette();
+                let primary_bg: Color = live_p.surface(SurfaceRole::Primary).get_bg();
                 scene_tabs.with_write(
                     |tree: &mut SceneTree| {
-                        if theme_changed {
-                            for &tab_col_id in tab_nodes_theme.iter() {
-                                if let Some(node) = tree.get_node_mut(tab_col_id) {
-                                    node.get_mut_style().get_mut_paint().set_radius(next_tab_r);
-                                    tree.mark_dirty(tab_col_id, DIRTY_PAINT);
-                                }
+                        if theme_changed && let Some(node) = tree.get_node_mut(pill_node) {
+                            node.get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(primary_bg));
+                            tree.mark_dirty(pill_node, DIRTY_PAINT);
+                        }
+                        for entry in bound_tabs.iter() {
+                            let tab_idx: usize = entry.tab_idx;
+                            let tab_col: NodeId = entry.tab_col;
+                            let icon_canvas: NodeId = entry.icon_canvas;
+                            let label_node: NodeId = entry.label_node;
+                            let affected: bool = theme_changed
+                                || old_under == Some(tab_idx)
+                                || next_under == Some(tab_idx)
+                                || old_hover == Some(tab_idx)
+                                || next_hover == Some(tab_idx);
+                            if !affected {
+                                continue;
                             }
-                            for &(tab_idx, icon_canvas, label_node, ref under_cell) in
-                                bound_tabs.iter()
-                            {
-                                let under: bool = next_under == Some(tab_idx);
-                                under_cell.set(under);
-                                if let Some(node) = tree.get_node_mut(label_node) {
-                                    node.get_mut_style()
-                                        .get_mut_text()
-                                        .set_weight(if under {
-                                            FontWeight::Bold
-                                        } else {
-                                            FontWeight::Medium
-                                        })
-                                        .set_color(if under { active_fg } else { muted_fg });
-                                }
+                            let under: bool = next_under == Some(tab_idx);
+                            let hovered: bool = !under && next_hover == Some(tab_idx);
+                            entry.under_cell.set(under);
+                            entry.hover_cell.set(hovered);
+                            let (tab_bg, fg): (Color, Color) =
+                                Self::tab_colors(live_p, under, hovered);
+                            if let Some(node) = tree.get_node_mut(tab_col) {
+                                node.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(tab_bg));
+                                tree.mark_dirty(tab_col, DIRTY_PAINT);
+                            }
+                            if let Some(node) = tree.get_node_mut(label_node) {
+                                node.get_mut_style()
+                                    .get_mut_text()
+                                    .set_weight(if under {
+                                        FontWeight::Bold
+                                    } else {
+                                        FontWeight::Medium
+                                    })
+                                    .set_color(fg);
                                 tree.mark_dirty(label_node, DIRTY_LAYOUT | DIRTY_PAINT);
-                                tree.mark_dirty(icon_canvas, DIRTY_PAINT);
                             }
-                        } else {
-                            if let Some(old_i) = old_under
-                                && let Some(&(_, icon_canvas, label_node, ref under_cell)) =
-                                    bound_tabs.get(old_i)
-                            {
-                                under_cell.set(false);
-                                if let Some(node) = tree.get_node_mut(label_node) {
-                                    node.get_mut_style()
-                                        .get_mut_text()
-                                        .set_weight(FontWeight::Medium)
-                                        .set_color(muted_fg);
-                                }
-                                tree.mark_dirty(label_node, DIRTY_LAYOUT | DIRTY_PAINT);
-                                tree.mark_dirty(icon_canvas, DIRTY_PAINT);
-                            }
-                            if let Some(new_i) = next_under
-                                && let Some(&(_, icon_canvas, label_node, ref under_cell)) =
-                                    bound_tabs.get(new_i)
-                            {
-                                under_cell.set(true);
-                                if let Some(node) = tree.get_node_mut(label_node) {
-                                    node.get_mut_style()
-                                        .get_mut_text()
-                                        .set_weight(FontWeight::Bold)
-                                        .set_color(active_fg);
-                                }
-                                tree.mark_dirty(label_node, DIRTY_LAYOUT | DIRTY_PAINT);
-                                tree.mark_dirty(icon_canvas, DIRTY_PAINT);
-                            }
+                            tree.mark_dirty(icon_canvas, DIRTY_PAINT);
                         }
                     },
                     (),
@@ -800,7 +880,7 @@ impl EuvBottomNav {
         let ctx_anim: Context = ctx.clone();
         let last_idx_route: Rc<Cell<Option<usize>>> = Rc::clone(&last_idx);
         let last_drag_route: Rc<Cell<f32>> = Rc::clone(&last_drag_tx);
-        let tab_nodes_anim: Rc<[NodeId]> = Rc::clone(&tab_nodes_rc);
+        let tab_slots_anim: Rc<[NodeId]> = Rc::clone(&tab_slots_rc);
         let (route_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let mut initialized: bool = false;
             Effect::new(move || {
@@ -838,10 +918,10 @@ impl EuvBottomNav {
                                 && old_i != target_i
                             {
                                 let exact_delta: Option<f32> = match (
-                                    tab_nodes_anim
+                                    tab_slots_anim
                                         .get(old_i)
                                         .and_then(|id: &NodeId| tree.get_node(*id)),
-                                    tab_nodes_anim
+                                    tab_slots_anim
                                         .get(target_i)
                                         .and_then(|id: &NodeId| tree.get_node(*id)),
                                 ) {
@@ -989,7 +1069,7 @@ impl EuvBottomNav {
         let ctx_drag: Context = ctx.clone();
         let last_idx_drag: Rc<Cell<Option<usize>>> = Rc::clone(&last_idx);
         let last_drag_live: Rc<Cell<f32>> = Rc::clone(&last_drag_tx);
-        let tab_nodes_drag: Rc<[NodeId]> = Rc::clone(&tab_nodes_rc);
+        let tab_slots_drag: Rc<[NodeId]> = Rc::clone(&tab_slots_rc);
         let (drag_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let dx: f32 = drag_sig.get();
@@ -1012,7 +1092,7 @@ impl EuvBottomNav {
                     ctx_drag.get_scene().with_write(
                         |tree: &mut SceneTree| {
                             tree.cancel_subtree_transitions(indicator_node);
-                            let slot_w: f32 = tab_nodes_drag
+                            let slot_w: f32 = tab_slots_drag
                                 .first()
                                 .and_then(|id: &NodeId| tree.get_node(*id))
                                 .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_width())
@@ -1064,6 +1144,7 @@ impl EuvBottomNav {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                mark_theme_owned(tree, owned_nodes.as_slice());
                 tree.attach_scope(bar_node, tabs_scope);
                 tree.attach_scope(bar_node, route_scope);
                 tree.attach_scope(bar_node, resize_scope);

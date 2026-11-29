@@ -1,6 +1,6 @@
 use super::*;
 
-/// Fluent builders for `EuvDocToc`.
+/// Fluent builders and theme helpers for `EuvDocToc`.
 impl EuvDocToc {
     /// Sets a custom heading title displayed above the table-of-contents list.
     ///
@@ -39,6 +39,37 @@ impl EuvDocToc {
         self.set_on_select(Some(Rc::new(handler)));
         self
     }
+
+    /// Resolves `(row_bg, bar_bg, label_fg)` for a documentation TOC row state.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether this heading matches the active slug.
+    /// - `bool` - Whether the pointer is currently hovering this row.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color, Color)` - Paired row background, rail indicator fill, and readable label color.
+    #[must_use]
+    pub fn row_colors(palette: ThemePalette, active: bool, hovered: bool) -> (Color, Color, Color) {
+        if active {
+            let bg: Color = palette.get_primary().with_alpha(22);
+            let effective_bg: Color = blend_over(bg, palette.get_card());
+            let fg: Color =
+                palette.readable_foreground_with(palette.get_foreground(), effective_bg);
+            (bg, palette.get_primary(), fg)
+        } else if hovered {
+            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
+            (accent.get_bg(), palette.get_border(), accent.get_fg())
+        } else {
+            (
+                COLOR_TRANSPARENT,
+                palette.get_border(),
+                palette.get_muted_foreground(),
+            )
+        }
+    }
 }
 
 /// Declarative `#[component]` implementation for `EuvDocToc`.
@@ -61,6 +92,7 @@ impl EuvDocToc {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let active_slug: Signal<String> = self.get_active_slug();
+        let hovered_idx: Signal<Option<usize>> = Signal::new(None);
         let Self {
             items,
             title,
@@ -77,19 +109,32 @@ impl EuvDocToc {
             .iter()
             .map(|item: &EuvDocTocItem| item.get_slug().clone())
             .collect();
+        let outer_radius: f32 = init_g.get_radius_lg();
+        let row_radius: f32 = concentric_radius(outer_radius, CONTROL_INSET);
         let mut bound_rows: Vec<(NodeId, NodeId, NodeId)> = Vec::with_capacity(items.len());
+        let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(items.len() * 3 + 2);
         let mut row_nodes: Vec<NodeId> = Vec::with_capacity(items.len());
         let mut header_txt_node: NodeId = NodeId::default();
-        for item in items.iter() {
+        for (idx, item) in items.iter().enumerate() {
             let depth_steps: u8 = item.get_level().saturating_sub(2).min(4);
             let indent: f32 = (depth_steps as f32) * DOC_TOC_INDENT_STEP;
             let is_active: bool = !init_slug.is_empty() && init_slug == *item.get_slug();
+            let (init_row_bg, init_bar_bg, init_lbl_fg): (Color, Color, Color) =
+                Self::row_colors(init_p, is_active, false);
             let slug_owned: String = item.get_slug().clone();
             let cb_opt: Option<MarkdownStrCallback> = on_select.clone();
             let on_pick = move |_: &UiEvent| {
                 let _: bool = active_slug.set_if_changed(slug_owned.clone());
                 if let Some(cb) = cb_opt.as_ref() {
                     cb(&slug_owned);
+                }
+            };
+            let on_enter = move |_: &UiEvent| {
+                let _: bool = hovered_idx.set_if_changed(Some(idx));
+            };
+            let on_leave = move |_: &UiEvent| {
+                if hovered_idx.get_untracked() == Some(idx) {
+                    let _: bool = hovered_idx.set_if_changed(None);
                 }
             };
             let mut row_id: NodeId = NodeId::default();
@@ -103,22 +148,24 @@ impl EuvDocToc {
                         padding: Edges::new(4.0, SPACE_SM, 4.0, SPACE_XS + indent)
                         align: AlignItems::Center
                         gap: SPACE_SM
-                        radius: init_g.get_radius_sm()
-                        background: if is_active { init_p.get_primary().with_alpha(22) } else { COLOR_TRANSPARENT }
+                        radius: row_radius
+                        background: init_row_bg
                         cursor: CursorIcon::Pointer
                         overflow: Overflow::Hidden
                     }
                     role: A11yRole::Button
                     a11y_label: item.get_title().clone()
                     on_click: on_pick
+                    on_pointer_enter: on_enter
+                    on_pointer_leave: on_leave
                     view {
                         node_ref: bar_id
                         style: {
                             width: Length::Px(2.5)
                             height: Length::Px(14.0)
                             flex_shrink: 0.0
-                            radius: 99.0
-                            background: if is_active { init_p.get_primary() } else { init_p.get_border() }
+                            radius: RADIUS_PILL
+                            background: init_bar_bg
                         }
                     }
                     text {
@@ -129,7 +176,7 @@ impl EuvDocToc {
                             min_width: Length::Px(0.0)
                             font_size: 12.5
                             font_weight: if is_active { FontWeight::SemiBold } else { FontWeight::Normal }
-                            color: if is_active { init_p.get_foreground() } else { init_p.get_muted_foreground() }
+                            color: init_lbl_fg
                             overflow: Overflow::Hidden
                             text_overflow: TextOverflow::Ellipsis
                         }
@@ -137,6 +184,9 @@ impl EuvDocToc {
                     }
                 }
             };
+            owned_nodes.push(row_id);
+            owned_nodes.push(bar_id);
+            owned_nodes.push(lbl_id);
             bound_rows.push((row_id, bar_id, lbl_id));
             row_nodes.push(item_node);
         }
@@ -148,7 +198,7 @@ impl EuvDocToc {
                     gap: SPACE_XS
                     background: init_p.get_card()
                     border: (init_g.get_border_width(), init_p.get_border())
-                    radius: init_g.get_radius_lg()
+                    radius: outer_radius
                     overflow: Overflow::Hidden
                 }
                 text {
@@ -163,85 +213,85 @@ impl EuvDocToc {
                 }
             }
         };
+        owned_nodes.push(root);
+        owned_nodes.push(header_txt_node);
         if !row_nodes.is_empty() {
             ctx.append_many(root, row_nodes.as_slice());
         }
         let scene: SceneHandle = ctx.get_scene().clone();
         let scene_eff: SceneHandle = scene.clone();
-        let (scope, _): (Scope, Effect) =
-            Scope::run(|_: Scope| {
-                let mut prev_tok: ThemeTokens = init_tok;
-                let mut prev_slug: String = init_slug;
-                Effect::new(move || {
-                    let next_slug: String = active_slug.get();
-                    let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-                    let theme_changed: bool = live_tok != prev_tok;
-                    if !theme_changed && next_slug == prev_slug {
-                        return;
-                    }
-                    prev_tok = live_tok;
-                    prev_slug = next_slug.clone();
-                    let p: ThemePalette = live_tok.get_palette();
-                    let g: ThemeGeometry = live_tok.get_geometry();
-                    let active_bg: Color = p.get_primary().with_alpha(22);
-                    let active_bar: Color = p.get_primary();
-                    let idle_bar: Color = p.get_border();
-                    let fg: Color = p.get_foreground();
-                    let muted: Color = p.get_muted_foreground();
-                    scene_eff.with_write(
-                        |tree: &mut SceneTree| {
-                            if theme_changed {
-                                if let Some(n) = tree.get_node_mut(root) {
-                                    n.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_background(Some(p.get_card()))
-                                        .set_border(Border::new(
-                                            g.get_border_width(),
-                                            p.get_border(),
-                                        ))
-                                        .set_radius(CornerRadius::all(g.get_radius_lg().max(0.0)));
-                                    tree.mark_dirty(root, DIRTY_PAINT);
-                                }
-                                if let Some(n) = tree.get_node_mut(header_txt_node) {
-                                    n.get_mut_style().get_mut_text().set_color(muted);
-                                    tree.mark_dirty(header_txt_node, DIRTY_PAINT);
-                                }
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let mut prev_tok: ThemeTokens = init_tok;
+            let mut prev_slug: String = init_slug;
+            let mut prev_hover: Option<usize> = None;
+            Effect::new(move || {
+                let next_slug: String = active_slug.get();
+                let next_hover: Option<usize> = hovered_idx.get();
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let theme_changed: bool = live_tok != prev_tok;
+                if !theme_changed && next_slug == prev_slug && next_hover == prev_hover {
+                    return;
+                }
+                prev_tok = live_tok;
+                prev_slug = next_slug.clone();
+                prev_hover = next_hover;
+                let p: ThemePalette = live_tok.get_palette();
+                let g: ThemeGeometry = live_tok.get_geometry();
+                let muted: Color = p.get_muted_foreground();
+                scene_eff.with_write(
+                    |tree: &mut SceneTree| {
+                        if theme_changed {
+                            if let Some(n) = tree.get_node_mut(root) {
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(p.get_card()))
+                                    .set_border(Border::new(g.get_border_width(), p.get_border()));
+                                tree.mark_dirty(root, DIRTY_PAINT);
                             }
-                            for (idx, &(row_id, bar_id, lbl_id)) in bound_rows.iter().enumerate() {
-                                let is_cur: bool = slugs.get(idx).is_some_and(|s: &String| {
-                                    !next_slug.is_empty() && s == &next_slug
-                                });
-                                if let Some(n) = tree.get_node_mut(row_id) {
-                                    n.get_mut_style().get_mut_paint().set_background(Some(
-                                        if is_cur { active_bg } else { COLOR_TRANSPARENT },
-                                    ));
-                                    tree.mark_dirty(row_id, DIRTY_PAINT);
-                                }
-                                if let Some(n) = tree.get_node_mut(bar_id) {
-                                    n.get_mut_style().get_mut_paint().set_background(Some(
-                                        if is_cur { active_bar } else { idle_bar },
-                                    ));
-                                    tree.mark_dirty(bar_id, DIRTY_PAINT);
-                                }
-                                if let Some(n) = tree.get_node_mut(lbl_id) {
-                                    n.get_mut_style()
-                                        .get_mut_text()
-                                        .set_weight(if is_cur {
-                                            FontWeight::SemiBold
-                                        } else {
-                                            FontWeight::Normal
-                                        })
-                                        .set_color(if is_cur { fg } else { muted });
-                                    tree.mark_dirty(lbl_id, DIRTY_TEXT | DIRTY_PAINT);
-                                }
+                            if let Some(n) = tree.get_node_mut(header_txt_node) {
+                                n.get_mut_style().get_mut_text().set_color(muted);
+                                tree.mark_dirty(header_txt_node, DIRTY_PAINT);
                             }
-                        },
-                        (),
-                    );
-                })
-            });
+                        }
+                        for (idx, &(row_id, bar_id, lbl_id)) in bound_rows.iter().enumerate() {
+                            let is_cur: bool = slugs
+                                .get(idx)
+                                .is_some_and(|s: &String| !next_slug.is_empty() && s == &next_slug);
+                            let is_hov: bool = !is_cur && next_hover == Some(idx);
+                            let (row_bg, bar_bg, lbl_fg): (Color, Color, Color) =
+                                Self::row_colors(p, is_cur, is_hov);
+                            if let Some(n) = tree.get_node_mut(row_id) {
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(row_bg));
+                                tree.mark_dirty(row_id, DIRTY_PAINT);
+                            }
+                            if let Some(n) = tree.get_node_mut(bar_id) {
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(bar_bg));
+                                tree.mark_dirty(bar_id, DIRTY_PAINT);
+                            }
+                            if let Some(n) = tree.get_node_mut(lbl_id) {
+                                n.get_mut_style()
+                                    .get_mut_text()
+                                    .set_weight(if is_cur {
+                                        FontWeight::SemiBold
+                                    } else {
+                                        FontWeight::Normal
+                                    })
+                                    .set_color(lbl_fg);
+                                tree.mark_dirty(lbl_id, DIRTY_TEXT | DIRTY_PAINT);
+                            }
+                        }
+                    },
+                    (),
+                );
+            })
+        });
         scene.with_write(
             |tree: &mut SceneTree| {
+                mark_theme_owned(tree, owned_nodes.as_slice());
                 tree.attach_scope(root, scope);
             },
             (),
@@ -250,7 +300,7 @@ impl EuvDocToc {
     }
 }
 
-/// Fluent builders for `EuvDocPager`.
+/// Fluent builders and theme helpers for `EuvDocPager`.
 impl EuvDocPager {
     /// Overrides the localized label displayed above the previous-page card.
     ///
@@ -309,6 +359,39 @@ impl EuvDocPager {
         self
     }
 
+    /// Resolves `(card_bg, border_color, title_fg, meta_fg)` for a documentation pager card.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether the pointer is currently hovering the pager card.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color, Color, Color)` - Paired card background, border color, readable title color, and muted caption color.
+    #[must_use]
+    pub fn card_colors(palette: ThemePalette, hovered: bool) -> (Color, Color, Color, Color) {
+        if hovered {
+            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
+            let meta_fg: Color =
+                palette.readable_foreground_with(palette.get_muted_foreground(), accent.get_bg());
+            (
+                accent.get_bg(),
+                palette.get_primary(),
+                accent.get_fg(),
+                meta_fg,
+            )
+        } else {
+            let card: SurfaceColors = palette.surface(SurfaceRole::Card);
+            (
+                card.get_bg(),
+                card.get_border(),
+                card.get_fg(),
+                palette.get_muted_foreground(),
+            )
+        }
+    }
+
     /// Mounts one directional pager card (`Previous` or `Next`) with vector arrow and route handler.
     ///
     /// # Arguments
@@ -331,14 +414,25 @@ impl EuvDocPager {
         on_navigate: Option<MarkdownStrCallback>,
         base_tokens: ThemeTokens,
     ) -> NodeId {
+        let ctx: Context = current_context();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let p: ThemePalette = init_tok.get_palette();
+        let g: ThemeGeometry = init_tok.get_geometry();
+        let hovered: Signal<bool> = Signal::new(false);
+        let (init_bg, init_border, init_title_fg, init_meta_fg): (Color, Color, Color, Color) =
+            Self::card_colors(p, false);
         let target_route: String = link.get_route().clone();
         let on_card_click = move |_: &UiEvent| {
             let _: bool = active_route.set_if_changed(target_route.clone());
             if let Some(cb) = on_navigate.as_ref() {
                 cb(&target_route);
             }
+        };
+        let on_card_enter = move |_: &UiEvent| {
+            let _: bool = hovered.set_if_changed(true);
+        };
+        let on_card_leave = move |_: &UiEvent| {
+            let _: bool = hovered.set_if_changed(false);
         };
         let arrow_icon: EuvIconName = if is_next {
             EuvIconName::ArrowRight
@@ -374,24 +468,10 @@ impl EuvDocPager {
             JustifyContent::Start
         };
         let a11y_text: String = format!("{dir_label}: {title_lbl}");
-        let card_style_fn = move || -> Style {
-            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-            let lp: ThemePalette = live_tok.get_palette();
-            let lg: ThemeGeometry = live_tok.get_geometry();
-            Style::default()
-                .column()
-                .flex_grow(1.0)
-                .flex_shrink(1.0)
-                .min_width(Length::Px(DOC_PAGER_CARD_MIN_WIDTH))
-                .padding(Edges::symmetric(SPACE_MD, SPACE_LG))
-                .gap(SPACE_XS)
-                .align(align_items)
-                .background(lp.get_card())
-                .border(lg.get_border_width(), lp.get_border())
-                .radius(lg.get_radius_lg())
-                .overflow(Overflow::Hidden)
-                .cursor(CursorIcon::Pointer)
-        };
+        let mut dir_txt_id: NodeId = NodeId::default();
+        let mut arrow_id: NodeId = NodeId::default();
+        let mut title_txt_id: NodeId = NodeId::default();
+        let mut sec_txt_id: NodeId = NodeId::default();
         let dir_row: NodeId = if is_next {
             view! {
                 row {
@@ -402,14 +482,16 @@ impl EuvDocPager {
                         gap: SPACE_XS
                     }
                     text {
+                        node_ref: dir_txt_id
                         style: {
                             font_size: 11.5
                             font_weight: FontWeight::SemiBold
-                            color: p.get_muted_foreground()
+                            color: init_meta_fg
                         }
                         { dir_label }
                     }
                     canvas {
+                        node_ref: arrow_id
                         style: {
                             width: Length::Px(13.0)
                             height: Length::Px(13.0)
@@ -428,6 +510,7 @@ impl EuvDocPager {
                         gap: SPACE_XS
                     }
                     canvas {
+                        node_ref: arrow_id
                         style: {
                             width: Length::Px(13.0)
                             height: Length::Px(13.0)
@@ -435,41 +518,59 @@ impl EuvDocPager {
                         painter: paint_arrow
                     }
                     text {
+                        node_ref: dir_txt_id
                         style: {
                             font_size: 11.5
                             font_weight: FontWeight::SemiBold
-                            color: p.get_muted_foreground()
+                            color: init_meta_fg
                         }
                         { dir_label }
                     }
                 }
             }
         };
-        view! {
+        let has_section: bool = !section_lbl.is_empty();
+        let card_node: NodeId = view! {
             column {
-                bind_style: card_style_fn
+                style: {
+                    flex_grow: 1.0
+                    flex_shrink: 1.0
+                    min_width: Length::Px(DOC_PAGER_CARD_MIN_WIDTH)
+                    padding: Edges::symmetric(SPACE_MD, SPACE_LG)
+                    gap: SPACE_XS
+                    align: align_items
+                    background: init_bg
+                    border: (g.get_border_width(), init_border)
+                    radius: g.get_radius_lg()
+                    overflow: Overflow::Hidden
+                    cursor: CursorIcon::Pointer
+                }
                 role: A11yRole::Button
                 a11y_label: a11y_text
                 on_click: on_card_click
+                on_pointer_enter: on_card_enter
+                on_pointer_leave: on_card_leave
                 { dir_row }
                 text {
+                    node_ref: title_txt_id
                     style: {
                         width: Length::Percent(100.0)
                         font_size: 14.5
                         font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
+                        color: init_title_fg
                         text_align: text_align
                         overflow: Overflow::Hidden
                         text_overflow: TextOverflow::Ellipsis
                     }
                     { title_lbl }
                 }
-                if !section_lbl.is_empty() {
+                if has_section {
                     text {
+                        node_ref: sec_txt_id
                         style: {
                             width: Length::Percent(100.0)
                             font_size: 11.5
-                            color: p.get_muted_foreground()
+                            color: init_meta_fg
                             text_align: text_align
                             overflow: Overflow::Hidden
                             text_overflow: TextOverflow::Ellipsis
@@ -478,7 +579,65 @@ impl EuvDocPager {
                     }
                 }
             }
-        }
+        };
+        let sec_opt: Option<NodeId> = if has_section { Some(sec_txt_id) } else { None };
+        let scene: SceneHandle = ctx.get_scene().clone();
+        let scene_eff: SceneHandle = scene.clone();
+        let prev_state: Cell<(bool, ThemeKey)> = Cell::new((false, init_tok.key()));
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let is_hov: bool = hovered.get();
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let (old_hov, old_key): (bool, ThemeKey) =
+                    prev_state.replace((is_hov, live_tok.key()));
+                if old_hov == is_hov && old_key == live_tok.key() {
+                    return;
+                }
+                let live_p: ThemePalette = live_tok.get_palette();
+                let bw: f32 = live_tok.get_geometry().get_border_width();
+                let (bg, border, title_fg, meta_fg): (Color, Color, Color, Color) =
+                    Self::card_colors(live_p, is_hov);
+                scene_eff.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(n) = tree.get_node_mut(card_node) {
+                            n.get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(bg))
+                                .set_border(Border::new(bw, border));
+                            tree.mark_dirty(card_node, DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(dir_txt_id) {
+                            n.get_mut_style().get_mut_text().set_color(meta_fg);
+                            tree.mark_dirty(dir_txt_id, DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(title_txt_id) {
+                            n.get_mut_style().get_mut_text().set_color(title_fg);
+                            tree.mark_dirty(title_txt_id, DIRTY_PAINT);
+                        }
+                        if let Some(sid) = sec_opt
+                            && let Some(n) = tree.get_node_mut(sid)
+                        {
+                            n.get_mut_style().get_mut_text().set_color(meta_fg);
+                            tree.mark_dirty(sid, DIRTY_PAINT);
+                        }
+                        tree.mark_dirty(arrow_id, DIRTY_PAINT);
+                    },
+                    (),
+                );
+            })
+        });
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                let mut owned: Vec<NodeId> = vec![card_node, dir_txt_id, arrow_id, title_txt_id];
+                if let Some(sid) = sec_opt {
+                    owned.push(sid);
+                }
+                mark_theme_owned(tree, owned.as_slice());
+                tree.attach_scope(card_node, scope);
+            },
+            (),
+        );
+        card_node
     }
 }
 
@@ -565,7 +724,7 @@ impl EuvDocSectionGroup {
     }
 }
 
-/// Fluent builders for `EuvDocSectionNav`.
+/// Fluent builders and theme helpers for `EuvDocSectionNav`.
 impl EuvDocSectionNav {
     /// Registers a callback invoked whenever a sidebar navigation route is selected.
     ///
@@ -584,6 +743,41 @@ impl EuvDocSectionNav {
     {
         self.set_on_select(Some(Rc::new(handler)));
         self
+    }
+
+    /// Resolves `(row_bg, indicator_bg, label_fg)` for a documentation section nav item.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether this item matches the active route.
+    /// - `bool` - Whether the pointer is currently hovering this item.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color, Color)` - Paired row background, indicator fill, and readable label color.
+    #[must_use]
+    pub fn item_colors(
+        palette: ThemePalette,
+        active: bool,
+        hovered: bool,
+    ) -> (Color, Color, Color) {
+        if active {
+            let bg: Color = palette.get_primary().with_alpha(24);
+            let effective_bg: Color = blend_over(bg, palette.get_card());
+            let fg: Color =
+                palette.readable_foreground_with(palette.get_foreground(), effective_bg);
+            (bg, palette.get_primary(), fg)
+        } else if hovered {
+            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
+            (accent.get_bg(), COLOR_TRANSPARENT, accent.get_fg())
+        } else {
+            (
+                COLOR_TRANSPARENT,
+                COLOR_TRANSPARENT,
+                palette.get_muted_foreground(),
+            )
+        }
     }
 }
 
@@ -607,14 +801,18 @@ impl EuvDocSectionNav {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let active_route: Signal<String> = self.get_active_route();
+        let hovered_item: Signal<Option<usize>> = Signal::new(None);
         let Self {
             groups, on_select, ..
         } = self;
         let init_route: String = active_route.get_untracked();
         let row_h: f32 = init_g.get_control_sm().max(DOC_NAV_ROW_MIN_HEIGHT);
+        let init_badge_fg: Color =
+            init_p.readable_foreground_with(init_p.get_muted_foreground(), init_p.get_muted());
         let mut group_nodes: Vec<NodeId> = Vec::with_capacity(groups.len());
         let mut group_headers: Vec<DocSectionHeaderEntry> = Vec::with_capacity(groups.len());
         let mut bound_items: Vec<(String, NodeId, NodeId, NodeId)> = Vec::new();
+        let mut owned_nodes: Vec<NodeId> = Vec::new();
         for group in groups.iter() {
             let group_routes: Vec<String> = group
                 .get_items()
@@ -641,13 +839,24 @@ impl EuvDocSectionNav {
             };
             let mut item_nodes: Vec<NodeId> = Vec::with_capacity(group.get_items().len());
             for item in group.get_items().iter() {
+                let item_idx: usize = bound_items.len();
                 let is_active: bool = item.get_path().as_str() == init_route.as_str();
+                let (init_row_bg, init_ind_bg, init_lbl_fg): (Color, Color, Color) =
+                    Self::item_colors(init_p, is_active, false);
                 let path_owned: String = item.get_path().clone();
                 let cb_opt: Option<MarkdownStrCallback> = on_select.clone();
                 let on_pick_route = move |_: &UiEvent| {
                     let _: bool = active_route.set_if_changed(path_owned.clone());
                     if let Some(cb) = cb_opt.as_ref() {
                         cb(&path_owned);
+                    }
+                };
+                let on_enter_item = move |_: &UiEvent| {
+                    let _: bool = hovered_item.set_if_changed(Some(item_idx));
+                };
+                let on_leave_item = move |_: &UiEvent| {
+                    if hovered_item.get_untracked() == Some(item_idx) {
+                        let _: bool = hovered_item.set_if_changed(None);
                     }
                 };
                 let mut row_id: NodeId = NodeId::default();
@@ -663,21 +872,23 @@ impl EuvDocSectionNav {
                             gap: SPACE_SM
                             padding: Edges::symmetric(0.0, SPACE_SM)
                             radius: init_g.get_radius_md()
-                            background: if is_active { init_p.get_primary().with_alpha(24) } else { COLOR_TRANSPARENT }
+                            background: init_row_bg
                             cursor: CursorIcon::Pointer
                             overflow: Overflow::Hidden
                         }
                         role: A11yRole::Button
                         a11y_label: item.get_label().clone()
                         on_click: on_pick_route
+                        on_pointer_enter: on_enter_item
+                        on_pointer_leave: on_leave_item
                         view {
                             node_ref: ind_id
                             style: {
                                 width: Length::Px(3.5)
                                 height: Length::Px(18.0)
                                 flex_shrink: 0.0
-                                radius: 99.0
-                                background: if is_active { init_p.get_primary() } else { COLOR_TRANSPARENT }
+                                radius: RADIUS_PILL
+                                background: init_ind_bg
                             }
                         }
                         text {
@@ -688,7 +899,7 @@ impl EuvDocSectionNav {
                                 min_width: Length::Px(0.0)
                                 font_size: 13.0
                                 font_weight: if is_active { FontWeight::SemiBold } else { FontWeight::Medium }
-                                color: if is_active { init_p.get_foreground() } else { init_p.get_muted_foreground() }
+                                color: init_lbl_fg
                                 overflow: Overflow::Hidden
                                 text_overflow: TextOverflow::Ellipsis
                             }
@@ -696,12 +907,16 @@ impl EuvDocSectionNav {
                         }
                     }
                 };
+                owned_nodes.push(row_id);
+                owned_nodes.push(ind_id);
+                owned_nodes.push(lbl_id);
                 bound_items.push((item.get_path().clone(), row_id, ind_id, lbl_id));
                 item_nodes.push(item_row);
             }
             let init_open: bool = open_sig.get_untracked();
             let mut hdr_txt: NodeId = NodeId::default();
             let mut badge_box: NodeId = NodeId::default();
+            let mut badge_txt: NodeId = NodeId::default();
             let mut chev_node: NodeId = NodeId::default();
             let mut list_col: NodeId = NodeId::default();
             let group_col: NodeId = view! {
@@ -763,15 +978,17 @@ impl EuvDocSectionNav {
                             style: {
                                 flex_shrink: 0.0
                                 padding: Edges::symmetric(1.0, 6.0)
-                                radius: 99.0
+                                radius: RADIUS_PILL
                                 background: init_p.get_muted()
-                                border: (1.0, init_p.get_border())
+                                border: (init_g.get_border_width(), init_p.get_border())
+                                overflow: Overflow::Hidden
                             }
                             text {
+                                node_ref: badge_txt
                                 style: {
                                     font_size: 10.5
                                     font_weight: FontWeight::SemiBold
-                                    color: init_p.get_muted_foreground()
+                                    color: init_badge_fg
                                 }
                                 { count_text }
                             }
@@ -788,9 +1005,14 @@ impl EuvDocSectionNav {
                     }
                 }
             };
+            owned_nodes.push(hdr_txt);
+            owned_nodes.push(badge_box);
+            owned_nodes.push(badge_txt);
+            owned_nodes.push(chev_node);
             group_headers.push(DocSectionHeaderEntry {
                 hdr_id: hdr_txt,
                 badge_id: badge_box,
+                badge_txt_id: badge_txt,
                 chev_id: chev_node,
                 list_id: list_col,
                 open_sig,
@@ -839,38 +1061,41 @@ impl EuvDocSectionNav {
             }
             let mut prev_tok: ThemeTokens = init_tok;
             let mut prev_route: String = init_route;
+            let mut prev_hover: Option<usize> = None;
             Effect::new(move || {
                 let next_route: String = active_route.get();
+                let next_hover: Option<usize> = hovered_item.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let theme_changed: bool = live_tok != prev_tok;
-                if !theme_changed && next_route == prev_route {
+                if !theme_changed && next_route == prev_route && next_hover == prev_hover {
                     return;
                 }
+                let route_changed: bool = next_route != prev_route;
                 prev_tok = live_tok;
                 prev_route = next_route.clone();
-                for entry in group_headers.iter() {
-                    if entry
-                        .routes
-                        .iter()
-                        .any(|r: &String| r.as_str() == next_route.as_str())
-                    {
-                        let _: bool = entry.open_sig.set_if_changed(true);
+                prev_hover = next_hover;
+                if route_changed {
+                    for entry in group_headers.iter() {
+                        if entry
+                            .routes
+                            .iter()
+                            .any(|r: &String| r.as_str() == next_route.as_str())
+                        {
+                            let _: bool = entry.open_sig.set_if_changed(true);
+                        }
                     }
                 }
                 let p: ThemePalette = live_tok.get_palette();
-                let g: ThemeGeometry = live_tok.get_geometry();
-                let active_bg: Color = p.get_primary().with_alpha(24);
-                let active_ind: Color = p.get_primary();
-                let fg: Color = p.get_foreground();
+                let bw: f32 = live_tok.get_geometry().get_border_width();
                 let muted: Color = p.get_muted_foreground();
-                let next_h: Length = Length::Px(g.get_control_sm().max(DOC_NAV_ROW_MIN_HEIGHT));
-                let next_rad: CornerRadius = CornerRadius::all(g.get_radius_md().max(0.0));
+                let badge_fg: Color = p.readable_foreground_with(muted, p.get_muted());
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
                         if theme_changed {
                             for entry in group_headers.iter() {
                                 let hdr_id: NodeId = entry.hdr_id;
                                 let badge_id: NodeId = entry.badge_id;
+                                let badge_txt_id: NodeId = entry.badge_txt_id;
                                 let chev_id: NodeId = entry.chev_id;
                                 if let Some(n) = tree.get_node_mut(hdr_id) {
                                     n.get_mut_style().get_mut_text().set_color(muted);
@@ -880,35 +1105,32 @@ impl EuvDocSectionNav {
                                     n.get_mut_style()
                                         .get_mut_paint()
                                         .set_background(Some(p.get_muted()))
-                                        .set_border(Border::new(1.0, p.get_border()));
+                                        .set_border(Border::new(bw, p.get_border()));
                                     tree.mark_dirty(badge_id, DIRTY_PAINT);
+                                }
+                                if let Some(n) = tree.get_node_mut(badge_txt_id) {
+                                    n.get_mut_style().get_mut_text().set_color(badge_fg);
+                                    tree.mark_dirty(badge_txt_id, DIRTY_PAINT);
                                 }
                                 tree.mark_dirty(chev_id, DIRTY_PAINT);
                             }
                         }
-                        for (path, row_id, ind_id, lbl_id) in bound_items.iter() {
+                        for (idx, (path, row_id, ind_id, lbl_id)) in bound_items.iter().enumerate()
+                        {
                             let is_cur: bool = path.as_str() == next_route.as_str();
+                            let is_hov: bool = !is_cur && next_hover == Some(idx);
+                            let (row_bg, ind_bg, lbl_fg): (Color, Color, Color) =
+                                Self::item_colors(p, is_cur, is_hov);
                             if let Some(n) = tree.get_node_mut(*row_id) {
-                                let st: &mut Style = n.get_mut_style();
-                                if theme_changed {
-                                    st.get_mut_layout().set_height(next_h);
-                                    st.get_mut_paint().set_radius(next_rad);
-                                }
-                                st.get_mut_paint().set_background(Some(if is_cur {
-                                    active_bg
-                                } else {
-                                    COLOR_TRANSPARENT
-                                }));
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(row_bg));
                                 tree.mark_dirty(*row_id, DIRTY_PAINT);
                             }
                             if let Some(n) = tree.get_node_mut(*ind_id) {
                                 n.get_mut_style()
                                     .get_mut_paint()
-                                    .set_background(Some(if is_cur {
-                                        active_ind
-                                    } else {
-                                        COLOR_TRANSPARENT
-                                    }));
+                                    .set_background(Some(ind_bg));
                                 tree.mark_dirty(*ind_id, DIRTY_PAINT);
                             }
                             if let Some(n) = tree.get_node_mut(*lbl_id) {
@@ -919,7 +1141,7 @@ impl EuvDocSectionNav {
                                     } else {
                                         FontWeight::Medium
                                     })
-                                    .set_color(if is_cur { fg } else { muted });
+                                    .set_color(lbl_fg);
                                 tree.mark_dirty(*lbl_id, DIRTY_TEXT | DIRTY_PAINT);
                             }
                         }
@@ -930,6 +1152,7 @@ impl EuvDocSectionNav {
         });
         scene.with_write(
             |tree: &mut SceneTree| {
+                mark_theme_owned(tree, owned_nodes.as_slice());
                 tree.attach_scope(root, scope);
             },
             (),

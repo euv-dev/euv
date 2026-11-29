@@ -1,3 +1,6 @@
+/// Shared logical pixel height for uniform top-bar controls (`mobile_fps_pill`, `desktop_fps_pill`, `menu_btn_node`, and brand badge).
+pub const SHELL_TOPBAR_CONTROL_HEIGHT: f32 = 32.0;
+
 /// Fallback single-character brand mark when the app brand title is empty.
 pub(crate) const SHELL_DEFAULT_INITIAL: &str = "E";
 
@@ -5,7 +8,7 @@ pub(crate) const SHELL_DEFAULT_INITIAL: &str = "E";
 pub(crate) const SHELL_BRAND_A11Y_LABEL: &str = "Euv Studio";
 
 /// Shared square dimension in logical pixels for the unified navbar and sidebar brand logo mark.
-pub(crate) const SHELL_BRAND_BADGE_SIZE: f32 = 26.0;
+pub(crate) const SHELL_BRAND_BADGE_SIZE: f32 = SHELL_TOPBAR_CONTROL_HEIGHT;
 
 /// Minimum auto-fill child width in logical pixels inside `EuvActionRow`.
 pub(crate) const ACTION_ROW_MIN_BTN_WIDTH: f32 = 76.0;
@@ -60,3 +63,9 @@ pub(crate) const SHELL_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
 
 /// Duration in seconds for monotonic zero-overshoot chrome auto-hide and reveal animations.
 pub(crate) const SHELL_AUTO_HIDE_ANIM_SECS: f32 = 0.24;
+
+/// Duration in seconds for the compact left drawer scrim fade-out exit transition.
+pub(crate) const SHELL_DRAWER_SCRIM_EXIT_SECS: f32 = 0.20;
+
+/// Duration in seconds for the compact left drawer panel slide-out exit transition.
+pub(crate) const SHELL_DRAWER_PANEL_EXIT_SECS: f32 = 0.22;
