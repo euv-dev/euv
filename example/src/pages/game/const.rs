@@ -1,0 +1,15 @@
+pub(crate) const GAME_TITLE: &str = "Game Engine";
+pub(crate) const GAME_SUBTITLE: &str = "2D physics, particles & HUD.";
+pub(crate) const GAME_CARD_TITLE: &str = "2D Physics Arena";
+pub(crate) const GAME_CARD_SUB: &str = "Deterministic physics with native euv HUD overlay.";
+pub(crate) const BTN_STEP_PHYSICS: &str = "Step Physics (+3 Frames)";
+pub(crate) const BTN_EXIT_FULLSCREEN: &str = "Exit Fullscreen";
+pub(crate) const FS_OVERLAY_NAME: &str = "GameFullscreenPortal";
+pub(crate) const FS_CTRL_LEFT: &str = "Left";
+pub(crate) const FS_CTRL_UP: &str = "Up";
+pub(crate) const FS_CTRL_DOWN: &str = "Down";
+pub(crate) const FS_CTRL_RIGHT: &str = "Right";
+pub(crate) const FS_CTRL_DASH: &str = "Dash";
+pub(crate) const FS_CTRL_DRIVE: &str = "Drive";
+pub(crate) const FS_CTRL_REVERSE: &str = "Rev";
+pub(crate) const FS_CTRL_CAMERA: &str = "Camera";
