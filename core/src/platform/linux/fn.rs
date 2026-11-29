@@ -65,7 +65,7 @@ unsafe extern "C" {
     /// - `i32` - Protection flags (`PROT_READ | PROT_WRITE`).
     /// - `i32` - Mapping flags (`MAP_SHARED`).
     /// - `i32` - Open file descriptor.
-    /// - `i64` - Byte offset into the file (`0`).
+    /// - `isize` - Byte offset into the file (`0`).
     ///
     /// # Returns
     ///
@@ -76,7 +76,7 @@ unsafe extern "C" {
         prot: i32,
         flags: i32,
         fd: i32,
-        offset: i64,
+        offset: isize,
     ) -> *mut c_void;
     /// Unmaps a previously mapped shared-memory address range.
     ///

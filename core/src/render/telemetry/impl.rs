@@ -189,9 +189,27 @@ impl PresentTimingSource {
             Self::Unobservable => TIMING_SOURCE_UNOBSERVABLE,
         }
     }
+
+    /// Converts a mobile presentation timing source into the unified `PresentTimingSource`.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobilePresentTimingSource` - Mobile timing provenance.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Mapped unified `PresentTimingSource`.
+    #[must_use]
+    pub const fn from_mobile_timing_source(source: MobilePresentTimingSource) -> Self {
+        match source {
+            MobilePresentTimingSource::CompositorMeasured => Self::CompositorMeasured,
+            MobilePresentTimingSource::SubmissionProxy => Self::SubmissionProxy,
+            MobilePresentTimingSource::Unobservable => Self::Unobservable,
+        }
+    }
 }
 
-/// Wire-label helpers for `UploadStrategy`.
+/// Wire-label and cross-module strategy conversion helpers for `UploadStrategy`.
 impl UploadStrategy {
     /// Returns the canonical snake_case wire label for this upload strategy.
     ///
@@ -211,6 +229,97 @@ impl UploadStrategy {
             Self::FullFrame => UPLOAD_STRATEGY_FULL_FRAME,
             Self::None => UPLOAD_STRATEGY_NONE,
         }
+    }
+
+    /// Bridges a scene `DirtyRectStrategy` into the unified telemetry `UploadStrategy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `DirtyRectStrategy` - Dirty-rectangle strategy computed by `DirtyRectSet`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Corresponding telemetry upload strategy.
+    #[must_use]
+    pub const fn from_dirty_rect_strategy(strategy: DirtyRectStrategy) -> Self {
+        match strategy {
+            DirtyRectStrategy::Empty => Self::None,
+            DirtyRectStrategy::MultiRect => Self::MultiRect,
+            DirtyRectStrategy::MergedBbox => Self::MergedBbox,
+            DirtyRectStrategy::FullFrame => Self::FullFrame,
+        }
+    }
+
+    /// Bridges a `MobileUploadStrategy` into the unified telemetry `UploadStrategy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobileUploadStrategy` - Mobile upload strategy selected for Android/iOS.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Corresponding unified upload strategy.
+    #[must_use]
+    pub const fn from_mobile_upload_strategy(strategy: MobileUploadStrategy) -> Self {
+        match strategy {
+            MobileUploadStrategy::DirectGpu => Self::DirectGpu,
+            MobileUploadStrategy::MultiRect => Self::MultiRect,
+            MobileUploadStrategy::MergedBbox => Self::MergedBbox,
+            MobileUploadStrategy::FullFrame => Self::FullFrame,
+            MobileUploadStrategy::None => Self::None,
+        }
+    }
+
+    /// Converts this unified `UploadStrategy` into the matching `MobileUploadStrategy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Upload strategy reference.
+    ///
+    /// # Returns
+    ///
+    /// - `MobileUploadStrategy` - Corresponding mobile upload strategy.
+    #[must_use]
+    pub const fn to_mobile_upload_strategy(&self) -> MobileUploadStrategy {
+        match *self {
+            Self::DirectGpu => MobileUploadStrategy::DirectGpu,
+            Self::MultiRect => MobileUploadStrategy::MultiRect,
+            Self::MergedBbox => MobileUploadStrategy::MergedBbox,
+            Self::FullFrame => MobileUploadStrategy::FullFrame,
+            Self::None => MobileUploadStrategy::None,
+        }
+    }
+}
+
+/// Lossless conversion from `DirtyRectStrategy` into `UploadStrategy`.
+impl From<DirtyRectStrategy> for UploadStrategy {
+    /// Converts `strategy` into `UploadStrategy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `DirtyRectStrategy` - Scene dirty-rect strategy.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Unified `UploadStrategy`.
+    fn from(strategy: DirtyRectStrategy) -> Self {
+        Self::from_dirty_rect_strategy(strategy)
+    }
+}
+
+/// Lossless conversion from `MobileUploadStrategy` into `UploadStrategy`.
+impl From<MobileUploadStrategy> for UploadStrategy {
+    /// Converts `strategy` into `UploadStrategy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobileUploadStrategy` - Mobile upload strategy.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Unified `UploadStrategy`.
+    fn from(strategy: MobileUploadStrategy) -> Self {
+        Self::from_mobile_upload_strategy(strategy)
     }
 }
 
@@ -429,5 +538,280 @@ impl AdaptiveFrameMetrics {
     #[must_use]
     pub fn to_json_pretty(&self) -> String {
         to_string_pretty(self).unwrap_or_default()
+    }
+
+    /// Ingests shared mobile presentation telemetry (`AndroidPresentTelemetry::get_base` / `IosPresentTelemetry::get_base`) truthfully into this unified snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable unified metrics snapshot.
+    /// - `&MobilePresentTelemetry` - Mobile presentation telemetry record.
+    pub fn apply_mobile_telemetry(&mut self, telemetry: &MobilePresentTelemetry) {
+        let hz: f64 = f64::from(telemetry.get_display_mode_hz());
+        if hz.is_finite() && hz > 0.0 {
+            self.set_display_mode_hz(ObservableMetric::Measured(hz));
+            self.set_target_frame_interval_ms(Self::target_frame_interval_ms_for_hz(hz));
+        }
+        self.set_frame_callback_count(telemetry.get_frame_callback_count());
+        if let Some(cb_ms) = telemetry.get_last_callback_interval_ms() {
+            self.set_frame_callback_interval_ms(ObservableMetric::Measured(cb_ms));
+        }
+        let timing_src: PresentTimingSource =
+            PresentTimingSource::from_mobile_timing_source(telemetry.get_timing_source());
+        self.set_present_timing_source(timing_src);
+        let presented: u64 = telemetry.get_actual_presented_frames();
+        if telemetry.get_is_simulator() {
+            let reason: &'static str = telemetry
+                .get_unobservable_reason()
+                .unwrap_or(UNOBSERVABLE_SIMULATOR_NO_COMPOSITOR);
+            self.set_actual_presented_new_frames(ObservableMetric::Proxy(presented));
+            self.set_actual_present_interval_p50_ms(ObservableMetric::Unobservable(reason));
+            self.set_actual_present_interval_p95_ms(ObservableMetric::Unobservable(reason));
+            self.set_actual_present_interval_p99_ms(ObservableMetric::Unobservable(reason));
+        } else if timing_src == PresentTimingSource::CompositorMeasured {
+            self.set_actual_presented_new_frames(ObservableMetric::Measured(presented));
+        } else if timing_src == PresentTimingSource::SubmissionProxy {
+            self.set_actual_presented_new_frames(ObservableMetric::Proxy(presented));
+        } else {
+            let reason: &'static str = telemetry
+                .get_unobservable_reason()
+                .unwrap_or(UNOBSERVABLE_NO_COMPOSITOR_TIMING);
+            self.set_actual_presented_new_frames(ObservableMetric::Unobservable(reason));
+        }
+        self.set_present_submit_failures(telemetry.get_submit_failures());
+        self.set_present_failures(telemetry.get_present_failures());
+        self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
+        self.set_texture_upload_bytes(telemetry.get_upload_bytes_last_frame());
+        self.set_upload_strategy(UploadStrategy::from_mobile_upload_strategy(
+            telemetry.get_upload_strategy(),
+        ));
+        let outcome: SurfacePresentOutcome =
+            if telemetry.get_submit_failures() > 0 || telemetry.get_present_failures() > 0 {
+                SurfacePresentOutcome::Failed
+            } else if presented > 0 {
+                SurfacePresentOutcome::Submitted
+            } else {
+                SurfacePresentOutcome::SkippedUnchanged
+            };
+        self.set_present_outcome(outcome);
+    }
+
+    /// Ingests Android Choreographer & EGL presentation telemetry truthfully into this unified snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable unified metrics snapshot.
+    /// - `&AndroidPresentTelemetry` - Android presentation telemetry record.
+    #[cfg(target_os = "android")]
+    pub fn apply_android_telemetry(&mut self, telemetry: &AndroidPresentTelemetry) {
+        let base: MobilePresentTelemetry = telemetry.get_base();
+        self.apply_mobile_telemetry(&base);
+        let swap_us: u64 = telemetry.get_egl_swap_duration_us();
+        if swap_us > 0 {
+            self.set_gpu_exec_ms(ObservableMetric::Proxy((swap_us as f64) / 1_000.0));
+        }
+    }
+
+    /// Ingests iOS/iPadOS `CADisplayLink` & `MTLDrawable.presentedTime` telemetry truthfully into this unified snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable unified metrics snapshot.
+    /// - `&IosPresentTelemetry` - iOS presentation telemetry record.
+    #[cfg(target_os = "ios")]
+    pub fn apply_ios_telemetry(&mut self, telemetry: &IosPresentTelemetry) {
+        let base: MobilePresentTelemetry = telemetry.get_base();
+        self.apply_mobile_telemetry(&base);
+        let gpu_us: u64 = telemetry.get_metal_gpu_exec_us();
+        if !telemetry.get_is_simulator() && gpu_us > 0 {
+            self.set_gpu_exec_ms(ObservableMetric::Measured((gpu_us as f64) / 1_000.0));
+        } else if telemetry.get_is_simulator() {
+            self.set_gpu_exec_ms(ObservableMetric::Unobservable(
+                UNOBSERVABLE_SIMULATOR_NO_COMPOSITOR,
+            ));
+        }
+    }
+
+    /// Ingests Linux Wayland `wl_shm`, X11 multi-rect, or Vulkan direct-GPU telemetry truthfully into this unified snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable unified metrics snapshot.
+    /// - `&LinuxPresentTelemetry` - Linux presentation telemetry record.
+    #[cfg(target_os = "linux")]
+    pub fn apply_linux_telemetry(&mut self, telemetry: &LinuxPresentTelemetry) {
+        let outcome: SurfacePresentOutcome = match telemetry.get_outcome() {
+            LinuxPresentOutcome::Submitted => SurfacePresentOutcome::Submitted,
+            LinuxPresentOutcome::SkippedUnchanged => SurfacePresentOutcome::SkippedUnchanged,
+            LinuxPresentOutcome::Failed => SurfacePresentOutcome::Failed,
+        };
+        let strategy: UploadStrategy = match telemetry.get_mode() {
+            LinuxPresentationMode::GpuDirect => UploadStrategy::DirectGpu,
+            LinuxPresentationMode::WaylandShmSoftware | LinuxPresentationMode::X11Software => {
+                if telemetry.get_dirty_rect_count() > 1 {
+                    UploadStrategy::MultiRect
+                } else if telemetry.get_upload_bytes() > 0 {
+                    UploadStrategy::FullFrame
+                } else {
+                    UploadStrategy::None
+                }
+            }
+        };
+        self.set_present_outcome(outcome);
+        self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
+        self.set_texture_upload_bytes(telemetry.get_upload_bytes());
+        self.set_upload_strategy(strategy);
+        self.set_present_failures(telemetry.get_failed_frames());
+        self.set_present_timing_source(PresentTimingSource::SubmissionProxy);
+        self.set_actual_presented_new_frames(ObservableMetric::Proxy(
+            telemetry.get_submitted_frames(),
+        ));
+    }
+
+    /// Ingests macOS direct Metal drawable or `CGImage` software fallback telemetry truthfully into this unified snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable unified metrics snapshot.
+    /// - `&MacOsPresentTelemetry` - macOS presentation telemetry record.
+    #[cfg(target_os = "macos")]
+    pub fn apply_macos_telemetry(&mut self, telemetry: &MacOsPresentTelemetry) {
+        let timing_src: PresentTimingSource = match telemetry.get_timing_source() {
+            MacOsPresentTimingSource::CompositorMeasured => PresentTimingSource::CompositorMeasured,
+            MacOsPresentTimingSource::SubmissionProxy => PresentTimingSource::SubmissionProxy,
+            MacOsPresentTimingSource::Unobservable => PresentTimingSource::Unobservable,
+        };
+        let strategy: UploadStrategy = match telemetry.get_path() {
+            MacOsPresentationPath::GpuDirect => UploadStrategy::DirectGpu,
+            MacOsPresentationPath::SoftwareCgImage => {
+                if telemetry.get_upload_bytes() > 0 {
+                    UploadStrategy::FullFrame
+                } else {
+                    UploadStrategy::None
+                }
+            }
+        };
+        let total_frames: u64 = telemetry
+            .get_direct_gpu_frames()
+            .saturating_add(telemetry.get_software_fallback_frames());
+        self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
+        self.set_upload_strategy(strategy);
+        self.set_texture_upload_bytes(telemetry.get_upload_bytes());
+        self.set_present_timing_source(timing_src);
+        self.set_present_failures(telemetry.get_failed_frames());
+        if timing_src == PresentTimingSource::CompositorMeasured {
+            self.set_actual_presented_new_frames(ObservableMetric::Measured(total_frames));
+        } else if timing_src == PresentTimingSource::SubmissionProxy {
+            self.set_actual_presented_new_frames(ObservableMetric::Proxy(total_frames));
+        }
+        let gpu_ns: u64 = telemetry.get_gpu_exec_ns();
+        if gpu_ns > 0 {
+            self.set_gpu_exec_ms(ObservableMetric::Measured((gpu_ns as f64) / 1_000_000.0));
+        }
+        if telemetry.get_failed_frames() > 0 {
+            self.set_present_outcome(SurfacePresentOutcome::Failed);
+        } else if total_frames > 0 {
+            self.set_present_outcome(SurfacePresentOutcome::Submitted);
+        }
+    }
+
+    /// Ingests Windows DXGI direct swapchain or GDI software fallback telemetry truthfully into this unified snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable unified metrics snapshot.
+    /// - `&WindowsPresentTelemetry` - Windows presentation telemetry record.
+    #[cfg(target_os = "windows")]
+    pub fn apply_windows_telemetry(&mut self, telemetry: &WindowsPresentTelemetry) {
+        let timing_src: PresentTimingSource = match telemetry.get_timing_source() {
+            WindowsPresentTimingSource::DxgiFrameStatistics => {
+                PresentTimingSource::CompositorMeasured
+            }
+            WindowsPresentTimingSource::SubmissionProxy => PresentTimingSource::SubmissionProxy,
+            WindowsPresentTimingSource::Unobservable => PresentTimingSource::Unobservable,
+        };
+        let strategy: UploadStrategy = match telemetry.get_path() {
+            WindowsPresentationPath::GpuDirect => UploadStrategy::DirectGpu,
+            WindowsPresentationPath::SoftwareGdi => {
+                if telemetry.get_dirty_rect_count() > 1 {
+                    UploadStrategy::MultiRect
+                } else if telemetry.get_upload_bytes() > 0 {
+                    UploadStrategy::FullFrame
+                } else {
+                    UploadStrategy::None
+                }
+            }
+        };
+        let total_frames: u64 = telemetry
+            .get_direct_gpu_frames()
+            .saturating_add(telemetry.get_software_fallback_frames());
+        self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
+        self.set_upload_strategy(strategy);
+        self.set_texture_upload_bytes(telemetry.get_upload_bytes());
+        self.set_present_timing_source(timing_src);
+        self.set_present_failures(telemetry.get_failed_frames());
+        if timing_src == PresentTimingSource::CompositorMeasured {
+            self.set_actual_presented_new_frames(ObservableMetric::Measured(total_frames));
+        } else if timing_src == PresentTimingSource::SubmissionProxy {
+            self.set_actual_presented_new_frames(ObservableMetric::Proxy(total_frames));
+        }
+        if telemetry.get_failed_frames() > 0 {
+            self.set_present_outcome(SurfacePresentOutcome::Failed);
+        } else if total_frames > 0 {
+            self.set_present_outcome(SurfacePresentOutcome::Submitted);
+        }
+    }
+
+    /// Ingests browser WebGL2/WebGPU/Canvas2D telemetry truthfully into this unified snapshot (rAF always remains `SubmissionProxy`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable unified metrics snapshot.
+    /// - `&WebPresentTelemetry` - Browser presentation telemetry record.
+    #[cfg(target_arch = "wasm32")]
+    pub fn apply_web_telemetry(&mut self, telemetry: &WebPresentTelemetry) {
+        let timing_src: PresentTimingSource = match telemetry.get_present_timing_source() {
+            WebPresentTimingSource::SubmissionProxy => PresentTimingSource::SubmissionProxy,
+            WebPresentTimingSource::Unobservable => PresentTimingSource::Unobservable,
+        };
+        let strategy: UploadStrategy = match telemetry.get_mode() {
+            WebPresentationMode::GpuDirect => UploadStrategy::DirectGpu,
+            WebPresentationMode::GpuUpload => UploadStrategy::MultiRect,
+            WebPresentationMode::Software => UploadStrategy::FullFrame,
+        };
+        self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
+        self.set_upload_strategy(strategy);
+        self.set_texture_upload_bytes(telemetry.get_upload_bytes());
+        self.set_present_timing_source(timing_src);
+        self.set_frame_callback_count(telemetry.get_raf_callback_count());
+        self.set_actual_presented_new_frames(ObservableMetric::Proxy(
+            telemetry.get_raf_callback_count(),
+        ));
+        self.set_present_outcome(SurfacePresentOutcome::Submitted);
+    }
+
+    /// Ingests non-GPU, non-Hz TUI/CLI telemetry truthfully into this unified snapshot without applying screen refresh Hz.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable unified metrics snapshot.
+    /// - `&TerminalNonGpuTelemetry` - Terminal cell-diff and batched-write telemetry record.
+    pub fn apply_terminal_telemetry(&mut self, telemetry: &TerminalNonGpuTelemetry) {
+        self.set_display_mode_hz(ObservableMetric::Unobservable(UNOBSERVABLE_TERMINAL_NON_HZ));
+        self.set_present_timing_source(PresentTimingSource::Unobservable);
+        self.set_cpu_mirror_active(false);
+        self.set_upload_strategy(UploadStrategy::None);
+        self.set_texture_upload_bytes(0);
+        self.set_gpu_exec_ms(ObservableMetric::Unobservable(UNOBSERVABLE_TERMINAL_NON_HZ));
+        self.set_gpu_wait_ms(ObservableMetric::Unobservable(UNOBSERVABLE_TERMINAL_NON_HZ));
+        if let Some(i2o_ms) = telemetry.input_to_output_ms() {
+            self.set_input_to_present_latency_ms(ObservableMetric::Measured(i2o_ms));
+        }
+        let outcome: SurfacePresentOutcome = if telemetry.get_unchanged_frame_skipped() {
+            SurfacePresentOutcome::SkippedUnchanged
+        } else {
+            SurfacePresentOutcome::Submitted
+        };
+        self.set_present_outcome(outcome);
     }
 }

@@ -2004,6 +2004,58 @@ impl App {
         self.set_pending_full_damage(FullRedrawReason::Forced);
     }
 
+    /// Updates the live `AdaptiveRenderRouter` rollout mode (`RecommendOnly` vs `AutoSwitch`) on this app's renderer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `AdaptiveSwitchMode` - Requested adaptive switch mode.
+    pub fn set_adaptive_switch_mode(&mut self, mode: AdaptiveSwitchMode) {
+        self.get_mut_renderer().set_adaptive_switch_mode(mode);
+    }
+
+    /// Returns the active `AdaptiveRenderRouter` rollout mode (`RecommendOnly` vs `AutoSwitch`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveSwitchMode` - Active rollout switch mode.
+    #[must_use]
+    pub fn adaptive_switch_mode(&self) -> AdaptiveSwitchMode {
+        self.get_renderer().adaptive_switch_mode()
+    }
+
+    /// Returns the live `AdaptiveRouterSnapshot` from this app's `Renderer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveRouterSnapshot` - Current adaptive router and handoff snapshot.
+    #[must_use]
+    pub fn adaptive_router_snapshot(&self) -> AdaptiveRouterSnapshot {
+        self.get_renderer().adaptive_router_snapshot()
+    }
+
+    /// Returns the most recent truthful `AdaptiveFrameMetrics` snapshot from this app's `Renderer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveFrameMetrics` - Truthful per-frame observability snapshot.
+    #[must_use]
+    pub fn adaptive_frame_metrics(&self) -> AdaptiveFrameMetrics {
+        self.get_renderer().adaptive_frame_metrics()
+    }
+
     /// Queues a `WindowCommand` for immediate dispatch on the next frame tick.
     ///
     /// # Arguments

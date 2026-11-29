@@ -93,7 +93,8 @@ pub fn create_showcase_app_with_viewport(
     } else {
         1.0
     };
-    let render_cfg: RenderConfig = default_showcase_render_config(mode, headless);
+    let prefer_direct_gpu: bool = headless || cfg!(target_os = "macos");
+    let render_cfg: RenderConfig = default_showcase_render_config(mode, prefer_direct_gpu);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
@@ -121,6 +122,7 @@ pub fn create_showcase_app_with_viewport(
     app.attach_game_host(state.get_water_host().clone());
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
+    state.sync_adaptive_from_app(&mut app);
     Ok((app, state))
 }
 
@@ -186,6 +188,7 @@ pub fn create_showcase_app_for_platform(
     app.attach_game_host(state.get_water_host().clone());
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
+    state.sync_adaptive_from_app(&mut app);
     Ok((app, state))
 }
 
@@ -2155,13 +2158,16 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some((app, _)) = borrow.as_mut() else {
+        let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
+        let coord: ShowcaseWebDualCanvasCoordinator = web_dual_canvas_snapshot();
+        state.sync_adaptive_from_web_coordinator(app, &coord);
         let hash: u64 = app
             .step_game_frame(dt_secs)
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0);
+        state.sync_adaptive_from_web_coordinator(app, &coord);
         let pump: bool = app.should_pump_frames();
         WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(pump));
         hash
@@ -2240,6 +2246,8 @@ pub fn euv_example_web_start() -> u64 {
                 .step_frame()
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0);
+            let coord: ShowcaseWebDualCanvasCoordinator = web_dual_canvas_snapshot();
+            state.sync_adaptive_from_web_coordinator(&mut app, &coord);
             let pump: bool = app.should_pump_frames();
             WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(pump));
             WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {

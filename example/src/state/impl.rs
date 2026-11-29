@@ -738,6 +738,153 @@ impl ShowcaseState {
             .set_if_changed(handoff_counts.2);
     }
 
+    /// Formats a human-readable backend label from a `(GraphicsBackend, RenderBackendCandidate)` pair.
+    ///
+    /// # Arguments
+    ///
+    /// - `GraphicsBackend` - Active low-level graphics API backend.
+    /// - `RenderBackendCandidate` - Active or recommended adaptive render candidate.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical truthful backend label.
+    #[must_use]
+    fn adaptive_candidate_label(
+        backend: GraphicsBackend,
+        candidate: RenderBackendCandidate,
+    ) -> &'static str {
+        match candidate {
+            RenderBackendCandidate::GpuDirect => match backend {
+                GraphicsBackend::Metal => ADAPTIVE_BACKEND_METAL_DIRECT,
+                GraphicsBackend::Vulkan => ADAPTIVE_BACKEND_VULKAN_DIRECT,
+                GraphicsBackend::Direct3D11 | GraphicsBackend::Direct3D12 => {
+                    ADAPTIVE_BACKEND_D3D11_DIRECT
+                }
+                GraphicsBackend::OpenGlEs => ADAPTIVE_BACKEND_GLES3_DIRECT,
+                GraphicsBackend::WebGpu | GraphicsBackend::WebGl2 => ADAPTIVE_BACKEND_WEBGL2_DIRECT,
+                GraphicsBackend::Canvas2d => ADAPTIVE_BACKEND_CANVAS2D,
+                GraphicsBackend::SoftwareCpu | GraphicsBackend::Headless => {
+                    ADAPTIVE_BACKEND_SOFTWARE_CPU
+                }
+            },
+            RenderBackendCandidate::GpuUpload => match backend {
+                GraphicsBackend::Metal => ADAPTIVE_BACKEND_METAL_UPLOAD,
+                GraphicsBackend::WebGpu | GraphicsBackend::WebGl2 => ADAPTIVE_BACKEND_WEBGL2_UPLOAD,
+                GraphicsBackend::Vulkan => ADAPTIVE_BACKEND_VULKAN_DIRECT,
+                GraphicsBackend::Direct3D11 | GraphicsBackend::Direct3D12 => {
+                    ADAPTIVE_BACKEND_D3D11_DIRECT
+                }
+                GraphicsBackend::OpenGlEs => ADAPTIVE_BACKEND_GLES3_DIRECT,
+                GraphicsBackend::Canvas2d => ADAPTIVE_BACKEND_CANVAS2D,
+                GraphicsBackend::SoftwareCpu | GraphicsBackend::Headless => {
+                    ADAPTIVE_BACKEND_SOFTWARE_CPU
+                }
+            },
+            RenderBackendCandidate::Hybrid => ADAPTIVE_BACKEND_HYBRID_SPARSE,
+            RenderBackendCandidate::Software => {
+                if backend == GraphicsBackend::Canvas2d {
+                    ADAPTIVE_BACKEND_CANVAS2D
+                } else {
+                    ADAPTIVE_BACKEND_SOFTWARE_CPU
+                }
+            }
+            RenderBackendCandidate::Terminal => ADAPTIVE_BACKEND_TERMINAL,
+        }
+    }
+
+    /// Synchronizes `/settings` adaptive rollout toggle into `app`'s live `AdaptiveRenderRouter` and mirrors real `AdaptiveFrameMetrics` back into reactive signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `&mut App` - Active application owning the live `Renderer` and `AdaptiveRenderRouter`.
+    pub fn sync_adaptive_from_app(&self, app: &mut App) {
+        let desired_mode: AdaptiveSwitchMode = if self.get_adaptive_auto_switch().get_untracked() {
+            AdaptiveSwitchMode::AutoSwitch
+        } else {
+            AdaptiveSwitchMode::RecommendOnly
+        };
+        if app.adaptive_switch_mode() != desired_mode {
+            app.set_adaptive_switch_mode(desired_mode);
+        }
+        let metrics: AdaptiveFrameMetrics = app.adaptive_frame_metrics();
+        let snap: AdaptiveRouterSnapshot = metrics.get_adaptive_router();
+        let backend: GraphicsBackend = app.get_renderer().get_active_backend();
+        let active_label: &str =
+            Self::adaptive_candidate_label(backend, snap.get_active_candidate());
+        let rec_label: &str =
+            Self::adaptive_candidate_label(backend, snap.get_recommended_candidate());
+        let timing_label: &str = match metrics.get_present_timing_source() {
+            PresentTimingSource::CompositorMeasured => ADAPTIVE_TIMING_COMPOSITOR,
+            PresentTimingSource::SubmissionProxy => ADAPTIVE_TIMING_PROXY,
+            PresentTimingSource::Unobservable => ADAPTIVE_TIMING_UNOBSERVABLE,
+        };
+        let upload_label: &str = match metrics.get_upload_strategy() {
+            UploadStrategy::DirectGpu => ADAPTIVE_UPLOAD_DIRECT_GPU,
+            UploadStrategy::MultiRect => ADAPTIVE_UPLOAD_MULTI_RECT,
+            UploadStrategy::MergedBbox => ADAPTIVE_UPLOAD_MERGED_BBOX,
+            UploadStrategy::FullFrame => ADAPTIVE_UPLOAD_FULL_FRAME,
+            UploadStrategy::None => ADAPTIVE_UPLOAD_NONE,
+        };
+        let successes: u64 = snap.get_seamless_handoff_successes();
+        let aborts: u64 = snap.get_handoff_aborts();
+        let attempts: u64 = successes.saturating_add(aborts);
+        self.sync_adaptive_render_diagnostics(
+            active_label,
+            rec_label,
+            metrics.get_cpu_mirror_active(),
+            timing_label,
+            upload_label,
+            (attempts, successes, aborts),
+        );
+    }
+
+    /// Synchronizes `/settings` adaptive rollout toggle into `app`'s live `AdaptiveRenderRouter` and combines it with live Web dual-canvas handoff and `SubmissionProxy` telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `&mut App` - Active WebAssembly application owning the live `Renderer` and `AdaptiveRenderRouter`.
+    /// - `&ShowcaseWebDualCanvasCoordinator` - Live stacked dual-canvas coordinator snapshot.
+    pub fn sync_adaptive_from_web_coordinator(
+        &self,
+        app: &mut App,
+        coord: &ShowcaseWebDualCanvasCoordinator,
+    ) {
+        self.sync_adaptive_from_app(app);
+        let active_path: ShowcaseWebPresentationPath = coord.get_active().get_path();
+        let active_label: &str = match active_path {
+            ShowcaseWebPresentationPath::GpuDirect => ADAPTIVE_BACKEND_WEBGL2_DIRECT,
+            ShowcaseWebPresentationPath::GpuUpload => ADAPTIVE_BACKEND_WEBGL2_UPLOAD,
+            ShowcaseWebPresentationPath::Canvas2d => ADAPTIVE_BACKEND_CANVAS2D,
+        };
+        let upload_label: &str = match active_path {
+            ShowcaseWebPresentationPath::GpuDirect => ADAPTIVE_UPLOAD_DIRECT_GPU,
+            ShowcaseWebPresentationPath::GpuUpload => ADAPTIVE_UPLOAD_MULTI_RECT,
+            ShowcaseWebPresentationPath::Canvas2d => ADAPTIVE_UPLOAD_FULL_FRAME,
+        };
+        let timing_label: &str = match coord.get_timing_source() {
+            ShowcaseWebTimingSource::SubmissionProxy => ADAPTIVE_TIMING_PROXY,
+            ShowcaseWebTimingSource::Unobservable => ADAPTIVE_TIMING_UNOBSERVABLE,
+        };
+        let snap: AdaptiveRouterSnapshot = app.adaptive_router_snapshot();
+        let successes: u64 = snap
+            .get_seamless_handoff_successes()
+            .saturating_add(coord.get_completed_swaps());
+        let aborts: u64 = snap
+            .get_handoff_aborts()
+            .saturating_add(coord.get_aborted_swaps());
+        let attempts: u64 = successes.saturating_add(aborts);
+        self.sync_adaptive_render_diagnostics(
+            active_label,
+            active_label,
+            coord.get_cpu_mirror_active(),
+            timing_label,
+            upload_label,
+            (attempts, successes, aborts),
+        );
+    }
+
     /// Resets all reactive shell and runtime preferences to canonical showcase defaults.
     ///
     /// # Arguments

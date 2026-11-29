@@ -216,11 +216,23 @@
           },
           "timing_source": {
             "type": ["string", "null"],
-            "enum": ["compositor_measured", "submission_proxy", "unobservable", null]
+            "enum": [
+              "compositor_measured",
+              "submission_proxy",
+              "unobservable",
+              null
+            ]
           },
           "upload_strategy": {
             "type": ["string", "null"],
-            "enum": ["direct_gpu", "multi_rect", "merged_bbox", "full_frame", "none", null]
+            "enum": [
+              "direct_gpu",
+              "multi_rect",
+              "merged_bbox",
+              "full_frame",
+              "none",
+              null
+            ]
           },
           "window": {
             "type": "string",

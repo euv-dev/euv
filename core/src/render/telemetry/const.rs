@@ -20,6 +20,12 @@ pub const UNOBSERVABLE_NO_INPUT_CORRELATION: &str =
 pub const UNOBSERVABLE_NO_OS_THROTTLE_SIGNAL: &str = "os refresh-rate throttle state unavailable";
 /// Unobservable reason when CPU raster timing was not instrumented for the frame.
 pub const UNOBSERVABLE_NO_CPU_RASTER_TIMING: &str = "cpu raster duration not instrumented";
+/// Unobservable reason when executing on a terminal/CLI pipeline that does not use screen refresh Hz.
+pub const UNOBSERVABLE_TERMINAL_NON_HZ: &str =
+    "terminal pipeline uses cell-diff/write metrics instead of screen Hz";
+/// Unobservable reason when running inside an OS simulator without hardware compositor scanout timing.
+pub const UNOBSERVABLE_SIMULATOR_NO_COMPOSITOR: &str =
+    "simulator target does not expose hardware compositor presentedTime";
 
 pub(crate) const METRIC_STATUS_MEASURED: &str = "measured";
 pub(crate) const METRIC_STATUS_PROXY: &str = "proxy";

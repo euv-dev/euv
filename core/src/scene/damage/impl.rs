@@ -505,4 +505,43 @@ impl DirtyRectSet {
         let skipped_regions: usize = region_count.saturating_sub(expanded_regions);
         EffectDamageReport::new(expanded_regions, skipped_regions, escalated)
     }
+
+    /// Bridges this dirty-rect set's selected `DirtyRectStrategy` directly into the unified `UploadStrategy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Dirty rect set reference.
+    /// - `u32` - Physical viewport width in pixels.
+    /// - `u32` - Physical viewport height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `UploadStrategy` - Unified upload strategy (`None`, `MultiRect`, `MergedBbox`, or `FullFrame`).
+    #[must_use]
+    pub fn upload_strategy(&self, viewport_w: u32, viewport_h: u32) -> UploadStrategy {
+        let strategy: DirtyRectStrategy = self.select_strategy(
+            viewport_w,
+            viewport_h,
+            DIRTY_RECT_FULL_FRAME_THRESHOLD,
+            DIRTY_RECT_MERGE_WASTE_RATIO,
+        );
+        UploadStrategy::from_dirty_rect_strategy(strategy)
+    }
+
+    /// Bridges this dirty-rect set's selected `DirtyRectStrategy` directly into `MobileUploadStrategy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Dirty rect set reference.
+    /// - `u32` - Physical viewport width in pixels.
+    /// - `u32` - Physical viewport height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `MobileUploadStrategy` - Mobile upload strategy (`None`, `MultiRect`, `MergedBbox`, or `FullFrame`).
+    #[must_use]
+    pub fn mobile_upload_strategy(&self, viewport_w: u32, viewport_h: u32) -> MobileUploadStrategy {
+        self.upload_strategy(viewport_w, viewport_h)
+            .to_mobile_upload_strategy()
+    }
 }

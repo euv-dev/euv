@@ -13,7 +13,9 @@ use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
 use euv_example::{FLAG_CAPTURE_DIR, capture_showcase_screenshots};
 use {
-    euv::{FrameStats, MIN_REFRESH_RATE_HZ, RenderMode},
+    euv::{
+        AdaptiveFrameMetrics, AdaptiveRouterSnapshot, FrameStats, MIN_REFRESH_RATE_HZ, RenderMode,
+    },
     euv_example::{
         FLAG_HARDWARE, FLAG_HEADLESS, FLAG_HYBRID, FLAG_INTERACTIVE, FLAG_SOFTWARE,
         create_showcase_app, run_headless_smoke,
@@ -108,6 +110,7 @@ fn main() {
                             continue;
                         }
                         let _: bool = state.poll_async_loads();
+                        state.sync_adaptive_from_app(&mut app);
                         let frame_start: Instant = Instant::now();
                         let dt: f32 = frame_start
                             .duration_since(prev_tick)
@@ -115,7 +118,10 @@ fn main() {
                             .clamp(1.0 / MAIN_MAX_REFRESH_RATE_HZ, 0.05);
                         prev_tick = frame_start;
                         match app.step_game_frame(dt) {
-                            Ok(stats) => last_stats = stats,
+                            Ok(stats) => {
+                                state.sync_adaptive_from_app(&mut app);
+                                last_stats = stats;
+                            }
                             Err(err) => {
                                 eprintln!("{err}");
                                 break;
@@ -147,7 +153,20 @@ fn main() {
                     }
                     print_stats(&last_stats);
                 } else if let Ok(stats) = app.run_frames(Some(1)) {
-                    print_stats(&stats);
+                    state.sync_adaptive_from_app(&mut app);
+                    let snap: AdaptiveRouterSnapshot = app.adaptive_router_snapshot();
+                    let metrics: AdaptiveFrameMetrics = app.adaptive_frame_metrics();
+                    println!(
+                        "backend={:?} adaptive_candidate={:?} cpu_mirror={} upload={:?} draw_commands={} draw_batches={} layout_nodes={} frame_hash={:#018x}",
+                        stats.get_active_backend(),
+                        snap.get_active_candidate(),
+                        metrics.get_cpu_mirror_active(),
+                        metrics.get_upload_strategy(),
+                        stats.get_draw_commands(),
+                        stats.get_draw_batches(),
+                        stats.get_layout_nodes(),
+                        stats.get_frame_hash()
+                    );
                 }
             }
             Err(err) => {

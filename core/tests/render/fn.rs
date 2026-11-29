@@ -4516,3 +4516,174 @@ fn renderer_adaptive_config_alignment_and_truthful_frame_metrics() {
     assert_eq!(renderer.get_active_mode(), RenderMode::Software);
     assert!(!renderer.get_config().get_direct_gpu_present());
 }
+
+#[test]
+fn dirty_rect_strategy_and_mobile_telemetry_bridge_into_unified_adaptive_metrics() {
+    let empty_set: DirtyRectSet = DirtyRectSet::default();
+    assert_eq!(empty_set.upload_strategy(1080, 2400), UploadStrategy::None);
+    assert_eq!(
+        empty_set.mobile_upload_strategy(1080, 2400),
+        MobileUploadStrategy::None
+    );
+    let mut multi: DirtyRectSet = DirtyRectSet::default();
+    multi.add_rect_clamped(Rect::new(0.0, 0.0, 64.0, 64.0), 1080, 2400);
+    multi.add_rect_clamped(Rect::new(900.0, 2200.0, 64.0, 64.0), 1080, 2400);
+    assert_eq!(multi.upload_strategy(1080, 2400), UploadStrategy::MultiRect);
+    assert_eq!(
+        multi.mobile_upload_strategy(1080, 2400),
+        MobileUploadStrategy::MultiRect
+    );
+    let mut clustered: DirtyRectSet = DirtyRectSet::default();
+    clustered.add_rect_clamped(Rect::new(100.0, 100.0, 80.0, 80.0), 1080, 2400);
+    clustered.add_rect_clamped(Rect::new(170.0, 100.0, 80.0, 80.0), 1080, 2400);
+    assert_eq!(
+        clustered.upload_strategy(1080, 2400),
+        UploadStrategy::MergedBbox
+    );
+    assert_eq!(
+        clustered.mobile_upload_strategy(1080, 2400),
+        MobileUploadStrategy::MergedBbox
+    );
+    let full: DirtyRectSet = DirtyRectSet::full();
+    assert_eq!(full.upload_strategy(1080, 2400), UploadStrategy::FullFrame);
+    assert_eq!(
+        full.mobile_upload_strategy(1080, 2400),
+        MobileUploadStrategy::FullFrame
+    );
+    let mut mobile_real: MobilePresentTelemetry = MobilePresentTelemetry::default();
+    mobile_real.set_active_path(MobilePresentPath::GpuDirect);
+    mobile_real.set_upload_strategy(MobileUploadStrategy::DirectGpu);
+    mobile_real.set_cpu_mirror_active(false);
+    mobile_real.set_timing_source(MobilePresentTimingSource::CompositorMeasured);
+    mobile_real.set_is_simulator(false);
+    mobile_real.set_display_mode_hz(144.0);
+    mobile_real.set_actual_presented_frames(12);
+    mobile_real.set_upload_bytes_last_frame(0);
+    let mut metrics_real: AdaptiveFrameMetrics = AdaptiveFrameMetrics::default();
+    metrics_real.apply_mobile_telemetry(&mobile_real);
+    assert!(!metrics_real.get_cpu_mirror_active());
+    assert_eq!(
+        metrics_real.get_upload_strategy(),
+        UploadStrategy::DirectGpu
+    );
+    assert_eq!(
+        metrics_real.get_present_timing_source(),
+        PresentTimingSource::CompositorMeasured
+    );
+    assert_eq!(
+        metrics_real.get_actual_presented_new_frames(),
+        ObservableMetric::Measured(12)
+    );
+    assert!(
+        (metrics_real.get_target_frame_interval_ms() - TARGET_FRAME_INTERVAL_144HZ_MS).abs() < 1e-6
+    );
+    let mut mobile_sim: MobilePresentTelemetry = mobile_real;
+    mobile_sim.set_is_simulator(true);
+    let mut metrics_sim: AdaptiveFrameMetrics = AdaptiveFrameMetrics::default();
+    metrics_sim.apply_mobile_telemetry(&mobile_sim);
+    assert!(
+        metrics_sim
+            .get_actual_present_interval_p50_ms()
+            .is_unobservable()
+    );
+    assert!(
+        metrics_sim
+            .get_actual_present_interval_p95_ms()
+            .is_unobservable()
+    );
+    assert!(
+        metrics_sim
+            .get_actual_present_interval_p99_ms()
+            .is_unobservable()
+    );
+    let mut term_tel: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry::default();
+    term_tel.set_gpu_routing_opted_out(true);
+    term_tel.set_uses_screen_hz(false);
+    term_tel.set_input_to_output_ms(Some(1.8));
+    term_tel.set_unchanged_frame_skipped(false);
+    let mut metrics_term: AdaptiveFrameMetrics = AdaptiveFrameMetrics::default();
+    metrics_term.apply_terminal_telemetry(&term_tel);
+    assert!(metrics_term.get_display_mode_hz().is_unobservable());
+    assert_eq!(
+        metrics_term.get_present_timing_source(),
+        PresentTimingSource::Unobservable
+    );
+    assert!(!metrics_term.get_cpu_mirror_active());
+    assert_eq!(metrics_term.get_upload_strategy(), UploadStrategy::None);
+    assert_eq!(
+        metrics_term.get_input_to_present_latency_ms(),
+        ObservableMetric::Measured(1.8)
+    );
+    let strict_gate: HostVisualEquivalenceGate = HostVisualEquivalenceGate {
+        fonts_equivalent: true,
+        layout_equivalent: true,
+        color_equivalent: true,
+        aa_equivalent: true,
+        shadow_equivalent: true,
+        blur_equivalent: true,
+        visible_tiles_equivalent: true,
+        media_quality_equivalent: true,
+    };
+    let sim_host_caps: HostChannelCapabilities = HostChannelCapabilities {
+        host_name: "harmony-sim",
+        supported_channels: vec![
+            HostRenderChannel::GpuDirect,
+            HostRenderChannel::SoftwareBuffer,
+        ],
+        preferred_channel: HostRenderChannel::GpuDirect,
+        visual_equivalence: strict_gate,
+        simulated_profile: true,
+        direct_gpu_verified_on_device: false,
+    };
+    let host_profile: HostCapabilityProfile = HostCapabilityProfile::from_host_channel_capabilities(
+        PlatformKind::HarmonyOs,
+        &sim_host_caps,
+    );
+    assert!(
+        host_profile
+            .candidate_passes_gate(RenderBackendCandidate::GpuDirect)
+            .is_err()
+    );
+    assert!(
+        host_profile
+            .candidate_passes_gate(RenderBackendCandidate::Software)
+            .is_ok()
+    );
+    let single_host_caps: HostChannelCapabilities = HostChannelCapabilities {
+        host_name: "miniapp-2d",
+        supported_channels: vec![HostRenderChannel::Canvas2d],
+        preferred_channel: HostRenderChannel::Canvas2d,
+        visual_equivalence: strict_gate,
+        simulated_profile: false,
+        direct_gpu_verified_on_device: false,
+    };
+    let single_profile: HostCapabilityProfile =
+        HostCapabilityProfile::from_host_channel_capabilities(
+            PlatformKind::MiniApp,
+            &single_host_caps,
+        );
+    assert!(single_profile.is_single_channel());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(320, 200)
+        .set_render(RenderConfig::adaptive());
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    assert_eq!(
+        app.adaptive_switch_mode(),
+        AdaptiveSwitchMode::RecommendOnly
+    );
+    app.set_adaptive_switch_mode(AdaptiveSwitchMode::AutoSwitch);
+    assert_eq!(app.adaptive_switch_mode(), AdaptiveSwitchMode::AutoSwitch);
+    assert_eq!(
+        app.adaptive_router_snapshot().get_switch_mode(),
+        AdaptiveSwitchMode::AutoSwitch
+    );
+    assert_eq!(
+        app.adaptive_frame_metrics()
+            .get_adaptive_router()
+            .get_switch_mode(),
+        AdaptiveSwitchMode::AutoSwitch
+    );
+}

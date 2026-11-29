@@ -565,6 +565,54 @@ impl Renderer {
         self.get_adaptive_router().snapshot()
     }
 
+    /// Returns the active rollout switch mode (`RecommendOnly` vs `AutoSwitch`) on `AdaptiveRenderRouter`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveSwitchMode` - Active rollout switch policy.
+    #[must_use]
+    pub fn adaptive_switch_mode(&self) -> AdaptiveSwitchMode {
+        self.get_adaptive_router().get_config().get_switch_mode()
+    }
+
+    /// Updates the rollout switch mode (`RecommendOnly` vs `AutoSwitch`) on both `RenderConfig` and the live `AdaptiveRenderRouter`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer reference.
+    /// - `AdaptiveSwitchMode` - Requested rollout switch policy.
+    pub fn set_adaptive_switch_mode(&mut self, mode: AdaptiveSwitchMode) {
+        let mut cfg: RenderConfig = self.get_config();
+        cfg.set_adaptive_switch_mode(mode);
+        self.set_config(cfg);
+        let mut router_cfg: AdaptiveRouterConfig = self.get_adaptive_router().get_config();
+        router_cfg.set_switch_mode(mode);
+        self.get_mut_adaptive_router().set_config(router_cfg);
+        let snap: AdaptiveRouterSnapshot = self.get_adaptive_router().snapshot();
+        self.get_mut_last_adaptive_metrics()
+            .set_adaptive_router(snap);
+    }
+
+    /// Returns the most recent truthful `AdaptiveFrameMetrics` snapshot synchronized with the live router state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveFrameMetrics` - Truthful per-frame adaptive observability snapshot.
+    #[must_use]
+    pub fn adaptive_frame_metrics(&self) -> AdaptiveFrameMetrics {
+        let mut metrics: AdaptiveFrameMetrics = self.get_last_adaptive_metrics();
+        metrics.set_adaptive_router(self.get_adaptive_router().snapshot());
+        metrics
+    }
+
     /// Applies an adaptive candidate selection to the active pipeline, aligning `direct_gpu_present` strictly with GPU-first selection.
     ///
     /// # Arguments

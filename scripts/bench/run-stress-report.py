@@ -548,6 +548,10 @@ def build_canonical_markdown_report(
         ["Full-Suite Median Wall Time", f"{median_wall_s:.3f}s"],
         ["Observability Schema v1 Gate", observability_summary],
         ["Automation Release Verification", automation_summary],
+        [
+            "Present Timing Provenance",
+            "`submission_proxy` (headless harness workload timing, NOT physical OS compositor scanout proof; 144 Hz reference = `6.94 ms`; does not promise zero frame drops under all loads or surface/driver/thermal faults)",
+        ],
     ]
 
     baseline_map: dict[str, dict[str, Any]] = {}

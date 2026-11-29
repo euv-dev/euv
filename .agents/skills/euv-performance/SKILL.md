@@ -25,7 +25,8 @@ metadata:
 | `inconclusive` | Required scope or metric is `missing`, noise is unseparated, or post-drain cleanup could not be confirmed                      |
 | `unsupported`  | Target platform, backend, or diagnostic tool does not support the workload (with explicit reason and fallback note)            |
 
-- **Never fake zeros**: Unmeasured, unsupported, permission-denied, or not-applicable metrics MUST serialize numeric slots as `null` with an explicit coverage `reason`.
+- **Never fake zeros**: Unmeasured, unsupported, permission-denied, or not-applicable metrics MUST serialize numeric slots as `null` with an explicit coverage `reason` (enforced via `ObservableMetric::Unobservable` and `fixtures/invalid_fake_zero_unobservable.json`).
+- **Truthful Adaptive Present Provenance**: Separate display mode Hz (`144 Hz = 6.94 ms` reference), frame callbacks, actual presented new frames, submit/present failures, `cpu_mirror_active`, `upload_strategy` (`direct_gpu`, `multi_rect`, `merged_bbox`, `full_frame`, `none`), `present_timing_source` (`compositor_measured` vs `submission_proxy` vs `unobservable`), and `adaptive_router` handoff/fault counters (`fixtures/valid_adaptive_unobservable.json`). Never claim physical compositor scanout from headless or rAF proxy timing, and never promise zero frame drops under all loads or surface/driver/thermal faults.
 - **Expected Retained vs Unexpected Leak**: Deliberate `PageRetention::Freeze` caches and bounded pools are recorded as `expected_retained` with owner and budget. Confirmed `unexpected_leak` findings require a non-empty `owner` and at least one valid `evidence_refs` entry.
 
 ## Cross-Platform Collection Matrix

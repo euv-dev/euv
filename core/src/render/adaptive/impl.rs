@@ -287,10 +287,13 @@ impl HostCapabilityProfile {
         let baseline_contract: VisualEquivalenceContract = VisualEquivalenceContract::strict();
         if matches!(
             platform,
-            PlatformKind::Terminal | PlatformKind::MiniApp | PlatformKind::QuickApp
+            PlatformKind::Terminal
+                | PlatformKind::TerminalCli
+                | PlatformKind::MiniApp
+                | PlatformKind::QuickApp
         ) {
             let (cand, backend): (RenderBackendCandidate, GraphicsBackend) =
-                if platform == PlatformKind::Terminal {
+                if matches!(platform, PlatformKind::Terminal | PlatformKind::TerminalCli) {
                     (RenderBackendCandidate::Terminal, GraphicsBackend::Headless)
                 } else {
                     (RenderBackendCandidate::Software, GraphicsBackend::Canvas2d)
@@ -369,6 +372,77 @@ impl HostCapabilityProfile {
                 candidate, backend, true,
             )],
             single_channel_only: true,
+            baseline_contract: VisualEquivalenceContract::strict(),
+        }
+    }
+
+    /// Converts host-declared `HostChannelCapabilities` (HarmonyOS, Wearables, MiniApps, QuickApps) into a unified `HostCapabilityProfile` enforcing single-channel locking and simulated-profile honesty.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Target execution platform.
+    /// - `&HostChannelCapabilities` - Host-declared channel capability matrix.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Unified capability profile ready for `AdaptiveRenderRouter`.
+    #[must_use]
+    pub fn from_host_channel_capabilities(
+        platform: PlatformKind,
+        caps: &HostChannelCapabilities,
+    ) -> Self {
+        let gate: HostVisualEquivalenceGate = caps.get_visual_equivalence();
+        let visual_contract: VisualEquivalenceContract = VisualEquivalenceContract {
+            fonts_identical: gate.get_fonts_equivalent(),
+            layout_identical: gate.get_layout_equivalent(),
+            color_identical: gate.get_color_equivalent(),
+            antialiasing_identical: gate.get_aa_equivalent(),
+            shadows_identical: gate.get_shadow_equivalent(),
+            blur_identical: gate.get_blur_equivalent(),
+            visible_tiles_identical: gate.get_visible_tiles_equivalent(),
+            media_quality_identical: gate.get_media_quality_equivalent(),
+        };
+        let is_sim: bool = caps.get_simulated_profile();
+        let verified_gpu: bool = !is_sim && caps.get_direct_gpu_verified_on_device();
+        let default_gpu: GraphicsBackend = platform.default_graphics_backend();
+        let mut candidates: Vec<CandidateCapabilities> = Vec::new();
+        for channel in caps.get_supported_channels() {
+            let (candidate, graphics_backend): (RenderBackendCandidate, GraphicsBackend) =
+                match *channel {
+                    HostRenderChannel::GpuDirect => {
+                        (RenderBackendCandidate::GpuDirect, default_gpu)
+                    }
+                    HostRenderChannel::GpuUpload => {
+                        (RenderBackendCandidate::GpuUpload, default_gpu)
+                    }
+                    HostRenderChannel::SoftwareBuffer => (
+                        RenderBackendCandidate::Software,
+                        GraphicsBackend::SoftwareCpu,
+                    ),
+                    HostRenderChannel::Canvas2d => {
+                        (RenderBackendCandidate::Software, GraphicsBackend::Canvas2d)
+                    }
+                    HostRenderChannel::WebGl | HostRenderChannel::WebGl2 => {
+                        (RenderBackendCandidate::GpuUpload, GraphicsBackend::WebGl2)
+                    }
+                };
+            let direct_verified: bool =
+                candidate == RenderBackendCandidate::GpuDirect && verified_gpu;
+            candidates.push(CandidateCapabilities {
+                candidate,
+                supported: true,
+                visual_contract,
+                requires_ui_thread_warmup: true,
+                is_simulated_profile: is_sim,
+                direct_gpu_verified_on_device: direct_verified,
+                graphics_backend,
+            });
+        }
+        let single_channel_only: bool = caps.get_supported_channels().len() <= 1;
+        Self {
+            platform,
+            candidates,
+            single_channel_only,
             baseline_contract: VisualEquivalenceContract::strict(),
         }
     }
