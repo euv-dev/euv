@@ -28,8 +28,8 @@ Zero-overhead procedural macros for `euv`, compiling declarative UI (`view!`), n
 - `view! { ... }` — Zero-context declarative scene construction requiring strict `style: { ... }` / `style: expr` encapsulation and named component props (`Component { prop: value }`) with IDE Go-to-Definition on exported schema structs (`euv::ViewElement`, `euv::ColumnElement`, `euv::TextElement`, etc.), properties, component structs, and prop fields
 - `#[derive(Props)]` — Implements `ComponentProps` and span-preserving fluent named-prop setters (with `#[prop(custom)]` and `#[prop(default = expr)]`)
 - `style! { ... }` — Compile-time newline-separated `Style` builder (one rule per line, no `;`) with IDE Go-to-Definition via `euv::StyleProps`
-- `#[component(retention = Freeze)]` — Splits `impl MyComp` into `Lifecycle` + `Component` with configurable retention (`Freeze`, `Destroy`, `Alive`)
-- `#[event]` / `emit!` / `on_event!` — Typed cross-component `EventBus` declarations, dispatching, and scope-owned subscriptions
+- `#[component(retention = Freeze)]` — Splits `impl MyComp` into `Lifecycle` + `Component` (auto-emitting `const NEEDS_LIFECYCLE: bool` so stateless components skip `Rc` and `NodeExtras` allocations on mount) with configurable retention (`Freeze`, `Destroy`, `Alive`)
+- `#[event]` / `emit!` / `on!` — Typed cross-component `EventBus` declarations, dispatching, and scope-owned subscriptions
 - `#[store]` / `state!` — Unified scoped local state (`state!(init)`) and typed app-wide global state (`state!(global Type)` / `state!(global Type = init)`)
 - `watch!` / `computed!` / `var!` / `#[euv]` — Concise reactive effects, memos, typed design token constants, and unified cross-platform entry points (incl. `euv_web_start`, `euv_miniapp_entry`, `euv_blueos_entry`, `euv_android_entry`, `euv_ios_entry`, `euv_harmony_entry`, `euv_wearable_entry`)
 

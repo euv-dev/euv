@@ -15,7 +15,7 @@ fn is_safe_catalog_segment(seg: &str) -> bool {
         && !seg.ends_with('-')
         && seg
             .bytes()
-            .all(|b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            .all(|b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == DOCS_BYTE_DASH)
 }
 
 /// Validates a published artifact name (`name` or `org/repo`) against path traversal and unsafe characters.
@@ -172,11 +172,11 @@ pub fn format_catalog_utc(timestamp: i64) -> String {
 ///
 /// # Returns
 ///
-/// - `CatalogLocaleLabels` - `(title, loading, error, retry, files, size, updated)` labels.
-fn catalog_locale_labels(lang: &str) -> CatalogLocaleLabels {
+/// - `[&'static str; 7]` - `[title, loading, error, retry, files, size, updated]` labels.
+fn catalog_locale_labels(lang: &str) -> [&'static str; 7] {
     let lower: String = lang.to_ascii_lowercase();
     if lower.starts_with(DOCS_LANG_PREFIX_ZH) {
-        (
+        [
             DOCS_CATALOG_TITLE_ZH,
             DOCS_CATALOG_LOADING_ZH,
             DOCS_CATALOG_ERROR_ZH,
@@ -184,9 +184,9 @@ fn catalog_locale_labels(lang: &str) -> CatalogLocaleLabels {
             DOCS_CATALOG_FILES_ZH,
             DOCS_CATALOG_SIZE_ZH,
             DOCS_CATALOG_UPDATED_ZH,
-        )
+        ]
     } else if lower.starts_with(DOCS_LANG_PREFIX_JA) {
-        (
+        [
             DOCS_CATALOG_TITLE_JA,
             DOCS_CATALOG_LOADING_JA,
             DOCS_CATALOG_ERROR_JA,
@@ -194,9 +194,9 @@ fn catalog_locale_labels(lang: &str) -> CatalogLocaleLabels {
             DOCS_CATALOG_FILES_JA,
             DOCS_CATALOG_SIZE_JA,
             DOCS_CATALOG_UPDATED_JA,
-        )
+        ]
     } else if lower.starts_with(DOCS_LANG_PREFIX_KO) {
-        (
+        [
             DOCS_CATALOG_TITLE_KO,
             DOCS_CATALOG_LOADING_KO,
             DOCS_CATALOG_ERROR_KO,
@@ -204,9 +204,9 @@ fn catalog_locale_labels(lang: &str) -> CatalogLocaleLabels {
             DOCS_CATALOG_FILES_KO,
             DOCS_CATALOG_SIZE_KO,
             DOCS_CATALOG_UPDATED_KO,
-        )
+        ]
     } else {
-        (
+        [
             DOCS_CATALOG_TITLE_EN,
             DOCS_CATALOG_LOADING_EN,
             DOCS_CATALOG_ERROR_EN,
@@ -214,7 +214,7 @@ fn catalog_locale_labels(lang: &str) -> CatalogLocaleLabels {
             DOCS_CATALOG_FILES_EN,
             DOCS_CATALOG_SIZE_EN,
             DOCS_CATALOG_UPDATED_EN,
-        )
+        ]
     }
 }
 
@@ -388,15 +388,15 @@ async fn fetch_catalog_wasm() -> Result<Vec<DocsCatalogArtifact>, String> {
 /// - `NodeId` - Mounted catalog section container node.
 pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
     let lang: String = state.get_site().resolved_lang().to_string();
-    let (title_lbl, loading_lbl, err_lbl, retry_lbl, files_lbl, size_lbl, updated_lbl): (
-        &'static str,
-        &'static str,
-        &'static str,
-        &'static str,
-        &'static str,
-        &'static str,
-        &'static str,
-    ) = catalog_locale_labels(&lang);
+    let [
+        title_lbl,
+        loading_lbl,
+        err_lbl,
+        retry_lbl,
+        files_lbl,
+        size_lbl,
+        updated_lbl,
+    ]: [&'static str; 7] = catalog_locale_labels(&lang);
     let state_body: DocsViewerState = state.clone();
     let build_catalog_children = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);

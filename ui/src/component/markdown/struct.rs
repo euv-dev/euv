@@ -291,7 +291,7 @@ pub struct EuvMarkdownList {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_toggle_task: Option<MarkdownTaskCallback>,
+    pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
 }
 
 /// Native GFM Markdown table with column alignment (`Left`, `Center`, `Right`), horizontal scroll on narrow viewports, tinted header, and zebra striping.
@@ -421,7 +421,7 @@ pub struct EuvMarkdownDetails {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_toggle_task: Option<MarkdownTaskCallback>,
+    pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
 }
 
 /// Complete GitHub-Flavored & Extended Markdown native document renderer composing every Markdown component, native vector `EuvMermaid`, and Eva-themed `EuvCodeBlock`.
@@ -459,5 +459,5 @@ pub struct EuvMarkdown {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_toggle_task: Option<MarkdownTaskCallback>,
+    pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
 }

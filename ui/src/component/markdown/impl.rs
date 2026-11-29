@@ -2407,7 +2407,7 @@ impl EuvMarkdownList {
                 item_row_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
                 let item_row: NodeId = tree.create_view(item_row_st);
                 let chk_cell: Rc<Cell<bool>> = Rc::new(Cell::new(initial_checked));
-                let cb_opt: Option<MarkdownTaskCallback> = on_toggle_task.clone();
+                let cb_opt: Option<Rc<dyn Fn(usize, bool)>> = on_toggle_task.clone();
                 let scene_toggle: SceneHandle = scene.clone();
                 let toggle_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
                     let next: bool = !chk_cell.get();

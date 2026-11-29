@@ -44,7 +44,7 @@ Hyperlinks work for [internal relative docs](./getting-started.md), [same-page a
 
 - Core Runtime (`euv-core`)
   - Arena-backed `Signal<T>`, `Memo<T>`, `Effect`, `LocalState<T>`, `GlobalState`
-  - Typed `EventBus` with `#[event]`, `emit!`, and `on_event!`
+  - Typed `EventBus` with `#[event]`, `emit!`, and `on!`
     - Automatic disposal on `Scope::dispose()`
     - Atomic coalescing across `PageRetention::Freeze` and `Scope::resume()`
 - UI Design System (`euv-ui`)
@@ -222,7 +222,7 @@ export function createPipeline(fps: number): RenderPipeline {
 ### Shell & YAML
 
 ```bash
-# Format all view!/style!/design_tokens!/state! macros and build docs
+# Format all view!/style!/var!/watch!/computed!/on!/emit!/state! macros and build docs
 euv fmt --check && cargo run -p euv-docs -- --generate docs/docs/en target/docs-preview
 ```
 

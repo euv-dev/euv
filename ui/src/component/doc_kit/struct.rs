@@ -32,7 +32,7 @@ pub struct EuvDocToc {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_select: Option<DocKitStrCallback>,
+    pub(crate) on_select: Option<MarkdownStrCallback>,
 }
 
 /// Destination descriptor for a previous or next article card inside `EuvDocPager`.
@@ -74,7 +74,7 @@ pub struct EuvDocPager {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_navigate: Option<DocKitStrCallback>,
+    pub(crate) on_navigate: Option<MarkdownStrCallback>,
 }
 
 /// Collapsible section group containing categorized navigation items for `EuvDocSectionNav`.
@@ -106,7 +106,7 @@ pub struct EuvDocSectionNav {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_select: Option<DocKitStrCallback>,
+    pub(crate) on_select: Option<MarkdownStrCallback>,
 }
 
 /// Compact article metadata strip showing section badge, reading time, word count, and optional source or update tags.
@@ -131,4 +131,20 @@ pub struct EuvDocMetaBar {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) source_path: String,
+}
+
+/// Reactive header node handle bundle for a collapsible `EuvDocSectionNav` section group.
+pub(crate) struct DocSectionHeaderEntry {
+    /// Section title text node.
+    pub(crate) hdr_id: NodeId,
+    /// Section item count badge node.
+    pub(crate) badge_id: NodeId,
+    /// Collapsible chevron canvas node.
+    pub(crate) chev_id: NodeId,
+    /// Section items container column node.
+    pub(crate) list_id: NodeId,
+    /// Reactive expanded state signal.
+    pub(crate) open_sig: Signal<bool>,
+    /// Route paths owned by this section group.
+    pub(crate) routes: Vec<String>,
 }

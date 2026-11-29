@@ -249,3 +249,23 @@ pub(crate) const MERMAID_NAMED_COLORS: &[(&str, u32)] = &[
     ("white", 0xFFFFFF),
     ("yellow", 0xFACC15),
 ];
+/// ASCII byte for `"` used when scanning quoted Mermaid labels.
+pub(crate) const MERMAID_BYTE_DQUOTE: u8 = b'"';
+/// ASCII byte for `%` used when stripping Mermaid `%%` comments.
+pub(crate) const MERMAID_BYTE_PERCENT: u8 = b'%';
+/// ASCII byte for `[` used when tracking Mermaid bracket depth.
+pub(crate) const MERMAID_BYTE_LBRACKET: u8 = b'[';
+/// ASCII byte for `]` used when tracking Mermaid bracket depth.
+pub(crate) const MERMAID_BYTE_RBRACKET: u8 = b']';
+/// ASCII byte for `(` used when tracking Mermaid parenthesis depth.
+pub(crate) const MERMAID_BYTE_LPAREN: u8 = b'(';
+/// ASCII byte for `)` used when tracking Mermaid parenthesis depth.
+pub(crate) const MERMAID_BYTE_RPAREN: u8 = b')';
+/// ASCII byte for `{` used when tracking Mermaid brace depth.
+pub(crate) const MERMAID_BYTE_LBRACE: u8 = b'{';
+/// ASCII byte for `}` used when tracking Mermaid brace depth.
+pub(crate) const MERMAID_BYTE_RBRACE: u8 = b'}';
+/// ASCII byte for `&` used when splitting Mermaid chained node groups.
+pub(crate) const MERMAID_BYTE_AMP: u8 = b'&';
+/// ASCII byte for `_` allowed in Mermaid Gantt task identifiers.
+pub(crate) const MERMAID_BYTE_UNDERSCORE: u8 = b'_';

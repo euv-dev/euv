@@ -2,8 +2,9 @@
 //!
 //! Zero-overhead native procedural macros for the cross-platform euv UI framework,
 //! compiling declarative `view!`, `style!`, `var!`, `watch!`, `computed!`,
-//! `state!`, `#[store]`, and `#[euv]` directly into arena scene graph operations
-//! with span-preserving IDE completion and actionable compile-time diagnostics.
+//! `state!`, `#[store]`, `#[component]`, `#[event]`, `emit!`, `on!`, and `#[euv]`
+//! directly into arena scene graph operations with span-preserving IDE completion
+//! and actionable compile-time diagnostics.
 
 mod component;
 mod diagnostic;
@@ -236,7 +237,24 @@ pub fn emit(input: TokenStream) -> TokenStream {
     expand_emit(expr).into()
 }
 
-/// Subscribes a scope-owned listener to a typed cross-component custom event (`on_event!(MyEvent => |ev| { ... })`).
+/// Subscribes a scope-owned listener to a typed cross-component custom event (`on!(MyEvent => |ev| { ... })`).
+///
+/// ```
+/// use euv::*;
+///
+/// #[event]
+/// struct PingEvent {
+///     seq: u32,
+/// }
+///
+/// reset_reactive_runtime();
+/// let received: Signal<u32> = Signal::new(0);
+/// let _sub: Effect = on!(PingEvent => move |ev: &PingEvent| {
+///     let _: bool = received.set(ev.seq);
+/// });
+/// emit!(PingEvent { seq: 7 });
+/// assert_eq!(received.get_untracked(), 7);
+/// ```
 ///
 /// # Arguments
 ///
@@ -246,9 +264,9 @@ pub fn emit(input: TokenStream) -> TokenStream {
 ///
 /// - `TokenStream` - Expanded `::euv::EventBus::on::<EventType, _>(handler)` returning `::euv::Effect`.
 #[proc_macro]
-pub fn on_event(input: TokenStream) -> TokenStream {
+pub fn on(input: TokenStream) -> TokenStream {
     let parsed: OnEventInput = parse_macro_input!(input as OnEventInput);
-    expand_on_event(parsed).into()
+    expand_on(parsed).into()
 }
 
 /// Attribute macro turning a struct into a typed app-wide `GlobalState` store with `.provide()`, `::use_global()`, `::get_global()`, `::set_global()`, `::update_global()`, and `::watch_global()`.

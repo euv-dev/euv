@@ -152,20 +152,19 @@ impl EuvMermaid {
             let modal_base_w: f32 = nat_sz.get_width().max(640.0);
             let modal_base_h: f32 = nat_sz.get_height().max(320.0);
             let zoom_sig: Signal<f32> = Signal::new(1.0);
-            let modal_cache: MermaidModalPaintCache = RefCell::new(None);
+            let modal_cache: RefCell<Option<MermaidModalPaintEntry>> = RefCell::new(None);
             let paint_modal = move |bounds: Rect, dl: &mut DisplayList| {
                 let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
                 let cur_zoom: f32 = zoom_sig.get_untracked();
                 let zoom_bits: u32 = cur_zoom.to_bits();
                 if let Ok(guard) = modal_cache.try_borrow()
-                    && let Some((cached_bounds, cached_tok, cached_zoom, cached_cmds)) =
-                        guard.as_ref()
-                    && *cached_bounds == bounds
-                    && *cached_tok == cur_tok
-                    && *cached_zoom == zoom_bits
+                    && let Some(cached) = guard.as_ref()
+                    && cached.bounds == bounds
+                    && cached.tokens == cur_tok
+                    && cached.zoom_bits == zoom_bits
                 {
                     dl.get_mut_commands()
-                        .extend_from_slice(cached_cmds.as_slice());
+                        .extend_from_slice(cached.commands.as_slice());
                     return;
                 }
                 let mut scratch: DisplayList = DisplayList::default();
@@ -180,7 +179,12 @@ impl EuvMermaid {
                 let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
                 dl.get_mut_commands().extend_from_slice(cmds.as_slice());
                 if let Ok(mut guard) = modal_cache.try_borrow_mut() {
-                    *guard = Some((bounds, cur_tok, zoom_bits, cmds));
+                    *guard = Some(MermaidModalPaintEntry {
+                        bounds,
+                        tokens: cur_tok,
+                        zoom_bits,
+                        commands: cmds,
+                    });
                 }
             };
             let modal_src: Rc<str> = Rc::clone(&fs_src_copy);

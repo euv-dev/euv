@@ -71,4 +71,4 @@ pub fn run() -> Result<(), PlatformError> {
 ## IDE Go-to-Definition & Formatting
 
 - **`Cmd+Click` / `F12` in `view!` & `style!`**: Built-in element tags (`column`, `row`, `text`, `input`, `canvas`, etc.) and properties jump directly to their re-exported schema docs (`euv::ColumnElement`, `euv::TextElement`, `euv::StyleProps`). Custom component names (`EuvButton`, `EuvCard`, etc.) jump directly to the component struct definition.
-- **Formatting**: Run `cargo run -p euv-cli -- fmt` followed by `cargo fmt --all` to normalize both Rust code and all `view!` / `style!` / `design_tokens!` / `state!` macro blocks idempotently.
+- **Formatting**: Run `cargo run -p euv-cli -- fmt` followed by `cargo fmt --all` to normalize both Rust code and all `view!` / `style!` / `var!` / `watch!` / `computed!` / `on!` / `emit!` / `state!` macro blocks idempotently.

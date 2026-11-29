@@ -1,6 +1,6 @@
 use super::*;
 
-/// Cross-component custom event emitted via `#[event]` / `emit!` and received via `on_event!` across showcase pages.
+/// Cross-component custom event emitted via `#[event]` / `emit!` and received via `on!` across showcase pages.
 #[event]
 #[derive(Data, Debug)]
 pub struct ShowcasePulseEvent {

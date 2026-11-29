@@ -2657,16 +2657,12 @@ impl ShowcaseState {
                 }
                 Ok(())
             })
-            .on_game_control(move |cmd: &str, payload: &AiJsonValue| {
+            .on_game_control(move |cmd: &str, payload: &Value| {
                 let g: Engine3dSignals =
                     Engine3dSignals::get_or_init(e3d_ctrl_cell.as_ref(), owner_scope);
                 let num_val: f64 = payload
                     .as_f64()
-                    .or_else(|| {
-                        payload
-                            .get("value")
-                            .and_then(|v: &AiJsonValue| v.as_f64())
-                    })
+                    .or_else(|| payload.get("value").and_then(|v: &Value| v.as_f64()))
                     .unwrap_or(0.0);
                 match cmd {
                     "camera_mode" => {

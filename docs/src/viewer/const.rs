@@ -78,6 +78,7 @@ pub(crate) const DOCS_CATALOG_FIELD_FILES: &str = "fileCount";
 pub(crate) const DOCS_CATALOG_FIELD_BYTES: &str = "totalBytes";
 pub(crate) const DOCS_CATALOG_FIELD_SHA: &str = "sha256";
 pub(crate) const DOCS_CATALOG_FIELD_UPDATED: &str = "updatedAt";
+pub(crate) const DOCS_BYTE_DASH: u8 = b'-';
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ENTER: &str = "Enter";
 #[cfg(target_arch = "wasm32")]

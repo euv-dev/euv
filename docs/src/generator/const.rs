@@ -364,6 +364,17 @@ pub(crate) const MERMAID_SVG_ARROW_MARKER: &str = "<defs><marker id=\"euv-m-arro
 pub(crate) const MERMAID_SVG_CLOSE: &str = "</svg>";
 pub(crate) const BYTE_LOWER_O: u8 = b'o';
 pub(crate) const BYTE_LOWER_N: u8 = b'n';
+pub(crate) const BYTE_AMP: u8 = b'&';
+pub(crate) const BYTE_LT: u8 = b'<';
+pub(crate) const BYTE_GT: u8 = b'>';
+pub(crate) const BYTE_DQUOTE: u8 = b'"';
+pub(crate) const BYTE_EQ: u8 = b'=';
+pub(crate) const BYTE_CARET: u8 = b'^';
+pub(crate) const BYTE_TILDE: u8 = b'~';
+pub(crate) const BYTE_COLON: u8 = b':';
+pub(crate) const BYTE_UNDERSCORE: u8 = b'_';
+pub(crate) const BYTE_DASH: u8 = b'-';
+pub(crate) const BYTE_HASH: u8 = b'#';
 pub(crate) const HTML_SPAN_CLASS_OPEN: &str = "<span class=\"";
 pub(crate) const HTML_TOC_A_OPEN: &str = "<a class=\"";
 pub(crate) const HTML_TOC_HREF_HASH: &str = "\" href=\"#";

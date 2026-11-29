@@ -1,6 +1,6 @@
 use super::*;
 
-/// Parsed `on_event!(EventType => handler)` invocation.
+/// Parsed `on!(EventType => handler)` invocation.
 pub(crate) struct OnEventInput {
     /// Target custom event type.
     pub(crate) event_type: Type,

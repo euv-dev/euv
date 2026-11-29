@@ -1655,10 +1655,10 @@ fn push_escaped_html(out: &mut String, input: &str) {
     let mut start: usize = 0;
     for (idx, &byte) in bytes.iter().enumerate() {
         let esc: &str = match byte {
-            b'&' => HTML_ESC_AMP,
-            b'<' => HTML_ESC_LT,
-            b'>' => HTML_ESC_GT,
-            b'"' => HTML_ESC_QUOT,
+            BYTE_AMP => HTML_ESC_AMP,
+            BYTE_LT => HTML_ESC_LT,
+            BYTE_GT => HTML_ESC_GT,
+            BYTE_DQUOTE => HTML_ESC_QUOT,
             _ => continue,
         };
         if start < idx {
@@ -1714,7 +1714,7 @@ fn push_escaped_html_char(ch: char, out: &mut String) {
 /// - `bool` - `true` when extended inline parsing is required.
 fn has_extended_inline_trigger(bytes: &[u8]) -> bool {
     for &byte in bytes.iter() {
-        if byte == b'=' || byte == b'^' || byte == b'~' || byte == b':' {
+        if byte == BYTE_EQ || byte == BYTE_CARET || byte == BYTE_TILDE || byte == BYTE_COLON {
             return true;
         }
     }
@@ -1736,7 +1736,7 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
     let len: usize = bytes.len();
     let mut i: usize = 0;
     while i < len {
-        if i + 1 < len && bytes[i] == b'=' && bytes[i + 1] == b'=' {
+        if i + 1 < len && bytes[i] == BYTE_EQ && bytes[i + 1] == BYTE_EQ {
             let rest: &str = &raw[i + 2..];
             if let Some(close_rel) = rest.find("==")
                 && !rest[..close_rel].trim().is_empty()
@@ -1748,7 +1748,7 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
                 continue;
             }
         }
-        if bytes[i] == b'^' {
+        if bytes[i] == BYTE_CARET {
             let rest: &str = &raw[i + 1..];
             if let Some(close_rel) = rest.find('^') {
                 let inner: &str = &rest[..close_rel];
@@ -1761,7 +1761,7 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
                 }
             }
         }
-        if bytes[i] == b'~' && !(i + 1 < len && bytes[i + 1] == b'~') {
+        if bytes[i] == BYTE_TILDE && !(i + 1 < len && bytes[i + 1] == BYTE_TILDE) {
             let rest: &str = &raw[i + 1..];
             if let Some(close_rel) = rest.find('~') {
                 let inner: &str = &rest[..close_rel];
@@ -1774,15 +1774,15 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
                 }
             }
         }
-        if bytes[i] == b':' {
+        if bytes[i] == BYTE_COLON {
             let rest: &str = &raw[i + 1..];
             if let Some(close_rel) = rest.find(':') {
                 let code: &str = &rest[..close_rel];
                 if !code.is_empty()
                     && code.len() <= 32
-                    && code
-                        .bytes()
-                        .all(|b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                    && code.bytes().all(|b: u8| {
+                        b.is_ascii_alphanumeric() || b == BYTE_UNDERSCORE || b == BYTE_DASH
+                    })
                     && let Some(emoji) = resolve_emoji_shortcode(code)
                 {
                     out.push_str(emoji);
@@ -1903,7 +1903,7 @@ fn safe_svg_color(opt: Option<&String>, fallback: &str) -> String {
             && trimmed.len() <= 32
             && trimmed
                 .bytes()
-                .all(|b: u8| b.is_ascii_alphanumeric() || b == b'#' || b == b'-');
+                .all(|b: u8| b.is_ascii_alphanumeric() || b == BYTE_HASH || b == BYTE_DASH);
         if valid {
             return trimmed.to_string();
         }

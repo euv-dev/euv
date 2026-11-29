@@ -178,7 +178,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
     let res_move: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
     let b_move: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
     let drag_move: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
-    let z_cb_move: Option<EuvChartZoomCallback> = w.on_zoom_change.clone();
+    let z_cb_move: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change.clone();
     ctx.on_pointer_move(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::PointerMove(raw_pt) = ev.get_kind() else {
             return;
@@ -311,7 +311,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
     });
     let opt_scroll: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
     let res_scroll: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
-    let z_cb_scroll: Option<EuvChartZoomCallback> = w.on_zoom_change;
+    let z_cb_scroll: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change;
     ctx.on_scroll(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::Scroll(delta) = ev.get_kind() else {
             return;

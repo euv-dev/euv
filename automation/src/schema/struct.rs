@@ -800,15 +800,15 @@ pub struct AiAppHooks {
     /// Callback returning active route path.
     #[new(skip)]
     #[debug(skip)]
-    pub(crate) route_getter: Option<AiRouteGetter>,
+    pub(crate) route_getter: Option<Rc<dyn Fn() -> String>>,
     /// Callback returning active design scheme label.
     #[new(skip)]
     #[debug(skip)]
-    pub(crate) scheme_getter: Option<AiSchemeGetter>,
+    pub(crate) scheme_getter: Option<Rc<dyn Fn() -> String>>,
     /// Callback returning structured 3D/2D game engine telemetry JSON.
     #[new(skip)]
     #[debug(skip)]
-    pub(crate) game_stats_getter: Option<AiGameStatsGetter>,
+    pub(crate) game_stats_getter: Option<Rc<dyn Fn() -> Value>>,
     /// Callback navigating to a requested route string.
     #[new(skip)]
     #[debug(skip)]

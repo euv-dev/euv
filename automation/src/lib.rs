@@ -17,7 +17,7 @@ mod selector;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {dev_gate::*, driver::*, e2e::*, fixture::*, schema::*, selector::*};
+pub use {dev_gate::*, driver::*, e2e::*, fixture::*, schema::*, selector::*, serde_json::Value};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -53,5 +53,5 @@ use {
     euv::*,
     lombok_macros::{CustomDebug, Data, New},
     serde::{Deserialize, Serialize},
-    serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty, to_value},
+    serde_json::{Error, Map, from_str, to_string, to_string_pretty, to_value},
 };

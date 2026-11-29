@@ -2593,7 +2593,11 @@ impl UiE2eReplayer {
                 .and_then(UiE2eStepResultV1::code_value)
                 .map(str::to_string),
         };
-        (record, first_fail, events)
+        UiE2eAttemptOutcome {
+            record,
+            first_fail,
+            events,
+        }
     }
 
     /// Evaluates pre-execution flow gates (`schema`, `retirement`, `blocked`, `adapter`) before touching the runtime.
@@ -2676,11 +2680,11 @@ impl UiE2eReplayer {
         if let Some(early) = self.check_preconditions(flow, run_id) {
             return early;
         }
-        let (attempt, first_fail, event_log): (
-            UiE2eAttemptRecord,
-            Option<UiE2eStepResultV1>,
-            Vec<UiE2eEventLogEntry>,
-        ) = self.run_single_attempt(app, flow, 1);
+        let UiE2eAttemptOutcome {
+            record: attempt,
+            first_fail,
+            events: event_log,
+        }: UiE2eAttemptOutcome = self.run_single_attempt(app, flow, 1);
         let verdict: UiE2eVerdict = attempt.get_verdict();
         let steps: Vec<UiE2eStepResultV1> = attempt.get_steps().clone();
         UiE2eResultV1 {
@@ -2724,11 +2728,11 @@ impl UiE2eReplayer {
             return early;
         }
         let mut first_app: App = build_clean_app(1);
-        let (attempt_one, initial_fail, mut event_log): (
-            UiE2eAttemptRecord,
-            Option<UiE2eStepResultV1>,
-            Vec<UiE2eEventLogEntry>,
-        ) = self.run_single_attempt(&mut first_app, flow, 1);
+        let UiE2eAttemptOutcome {
+            record: attempt_one,
+            first_fail: initial_fail,
+            events: mut event_log,
+        }: UiE2eAttemptOutcome = self.run_single_attempt(&mut first_app, flow, 1);
         let primary_steps: Vec<UiE2eStepResultV1> = attempt_one.get_steps().clone();
         let mut attempts: Vec<UiE2eAttemptRecord> = vec![attempt_one];
         if initial_fail.is_none() {
@@ -2759,11 +2763,11 @@ impl UiE2eReplayer {
             for retry_idx in 1..=retries {
                 let attempt_no: u32 = 1 + retry_idx;
                 let mut retry_app: App = build_clean_app(attempt_no);
-                let (retry_rec, retry_fail, retry_events): (
-                    UiE2eAttemptRecord,
-                    Option<UiE2eStepResultV1>,
-                    Vec<UiE2eEventLogEntry>,
-                ) = self.run_single_attempt(&mut retry_app, flow, attempt_no);
+                let UiE2eAttemptOutcome {
+                    record: retry_rec,
+                    first_fail: retry_fail,
+                    events: retry_events,
+                }: UiE2eAttemptOutcome = self.run_single_attempt(&mut retry_app, flow, attempt_no);
                 attempts.push(retry_rec);
                 event_log.extend(retry_events);
                 if retry_fail.is_none() {

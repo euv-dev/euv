@@ -23,7 +23,7 @@ use euv_automation::{
     AiAction, AiAnomalyKind, AiLayoutAnomaly, AiRuntimeSnapshot, AiSchemaRequest, AiSchemaResponse,
 };
 #[cfg(any(debug_assertions, test))]
-use euv_automation::{AiAppHooks, AiJsonValue, AiSchemaProtocol};
+use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
 #[cfg(target_arch = "wasm32")]
 use std::cell::{RefCell, RefMut};
 use std::{cell::Cell, f32::consts::PI, rc::Rc};

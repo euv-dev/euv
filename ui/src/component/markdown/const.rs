@@ -480,6 +480,12 @@ pub(crate) const MD_BYTE_EQ: u8 = b'=';
 pub(crate) const MD_BYTE_LT: u8 = b'<';
 pub(crate) const MD_BYTE_CARET: u8 = b'^';
 pub(crate) const MD_BYTE_LBRACKET: u8 = b'[';
+pub(crate) const CODE_BYTE_RPAREN: u8 = b')';
+pub(crate) const CODE_BYTE_GT: u8 = b'>';
+pub(crate) const CODE_BYTE_ZERO: u8 = b'0';
+pub(crate) const CODE_PUNCT_BYTES: &[u8] = b"(){}[],;.:";
+pub(crate) const CODE_OP_BYTES: &[u8] = b"=+-*/><!&|^%";
+pub(crate) const MD_URL_TRAILING_PUNCT: &[u8] = b".,;:!?";
 
 pub(crate) const MD_INLINE_TRIGGER_LUT: [bool; 256] = {
     let mut lut: [bool; 256] = [false; 256];

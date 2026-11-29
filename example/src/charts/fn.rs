@@ -818,7 +818,7 @@ fn build_static_chart_card(
         let _: bool = leg_log.set_if_changed(msg);
     });
     let zoom_log: Signal<String> = event_log;
-    let on_zoom: EuvChartZoomCallback = Rc::new(move |start_pct: f32, end_pct: f32| {
+    let on_zoom: Rc<dyn Fn(f32, f32)> = Rc::new(move |start_pct: f32, end_pct: f32| {
         let msg: String = format!("DataZoom range: {start_pct:.0}% .. {end_pct:.0}%");
         let _: bool = zoom_log.set_if_changed(msg);
     });

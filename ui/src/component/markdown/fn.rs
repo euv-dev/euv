@@ -293,12 +293,12 @@ where
         let start: usize = i;
         let kind: CodeTokenKind = if ch < 0x80 {
             i += 1;
-            match ch {
-                b'(' | b')' | b'{' | b'}' | b'[' | b']' => CodeTokenKind::Punctuation,
-                b',' | b';' | b'.' | b':' => CodeTokenKind::Punctuation,
-                b'=' | b'+' | b'-' | b'*' | b'/' | b'>' => CodeTokenKind::Operator,
-                b'<' | b'!' | b'&' | b'|' | b'^' | b'%' => CodeTokenKind::Operator,
-                _ => CodeTokenKind::Plain,
+            if CODE_PUNCT_BYTES.contains(&ch) {
+                CodeTokenKind::Punctuation
+            } else if CODE_OP_BYTES.contains(&ch) {
+                CodeTokenKind::Operator
+            } else {
+                CodeTokenKind::Plain
             }
         } else {
             let ch_len: usize = line[i..].chars().next().map(char::len_utf8).unwrap_or(1);
@@ -369,7 +369,7 @@ fn format_usize_fast(mut n: usize) -> String {
     let mut pos: usize = buf.len();
     loop {
         pos -= 1;
-        buf[pos] = b'0' + ((n % 10) as u8);
+        buf[pos] = CODE_BYTE_ZERO + ((n % 10) as u8);
         n /= 10;
         if n == 0 {
             break;
@@ -675,7 +675,7 @@ pub(crate) fn expand_emoji_shortcodes(raw: &str) -> String {
     let mut out: String = String::with_capacity(len);
     let mut i: usize = 0;
     while i < len {
-        if bytes[i] == b':' {
+        if bytes[i] == CODE_BYTE_COLON {
             let rest: &str = &raw[i + 1..];
             if let Some(close_rel) = rest.find(':') {
                 let code: &str = &rest[..close_rel];
@@ -1308,10 +1308,10 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                         while url_end < rb.len() {
                             let ub: u8 = rb[url_end];
                             if ub.is_ascii_whitespace()
-                                || ub == b'<'
-                                || ub == b'>'
-                                || ub == b'"'
-                                || ub == b'\''
+                                || ub == MD_BYTE_LT
+                                || ub == CODE_BYTE_GT
+                                || ub == CODE_BYTE_DQUOTE
+                                || ub == CODE_BYTE_SQUOTE
                             {
                                 break;
                             }
@@ -1319,8 +1319,8 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                         }
                         while url_end > CODE_SCHEME_SEP.len() {
                             let last_b: u8 = rb[url_end - 1];
-                            let is_trail: bool = b".,;:!?".contains(&last_b)
-                                || (last_b == b')'
+                            let is_trail: bool = MD_URL_TRAILING_PUNCT.contains(&last_b)
+                                || (last_b == CODE_BYTE_RPAREN
                                     && !rest[CODE_SCHEME_SEP.len()..url_end].contains('('));
                             if is_trail {
                                 url_end -= 1;

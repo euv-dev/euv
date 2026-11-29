@@ -85,7 +85,7 @@ impl EuvDocToc {
             let indent: f32 = (depth_steps as f32) * DOC_TOC_INDENT_STEP;
             let is_active: bool = !init_slug.is_empty() && init_slug == *item.get_slug();
             let slug_owned: String = item.get_slug().clone();
-            let cb_opt: Option<DocKitStrCallback> = on_select.clone();
+            let cb_opt: Option<MarkdownStrCallback> = on_select.clone();
             let on_pick = move |_: &UiEvent| {
                 let _: bool = active_slug.set_if_changed(slug_owned.clone());
                 if let Some(cb) = cb_opt.as_ref() {
@@ -317,7 +317,7 @@ impl EuvDocPager {
     /// - `bool` - `true` for next-page right-aligned card, `false` for previous-page left-aligned card.
     /// - `&str` - Custom directional caption (falls back to `"Previous"` / `"Next"` when empty).
     /// - `Signal<String>` - Active route signal to update on click.
-    /// - `Option<DocKitStrCallback>` - Optional navigation callback.
+    /// - `Option<MarkdownStrCallback>` - Optional navigation callback.
     /// - `ThemeTokens` - Base theme tokens.
     ///
     /// # Returns
@@ -328,7 +328,7 @@ impl EuvDocPager {
         is_next: bool,
         custom_label: &str,
         active_route: Signal<String>,
-        on_navigate: Option<DocKitStrCallback>,
+        on_navigate: Option<MarkdownStrCallback>,
         base_tokens: ThemeTokens,
     ) -> NodeId {
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -643,7 +643,7 @@ impl EuvDocSectionNav {
             for item in group.get_items().iter() {
                 let is_active: bool = item.get_path().as_str() == init_route.as_str();
                 let path_owned: String = item.get_path().clone();
-                let cb_opt: Option<DocKitStrCallback> = on_select.clone();
+                let cb_opt: Option<MarkdownStrCallback> = on_select.clone();
                 let on_pick_route = move |_: &UiEvent| {
                     let _: bool = active_route.set_if_changed(path_owned.clone());
                     if let Some(cb) = cb_opt.as_ref() {
@@ -788,14 +788,14 @@ impl EuvDocSectionNav {
                     }
                 }
             };
-            group_headers.push((
-                hdr_txt,
-                badge_box,
-                chev_node,
-                list_col,
+            group_headers.push(DocSectionHeaderEntry {
+                hdr_id: hdr_txt,
+                badge_id: badge_box,
+                chev_id: chev_node,
+                list_id: list_col,
                 open_sig,
-                group_routes,
-            ));
+                routes: group_routes,
+            });
             group_nodes.push(group_col);
         }
         let root: NodeId = view! {
@@ -812,7 +812,10 @@ impl EuvDocSectionNav {
         let scene: SceneHandle = ctx.get_scene().clone();
         let scene_eff: SceneHandle = scene.clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            for &(_, _, chev_id, list_id, open_sig, _) in group_headers.iter() {
+            for entry in group_headers.iter() {
+                let chev_id: NodeId = entry.chev_id;
+                let list_id: NodeId = entry.list_id;
+                let open_sig: Signal<bool> = entry.open_sig;
                 let sc: SceneHandle = scene_eff.clone();
                 let _: Effect = Effect::new(move || {
                     let is_open: bool = open_sig.get();
@@ -845,12 +848,13 @@ impl EuvDocSectionNav {
                 }
                 prev_tok = live_tok;
                 prev_route = next_route.clone();
-                for (_, _, _, _, open_sig, routes) in group_headers.iter() {
-                    if routes
+                for entry in group_headers.iter() {
+                    if entry
+                        .routes
                         .iter()
                         .any(|r: &String| r.as_str() == next_route.as_str())
                     {
-                        let _: bool = open_sig.set_if_changed(true);
+                        let _: bool = entry.open_sig.set_if_changed(true);
                     }
                 }
                 let p: ThemePalette = live_tok.get_palette();
@@ -864,7 +868,10 @@ impl EuvDocSectionNav {
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
                         if theme_changed {
-                            for &(hdr_id, badge_id, chev_id, _, _, _) in group_headers.iter() {
+                            for entry in group_headers.iter() {
+                                let hdr_id: NodeId = entry.hdr_id;
+                                let badge_id: NodeId = entry.badge_id;
+                                let chev_id: NodeId = entry.chev_id;
                                 if let Some(n) = tree.get_node_mut(hdr_id) {
                                     n.get_mut_style().get_mut_text().set_color(muted);
                                     tree.mark_dirty(hdr_id, DIRTY_PAINT);

@@ -874,7 +874,7 @@ impl AiAppHooks {
     #[must_use]
     pub(crate) fn read_route(&self) -> Option<String> {
         let Self { route_getter, .. } = self;
-        route_getter.as_ref().map(|f: &AiRouteGetter| f())
+        route_getter.as_ref().map(|f: &Rc<dyn Fn() -> String>| f())
     }
 
     /// Invokes the scheme getter if registered.
@@ -889,7 +889,7 @@ impl AiAppHooks {
     #[must_use]
     pub(crate) fn read_scheme(&self) -> Option<String> {
         let Self { scheme_getter, .. } = self;
-        scheme_getter.as_ref().map(|f: &AiSchemeGetter| f())
+        scheme_getter.as_ref().map(|f: &Rc<dyn Fn() -> String>| f())
     }
 
     /// Invokes the game telemetry getter if registered.
@@ -906,7 +906,9 @@ impl AiAppHooks {
         let Self {
             game_stats_getter, ..
         } = self;
-        game_stats_getter.as_ref().map(|f: &AiGameStatsGetter| f())
+        game_stats_getter
+            .as_ref()
+            .map(|f: &Rc<dyn Fn() -> Value>| f())
     }
 
     /// Executes the registered route navigation hook.
@@ -1700,12 +1702,12 @@ impl AiSchemaProtocol {
     ///
     /// # Returns
     ///
-    /// - `AiIdentityRefs<'a>` - Extended semantic identity tuple.
+    /// - `[Option<&'a str>; 5]` - Extended semantic identity `[stable_key, test_id, component_key, row_key, source_location]`.
     #[must_use]
     fn resolve_extended_identity_refs<'a>(
         raw_key: Option<&'a str>,
         a11y_opt: Option<&'a A11yProps>,
-    ) -> AiIdentityRefs<'a> {
+    ) -> [Option<&'a str>; 5] {
         let clean_key: Option<&'a str> = raw_key.map(str::trim).filter(|s: &&str| !s.is_empty());
         let hint_str: Option<&'a str> = a11y_opt
             .map(|a: &'a A11yProps| a.get_hint().trim())
@@ -1736,7 +1738,7 @@ impl AiSchemaProtocol {
             .map(|a: &'a A11yProps| a.get_label().trim())
             .filter(|s: &&str| !s.is_empty());
         let stable_key: Option<&'a str> = clean_key.or(hint_key).or(hint_test_id).or(a11y_label);
-        (stable_key, test_id, component_key, row_key, source_location)
+        [stable_key, test_id, component_key, row_key, source_location]
     }
 
     /// Extracts borrowed `(stable_key, test_id)` slices from optional explicit node key and `A11yProps` with zero allocation.
@@ -1754,7 +1756,7 @@ impl AiSchemaProtocol {
         raw_key: Option<&'a str>,
         a11y_opt: Option<&'a A11yProps>,
     ) -> (Option<&'a str>, Option<&'a str>) {
-        let (stable_key, test_id, _, _, _): AiIdentityRefs<'a> =
+        let [stable_key, test_id, _, _, _]: [Option<&'a str>; 5] =
             Self::resolve_extended_identity_refs(raw_key, a11y_opt);
         (stable_key, test_id)
     }
@@ -1768,21 +1770,21 @@ impl AiSchemaProtocol {
     ///
     /// # Returns
     ///
-    /// - `AiIdentityOwned` - Owned `(stable_key, test_id, component_key, row_key, source_location)`.
+    /// - `[Option<String>; 5]` - Owned `[stable_key, test_id, component_key, row_key, source_location]`.
     #[must_use]
     fn resolve_extended_identity(
         raw_key: Option<&str>,
         a11y_opt: Option<&A11yProps>,
-    ) -> AiIdentityOwned {
-        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityRefs<'_> =
+    ) -> [Option<String>; 5] {
+        let [stable_key, test_id, component_key, row_key, source_location]: [Option<&str>; 5] =
             Self::resolve_extended_identity_refs(raw_key, a11y_opt);
-        (
+        [
             stable_key.map(str::to_string),
             test_id.map(str::to_string),
             component_key.map(str::to_string),
             row_key.map(str::to_string),
             source_location.map(str::to_string),
-        )
+        ]
     }
 
     /// Collects non-empty reconciliation keys from all live scene nodes into an index map.
@@ -2100,7 +2102,7 @@ impl AiSchemaProtocol {
             .filter(|s: &&str| !s.is_empty())
             .map(str::to_string);
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
-        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityOwned =
+        let [stable_key, test_id, component_key, row_key, source_location]: [Option<String>; 5] =
             Self::resolve_extended_identity(raw_key, a11y_opt);
         let sensitive: bool =
             Self::is_sensitive_node(node, raw_key, test_id.as_deref(), a11y_label_ref);
@@ -2436,12 +2438,12 @@ impl AiSchemaProtocol {
                 stable_key == Some(expected.as_str())
             }
             UiSelector::ByComponentKey(expected) => {
-                let (_, _, comp_key, _, _): AiIdentityRefs<'_> =
+                let [_, _, comp_key, _, _]: [Option<&str>; 5] =
                     Self::resolve_extended_identity_refs(raw_key, a11y_opt);
                 comp_key == Some(expected.as_str())
             }
             UiSelector::ByRowKey(expected) => {
-                let (_, _, _, row_key, _): AiIdentityRefs<'_> =
+                let [_, _, _, row_key, _]: [Option<&str>; 5] =
                     Self::resolve_extended_identity_refs(raw_key, a11y_opt);
                 row_key == Some(expected.as_str())
             }
@@ -3311,7 +3313,7 @@ impl AiSchemaProtocol {
             AiLayoutState::Measured
         };
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
-        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityOwned =
+        let [stable_key, test_id, component_key, row_key, source_location]: [Option<String>; 5] =
             Self::resolve_extended_identity(raw_key, a11y_opt);
         let children_indices: Vec<u32> = tree
             .children_iter(node_id)

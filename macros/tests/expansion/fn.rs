@@ -601,7 +601,7 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
     let _g_watch: Option<Effect> = watch!(global MacroTestStore => move |_prev: &MacroTestStore, next: &MacroTestStore| {
         watched_total_c.set(next.total);
     });
-    let _ev_sub: Effect = on_event!(MacroTestEvent => move |ev: &MacroTestEvent| {
+    let _ev_sub: Effect = on!(MacroTestEvent => move |ev: &MacroTestEvent| {
         let _: bool = store_sig.update(|s: &mut MacroTestStore| s.total += ev.value);
     });
     let local_num: LocalState<u32> = state!(10_u32);

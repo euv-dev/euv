@@ -221,7 +221,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                 }
             });
         });
-        on_event!(ShowcasePulseEvent => move |ev: &ShowcasePulseEvent| {
+        on!(ShowcasePulseEvent => move |ev: &ShowcasePulseEvent| {
             let src: String = ev.get_source().clone();
             let _: bool = global_banner.update(|b: &mut ShowcaseGlobalBanner| {
                 let next_pulses: u32 = b.get_pulses().saturating_add(1);
@@ -261,14 +261,14 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                         }
                         cmd_mounted.set(true);
                         let live_tok: ThemeTokens =
-                            untracked(|| cmd_state_lazy.get_theme().get_tokens().get());
+                        untracked(|| cmd_state_lazy.get_theme().get_tokens().get());
                         let modal_node: NodeId = with_context(cmd_ctx.clone(), || {
                             mount_lazy_cmd_palette_modal(&cmd_state_lazy, live_tok)
                         });
                         cmd_ctx.get_scene().with_write(
                             |tree: &mut SceneTree| {
                                 let dirty_mask: u16 =
-                                    DIRTY_CHILDREN + DIRTY_LAYOUT + DIRTY_PAINT;
+                                DIRTY_CHILDREN + DIRTY_LAYOUT + DIRTY_PAINT;
                                 tree.append_child(cmd_slot, modal_node);
                                 tree.mark_dirty(cmd_slot, dirty_mask);
                             },

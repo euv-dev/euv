@@ -15,9 +15,13 @@ fn strip_mermaid_comment(line: &str) -> &str {
     let mut idx: usize = 0;
     while idx < bytes.len() {
         let b: u8 = bytes[idx];
-        if b == b'"' {
+        if b == MERMAID_BYTE_DQUOTE {
             in_quotes = !in_quotes;
-        } else if !in_quotes && b == b'%' && idx + 1 < bytes.len() && bytes[idx + 1] == b'%' {
+        } else if !in_quotes
+            && b == MERMAID_BYTE_PERCENT
+            && idx + 1 < bytes.len()
+            && bytes[idx + 1] == MERMAID_BYTE_PERCENT
+        {
             return &line[..idx];
         }
         idx += 1;
@@ -738,17 +742,17 @@ fn split_amp_nodes(group: &str) -> Vec<&str> {
     let mut depth_cur: usize = 0;
     let mut start: usize = 0;
     for (idx, &b) in bytes.iter().enumerate() {
-        if b == b'"' {
+        if b == MERMAID_BYTE_DQUOTE {
             in_quotes = !in_quotes;
         } else if !in_quotes {
             match b {
-                b'[' => depth_sq += 1,
-                b']' => depth_sq = depth_sq.saturating_sub(1),
-                b'(' => depth_par += 1,
-                b')' => depth_par = depth_par.saturating_sub(1),
-                b'{' => depth_cur += 1,
-                b'}' => depth_cur = depth_cur.saturating_sub(1),
-                b'&' if depth_sq == 0 && depth_par == 0 && depth_cur == 0 => {
+                MERMAID_BYTE_LBRACKET => depth_sq += 1,
+                MERMAID_BYTE_RBRACKET => depth_sq = depth_sq.saturating_sub(1),
+                MERMAID_BYTE_LPAREN => depth_par += 1,
+                MERMAID_BYTE_RPAREN => depth_par = depth_par.saturating_sub(1),
+                MERMAID_BYTE_LBRACE => depth_cur += 1,
+                MERMAID_BYTE_RBRACE => depth_cur = depth_cur.saturating_sub(1),
+                MERMAID_BYTE_AMP if depth_sq == 0 && depth_par == 0 && depth_cur == 0 => {
                     let seg: &str = group[start..idx].trim();
                     if !seg.is_empty() {
                         parts.push(seg);
@@ -846,7 +850,7 @@ fn parse_flow_edge_chain(line: &str) -> Vec<(String, Option<(MermaidEdgeStyle, S
     let mut idx: usize = 0;
     while idx < bytes.len() {
         let b: u8 = bytes[idx];
-        if b == b'"' {
+        if b == MERMAID_BYTE_DQUOTE {
             in_quotes = !in_quotes;
             idx += 1;
             continue;
@@ -865,12 +869,12 @@ fn parse_flow_edge_chain(line: &str) -> Vec<(String, Option<(MermaidEdgeStyle, S
                 }
             }
             match b {
-                b'[' => depth_sq += 1,
-                b']' => depth_sq = depth_sq.saturating_sub(1),
-                b'(' => depth_par += 1,
-                b')' => depth_par = depth_par.saturating_sub(1),
-                b'{' => depth_cur += 1,
-                b'}' => depth_cur = depth_cur.saturating_sub(1),
+                MERMAID_BYTE_LBRACKET => depth_sq += 1,
+                MERMAID_BYTE_RBRACKET => depth_sq = depth_sq.saturating_sub(1),
+                MERMAID_BYTE_LPAREN => depth_par += 1,
+                MERMAID_BYTE_RPAREN => depth_par = depth_par.saturating_sub(1),
+                MERMAID_BYTE_LBRACE => depth_cur += 1,
+                MERMAID_BYTE_RBRACE => depth_cur = depth_cur.saturating_sub(1),
                 _ => {}
             }
         }
@@ -2006,7 +2010,7 @@ fn parse_mermaid_gantt(lines: &[&str]) -> MermaidGanttChart {
                     && !p.is_empty()
                     && !p.contains('-')
                     && p.bytes()
-                        .all(|b: u8| b.is_ascii_alphanumeric() || b == b'_')
+                        .all(|b: u8| b.is_ascii_alphanumeric() || b == MERMAID_BYTE_UNDERSCORE)
                 {
                     task_id = Some(p_low);
                 }

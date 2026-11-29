@@ -193,13 +193,13 @@ impl EuvEChart {
     /// # Arguments
     ///
     /// - `Self` - Source chart component.
-    /// - `EuvChartZoomCallback` - Zoom callback `(start_pct, end_pct)`.
+    /// - `Rc<dyn Fn(f32, f32)>` - Zoom callback `(start_pct, end_pct)`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated chart component.
     #[must_use]
-    pub fn on_zoom_change(mut self, handler: EuvChartZoomCallback) -> Self {
+    pub fn on_zoom_change(mut self, handler: Rc<dyn Fn(f32, f32)>) -> Self {
         self.set_on_zoom_change(Some(handler));
         self
     }
@@ -433,7 +433,7 @@ impl EuvEChart {
         if show_toolbox && let Some(tb) = toolbox_cfg.as_ref() {
             if tb.get_restore() {
                 let r_opt: Rc<EuvChartOption> = Rc::clone(&static_opt_rc);
-                let z_cb: Option<EuvChartZoomCallback> = on_zoom_change.clone();
+                let z_cb: Option<Rc<dyn Fn(f32, f32)>> = on_zoom_change.clone();
                 let on_restore = move |_: &UiEvent| {
                     let cur_opt: EuvChartOption = match opt_sig_opt {
                         Some(sig) => sig.get_untracked(),
@@ -497,7 +497,7 @@ impl EuvEChart {
         let fs_opt_rev: Rc<Cell<u64>> = Rc::clone(&opt_rev);
         let fs_click_cb: Option<EuvChartHitCallback> = on_point_click.clone();
         let fs_legend_cb: Option<EuvChartLegendCallback> = on_legend_change.clone();
-        let fs_zoom_cb: Option<EuvChartZoomCallback> = on_zoom_change.clone();
+        let fs_zoom_cb: Option<Rc<dyn Fn(f32, f32)>> = on_zoom_change.clone();
         let build_fs_children = move || -> Vec<NodeId> {
             if !fs_open.get() {
                 return Vec::new();
