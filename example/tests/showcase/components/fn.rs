@@ -1,0 +1,295 @@
+use super::*;
+
+fn navigate_and_settle(app: &mut App, state: &ShowcaseState, route: &str) {
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(route.to_string());
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+}
+
+fn collect_horizontal_overflows(app: &App, vw: f32) -> Vec<(f32, f32, String)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<(f32, f32, String)> = Vec::new();
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() || node.get_style().get_layout().get_display() == Display::None
+                {
+                    continue;
+                }
+                let mut clipped_by_scroll: bool = false;
+                let mut anc: Option<NodeId> = node.parent_id();
+                while let Some(pid) = anc {
+                    if let Some(pnode) = tree.get_node(pid) {
+                        let pb: Rect = pnode.get_layout_box().get_bounds();
+                        if pnode.get_style().get_layout().get_overflow() == Overflow::Scroll
+                            && pb.get_width() > 0.0
+                            && pb.right() <= vw + 1.5
+                        {
+                            clipped_by_scroll = true;
+                            break;
+                        }
+                        anc = pnode.parent_id();
+                    } else {
+                        break;
+                    }
+                }
+                if clipped_by_scroll {
+                    continue;
+                }
+                let b: Rect = node.get_layout_box().get_bounds();
+                if b.get_width() > 0.0 && b.right() > vw + 1.5 {
+                    let tag: String = match node.get_kind() {
+                        NodeKind::Text(t) => format!("Text({t})"),
+                        other => format!("{other:?}"),
+                    };
+                    out.push((b.get_x(), b.right(), tag));
+                }
+            }
+            out
+        },
+        Vec::new(),
+    )
+}
+
+#[test]
+fn component_pages_mount_with_zero_panics_and_zero_horizontal_overflow_at_390_and_1920() {
+    let routes: [&str; 6] = [
+        ROUTE_FORMS,
+        ROUTE_CONTROLS,
+        ROUTE_DATA,
+        ROUTE_DISPLAY,
+        ROUTE_OVERLAYS,
+        ROUTE_LAB,
+    ];
+    let sizes: [(u32, u32); 2] = [(390, 844), (1920, 1080)];
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    for (vw, vh) in sizes.into_iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        for route in routes.iter() {
+            let _: bool = state.get_route().set_if_changed((*route).to_string());
+            for _ in 0..20 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            }
+            let stats: FrameStats = app.step_frame().unwrap();
+            assert_ne!(stats.get_frame_hash(), 0);
+            let overflows: Vec<(f32, f32, String)> = collect_horizontal_overflows(&app, vw as f32);
+            assert!(
+                overflows.is_empty(),
+                "route `{route}` overflowed horizontally at {vw}x{vh}: {overflows:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn forms_page_interactions_toggle_switch_pin_and_validation() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    navigate_and_settle(&mut app, &state, ROUTE_FORMS);
+    let before_hw: bool = state.get_hardware_accel().get_untracked();
+    let _: FrameStats = scroll_and_click_label(&mut app, FORMS_SWITCH_HW_LABEL);
+    assert_eq!(state.get_hardware_accel().get_untracked(), !before_hw);
+    let before_pin: bool = state.get_pin_toggled().get_untracked();
+    let _: FrameStats = scroll_and_click_label(&mut app, FORMS_PIN_LABEL);
+    assert_eq!(state.get_pin_toggled().get_untracked(), !before_pin);
+    let _: FrameStats = scroll_and_click_label(&mut app, FORMS_BTN_FIX_EMAIL);
+    let has_valid: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().enumerate().any(|(idx, n): (usize, &SceneNode)| {
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                n.get_alive()
+                    && tree.is_node_visible(nid)
+                    && matches!(n.get_kind(), NodeKind::Text(t) if t.contains(FORMS_STATUS_VALID))
+            })
+        },
+        false,
+    );
+    assert!(has_valid);
+}
+
+#[test]
+fn controls_page_interactions_switch_tabs_loading_and_steps() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    navigate_and_settle(&mut app, &state, ROUTE_CONTROLS);
+    let _: FrameStats = scroll_and_click_label(&mut app, CONTROLS_TAB_GRAPHICS);
+    assert_eq!(state.get_active_tab().get_untracked(), 1);
+    let _: FrameStats = scroll_and_click_label(&mut app, CONTROLS_BTN_LOADING_TOGGLE);
+    let shows_loading: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().enumerate().any(|(idx, n): (usize, &SceneNode)| {
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                n.get_alive()
+                    && tree.is_node_visible(nid)
+                    && matches!(n.get_kind(), NodeKind::Text(t) if t.contains(CONTROLS_LOADING_ACTIVE))
+            })
+        },
+        false,
+    );
+    assert!(shows_loading);
+    let step_before: usize = state.get_step_index().get_untracked();
+    let _: FrameStats = scroll_and_click_label(&mut app, CONTROLS_BTN_NEXT_STEP);
+    assert_eq!(
+        state.get_step_index().get_untracked(),
+        (step_before + 1).min(2)
+    );
+}
+
+#[test]
+fn data_page_interactions_sort_datatable_and_scroll_100k_virtual_list() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    navigate_and_settle(&mut app, &state, ROUTE_DATA);
+    let prev_y: f32 = state.get_list_scroll_y().get_untracked();
+    let _: FrameStats = click_label(&mut app, DATA_BTN_SCROLL_DOWN);
+    assert!((state.get_list_scroll_y().get_untracked() - (prev_y + 160.0)).abs() < 0.01);
+    let _: FrameStats = click_label(&mut app, DATA_BTN_SCROLL_TOP);
+    assert!(state.get_list_scroll_y().get_untracked().abs() < 0.01);
+    let sort_before: bool = state.get_lab_table_sort_asc().get_untracked();
+    let _: FrameStats = scroll_and_click_label(&mut app, "Toggle Sort (A-Z / Z-A)");
+    assert_eq!(state.get_lab_table_sort_asc().get_untracked(), !sort_before);
+}
+
+#[test]
+fn display_page_interactions_open_hover_card_and_toggle_collapsible() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    navigate_and_settle(&mut app, &state, ROUTE_DISPLAY);
+    let _: FrameStats = click_label(&mut app, DISPLAY_HOVER_TRIGGER);
+    assert!(state.get_hover_card_open().get_untracked());
+    let before_open: bool = state.get_collapsible_open().get_untracked();
+    let _: FrameStats = scroll_and_click_label(&mut app, DISPLAY_COLLAPSE_TITLE);
+    assert_eq!(state.get_collapsible_open().get_untracked(), !before_open);
+}
+
+#[test]
+fn overlays_page_lazy_mounts_portals_on_open_and_launches_command_palette() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    navigate_and_settle(&mut app, &state, ROUTE_OVERLAYS);
+    let has_eager_modal: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && matches!(n.get_kind(), NodeKind::Text(t) if t == OVERLAYS_MODAL_TITLE || t == OVERLAYS_DRAWER_TITLE || t == OVERLAYS_SHEET_TITLE)
+            })
+        },
+        false,
+    );
+    assert!(!has_eager_modal);
+    let _: FrameStats = click_label(&mut app, OVERLAYS_BTN_OPEN_MODAL);
+    assert!(state.get_modal_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, OVERLAYS_BTN_CLOSE_MODAL);
+    assert!(!state.get_modal_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, OVERLAYS_BTN_TOGGLE_DRAWER);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_drawer_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, OVERLAYS_BTN_CLOSE_DRAWER);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!state.get_drawer_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, OVERLAYS_BTN_TOGGLE_SHEET);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_sheet_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, OVERLAYS_BTN_CLOSE_SHEET);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!state.get_sheet_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, OVERLAYS_BTN_CMD_PALETTE);
+    assert!(state.get_cmd_palette_open().get_untracked());
+    assert!(EuvOverlayStack::dismiss_top());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!state.get_cmd_palette_open().get_untracked());
+}
+
+#[test]
+fn lab_page_omits_ai_bridge_and_persists_architecture_rtl_and_counter() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    navigate_and_settle(&mut app, &state, ROUTE_LAB);
+    let has_ai_bridge_text: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().enumerate().any(|(idx, n): (usize, &SceneNode)| {
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                n.get_alive()
+                    && tree.is_node_visible(nid)
+                    && matches!(n.get_kind(), NodeKind::Text(t) if t.contains("AI Schema") || t.contains("Refresh AI Telemetry"))
+            })
+        },
+        false,
+    );
+    assert!(!has_ai_bridge_text);
+    let _: FrameStats = click_label(&mut app, LAB_NAV_ARCH_LABEL);
+    assert_eq!(state.get_lab_nav_menu_active().get_untracked(), Some(0));
+    let rtl_before: bool = state.get_lab_rtl_mode().get_untracked();
+    let _: FrameStats = scroll_and_click_label(&mut app, LAB_SWITCH_RTL);
+    assert_eq!(state.get_lab_rtl_mode().get_untracked(), !rtl_before);
+    let cnt_before: u32 = state.get_lab_resize_preserve_count().get_untracked();
+    let _: FrameStats = scroll_and_click_label(&mut app, LAB_BTN_PRESERVE);
+    assert_eq!(
+        state.get_lab_resize_preserve_count().get_untracked(),
+        cnt_before + 1
+    );
+}
+
+#[test]
+fn lab_page_bind_children_rebuilds_use_live_theme_after_mode_switch() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    navigate_and_settle(&mut app, &state, ROUTE_LAB);
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    let active_tok: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let expected_fg: Color = active_tok.get_palette().get_foreground();
+    let _: bool = state
+        .get_lab_block_scroll_chain()
+        .update(|v: &mut bool| *v = !*v);
+    let _: bool = state.get_lab_rtl_mode().update(|v: &mut bool| *v = !*v);
+    let _: FrameStats = app.step_frame().unwrap();
+    let (nested_fg, dir_fg): (Option<Color>, Option<Color>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_nested: Option<Color> = None;
+            let mut found_dir: Option<Color> = None;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let NodeKind::Text(t) = n.get_kind() {
+                    if t.starts_with("Nested Scroll Row #1") {
+                        found_nested = Some(n.style_ref().get_text().get_color());
+                    } else if t.starts_with("Direction preview (") {
+                        found_dir = Some(n.style_ref().get_text().get_color());
+                    }
+                }
+            }
+            (found_nested, found_dir)
+        },
+        (None, None),
+    );
+    assert_eq!(nested_fg, Some(expected_fg));
+    assert_eq!(dir_fg, Some(expected_fg));
+}

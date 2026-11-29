@@ -214,7 +214,9 @@ impl App {
         let window_state: WindowState = platform.create_window(config.get_window())?;
         let kind: PlatformKind = platform.kind();
         let caps: PlatformCapabilities = platform.capabilities();
-        let native_hz: f32 = platform.display_refresh_rate_hz().clamp(24.0, 480.0);
+        let native_hz: f32 = platform
+            .display_refresh_rate_hz()
+            .clamp(MIN_REFRESH_RATE_HZ, RUNNER_MAX_REFRESH_RATE_HZ);
         let scene: SceneHandle = SceneHandle::new_tree();
         let context: Context = Context::new(scene.clone(), kind);
         let dynamic_hub: DynamicUpdateHub = context.get_dynamic_hub().clone();
@@ -234,13 +236,14 @@ impl App {
         let _: bool = context.get_immersive_fullscreen().set(init_fs);
         let _: bool = context.get_display_refresh_rate().set(native_hz);
         let _: bool = context.get_live_fps().set(native_hz);
-        let renderer: Renderer = Renderer::new(
+        let mut renderer: Renderer = Renderer::new(
             kind,
             caps,
             window_state.get_physical_width(),
             window_state.get_physical_height(),
             config.get_window().get_render(),
         );
+        renderer.set_display_refresh_rate_hz(native_hz);
         Ok(Self {
             config,
             platform,
@@ -249,7 +252,11 @@ impl App {
             context,
             layout_engine: LayoutEngine::default(),
             renderer,
-            command_queue: WindowCommandQueue::default(),
+            command_queue: {
+                let mut q: WindowCommandQueue = WindowCommandQueue::default();
+                q.get_mut_commands().reserve(8);
+                q
+            },
             storage: StorageStore::default(),
             running: true,
             pending_damage: DamageRegion::full(),
@@ -331,6 +338,11 @@ impl App {
             last_callback_rate_hz: 0.0,
             has_callback_rate_sample: false,
             monotonic_clock_ns: 0,
+            frame_arena: AppFrameArena::default(),
+            input_resample_ring: [(0, 0.0, 0.0); 4],
+            input_resample_head: 0,
+            input_resample_len: 0,
+            last_scroll_ts_ns: 0,
         })
     }
 
@@ -508,7 +520,9 @@ impl App {
     /// - `f32` - Effective target refresh cadence in Hertz.
     #[must_use]
     pub fn target_hz(&self) -> f32 {
-        let native_hz: f32 = self.get_display_refresh_rate_hz().clamp(24.0, 480.0);
+        let native_hz: f32 = self
+            .get_display_refresh_rate_hz()
+            .clamp(MIN_REFRESH_RATE_HZ, RUNNER_MAX_REFRESH_RATE_HZ);
         match self.fps_limit() {
             Some(cap) => (cap.max(1) as f32).min(native_hz),
             None => native_hz,
@@ -679,11 +693,13 @@ impl App {
     /// - `&Self` - Mutable application.
     /// - `f32` - Measured or queried display refresh rate in Hertz.
     pub fn update_display_refresh_rate_hz(&mut self, hz: f32) {
-        if !hz.is_finite() || hz < 24.0 {
+        if !hz.is_finite() || hz < MIN_REFRESH_RATE_HZ {
             return;
         }
-        let clamped: f32 = (hz.clamp(24.0, 480.0) * 10.0).round() * 0.1;
+        let clamped: f32 =
+            (hz.clamp(MIN_REFRESH_RATE_HZ, RUNNER_MAX_REFRESH_RATE_HZ) * 10.0).round() * 0.1;
         self.set_display_refresh_rate_hz(clamped);
+        self.get_mut_renderer().set_display_refresh_rate_hz(clamped);
         let _: bool = self
             .get_context()
             .get_display_refresh_rate()
@@ -704,10 +720,12 @@ impl App {
     /// - `&Self` - Mutable application.
     /// - `f32` - Measured host presentation cadence in Hertz.
     pub fn report_host_refresh_rate(&mut self, measured_hz: f32) {
-        if !measured_hz.is_finite() || measured_hz < 24.0 {
+        if !measured_hz.is_finite() || measured_hz < MIN_REFRESH_RATE_HZ {
             return;
         }
-        let rounded: f32 = (measured_hz.clamp(24.0, 480.0) * 10.0).round() * 0.1;
+        let rounded: f32 =
+            (measured_hz.clamp(MIN_REFRESH_RATE_HZ, RUNNER_MAX_REFRESH_RATE_HZ) * 10.0).round()
+                * 0.1;
         if (rounded - self.get_display_refresh_rate_hz()).abs() >= 1.5 {
             self.update_display_refresh_rate_hz(rounded);
         } else if self.get_fps_accum_frames() == 0 {
@@ -930,9 +948,12 @@ impl App {
         if self.get_command_queue().is_empty() {
             return Ok(());
         }
-        let commands: Vec<WindowCommand> = self.get_mut_command_queue().drain();
-        for cmd in commands.into_iter() {
-            let Self { platform, .. } = self;
+        let Self {
+            command_queue,
+            platform,
+            ..
+        } = self;
+        for cmd in command_queue.get_mut_commands().drain(..) {
             platform.apply_command(cmd)?;
         }
         Ok(())
@@ -1192,7 +1213,9 @@ impl App {
         let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
         let _: bool = self.get_context().get_live_fps().set_if_changed(0.0);
         let target_hz: f32 = self.target_hz();
-        let native_mode_hz: f32 = self.get_display_refresh_rate_hz().clamp(24.0, 480.0);
+        let native_mode_hz: f32 = self
+            .get_display_refresh_rate_hz()
+            .clamp(MIN_REFRESH_RATE_HZ, RUNNER_MAX_REFRESH_RATE_HZ);
         let layout_telemetry: LayoutTelemetry = self.get_layout_engine().layout_telemetry();
         self.get_mut_surface_present().record_skipped_no_damage();
         self.set_last_frame_telemetry(FrameTelemetry {
@@ -1391,13 +1414,11 @@ impl App {
                     self.get_mut_window_state().set_system_theme(*mode);
                     let _: bool = self.get_context().get_theme_mode().set_if_changed(*mode);
                     let dpr: f32 = self.get_window_state().get_scale_factor();
-                    let next_ctx: PrewarmContextKey = PrewarmContextKey::from_context(
-                        self.get_route_prewarmer()
-                            .get_active_context()
-                            .get_resource_version(),
-                        *mode,
-                        dpr,
-                    );
+                    let cur_ctx: PrewarmContextKey =
+                        self.get_route_prewarmer().get_active_context();
+                    let mut next_ctx: PrewarmContextKey =
+                        PrewarmContextKey::from_context(cur_ctx.get_resource_version(), *mode, dpr);
+                    next_ctx.set_locale_hash(cur_ctx.get_locale_hash());
                     let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
                     self.set_pending_full_damage(FullRedrawReason::Forced);
                 }
@@ -1406,6 +1427,11 @@ impl App {
                         .get_context()
                         .get_locale()
                         .set_if_changed(locale.clone());
+                    let next_ctx: PrewarmContextKey = self
+                        .get_route_prewarmer()
+                        .get_active_context()
+                        .with_locale(locale.as_str());
+                    let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
                 }
                 SystemEvent::KeyboardVisibilityChanged { visible, height } => {
                     let _: bool = self
@@ -1502,6 +1528,13 @@ impl App {
                     }
                 }
                 SystemEvent::ClipboardChanged => {}
+                SystemEvent::DeviceMotion(sample) => {
+                    record_latest_device_motion(*sample);
+                    let _: bool = self
+                        .get_context()
+                        .get_device_motion()
+                        .set_if_changed(*sample);
+                }
             }
             let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self
                 .get_scene()
@@ -1885,12 +1918,21 @@ impl App {
         } else {
             1.0
         };
-        let prev_scale: f32 = self.get_window_state().get_scale_factor();
-        let dpi_changed: bool = (prev_scale - safe_scale).abs() > 0.001;
         let pw: u32 = phys_w.max(1);
         let ph: u32 = phys_h.max(1);
         let lw: f32 = ((pw as f32) / safe_scale).max(1.0);
         let lh: f32 = ((ph as f32) / safe_scale).max(1.0);
+        let cur_ws: WindowState = self.get_window_state();
+        if cur_ws.get_physical_width() == pw
+            && cur_ws.get_physical_height() == ph
+            && cur_ws.get_scale_factor().to_bits() == safe_scale.to_bits()
+            && (cur_ws.get_logical_width() - lw).abs() < 0.01
+            && (cur_ws.get_logical_height() - lh).abs() < 0.01
+        {
+            return;
+        }
+        let prev_scale: f32 = cur_ws.get_scale_factor();
+        let dpi_changed: bool = (prev_scale - safe_scale).abs() > 0.001;
         self.get_mut_window_state().set_logical_width(lw);
         self.get_mut_window_state().set_logical_height(lh);
         self.get_mut_window_state().set_scale_factor(safe_scale);
@@ -2116,6 +2158,24 @@ impl App {
             }
             WindowEvent::KeyUp(_, _) | WindowEvent::Ime(_, _) => {}
         }
+        if !self.get_background_frozen() {
+            self.flush_reactive_and_scene_updates();
+        }
+    }
+
+    /// Flushes pending reactive effects and any re-entrant deferred scene writes atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    fn flush_reactive_and_scene_updates(&self) {
+        for _ in 0..MAX_FLUSH_ITERATIONS {
+            flush_effects();
+            let drained: usize = self.get_scene().flush_deferred_writes();
+            if drained == 0 && !self.get_scene().has_deferred_writes() {
+                break;
+            }
+        }
     }
 
     /// Dispatches a frame's polled `WindowEvent` stream while coalescing consecutive continuous `Scroll` and `PointerMove` events without losing discrete input edges.
@@ -2186,14 +2246,16 @@ impl App {
             let Self { platform, .. } = self;
             platform.poll_events()
         };
-        if !events.is_empty() {
+        let had_input_events: bool = !events.is_empty();
+        if had_input_events {
+            self.get_mut_route_prewarmer().preempt();
             self.dispatch_coalesced_events(events);
         }
         let input_us: u64 = Self::phase_lap_us(&mut phase_mark);
         if self.get_background_frozen() {
             return Ok(self.record_background_frozen_frame(input_us));
         }
-        flush_effects();
+        self.flush_reactive_and_scene_updates();
         self.sync_immersive_fullscreen();
         self.flush_window_commands()?;
         self.prune_dead_or_hidden_gesture_targets();
@@ -2202,11 +2264,13 @@ impl App {
             self.set_resume_zero_dt_pending(false);
         }
         let raw_dt: f32 = self.get_frame_clock().get_delta_secs();
-        let native_hz: f32 = self.get_display_refresh_rate_hz().clamp(24.0, 480.0);
+        let native_hz: f32 = self
+            .get_display_refresh_rate_hz()
+            .clamp(MIN_REFRESH_RATE_HZ, RUNNER_MAX_REFRESH_RATE_HZ);
         let anim_dt: f32 = if resume_zero_dt {
             0.0
         } else if raw_dt > 0.0001 {
-            raw_dt.clamp(1.0 / 480.0, 0.05)
+            raw_dt.clamp(1.0 / RUNNER_MAX_REFRESH_RATE_HZ, 0.05)
         } else {
             1.0 / native_hz
         };
@@ -2216,7 +2280,8 @@ impl App {
         let next_cb_secs: f32 = self.get_callback_accum_secs() + anim_dt;
         let next_cb_ticks: u32 = self.get_callback_accum_ticks().saturating_add(1);
         if next_cb_secs >= 0.25 {
-            let cb_hz: f32 = ((next_cb_ticks as f32) / next_cb_secs).clamp(1.0, 999.0);
+            let cb_hz: f32 =
+                ((next_cb_ticks as f32) / next_cb_secs).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ);
             self.set_last_callback_rate_hz((cb_hz * 2.0).round() * 0.5);
             self.set_has_callback_rate_sample(true);
             self.set_callback_accum_secs(0.0);
@@ -2227,56 +2292,6 @@ impl App {
         }
         let cb_rate_now: f32 = self.get_last_callback_rate_hz();
         let has_cb_now: bool = self.get_has_callback_rate_sample();
-        if let Some(fps_cap) = self.fps_limit() {
-            let min_dt: f32 = 1.0 / (fps_cap.max(1) as f32);
-            let accum: f32 = self.get_fps_budget_accum() + anim_dt;
-            if accum + 0.0005 < min_dt
-                && self.get_last_rendered_revision() > 0
-                && !self.get_pending_damage().get_full_damage()
-                && !self.get_surface_present().should_retry_same_generation()
-            {
-                self.set_fps_budget_accum(accum);
-                let reactive_us: u64 = Self::phase_lap_us(&mut phase_mark);
-                let skipped: FrameStats = self.get_mut_renderer().record_skipped_frame();
-                self.get_mut_surface_present().record_skipped_no_damage();
-                let layout_telemetry: LayoutTelemetry = self.get_layout_engine().layout_telemetry();
-                self.set_is_idle_frame(true);
-                let _: bool = self.get_context().get_is_idle().set_if_changed(true);
-                self.set_last_frame_telemetry(FrameTelemetry {
-                    frame_id: skipped.get_frame_index(),
-                    phases: FramePhaseMetrics {
-                        input_us,
-                        reactive_us,
-                        layout_us: 0,
-                        paint_list_us: 0,
-                        raster_us: 0,
-                        present_us: 0,
-                    },
-                    dirty_area_ratio: 0.0,
-                    full_redraw_reason: FullRedrawReason::None,
-                    target_hz,
-                    present_fps: self.get_active_present_fps(),
-                    is_idle: true,
-                    layout_nodes: 0,
-                    draw_commands: 0,
-                    pixels_shaded: 0,
-                    target_refresh_mode_hz: native_hz,
-                    callback_rate_hz: cb_rate_now,
-                    has_callback_sample: has_cb_now,
-                    completed_frame_rate_hz: 0.0,
-                    has_completed_sample: false,
-                    present_timestamp_ns: 0,
-                    has_present_timestamp: false,
-                    submit_outcome: FrameSubmitOutcome::SkippedNoDamage,
-                    composite_only: false,
-                    layout_telemetry,
-                });
-                return Ok(skipped);
-            }
-            self.set_fps_budget_accum(0.0);
-        } else if self.get_fps_budget_accum() != 0.0 {
-            self.set_fps_budget_accum(0.0);
-        }
         let next_caret_phase: f32 = (self.get_caret_blink_secs() + anim_dt) % 1.06;
         let next_caret_vis: bool = next_caret_phase < 0.56;
         let vel_before: Point = self.get_scroll_velocity();
@@ -2291,16 +2306,19 @@ impl App {
             has_ime_node,
             ime_node_id,
             ime_rect,
-            game_damage_rects,
-            visible_portals,
-            active_host_indices,
             step_dt,
             mut anim_ticked,
             pending_game_transitions,
         } = {
             let Self {
-                scene, game_hosts, ..
+                scene,
+                game_hosts,
+                frame_arena,
+                ..
             } = self;
+            frame_arena.visible_portals.clear();
+            frame_arena.game_damage_rects.clear();
+            frame_arena.active_host_indices.clear();
             scene.with_write(
                 |tree: &mut SceneTree| {
                     let mut focused_input: bool = false;
@@ -2326,9 +2344,10 @@ impl App {
                         }
                     }
                     let registered_portals: &[NodeId] = tree.portal_nodes();
-                    let mut portals: Vec<(bool, Rect)> = Vec::new();
                     if !registered_portals.is_empty() {
-                        portals.reserve(registered_portals.len());
+                        frame_arena
+                            .visible_portals
+                            .reserve(registered_portals.len());
                         for &nid in registered_portals {
                             if let Some(n) = tree.get_node(nid)
                                 && tree.is_node_visible(nid)
@@ -2337,46 +2356,44 @@ impl App {
                                 let bounds: Rect = tree
                                     .node_screen_bounds(nid)
                                     .unwrap_or_else(|| n.get_layout_box().get_bounds());
-                                portals.push((is_dirty, bounds));
+                                frame_arena.visible_portals.push((is_dirty, bounds));
                             }
                         }
                     }
-                    let mut rects: Vec<Rect> = Vec::new();
-                    let mut active_hosts: Vec<usize> = Vec::new();
                     if !game_hosts.is_empty() {
                         for (host_idx, host) in game_hosts.iter().enumerate() {
-                            let host_rects: Vec<Rect> = host.active_viewport_bounds(tree);
-                            if !host_rects.is_empty() {
-                                active_hosts.push(host_idx);
-                                rects.extend(host_rects);
+                            if host.collect_active_viewport_bounds(
+                                tree,
+                                &mut frame_arena.game_damage_rects,
+                            ) {
+                                frame_arena.active_host_indices.push(host_idx);
                             }
                         }
                     }
                     let has_transitions: bool = tree.has_active_transitions();
-                    let has_game_or_trans: bool = !active_hosts.is_empty() || has_transitions;
+                    let has_game_or_trans: bool =
+                        !frame_arena.active_host_indices.is_empty() || has_transitions;
                     let motion_before: bool = has_game_or_trans || scroll_motion_before;
                     let resolved_dt: f32 = if clamp_first_anim_frame && motion_before {
                         anim_dt.min(1.0 / native_hz)
                     } else {
                         anim_dt
                     };
-                    let (ticked, deferred_trans): (bool, bool) = if active_hosts.is_empty() {
-                        if has_transitions {
-                            (tree.tick_transitions(resolved_dt), false)
+                    let (ticked, deferred_trans): (bool, bool) =
+                        if frame_arena.active_host_indices.is_empty() {
+                            if has_transitions {
+                                (tree.tick_transitions(resolved_dt), false)
+                            } else {
+                                (false, false)
+                            }
                         } else {
-                            (false, false)
-                        }
-                    } else {
-                        (false, has_transitions)
-                    };
+                            (false, has_transitions)
+                        };
                     FramePreTick {
                         has_focused_input: focused_input,
                         has_ime_node: ime_found,
                         ime_node_id: ime_target_id,
                         ime_rect: ime_bounds,
-                        game_damage_rects: rects,
-                        visible_portals: portals,
-                        active_host_indices: active_hosts,
                         step_dt: resolved_dt,
                         anim_ticked: ticked,
                         pending_game_transitions: deferred_trans,
@@ -2399,9 +2416,17 @@ impl App {
             None
         };
         self.apply_ime_focus_state(ime_node, ime_rect, false);
-        let has_active_game: bool = !active_host_indices.is_empty();
+        let active_host_len: usize = {
+            let Self { frame_arena, .. } = self;
+            frame_arena.active_host_indices.len()
+        };
+        let has_active_game: bool = active_host_len > 0;
         if has_active_game {
-            for host_idx in active_host_indices.into_iter() {
+            for idx_pos in 0..active_host_len {
+                let host_idx: usize = {
+                    let Self { frame_arena, .. } = self;
+                    frame_arena.active_host_indices[idx_pos]
+                };
                 if let Some(host) = self.get_game_hosts().get(host_idx) {
                     let _: u32 = host.step(step_dt);
                 }
@@ -2446,13 +2471,10 @@ impl App {
             let height_changed: bool = (viewport.get_height() - prev_vp.get_height()).abs() > 0.5;
             if scale_changed {
                 let theme: ThemeMode = self.get_window_state().get_system_theme();
-                let next_ctx: PrewarmContextKey = PrewarmContextKey::from_context(
-                    self.get_route_prewarmer()
-                        .get_active_context()
-                        .get_resource_version(),
-                    theme,
-                    scale,
-                );
+                let cur_ctx: PrewarmContextKey = self.get_route_prewarmer().get_active_context();
+                let mut next_ctx: PrewarmContextKey =
+                    PrewarmContextKey::from_context(cur_ctx.get_resource_version(), theme, scale);
+                next_ctx.set_locale_hash(cur_ctx.get_locale_hash());
                 let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
                 damage = DamageRegion::full();
                 full_reason = FullRedrawReason::DpiChange;
@@ -2466,34 +2488,259 @@ impl App {
                 .get_renderer()
                 .get_config()
                 .get_dirty_rect_optimization();
+        let dirty_rect_opt_enabled: bool = self
+            .get_renderer()
+            .get_config()
+            .get_dirty_rect_optimization();
+        let phys_w: u32 = ((viewport.get_width() * scale).round() as u32).max(1);
+        let phys_h: u32 = ((viewport.get_height() * scale).round() as u32).max(1);
+        let clamp_after_resize: bool = matches!(
+            full_reason,
+            FullRedrawReason::Resize | FullRedrawReason::DpiChange
+        );
+        let last_frame_dmg: DamageRegion = self.get_last_frame_damage();
+        self.flush_reactive_and_scene_updates();
+        let _: bool = take_frame_needed();
         let (
             scene_rev,
-            tree_damage,
-            layout_pending,
             has_transitions_after,
-            tree_overflow,
             tree_composite_only,
-        ): (u64, DamageRegion, bool, bool, bool, bool) = {
-            let Self { scene, .. } = self;
+            had_clipped_scroll_update,
+            layout_stats,
+            layout_us,
+            reactive_us,
+            early_skip_layout,
+        ): (u64, bool, bool, bool, LayoutStats, u64, u64, bool) = {
+            let Self {
+                scene,
+                layout_engine,
+                frame_arena,
+                ..
+            } = self;
+            frame_arena.stashed_scroll_nodes.clear();
             scene.with_write(
                 |tree: &mut SceneTree| {
                     let overflowed: bool = tree.take_full_damage_overflow();
-                    let (d, pending_layout): (DamageRegion, bool) =
+                    let mut all_dirty_in_clipped_scroll: bool = false;
+                    let mut any_clipped_scroll_dirty: bool = false;
+                    if allow_partial_layout && !tree.get_full_damage_pending() {
+                        let dirty_len: usize = tree.get_dirty_paint_nodes().len();
+                        let self_layout_mask: u16 = DIRTY_LAYOUT | DIRTY_CHILDREN;
+                        for idx in 0..dirty_len {
+                            let nid: NodeId = tree.get_dirty_paint_nodes()[idx];
+                            if let Some(node) = tree.get_node_mut(nid) {
+                                let bits: u16 = node.get_dirty().get_bits();
+                                let clipped_scroll: bool =
+                                    node.style_ref().layout_ref().get_overflow()
+                                        == Overflow::Scroll;
+                                if !clipped_scroll && (bits & DIRTY_SCROLL) != 0 {
+                                    node.get_mut_dirty().remove(DIRTY_SCROLL);
+                                } else if clipped_scroll
+                                    && (bits & DIRTY_SCROLL) != 0
+                                    && (bits & self_layout_mask) == 0
+                                {
+                                    any_clipped_scroll_dirty = true;
+                                    if (bits & DIRTY_SUBTREE_LAYOUT) != 0 {
+                                        let old_b: Rect = node.get_layout_box().get_bounds();
+                                        frame_arena.stashed_scroll_nodes.push((nid, old_b));
+                                    }
+                                }
+                            }
+                        }
+                        if !frame_arena.stashed_scroll_nodes.is_empty()
+                            && tree.portal_nodes().is_empty()
+                        {
+                            all_dirty_in_clipped_scroll = true;
+                            for idx in 0..dirty_len {
+                                let nid: NodeId = tree.get_dirty_paint_nodes()[idx];
+                                if let Some(dnode) = tree.get_node(nid)
+                                    && dnode.style_ref().layout_ref().get_position()
+                                        == Position::Fixed
+                                {
+                                    all_dirty_in_clipped_scroll = false;
+                                    break;
+                                }
+                                let mut cur: Option<NodeId> = Some(nid);
+                                let mut inside: bool = false;
+                                while let Some(cid) = cur {
+                                    if frame_arena
+                                        .stashed_scroll_nodes
+                                        .iter()
+                                        .any(|(sid, _): &(NodeId, Rect)| *sid == cid)
+                                    {
+                                        inside = true;
+                                        break;
+                                    }
+                                    cur = tree.get_node(cid).and_then(SceneNode::parent_id);
+                                }
+                                if !inside {
+                                    all_dirty_in_clipped_scroll = false;
+                                    break;
+                                }
+                            }
+                        }
+                        for &(nid, _) in frame_arena.stashed_scroll_nodes.iter() {
+                            if let Some(node) = tree.get_node_mut(nid) {
+                                node.get_mut_dirty().remove(DIRTY_SUBTREE_LAYOUT);
+                            }
+                            if let Some(meta) = tree.get_mut_meta().get_mut(nid.as_usize()) {
+                                let next_dirty: u16 = meta.get_dirty() & !DIRTY_SUBTREE_LAYOUT;
+                                let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+                            }
+                        }
+                    }
+                    let clipped_scroll_update: bool = !frame_arena.stashed_scroll_nodes.is_empty();
+                    let (tree_damage, layout_pending): (DamageRegion, bool) =
                         tree.collect_surgical_paint_damage(scale, allow_partial_layout);
+                    for &(nid, _) in frame_arena.stashed_scroll_nodes.iter() {
+                        if let Some(node) = tree.get_node_mut(nid) {
+                            node.get_mut_dirty().insert(DIRTY_SUBTREE_LAYOUT);
+                        }
+                        if let Some(meta) = tree.get_mut_meta().get_mut(nid.as_usize()) {
+                            let next_dirty: u16 = meta.get_dirty() | DIRTY_SUBTREE_LAYOUT;
+                            let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+                        }
+                    }
+                    let layout_needed: bool = layout_pending || tree.root_has_layout_dirty();
+                    let s_rev: u64 = tree.get_revision();
+                    let trans_after: bool = tree.has_active_transitions();
+                    let comp_only: bool = tree.get_last_collect_composite_only();
+                    if tree_damage.get_full_damage() || s_rev != prev_rev {
+                        if tree_damage.get_full_damage() {
+                            damage = DamageRegion::full();
+                            if full_reason == FullRedrawReason::None {
+                                full_reason = if overflowed {
+                                    FullRedrawReason::DamageOverflow
+                                } else if !allow_partial_layout && layout_needed {
+                                    FullRedrawReason::Forced
+                                } else {
+                                    FullRedrawReason::LayoutFallback
+                                };
+                            }
+                        } else if tree_damage.bounds_rect().is_some() {
+                            Self::merge_damage(&mut damage, tree_damage, phys_w, phys_h);
+                        } else if !layout_needed && damage.resolve(phys_w, phys_h).is_none() {
+                            damage = DamageRegion::full();
+                            if full_reason == FullRedrawReason::None {
+                                full_reason = FullRedrawReason::Forced;
+                            }
+                        }
+                    } else if tree_damage.bounds_rect().is_some() {
+                        Self::merge_damage(&mut damage, tree_damage, phys_w, phys_h);
+                    }
+                    if anim_ticked
+                        && !damage.get_full_damage()
+                        && let Some(prev_rect) = last_frame_dmg.bounds_rect()
+                    {
+                        damage.add_rect(prev_rect);
+                    }
+                    if has_active_game && !damage.get_full_damage() {
+                        for r in frame_arena.game_damage_rects.iter() {
+                            damage.add_rect(Rect::new(
+                                (r.get_x() * scale).floor(),
+                                (r.get_y() * scale).floor(),
+                                (r.get_width() * scale).ceil() + 2.0,
+                                (r.get_height() * scale).ceil() + 2.0,
+                            ));
+                        }
+                    }
+                    let damage_rect_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
+                    let r_us: u64 = Self::phase_lap_us(&mut phase_mark);
+                    if damage_rect_opt.is_none() && !layout_needed {
+                        return (
+                            s_rev,
+                            trans_after,
+                            comp_only,
+                            clipped_scroll_update,
+                            LayoutStats::default(),
+                            0,
+                            r_us,
+                            true,
+                        );
+                    }
+                    if !dirty_rect_opt_enabled {
+                        damage = DamageRegion::full();
+                        if full_reason == FullRedrawReason::None {
+                            full_reason = FullRedrawReason::Forced;
+                        }
+                    }
+                    let track_layout_damage: bool =
+                        allow_partial_layout && !damage.get_full_damage();
+                    let (l_stats, l_report): (LayoutStats, LayoutDamageReport) =
+                        if track_layout_damage {
+                            layout_engine.compute_with_damage(tree, viewport, scale)
+                        } else {
+                            let st: LayoutStats = layout_engine.compute(tree, viewport);
+                            (st, LayoutDamageReport::default())
+                        };
+                    if clamp_after_resize {
+                        clamp_tree_scroll_offsets(tree);
+                    }
+                    let l_us: u64 = Self::phase_lap_us(&mut phase_mark);
+                    let mut clipped_scroll_contained: bool = false;
+                    if l_stats.get_nodes_computed() > 0 && !damage.get_full_damage() {
+                        let contained_in_scroll: bool = all_dirty_in_clipped_scroll
+                            && frame_arena.stashed_scroll_nodes.iter().all(
+                                |(sid, old_b): &(NodeId, Rect)| {
+                                    tree.get_node(*sid)
+                                        .map(|n: &SceneNode| {
+                                            n.get_layout_box().get_bounds() == *old_b
+                                        })
+                                        .unwrap_or(false)
+                                },
+                            );
+                        clipped_scroll_contained = contained_in_scroll;
+                        if !allow_partial_layout {
+                            damage = DamageRegion::full();
+                            if full_reason == FullRedrawReason::None {
+                                full_reason = FullRedrawReason::Forced;
+                            }
+                        } else if contained_in_scroll {
+                            let mut tight_scroll: DamageRegion = DamageRegion::default();
+                            for &(sid, _) in frame_arena.stashed_scroll_nodes.iter() {
+                                if let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
+                                {
+                                    tight_scroll.add_rect(Rect::new(
+                                        (logical_rect.get_x() * scale).floor(),
+                                        (logical_rect.get_y() * scale).floor(),
+                                        (logical_rect.get_width() * scale).ceil() + 2.0,
+                                        (logical_rect.get_height() * scale).ceil() + 2.0,
+                                    ));
+                                }
+                            }
+                            if tight_scroll.bounds_rect().is_some() {
+                                damage = tight_scroll;
+                            }
+                        } else if l_report.fallback_kind != LAYOUT_FALLBACK_NONE {
+                            damage = DamageRegion::full();
+                            if full_reason == FullRedrawReason::None {
+                                full_reason = match l_report.fallback_kind {
+                                    LAYOUT_FALLBACK_PORTAL => FullRedrawReason::PortalBackdrop,
+                                    LAYOUT_FALLBACK_OVERFLOW => FullRedrawReason::DamageOverflow,
+                                    _ => FullRedrawReason::LayoutFallback,
+                                };
+                            }
+                        } else if l_report.damage.bounds_rect().is_some() {
+                            Self::merge_damage(&mut damage, l_report.damage, phys_w, phys_h);
+                        }
+                    }
+                    let keep_clipped_scroll: bool = clipped_scroll_contained
+                        || (clipped_scroll_update && comp_only)
+                        || (any_clipped_scroll_dirty && !layout_pending);
                     (
-                        tree.get_revision(),
-                        d,
-                        pending_layout,
-                        tree.has_active_transitions(),
-                        overflowed,
-                        tree.get_last_collect_composite_only(),
+                        s_rev,
+                        trans_after,
+                        comp_only,
+                        keep_clipped_scroll,
+                        l_stats,
+                        l_us,
+                        r_us,
+                        false,
                     )
                 },
-                (0, DamageRegion::full(), true, false, false, false),
+                (0, false, false, false, LayoutStats::default(), 0, 0, false),
             )
         };
-        let phys_w: u32 = ((viewport.get_width() * scale).round() as u32).max(1);
-        let phys_h: u32 = ((viewport.get_height() * scale).round() as u32).max(1);
         let vel_after: Point = self.get_scroll_velocity();
         let smooth_after: Point = self.get_smooth_scroll_pending();
         let vel_moving_after: bool = vel_after.get_x().hypot(vel_after.get_y()) > 1.5;
@@ -2501,51 +2748,15 @@ impl App {
         let active_scroll_after: bool = vel_moving_after || smooth_moving_after;
         let active_anim_after: bool = has_active_game || has_transitions_after;
         self.set_was_animating(active_anim_after || active_scroll_after);
-        if tree_damage.get_full_damage() || scene_rev != prev_rev {
-            if tree_damage.get_full_damage() {
-                damage = DamageRegion::full();
-                if full_reason == FullRedrawReason::None {
-                    full_reason = if tree_overflow {
-                        FullRedrawReason::DamageOverflow
-                    } else if !allow_partial_layout && layout_pending {
-                        FullRedrawReason::Forced
-                    } else {
-                        FullRedrawReason::LayoutFallback
-                    };
-                }
-            } else if tree_damage.bounds_rect().is_some() {
-                Self::merge_damage(&mut damage, tree_damage, phys_w, phys_h);
-            } else if !layout_pending && damage.resolve(phys_w, phys_h).is_none() {
-                damage = DamageRegion::full();
-                if full_reason == FullRedrawReason::None {
-                    full_reason = FullRedrawReason::Forced;
-                }
-            }
-        } else if tree_damage.bounds_rect().is_some() {
-            Self::merge_damage(&mut damage, tree_damage, phys_w, phys_h);
-        }
-        if anim_ticked
-            && !damage.get_full_damage()
-            && let Some(prev_rect) = self.get_last_frame_damage().bounds_rect()
-        {
-            damage.add_rect(prev_rect);
-        }
-        if has_active_game && !damage.get_full_damage() {
-            for r in game_damage_rects.iter() {
-                damage.add_rect(Rect::new(
-                    (r.get_x() * scale).floor(),
-                    (r.get_y() * scale).floor(),
-                    (r.get_width() * scale).ceil() + 2.0,
-                    (r.get_height() * scale).ceil() + 2.0,
-                ));
-            }
-        }
-        let damage_rect_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
-        if damage_rect_opt.is_none() && !layout_pending {
-            let reactive_us: u64 = Self::phase_lap_us(&mut phase_mark);
+        if early_skip_layout || damage.resolve(phys_w, phys_h).is_none() {
             let skipped: FrameStats = self.get_mut_renderer().record_skipped_frame();
             self.get_mut_surface_present().record_skipped_no_damage();
             let layout_telemetry: LayoutTelemetry = self.get_layout_engine().layout_telemetry();
+            if !early_skip_layout {
+                self.set_last_rendered_revision(scene_rev);
+                self.set_pending_damage(DamageRegion::default());
+                self.set_pending_full_redraw_reason(FullRedrawReason::None);
+            }
             let idle_secs: f32 = self.get_idle_secs_since_present() + anim_dt;
             self.set_idle_secs_since_present(idle_secs);
             self.set_is_idle_frame(true);
@@ -2556,113 +2767,19 @@ impl App {
                 self.set_active_present_fps(0.0);
                 let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
             }
-            self.set_last_frame_telemetry(FrameTelemetry {
-                frame_id: skipped.get_frame_index(),
-                phases: FramePhaseMetrics {
-                    input_us,
-                    reactive_us,
-                    layout_us: 0,
-                    paint_list_us: 0,
-                    raster_us: 0,
-                    present_us: 0,
-                },
-                dirty_area_ratio: 0.0,
-                full_redraw_reason: FullRedrawReason::None,
-                target_hz,
-                present_fps: self.get_active_present_fps(),
-                is_idle: true,
-                layout_nodes: 0,
-                draw_commands: 0,
-                pixels_shaded: 0,
-                target_refresh_mode_hz: native_hz,
-                callback_rate_hz: cb_rate_now,
-                has_callback_sample: has_cb_now,
-                completed_frame_rate_hz: 0.0,
-                has_completed_sample: false,
-                present_timestamp_ns: 0,
-                has_present_timestamp: false,
-                submit_outcome: FrameSubmitOutcome::SkippedNoDamage,
-                composite_only: false,
-                layout_telemetry,
-            });
-            return Ok(skipped);
-        }
-        let animated_or_game: bool = anim_ticked || has_active_game;
-        if !self
-            .get_renderer()
-            .get_config()
-            .get_dirty_rect_optimization()
-        {
-            damage = DamageRegion::full();
-            if full_reason == FullRedrawReason::None {
-                full_reason = FullRedrawReason::Forced;
-            }
-        }
-        let reactive_us: u64 = Self::phase_lap_us(&mut phase_mark);
-        let track_layout_damage: bool = allow_partial_layout && !damage.get_full_damage();
-        let clamp_after_resize: bool = matches!(
-            full_reason,
-            FullRedrawReason::Resize | FullRedrawReason::DpiChange
-        );
-        let (layout_stats, layout_report): (LayoutStats, LayoutDamageReport) = {
-            let Self {
-                scene,
-                layout_engine,
-                ..
-            } = self;
-            scene.with_write(
-                |tree: &mut SceneTree| {
-                    let result: (LayoutStats, LayoutDamageReport) = if track_layout_damage {
-                        layout_engine.compute_with_damage(tree, viewport, scale)
-                    } else {
-                        let st: LayoutStats = layout_engine.compute(tree, viewport);
-                        (st, LayoutDamageReport::default())
-                    };
-                    if clamp_after_resize {
-                        clamp_tree_scroll_offsets(tree);
-                    }
-                    result
-                },
-                (LayoutStats::default(), LayoutDamageReport::default()),
-            )
-        };
-        let layout_us: u64 = Self::phase_lap_us(&mut phase_mark);
-        if layout_stats.get_nodes_computed() > 0 && !damage.get_full_damage() {
-            if !allow_partial_layout {
-                damage = DamageRegion::full();
-                if full_reason == FullRedrawReason::None {
-                    full_reason = FullRedrawReason::Forced;
-                }
-            } else if layout_report.fallback_kind != LAYOUT_FALLBACK_NONE {
-                damage = DamageRegion::full();
-                if full_reason == FullRedrawReason::None {
-                    full_reason = match layout_report.fallback_kind {
-                        LAYOUT_FALLBACK_PORTAL => FullRedrawReason::PortalBackdrop,
-                        LAYOUT_FALLBACK_OVERFLOW => FullRedrawReason::DamageOverflow,
-                        _ => FullRedrawReason::LayoutFallback,
-                    };
-                }
-            } else if layout_report.damage.bounds_rect().is_some() {
-                Self::merge_damage(&mut damage, layout_report.damage, phys_w, phys_h);
-            }
-        }
-        let final_damage_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
-        if final_damage_opt.is_none() {
-            let skipped: FrameStats = self.get_mut_renderer().record_skipped_frame();
-            self.get_mut_surface_present().record_skipped_no_damage();
-            let layout_telemetry: LayoutTelemetry = self.get_layout_engine().layout_telemetry();
-            self.set_last_rendered_revision(scene_rev);
-            self.set_pending_damage(DamageRegion::default());
-            self.set_pending_full_redraw_reason(FullRedrawReason::None);
-            let idle_secs: f32 = self.get_idle_secs_since_present() + anim_dt;
-            self.set_idle_secs_since_present(idle_secs);
-            self.set_is_idle_frame(true);
-            let _: bool = self.get_context().get_is_idle().set_if_changed(true);
-            if idle_secs >= 0.35 || self.get_fps_accum_frames() == 0 {
-                self.set_fps_accum_secs(0.0);
-                self.set_fps_accum_frames(0);
-                self.set_active_present_fps(0.0);
-                let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
+            if prev_rev > 0
+                && !self.get_was_animating()
+                && !self.get_route_prewarmer().get_pending().is_empty()
+            {
+                let ctx_key: PrewarmContextKey = self.get_route_prewarmer().get_active_context();
+                let spent_us: u64 = input_us
+                    .saturating_add(reactive_us)
+                    .saturating_add(layout_us);
+                let _: usize = self.get_mut_route_prewarmer().step_idle_post_frame1(
+                    ctx_key,
+                    spent_us,
+                    had_input_events,
+                );
             }
             self.set_last_frame_telemetry(FrameTelemetry {
                 frame_id: skipped.get_frame_index(),
@@ -2695,66 +2812,80 @@ impl App {
             });
             return Ok(skipped);
         }
-        if !damage.get_full_damage() {
-            let Self { scene, .. } = self;
-            scene.with_read(
-                |tree: &SceneTree| {
-                    let _: usize = tree.propagate_effect_damage(&mut damage, scale);
-                },
-                (),
-            );
-            let promoted_full: bool = damage.optimize_for_viewport(phys_w, phys_h, 0.70);
-            if promoted_full && full_reason == FullRedrawReason::None {
-                full_reason = FullRedrawReason::DamageOverflow;
-            }
-        }
-        let post_effect_damage_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
-        let portal_dirty: bool = !damage.get_full_damage()
-            && !visible_portals.is_empty()
-            && visible_portals
-                .iter()
-                .any(|(is_dirty, logical_rect): &(bool, Rect)| {
-                    if *is_dirty || animated_or_game {
-                        return true;
-                    }
-                    if let Some(dmg) = post_effect_damage_opt {
-                        let phys_portal: Rect = Rect::new(
-                            logical_rect.get_x() * scale,
-                            logical_rect.get_y() * scale,
-                            logical_rect.get_width() * scale,
-                            logical_rect.get_height() * scale,
-                        );
-                        dmg.intersect(phys_portal).is_some()
-                    } else {
-                        false
-                    }
-                });
-        if portal_dirty {
-            damage = DamageRegion::full();
-            if full_reason == FullRedrawReason::None {
-                full_reason = FullRedrawReason::PortalBackdrop;
-            }
-        }
-        if !damage.get_full_damage() {
-            full_reason = FullRedrawReason::None;
-        }
-        let composite_only: bool = tree_composite_only
-            && layout_stats.get_nodes_computed() == 0
-            && !damage.get_full_damage();
-        let render_params: FrameRenderParams = FrameRenderParams::new(viewport)
-            .with_scale(scale)
-            .with_clear(clear)
-            .with_layout_stats(layout_stats)
-            .with_damage(damage);
-        let mut frame_stats: FrameStats = {
+        let animated_or_game: bool = anim_ticked || has_active_game;
+        let high_freq_active: bool = active_anim_after || active_scroll_after;
+        self.get_mut_renderer()
+            .set_high_frequency_active(high_freq_active);
+        let (mut frame_stats, composite_only): (FrameStats, bool) = {
             let Self {
-                scene, renderer, ..
+                scene,
+                renderer,
+                frame_arena,
+                ..
             } = self;
             scene.with_read(
-                |tree: &SceneTree| {
-                    renderer.render_frame_composite_aware(tree, &render_params, composite_only)
+                |tree: &SceneTree| -> Result<(FrameStats, bool), PlatformError> {
+                    if !damage.get_full_damage() {
+                        let _: usize = tree.propagate_effect_damage(&mut damage, scale);
+                    }
+                    let pre_opt_composite_only: bool = tree_composite_only
+                        && layout_stats.get_nodes_computed() == 0
+                        && !damage.get_full_damage();
+                    let keep_tight_scroll: bool = pre_opt_composite_only
+                        || (had_clipped_scroll_update && !damage.get_full_damage());
+                    if !damage.get_full_damage() {
+                        let opt_threshold: f32 = if keep_tight_scroll { 1.0 } else { 0.70 };
+                        let promoted_full: bool =
+                            damage.optimize_for_viewport(phys_w, phys_h, opt_threshold);
+                        if promoted_full && full_reason == FullRedrawReason::None {
+                            full_reason = FullRedrawReason::DamageOverflow;
+                        }
+                    }
+                    let post_effect_damage_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
+                    let portal_dirty: bool = !damage.get_full_damage()
+                        && !frame_arena.visible_portals.is_empty()
+                        && frame_arena.visible_portals.iter().any(
+                            |(is_dirty, logical_rect): &(bool, Rect)| {
+                                if *is_dirty || animated_or_game {
+                                    return true;
+                                }
+                                if let Some(dmg) = post_effect_damage_opt {
+                                    let phys_portal: Rect = Rect::new(
+                                        logical_rect.get_x() * scale,
+                                        logical_rect.get_y() * scale,
+                                        logical_rect.get_width() * scale,
+                                        logical_rect.get_height() * scale,
+                                    );
+                                    dmg.intersect(phys_portal).is_some()
+                                } else {
+                                    false
+                                }
+                            },
+                        );
+                    if portal_dirty {
+                        damage = DamageRegion::full();
+                        if full_reason == FullRedrawReason::None {
+                            full_reason = FullRedrawReason::PortalBackdrop;
+                        }
+                    }
+                    if !damage.get_full_damage() {
+                        full_reason = FullRedrawReason::None;
+                    }
+                    let final_composite_only: bool =
+                        pre_opt_composite_only && !portal_dirty && !damage.get_full_damage();
+                    let render_params: FrameRenderParams = FrameRenderParams::new(viewport)
+                        .with_scale(scale)
+                        .with_clear(clear)
+                        .with_layout_stats(layout_stats)
+                        .with_damage(damage);
+                    let stats: FrameStats = renderer.render_frame_composite_aware(
+                        tree,
+                        &render_params,
+                        final_composite_only,
+                    )?;
+                    Ok((stats, final_composite_only))
                 },
-                Ok(FrameStats::default()),
+                Ok((FrameStats::default(), false)),
             )?
         };
         let raster_us: u64 = Self::phase_lap_us(&mut phase_mark);
@@ -2823,7 +2954,8 @@ impl App {
         let next_fps_secs: f32 = self.get_fps_accum_secs() + anim_dt;
         let next_fps_frames: u32 = self.get_fps_accum_frames().saturating_add(1);
         if next_fps_secs >= 0.35 {
-            let measured: f32 = ((next_fps_frames as f32) / next_fps_secs).clamp(1.0, 999.0);
+            let measured: f32 =
+                ((next_fps_frames as f32) / next_fps_secs).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ);
             let rounded: f32 = (measured * 2.0).round() * 0.5;
             self.set_active_present_fps(rounded);
             let _: bool = self.get_context().get_present_fps().set_if_changed(rounded);
@@ -2835,7 +2967,8 @@ impl App {
             self.set_fps_accum_frames(next_fps_frames);
             if self.get_active_present_fps() <= 0.0 {
                 let instant_fps: f32 = if anim_dt > 0.0001 {
-                    (((1.0 / anim_dt).clamp(1.0, 999.0) * 2.0).round() * 0.5).min(target_hz)
+                    (((1.0 / anim_dt).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ) * 2.0).round() * 0.5)
+                        .min(target_hz)
                 } else {
                     target_hz
                 };
@@ -2847,10 +2980,10 @@ impl App {
             }
         }
         let active_completed_hz: f32 = self.get_active_present_fps();
-        let frame_work_ms: f32 = ((layout_us
+        let frame_work_us: u64 = layout_us
             .saturating_add(raster_us)
-            .saturating_add(present_us)) as f32)
-            * 0.001;
+            .saturating_add(present_us);
+        let frame_work_ms: f32 = (frame_work_us as f32) * 0.001;
         if telemetry_on && frame_work_ms > 0.0 {
             let now_ms: u64 = present_ts_ns / 1_000_000;
             let policy_action: FallbackAction = self
@@ -2863,6 +2996,17 @@ impl App {
             ) {
                 let _: usize = self.get_mut_route_prewarmer().cancel_all();
             }
+        }
+        if prev_rev > 0
+            && !self.get_was_animating()
+            && !self.get_route_prewarmer().get_pending().is_empty()
+        {
+            let ctx_key: PrewarmContextKey = self.get_route_prewarmer().get_active_context();
+            let _: usize = self.get_mut_route_prewarmer().step_idle_post_frame1(
+                ctx_key,
+                frame_work_us,
+                had_input_events,
+            );
         }
         self.set_last_frame_telemetry(FrameTelemetry {
             frame_id: frame_stats.get_frame_index(),
@@ -2966,6 +3110,8 @@ impl App {
         let mut loop_err: Option<PlatformError> = None;
         #[cfg(not(target_arch = "wasm32"))]
         let mut prev_instant: Instant = Instant::now();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut next_deadline: Instant = prev_instant;
         while self.get_running() {
             if self.get_background_frozen() && max_frames.is_none() {
                 #[cfg(target_os = "macos")]
@@ -2985,7 +3131,9 @@ impl App {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    prev_instant = Instant::now();
+                    let resume_now: Instant = Instant::now();
+                    prev_instant = resume_now;
+                    next_deadline = resume_now;
                 }
                 #[cfg(target_os = "macos")]
                 if !self.get_background_frozen() && !live_timer.is_null() && live_timer_paused {
@@ -3000,11 +3148,12 @@ impl App {
             if max_frames.is_none() {
                 if self.get_resume_zero_dt_pending() {
                     prev_instant = frame_start;
+                    next_deadline = frame_start;
                 } else {
                     let real_dt: f32 = frame_start
                         .duration_since(prev_instant)
                         .as_secs_f32()
-                        .clamp(1.0 / 480.0, 0.05);
+                        .clamp(1.0 / RUNNER_MAX_REFRESH_RATE_HZ, 0.05);
                     prev_instant = frame_start;
                     let _: u32 = self.get_mut_frame_clock().tick(real_dt);
                 }
@@ -3042,22 +3191,22 @@ impl App {
                     .fps_limit()
                     .map(|cap: u32| f64::from(cap.max(1)))
                     .unwrap_or_else(|| {
-                        f64::from(self.get_display_refresh_rate_hz().clamp(24.0, 480.0))
+                        f64::from(
+                            self.get_display_refresh_rate_hz()
+                                .clamp(MIN_REFRESH_RATE_HZ, RUNNER_MAX_REFRESH_RATE_HZ),
+                        )
                     });
                 let target_budget: Duration = Duration::from_secs_f64(1.0 / effective_hz);
-                let elapsed: Duration = frame_start.elapsed();
-                if let Some(remaining) = target_budget.checked_sub(elapsed) {
-                    if self.get_was_animating() {
-                        let spin_guard: Duration = Duration::from_micros(1500);
-                        if let Some(coarse) = remaining.checked_sub(spin_guard) {
-                            sleep(coarse);
-                        }
-                        while frame_start.elapsed() < target_budget {
-                            spin_loop();
-                        }
-                    } else {
-                        sleep(remaining);
+                next_deadline = next_deadline
+                    .checked_add(target_budget)
+                    .unwrap_or(frame_start);
+                let now: Instant = Instant::now();
+                if now >= next_deadline {
+                    if now.duration_since(next_deadline) > target_budget {
+                        next_deadline = now;
                     }
+                } else {
+                    sleep(next_deadline.duration_since(now));
                 }
             }
         }
@@ -3101,6 +3250,7 @@ impl App {
         self.set_touch_scroll_axis(0);
         self.set_touch_vel_accum_delta(Point::default());
         self.clear_touch_vel_samples();
+        self.clear_input_resample_ring();
         self.set_touch_vel_idle_secs(0.0);
         self.set_scrollbar_dragging(false);
         self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
@@ -3553,7 +3703,7 @@ impl App {
             let dt_est: f32 = self
                 .get_frame_clock()
                 .get_delta_secs()
-                .clamp(1.0 / 144.0, 0.02);
+                .clamp(1.0 / RUNNER_MAX_REFRESH_RATE_HZ, 0.02);
             sum_dx += pend_x;
             sum_dy += pend_y;
             sum_dt += dt_est;
@@ -3583,6 +3733,126 @@ impl App {
         }
     }
 
+    /// Clears the monotonic 4-sample input timestamp resampling ring when a drag or scroll sequence ends.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    fn clear_input_resample_ring(&mut self) {
+        self.set_input_resample_head(0);
+        self.set_input_resample_len(0);
+    }
+
+    /// Appends one monotonic `(timestamp_ns, x, y)` sample into the 4-sample resampling ring buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `u64` - Monotonic input timestamp in nanoseconds.
+    /// - `f32` - X coordinate or scroll delta component.
+    /// - `f32` - Y coordinate or scroll delta component.
+    fn record_input_sample(&mut self, ts_ns: u64, x: f32, y: f32) {
+        let len: usize = self.get_input_resample_len();
+        let head: usize = self.get_input_resample_head();
+        let mut mono_ts: u64 = ts_ns.max(1);
+        if len > 0 {
+            let prev_idx: usize = (head + 3) & 3;
+            let prev_ts: u64 = {
+                let Self {
+                    input_resample_ring,
+                    ..
+                } = self;
+                input_resample_ring[prev_idx].0
+            };
+            if mono_ts <= prev_ts {
+                mono_ts = prev_ts.saturating_add(1);
+            }
+        }
+        {
+            let Self {
+                input_resample_ring,
+                ..
+            } = self;
+            input_resample_ring[head] = (mono_ts, x, y);
+        }
+        self.set_input_resample_head((head + 1) & 3);
+        self.set_input_resample_len((len + 1).min(4));
+    }
+
+    /// Resamples the monotonic 4-sample input history toward `target_present_ns` with extrapolation clamped to `<= 0.5 * display_period_ns`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    /// - `u64` - Target presentation timestamp in nanoseconds.
+    /// - `u64` - Active display refresh period in nanoseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Point>` - Resampled `(x, y)` value when at least two valid monotonic samples exist.
+    #[must_use]
+    fn resample_input_toward(
+        &self,
+        target_present_ns: u64,
+        display_period_ns: u64,
+    ) -> Option<Point> {
+        let len: usize = self.get_input_resample_len();
+        if len < 2 {
+            return None;
+        }
+        let head: usize = self.get_input_resample_head();
+        let idx1: usize = (head + 3) & 3;
+        let idx0: usize = (head + 2) & 3;
+        let (t0, x0, y0): (u64, f32, f32) = {
+            let Self {
+                input_resample_ring,
+                ..
+            } = self;
+            input_resample_ring[idx0]
+        };
+        let (t1, x1, y1): (u64, f32, f32) = {
+            let Self {
+                input_resample_ring,
+                ..
+            } = self;
+            input_resample_ring[idx1]
+        };
+        let dt_ns: u64 = t1.saturating_sub(t0);
+        if dt_ns == 0 || dt_ns > 50_000_000 {
+            return Some(Point::new(x1, y1));
+        }
+        let max_extrap: u64 = (display_period_ns / 2).max(1);
+        let clamped_target: u64 = target_present_ns.min(t1.saturating_add(max_extrap));
+        if clamped_target <= t1 {
+            let alpha: f32 = ((clamped_target.saturating_sub(t0)) as f32) / (dt_ns as f32);
+            return Some(Point::new(x0 + (x1 - x0) * alpha, y0 + (y1 - y0) * alpha));
+        }
+        let extra_ns: u64 = clamped_target.saturating_sub(t1);
+        let factor: f32 = ((extra_ns as f32) / (dt_ns as f32)).clamp(0.0, 0.5);
+        Some(Point::new(x1 + (x1 - x0) * factor, y1 + (y1 - y0) * factor))
+    }
+
+    /// Invokes queued UI event handlers from the reusable `frame_arena.callbacks` buffer without heap allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    fn invoke_reused_callbacks(&mut self) {
+        let mut callbacks: Vec<(UiEventHandler, UiEvent)> = {
+            let Self { frame_arena, .. } = self;
+            take(&mut frame_arena.callbacks)
+        };
+        for (handler, event) in callbacks.drain(..) {
+            if let Ok(mut func) = handler.try_borrow_mut() {
+                func(&event);
+            }
+        }
+        let Self { frame_arena, .. } = self;
+        if frame_arena.callbacks.capacity() < callbacks.capacity() {
+            frame_arena.callbacks = callbacks;
+        }
+    }
+
     /// Samples touch drag displacement once per frame into a timestamped window to prevent jitter and backward fling reversals.
     ///
     /// # Arguments
@@ -3595,7 +3865,7 @@ impl App {
         }
         let accum: Point = self.get_touch_vel_accum_delta();
         self.set_touch_vel_accum_delta(Point::default());
-        let safe_dt: f32 = dt_secs.clamp(1.0 / 480.0, 0.05);
+        let safe_dt: f32 = dt_secs.clamp(1.0 / RUNNER_MAX_REFRESH_RATE_HZ, 0.05);
         let dist: f32 = accum.get_x().hypot(accum.get_y());
         if dist > 0.2 {
             self.set_touch_vel_idle_secs(0.0);
@@ -3634,7 +3904,7 @@ impl App {
             }
             return;
         }
-        let frac: f32 = (1.0 - (-15.0 * dt_secs).exp()).clamp(0.01, 1.0);
+        let frac: f32 = (1.0 - (-15.0 * dt_secs).exp()).clamp(0.001, 1.0);
         let step_dx: f32 = pending.get_x() * frac;
         let step_dy: f32 = pending.get_y() * frac;
         let locked: Option<NodeId> = {
@@ -3685,7 +3955,7 @@ impl App {
             }
             return;
         }
-        let drag_k: f32 = 3.2;
+        let drag_k: f32 = SCROLL_INERTIA_DECAY_RATE;
         let decay: f32 = (-drag_k * dt_secs).exp();
         let integral_scale: f32 = (1.0 - decay) / drag_k;
         let dx: f32 = vel.get_x() * integral_scale;
@@ -3998,11 +4268,29 @@ impl App {
             match active_gesture {
                 ActiveGesture::VerticalScroll(scroll_node) => {
                     let prev: Point = self.get_gesture_arena().get_last_pos();
+                    let raw_dx: f32 = prev.get_x() - pos.get_x();
                     let raw_dy: f32 = prev.get_y() - pos.get_y();
-                    let step_dist: f32 = raw_dy.abs();
+                    let allow_free_2d: bool = !is_touch && !is_stylus
+                        || (self.get_gesture_arena().overlay_barrier_node().is_some()
+                            && self.get_scene().with_read(
+                                |tree: &SceneTree| {
+                                    tree.get_node(scroll_node)
+                                        .map(|n: &SceneNode| {
+                                            let m: ScrollAxisMetrics = node_scroll_metrics(n);
+                                            m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                                && m.get_max_y() > SCROLL_OVERFLOW_EPS
+                                        })
+                                        .unwrap_or(false)
+                                },
+                                false,
+                            ));
+                    let dispatch_dx: f32 = if allow_free_2d { raw_dx } else { 0.0 };
+                    let step_dist: f32 = dispatch_dx.hypot(raw_dy);
                     if step_dist >= 0.05 {
-                        let outcome: ScrollDispatchOutcome = self
-                            .handle_scroll_on_target(Point::new(0.0, raw_dy), Some(scroll_node));
+                        let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
+                            Point::new(dispatch_dx, raw_dy),
+                            Some(scroll_node),
+                        );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
                                 && next_owner != scroll_node
@@ -4014,7 +4302,7 @@ impl App {
                             self.set_touch_drag_travel(self.get_touch_drag_travel() + step_dist);
                             let cur_accum: Point = self.get_touch_vel_accum_delta();
                             self.set_touch_vel_accum_delta(Point::new(
-                                cur_accum.get_x(),
+                                cur_accum.get_x() + dispatch_dx,
                                 cur_accum.get_y() + raw_dy,
                             ));
                             self.set_touch_vel_idle_secs(0.0);
@@ -4028,14 +4316,32 @@ impl App {
                 ActiveGesture::HorizontalScroll(scroll_node) => {
                     let prev: Point = self.get_gesture_arena().get_last_pos();
                     let raw_dx: f32 = prev.get_x() - pos.get_x();
-                    let step_dist: f32 = raw_dx.abs();
+                    let raw_dy: f32 = prev.get_y() - pos.get_y();
+                    let allow_free_2d: bool = !is_touch && !is_stylus
+                        || (self.get_gesture_arena().overlay_barrier_node().is_some()
+                            && self.get_scene().with_read(
+                                |tree: &SceneTree| {
+                                    tree.get_node(scroll_node)
+                                        .map(|n: &SceneNode| {
+                                            let m: ScrollAxisMetrics = node_scroll_metrics(n);
+                                            m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                                && m.get_max_y() > SCROLL_OVERFLOW_EPS
+                                        })
+                                        .unwrap_or(false)
+                                },
+                                false,
+                            ));
+                    let dispatch_dy: f32 = if allow_free_2d { raw_dy } else { 0.0 };
+                    let step_dist: f32 = raw_dx.hypot(dispatch_dy);
                     let _: bool = self
                         .get_context()
                         .get_swipe_drag_offset()
                         .set_if_changed(0.0);
                     if step_dist >= 0.05 {
-                        let outcome: ScrollDispatchOutcome = self
-                            .handle_scroll_on_target(Point::new(raw_dx, 0.0), Some(scroll_node));
+                        let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
+                            Point::new(raw_dx, dispatch_dy),
+                            Some(scroll_node),
+                        );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
                                 && next_owner != scroll_node
@@ -4048,7 +4354,7 @@ impl App {
                             let cur_accum: Point = self.get_touch_vel_accum_delta();
                             self.set_touch_vel_accum_delta(Point::new(
                                 cur_accum.get_x() + raw_dx,
-                                cur_accum.get_y(),
+                                cur_accum.get_y() + dispatch_dy,
                             ));
                             self.set_touch_vel_idle_secs(0.0);
                             self.set_scroll_fling_pos(pos);
@@ -4119,11 +4425,30 @@ impl App {
                                             .get_context()
                                             .get_swipe_drag_offset()
                                             .set_if_changed(0.0);
-                                        let excess: f32 = raw_dy.abs();
+                                        let free_2d: bool = self
+                                            .get_gesture_arena()
+                                            .overlay_barrier_node()
+                                            .is_some()
+                                            && self.get_scene().with_read(
+                                                |tree: &SceneTree| {
+                                                    tree.get_node(scroll_node)
+                                                        .map(|n: &SceneNode| {
+                                                            let m: ScrollAxisMetrics =
+                                                                node_scroll_metrics(n);
+                                                            m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                                                && m.get_max_y()
+                                                                    > SCROLL_OVERFLOW_EPS
+                                                        })
+                                                        .unwrap_or(false)
+                                                },
+                                                false,
+                                            );
+                                        let init_dx: f32 = if free_2d { raw_dx } else { 0.0 };
+                                        let excess: f32 = init_dx.hypot(raw_dy);
                                         if excess >= 0.05 {
                                             let outcome: ScrollDispatchOutcome = self
                                                 .handle_scroll_on_target(
-                                                    Point::new(0.0, raw_dy),
+                                                    Point::new(init_dx, raw_dy),
                                                     Some(scroll_node),
                                                 );
                                             if outcome.get_moved() {
@@ -4138,7 +4463,7 @@ impl App {
                                                 }
                                                 self.set_touch_drag_travel(excess);
                                                 self.set_touch_vel_accum_delta(Point::new(
-                                                    0.0, raw_dy,
+                                                    init_dx, raw_dy,
                                                 ));
                                             }
                                         }
@@ -4150,11 +4475,30 @@ impl App {
                                             .get_context()
                                             .get_swipe_drag_offset()
                                             .set_if_changed(0.0);
-                                        let excess: f32 = raw_dx.abs();
+                                        let free_2d: bool = self
+                                            .get_gesture_arena()
+                                            .overlay_barrier_node()
+                                            .is_some()
+                                            && self.get_scene().with_read(
+                                                |tree: &SceneTree| {
+                                                    tree.get_node(scroll_node)
+                                                        .map(|n: &SceneNode| {
+                                                            let m: ScrollAxisMetrics =
+                                                                node_scroll_metrics(n);
+                                                            m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                                                && m.get_max_y()
+                                                                    > SCROLL_OVERFLOW_EPS
+                                                        })
+                                                        .unwrap_or(false)
+                                                },
+                                                false,
+                                            );
+                                        let init_dy: f32 = if free_2d { raw_dy } else { 0.0 };
+                                        let excess: f32 = raw_dx.hypot(init_dy);
                                         if excess >= 0.05 {
                                             let outcome: ScrollDispatchOutcome = self
                                                 .handle_scroll_on_target(
-                                                    Point::new(raw_dx, 0.0),
+                                                    Point::new(raw_dx, init_dy),
                                                     Some(scroll_node),
                                                 );
                                             if outcome.get_moved() {
@@ -4169,7 +4513,7 @@ impl App {
                                                 }
                                                 self.set_touch_drag_travel(excess);
                                                 self.set_touch_vel_accum_delta(Point::new(
-                                                    raw_dx, 0.0,
+                                                    raw_dx, init_dy,
                                                 ));
                                             }
                                         }
@@ -4204,6 +4548,71 @@ impl App {
                                 return;
                             }
                         }
+                    } else if ptr.get_device() == PointerDevice::Mouse && ptr.get_pressure() > 0.0 {
+                        let origin: Point = self.get_gesture_arena().get_origin();
+                        let total_dx: f32 = pos.get_x() - origin.get_x();
+                        let total_dy: f32 = pos.get_y() - origin.get_y();
+                        let total_dist: f32 = total_dx.hypot(total_dy);
+                        if total_dist >= GESTURE_DIRECT_DRAG_PROMOTE_DP * 2.0 {
+                            let origin_hit: Option<NodeId> =
+                                self.get_gesture_arena().origin_hit_node();
+                            let pressed_opt: Option<NodeId> =
+                                self.get_gesture_arena().pressed_node();
+                            let in_overlay: bool =
+                                self.get_gesture_arena().overlay_barrier_node().is_some();
+                            let pan_target: Option<NodeId> = self.get_scene().with_read(
+                                |tree: &SceneTree| {
+                                    let hit_id: NodeId = origin_hit?;
+                                    let node: &SceneNode = tree.get_node(hit_id)?;
+                                    let is_passive_canvas: bool =
+                                        matches!(node.get_kind(), NodeKind::Canvas(_))
+                                            && (pressed_opt.is_none()
+                                                || pressed_opt == Some(hit_id));
+                                    let is_overlay_bg: bool = in_overlay
+                                        && pressed_opt.is_none()
+                                        && !tree.is_node_selectable(hit_id);
+                                    if !is_passive_canvas && !is_overlay_bg {
+                                        return None;
+                                    }
+                                    find_scroll_chain_target(
+                                        tree,
+                                        Some(hit_id),
+                                        Point::new(-total_dx, -total_dy),
+                                    )
+                                },
+                                None,
+                            );
+                            if let Some(scroll_node) = pan_target {
+                                let winner: ActiveGesture = if total_dx.abs() > total_dy.abs() {
+                                    ActiveGesture::HorizontalScroll(scroll_node)
+                                } else {
+                                    ActiveGesture::VerticalScroll(scroll_node)
+                                };
+                                self.get_mut_gesture_arena().claim(winner, true);
+                                self.set_gesture_hold_secs(0.0);
+                                self.set_long_press_fired(false);
+                                self.cancel_pressed_node_with_event();
+                                self.clear_hover_chain();
+                                let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
+                                    Point::new(-total_dx, -total_dy),
+                                    Some(scroll_node),
+                                );
+                                if let Some(next_owner) = outcome.active_target()
+                                    && next_owner != scroll_node
+                                {
+                                    let next_winner: ActiveGesture =
+                                        if total_dx.abs() > total_dy.abs() {
+                                            ActiveGesture::HorizontalScroll(next_owner)
+                                        } else {
+                                            ActiveGesture::VerticalScroll(next_owner)
+                                        };
+                                    self.get_mut_gesture_arena().claim(next_winner, true);
+                                }
+                                self.get_mut_gesture_arena().set_last_pos(pos);
+                                self.set_touch_drag_last(Some(pos));
+                                return;
+                            }
+                        }
                     }
                 }
                 ActiveGesture::DirectDrag(_)
@@ -4227,11 +4636,14 @@ impl App {
             *text_selecting_node
         };
         let text_sel_anchor: usize = self.get_text_select_anchor_char();
-        let scene: SceneHandle = self.get_scene().clone();
-        let (callbacks, next_cursor): (Vec<(UiEventHandler, UiEvent)>, CursorIcon) = scene
-            .with_write(
+        let next_cursor: CursorIcon = {
+            let Self {
+                scene, frame_arena, ..
+            } = self;
+            frame_arena.callbacks.clear();
+            let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
+            scene.with_write(
                 |tree: &mut SceneTree| {
-                    let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
                     let pressed_opt: Option<NodeId> = tree.get_focus().pressed_node();
                     if is_scrollbar_drag
                         && let Some(pressed_id) = pressed_opt
@@ -4334,7 +4746,7 @@ impl App {
                     }
                     let hit: Option<NodeId> = hit_test(tree, pos);
                     if !is_touch && !wheel_isolated {
-                        Self::sync_hover_chain(tree, hit, &mut out);
+                        Self::sync_hover_chain(tree, hit, out);
                     }
                     let mut resolved_cursor: CursorIcon = CursorIcon::Default;
                     let mut has_selectable_text: bool = false;
@@ -4380,16 +4792,17 @@ impl App {
                     {
                         out.push((h, UiEvent::new(target_id, UiEventKind::PointerMove(pos))));
                     }
-                    (out, resolved_cursor)
+                    resolved_cursor
                 },
-                (Vec::new(), CursorIcon::Default),
-            );
+                CursorIcon::Default,
+            )
+        };
         if next_cursor != self.get_last_cursor() {
             self.set_last_cursor(next_cursor);
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::SetCursor(wid, next_cursor));
         }
-        Self::invoke_callbacks(callbacks);
+        self.invoke_reused_callbacks();
     }
 
     /// Recovers from stale single-pointer or cross-device contacts abandoned by OS interruptions before registering a new `PointerDown`.
@@ -4712,10 +5125,7 @@ impl App {
                     if let Some(node) = tree.get_node(aid) {
                         let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
                             || node.get_style().get_layout().get_position() == Position::Fixed;
-                        let is_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas);
-                        if is_canvas {
-                            has_canvas = true;
-                        }
+                        let is_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_));
                         let has_ptr_down: bool = node
                             .get_handlers()
                             .handler_for(&UiEventKind::PointerDown(pos))
@@ -4724,8 +5134,15 @@ impl App {
                             .get_handlers()
                             .handler_for(&UiEventKind::PointerMove(pos))
                             .is_some();
+                        let stops_scroll: bool =
+                            node.get_style().get_paint().get_stop_scroll_propagation();
+                        let is_interactive_canvas: bool =
+                            is_canvas && (stops_scroll || (has_ptr_down && has_ptr_move));
+                        if is_interactive_canvas {
+                            has_canvas = true;
+                        }
                         if direct_drag_target.is_none()
-                            && (is_canvas || (has_ptr_down && has_ptr_move))
+                            && (is_interactive_canvas || (has_ptr_down && has_ptr_move))
                         {
                             direct_drag_target = Some(aid);
                         }
@@ -4759,7 +5176,7 @@ impl App {
                         break;
                     }
                 }
-                let mut started_sel: Option<StartedTextSelection> = None;
+                let mut started_sel: Option<(NodeId, usize, u8, bool)> = None;
                 if !arrested_fling
                     && ptr.get_button() == PointerButton::Primary
                     && ptr.get_device() != PointerDevice::Touch
@@ -4901,7 +5318,7 @@ impl App {
                 let is_canvas: bool = self.get_scene().with_read(
                     |tree: &SceneTree| {
                         tree.get_node(drag_id)
-                            .map(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Canvas))
+                            .map(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Canvas(_)))
                             .unwrap_or(false)
                     },
                     false,
@@ -5049,7 +5466,10 @@ impl App {
             }
         }
         let drag_travel: f32 = self.get_touch_drag_travel();
-        if is_scroll_winner && drag_travel >= TOUCH_MIN_FLING_DRAG_DP {
+        if is_scroll_winner
+            && ptr.get_device() != PointerDevice::Mouse
+            && drag_travel >= TOUCH_MIN_FLING_DRAG_DP
+        {
             let pending_accum: Point = self.get_touch_vel_accum_delta();
             let release_vel: Point = self.compute_touch_release_velocity(pending_accum);
             self.set_scroll_velocity(release_vel);
@@ -5087,6 +5507,7 @@ impl App {
         self.set_touch_scroll_axis(0);
         self.set_touch_vel_accum_delta(Point::default());
         self.clear_touch_vel_samples();
+        self.clear_input_resample_ring();
         self.set_touch_vel_idle_secs(0.0);
         self.set_scrollbar_dragging(false);
         self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
@@ -5201,10 +5622,28 @@ impl App {
                 Point::new(sx, 0.0)
             } else if sy.abs() >= sx.abs() * GESTURE_AXIS_HYSTERESIS_RATIO {
                 Point::new(0.0, sy)
-            } else if sx.abs() > sy.abs() {
-                Point::new(sx, 0.0)
             } else {
-                Point::new(0.0, sy)
+                let pos: Point = self.get_input_state().get_pointer_position();
+                let target_is_2d: bool = self.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        find_scroll_chain_target(tree, hit_test(tree, pos), shifted)
+                            .and_then(|id: NodeId| tree.get_node(id))
+                            .map(|n: &SceneNode| {
+                                let m: ScrollAxisMetrics = node_scroll_metrics(n);
+                                m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                    && m.get_max_y() > SCROLL_OVERFLOW_EPS
+                            })
+                            .unwrap_or(false)
+                    },
+                    false,
+                );
+                if target_is_2d {
+                    shifted
+                } else if sx.abs() > sy.abs() {
+                    Point::new(sx, 0.0)
+                } else {
+                    Point::new(0.0, sy)
+                }
             }
         } else {
             shifted
@@ -5231,19 +5670,41 @@ impl App {
             .get_swipe_drag_offset()
             .set_if_changed(0.0);
         if self.platform_kind() == PlatformKind::Headless {
+            self.set_scroll_velocity(Point::default());
+            self.set_touch_scroll_target(None);
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_target(None);
             let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None);
             return;
         }
+        let now_ns: u64 = self.get_monotonic_clock_ns();
+        let prev_scroll_ns: u64 = self.get_last_scroll_ts_ns();
+        self.set_last_scroll_ts_ns(now_ns);
+        let gap_ns: u64 = now_ns.saturating_sub(prev_scroll_ns);
         let cur_pending: Point = self.get_smooth_scroll_pending();
         let cur_mag: f32 = cur_pending.get_x().hypot(cur_pending.get_y());
-        if mag <= 24.0 && cur_mag <= 0.05 {
+        let is_continuous_stream: bool =
+            prev_scroll_ns > 0 && gap_ns > 0 && gap_ns <= PRECISION_SCROLL_STREAM_MAX_GAP_NS;
+        let is_fractional_precision: bool = (delta.get_x().fract().abs() > 0.01
+            || delta.get_y().fract().abs() > 0.01)
+            && mag < DISCRETE_WHEEL_DETENT_MIN_DP;
+        let is_precision_trackpad: bool =
+            (is_continuous_stream || is_fractional_precision) && cur_mag <= 0.05;
+        if is_precision_trackpad {
+            let hz: f32 = self
+                .get_display_refresh_rate_hz()
+                .clamp(MIN_REFRESH_RATE_HZ, RUNNER_MAX_REFRESH_RATE_HZ);
+            let period_ns: u64 = ((1_000_000_000.0 / (hz as f64)).round() as u64).max(1);
+            self.record_input_sample(now_ns, delta.get_x(), delta.get_y());
+            let apply_delta: Point = self
+                .resample_input_toward(now_ns.saturating_add(period_ns / 2), period_ns)
+                .unwrap_or(delta);
             self.set_scroll_velocity(Point::default());
             self.set_touch_scroll_target(None);
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None);
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(apply_delta, None);
             return;
         }
+        self.clear_input_resample_ring();
         self.set_scroll_velocity(Point::default());
         self.set_touch_scroll_target(None);
         let pos: Point = self.get_input_state().get_pointer_position();
@@ -5285,9 +5746,13 @@ impl App {
         locked_target: Option<NodeId>,
     ) -> ScrollDispatchOutcome {
         let pointer_pos: Point = self.get_input_state().get_pointer_position();
-        let scene: SceneHandle = self.get_scene().clone();
-        let (callbacks, outcome): (Vec<(UiEventHandler, UiEvent)>, ScrollDispatchOutcome) = scene
-            .with_write(
+        let outcome: ScrollDispatchOutcome = {
+            let Self {
+                scene, frame_arena, ..
+            } = self;
+            frame_arena.callbacks.clear();
+            let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
+            scene.with_write(
                 |tree: &mut SceneTree| {
                     let mut cursor: Option<NodeId> = locked_target
                         .filter(|id: &NodeId| {
@@ -5325,120 +5790,143 @@ impl App {
                             }
                         }
                     }
-                    let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
                     let mut rem_dx: f32 = delta.get_x();
                     let mut rem_dy: f32 = delta.get_y();
                     let mut any_moved: bool = false;
                     let mut last_moved: Option<NodeId> = None;
                     let mut saw_scroll_box: bool = false;
                     while let Some(id) = cursor {
-                        let (std_update, virtual_update, next_parent, blocks_scroll): ScrollStepOutcome =
-                            match tree.get_node(id) {
-                                Some(node) => {
-                                    let parent_id: Option<NodeId> = node.parent_id();
-                                    let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-                                    let blocks: bool =
-                                        node_blocks_scroll_chaining(node, metrics, rem_dx, rem_dy);
-                                    if metrics.get_is_scroll_box() {
-                                        saw_scroll_box = true;
-                                        let allow_x: bool = metrics.get_max_x() > SCROLL_OVERFLOW_EPS
-                                            && rem_dx.abs() > SCROLL_DELTA_EPS
-                                            && (metrics.get_max_y() <= SCROLL_OVERFLOW_EPS
-                                                || rem_dx.abs() >= rem_dy.abs() * 0.25);
-                                        let (next_x, consumed_x, _): (f32, f32, f32) = if allow_x {
-                                            consume_scroll_axis(
-                                                metrics.get_cur_x(),
-                                                metrics.get_max_x(),
-                                                rem_dx,
-                                            )
-                                        } else {
-                                            (metrics.get_cur_x(), 0.0, rem_dx)
-                                        };
-                                        let (next_y, consumed_y, _): (f32, f32, f32) =
-                                            consume_scroll_axis(
-                                                metrics.get_cur_y(),
-                                                metrics.get_max_y(),
-                                                rem_dy,
-                                            );
-                                        let step_moved: bool = consumed_x.abs() > SCROLL_DELTA_EPS
-                                            || consumed_y.abs() > SCROLL_DELTA_EPS;
-                                        if step_moved
-                                            && let Some(h) = node.get_handlers().handler_for(
-                                                &UiEventKind::Scroll(Point::new(
+                        let ScrollStepOutcome {
+                            std_update,
+                            virtual_update,
+                            has_next_parent,
+                            next_parent_id,
+                            blocks_scroll,
+                        } = match tree.get_node(id) {
+                            Some(node) => {
+                                let parent_id: Option<NodeId> = node.parent_id();
+                                let has_parent: bool = parent_id.is_some();
+                                let next_pid: NodeId = parent_id.unwrap_or_default();
+                                let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+                                let blocks: bool =
+                                    node_blocks_scroll_chaining(node, metrics, rem_dx, rem_dy);
+                                if metrics.get_is_scroll_box() {
+                                    saw_scroll_box = true;
+                                    let allow_x: bool = metrics.get_max_x() > SCROLL_OVERFLOW_EPS
+                                        && rem_dx.abs() > SCROLL_DELTA_EPS
+                                        && (metrics.get_max_y() <= SCROLL_OVERFLOW_EPS
+                                            || rem_dx.abs() >= rem_dy.abs() * 0.25);
+                                    let (next_x, consumed_x, _): (f32, f32, f32) = if allow_x {
+                                        consume_scroll_axis(
+                                            metrics.get_cur_x(),
+                                            metrics.get_max_x(),
+                                            rem_dx,
+                                        )
+                                    } else {
+                                        (metrics.get_cur_x(), 0.0, rem_dx)
+                                    };
+                                    let (next_y, consumed_y, _): (f32, f32, f32) =
+                                        consume_scroll_axis(
+                                            metrics.get_cur_y(),
+                                            metrics.get_max_y(),
+                                            rem_dy,
+                                        );
+                                    let step_moved: bool = consumed_x.abs() > SCROLL_DELTA_EPS
+                                        || consumed_y.abs() > SCROLL_DELTA_EPS;
+                                    if step_moved
+                                        && let Some(h) =
+                                            node.get_handlers().handler_for(&UiEventKind::Scroll(
+                                                Point::new(consumed_x, consumed_y),
+                                            ))
+                                    {
+                                        out.push((
+                                            h,
+                                            UiEvent::new(
+                                                id,
+                                                UiEventKind::Scroll(Point::new(
                                                     consumed_x, consumed_y,
                                                 )),
-                                            )
-                                        {
-                                            out.push((
-                                                h,
-                                                UiEvent::new(
-                                                    id,
-                                                    UiEventKind::Scroll(Point::new(
-                                                        consumed_x, consumed_y,
-                                                    )),
-                                                ),
-                                            ));
-                                        }
-                                        if metrics.get_is_virtual() {
-                                            let std_x: Option<(Point, f32, f32)> =
-                                                if consumed_x.abs() > SCROLL_DELTA_EPS {
-                                                    Some((
-                                                        Point::new(
-                                                            next_x,
-                                                            node.get_layout_box()
-                                                                .get_scroll_offset()
-                                                                .get_y(),
-                                                        ),
-                                                        consumed_x,
-                                                        0.0,
-                                                    ))
-                                                } else {
-                                                    None
-                                                };
-                                            let virt_y: Option<(f32, f32, f32)> =
-                                                if consumed_y.abs() > SCROLL_DELTA_EPS {
-                                                    Some((
-                                                        next_y,
-                                                        metrics.get_total_virtual_h(),
-                                                        consumed_y,
-                                                    ))
-                                                } else {
-                                                    None
-                                                };
-                                            (std_x, virt_y, parent_id, blocks)
-                                        } else {
-                                            let upd: Option<(Point, f32, f32)> = if step_moved {
+                                            ),
+                                        ));
+                                    }
+                                    if metrics.get_is_virtual() {
+                                        let std_x: Option<(Point, f32, f32)> =
+                                            if consumed_x.abs() > SCROLL_DELTA_EPS {
                                                 Some((
-                                                    Point::new(next_x, next_y),
+                                                    Point::new(
+                                                        next_x,
+                                                        node.get_layout_box()
+                                                            .get_scroll_offset()
+                                                            .get_y(),
+                                                    ),
                                                     consumed_x,
+                                                    0.0,
+                                                ))
+                                            } else {
+                                                None
+                                            };
+                                        let virt_y: Option<(f32, f32, f32)> =
+                                            if consumed_y.abs() > SCROLL_DELTA_EPS {
+                                                Some((
+                                                    next_y,
+                                                    metrics.get_total_virtual_h(),
                                                     consumed_y,
                                                 ))
                                             } else {
                                                 None
                                             };
-                                            (upd, None, parent_id, blocks)
+                                        ScrollStepOutcome {
+                                            std_update: std_x,
+                                            virtual_update: virt_y,
+                                            has_next_parent: has_parent,
+                                            next_parent_id: next_pid,
+                                            blocks_scroll: blocks,
                                         }
                                     } else {
-                                        if blocks
-                                            && let Some(h) = node.get_handlers().handler_for(
-                                                &UiEventKind::Scroll(Point::new(rem_dx, rem_dy)),
-                                            )
-                                        {
-                                            out.push((
-                                                h,
-                                                UiEvent::new(
-                                                    id,
-                                                    UiEventKind::Scroll(Point::new(rem_dx, rem_dy)),
-                                                ),
-                                            ));
-                                            any_moved = true;
-                                            last_moved = Some(id);
+                                        let upd: Option<(Point, f32, f32)> = if step_moved {
+                                            Some((
+                                                Point::new(next_x, next_y),
+                                                consumed_x,
+                                                consumed_y,
+                                            ))
+                                        } else {
+                                            None
+                                        };
+                                        ScrollStepOutcome {
+                                            std_update: upd,
+                                            virtual_update: None,
+                                            has_next_parent: has_parent,
+                                            next_parent_id: next_pid,
+                                            blocks_scroll: blocks,
                                         }
-                                        (None, None, parent_id, blocks)
+                                    }
+                                } else {
+                                    if blocks
+                                        && let Some(h) = node.get_handlers().handler_for(
+                                            &UiEventKind::Scroll(Point::new(rem_dx, rem_dy)),
+                                        )
+                                    {
+                                        out.push((
+                                            h,
+                                            UiEvent::new(
+                                                id,
+                                                UiEventKind::Scroll(Point::new(rem_dx, rem_dy)),
+                                            ),
+                                        ));
+                                        any_moved = true;
+                                        last_moved = Some(id);
+                                    }
+                                    ScrollStepOutcome {
+                                        std_update: None,
+                                        virtual_update: None,
+                                        has_next_parent: has_parent,
+                                        next_parent_id: next_pid,
+                                        blocks_scroll: blocks,
                                     }
                                 }
-                                None => (None, None, None, false),
-                            };
+                            }
+                            None => ScrollStepOutcome::default(),
+                        };
                         if let Some((next, consumed_x, consumed_y)) = std_update {
                             tree.set_scroll_offset(id, next);
                             rem_dx -= consumed_x;
@@ -5453,12 +5941,16 @@ impl App {
                             last_moved = Some(id);
                         }
                         if rem_dx.abs() <= SCROLL_DELTA_EPS && rem_dy.abs() <= SCROLL_DELTA_EPS {
-                            return (out, ScrollDispatchOutcome::new(any_moved, last_moved));
+                            return ScrollDispatchOutcome::new(any_moved, last_moved);
                         }
                         if blocks_scroll {
-                            return (out, ScrollDispatchOutcome::new(any_moved, last_moved));
+                            return ScrollDispatchOutcome::new(any_moved, last_moved);
                         }
-                        cursor = next_parent;
+                        cursor = if has_next_parent {
+                            Some(next_parent_id)
+                        } else {
+                            None
+                        };
                     }
                     if any_moved
                         || locked_target.is_some()
@@ -5466,7 +5958,7 @@ impl App {
                         || hit_overlay_barrier
                         || is_pure_horizontal
                     {
-                        return (out, ScrollDispatchOutcome::new(any_moved, last_moved));
+                        return ScrollDispatchOutcome::new(any_moved, last_moved);
                     }
                     for (idx, node) in tree.get_nodes().iter().enumerate() {
                         if !node.get_alive() {
@@ -5480,22 +5972,20 @@ impl App {
                         if !metrics.get_is_scroll_box() || metrics.get_is_virtual() {
                             continue;
                         }
-                        let (next_y, consumed_y, _): (f32, f32, f32) = consume_scroll_axis(
-                            metrics.get_cur_y(),
-                            metrics.get_max_y(),
-                            rem_dy,
-                        );
+                        let (next_y, consumed_y, _): (f32, f32, f32) =
+                            consume_scroll_axis(metrics.get_cur_y(), metrics.get_max_y(), rem_dy);
                         if consumed_y.abs() > SCROLL_DELTA_EPS {
                             let cur_x: f32 = node.get_layout_box().get_scroll_offset().get_x();
                             tree.set_scroll_offset(id, Point::new(cur_x, next_y));
-                            return (out, ScrollDispatchOutcome::new(true, Some(id)));
+                            return ScrollDispatchOutcome::new(true, Some(id));
                         }
                     }
-                    (out, ScrollDispatchOutcome::new(false, None))
+                    ScrollDispatchOutcome::new(false, None)
                 },
-                (Vec::new(), ScrollDispatchOutcome::default()),
-            );
-        Self::invoke_callbacks(callbacks);
+                ScrollDispatchOutcome::default(),
+            )
+        };
+        self.invoke_reused_callbacks();
         outcome
     }
 
@@ -5520,7 +6010,7 @@ impl App {
         if node.get_interaction().get_focusable() && !is_scrim {
             out.push(node_id);
         }
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_focusable_nodes(tree, child_id, out);
         }
     }

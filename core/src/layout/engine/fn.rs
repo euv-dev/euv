@@ -1,6 +1,6 @@
 use super::*;
 
-/// Finds the topmost interactive scene node containing `point`, respecting z-index and clipping.
+/// Finds the topmost interactive scene node containing `point`, respecting z-index and clipping with zero heap allocations.
 ///
 /// # Arguments
 ///
@@ -12,55 +12,185 @@ use super::*;
 /// - `Option<NodeId>` - Topmost matching node handle, if any.
 #[must_use]
 pub fn hit_test(tree: &SceneTree, point: Point) -> Option<NodeId> {
+    let mut visited: usize = 0;
+    hit_test_with_cache(tree, point, None, &mut visited)
+}
+
+/// Finds the topmost interactive scene node containing `point` using optional spatial `subtree_bounds` pruning.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree after layout.
+/// - `Point` - Logical pointer coordinates in root space.
+/// - `Option<&SplitLayoutCache>` - Optional synced layout cache providing `subtree_bounds` and `has_nonzero_z_child`.
+/// - `&mut usize` - Output counter incremented once per inspected scene node.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - Topmost matching node handle, if any.
+#[must_use]
+pub(crate) fn hit_test_with_cache(
+    tree: &SceneTree,
+    point: Point,
+    cache: Option<&SplitLayoutCache>,
+    visited: &mut usize,
+) -> Option<NodeId> {
+    let active_cache: Option<&SplitLayoutCache> =
+        cache.filter(|c: &&SplitLayoutCache| c.is_synced_with(tree));
     let registered: &[NodeId] = tree.portal_nodes();
     if !registered.is_empty() {
         let root: NodeId = tree.get_root();
-        let mut first_active: Option<(i32, NodeId)> = None;
-        let mut active_portals: Vec<(i32, NodeId)> = Vec::new();
+        let portal_query: HitTestQuery<'_> = HitTestQuery {
+            tree,
+            point,
+            in_portal_pass: true,
+            active_cache,
+        };
+        let mut stack_portals: [PortalZItem; HIT_TEST_STACK_PORTAL_CAP] =
+            [PortalZItem::default(); HIT_TEST_STACK_PORTAL_CAP];
+        let mut stack_len: usize = 0;
+        let mut overflowed: bool = false;
         for portal_id in registered.iter().copied() {
             if is_active_top_layer_portal(tree, root, portal_id)
                 && let Some(node) = tree.get_node(portal_id)
             {
-                let z: i32 = node.style_ref().get_layout().get_z_index();
-                if let Some(first) = first_active {
-                    if active_portals.is_empty() {
-                        active_portals.push(first);
-                    }
-                    active_portals.push((z, portal_id));
+                let item: PortalZItem = PortalZItem {
+                    z_index: node.style_ref().get_layout().get_z_index(),
+                    node_id: portal_id,
+                };
+                if stack_len < HIT_TEST_STACK_PORTAL_CAP {
+                    stack_portals[stack_len] = item;
+                    stack_len += 1;
                 } else {
-                    first_active = Some((z, portal_id));
+                    overflowed = true;
+                    break;
                 }
             }
         }
-        if !active_portals.is_empty() {
-            active_portals.sort_by(|a: &(i32, NodeId), b: &(i32, NodeId)| {
-                b.0.cmp(&a.0).then_with(|| {
-                    let (rb, ra): (usize, usize) = tree_order_pair(tree, b.1, a.1);
+        if overflowed {
+            if let Some(hit) = hit_test_overflow_portals(portal_query, root, registered, visited) {
+                return Some(hit);
+            }
+        } else if stack_len == 1 {
+            if let Some(hit) = hit_test_subtree(
+                portal_query,
+                stack_portals[0].node_id,
+                Point::new(0.0, 0.0),
+                None,
+                visited,
+            ) {
+                return Some(hit);
+            }
+        } else if stack_len > 1 {
+            stack_portals[..stack_len].sort_unstable_by(|a: &PortalZItem, b: &PortalZItem| {
+                b.z_index.cmp(&a.z_index).then_with(|| {
+                    let (rb, ra): (usize, usize) = tree_order_pair(tree, b.node_id, a.node_id);
                     rb.cmp(&ra)
                 })
             });
-            for (_, portal_id) in active_portals.into_iter() {
-                if let Some(hit) =
-                    hit_test_subtree(tree, portal_id, point, Point::new(0.0, 0.0), None, true)
-                {
+            for item in stack_portals[..stack_len].iter().copied() {
+                if let Some(hit) = hit_test_subtree(
+                    portal_query,
+                    item.node_id,
+                    Point::new(0.0, 0.0),
+                    None,
+                    visited,
+                ) {
                     return Some(hit);
                 }
             }
-        } else if let Some((_, portal_id)) = first_active
-            && let Some(hit) =
-                hit_test_subtree(tree, portal_id, point, Point::new(0.0, 0.0), None, true)
-        {
-            return Some(hit);
         }
     }
-    hit_test_subtree(
+    let root_query: HitTestQuery<'_> = HitTestQuery {
         tree,
-        tree.get_root(),
         point,
+        in_portal_pass: false,
+        active_cache,
+    };
+    hit_test_subtree(
+        root_query,
+        tree.get_root(),
         Point::new(0.0, 0.0),
         None,
-        false,
+        visited,
     )
+}
+
+/// Fallback top-layer portal pass using thread-local reusable scratch storage when active portals exceed `HIT_TEST_STACK_PORTAL_CAP`.
+///
+/// # Arguments
+///
+/// - `HitTestQuery<'_>` - Immutable top-layer hit-test query context.
+/// - `NodeId` - Scene root node handle.
+/// - `&[NodeId]` - Registered portal and fixed node handles.
+/// - `&mut usize` - Visited node counter.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - Topmost matching portal descendant, if any.
+fn hit_test_overflow_portals(
+    query: HitTestQuery<'_>,
+    root: NodeId,
+    registered: &[NodeId],
+    visited: &mut usize,
+) -> Option<NodeId> {
+    let range_opt: Option<(usize, usize)> = HIT_TEST_SCRATCH
+        .try_with(|cell: &RefCell<HitTestScratch>| {
+            let Ok(mut scratch) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let base: usize = scratch.portals.len();
+            for portal_id in registered.iter().copied() {
+                if is_active_top_layer_portal(query.tree, root, portal_id)
+                    && let Some(node) = query.tree.get_node(portal_id)
+                {
+                    scratch.portals.push(PortalZItem {
+                        z_index: node.style_ref().get_layout().get_z_index(),
+                        node_id: portal_id,
+                    });
+                }
+            }
+            let end: usize = scratch.portals.len();
+            scratch.portals[base..end].sort_unstable_by(|a: &PortalZItem, b: &PortalZItem| {
+                b.z_index.cmp(&a.z_index).then_with(|| {
+                    let (rb, ra): (usize, usize) =
+                        tree_order_pair_stack_only(query.tree, b.node_id, a.node_id);
+                    rb.cmp(&ra)
+                })
+            });
+            Some((base, end))
+        })
+        .ok()
+        .flatten();
+    let (base, end): (usize, usize) = range_opt?;
+    let mut found: Option<NodeId> = None;
+    for idx in base..end {
+        let portal_id_opt: Option<NodeId> = HIT_TEST_SCRATCH
+            .try_with(|cell: &RefCell<HitTestScratch>| {
+                cell.try_borrow()
+                    .ok()
+                    .and_then(|s: Ref<'_, HitTestScratch>| {
+                        s.portals.get(idx).map(|p: &PortalZItem| p.node_id)
+                    })
+            })
+            .ok()
+            .flatten();
+        if let Some(portal_id) = portal_id_opt
+            && let Some(hit) =
+                hit_test_subtree(query, portal_id, Point::new(0.0, 0.0), None, visited)
+        {
+            found = Some(hit);
+            break;
+        }
+    }
+    let _truncated: bool = HIT_TEST_SCRATCH
+        .try_with(|cell: &RefCell<HitTestScratch>| {
+            if let Ok(mut scratch) = cell.try_borrow_mut() {
+                scratch.portals.truncate(base);
+            }
+        })
+        .is_ok();
+    found
 }
 
 /// Checks in O(depth) whether `portal_id` is a visible, root-attached top-layer portal not nested inside another portal.
@@ -122,7 +252,7 @@ fn is_active_top_layer_portal(tree: &SceneTree, root: NodeId, portal_id: NodeId)
     false
 }
 
-/// Computes an order-preserving `(rank_a, rank_b)` pair comparing tree preorder of `a` and `b` in O(depth).
+/// Computes an order-preserving `(rank_a, rank_b)` pair comparing tree preorder of `a` and `b` in O(depth) with zero heap allocation up to `HIT_TEST_STACK_PATH_CAP`.
 ///
 /// # Arguments
 ///
@@ -137,20 +267,133 @@ fn tree_order_pair(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
     if a == b {
         return (0, 0);
     }
-    let mut path_a: Vec<NodeId> = Vec::new();
+    let mut path_a: [NodeId; HIT_TEST_STACK_PATH_CAP] =
+        [NodeId::default(); HIT_TEST_STACK_PATH_CAP];
+    let mut len_a: usize = 0;
     let mut cur_a: Option<NodeId> = Some(a);
+    let mut overflow_a: bool = false;
     while let Some(id) = cur_a {
-        path_a.push(id);
+        if len_a < HIT_TEST_STACK_PATH_CAP {
+            path_a[len_a] = id;
+            len_a += 1;
+        } else {
+            overflow_a = true;
+            break;
+        }
         cur_a = tree.get_node(id).and_then(SceneNode::parent_id);
     }
-    path_a.reverse();
-    let mut path_b: Vec<NodeId> = Vec::new();
+    let mut path_b: [NodeId; HIT_TEST_STACK_PATH_CAP] =
+        [NodeId::default(); HIT_TEST_STACK_PATH_CAP];
+    let mut len_b: usize = 0;
     let mut cur_b: Option<NodeId> = Some(b);
+    let mut overflow_b: bool = false;
     while let Some(id) = cur_b {
-        path_b.push(id);
+        if len_b < HIT_TEST_STACK_PATH_CAP {
+            path_b[len_b] = id;
+            len_b += 1;
+        } else {
+            overflow_b = true;
+            break;
+        }
         cur_b = tree.get_node(id).and_then(SceneNode::parent_id);
     }
-    path_b.reverse();
+    if !overflow_a && !overflow_b {
+        path_a[..len_a].reverse();
+        path_b[..len_b].reverse();
+        return compare_root_paths(tree, &path_a[..len_a], &path_b[..len_b], a, b);
+    }
+    HIT_TEST_SCRATCH
+        .try_with(|cell: &RefCell<HitTestScratch>| {
+            let Ok(mut scratch) = cell.try_borrow_mut() else {
+                return (a.as_usize(), b.as_usize());
+            };
+            scratch.path_a.clear();
+            let mut ca: Option<NodeId> = Some(a);
+            while let Some(id) = ca {
+                scratch.path_a.push(id);
+                ca = tree.get_node(id).and_then(SceneNode::parent_id);
+            }
+            scratch.path_a.reverse();
+            scratch.path_b.clear();
+            let mut cb: Option<NodeId> = Some(b);
+            while let Some(id) = cb {
+                scratch.path_b.push(id);
+                cb = tree.get_node(id).and_then(SceneNode::parent_id);
+            }
+            scratch.path_b.reverse();
+            let res: (usize, usize) =
+                compare_root_paths(tree, &scratch.path_a, &scratch.path_b, a, b);
+            scratch.path_a.clear();
+            scratch.path_b.clear();
+            res
+        })
+        .unwrap_or((a.as_usize(), b.as_usize()))
+}
+
+/// Stack-only preorder comparison safe to invoke while `HIT_TEST_SCRATCH` is already mutably borrowed.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree.
+/// - `NodeId` - First node handle.
+/// - `NodeId` - Second node handle.
+///
+/// # Returns
+///
+/// - `(usize, usize)` - Comparable preorder rank pair.
+fn tree_order_pair_stack_only(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
+    if a == b {
+        return (0, 0);
+    }
+    let mut path_a: [NodeId; HIT_TEST_STACK_PATH_CAP] =
+        [NodeId::default(); HIT_TEST_STACK_PATH_CAP];
+    let mut len_a: usize = 0;
+    let mut cur_a: Option<NodeId> = Some(a);
+    while let Some(id) = cur_a {
+        if len_a == HIT_TEST_STACK_PATH_CAP {
+            return (a.as_usize(), b.as_usize());
+        }
+        path_a[len_a] = id;
+        len_a += 1;
+        cur_a = tree.get_node(id).and_then(SceneNode::parent_id);
+    }
+    let mut path_b: [NodeId; HIT_TEST_STACK_PATH_CAP] =
+        [NodeId::default(); HIT_TEST_STACK_PATH_CAP];
+    let mut len_b: usize = 0;
+    let mut cur_b: Option<NodeId> = Some(b);
+    while let Some(id) = cur_b {
+        if len_b == HIT_TEST_STACK_PATH_CAP {
+            return (a.as_usize(), b.as_usize());
+        }
+        path_b[len_b] = id;
+        len_b += 1;
+        cur_b = tree.get_node(id).and_then(SceneNode::parent_id);
+    }
+    path_a[..len_a].reverse();
+    path_b[..len_b].reverse();
+    compare_root_paths(tree, &path_a[..len_a], &path_b[..len_b], a, b)
+}
+
+/// Compares two root-to-node ancestor slices at their lowest common ancestor to determine tree preorder.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree.
+/// - `&[NodeId]` - Root-to-`a` ancestor path.
+/// - `&[NodeId]` - Root-to-`b` ancestor path.
+/// - `NodeId` - First node handle fallback.
+/// - `NodeId` - Second node handle fallback.
+///
+/// # Returns
+///
+/// - `(usize, usize)` - Comparable rank pair where `rank_a < rank_b` iff `a` precedes `b`.
+fn compare_root_paths(
+    tree: &SceneTree,
+    path_a: &[NodeId],
+    path_b: &[NodeId],
+    a: NodeId,
+    b: NodeId,
+) -> (usize, usize) {
     let min_len: usize = path_a.len().min(path_b.len());
     let mut diff_idx: usize = 0;
     while diff_idx < min_len && path_a[diff_idx] == path_b[diff_idx] {
@@ -165,8 +408,8 @@ fn tree_order_pair(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
     let lca: NodeId = path_a[diff_idx - 1];
     let branch_a: NodeId = path_a[diff_idx];
     let branch_b: NodeId = path_b[diff_idx];
-    if let Some(lca_node) = tree.get_node(lca) {
-        for child_id in lca_node.get_children().iter().copied() {
+    if tree.get_node(lca).is_some() {
+        for child_id in tree.children_iter(lca) {
             if child_id == branch_a {
                 return (0, 1);
             }
@@ -190,7 +433,11 @@ fn tree_order_pair(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
 ///
 /// - `Rect` - Transformed and scroll-shifted bounds in root logical coordinates.
 #[inline(always)]
-fn shifted_node_bounds(raw_bounds: Rect, scroll_offset: Point, transform: Transform2D) -> Rect {
+pub(crate) fn shifted_node_bounds(
+    raw_bounds: Rect,
+    scroll_offset: Point,
+    transform: Transform2D,
+) -> Rect {
     let tx: f32 = transform.get_translate_x();
     let ty: f32 = transform.get_translate_y();
     let sx: f32 = transform.get_scale_x();
@@ -220,61 +467,50 @@ fn shifted_node_bounds(raw_bounds: Rect, scroll_offset: Point, transform: Transf
 ///
 /// # Arguments
 ///
-/// - `&SceneTree` - Retained scene tree.
+/// - `HitTestQuery<'_>` - Immutable hit-test query context.
 /// - `NodeId` - Subtree root handle.
-/// - `Point` - Target logical pointer position.
 /// - `Point` - Accumulated scroll offset from ancestor scroll views.
 /// - `Option<Rect>` - Active ancestor clip rectangle.
-/// - `bool` - Whether this call is already inside the top-layer portal pass.
+/// - `&mut usize` - Visited node counter.
 ///
 /// # Returns
 ///
 /// - `Option<NodeId>` - Deepest topmost hit node handle.
 fn hit_test_subtree(
-    tree: &SceneTree,
+    query: HitTestQuery<'_>,
     node_id: NodeId,
-    point: Point,
     scroll_offset: Point,
     clip_rect: Option<Rect>,
-    in_portal_pass: bool,
+    visited: &mut usize,
 ) -> Option<NodeId> {
-    let node: &SceneNode = tree.get_node(node_id)?;
-    hit_test_resolved(
-        tree,
-        node_id,
-        node,
-        point,
-        scroll_offset,
-        clip_rect,
-        in_portal_pass,
-    )
+    let node: &SceneNode = query.tree.get_node(node_id)?;
+    hit_test_resolved(query, node_id, node, scroll_offset, clip_rect, visited)
 }
 
-/// Hit-tests an already-fetched `SceneNode` with inline leaf, clipped-bounds, and single-leaf-child fast paths.
+/// Hit-tests an already-fetched `SceneNode` with inline leaf, spatial `subtree_bounds`, clipped-bounds, and single-child fast paths.
 ///
 /// # Arguments
 ///
-/// - `&SceneTree` - Retained scene tree.
+/// - `HitTestQuery<'_>` - Immutable hit-test query context.
 /// - `NodeId` - Handle corresponding to `node`.
 /// - `&SceneNode` - Live scene node reference.
-/// - `Point` - Target logical pointer position.
 /// - `Point` - Accumulated ancestor scroll offset.
 /// - `Option<Rect>` - Active ancestor clip rectangle already verified to contain `point`.
-/// - `bool` - Whether this call is already inside the top-layer portal pass.
+/// - `&mut usize` - Visited node counter.
 ///
 /// # Returns
 ///
 /// - `Option<NodeId>` - Deepest topmost hit node handle.
 #[inline(always)]
 fn hit_test_resolved(
-    tree: &SceneTree,
+    query: HitTestQuery<'_>,
     node_id: NodeId,
     node: &SceneNode,
-    point: Point,
     scroll_offset: Point,
     clip_rect: Option<Rect>,
-    in_portal_pass: bool,
+    visited: &mut usize,
 ) -> Option<NodeId> {
+    *visited = visited.saturating_add(1);
     let Style { layout, paint, .. } = node.style_ref();
     if layout.get_display() == Display::None
         || paint.get_pointer_events() == PointerEvents::None
@@ -284,23 +520,37 @@ fn hit_test_resolved(
     }
     let is_portal: bool =
         matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
-    if !in_portal_pass && is_portal {
+    if !query.in_portal_pass && is_portal {
         return None;
     }
     let transform: Transform2D = paint.get_transform();
     let shifted_bounds: Rect =
         shifted_node_bounds(node.get_layout_box().get_bounds(), scroll_offset, transform);
     let is_clipped: bool = matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll);
-    let children: &[NodeId] = node.get_children().as_slice();
-    if children.is_empty() {
-        return if shifted_bounds.contains(point) {
+    let child_count: usize = query.tree.child_count(node_id);
+    if child_count == 0 {
+        return if shifted_bounds.contains(query.point) {
             Some(node_id)
         } else {
             None
         };
     }
-    if is_clipped && !shifted_bounds.contains(point) {
+    if is_clipped && !shifted_bounds.contains(query.point) {
         return None;
+    }
+    if !is_clipped
+        && let Some(sc) = query.active_cache
+        && let Some(sb) = sc.subtree_bounds_for(node_id)
+    {
+        let shifted_sb: Rect = Rect::new(
+            sb.get_x() - scroll_offset.get_x(),
+            sb.get_y() - scroll_offset.get_y(),
+            sb.get_width(),
+            sb.get_height(),
+        );
+        if !shifted_sb.contains(query.point) {
+            return None;
+        }
     }
     let effective_clip: Option<Rect> = if is_clipped {
         match clip_rect {
@@ -311,7 +561,7 @@ fn hit_test_resolved(
         clip_rect
     };
     if let Some(clip) = effective_clip
-        && !clip.contains(point)
+        && !clip.contains(query.point)
     {
         return None;
     }
@@ -320,10 +570,12 @@ fn hit_test_resolved(
         scroll_offset.get_x() + node_scroll.get_x() - transform.get_translate_x(),
         scroll_offset.get_y() + node_scroll.get_y() - transform.get_translate_y(),
     );
-    if children.len() == 1 {
-        let single_id: NodeId = children[0];
-        if let Some(single_node) = tree.get_node(single_id) {
-            if single_node.get_children().is_empty() {
+    if child_count == 1 {
+        if let Some(single_id) = query.tree.first_child(node_id)
+            && let Some(single_node) = query.tree.get_node(single_id)
+        {
+            if !query.tree.has_children(single_id) {
+                *visited = visited.saturating_add(1);
                 let Style {
                     layout: c_layout,
                     paint: c_paint,
@@ -334,148 +586,237 @@ fn hit_test_resolved(
                     || c_paint.get_opacity() <= 0.001;
                 let c_portal: bool = matches!(single_node.get_kind(), NodeKind::Portal)
                     || c_layout.get_position() == Position::Fixed;
-                if !c_hidden && (in_portal_pass || !c_portal) {
+                if !c_hidden && (query.in_portal_pass || !c_portal) {
                     let c_bounds: Rect = shifted_node_bounds(
                         single_node.get_layout_box().get_bounds(),
                         child_scroll,
                         c_paint.get_transform(),
                     );
-                    if c_bounds.contains(point) {
+                    if c_bounds.contains(query.point) {
                         return Some(single_id);
                     }
                 }
             } else if let Some(hit) = hit_test_resolved(
-                tree,
+                query,
                 single_id,
                 single_node,
-                point,
                 child_scroll,
                 effective_clip,
-                in_portal_pass,
+                visited,
             ) {
                 return Some(hit);
             }
         }
-        return if shifted_bounds.contains(point) {
+        return if shifted_bounds.contains(query.point) {
             Some(node_id)
         } else {
             None
         };
     }
     hit_test_multi_children(
-        tree,
+        query,
         node_id,
-        children,
+        child_count,
         shifted_bounds,
-        (point, child_scroll),
+        child_scroll,
         effective_clip,
-        in_portal_pass,
+        visited,
     )
 }
 
-/// Hit-tests a container with two or more children using a single-pass reverse fast path when `z_index == 0`.
+/// Hit-tests a container with two or more children using O(1) `HAS_NONZERO_Z_CHILD` reverse fast paths and stack/scratch z-sorting.
 ///
 /// # Arguments
 ///
-/// - `&SceneTree` - Retained scene tree.
+/// - `HitTestQuery<'_>` - Immutable hit-test query context.
 /// - `NodeId` - Parent container handle.
-/// - `&[NodeId]` - Child node handles in paint order.
+/// - `usize` - Number of direct children under `node_id`.
 /// - `Rect` - Parent shifted bounds for self-hit fallback.
-/// - `(Point, Point)` - Pair of `(pointer_point, child_scroll_offset)`.
+/// - `Point` - Accumulated child scroll offset.
 /// - `Option<Rect>` - Effective clip rectangle already containing `point`.
-/// - `bool` - Whether this call is already inside the top-layer portal pass.
+/// - `&mut usize` - Visited node counter.
 ///
 /// # Returns
 ///
 /// - `Option<NodeId>` - Deepest topmost hit node handle.
 fn hit_test_multi_children(
-    tree: &SceneTree,
+    query: HitTestQuery<'_>,
     node_id: NodeId,
-    children: &[NodeId],
+    child_count: usize,
     shifted_bounds: Rect,
-    coords: (Point, Point),
+    child_scroll: Point,
     effective_clip: Option<Rect>,
-    in_portal_pass: bool,
+    visited: &mut usize,
 ) -> Option<NodeId> {
-    let (point, child_scroll): (Point, Point) = coords;
-    let mut needs_full_z_sort: bool = false;
-    for rev_idx in (0..children.len()).rev() {
-        let child_id: NodeId = children[rev_idx];
-        let Some(child_node) = tree.get_node(child_id) else {
-            continue;
-        };
-        if child_node.style_ref().get_layout().get_z_index() != 0 {
-            needs_full_z_sort = true;
-            break;
-        }
-        if let Some(hit) = hit_test_resolved(
-            tree,
-            child_id,
-            child_node,
-            point,
-            child_scroll,
-            effective_clip,
-            in_portal_pass,
-        ) {
-            let mut pos_z_children: Vec<(i32, usize, NodeId)> = Vec::new();
-            for (prev_idx, prev_id) in children[..rev_idx].iter().copied().enumerate() {
-                if let Some(prev_node) = tree.get_node(prev_id) {
-                    let prev_z: i32 = prev_node.style_ref().get_layout().get_z_index();
-                    if prev_z > 0 {
-                        pos_z_children.push((prev_z, prev_idx, prev_id));
-                    }
-                }
-            }
-            if !pos_z_children.is_empty() {
-                pos_z_children.sort_by(|a: &(i32, usize, NodeId), b: &(i32, usize, NodeId)| {
-                    b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1))
-                });
-                for (_, _, z_child_id) in pos_z_children.into_iter() {
-                    if let Some(z_hit) = hit_test_subtree(
-                        tree,
-                        z_child_id,
-                        point,
-                        child_scroll,
-                        effective_clip,
-                        in_portal_pass,
-                    ) {
-                        return Some(z_hit);
-                    }
-                }
-            }
-            return Some(hit);
-        }
-    }
-    if needs_full_z_sort {
-        let mut sorted_children: Vec<(i32, usize, NodeId)> = Vec::with_capacity(children.len());
-        for (order, cid) in children.iter().copied().enumerate() {
-            if let Some(child_node) = tree.get_node(cid) {
-                sorted_children.push((
-                    child_node.style_ref().get_layout().get_z_index(),
-                    order,
-                    cid,
-                ));
-            }
-        }
-        sorted_children.sort_by(|a: &(i32, usize, NodeId), b: &(i32, usize, NodeId)| {
-            b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1))
-        });
-        for (_, _, child_id) in sorted_children.into_iter() {
-            if let Some(hit) = hit_test_subtree(
-                tree,
-                child_id,
-                point,
-                child_scroll,
-                effective_clip,
-                in_portal_pass,
-            ) {
+    let all_zero_z: bool = !query.tree.has_nonzero_z_child(node_id)
+        || query
+            .active_cache
+            .and_then(|c: &SplitLayoutCache| c.has_nonzero_z_child(node_id))
+            == Some(false);
+    if all_zero_z {
+        for child_id in query.tree.children_iter(node_id).rev() {
+            if let Some(child_node) = query.tree.get_node(child_id)
+                && let Some(hit) = hit_test_resolved(
+                    query,
+                    child_id,
+                    child_node,
+                    child_scroll,
+                    effective_clip,
+                    visited,
+                )
+            {
                 return Some(hit);
             }
         }
+        return if shifted_bounds.contains(query.point) {
+            Some(node_id)
+        } else {
+            None
+        };
     }
-    if shifted_bounds.contains(point) {
+    if let Some(hit) = hit_test_z_sorted_children(
+        query,
+        node_id,
+        child_count,
+        child_scroll,
+        effective_clip,
+        visited,
+    ) {
+        return Some(hit);
+    }
+    if shifted_bounds.contains(query.point) {
         Some(node_id)
     } else {
         None
     }
+}
+
+/// Sorts all children by descending `(z_index, order)` using stack storage up to `HIT_TEST_STACK_Z_CAP` and reusable scratch beyond.
+///
+/// # Arguments
+///
+/// - `HitTestQuery<'_>` - Immutable hit-test query context.
+/// - `NodeId` - Parent container handle.
+/// - `usize` - Number of direct children under `node_id`.
+/// - `Point` - Accumulated child scroll offset.
+/// - `Option<Rect>` - Effective clip rectangle.
+/// - `&mut usize` - Visited node counter.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - Topmost child hit, if any.
+fn hit_test_z_sorted_children(
+    query: HitTestQuery<'_>,
+    node_id: NodeId,
+    child_count: usize,
+    child_scroll: Point,
+    effective_clip: Option<Rect>,
+    visited: &mut usize,
+) -> Option<NodeId> {
+    if child_count <= HIT_TEST_STACK_Z_CAP {
+        let mut stack_items: [ZItem; HIT_TEST_STACK_Z_CAP] =
+            [ZItem::default(); HIT_TEST_STACK_Z_CAP];
+        let mut stack_len: usize = 0;
+        for (order, cid) in query.tree.children_iter(node_id).enumerate() {
+            if let Some(child_node) = query.tree.get_node(cid) {
+                stack_items[stack_len] = ZItem {
+                    z_index: child_node.style_ref().get_layout().get_z_index(),
+                    order,
+                    node_id: cid,
+                };
+                stack_len += 1;
+            }
+        }
+        stack_items[..stack_len].sort_unstable_by(|a: &ZItem, b: &ZItem| {
+            b.z_index
+                .cmp(&a.z_index)
+                .then_with(|| b.order.cmp(&a.order))
+        });
+        for item in stack_items[..stack_len].iter().copied() {
+            if let Some(hit) =
+                hit_test_subtree(query, item.node_id, child_scroll, effective_clip, visited)
+            {
+                return Some(hit);
+            }
+        }
+        return None;
+    }
+    hit_test_z_sorted_scratch(query, node_id, child_scroll, effective_clip, visited)
+}
+
+/// Recursion-safe overflow z-sorting via the thread-local reusable flat stack `HIT_TEST_SCRATCH::z_items`.
+///
+/// # Arguments
+///
+/// - `HitTestQuery<'_>` - Immutable hit-test query context.
+/// - `NodeId` - Parent container handle whose children will be sorted.
+/// - `Point` - Accumulated child scroll offset.
+/// - `Option<Rect>` - Effective clip rectangle.
+/// - `&mut usize` - Visited node counter.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - Topmost child hit, if any.
+fn hit_test_z_sorted_scratch(
+    query: HitTestQuery<'_>,
+    node_id: NodeId,
+    child_scroll: Point,
+    effective_clip: Option<Rect>,
+    visited: &mut usize,
+) -> Option<NodeId> {
+    let range_opt: Option<(usize, usize)> = HIT_TEST_SCRATCH
+        .try_with(|cell: &RefCell<HitTestScratch>| {
+            let Ok(mut scratch) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let base: usize = scratch.z_items.len();
+            for (order, cid) in query.tree.children_iter(node_id).enumerate() {
+                if let Some(child_node) = query.tree.get_node(cid) {
+                    let z: i32 = child_node.style_ref().get_layout().get_z_index();
+                    scratch.z_items.push(ZItem {
+                        z_index: z,
+                        order,
+                        node_id: cid,
+                    });
+                }
+            }
+            let end: usize = scratch.z_items.len();
+            scratch.z_items[base..end].sort_unstable_by(|a: &ZItem, b: &ZItem| {
+                b.z_index
+                    .cmp(&a.z_index)
+                    .then_with(|| b.order.cmp(&a.order))
+            });
+            Some((base, end))
+        })
+        .ok()
+        .flatten();
+    let (base, end): (usize, usize) = range_opt?;
+    let mut found: Option<NodeId> = None;
+    for idx in base..end {
+        let child_id_opt: Option<NodeId> = HIT_TEST_SCRATCH
+            .try_with(|cell: &RefCell<HitTestScratch>| {
+                cell.try_borrow()
+                    .ok()
+                    .and_then(|s: Ref<'_, HitTestScratch>| {
+                        s.z_items.get(idx).map(|z: &ZItem| z.node_id)
+                    })
+            })
+            .ok()
+            .flatten();
+        if let Some(child_id) = child_id_opt
+            && let Some(hit) =
+                hit_test_subtree(query, child_id, child_scroll, effective_clip, visited)
+        {
+            found = Some(hit);
+            break;
+        }
+    }
+    let _truncated: bool = HIT_TEST_SCRATCH
+        .try_with(|cell: &RefCell<HitTestScratch>| {
+            if let Ok(mut scratch) = cell.try_borrow_mut() {
+                scratch.z_items.truncate(base);
+            }
+        })
+        .is_ok();
+    found
 }

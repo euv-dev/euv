@@ -127,6 +127,17 @@ pub struct ThemeGeometry {
     pub(crate) shadow_lg: Shadow,
 }
 
+/// Compact 2-byte theme identifier pairing a `DesignScheme` and `ThemeMode` for zero-copy static LUT lookup.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ThemeKey {
+    /// Active design scheme (`1` byte).
+    #[get(type(copy))]
+    pub(crate) scheme: DesignScheme,
+    /// Active appearance mode (`1` byte).
+    #[get(type(copy))]
+    pub(crate) mode: ThemeMode,
+}
+
 /// Complete compiled cross-platform design token bundle passed across all UI components.
 #[derive(Clone, Copy, Data, Debug, PartialEq)]
 pub struct ThemeTokens {
@@ -142,4 +153,21 @@ pub struct ThemeTokens {
     /// Resolved control geometry and typography scale.
     #[get(type(copy))]
     pub(crate) geometry: ThemeGeometry,
+}
+
+/// Paired `(background, foreground, border)` colors resolved for one `SurfaceRole`.
+///
+/// Components that change a container background MUST take the paired foreground from the same `SurfaceColors`
+/// so text can never become invisible against its surface.
+#[derive(Clone, Copy, Data, Debug, Eq, Hash, New, PartialEq)]
+pub struct SurfaceColors {
+    /// Surface fill color.
+    #[get(type(copy))]
+    pub(crate) bg: Color,
+    /// Foreground color guaranteed to reach `>= 4.5:1` contrast against `bg`.
+    #[get(type(copy))]
+    pub(crate) fg: Color,
+    /// Border color for the surface.
+    #[get(type(copy))]
+    pub(crate) border: Color,
 }

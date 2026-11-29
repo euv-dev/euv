@@ -35,6 +35,26 @@ pub struct OhNapiValue {
     pub(crate) _private: [u8; 0],
 }
 
+/// Opaque OpenHarmony `OH_NativeVSync` handle from `libnative_vsync.so`.
+#[repr(C)]
+pub struct OhNativeVSync {
+    /// Zero-sized private marker enforcing opaque FFI semantics.
+    pub(crate) _private: [u8; 0],
+}
+
+/// POSIX `pollfd` ABI layout used to await OpenHarmony acquire fence FDs before pixel upload.
+#[cfg(target_env = "ohos")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HarmonyPollFd {
+    /// Acquire sync fence file descriptor.
+    pub(crate) fd: i32,
+    /// Requested poll events (`HARMONY_POLLIN`).
+    pub(crate) events: i16,
+    /// Returned poll events.
+    pub(crate) revents: i16,
+}
+
 /// OpenHarmony `OH_NativeWindow` `BufferHandle` header layout matching `<buffer_handle.h>`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -277,4 +297,13 @@ pub struct HarmonyPlatform {
     /// Whether the HarmonyOS VSync (`OH_NativeVSync`) frame pump is currently paused for background freeze.
     #[get(type(copy))]
     pub(crate) pump_paused: bool,
+    /// Whether `present_framebuffer` retains a cloned RGBA8 snapshot for diagnostic inspection (default `false`).
+    #[get(type(copy))]
+    pub(crate) capture_last_frame: bool,
+    /// Active `OH_NativeVSync*` handle allocated by `libnative_vsync.so` (`0` when running off-device).
+    #[get(type(copy))]
+    pub(crate) vsync_handle: usize,
+    /// Timestamp in nanoseconds of the previous `OH_NativeVSync` callback for live Hz estimation.
+    #[get(type(copy))]
+    pub(crate) last_vsync_timestamp_ns: i64,
 }

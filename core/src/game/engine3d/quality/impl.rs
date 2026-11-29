@@ -136,6 +136,39 @@ impl RenderQualityConfig {
         }
     }
 
+    /// Builds a quality preset tuned with Dynamic Resolution Scaling targeting `target_hz` (e.g. `60.0`, `120.0`, `240.0`, `360.0`, `480.0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `QualityPreset` - Base master quality tier.
+    /// - `f32` - Desired display refresh target in Hz (clamped to `30.0..=1000.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Quality configuration with DRS enabled for `target_hz`.
+    #[must_use]
+    pub fn for_target_hz(preset: QualityPreset, target_hz: f32) -> Self {
+        Self::from_preset(preset).with_drs_target_hz(target_hz)
+    }
+
+    /// Enables Dynamic Resolution Scaling targeting `target_hz` (`240.0`/`360.0`/`480.0` Hz supported up to `1000.0` Hz).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base configuration.
+    /// - `f32` - Target refresh rate in Hz.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration with DRS enabled and target FPS configured.
+    #[must_use]
+    pub fn with_drs_target_hz(mut self, target_hz: f32) -> Self {
+        let clamped_hz: f32 = target_hz.clamp(30.0, 1000.0);
+        self.set_dynamic_resolution(true);
+        self.set_target_fps(clamped_hz);
+        self
+    }
+
     /// Dynamically adapts `resolution_scale` based on measured `frame_ms` when DRS is enabled.
     ///
     /// # Arguments
@@ -146,12 +179,18 @@ impl RenderQualityConfig {
         if !self.get_dynamic_resolution() {
             return;
         }
-        let budget_ms: f32 = 1000.0 / self.get_target_fps().max(30.0);
+        let target: f32 = self.get_target_fps().clamp(30.0, 1000.0);
+        let budget_ms: f32 = 1000.0 / target;
         let cur: f32 = self.get_resolution_scale();
-        if frame_ms > budget_ms * 1.12 {
-            self.set_resolution_scale((cur - 0.04).clamp(0.40, 1.25));
+        let (down_step, up_step): (f32, f32) = if target >= 240.0 {
+            (0.05, 0.015)
+        } else {
+            (0.04, 0.02)
+        };
+        if frame_ms > budget_ms * 1.08 {
+            self.set_resolution_scale((cur - down_step).clamp(0.40, 1.25));
         } else if frame_ms < budget_ms * 0.72 {
-            self.set_resolution_scale((cur + 0.02).clamp(0.40, 1.25));
+            self.set_resolution_scale((cur + up_step).clamp(0.40, 1.25));
         }
     }
 }

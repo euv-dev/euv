@@ -1129,7 +1129,7 @@ pub struct EuvChartPictorialBarSeries {
     pub(crate) y_axis_index: usize,
 }
 
-/// Read-only coordinate and theme context passed into an `EuvChartCustomPainter` callback.
+/// Read-only coordinate and theme context passed into a custom series painter callback.
 #[derive(Clone, Data, Debug, PartialEq)]
 pub struct EuvChartCustomDrawContext {
     /// Active plot bounds in logical pixels.

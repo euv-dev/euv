@@ -44,6 +44,62 @@ pub struct PackedGlyphAtlas {
     pub(crate) revision: u64,
 }
 
+/// Packed placement of one rasterized glyph inside a batched Web strip canvas surface.
+#[derive(Clone, Copy, Debug, Default, Eq, Getter, New, PartialEq)]
+pub struct GlyphStripPlacement {
+    /// Quantized glyph key placed at `(x, y)`.
+    #[get(type(copy))]
+    pub(crate) key: GlyphKey,
+    /// Horizontal pixel offset inside the strip surface.
+    #[get(type(copy))]
+    pub(crate) x: u32,
+    /// Vertical pixel offset inside the strip surface.
+    #[get(type(copy))]
+    pub(crate) y: u32,
+    /// Glyph cell width in pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Glyph cell height in pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Horizontal advance in pixels.
+    #[get(type(copy))]
+    pub(crate) advance: u32,
+}
+
+/// Batched strip layout and readback telemetry produced for Web missing-glyph rasterization.
+#[derive(Clone, Debug, Default, Eq, Getter, New, PartialEq)]
+pub struct WebGlyphStripBatch {
+    /// Tight packed strip surface width in pixels.
+    #[get(type(copy))]
+    pub(crate) strip_width: u32,
+    /// Tight packed strip surface height in pixels.
+    #[get(type(copy))]
+    pub(crate) strip_height: u32,
+    /// Per-glyph strip rectangles aligned with the input batch.
+    pub(crate) placements: Vec<GlyphStripPlacement>,
+    /// Number of `getImageData` readbacks executed (`0` for direct WebGL2/WebGPU canvas upload, `<= 1` for software fallback).
+    #[get(type(copy))]
+    pub(crate) readbacks_performed: u32,
+}
+
+/// Bounded pre-cached CSS `font` string table eliminating per-glyph `format!` allocations on Web.
+#[derive(Clone, Debug, Default, Getter)]
+pub struct WebCssFontCache {
+    /// Cached `(style_sig, css_font_decl)` entries bounded by `WEB_FONT_CSS_CACHE_MAX`.
+    #[get(skip)]
+    pub(crate) entries: Vec<(u32, String)>,
+    /// Clock eviction cursor cycling through `entries` once full.
+    #[get(skip)]
+    pub(crate) evict_cursor: usize,
+    /// Cumulative CSS cache hits served without formatting.
+    #[get(type(copy))]
+    pub(crate) hits: u64,
+    /// Cumulative CSS cache misses requiring string construction.
+    #[get(type(copy))]
+    pub(crate) misses: u64,
+}
+
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -68,12 +124,22 @@ pub(crate) struct CtSize {
     pub(crate) height: f64,
 }
 
-/// Cached Apple CoreText `CTFontRef` handle paired with pre-queried vertical metrics and lazy cascaded fallbacks.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct CtRect {
+    pub(crate) origin: CtPoint,
+    pub(crate) size: CtSize,
+}
+
+/// Cached Apple CoreText `CTFontRef` handle paired with pre-queried vertical metrics, Clock-LRU bit, and lazy cascaded fallbacks.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[derive(Clone, Copy)]
 pub(crate) struct CoreTextFontCacheEntry {
-    /// Packed `(size_tenths | bold<<16 | monospace<<17 | italic<<18)` style signature.
+    /// Packed `(size_tenths | bold<<16 | monospace<<17 | italic<<18)` style signature (`0` when empty).
     pub(crate) style_sig: u32,
+    /// Second-chance Clock-LRU reference bit stamped on every cache hit.
+    pub(crate) referenced: bool,
     /// Retained CoreText `CTFontRef` handle released on eviction or thread exit.
     pub(crate) font: *mut c_void,
     /// Pre-queried clamped typographic ascent in points.
@@ -84,7 +150,7 @@ pub(crate) struct CoreTextFontCacheEntry {
     pub(crate) fallback_fonts: [*mut c_void; CORETEXT_FALLBACK_SLOTS],
 }
 
-/// Thread-local cache of Apple CoreText `CTFontRef` handles, singleton grayscale `CGColorSpaceRef`, and reusable bitmap context.
+/// Thread-local fixed O(1) Clock-LRU cache of Apple CoreText `CTFontRef` handles, singleton grayscale `CGColorSpaceRef`, and persistent bitmap context.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) struct CoreTextFontCache {
     /// Singleton device-gray `CGColorSpaceRef` reused across all glyph rasterizations on this thread.
@@ -97,16 +163,43 @@ pub(crate) struct CoreTextFontCache {
     pub(crate) scratch_w: usize,
     /// Current pixel height of `scratch_ctx`.
     pub(crate) scratch_h: usize,
-    /// Bounded table of cached base `CTFontRef` handles (`<= CORETEXT_FONT_CACHE_MAX`).
-    pub(crate) fonts: Vec<CoreTextFontCacheEntry>,
+    /// Number of occupied slots in `slots` (`0..=CORETEXT_FONT_CACHE_SLOTS`).
+    pub(crate) count: usize,
+    /// Clock-LRU hand sweeping `slots` for O(1) amortized eviction without `Vec::remove(0)` shifts.
+    pub(crate) clock_hand: usize,
+    /// Open-addressed 64-entry direct index mapping `hash(style_sig) & 63` to slot index (`CORETEXT_INDEX_EMPTY` when vacant).
+    pub(crate) index: [u8; CORETEXT_FONT_INDEX_CAP],
+    /// Fixed stack-inline table of cached base `CTFontRef` handles (`CORETEXT_FONT_CACHE_SLOTS`).
+    pub(crate) slots: [CoreTextFontCacheEntry; CORETEXT_FONT_CACHE_SLOTS],
 }
 
-/// Cached Windows Win32 `HFONT` handle paired with pre-queried font metrics.
+/// Standard 128-bit Windows COM `GUID` structure for lazy `DWriteCreateFactory` binding.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WinGuid {
+    pub(crate) data1: u32,
+    pub(crate) data2: u16,
+    pub(crate) data3: u16,
+    pub(crate) data4: [u8; 8],
+}
+
+/// Process-wide lazily loaded Windows DirectWrite (`dwrite.dll`) entry point handle.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy)]
+pub(crate) struct DirectWriteLib {
+    /// Resolved `DWriteCreateFactory` function pointer.
+    pub(crate) create_factory: WinDWriteCreateFactoryFn,
+}
+
+/// Cached Windows Win32 `HFONT` handle paired with pre-queried font metrics and Clock-LRU reference bit.
 #[cfg(target_os = "windows")]
 #[derive(Clone, Copy)]
 pub(crate) struct Win32FontCacheEntry {
-    /// Packed `(size_px | bold<<16 | italic<<17 | face_kind<<18)` style signature.
+    /// Packed `(size_px | bold<<16 | italic<<17 | face_kind<<18)` style signature (`0` when empty).
     pub(crate) style_sig: u32,
+    /// Second-chance Clock-LRU reference bit stamped on every cache hit.
+    pub(crate) referenced: bool,
     /// Retained Win32 `HFONT` handle deleted on eviction or thread exit.
     pub(crate) hfont: *mut c_void,
     /// Pre-queried clamped typographic ascent in pixels.
@@ -115,13 +208,23 @@ pub(crate) struct Win32FontCacheEntry {
     pub(crate) descent: i32,
 }
 
-/// Thread-local cache of Windows Win32 memory `HDC`, `HFONT` handles, and outline scratch buffer.
+/// Thread-local fixed O(1) Clock-LRU cache of Windows Win32 memory `HDC`, `HFONT` handles, lazy `IDWriteFactory`, and outline scratch storage.
 #[cfg(target_os = "windows")]
 pub(crate) struct Win32FontCache {
     /// Persistent compatible memory device context reused across glyph misses.
     pub(crate) hdc: *mut c_void,
-    /// Bounded table of cached `HFONT` handles (`<= WIN32_FONT_CACHE_MAX`).
-    pub(crate) fonts: Vec<Win32FontCacheEntry>,
+    /// Whether lazy DirectWrite factory initialization has been attempted on first glyph miss.
+    pub(crate) dwrite_attempted: bool,
+    /// Lazily initialized COM `IDWriteFactory` interface pointer released via `IUnknown::Release` on `Drop`.
+    pub(crate) dwrite_factory: *mut c_void,
+    /// Number of occupied slots in `slots` (`0..=WIN32_FONT_CACHE_SLOTS`).
+    pub(crate) count: usize,
+    /// Clock-LRU hand sweeping `slots` for O(1) amortized eviction without `Vec::remove(0)` shifts.
+    pub(crate) clock_hand: usize,
+    /// Open-addressed 64-entry direct index mapping `hash(style_sig) & 63` to slot index (`WIN32_INDEX_EMPTY` when vacant).
+    pub(crate) index: [u8; WIN32_FONT_INDEX_CAP],
+    /// Fixed stack-inline table of cached `HFONT` handles (`WIN32_FONT_CACHE_SLOTS`).
+    pub(crate) slots: [Win32FontCacheEntry; WIN32_FONT_CACHE_SLOTS],
     /// Reusable `GetGlyphOutlineW` byte scratch buffer eliminating per-glyph allocations.
     pub(crate) raw_buf: Vec<u8>,
 }
@@ -308,6 +411,64 @@ pub(crate) struct FtFaceRec {
     pub(crate) size: *const FtSizeRec,
 }
 
+/// Process-wide single persistent `OnceLock` FreeType 2 library symbol table eliminating double-`dlopen`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[derive(Clone, Copy)]
+pub(crate) struct FreeTypeLib {
+    /// Non-zero `dlopen` handle address retained for process lifetime.
+    pub(crate) handle_addr: usize,
+    /// Resolved `FT_Init_FreeType` function pointer.
+    pub(crate) init: FtInitFreeTypeFn,
+    /// Resolved `FT_Done_FreeType` function pointer.
+    pub(crate) done: FtDoneFreeTypeFn,
+    /// Resolved `FT_New_Face` function pointer.
+    pub(crate) new_face: FtNewFaceFn,
+    /// Optional resolved `FT_Done_Face` function pointer for clean face release on `Drop`.
+    pub(crate) done_face: Option<FtDoneFaceFn>,
+    /// Resolved `FT_Set_Pixel_Sizes` function pointer.
+    pub(crate) set_pixel_sizes: FtSetPixelSizesFn,
+    /// Resolved `FT_Get_Char_Index` function pointer.
+    pub(crate) get_char_index: FtGetCharIndexFn,
+    /// Resolved `FT_Load_Glyph` function pointer.
+    pub(crate) load_glyph: FtLoadGlyphFn,
+}
+
+/// Process-wide single persistent Android NDK `libandroid.so` `AFontMatcher` symbol table (API 29+).
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy)]
+pub(crate) struct AndroidFontMatcherLib {
+    /// Non-zero `dlopen` handle address for `libandroid.so`.
+    pub(crate) handle_addr: usize,
+    /// Resolved `AFontMatcher_create` function pointer.
+    pub(crate) create: AFontMatcherCreateFn,
+    /// Resolved `AFontMatcher_destroy` function pointer.
+    pub(crate) destroy: AFontMatcherDestroyFn,
+    /// Resolved `AFontMatcher_setStyle` function pointer.
+    pub(crate) set_style: AFontMatcherSetStyleFn,
+    /// Resolved `AFontMatcher_match` function pointer.
+    pub(crate) match_font: AFontMatcherMatchFn,
+    /// Resolved `AFont_getFontFilePath` function pointer.
+    pub(crate) font_file_path: AFontGetFilePathFn,
+    /// Resolved `AFont_getCollectionIndex` function pointer.
+    pub(crate) collection_index: AFontGetCollectionIndexFn,
+    /// Resolved `AFont_close` function pointer.
+    pub(crate) font_close: AFontCloseFn,
+}
+
+/// Cached Android NDK `AFontMatcher`-resolved FreeType fallback face slot keyed by `(path_hash, collection_index)`.
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy)]
+pub(crate) struct FtAndroidFallbackFace {
+    /// 64-bit FNV-1a hash of the matched font file path (`0` when empty).
+    pub(crate) path_hash: u64,
+    /// TTC collection face index returned by `AFont_getCollectionIndex`.
+    pub(crate) collection_index: u32,
+    /// Second-chance Clock-LRU reference bit.
+    pub(crate) referenced: bool,
+    /// Opened FreeType face and last applied pixel size.
+    pub(crate) slot: FtLazyFace,
+}
+
 /// Lazily loaded FreeType face slot tracking probe state and most recently applied pixel size.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[derive(Clone, Copy)]
@@ -320,14 +481,18 @@ pub(crate) struct FtLazyFace {
     pub(crate) last_size_px: u32,
 }
 
-/// Dynamically loaded FreeType 2 runtime holding the primary face and lazily resolved style/CJK fallback faces.
+/// Per-thread FreeType 2 runtime borrowing the persistent `OnceLock` library and lazily opening faces on demand.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) struct FreeTypeRuntime {
     /// Initialized `FT_Library` handle retained for on-demand `FT_New_Face` calls.
     pub(crate) library: *mut c_void,
+    /// Resolved `FT_Done_FreeType` function pointer invoked on `Drop`.
+    pub(crate) done: FtDoneFreeTypeFn,
     /// Resolved `FT_New_Face` function pointer for lazy style and CJK fallback face opening.
     pub(crate) new_face: FtNewFaceFn,
-    /// Primary regular Latin face opened on cold initialization.
+    /// Optional resolved `FT_Done_Face` function pointer invoked on eviction and `Drop`.
+    pub(crate) done_face: Option<FtDoneFaceFn>,
+    /// Lazily opened primary regular UI sans face (bound on first glyph miss, never on startup).
     pub(crate) regular: FtLazyFace,
     /// Lazily opened bold sans face (opened only on first bold glyph).
     pub(crate) bold: FtLazyFace,
@@ -343,19 +508,44 @@ pub(crate) struct FreeTypeRuntime {
     pub(crate) get_char_index: FtGetCharIndexFn,
     /// Resolved `FT_Load_Glyph` function pointer.
     pub(crate) load_glyph: FtLoadGlyphFn,
+    /// Lazily created Android NDK `AFontMatcher` handle (null on API < 29).
+    #[cfg(target_os = "android")]
+    pub(crate) matcher: *mut c_void,
+    /// Bounded Clock-LRU table of Android `AFontMatcher`-resolved fallback FreeType faces.
+    #[cfg(target_os = "android")]
+    pub(crate) android_fallbacks: [FtAndroidFallbackFace; ANDROID_FALLBACK_CACHE_SLOTS],
+    /// Clock eviction cursor for `android_fallbacks`.
+    #[cfg(target_os = "android")]
+    pub(crate) android_fallback_hand: usize,
 }
 
-/// Thread-local reusable offscreen `<canvas>` and 2D context for Web glyph rasterization.
+/// Thread-local reusable offscreen `<canvas>` surfaces and pre-cached CSS font strings for zero-churn Web glyph rasterization.
 #[cfg(target_arch = "wasm32")]
 pub(crate) struct WebFontScratch {
-    /// Lazily created offscreen canvas element.
-    pub(crate) canvas: Option<HtmlCanvasElement>,
-    /// Cached 2D rendering context bound to `canvas`.
-    pub(crate) ctx2d: Option<CanvasRenderingContext2d>,
-    /// Current allocated canvas pixel width.
-    pub(crate) width: u32,
-    /// Current allocated canvas pixel height.
-    pub(crate) height: u32,
-    /// Last CSS `font` string applied to `ctx2d`.
-    pub(crate) last_font: String,
+    /// Persistent CPU-backed (`willReadFrequently: true`) strip `<canvas>` for `<= 1` readback/frame software fallback.
+    pub(crate) readback_canvas: Option<HtmlCanvasElement>,
+    /// Cached 2D context bound to `readback_canvas`.
+    pub(crate) readback_ctx2d: Option<CanvasRenderingContext2d>,
+    /// Current allocated pixel width of `readback_canvas`.
+    pub(crate) readback_width: u32,
+    /// Current allocated pixel height of `readback_canvas`.
+    pub(crate) readback_height: u32,
+    /// Most recently applied packed `style_sig` on `readback_ctx2d` (`u32::MAX` when unset).
+    pub(crate) readback_last_sig: u32,
+    /// Persistent GPU-resident strip `<canvas>` for zero-readback WebGL2 `texSubImage2D` / WebGPU `copyExternalImageToTexture`.
+    pub(crate) gpu_canvas: Option<HtmlCanvasElement>,
+    /// Cached 2D context bound to `gpu_canvas`.
+    pub(crate) gpu_ctx2d: Option<CanvasRenderingContext2d>,
+    /// Current allocated pixel width of `gpu_canvas`.
+    pub(crate) gpu_width: u32,
+    /// Current allocated pixel height of `gpu_canvas`.
+    pub(crate) gpu_height: u32,
+    /// Most recently applied packed `style_sig` on `gpu_ctx2d` (`u32::MAX` when unset).
+    pub(crate) gpu_last_sig: u32,
+    /// Pre-cached CSS `font` strings keyed by `style_sig`, eliminating per-glyph `format!` allocations.
+    pub(crate) css_cache: WebCssFontCache,
+    /// Cumulative `getImageData` readbacks executed on the software fallback path.
+    pub(crate) total_readbacks: u64,
+    /// Cumulative zero-readback GPU strip batches prepared for WebGL2/WebGPU upload.
+    pub(crate) total_gpu_strip_batches: u64,
 }

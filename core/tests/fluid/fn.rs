@@ -1,0 +1,393 @@
+use super::*;
+
+#[test]
+fn device_motion_sample_orientation_transforms_and_system_event_signal_pipeline() {
+    reset_reactive_runtime();
+    let upright_0: DeviceMotionSample = DeviceMotionSample::from_device_axes(
+        [0.0, -STANDARD_GRAVITY_MPS2, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.25],
+        0,
+        1_000,
+    );
+    assert!(upright_0.get_gravity_x().abs() < 1.0e-3);
+    assert!((upright_0.get_gravity_y() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
+    assert!((upright_0.get_gyro_z() - 1.25).abs() < 1.0e-3);
+    assert!(upright_0.get_sensor_active());
+    let upright_90: DeviceMotionSample = DeviceMotionSample::from_device_axes(
+        [-STANDARD_GRAVITY_MPS2, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, -2.0],
+        90,
+        2_000,
+    );
+    assert!(upright_90.get_gravity_x().abs() < 1.0e-3);
+    assert!((upright_90.get_gravity_y() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
+    let upright_180: DeviceMotionSample = DeviceMotionSample::from_device_axes(
+        [0.0, STANDARD_GRAVITY_MPS2, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        180,
+        3_000,
+    );
+    assert!(upright_180.get_gravity_x().abs() < 1.0e-3);
+    assert!((upright_180.get_gravity_y() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
+    let upright_270: DeviceMotionSample = DeviceMotionSample::from_device_axes(
+        [STANDARD_GRAVITY_MPS2, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        270,
+        4_000,
+    );
+    assert!(upright_270.get_gravity_x().abs() < 1.0e-3);
+    assert!((upright_270.get_gravity_y() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
+    let mut norm: SystemEventNormalizer = SystemEventNormalizer::new();
+    let noisy: DeviceMotionSample = DeviceMotionSample::from_vectors(
+        [f32::NAN, 999.0, f32::INFINITY],
+        [-500.0, 2.0, 0.0],
+        [0.0, 0.0, 99.0],
+        [0.0, 0.0, 0.0],
+        5_000,
+        true,
+    );
+    let first_out: Vec<SystemEvent> = norm.normalize(SystemEvent::DeviceMotion(noisy));
+    assert_eq!(first_out.len(), 1);
+    let second_out: Vec<SystemEvent> = norm.normalize(SystemEvent::DeviceMotion(noisy));
+    assert_eq!(second_out.len(), 1);
+    if let SystemEvent::DeviceMotion(clean) = first_out[0] {
+        assert!(clean.get_gravity_x().is_finite());
+        assert!(clean.get_gravity_y() <= 120.0);
+        assert!(clean.get_gyro_z() <= 40.0);
+    } else {
+        panic!("expected DeviceMotion event");
+    }
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(320, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let observed_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let obs_clone: Rc<Cell<u32>> = observed_count.clone();
+    let motion_sig: Rc<RefCell<Option<Signal<DeviceMotionSample>>>> = Rc::new(RefCell::new(None));
+    let sig_clone: Rc<RefCell<Option<Signal<DeviceMotionSample>>>> = motion_sig.clone();
+    let _: NodeId = app.mount(move || {
+        let sig: Signal<DeviceMotionSample> = use_device_motion();
+        *sig_clone.borrow_mut() = Some(sig);
+        let _: SystemEventSubscription = on_device_motion(move |_: DeviceMotionSample| {
+            obs_clone.set(obs_clone.get() + 1);
+        });
+        current_context().view(Style::default())
+    });
+    let tilt_right: DeviceMotionSample = DeviceMotionSample::from_vectors(
+        [STANDARD_GRAVITY_MPS2, 0.0, 0.0],
+        [1.5, -0.5, 0.0],
+        [0.0, 0.0, 2.5],
+        [0.0, FRAC_PI_2, 0.0],
+        10_000,
+        true,
+    );
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(tilt_right)));
+    assert_eq!(observed_count.get(), 1);
+    let sig_val: DeviceMotionSample = motion_sig.borrow().unwrap().get_untracked();
+    assert!((sig_val.get_gravity_x() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
+    assert!(sig_val.get_sensor_active());
+    assert!((latest_device_motion().get_gravity_x() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
+}
+
+#[test]
+fn fluid_hydrostatic_equilibrium_and_volume_conservation_across_all_gravity_orientations() {
+    let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
+    let initial_particles: usize = solver.get_particle_count();
+    assert!(initial_particles >= 300);
+    let w: f32 = solver.get_config().get_vessel_width_m();
+    let h: f32 = solver.get_config().get_vessel_height_m();
+    let dt: f32 = 1.0 / 60.0;
+    let upright: DeviceMotionSample =
+        DeviceMotionSample::from_gravity(0.0, STANDARD_GRAVITY_MPS2, 0.0);
+    for _ in 0..75 {
+        solver.apply_device_motion(upright, dt);
+        solver.step(dt);
+    }
+    assert_eq!(solver.get_particle_count(), initial_particles);
+    assert!(!solver.has_invalid_or_escaped_state());
+    let (_, cy_up): (f32, f32) = solver.center_of_mass();
+    assert!(
+        cy_up > h * 0.62,
+        "upright COM y={cy_up} expected > {}",
+        h * 0.62
+    );
+    let right_90: DeviceMotionSample =
+        DeviceMotionSample::from_gravity(STANDARD_GRAVITY_MPS2, 0.0, 0.0);
+    for _ in 0..95 {
+        solver.apply_device_motion(right_90, dt);
+        solver.step(dt);
+    }
+    assert_eq!(solver.get_particle_count(), initial_particles);
+    assert!(!solver.has_invalid_or_escaped_state());
+    let (cx_right, _): (f32, f32) = solver.center_of_mass();
+    assert!(
+        cx_right > w * 0.62,
+        "right-90 COM x={cx_right} expected > {}",
+        w * 0.62
+    );
+    let left_90: DeviceMotionSample =
+        DeviceMotionSample::from_gravity(-STANDARD_GRAVITY_MPS2, 0.0, 0.0);
+    for _ in 0..105 {
+        solver.apply_device_motion(left_90, dt);
+        solver.step(dt);
+    }
+    assert_eq!(solver.get_particle_count(), initial_particles);
+    assert!(!solver.has_invalid_or_escaped_state());
+    let (cx_left, _): (f32, f32) = solver.center_of_mass();
+    assert!(
+        cx_left < w * 0.38,
+        "left-90 COM x={cx_left} expected < {}",
+        w * 0.38
+    );
+    let inverted: DeviceMotionSample =
+        DeviceMotionSample::from_gravity(0.0, -STANDARD_GRAVITY_MPS2, 0.0);
+    for _ in 0..105 {
+        solver.apply_device_motion(inverted, dt);
+        solver.step(dt);
+    }
+    assert_eq!(solver.get_particle_count(), initial_particles);
+    assert!(!solver.has_invalid_or_escaped_state());
+    let (_, cy_inv): (f32, f32) = solver.center_of_mass();
+    assert!(
+        cy_inv < h * 0.38,
+        "inverted COM y={cy_inv} expected < {}",
+        h * 0.38
+    );
+}
+
+#[test]
+fn fluid_rotational_slosh_and_linear_shake_produce_kinetic_energy_and_wave_tilt() {
+    let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
+    let dt: f32 = 1.0 / 60.0;
+    let calm: DeviceMotionSample =
+        DeviceMotionSample::from_gravity(0.0, STANDARD_GRAVITY_MPS2, 0.0);
+    for _ in 0..90 {
+        solver.apply_device_motion(calm, dt);
+        solver.step(dt);
+    }
+    let calm_ke: f32 = solver.get_kinetic_energy_mj();
+    let mut peak_ke: f32 = 0.0;
+    let mut peak_wave: f32 = 0.0;
+    let mut max_bubbles: usize = 0;
+    for step_idx in 0..24 {
+        let phase: f32 = (step_idx as f32) * 0.35;
+        let sample: DeviceMotionSample = DeviceMotionSample::from_vectors(
+            [
+                STANDARD_GRAVITY_MPS2 * 0.30 * phase.sin(),
+                STANDARD_GRAVITY_MPS2 * 0.95,
+                0.0,
+            ],
+            [18.0 * phase.cos(), -8.0 * phase.sin(), 0.0],
+            [0.0, 0.0, 7.5 * phase.cos()],
+            [0.0, 0.30 * phase.sin(), 0.0],
+            (step_idx as u64) * 16_666_667,
+            true,
+        );
+        solver.apply_device_motion(sample, dt);
+        solver.step(dt);
+        peak_ke = peak_ke.max(solver.get_kinetic_energy_mj());
+        peak_wave = peak_wave.max(solver.get_peak_wave_height_m());
+        max_bubbles = max_bubbles.max(solver.get_bubble_count());
+    }
+    assert!(!solver.has_invalid_or_escaped_state());
+    assert!(
+        peak_ke > calm_ke + 15.0,
+        "expected strong kinetic energy excitation: calm={calm_ke}, peak={peak_ke}"
+    );
+    assert!(
+        peak_wave > 0.002,
+        "expected measurable wave crest elevation: peak_wave={peak_wave}"
+    );
+    assert!(
+        max_bubbles > 0,
+        "expected energetic slosh to entrain foam/bubbles"
+    );
+    solver.apply_shake_impulse(20.0, -12.0);
+    solver.apply_stir_impulse(0.5, 0.72, 1.4, -0.6);
+    solver.step(dt);
+    assert!(!solver.has_invalid_or_escaped_state());
+}
+
+#[test]
+fn fluid_archimedes_buoyancy_lifts_floating_bodies_opposite_gravity() {
+    let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
+    let h: f32 = solver.get_config().get_vessel_height_m();
+    let dt: f32 = 1.0 / 60.0;
+    let start_deep_y: f32 = h * 0.84;
+    solver.get_mut_buoyant_bodies()[0].set_y(start_deep_y);
+    solver.get_mut_buoyant_bodies()[0].set_vy(0.0);
+    let upright: DeviceMotionSample =
+        DeviceMotionSample::from_gravity(0.0, STANDARD_GRAVITY_MPS2, 0.0);
+    for _ in 0..110 {
+        solver.apply_device_motion(upright, dt);
+        solver.step(dt);
+    }
+    assert!(!solver.has_invalid_or_escaped_state());
+    let orb: BuoyantBody = solver.get_buoyant_bodies()[0];
+    let ice: BuoyantBody = solver.get_buoyant_bodies()[1];
+    assert!(
+        orb.get_y() < start_deep_y - h * 0.14,
+        "buoyant orb failed to rise: start={start_deep_y}, final={}",
+        orb.get_y()
+    );
+    assert!(
+        orb.get_submerged_fraction() > 0.05 && orb.get_submerged_fraction() < 0.92,
+        "orb should float near free surface: f_sub={}",
+        orb.get_submerged_fraction()
+    );
+    assert!(
+        ice.get_y() >= orb.get_y() - 0.005,
+        "denser ice cube should sit at or deeper than light orb: orb_y={}, ice_y={}",
+        orb.get_y(),
+        ice.get_y()
+    );
+    let right_90: DeviceMotionSample =
+        DeviceMotionSample::from_gravity(STANDARD_GRAVITY_MPS2, 0.0, 0.0);
+    for _ in 0..120 {
+        solver.apply_device_motion(right_90, dt);
+        solver.step(dt);
+    }
+    let (com_x, _): (f32, f32) = solver.center_of_mass();
+    let orb_after_rot: BuoyantBody = solver.get_buoyant_bodies()[0];
+    assert!(
+        orb_after_rot.get_x() < com_x + 0.015,
+        "orb should float on upper side opposite +x gravity: orb_x={}, com_x={com_x}",
+        orb_after_rot.get_x()
+    );
+}
+
+#[test]
+fn fluid_optical_renderer_refracts_caustics_resizes_and_supports_fullscreen_via_game_host() {
+    reset_reactive_runtime();
+    let mut scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let input: InputState = InputState::default();
+    scene.apply_shake_impulse(14.0, -6.0);
+    for _ in 0..30 {
+        scene.fixed_update(1.0 / 60.0, &input);
+    }
+    let lease_small: PooledFrameLease = scene.render_to_pooled_frame(360, 480, 1.0).unwrap();
+    let sw: usize = lease_small.get_width() as usize;
+    let sh: usize = lease_small.get_height() as usize;
+    let pixels: &[u8] = lease_small.as_slice();
+    assert_eq!(pixels.len(), sw * sh * 4);
+    let mut air_blue_sum: u64 = 0;
+    let mut air_count: u64 = 0;
+    let mut water_blue_sum: u64 = 0;
+    let mut water_red_sum: u64 = 0;
+    let mut water_count: u64 = 0;
+    let mut unique_luma: HashSet<u8> = HashSet::new();
+    for y in (sh / 8)..(sh / 4) {
+        for x in (sw / 5)..(sw * 4 / 5) {
+            let idx: usize = (y * sw + x) * 4;
+            assert_eq!(pixels[idx + 3], 255);
+            air_blue_sum += pixels[idx + 2] as u64;
+            air_count += 1;
+        }
+    }
+    for y in (sh * 5 / 8)..(sh * 7 / 8) {
+        for x in (sw / 5)..(sw * 4 / 5) {
+            let idx: usize = (y * sw + x) * 4;
+            assert_eq!(pixels[idx + 3], 255);
+            water_red_sum += pixels[idx] as u64;
+            water_blue_sum += pixels[idx + 2] as u64;
+            water_count += 1;
+            let luma: u8 =
+                ((pixels[idx] as u16 + pixels[idx + 1] as u16 + pixels[idx + 2] as u16) / 3) as u8;
+            let _: bool = unique_luma.insert(luma);
+        }
+    }
+    let air_blue_avg: f32 = (air_blue_sum as f32) / (air_count.max(1) as f32);
+    let water_blue_avg: f32 = (water_blue_sum as f32) / (water_count.max(1) as f32);
+    let water_red_avg: f32 = (water_red_sum as f32) / (water_count.max(1) as f32);
+    assert!(
+        water_blue_avg > air_blue_avg + 15.0,
+        "water should show rich aqua/sapphire Beer-Lambert tint vs air: water_b={water_blue_avg}, air_b={air_blue_avg}"
+    );
+    assert!(
+        water_blue_avg > water_red_avg + 20.0,
+        "Beer-Lambert red absorption must make blue dominate red in water: b={water_blue_avg}, r={water_red_avg}"
+    );
+    assert!(
+        unique_luma.len() > 24,
+        "water should have rich refracted/caustic/specular shading variation, got {} unique lumas",
+        unique_luma.len()
+    );
+    lease_small.release_now();
+    let lease_full: PooledFrameLease = scene.render_to_pooled_frame(1440, 900, 1.0).unwrap();
+    assert!(lease_full.get_width() >= 320 && lease_full.get_height() >= 200);
+    assert_eq!(
+        lease_full.as_slice().len(),
+        (lease_full.get_width() as usize) * (lease_full.get_height() as usize) * 4
+    );
+    lease_full.release_now();
+    let lease_portrait: PooledFrameLease = scene.render_to_pooled_frame(360, 480, 0.5).unwrap();
+    assert!(lease_portrait.get_height() > lease_portrait.get_width());
+    lease_portrait.release_now();
+    scene.set_fill_ratio(0.65);
+    scene.set_viscosity(1.8);
+    scene.set_surface_tension(1.4);
+    scene.set_buoyant_bodies_enabled(false);
+    assert_eq!(scene.stats().get_buoyant_body_count(), 0);
+    scene.set_buoyant_bodies_enabled(true);
+    assert_eq!(scene.stats().get_buoyant_body_count(), 2);
+    scene.rotate_container_by(0.45);
+    scene.set_virtual_tilt(0.35, 0.15);
+    scene.reset_water();
+    assert!(!scene.has_invalid_or_escaped_state());
+    let host: GameEngineHost = GameEngineHost::new(scene.clone(), 1.0 / 60.0);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 400).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let host_mount: GameEngineHost = host.clone();
+    let _: NodeId = app.mount(move || {
+        host_mount.mount_viewport(
+            Style::default()
+                .width(Length::Px(640.0))
+                .height(Length::Px(400.0)),
+        )
+    });
+    app.attach_game_host(host);
+    let frame_stats: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(frame_stats.get_pixels_shaded() > 0);
+    let live: GyroLiquidStats = scene.stats();
+    assert!(live.get_render_width() > 0 && live.get_render_height() > 0);
+    assert!(live.get_particle_count() >= 300);
+}
+
+#[test]
+fn fluid_steady_state_performance_and_stability() {
+    let mut scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let input: InputState = InputState::default();
+    scene.apply_shake_impulse(12.0, -5.0);
+    for _ in 0..8 {
+        scene.fixed_update(1.0 / 60.0, &input);
+        if let Some(lease) = scene.render_to_pooled_frame(640, 400, 1.0) {
+            lease.release_now();
+        }
+    }
+    let mut total_sim_ms: f32 = 0.0;
+    let mut total_render_ms: f32 = 0.0;
+    let frames: u32 = 24;
+    for _ in 0..frames {
+        scene.fixed_update(1.0 / 60.0, &input);
+        if let Some(lease) = scene.render_to_pooled_frame(640, 400, 1.0) {
+            lease.release_now();
+        }
+        let st: GyroLiquidStats = scene.stats();
+        total_sim_ms += st.get_sim_time_ms();
+        total_render_ms += st.get_render_time_ms();
+    }
+    let avg_sim_ms: f32 = total_sim_ms / (frames as f32);
+    let avg_render_ms: f32 = total_render_ms / (frames as f32);
+    assert!(!scene.has_invalid_or_escaped_state());
+    assert!(avg_sim_ms.is_finite() && avg_sim_ms >= 0.0);
+    assert!(avg_render_ms.is_finite() && avg_render_ms >= 0.0);
+    assert!(scene.stats().get_render_width() <= FLUID_RENDER_MAX_DIM);
+}

@@ -6,6 +6,12 @@ pub(crate) const FNV1A_OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
 /// 64-bit FNV-1a prime multiplier.
 pub(crate) const FNV1A_PRIME: u64 = 0x0000_0100_0000_01B3;
 
+/// Tile width in pixels for deterministic incremental framebuffer hashing (`128 px = 512 bytes = 4 x 128B blocks`).
+pub(crate) const FB_HASH_TILE_W: u32 = 128;
+
+/// Tile height in pixels for deterministic incremental framebuffer hashing (`16 rows = 8 KiB per full tile`).
+pub(crate) const FB_HASH_TILE_H: u32 = 16;
+
 /// Compile-time 1 KB lookup table converting sRGB `u8` channels into gamma-2.0 linear light.
 pub(crate) const SRGB_TO_LIN_LUT: [f32; 256] = build_srgb_to_lin_lut();
 

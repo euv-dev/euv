@@ -1,6 +1,6 @@
 use super::*;
 
-/// Core layout solver and hit-testing operations for `LayoutEngine`.
+/// Core layout solver, split cache management, and spatial hit-testing operations for `LayoutEngine`.
 impl LayoutEngine {
     /// Computes layout for the entire `tree` within `viewport`, skipping clean cached subtrees.
     ///
@@ -23,6 +23,9 @@ impl LayoutEngine {
         *track_damage = false;
         *damage_fallback = LAYOUT_FALLBACK_NONE;
         layout_snapshots.clear();
+        if layout_snapshots.capacity() < DIRTY_PAINT_FULL_THRESHOLD {
+            layout_snapshots.reserve(DIRTY_PAINT_FULL_THRESHOLD);
+        }
         self.compute_inner(tree, viewport)
     }
 
@@ -49,11 +52,13 @@ impl LayoutEngine {
                 track_damage,
                 damage_fallback,
                 layout_snapshots,
+                split_cache,
                 ..
             } = self;
             *track_damage = true;
             *damage_fallback = LAYOUT_FALLBACK_NONE;
             layout_snapshots.clear();
+            split_cache.begin_snapshot_pass();
         }
         let stats: LayoutStats = self.compute_inner(tree, viewport);
         let fallback_after: u8 = {
@@ -160,19 +165,38 @@ impl LayoutEngine {
         let root_id: NodeId = tree.get_root();
         let space: AvailableSpace = AvailableSpace::root(viewport);
         let mut stats: LayoutStats = LayoutStats::default();
+        {
+            let Self {
+                split_cache,
+                last_split_stats,
+                ..
+            } = self;
+            split_cache.begin_pass();
+            *last_split_stats = SplitCacheStats::default();
+        }
         self.get_mut_children_scratch().clear();
         self.get_mut_flow_scratch().clear();
         self.get_mut_abs_scratch().clear();
         self.get_mut_flex_items_scratch().clear();
         self.get_mut_flex_lines_scratch().clear();
         self.get_mut_translate_scratch().clear();
-        self.layout_node(tree, root_id, space, &mut stats);
+        let _: (Size, u8, f32) = self.layout_node_mode(
+            tree,
+            root_id,
+            space,
+            LayoutRunMode::PerformLayout,
+            &mut stats,
+        );
         debug_assert!(self.get_children_scratch().is_empty());
         debug_assert!(self.get_flow_scratch().is_empty());
         debug_assert!(self.get_abs_scratch().is_empty());
         debug_assert!(self.get_flex_items_scratch().is_empty());
         debug_assert!(self.get_flex_lines_scratch().is_empty());
         debug_assert!(self.get_mut_translate_scratch().is_empty());
+        {
+            let Self { split_cache, .. } = self;
+            split_cache.mark_synced(root_id, tree.get_revision());
+        }
         self.set_last_stats(stats);
         let invalidations: u64 = tree.get_layout_invalidations();
         let changed_now: u64 = stats.get_nodes_changed() as u64;
@@ -213,7 +237,77 @@ impl LayoutEngine {
         self.set_telemetry(LayoutTelemetry::default());
     }
 
-    /// Records the first pre-layout geometry snapshot of `node_id` when surgical damage tracking is active.
+    /// Returns per-pass split measure/final layout cache and interval text cache diagnostics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout engine reference.
+    ///
+    /// # Returns
+    ///
+    /// - `SplitCacheStats` - Split cache hit/miss diagnostics from the most recent layout pass.
+    #[must_use]
+    pub fn split_cache_stats(&self) -> SplitCacheStats {
+        let Self {
+            last_split_stats, ..
+        } = self;
+        *last_split_stats
+    }
+
+    /// Returns the cached spatial `subtree_bounds` computed for `node_id`, if valid.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout engine reference.
+    /// - `NodeId` - Target scene node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Cached subtree visual/interactive bounding box in root logical coordinates.
+    #[must_use]
+    pub fn subtree_bounds(&self, node_id: NodeId) -> Option<Rect> {
+        let Self { split_cache, .. } = self;
+        split_cache.subtree_bounds_for(node_id)
+    }
+
+    /// Performs zero-allocation spatial hit-testing accelerated by cached `subtree_bounds` and `has_nonzero_z_child`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout engine reference owning the spatial cache.
+    /// - `&SceneTree` - Retained scene tree after layout.
+    /// - `Point` - Logical pointer coordinates in root space.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Topmost matching node handle, if any.
+    #[must_use]
+    pub fn hit_test(&self, tree: &SceneTree, point: Point) -> Option<NodeId> {
+        let mut visited: usize = 0;
+        let Self { split_cache, .. } = self;
+        hit_test_with_cache(tree, point, Some(split_cache), &mut visited)
+    }
+
+    /// Performs zero-allocation spatial hit-testing and also returns the number of inspected scene nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout engine reference owning the spatial cache.
+    /// - `&SceneTree` - Retained scene tree after layout.
+    /// - `Point` - Logical pointer coordinates in root space.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<NodeId>, usize)` - Pair of `(topmost_hit, nodes_visited)`.
+    #[must_use]
+    pub fn hit_test_with_visited(&self, tree: &SceneTree, point: Point) -> (Option<NodeId>, usize) {
+        let mut visited: usize = 0;
+        let Self { split_cache, .. } = self;
+        let hit: Option<NodeId> = hit_test_with_cache(tree, point, Some(split_cache), &mut visited);
+        (hit, visited)
+    }
+
+    /// Records the first pre-layout geometry snapshot of `node_id` in O(1) using generation-stamped deduplication.
     ///
     /// # Arguments
     ///
@@ -226,15 +320,13 @@ impl LayoutEngine {
             track_damage,
             damage_fallback,
             layout_snapshots,
+            split_cache,
             ..
         } = self;
         if !*track_damage || *damage_fallback != LAYOUT_FALLBACK_NONE {
             return;
         }
-        if layout_snapshots
-            .iter()
-            .any(|snap: &LayoutNodeSnapshot| snap.id == node_id)
-        {
+        if split_cache.is_snapshot_seen(node_id) {
             return;
         }
         if layout_snapshots.len() >= DIRTY_PAINT_FULL_THRESHOLD {
@@ -260,6 +352,7 @@ impl LayoutEngine {
             } else {
                 (false, Rect::default())
             };
+        split_cache.mark_snapshot_seen(node_id);
         layout_snapshots.push(LayoutNodeSnapshot {
             id: node_id,
             old_bounds,
@@ -288,6 +381,20 @@ impl LayoutEngine {
             && (a.get_height() - b.get_height()).abs() <= 0.001
     }
 
+    /// Returns `true` when `length` depends on the root viewport dimensions (`vw` or `vh`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Length` - Length value to classify.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `length` is `Length::ViewportWidth` or `Length::ViewportHeight`.
+    #[inline(always)]
+    fn is_viewport_length(length: Length) -> bool {
+        matches!(length, Length::ViewportWidth(_)) || matches!(length, Length::ViewportHeight(_))
+    }
+
     /// Returns `true` when two layout sizes are equal within subpixel tolerance.
     ///
     /// # Arguments
@@ -304,76 +411,196 @@ impl LayoutEngine {
             && (a.get_height() - b.get_height()).abs() <= 0.001
     }
 
-    /// Measures text bounding dimensions through the bounded `TextSizeCache`, delegating misses to `TextMeasurer::measure_size`.
+    /// Measures text bounding dimensions via per-node cached 128-bit hashes and the interval-aware `TextSizeCache`.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable layout engine reference.
+    /// - `NodeId` - Target text or input node handle.
     /// - `&str` - UTF-8 text content to measure.
     /// - `TextStyle` - Active typography style.
     /// - `Option<f32>` - Optional maximum wrap width in logical pixels.
+    /// - `bool` - Whether `DIRTY_TEXT` is set on the node.
     ///
     /// # Returns
     ///
-    /// - `Size` - Exact measured bounding dimensions.
-    fn measure_text_cached(
+    /// - `TextSizeMeasurement` - Exact measured bounding dimensions and wrap-interval metadata.
+    fn measure_node_text_cached(
         &mut self,
+        node_id: NodeId,
         text: &str,
         style: TextStyle,
         max_width: Option<f32>,
-    ) -> Size {
+        dirty_text: bool,
+    ) -> TextSizeMeasurement {
         let measurer: DeterministicTextMeasurer = self.get_measurer();
-        self.get_mut_text_size_cache().get_or_measure(
+        let Self {
+            text_size_cache,
+            split_cache,
+            last_split_stats,
+            ..
+        } = self;
+        let Some((hash_a, hash_b, text_len, reused_hash)) =
+            split_cache.text_hash_for_node(node_id, text, dirty_text)
+        else {
+            let measured: Size = measurer.measure_size(text, style, max_width);
+            return TextSizeMeasurement {
+                size: measured,
+                unwrapped: false,
+                max_content_w: f32::INFINITY,
+                cache_hit: false,
+            };
+        };
+        if reused_hash {
+            last_split_stats.text_hash_reuses = last_split_stats.text_hash_reuses.saturating_add(1);
+        }
+        let result: TextSizeMeasurement = text_size_cache.get_or_measure_hashed(
             text,
+            (hash_a, hash_b, text_len),
             style,
             max_width,
             |raw: &str, text_style: TextStyle, limit: Option<f32>| {
                 measurer.measure_size(raw, text_style, limit)
             },
-        )
+        );
+        if result.cache_hit {
+            last_split_stats.text_interval_hits =
+                last_split_stats.text_interval_hits.saturating_add(1);
+        }
+        result
     }
 
-    /// Performs recursive layout on `node_id` with O(1) clean-subtree caching.
+    /// Computes or retrieves cached layout for `node_id` in either `ComputeSize` (measure) or `PerformLayout` (final) mode.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable layout engine reference.
     /// - `&mut SceneTree` - Mutable scene tree.
-    /// - `NodeId` - Node handle to compute.
+    /// - `NodeId` - Node handle to measure or lay out.
     /// - `AvailableSpace` - Parent space constraint and origin.
+    /// - `LayoutRunMode` - `ComputeSize` probe vs `PerformLayout` placement mode.
     /// - `&mut LayoutStats` - Mutable telemetry counters.
     ///
     /// # Returns
     ///
-    /// - `Size` - Computed border-box dimensions of `node_id`.
-    fn layout_node(
+    /// - `(Size, u8, f32)` - Computed border-box size, dependency mask (`LAYOUT_DEP_*`), and invariant `min_avail_w`.
+    fn layout_node_mode(
         &mut self,
         tree: &mut SceneTree,
         node_id: NodeId,
         space: AvailableSpace,
+        mode: LayoutRunMode,
         stats: &mut LayoutStats,
-    ) -> Size {
-        let Some(node) = tree.get_node(node_id) else {
-            return Size::default();
+    ) -> (Size, u8, f32) {
+        let is_dirty: bool = match tree.get_node(node_id) {
+            Some(node) => node.get_dirty().intersects(DIRTY_LAYOUT_PASS_MASK),
+            None => return (Size::default(), LAYOUT_DEP_NONE, 0.0),
         };
-        if !node.get_dirty().intersects(DIRTY_LAYOUT_PASS_MASK)
-            && let Some(prev_space) = node.cached_constraint()
-            && prev_space.can_reuse(space)
-        {
-            let prev_bounds: Rect = node.get_layout_box().get_bounds();
-            let cached_size: Size = Size::new(prev_bounds.get_width(), prev_bounds.get_height());
-            if !prev_space.same_origin(space) {
-                let dx: f32 = space.get_origin_x() - prev_space.get_origin_x();
-                let dy: f32 = space.get_origin_y() - prev_space.get_origin_y();
-                self.translate_subtree(tree, node_id, dx, dy);
-                if dx.abs() > 0.001 || dy.abs() > 0.001 {
-                    stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
+        let (slot_idx, content_gen): (usize, u32) = {
+            let Self { split_cache, .. } = self;
+            split_cache.prepare_node(node_id, is_dirty)
+        };
+        if mode == LayoutRunMode::ComputeSize {
+            let measure_hit: Option<(Size, u8, f32)> = {
+                let Self { split_cache, .. } = self;
+                split_cache.lookup_measure(slot_idx, space, content_gen)
+            };
+            if let Some(hit) = measure_hit {
+                let Self {
+                    last_split_stats, ..
+                } = self;
+                last_split_stats.measure_hits = last_split_stats.measure_hits.saturating_add(1);
+                stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
+                return hit;
+            }
+            if !is_dirty {
+                let final_hit: Option<FinalLayoutSlot> = {
+                    let Self { split_cache, .. } = self;
+                    split_cache.lookup_final(slot_idx, content_gen)
+                };
+                if let Some(fslot) = final_hit
+                    && !fslot.hidden
+                    && fslot.space.can_reuse(space)
+                {
+                    let Self {
+                        last_split_stats, ..
+                    } = self;
+                    last_split_stats.measure_hits = last_split_stats.measure_hits.saturating_add(1);
+                    stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
+                    return (fslot.size, fslot.dep_flags, fslot.min_avail_w);
                 }
             }
-            stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
-            return cached_size;
+            {
+                let Self {
+                    last_split_stats, ..
+                } = self;
+                last_split_stats.measure_misses = last_split_stats.measure_misses.saturating_add(1);
+            }
+            stats.set_nodes_computed(stats.get_nodes_computed() + 1);
+        } else {
+            if !is_dirty {
+                let final_hit: Option<FinalLayoutSlot> = {
+                    let Self { split_cache, .. } = self;
+                    split_cache.lookup_final(slot_idx, content_gen)
+                };
+                if let Some(fslot) = final_hit
+                    && fslot.space.can_reuse(space)
+                {
+                    if fslot.hidden {
+                        let Self {
+                            last_split_stats, ..
+                        } = self;
+                        last_split_stats.final_hits = last_split_stats.final_hits.saturating_add(1);
+                        stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
+                        return (Size::default(), LAYOUT_DEP_NONE, 0.0);
+                    }
+                    if !fslot.space.same_origin(space) {
+                        let dx: f32 = space.get_origin_x() - fslot.space.get_origin_x();
+                        let dy: f32 = space.get_origin_y() - fslot.space.get_origin_y();
+                        self.translate_subtree(tree, node_id, dx, dy);
+                        if dx.abs() > 0.001 || dy.abs() > 0.001 {
+                            stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
+                        }
+                    }
+                    if fslot.post_stretched {
+                        let restored_opt: Option<(Rect, Rect, Size)> = {
+                            let Self { split_cache, .. } = self;
+                            split_cache.lookup_final(slot_idx, content_gen).map(
+                                |s: FinalLayoutSlot| (s.bounds, s.content_bounds, s.content_size),
+                            )
+                        };
+                        if let Some((r_bounds, r_content, r_csize)) = restored_opt {
+                            self.record_layout_snapshot(tree, node_id);
+                            if let Some(node) = tree.get_node_mut(node_id) {
+                                node.get_mut_layout_box().set_bounds(r_bounds);
+                                node.get_mut_layout_box().set_content_bounds(r_content);
+                                node.get_mut_layout_box().set_content_size(r_csize);
+                            }
+                            let Self { split_cache, .. } = self;
+                            if let Some(slot_mut) = split_cache.final_slots[slot_idx].as_mut() {
+                                slot_mut.post_stretched = false;
+                            }
+                        }
+                    }
+                    let Self {
+                        last_split_stats, ..
+                    } = self;
+                    last_split_stats.final_hits = last_split_stats.final_hits.saturating_add(1);
+                    stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
+                    return (fslot.size, fslot.dep_flags, fslot.min_avail_w);
+                }
+            }
+            {
+                let Self {
+                    last_split_stats, ..
+                } = self;
+                last_split_stats.final_misses = last_split_stats.final_misses.saturating_add(1);
+            }
+            stats.set_nodes_computed(stats.get_nodes_computed() + 1);
         }
-        stats.set_nodes_computed(stats.get_nodes_computed() + 1);
+        let Some(node) = tree.get_node(node_id) else {
+            return (Size::default(), LAYOUT_DEP_NONE, 0.0);
+        };
         let style_ref: &Style = node.style_ref();
         let Style {
             layout: layout_ref,
@@ -381,68 +608,130 @@ impl LayoutEngine {
             text: text_ref,
         } = style_ref;
         if layout_ref.get_display() == Display::None {
-            let stack_base: usize = self.get_children_scratch().len();
-            self.get_mut_children_scratch().push(node_id);
-            while self.get_children_scratch().len() > stack_base {
-                if let Some(hid) = self.get_mut_children_scratch().pop() {
-                    self.record_layout_snapshot(tree, hid);
-                    if let Some(hidden_node) = tree.get_node_mut(hid) {
-                        let old_b: Rect = hidden_node.get_layout_box().get_bounds();
-                        if !Self::rect_approx_eq(old_b, Rect::default()) {
-                            stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
-                        }
-                        hidden_node.get_mut_layout_box().set_bounds(Rect::default());
-                        hidden_node
-                            .get_mut_layout_box()
-                            .set_content_bounds(Rect::default());
-                        if hid == node_id {
-                            hidden_node.set_last_constraint(Some(space));
-                        } else {
-                            hidden_node.set_last_constraint(None);
-                        }
-                        hidden_node.get_mut_dirty().remove(DIRTY_LAYOUT_PASS_MASK);
-                        self.get_mut_children_scratch()
-                            .extend_from_slice(hidden_node.get_children().as_slice());
-                    }
-                }
+            {
+                let Self {
+                    last_split_stats, ..
+                } = self;
+                last_split_stats.display_none_skips =
+                    last_split_stats.display_none_skips.saturating_add(1);
             }
-            return Size::default();
+            if mode == LayoutRunMode::ComputeSize {
+                let Self { split_cache, .. } = self;
+                split_cache.store_measure(
+                    slot_idx,
+                    space,
+                    LayoutRunMode::ComputeSize,
+                    content_gen,
+                    (Size::default(), LAYOUT_DEP_NONE, 0.0),
+                );
+                return (Size::default(), LAYOUT_DEP_NONE, 0.0);
+            }
+            self.record_layout_snapshot(tree, node_id);
+            let (prev_content_size, had_subtree_dirty): (Size, bool) =
+                if let Some(hidden_node) = tree.get_node_mut(node_id) {
+                    let old_b: Rect = hidden_node.get_layout_box().get_bounds();
+                    let csize: Size = hidden_node.get_layout_box().get_content_size();
+                    let sub_dirty: bool = hidden_node.get_dirty().intersects(DIRTY_SUBTREE_LAYOUT);
+                    if !Self::rect_approx_eq(old_b, Rect::default()) {
+                        stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
+                    }
+                    hidden_node.get_mut_layout_box().set_bounds(Rect::default());
+                    hidden_node
+                        .get_mut_layout_box()
+                        .set_content_bounds(Rect::default());
+                    hidden_node.set_last_constraint(Some(space));
+                    hidden_node.get_mut_dirty().remove(DIRTY_LAYOUT_PASS_MASK);
+                    (csize, sub_dirty)
+                } else {
+                    (Size::default(), false)
+                };
+            if let Some(meta) = tree.get_mut_meta().get_mut(node_id.as_usize()) {
+                let next_dirty: u16 = meta.get_dirty() & !DIRTY_LAYOUT_PASS_MASK;
+                let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+            }
+            if had_subtree_dirty {
+                tree.set_has_stale_hidden_dirty(true);
+            }
+            let Self { split_cache, .. } = self;
+            split_cache.store_final(
+                slot_idx,
+                FinalLayoutSlot {
+                    space,
+                    subtree_gen: content_gen,
+                    size: Size::default(),
+                    bounds: Rect::default(),
+                    content_bounds: Rect::default(),
+                    content_size: prev_content_size,
+                    dep_flags: LAYOUT_DEP_NONE,
+                    min_avail_w: 0.0,
+                    post_stretched: false,
+                    hidden: true,
+                },
+            );
+            split_cache.store_subtree_meta(slot_idx, Rect::default(), false);
+            return (Size::default(), LAYOUT_DEP_NONE, 0.0);
+        }
+        let w_len: Length = layout_ref.get_width();
+        let h_len: Length = layout_ref.get_height();
+        let min_w_len: Length = layout_ref.get_min_width();
+        let max_w_len: Length = layout_ref.get_max_width();
+        let min_h_len: Length = layout_ref.get_min_height();
+        let max_h_len: Length = layout_ref.get_max_height();
+        let mut own_deps: u8 = LAYOUT_DEP_NONE;
+        if matches!(w_len, Length::Percent(_))
+            || matches!(min_w_len, Length::Percent(_))
+            || matches!(max_w_len, Length::Percent(_))
+        {
+            own_deps |= LAYOUT_DEP_AVAIL_W;
+        }
+        if matches!(h_len, Length::Percent(_))
+            || matches!(min_h_len, Length::Percent(_))
+            || matches!(max_h_len, Length::Percent(_))
+        {
+            own_deps |= LAYOUT_DEP_AVAIL_H;
+        }
+        if Self::is_viewport_length(w_len)
+            || Self::is_viewport_length(h_len)
+            || Self::is_viewport_length(min_w_len)
+            || Self::is_viewport_length(max_w_len)
+            || Self::is_viewport_length(min_h_len)
+            || Self::is_viewport_length(max_h_len)
+        {
+            own_deps |= LAYOUT_DEP_VIEWPORT;
         }
         let padding: Edges = layout_ref.get_padding();
         let border_w: f32 = paint_ref.get_border().get_width();
+        let node_transform: Transform2D = paint_ref.get_transform();
+        let node_scroll: Point = node.get_layout_box().get_scroll_offset();
+        let self_is_portal: bool = matches!(node.get_kind(), NodeKind::Portal)
+            || layout_ref.get_position() == Position::Fixed;
         let chrome_h: f32 = padding.horizontal() + border_w * 2.0;
         let chrome_v: f32 = padding.vertical() + border_w * 2.0;
-        let explicit_w: Option<f32> = layout_ref
-            .get_width()
-            .resolve(space.get_width(), space.get_viewport());
-        let explicit_h: Option<f32> = layout_ref
-            .get_height()
-            .resolve(space.get_height(), space.get_viewport());
+        let explicit_w: Option<f32> = w_len.resolve(space.get_width(), space.get_viewport());
+        let explicit_h: Option<f32> = h_len.resolve(space.get_height(), space.get_viewport());
         let mut resolved_w: Option<f32> = explicit_w;
         let mut resolved_h: Option<f32> = explicit_h;
         let stretched_w: bool = resolved_w.is_none() && space.get_stretch_width();
         let stretched_h: bool = resolved_h.is_none() && space.get_stretch_height();
         if stretched_w {
             resolved_w = Some(space.get_width());
+            own_deps |= LAYOUT_DEP_AVAIL_W;
         }
         if stretched_h {
             resolved_h = Some(space.get_height());
+            own_deps |= LAYOUT_DEP_AVAIL_H;
         }
-        let min_w: f32 = layout_ref
-            .get_min_width()
+        let min_w: f32 = min_w_len
             .resolve(space.get_width(), space.get_viewport())
             .unwrap_or(0.0);
-        let min_h: f32 = layout_ref
-            .get_min_height()
+        let min_h: f32 = min_h_len
             .resolve(space.get_height(), space.get_viewport())
             .unwrap_or(0.0);
-        let max_w: f32 = layout_ref
-            .get_max_width()
+        let max_w: f32 = max_w_len
             .resolve(space.get_width(), space.get_viewport())
             .unwrap_or(f32::INFINITY)
             .max(min_w);
-        let max_h: f32 = layout_ref
-            .get_max_height()
+        let max_h: f32 = max_h_len
             .resolve(space.get_height(), space.get_viewport())
             .unwrap_or(f32::INFINITY)
             .max(min_h);
@@ -460,6 +749,27 @@ impl LayoutEngine {
                 resolved_w = Some(h.clamp(min_h, max_h) * ratio);
             }
         }
+        let node_overflow: Overflow = layout_ref.get_overflow();
+        let node_flex_grow: f32 = layout_ref.get_flex_grow();
+        let width_independent: bool = explicit_w.is_some()
+            || (stretched_w
+                && resolved_w.is_some()
+                && (node_overflow != Overflow::Visible || node_flex_grow > 0.0));
+        let height_independent: bool = resolved_h.is_some() && h_len != Length::Auto;
+        if mode == LayoutRunMode::ComputeSize && width_independent && resolved_h.is_some() {
+            let final_w: f32 = resolved_w.unwrap_or(0.0).clamp(min_w, max_w).max(0.0);
+            let final_h: f32 = resolved_h.unwrap_or(0.0).clamp(min_h, max_h).max(0.0);
+            let final_size: Size = Size::new(final_w, final_h);
+            let Self { split_cache, .. } = self;
+            split_cache.store_measure(
+                slot_idx,
+                space,
+                LayoutRunMode::ComputeSize,
+                content_gen,
+                (final_size, own_deps, 0.0),
+            );
+            return (final_size, own_deps, 0.0);
+        }
         let avail_w_outer: f32 = resolved_w
             .unwrap_or(space.get_width())
             .max(min_w)
@@ -474,27 +784,34 @@ impl LayoutEngine {
         let origin_y: f32 = space.get_origin_y();
         let content_origin_x: f32 = origin_x + padding.get_left() + border_w;
         let content_origin_y: f32 = origin_y + padding.get_top() + border_w;
-        let node_overflow: Overflow = layout_ref.get_overflow();
-        let node_flex_grow: f32 = layout_ref.get_flex_grow();
-        let width_independent: bool = explicit_w.is_some()
-            || (stretched_w
-                && resolved_w.is_some()
-                && (node_overflow != Overflow::Visible || node_flex_grow > 0.0));
-        let height_independent: bool =
-            resolved_h.is_some() && layout_ref.get_height() != Length::Auto;
+        let shields_avail_w: bool = resolved_w.is_some() && (own_deps & LAYOUT_DEP_AVAIL_W) == 0;
+        let shields_avail_h: bool = resolved_h.is_some() && (own_deps & LAYOUT_DEP_AVAIL_H) == 0;
         let skip_leaf_measure: bool =
             node_overflow != Overflow::Scroll && width_independent && height_independent;
+        let dirty_text: bool = node.get_dirty().intersects(DIRTY_TEXT);
         let mut child_range: Option<(usize, usize)> = None;
+        let mut child_deps: u8 = LAYOUT_DEP_NONE;
+        let mut child_min_aw: f32 = 0.0;
         let leaf_content_size: Option<Size> = match node.get_kind() {
             NodeKind::Text(text) => {
                 if skip_leaf_measure {
                     Some(Size::new(inner_avail_w, inner_avail_h))
                 } else {
-                    Some(self.measure_text_cached(
+                    let measured: TextSizeMeasurement = self.measure_node_text_cached(
+                        node_id,
                         text.as_str(),
                         *text_ref,
                         Some(inner_avail_w.max(1.0)),
-                    ))
+                        dirty_text,
+                    );
+                    if text_ref.get_overflow() != TextOverflow::Clip {
+                        if measured.unwrapped && measured.max_content_w.is_finite() {
+                            child_min_aw = measured.max_content_w + 0.5;
+                        } else {
+                            child_deps |= LAYOUT_DEP_AVAIL_W;
+                        }
+                    }
+                    Some(measured.size)
                 }
             }
             NodeKind::Image(img) => {
@@ -509,11 +826,23 @@ impl LayoutEngine {
                     } else {
                         input_state.get_value().as_str()
                     };
-                    let measured_size: Size =
-                        self.measure_text_cached(sample, *text_ref, Some(inner_avail_w.max(1.0)));
+                    let measured: TextSizeMeasurement = self.measure_node_text_cached(
+                        node_id,
+                        sample,
+                        *text_ref,
+                        Some(inner_avail_w.max(1.0)),
+                        dirty_text,
+                    );
+                    if text_ref.get_overflow() != TextOverflow::Clip {
+                        if measured.unwrapped && measured.max_content_w.is_finite() {
+                            child_min_aw = measured.max_content_w + 0.5;
+                        } else {
+                            child_deps |= LAYOUT_DEP_AVAIL_W;
+                        }
+                    }
                     Some(Size::new(
-                        measured_size.get_width().max(120.0),
-                        measured_size.get_height().max(20.0),
+                        measured.size.get_width().max(120.0),
+                        measured.size.get_height().max(20.0),
                     ))
                 }
             }
@@ -521,33 +850,38 @@ impl LayoutEngine {
             | NodeKind::ScrollView
             | NodeKind::Portal
             | NodeKind::Fragment
-            | NodeKind::Canvas => {
-                let node_children: &[NodeId] = node.get_children().as_slice();
-                if node_children.is_empty() {
+            | NodeKind::Canvas(_) => {
+                if !tree.has_children(node_id) {
                     Some(Size::default())
                 } else {
                     let start: usize = self.get_children_scratch().len();
                     self.get_mut_children_scratch()
-                        .extend_from_slice(node_children);
+                        .extend(tree.children_iter(node_id));
                     let end: usize = self.get_children_scratch().len();
                     child_range = Some((start, end));
                     None
                 }
             }
         };
+        let parent_layout_copy: LayoutStyle = *layout_ref;
         let content_size: Size = if let Some(size) = leaf_content_size {
             size
         } else if let Some((child_start, child_end)) = child_range {
             let frame: ContainerFrame = ContainerFrame::new(
-                *layout_ref,
+                parent_layout_copy,
                 Size::new(inner_avail_w, inner_avail_h),
                 space.get_viewport(),
                 Point::new(content_origin_x, content_origin_y),
                 resolved_w.is_some(),
                 resolved_h.is_some(),
             );
-            let size: Size = self.layout_children(tree, child_start, child_end, frame, stats);
-            self.get_mut_children_scratch().truncate(child_start);
+            let (size, c_deps, c_min_aw): (Size, u8, f32) =
+                self.layout_children(tree, (child_start, child_end), frame, mode, stats);
+            child_deps = c_deps;
+            child_min_aw = c_min_aw;
+            if mode == LayoutRunMode::ComputeSize {
+                self.get_mut_children_scratch().truncate(child_start);
+            }
             size
         } else {
             Size::default()
@@ -581,6 +915,30 @@ impl LayoutEngine {
         }
         final_w = final_w.clamp(min_w, max_w).max(0.0);
         final_h = final_h.clamp(min_h, max_h).max(0.0);
+        let final_size: Size = Size::new(final_w, final_h);
+        let mut final_deps: u8 = own_deps | (child_deps & LAYOUT_DEP_VIEWPORT);
+        let mut final_min_aw: f32 = 0.0;
+        if !shields_avail_w {
+            if (child_deps & LAYOUT_DEP_AVAIL_W) != 0 {
+                final_deps |= LAYOUT_DEP_AVAIL_W;
+            } else if child_min_aw > 0.0 {
+                final_min_aw = child_min_aw + chrome_h;
+            }
+        }
+        if !shields_avail_h {
+            final_deps |= child_deps & LAYOUT_DEP_AVAIL_H;
+        }
+        if mode == LayoutRunMode::ComputeSize {
+            let Self { split_cache, .. } = self;
+            split_cache.store_measure(
+                slot_idx,
+                space,
+                LayoutRunMode::ComputeSize,
+                content_gen,
+                (final_size, final_deps, final_min_aw),
+            );
+            return (final_size, final_deps, final_min_aw);
+        }
         let bounds: Rect = Rect::new(origin_x, origin_y, final_w, final_h);
         let content_bounds: Rect = Rect::new(
             content_origin_x,
@@ -603,34 +961,113 @@ impl LayoutEngine {
             node.set_last_constraint(Some(space));
             node.get_mut_dirty().remove(DIRTY_LAYOUT_PASS_MASK);
         }
-        Size::new(final_w, final_h)
+        if let Some(meta) = tree.get_mut_meta().get_mut(node_id.as_usize()) {
+            let next_dirty: u16 = meta.get_dirty() & !DIRTY_LAYOUT_PASS_MASK;
+            let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+        }
+        let own_vis: Rect = shifted_node_bounds(bounds, Point::default(), node_transform);
+        let is_clipped: bool = matches!(node_overflow, Overflow::Hidden | Overflow::Scroll);
+        let mut sub_bounds: Rect = own_vis;
+        let mut has_nonzero_z: bool = false;
+        if let Some((c_start, c_end)) = child_range {
+            let tx: f32 = node_transform.get_translate_x() - node_scroll.get_x();
+            let ty: f32 = node_transform.get_translate_y() - node_scroll.get_y();
+            for idx in c_start..c_end {
+                let cid: NodeId = self.get_children_scratch()[idx];
+                if let Some(cnode) = tree.get_node(cid) {
+                    let clayout: &LayoutStyle = cnode.style_ref().layout_ref();
+                    if clayout.get_z_index() != 0 {
+                        has_nonzero_z = true;
+                    }
+                    let c_is_portal: bool = matches!(cnode.get_kind(), NodeKind::Portal)
+                        || clayout.get_position() == Position::Fixed;
+                    if !is_clipped
+                        && clayout.get_display() != Display::None
+                        && (self_is_portal || !c_is_portal)
+                    {
+                        let child_sb: Rect = {
+                            let Self { split_cache, .. } = self;
+                            split_cache.subtree_bounds_for(cid)
+                        }
+                        .unwrap_or_else(|| {
+                            shifted_node_bounds(
+                                cnode.get_layout_box().get_bounds(),
+                                Point::default(),
+                                cnode.style_ref().paint_ref().get_transform(),
+                            )
+                        });
+                        if child_sb.get_width() > 0.0 && child_sb.get_height() > 0.0 {
+                            let shifted_child: Rect = Rect::new(
+                                child_sb.get_x() + tx,
+                                child_sb.get_y() + ty,
+                                child_sb.get_width(),
+                                child_sb.get_height(),
+                            );
+                            sub_bounds = sub_bounds.union(shifted_child);
+                        }
+                    }
+                }
+            }
+            self.get_mut_children_scratch().truncate(c_start);
+        }
+        let Self { split_cache, .. } = self;
+        split_cache.store_final(
+            slot_idx,
+            FinalLayoutSlot {
+                space,
+                subtree_gen: content_gen,
+                size: final_size,
+                bounds,
+                content_bounds,
+                content_size,
+                dep_flags: final_deps,
+                min_avail_w: final_min_aw,
+                post_stretched: false,
+                hidden: false,
+            },
+        );
+        if split_cache
+            .lookup_measure(slot_idx, space, content_gen)
+            .is_none()
+        {
+            split_cache.store_measure(
+                slot_idx,
+                space,
+                LayoutRunMode::PerformLayout,
+                content_gen,
+                (final_size, final_deps, final_min_aw),
+            );
+        }
+        split_cache.store_subtree_meta(slot_idx, sub_bounds, has_nonzero_z);
+        (final_size, final_deps, final_min_aw)
     }
 
-    /// Lays out children according to Flex, Grid, or Block rules plus Absolute/Fixed overlays.
+    /// Lays out children according to Flex, Grid, or Block rules plus Absolute/Fixed overlays in `PerformLayout`.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable layout engine reference.
     /// - `&mut SceneTree` - Mutable scene tree.
-    /// - `usize` - Inclusive start index into `children_scratch`.
-    /// - `usize` - Exclusive end index into `children_scratch`.
+    /// - `(usize, usize)` - Inclusive start and exclusive end indices into `children_scratch`.
     /// - `ContainerFrame` - Parent layout constraints and origin.
+    /// - `LayoutRunMode` - `ComputeSize` probe vs `PerformLayout` placement mode.
     /// - `&mut LayoutStats` - Mutable telemetry counters.
     ///
     /// # Returns
     ///
-    /// - `Size` - Intrinsic aggregate content size occupied by flow children.
+    /// - `(Size, u8, f32)` - Aggregate flow content size, dependency mask, and invariant `min_avail_w`.
     fn layout_children(
         &mut self,
         tree: &mut SceneTree,
-        child_start: usize,
-        child_end: usize,
+        child_range: (usize, usize),
         frame: ContainerFrame,
+        mode: LayoutRunMode,
         stats: &mut LayoutStats,
-    ) -> Size {
+    ) -> (Size, u8, f32) {
+        let (child_start, child_end): (usize, usize) = child_range;
         let child_count: usize = child_end.saturating_sub(child_start);
         if child_count == 0 {
-            return Size::default();
+            return (Size::default(), LAYOUT_DEP_NONE, 0.0);
         }
         let parent_layout: LayoutStyle = frame.get_parent_layout();
         let inner_avail: Size = frame.get_inner_avail();
@@ -665,12 +1102,15 @@ impl LayoutEngine {
                     ..
                 } = child_node.style_ref();
                 if child_layout.get_display() == Display::None {
-                    let _: Size = self.layout_node(
-                        tree,
-                        child_id,
-                        AvailableSpace::new(0.0, 0.0, viewport, 0.0, 0.0),
-                        stats,
-                    );
+                    if mode == LayoutRunMode::PerformLayout {
+                        let _: (Size, u8, f32) = self.layout_node_mode(
+                            tree,
+                            child_id,
+                            AvailableSpace::new(0.0, 0.0, viewport, 0.0, 0.0),
+                            LayoutRunMode::PerformLayout,
+                            stats,
+                        );
+                    }
                     continue;
                 }
                 match child_layout.get_position() {
@@ -700,90 +1140,112 @@ impl LayoutEngine {
                         self.get_mut_flow_scratch().push(child_id);
                     }
                     Position::Absolute | Position::Fixed => {
-                        self.get_mut_abs_scratch().push(child_id)
+                        if mode == LayoutRunMode::PerformLayout {
+                            self.get_mut_abs_scratch().push(child_id);
+                        }
                     }
                 }
             }
         }
         let flow_end: usize = self.get_flow_scratch().len();
         let abs_end: usize = self.get_abs_scratch().len();
-        let flow_size: Size = if let Some(flex_dir) = flex_dir_opt {
+        let flow_result: (Size, u8, f32) = if let Some(flex_dir) = flex_dir_opt {
             self.layout_flex(
                 tree,
                 (flow_start, flow_end),
                 frame,
                 flex_dir,
-                single_pass_ok,
+                (single_pass_ok, mode),
                 stats,
             )
         } else {
-            self.layout_grid(tree, flow_start, flow_end, frame, stats)
+            self.layout_grid(tree, (flow_start, flow_end), frame, mode, stats)
         };
         self.get_mut_flow_scratch().truncate(flow_start);
-        for abs_idx in abs_start..abs_end {
-            let abs_id: NodeId = self.get_abs_scratch()[abs_idx];
-            let child_layout_opt: Option<LayoutStyle> = tree
-                .get_node(abs_id)
-                .map(|node: &SceneNode| node.style_ref().get_layout());
-            let Some(child_layout) = child_layout_opt else {
-                continue;
-            };
-            let is_fixed: bool = child_layout.get_position() == Position::Fixed;
-            let ref_origin: Point = if is_fixed {
-                Point::new(0.0, 0.0)
-            } else {
-                content_origin
-            };
-            let ref_size: Size = if is_fixed { viewport } else { inner_avail };
-            let resolved_w: Option<f32> = child_layout
-                .get_width()
-                .resolve(ref_size.get_width(), viewport);
-            let resolved_h: Option<f32> = child_layout
-                .get_height()
-                .resolve(ref_size.get_height(), viewport);
-            let needs_intrinsic: bool = (resolved_w.is_none()
-                && child_layout.left_offset().is_none()
-                && child_layout.right_offset().is_some())
-                || (resolved_h.is_none()
-                    && child_layout.top_offset().is_none()
-                    && child_layout.bottom_offset().is_some());
-            let probed: Size = if needs_intrinsic {
-                let probe_space: AvailableSpace = AvailableSpace::new(
+        if mode == LayoutRunMode::PerformLayout {
+            for abs_idx in abs_start..abs_end {
+                let abs_id: NodeId = self.get_abs_scratch()[abs_idx];
+                let child_layout_opt: Option<LayoutStyle> = tree
+                    .get_node(abs_id)
+                    .map(|node: &SceneNode| node.style_ref().get_layout());
+                let Some(child_layout) = child_layout_opt else {
+                    continue;
+                };
+                let is_fixed: bool = child_layout.get_position() == Position::Fixed;
+                let ref_origin: Point = if is_fixed {
+                    Point::new(0.0, 0.0)
+                } else {
+                    content_origin
+                };
+                let ref_size: Size = if is_fixed { viewport } else { inner_avail };
+                let resolved_w: Option<f32> = child_layout
+                    .get_width()
+                    .resolve(ref_size.get_width(), viewport);
+                let resolved_h: Option<f32> = child_layout
+                    .get_height()
+                    .resolve(ref_size.get_height(), viewport);
+                let needs_intrinsic: bool = (resolved_w.is_none()
+                    && child_layout.left_offset().is_none()
+                    && child_layout.right_offset().is_some())
+                    || (resolved_h.is_none()
+                        && child_layout.top_offset().is_none()
+                        && child_layout.bottom_offset().is_some());
+                let probed: Size = if needs_intrinsic {
+                    let probe_space: AvailableSpace = AvailableSpace::new(
+                        ref_size.get_width(),
+                        ref_size.get_height(),
+                        viewport,
+                        ref_origin.get_x(),
+                        ref_origin.get_y(),
+                    );
+                    self.layout_node_mode(
+                        tree,
+                        abs_id,
+                        probe_space,
+                        LayoutRunMode::ComputeSize,
+                        stats,
+                    )
+                    .0
+                } else {
+                    Size::new(ref_size.get_width(), ref_size.get_height())
+                };
+                let child_w: f32 = resolved_w.unwrap_or(probed.get_width());
+                let child_h: f32 = resolved_h.unwrap_or(probed.get_height());
+                let x: f32 = if let Some(left) = child_layout.left_offset() {
+                    ref_origin.get_x() + left
+                } else if let Some(right) = child_layout.right_offset() {
+                    ref_origin.get_x() + (ref_size.get_width() - child_w - right)
+                } else {
+                    ref_origin.get_x()
+                };
+                let y: f32 = if let Some(top) = child_layout.top_offset() {
+                    ref_origin.get_y() + top
+                } else if let Some(bottom) = child_layout.bottom_offset() {
+                    ref_origin.get_y() + (ref_size.get_height() - child_h - bottom)
+                } else {
+                    ref_origin.get_y()
+                };
+                let abs_space: AvailableSpace = AvailableSpace::new(
                     ref_size.get_width(),
                     ref_size.get_height(),
                     viewport,
-                    ref_origin.get_x(),
-                    ref_origin.get_y(),
+                    x,
+                    y,
                 );
-                self.layout_node(tree, abs_id, probe_space, stats)
-            } else {
-                Size::new(ref_size.get_width(), ref_size.get_height())
-            };
-            let child_w: f32 = resolved_w.unwrap_or(probed.get_width());
-            let child_h: f32 = resolved_h.unwrap_or(probed.get_height());
-            let x: f32 = if let Some(left) = child_layout.left_offset() {
-                ref_origin.get_x() + left
-            } else if let Some(right) = child_layout.right_offset() {
-                ref_origin.get_x() + (ref_size.get_width() - child_w - right)
-            } else {
-                ref_origin.get_x()
-            };
-            let y: f32 = if let Some(top) = child_layout.top_offset() {
-                ref_origin.get_y() + top
-            } else if let Some(bottom) = child_layout.bottom_offset() {
-                ref_origin.get_y() + (ref_size.get_height() - child_h - bottom)
-            } else {
-                ref_origin.get_y()
-            };
-            let abs_space: AvailableSpace =
-                AvailableSpace::new(ref_size.get_width(), ref_size.get_height(), viewport, x, y);
-            let _: Size = self.layout_node(tree, abs_id, abs_space, stats);
+                let _: (Size, u8, f32) = self.layout_node_mode(
+                    tree,
+                    abs_id,
+                    abs_space,
+                    LayoutRunMode::PerformLayout,
+                    stats,
+                );
+            }
+            self.get_mut_abs_scratch().truncate(abs_start);
         }
-        self.get_mut_abs_scratch().truncate(abs_start);
-        flow_size
+        flow_result
     }
 
-    /// Executes single-line or multi-line Flexbox layout with grow, gap, justification, and alignment.
+    /// Executes single-line or multi-line Flexbox layout with split `ComputeSize` probing and `PerformLayout` placement.
     ///
     /// # Arguments
     ///
@@ -792,25 +1254,26 @@ impl LayoutEngine {
     /// - `(usize, usize)` - Inclusive start and exclusive end indices into `flow_scratch`.
     /// - `ContainerFrame` - Container constraints and origin.
     /// - `FlexDirection` - Effective main-axis direction.
-    /// - `bool` - Whether single-pass flex fast-path eligibility was confirmed while collecting flow children.
+    /// - `(bool, LayoutRunMode)` - Pair of `(single_pass_ok, run_mode)`.
     /// - `&mut LayoutStats` - Mutable telemetry counters.
     ///
     /// # Returns
     ///
-    /// - `Size` - Aggregate content size of all flex lines.
+    /// - `(Size, u8, f32)` - Aggregate content size, dependency mask, and invariant `min_avail_w`.
     fn layout_flex(
         &mut self,
         tree: &mut SceneTree,
         flow_range: (usize, usize),
         frame: ContainerFrame,
         direction: FlexDirection,
-        single_pass_ok: bool,
+        mode_flags: (bool, LayoutRunMode),
         stats: &mut LayoutStats,
-    ) -> Size {
+    ) -> (Size, u8, f32) {
         let (flow_start, flow_end): (usize, usize) = flow_range;
+        let (single_pass_ok, mode): (bool, LayoutRunMode) = mode_flags;
         let count_all: usize = flow_end.saturating_sub(flow_start);
         if count_all == 0 {
-            return Size::default();
+            return (Size::default(), LAYOUT_DEP_NONE, 0.0);
         }
         let parent_layout: LayoutStyle = frame.get_parent_layout();
         let inner_avail: Size = frame.get_inner_avail();
@@ -849,18 +1312,22 @@ impl LayoutEngine {
             let parent_align: AlignItems = parent_layout.get_align_items();
             let mut main_cursor: f32 = 0.0;
             let mut max_cross: f32 = 0.0;
+            let mut agg_deps: u8 = LAYOUT_DEP_NONE;
+            let mut agg_min_aw: f32 = 0.0;
             let records_start: usize = self.get_flex_items_scratch().len();
             for offset in 0..count_all {
                 let child_id: NodeId = self.get_flow_scratch()[flow_start + offset];
-                let (margin, align, width_auto, height_auto, clean_cache): (
+                let (margin, align, width_auto, height_auto, c_overflow, c_transform): (
                     Edges,
                     AlignItems,
                     bool,
                     bool,
-                    Option<(AvailableSpace, Size)>,
+                    Overflow,
+                    Transform2D,
                 ) = if let Some(node) = tree.get_node(child_id) {
                     let Style {
                         layout: child_layout,
+                        paint: child_paint,
                         ..
                     } = node.style_ref();
                     let a: AlignItems = match child_layout.get_align_self() {
@@ -870,27 +1337,23 @@ impl LayoutEngine {
                         AlignSelf::Center => AlignItems::Center,
                         AlignSelf::End => AlignItems::End,
                     };
-                    let cached: Option<(AvailableSpace, Size)> =
-                        if !node.get_dirty().intersects(DIRTY_LAYOUT_PASS_MASK)
-                            && let Some(prev_space) = node.cached_constraint()
-                        {
-                            let prev_bounds: Rect = node.get_layout_box().get_bounds();
-                            Some((
-                                prev_space,
-                                Size::new(prev_bounds.get_width(), prev_bounds.get_height()),
-                            ))
-                        } else {
-                            None
-                        };
                     (
                         child_layout.get_margin(),
                         a,
                         child_layout.get_width() == Length::Auto,
                         child_layout.get_height() == Length::Auto,
-                        cached,
+                        child_layout.get_overflow(),
+                        child_paint.get_transform(),
                     )
                 } else {
-                    (Edges::default(), parent_align, true, true, None)
+                    (
+                        Edges::default(),
+                        parent_align,
+                        true,
+                        true,
+                        Overflow::Visible,
+                        Transform2D::default(),
+                    )
                 };
                 let (x, y): (f32, f32) = if is_row {
                     (
@@ -905,6 +1368,12 @@ impl LayoutEngine {
                 };
                 let stretch_w: bool = !is_row && align == AlignItems::Stretch && width_auto;
                 let stretch_h: bool = is_row && align == AlignItems::Stretch && height_auto;
+                if stretch_w {
+                    agg_deps |= LAYOUT_DEP_AVAIL_W;
+                }
+                if stretch_h {
+                    agg_deps |= LAYOUT_DEP_AVAIL_H;
+                }
                 let space_w: f32 = if stretch_w {
                     (inner_avail.get_width() - margin.horizontal()).max(0.0)
                 } else {
@@ -918,19 +1387,12 @@ impl LayoutEngine {
                 let final_space: AvailableSpace =
                     AvailableSpace::new(space_w, space_h, viewport, x, y)
                         .with_stretch(stretch_w, stretch_h);
-                let placed: Size = if let Some((prev_space, prev_size)) = clean_cache
-                    && prev_space.can_reuse(final_space)
-                {
-                    if !prev_space.same_origin(final_space) {
-                        let dx: f32 = x - prev_space.get_origin_x();
-                        let dy: f32 = y - prev_space.get_origin_y();
-                        self.translate_subtree(tree, child_id, dx, dy);
-                    }
-                    stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
-                    prev_size
-                } else {
-                    self.layout_node(tree, child_id, final_space, stats)
-                };
+                let (placed, c_deps, c_min_aw): (Size, u8, f32) =
+                    self.layout_node_mode(tree, child_id, final_space, mode, stats);
+                agg_deps |= c_deps;
+                if c_min_aw > 0.0 {
+                    agg_min_aw = agg_min_aw.max(c_min_aw + margin.horizontal());
+                }
                 let target_w: f32 = if stretch_w {
                     space_w.max(placed.get_width())
                 } else {
@@ -941,29 +1403,39 @@ impl LayoutEngine {
                 } else {
                     placed.get_height()
                 };
-                if (stretch_w && target_w > placed.get_width() + 0.01)
-                    || (stretch_h && target_h > placed.get_height() + 0.01)
-                {
-                    self.record_layout_snapshot(tree, child_id);
-                    if let Some(node) = tree.get_node_mut(child_id) {
-                        let mut b: Rect = node.get_layout_box().get_bounds();
-                        b.set_width(target_w);
-                        b.set_height(target_h);
-                        node.get_mut_layout_box().set_bounds(b);
+                if mode == LayoutRunMode::PerformLayout {
+                    if (stretch_w && target_w > placed.get_width() + 0.01)
+                        || (stretch_h && target_h > placed.get_height() + 0.01)
+                    {
+                        self.record_layout_snapshot(tree, child_id);
+                        let updated_b: Option<Rect> =
+                            if let Some(node) = tree.get_node_mut(child_id) {
+                                let mut b: Rect = node.get_layout_box().get_bounds();
+                                b.set_width(target_w);
+                                b.set_height(target_h);
+                                node.get_mut_layout_box().set_bounds(b);
+                                Some(b)
+                            } else {
+                                None
+                            };
+                        if let Some(b) = updated_b {
+                            let is_clipped: bool =
+                                matches!(c_overflow, Overflow::Hidden | Overflow::Scroll);
+                            let Self { split_cache, .. } = self;
+                            split_cache.mark_post_stretched(child_id, b, c_transform, is_clipped);
+                        }
                     }
-                }
-                if stretch_w {
-                    self.get_mut_flex_items_scratch().push(FlexItemRecord {
-                        node_id: child_id,
-                        size: Size::new(target_w, target_h),
-                        probed_size: Size::default(),
-                        probed_origin: Point::default(),
-                        margin,
-                        flex_grow: 0.0,
-                        align_self: AlignSelf::Stretch,
-                        overflow: Overflow::Visible,
-                        flags: 0,
-                    });
+                    if stretch_w {
+                        self.get_mut_flex_items_scratch().push(FlexItemRecord {
+                            node_id: child_id,
+                            size: Size::new(target_w, target_h),
+                            margin,
+                            flex_grow: 0.0,
+                            align_self: AlignSelf::Stretch,
+                            overflow: c_overflow,
+                            flags: 0,
+                        });
+                    }
                 }
                 if is_row {
                     main_cursor += target_w + margin.horizontal();
@@ -977,25 +1449,40 @@ impl LayoutEngine {
                 }
             }
             let records_end: usize = self.get_flex_items_scratch().len();
-            if records_end > records_start && max_cross > cross_avail + 0.5 {
+            if mode == LayoutRunMode::PerformLayout
+                && records_end > records_start
+                && max_cross > cross_avail + 0.5
+            {
                 for rec_idx in records_start..records_end {
                     let rec: FlexItemRecord = self.get_flex_items_scratch()[rec_idx];
                     let widened: f32 =
                         (max_cross - rec.margin.horizontal()).max(rec.size.get_width());
                     self.record_layout_snapshot(tree, rec.node_id);
-                    if let Some(node) = tree.get_node_mut(rec.node_id) {
-                        let mut b: Rect = node.get_layout_box().get_bounds();
-                        b.set_width(widened);
-                        node.get_mut_layout_box().set_bounds(b);
+                    let updated_opt: Option<(Rect, Transform2D)> =
+                        if let Some(node) = tree.get_node_mut(rec.node_id) {
+                            let tr: Transform2D = node.style_ref().paint_ref().get_transform();
+                            let mut b: Rect = node.get_layout_box().get_bounds();
+                            b.set_width(widened);
+                            node.get_mut_layout_box().set_bounds(b);
+                            Some((b, tr))
+                        } else {
+                            None
+                        };
+                    if let Some((b, tr)) = updated_opt {
+                        let is_clipped: bool =
+                            matches!(rec.overflow, Overflow::Hidden | Overflow::Scroll);
+                        let Self { split_cache, .. } = self;
+                        split_cache.mark_post_stretched(rec.node_id, b, tr, is_clipped);
                     }
                 }
             }
             self.get_mut_flex_items_scratch().truncate(records_start);
-            return if is_row {
+            let out_size: Size = if is_row {
                 Size::new(main_cursor, max_cross)
             } else {
                 Size::new(max_cross, main_cursor)
             };
+            return (out_size, agg_deps, agg_min_aw);
         }
         let items_start: usize = self.get_flex_items_scratch().len();
         let probe_template: AvailableSpace = AvailableSpace::new(
@@ -1008,37 +1495,30 @@ impl LayoutEngine {
         let mut total_grow: f32 = 0.0;
         let mut single_line_main: f32 = 0.0;
         let mut single_line_cross: f32 = 0.0;
+        let mut pass1_deps: u8 = LAYOUT_DEP_NONE;
+        let mut pass1_min_aw: f32 = 0.0;
         for flow_idx in flow_start..flow_end {
             let child_id: NodeId = self.get_flow_scratch()[flow_idx];
             let mut rec: FlexItemRecord = FlexItemRecord {
                 node_id: child_id,
                 size: Size::default(),
-                probed_size: Size::default(),
-                probed_origin: Point::default(),
                 margin: Edges::default(),
                 flex_grow: 0.0,
                 align_self: AlignSelf::Auto,
                 overflow: Overflow::Visible,
-                flags: FLEX_ITEM_DEFAULT_LEAF_FLAGS,
+                flags: FLEX_ITEM_DEFAULT_FLAGS,
             };
             let mut zero_basis_size: Option<Size> = None;
-            let mut clean_probe: Option<(Size, Point)> = None;
             if let Some(node) = tree.get_node(child_id) {
-                let style_ref: &Style = node.style_ref();
                 let Style {
                     layout: child_layout,
-                    paint: child_paint,
                     ..
-                } = style_ref;
+                } = node.style_ref();
                 let width_len: Length = child_layout.get_width();
                 let height_len: Length = child_layout.get_height();
                 let grow: f32 = child_layout.get_flex_grow();
                 let width_auto: bool = width_len == Length::Auto;
                 let height_auto: bool = height_len == Length::Auto;
-                let is_leaf: bool = matches!(
-                    node.get_kind(),
-                    NodeKind::Text(_) | NodeKind::Image(_) | NodeKind::Input(_)
-                ) || node.get_children().is_empty();
                 let mut f: u16 = 0;
                 if width_auto {
                     f |= FLEX_ITEM_WIDTH_AUTO;
@@ -1052,57 +1532,28 @@ impl LayoutEngine {
                 if matches!(height_len, Length::Percent(_)) {
                     f |= FLEX_ITEM_HEIGHT_PERCENT;
                 }
-                if matches!(child_layout.get_min_width(), Length::Percent(_))
-                    || matches!(child_layout.get_max_width(), Length::Percent(_))
-                {
-                    f |= FLEX_ITEM_MINMAX_W_PERCENT;
-                }
-                if matches!(child_layout.get_min_height(), Length::Percent(_))
-                    || matches!(child_layout.get_max_height(), Length::Percent(_))
-                {
-                    f |= FLEX_ITEM_MINMAX_H_PERCENT;
-                }
-                if child_layout.aspect_ratio_value().is_some() {
-                    f |= FLEX_ITEM_HAS_ASPECT_RATIO;
-                }
-                if child_layout.get_min_height() != Length::Auto
-                    || child_layout.get_max_height() != Length::Auto
-                {
-                    f |= FLEX_ITEM_MINMAX_H_SET;
-                }
-                if is_leaf {
-                    f |= FLEX_ITEM_IS_LEAF;
-                }
                 let zero_basis: bool =
                     !wrap_enabled && grow > 0.0 && if is_row { width_auto } else { height_auto };
                 if zero_basis {
-                    zero_basis_size = if is_row {
+                    if is_row {
+                        if matches!(height_len, Length::Percent(_)) {
+                            pass1_deps |= LAYOUT_DEP_AVAIL_H;
+                        }
+                        if Self::is_viewport_length(height_len) {
+                            pass1_deps |= LAYOUT_DEP_VIEWPORT;
+                        }
                         let h: f32 = height_len.resolve(cross_avail, viewport).unwrap_or(0.0);
-                        Some(Size::new(0.0, h))
+                        zero_basis_size = Some(Size::new(0.0, h));
                     } else {
+                        if matches!(width_len, Length::Percent(_)) {
+                            pass1_deps |= LAYOUT_DEP_AVAIL_W;
+                        }
+                        if Self::is_viewport_length(width_len) {
+                            pass1_deps |= LAYOUT_DEP_VIEWPORT;
+                        }
                         let w: f32 = width_len.resolve(cross_avail, viewport).unwrap_or(0.0);
-                        Some(Size::new(w, 0.0))
-                    };
-                } else if !node.get_dirty().intersects(DIRTY_LAYOUT_PASS_MASK)
-                    && let Some(prev) = node.cached_constraint()
-                    && prev.can_reuse(probe_template)
-                {
-                    let b: Rect = node.get_layout_box().get_bounds();
-                    let probed_h: f32 = if is_leaf
-                        && height_auto
-                        && (f & (FLEX_ITEM_MINMAX_H_SET | FLEX_ITEM_HAS_ASPECT_RATIO)) == 0
-                    {
-                        let pad: Edges = child_layout.get_padding();
-                        let bw: f32 = child_paint.get_border().get_width();
-                        let chrome_v: f32 = pad.vertical() + bw * 2.0;
-                        (node.get_layout_box().get_content_size().get_height() + chrome_v).max(0.0)
-                    } else {
-                        b.get_height()
-                    };
-                    clean_probe = Some((
-                        Size::new(b.get_width(), probed_h),
-                        Point::new(prev.get_origin_x(), prev.get_origin_y()),
-                    ));
+                        zero_basis_size = Some(Size::new(w, 0.0));
+                    }
                 }
                 rec.margin = child_layout.get_margin();
                 rec.flex_grow = grow;
@@ -1111,16 +1562,21 @@ impl LayoutEngine {
                 rec.flags = f;
             }
             total_grow += rec.flex_grow;
-            let (child_size, probed_origin): (Size, Point) = if let Some(zb) = zero_basis_size {
-                (zb, content_origin)
-            } else if let Some((cached_size, cached_origin)) = clean_probe {
-                rec.flags |= FLEX_ITEM_PROBED;
-                stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
-                (cached_size, cached_origin)
+            let child_size: Size = if let Some(zb) = zero_basis_size {
+                zb
             } else {
-                let measured: Size = self.layout_node(tree, child_id, probe_template, stats);
-                rec.flags |= FLEX_ITEM_PROBED;
-                (measured, content_origin)
+                let (measured, c_deps, c_min_aw): (Size, u8, f32) = self.layout_node_mode(
+                    tree,
+                    child_id,
+                    probe_template,
+                    LayoutRunMode::ComputeSize,
+                    stats,
+                );
+                pass1_deps |= c_deps;
+                if c_min_aw > 0.0 {
+                    pass1_min_aw = pass1_min_aw.max(c_min_aw + rec.margin.horizontal());
+                }
+                measured
             };
             if !wrap_enabled {
                 if is_row {
@@ -1134,8 +1590,6 @@ impl LayoutEngine {
                 }
             }
             rec.size = child_size;
-            rec.probed_size = child_size;
-            rec.probed_origin = probed_origin;
             self.get_mut_flex_items_scratch().push(rec);
         }
         let items_end: usize = self.get_flex_items_scratch().len();
@@ -1149,8 +1603,9 @@ impl LayoutEngine {
                 cross_avail,
                 total_grow,
                 line_count: 1,
+                mode,
             };
-            let line_size: Size = self.layout_flex_line(
+            let (line_size, line_deps, line_min_aw): (Size, u8, f32) = self.layout_flex_line(
                 tree,
                 (items_start, items_end),
                 0.0,
@@ -1159,7 +1614,11 @@ impl LayoutEngine {
                 stats,
             );
             self.get_mut_flex_items_scratch().truncate(items_start);
-            return line_size;
+            return (
+                line_size,
+                pass1_deps | line_deps,
+                pass1_min_aw.max(line_min_aw),
+            );
         }
         let lines_start: usize = self.get_flex_lines_scratch().len();
         let mut cur_line_start: usize = items_start;
@@ -1194,6 +1653,17 @@ impl LayoutEngine {
         let mut cross_cursor: f32 = 0.0;
         let mut max_main_extent: f32 = 0.0;
         let line_count: usize = lines_end.saturating_sub(lines_start);
+        let mut wrap_deps: u8 = pass1_deps;
+        let mut wrap_min_aw: f32 = pass1_min_aw;
+        if is_row {
+            if line_count > 1 {
+                wrap_deps |= LAYOUT_DEP_AVAIL_W;
+            } else {
+                wrap_min_aw = wrap_min_aw.max(line_main + 0.5);
+            }
+        } else {
+            wrap_deps |= LAYOUT_DEP_AVAIL_H;
+        }
         for line_offset in 0..line_count {
             let line_range: (usize, usize) =
                 self.get_flex_lines_scratch()[lines_start + line_offset];
@@ -1210,9 +1680,12 @@ impl LayoutEngine {
                 cross_avail,
                 total_grow: line_grow,
                 line_count,
+                mode,
             };
-            let line_size: Size =
+            let (line_size, l_deps, l_min_aw): (Size, u8, f32) =
                 self.layout_flex_line(tree, line_range, cross_cursor, None, line_ctx, stats);
+            wrap_deps |= l_deps;
+            wrap_min_aw = wrap_min_aw.max(l_min_aw);
             if is_row {
                 max_main_extent = max_main_extent.max(line_size.get_width());
                 cross_cursor += line_size.get_height();
@@ -1226,14 +1699,15 @@ impl LayoutEngine {
         }
         self.get_mut_flex_lines_scratch().truncate(lines_start);
         self.get_mut_flex_items_scratch().truncate(items_start);
-        if is_row {
+        let out_size: Size = if is_row {
             Size::new(max_main_extent, cross_cursor)
         } else {
             Size::new(cross_cursor, max_main_extent)
-        }
+        };
+        (out_size, wrap_deps, wrap_min_aw)
     }
 
-    /// Places a single contiguous flex line slice `[line_start..line_end)` and returns its occupied `(width, height)`.
+    /// Resolves flex-grow and places a single flex line slice `[line_start..line_end)`, skipping Pass 3 in `ComputeSize` mode.
     ///
     /// # Arguments
     ///
@@ -1242,12 +1716,12 @@ impl LayoutEngine {
     /// - `(usize, usize)` - Inclusive start and exclusive end indices into `flex_items_scratch`.
     /// - `f32` - Cross-axis cursor offset where this line begins.
     /// - `Option<(f32, f32)>` - Optional pre-accumulated `(items_main_sum, line_cross)` for unwrapped single-line passes.
-    /// - `FlexLineContext` - Enclosing container axis and gap parameters.
+    /// - `FlexLineContext` - Enclosing container axis, gap, and execution mode parameters.
     /// - `&mut LayoutStats` - Mutable telemetry counters.
     ///
     /// # Returns
     ///
-    /// - `Size` - Occupied `(width, height)` extent of this flex line.
+    /// - `(Size, u8, f32)` - Occupied `(width, height)` extent, dependency mask, and invariant `min_avail_w`.
     #[inline(always)]
     fn layout_flex_line(
         &mut self,
@@ -1257,7 +1731,7 @@ impl LayoutEngine {
         precomputed: Option<(f32, f32)>,
         ctx: FlexLineContext,
         stats: &mut LayoutStats,
-    ) -> Size {
+    ) -> (Size, u8, f32) {
         let (line_start, line_end): (usize, usize) = line_range;
         let frame: ContainerFrame = ctx.frame;
         let is_row: bool = ctx.is_row;
@@ -1267,6 +1741,7 @@ impl LayoutEngine {
         let cross_avail: f32 = ctx.cross_avail;
         let total_grow: f32 = ctx.total_grow;
         let line_count: usize = ctx.line_count;
+        let mode: LayoutRunMode = ctx.mode;
         let parent_layout: LayoutStyle = frame.get_parent_layout();
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
@@ -1277,22 +1752,36 @@ impl LayoutEngine {
         } else {
             0.0
         };
+        let mut line_deps: u8 = LAYOUT_DEP_NONE;
+        let mut line_min_aw: f32 = 0.0;
         let has_definite_or_grow: bool = frame.get_definite_width() || total_grow > 0.0;
         let effective_main_avail: f32 = if is_row {
             if has_definite_or_grow || wrap_enabled {
+                if total_grow > 0.0 {
+                    line_deps |= LAYOUT_DEP_AVAIL_W;
+                }
                 main_avail
             } else {
-                parent_layout
-                    .get_min_width()
+                let min_w_len: Length = parent_layout.get_min_width();
+                if matches!(min_w_len, Length::Percent(_)) || Self::is_viewport_length(min_w_len) {
+                    line_deps |= LAYOUT_DEP_VIEWPORT;
+                }
+                min_w_len
                     .resolve(viewport.get_width(), viewport)
                     .map(|mw: f32| (mw - parent_layout.get_padding().horizontal()).max(0.0))
                     .unwrap_or(0.0)
             }
         } else if frame.get_definite_height() {
+            if total_grow > 0.0 {
+                line_deps |= LAYOUT_DEP_AVAIL_H;
+            }
             main_avail
         } else {
-            parent_layout
-                .get_min_height()
+            let min_h_len: Length = parent_layout.get_min_height();
+            if matches!(min_h_len, Length::Percent(_)) || Self::is_viewport_length(min_h_len) {
+                line_deps |= LAYOUT_DEP_VIEWPORT;
+            }
+            min_h_len
                 .resolve(viewport.get_height(), viewport)
                 .map(|mh: f32| (mh - parent_layout.get_padding().vertical()).max(0.0))
                 .unwrap_or(0.0)
@@ -1354,14 +1843,27 @@ impl LayoutEngine {
                         } else {
                             item.size.get_height()
                         };
+                        let stretch_pw: bool = is_row && (item.flags & FLEX_ITEM_WIDTH_AUTO) != 0;
+                        let stretch_ph: bool = !is_row && (item.flags & FLEX_ITEM_HEIGHT_AUTO) != 0;
                         let probe_sp: AvailableSpace = AvailableSpace::new(
                             probe_w,
                             probe_h,
                             viewport,
                             content_origin.get_x(),
                             content_origin.get_y(),
+                        )
+                        .with_stretch(stretch_pw, stretch_ph);
+                        let (measured, c_deps, c_min_aw): (Size, u8, f32) = self.layout_node_mode(
+                            tree,
+                            item.node_id,
+                            probe_sp,
+                            LayoutRunMode::ComputeSize,
+                            stats,
                         );
-                        let measured: Size = self.layout_node(tree, item.node_id, probe_sp, stats);
+                        line_deps |= c_deps;
+                        if c_min_aw > 0.0 {
+                            line_min_aw = line_min_aw.max(c_min_aw + item.margin.horizontal());
+                        }
                         let slot: &mut FlexItemRecord =
                             &mut self.get_mut_flex_items_scratch()[item_idx];
                         if is_row {
@@ -1369,7 +1871,6 @@ impl LayoutEngine {
                         } else {
                             slot.size.set_width(measured.get_width());
                         }
-                        slot.flags &= !FLEX_ITEM_PROBED;
                     }
                 }
             }
@@ -1387,6 +1888,14 @@ impl LayoutEngine {
             }
             (sum_main, max_cross)
         };
+        if mode == LayoutRunMode::ComputeSize {
+            let sz: Size = if is_row {
+                Size::new(final_used_main, line_cross)
+            } else {
+                Size::new(line_cross, final_used_main)
+            };
+            return (sz, line_deps, line_min_aw);
+        }
         let rem: f32 = (effective_main_avail - final_used_main).max(0.0);
         let (mut main_cursor, extra_step): (f32, f32) = match parent_layout.get_justify_content() {
             JustifyContent::Start => (0.0, 0.0),
@@ -1423,7 +1932,6 @@ impl LayoutEngine {
             let margin: Edges = rec.margin;
             let width_auto: bool = (rec.flags & FLEX_ITEM_WIDTH_AUTO) != 0;
             let height_auto: bool = (rec.flags & FLEX_ITEM_HEIGHT_AUTO) != 0;
-            let is_leaf: bool = (rec.flags & FLEX_ITEM_IS_LEAF) != 0;
             let item_cross: f32 = if is_row {
                 child_size.get_height()
             } else {
@@ -1491,103 +1999,55 @@ impl LayoutEngine {
             let stretch_child_h: bool = !(auto_cross_grow && is_row)
                 && ((is_row && align == AlignItems::Stretch && height_auto)
                     || (!is_row && rec.flex_grow > 0.0 && height_auto));
-            let same_w: bool = (target_w - rec.probed_size.get_width()).abs() <= 0.001;
-            let same_h: bool = (target_h - rec.probed_size.get_height()).abs() <= 0.001;
-            let width_fixed_or_leaf: bool = is_leaf || !width_auto;
-            let width_no_pct_bounds: bool = (rec.flags & FLEX_ITEM_MINMAX_W_PERCENT) == 0;
-            let width_invariant: bool = (space_w - inner_avail.get_width()).abs() <= 0.01
-                || (width_fixed_or_leaf && width_no_pct_bounds);
-            let height_fixed_or_leaf: bool = is_leaf || !height_auto;
-            let height_no_pct_bounds: bool = (rec.flags & FLEX_ITEM_MINMAX_H_PERCENT) == 0;
-            let height_invariant: bool = (space_h - inner_avail.get_height()).abs() <= 0.01
-                || (height_fixed_or_leaf && height_no_pct_bounds);
-            let probed_ok: bool = (rec.flags & FLEX_ITEM_PROBED) != 0
-                && !auto_cross_grow
-                && (rec.flags & FLEX_ITEM_HAS_ASPECT_RATIO) == 0
-                && width_invariant
-                && height_invariant;
-            let can_translate_exact: bool = probed_ok
-                && same_w
-                && same_h
-                && (is_leaf || (!stretch_child_w && !stretch_child_h));
-            let can_stretch_leaf_h: bool = probed_ok
-                && is_leaf
-                && is_row
-                && same_w
-                && !stretch_child_w
-                && stretch_child_h
-                && height_auto
-                && (rec.flags & FLEX_ITEM_MINMAX_H_SET) == 0;
-            if can_translate_exact {
-                let dx: f32 = x - rec.probed_origin.get_x();
-                let dy: f32 = y - rec.probed_origin.get_y();
-                if dx.abs() > 0.001 || dy.abs() > 0.001 {
-                    self.translate_subtree(tree, child_id, dx, dy);
+            let final_space: AvailableSpace = AvailableSpace::new(space_w, space_h, viewport, x, y)
+                .with_stretch(stretch_child_w, stretch_child_h);
+            let (placed, _, _): (Size, u8, f32) = self.layout_node_mode(
+                tree,
+                child_id,
+                final_space,
+                LayoutRunMode::PerformLayout,
+                stats,
+            );
+            let is_clipped: bool = matches!(rec.overflow, Overflow::Hidden | Overflow::Scroll);
+            let (desired_w, desired_h): (f32, f32) = if auto_cross_grow {
+                if is_row {
+                    actual_line_cross =
+                        actual_line_cross.max(placed.get_height() + margin.vertical());
+                    (target_w, placed.get_height())
+                } else {
+                    actual_line_cross =
+                        actual_line_cross.max(placed.get_width() + margin.horizontal());
+                    (placed.get_width(), target_h)
                 }
-            } else if can_stretch_leaf_h {
-                self.record_layout_snapshot(tree, child_id);
-                if let Some(node) = tree.get_node_mut(child_id) {
-                    let cur_bounds: Rect = node.get_layout_box().get_bounds();
-                    let same_box: bool = (cur_bounds.get_x() - x).abs() <= 0.001
-                        && (cur_bounds.get_y() - y).abs() <= 0.001
-                        && (cur_bounds.get_width() - target_w).abs() <= 0.001
-                        && (cur_bounds.get_height() - target_h).abs() <= 0.001;
-                    if !same_box {
-                        let Style {
-                            layout: child_layout,
-                            paint: child_paint,
-                            ..
-                        } = node.style_ref();
-                        let pad: Edges = child_layout.get_padding();
-                        let bw: f32 = child_paint.get_border().get_width();
-                        let chrome_h: f32 = pad.horizontal() + bw * 2.0;
-                        let chrome_v: f32 = pad.vertical() + bw * 2.0;
-                        let new_bounds: Rect = Rect::new(x, y, target_w, target_h);
-                        let new_content: Rect = Rect::new(
-                            x + pad.get_left() + bw,
-                            y + pad.get_top() + bw,
-                            (target_w - chrome_h).max(0.0),
-                            (target_h - chrome_v).max(0.0),
-                        );
-                        node.get_mut_layout_box().set_bounds(new_bounds);
-                        node.get_mut_layout_box().set_content_bounds(new_content);
-                        if let Some(mut c) = node.cached_constraint() {
-                            c.set_origin_x(x);
-                            c.set_origin_y(y);
-                            node.set_last_constraint(Some(c));
-                        }
-                    }
-                }
+            } else if is_clipped || rec.flex_grow > 0.0 {
+                (target_w, target_h)
             } else {
-                let final_space: AvailableSpace =
-                    AvailableSpace::new(space_w, space_h, viewport, x, y)
-                        .with_stretch(stretch_child_w, stretch_child_h);
-                let placed: Size = self.layout_node(tree, child_id, final_space, stats);
+                (
+                    target_w.max(placed.get_width()),
+                    target_h.max(placed.get_height()),
+                )
+            };
+            let needs_box_adjust: bool = tree.get_node(child_id).is_some_and(|n: &SceneNode| {
+                let b: Rect = n.get_layout_box().get_bounds();
+                (b.get_width() - desired_w).abs() > 0.001
+                    || (b.get_height() - desired_h).abs() > 0.001
+            });
+            if needs_box_adjust {
                 self.record_layout_snapshot(tree, child_id);
-                if let Some(node) = tree.get_node_mut(child_id) {
-                    let mut b: Rect = node.get_layout_box().get_bounds();
-                    let is_clipped: bool =
-                        matches!(rec.overflow, Overflow::Hidden | Overflow::Scroll);
-                    if auto_cross_grow {
-                        if is_row {
-                            b.set_width(target_w);
-                            b.set_height(placed.get_height());
-                            actual_line_cross =
-                                actual_line_cross.max(placed.get_height() + margin.vertical());
-                        } else {
-                            b.set_width(placed.get_width());
-                            b.set_height(target_h);
-                            actual_line_cross =
-                                actual_line_cross.max(placed.get_width() + margin.horizontal());
-                        }
-                    } else if is_clipped || rec.flex_grow > 0.0 {
-                        b.set_width(target_w);
-                        b.set_height(target_h);
+                let adjusted_opt: Option<(Rect, Transform2D)> =
+                    if let Some(node) = tree.get_node_mut(child_id) {
+                        let tr: Transform2D = node.style_ref().paint_ref().get_transform();
+                        let mut b: Rect = node.get_layout_box().get_bounds();
+                        b.set_width(desired_w);
+                        b.set_height(desired_h);
+                        node.get_mut_layout_box().set_bounds(b);
+                        Some((b, tr))
                     } else {
-                        b.set_width(target_w.max(placed.get_width()));
-                        b.set_height(target_h.max(placed.get_height()));
-                    }
-                    node.get_mut_layout_box().set_bounds(b);
+                        None
+                    };
+                if let Some((b, tr)) = adjusted_opt {
+                    let Self { split_cache, .. } = self;
+                    split_cache.mark_post_stretched(child_id, b, tr, is_clipped);
                 }
             }
             let advance: f32 = if is_row {
@@ -1600,37 +2060,39 @@ impl LayoutEngine {
                 main_cursor += main_gap + extra_step;
             }
         }
-        if is_row {
+        let sz: Size = if is_row {
             Size::new(final_used_main, actual_line_cross)
         } else {
             Size::new(actual_line_cross, final_used_main)
-        }
+        };
+        (sz, line_deps, line_min_aw)
     }
 
-    /// Executes uniform-column CSS Grid layout with row and column gaps.
+    /// Executes uniform-column CSS Grid layout with row and column gaps in `ComputeSize` or `PerformLayout` mode.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable layout engine reference.
     /// - `&mut SceneTree` - Mutable scene tree.
-    /// - `usize` - Inclusive start index into `flow_scratch`.
-    /// - `usize` - Exclusive end index into `flow_scratch`.
+    /// - `(usize, usize)` - Inclusive start and exclusive end indices into `flow_scratch`.
     /// - `ContainerFrame` - Grid container constraints and origin.
+    /// - `LayoutRunMode` - `ComputeSize` probe vs `PerformLayout` placement mode.
     /// - `&mut LayoutStats` - Mutable telemetry counters.
     ///
     /// # Returns
     ///
-    /// - `Size` - Aggregate grid content dimensions.
+    /// - `(Size, u8, f32)` - Aggregate grid content dimensions, dependency mask, and invariant `min_avail_w`.
     fn layout_grid(
         &mut self,
         tree: &mut SceneTree,
-        flow_start: usize,
-        flow_end: usize,
+        flow_range: (usize, usize),
         frame: ContainerFrame,
+        mode: LayoutRunMode,
         stats: &mut LayoutStats,
-    ) -> Size {
+    ) -> (Size, u8, f32) {
+        let (flow_start, flow_end): (usize, usize) = flow_range;
         if flow_start >= flow_end {
-            return Size::default();
+            return (Size::default(), LAYOUT_DEP_NONE, 0.0);
         }
         let parent_layout: LayoutStyle = frame.get_parent_layout();
         let inner_avail: Size = frame.get_inner_avail();
@@ -1647,6 +2109,7 @@ impl LayoutEngine {
         let inner_h: f32 = inner_avail.get_height();
         let mut y_cursor: f32 = 0.0;
         let mut idx: usize = flow_start;
+        let mut grid_deps: u8 = LAYOUT_DEP_AVAIL_W;
         while idx < flow_end {
             let row_end: usize = (idx + cols).min(flow_end);
             let mut row_h: f32 = 0.0;
@@ -1655,47 +2118,35 @@ impl LayoutEngine {
             let mut x: f32 = origin_x;
             for pos in idx..row_end {
                 let child_id: NodeId = self.get_flow_scratch()[pos];
-                let (auto_w, clean_cache): (bool, Option<(AvailableSpace, Size)>) =
-                    if let Some(n) = tree.get_node(child_id) {
-                        let Style { layout, .. } = n.style_ref();
-                        let is_auto_w: bool = layout.get_width() == Length::Auto;
-                        let cached: Option<(AvailableSpace, Size)> =
-                            if !n.get_dirty().intersects(DIRTY_LAYOUT_PASS_MASK)
-                                && let Some(prev_space) = n.cached_constraint()
-                            {
-                                let prev_bounds: Rect = n.get_layout_box().get_bounds();
-                                Some((
-                                    prev_space,
-                                    Size::new(prev_bounds.get_width(), prev_bounds.get_height()),
-                                ))
-                            } else {
-                                None
-                            };
-                        (is_auto_w, cached)
-                    } else {
-                        (false, None)
-                    };
+                let auto_w: bool = tree.get_node(child_id).is_some_and(|n: &SceneNode| {
+                    n.style_ref().layout_ref().get_width() == Length::Auto
+                });
                 let cell_space: AvailableSpace =
                     AvailableSpace::new(col_w, inner_h, viewport, x, y).with_stretch(auto_w, false);
-                let child_size: Size = if let Some((prev_space, prev_size)) = clean_cache
-                    && prev_space.can_reuse(cell_space)
+                let (child_size, c_deps, _): (Size, u8, f32) =
+                    self.layout_node_mode(tree, child_id, cell_space, mode, stats);
+                grid_deps |= c_deps;
+                if mode == LayoutRunMode::PerformLayout
+                    && (child_size.get_width() - col_w).abs() > 0.001
                 {
-                    if !prev_space.same_origin(cell_space) {
-                        let dx: f32 = x - prev_space.get_origin_x();
-                        let dy: f32 = y - prev_space.get_origin_y();
-                        self.translate_subtree(tree, child_id, dx, dy);
-                    }
-                    stats.set_subtrees_skipped(stats.get_subtrees_skipped() + 1);
-                    prev_size
-                } else {
-                    self.layout_node(tree, child_id, cell_space, stats)
-                };
-                if (child_size.get_width() - col_w).abs() > 0.001 {
                     self.record_layout_snapshot(tree, child_id);
-                    if let Some(node) = tree.get_node_mut(child_id) {
-                        let mut b: Rect = node.get_layout_box().get_bounds();
-                        b.set_width(col_w);
-                        node.get_mut_layout_box().set_bounds(b);
+                    let adjusted_opt: Option<(Rect, Transform2D, bool)> =
+                        if let Some(node) = tree.get_node_mut(child_id) {
+                            let tr: Transform2D = node.style_ref().paint_ref().get_transform();
+                            let clipped: bool = matches!(
+                                node.style_ref().layout_ref().get_overflow(),
+                                Overflow::Hidden | Overflow::Scroll
+                            );
+                            let mut b: Rect = node.get_layout_box().get_bounds();
+                            b.set_width(col_w);
+                            node.get_mut_layout_box().set_bounds(b);
+                            Some((b, tr, clipped))
+                        } else {
+                            None
+                        };
+                    if let Some((b, tr, clipped)) = adjusted_opt {
+                        let Self { split_cache, .. } = self;
+                        split_cache.mark_post_stretched(child_id, b, tr, clipped);
                     }
                 }
                 let ch: f32 = child_size.get_height();
@@ -1703,7 +2154,7 @@ impl LayoutEngine {
                 min_row_h = min_row_h.min(ch);
                 x += col_step;
             }
-            if row_end - idx > 1 && min_row_h < row_h {
+            if mode == LayoutRunMode::PerformLayout && row_end - idx > 1 && min_row_h < row_h {
                 for pos in idx..row_end {
                     let child_id: NodeId = self.get_flow_scratch()[pos];
                     let needs_stretch: bool =
@@ -1712,10 +2163,23 @@ impl LayoutEngine {
                         });
                     if needs_stretch {
                         self.record_layout_snapshot(tree, child_id);
-                        if let Some(node) = tree.get_node_mut(child_id) {
-                            let mut b: Rect = node.get_layout_box().get_bounds();
-                            b.set_height(row_h);
-                            node.get_mut_layout_box().set_bounds(b);
+                        let adjusted_opt: Option<(Rect, Transform2D, bool)> =
+                            if let Some(node) = tree.get_node_mut(child_id) {
+                                let tr: Transform2D = node.style_ref().paint_ref().get_transform();
+                                let clipped: bool = matches!(
+                                    node.style_ref().layout_ref().get_overflow(),
+                                    Overflow::Hidden | Overflow::Scroll
+                                );
+                                let mut b: Rect = node.get_layout_box().get_bounds();
+                                b.set_height(row_h);
+                                node.get_mut_layout_box().set_bounds(b);
+                                Some((b, tr, clipped))
+                            } else {
+                                None
+                            };
+                        if let Some((b, tr, clipped)) = adjusted_opt {
+                            let Self { split_cache, .. } = self;
+                            split_cache.mark_post_stretched(child_id, b, tr, clipped);
                         }
                     }
                 }
@@ -1726,10 +2190,10 @@ impl LayoutEngine {
             }
             idx = row_end;
         }
-        Size::new(inner_avail.get_width(), y_cursor)
+        (Size::new(inner_avail.get_width(), y_cursor), grid_deps, 0.0)
     }
 
-    /// Translates the cached layout geometry of `root_id` and all non-fixed descendants by `(dx, dy)` in O(subtree) without re-running layout or text measurement.
+    /// Translates the cached layout geometry and SoA `SplitLayoutCache` bounds of `root_id` and non-fixed descendants by `(dx, dy)`.
     ///
     /// # Arguments
     ///
@@ -1754,6 +2218,8 @@ impl LayoutEngine {
             root_node.set_last_constraint(Some(c));
         }
         if root_none_disp {
+            let Self { split_cache, .. } = self;
+            split_cache.translate_node_cache(root_id, dx, dy);
             return;
         }
         let mut root_bounds: Rect = root_node.get_layout_box().get_bounds();
@@ -1766,13 +2232,19 @@ impl LayoutEngine {
         root_node
             .get_mut_layout_box()
             .set_content_bounds(root_content);
-        let root_children: &[NodeId] = root_node.get_children().as_slice();
-        if root_children.is_empty() {
+        let root_children_empty: bool = !tree.has_children(root_id);
+        if !root_children_empty {
+            self.get_mut_translate_scratch().clear();
+            self.get_mut_translate_scratch()
+                .extend(tree.children_iter(root_id));
+        }
+        {
+            let Self { split_cache, .. } = self;
+            split_cache.translate_node_cache(root_id, dx, dy);
+        }
+        if root_children_empty {
             return;
         }
-        self.get_mut_translate_scratch().clear();
-        self.get_mut_translate_scratch()
-            .extend_from_slice(root_children);
         while let Some(nid) = self.get_mut_translate_scratch().pop() {
             let (is_fixed_pos, is_none_disp): (bool, bool) = match tree.get_node(nid) {
                 Some(node) => {
@@ -1799,6 +2271,8 @@ impl LayoutEngine {
                 node.set_last_constraint(Some(c));
             }
             if is_none_disp {
+                let Self { split_cache, .. } = self;
+                split_cache.translate_node_cache(nid, dx, dy);
                 continue;
             }
             let mut bounds: Rect = node.get_layout_box().get_bounds();
@@ -1809,11 +2283,13 @@ impl LayoutEngine {
             content.set_x(content.get_x() + dx);
             content.set_y(content.get_y() + dy);
             node.get_mut_layout_box().set_content_bounds(content);
-            let children_slice: &[NodeId] = node.get_children().as_slice();
-            if !children_slice.is_empty() {
+            let has_children: bool = tree.has_children(nid);
+            if has_children {
                 self.get_mut_translate_scratch()
-                    .extend_from_slice(children_slice);
+                    .extend(tree.children_iter(nid));
             }
+            let Self { split_cache, .. } = self;
+            split_cache.translate_node_cache(nid, dx, dy);
         }
     }
 }

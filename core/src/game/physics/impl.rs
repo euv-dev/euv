@@ -99,18 +99,42 @@ impl PhysicsWorld2D {
     pub fn with_config(config: PhysicsConfig) -> Self {
         Self {
             config,
-            body_bounds: Vec::new(),
-            cell_counts: Vec::new(),
-            cell_offsets: Vec::new(),
-            cell_cursors: Vec::new(),
-            cell_items: Vec::new(),
-            active_cells: Vec::new(),
+            body_bounds: Vec::with_capacity(64),
+            cell_counts: Vec::with_capacity(512),
+            cell_offsets: Vec::with_capacity(512),
+            cell_cursors: Vec::with_capacity(512),
+            cell_items: Vec::with_capacity(256),
+            active_cells: Vec::with_capacity(128),
             sparse_table: Vec::new(),
             sparse_nodes: Vec::new(),
             sparse_active: Vec::new(),
             sparse_bucket_scratch: Vec::new(),
+            events_scratch: Vec::with_capacity(64),
+            touched_dense_cells: Vec::with_capacity(256),
+            touched_sparse_slots: Vec::new(),
+            grid_min_cx: 0,
+            grid_min_cy: 0,
+            grid_w: 0,
+            grid_h: 0,
+            grid_cell_size: DEFAULT_SPATIAL_CELL_SIZE,
+            grid_dense_valid: false,
             last_stats: PhysicsStepStats::default(),
         }
+    }
+
+    /// Returns a read-only slice of collision events recorded during the most recent `step` or `step_in_place`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Physics world reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[CollisionEvent]` - Persistent contact events slice.
+    #[must_use]
+    pub fn last_events(&self) -> &[CollisionEvent] {
+        let Self { events_scratch, .. } = self;
+        events_scratch.as_slice()
     }
 
     /// Packs `(cx, cy)` integer coordinates into a unique 64-bit hash key reserving `u64::MAX` for empty slots.
@@ -243,7 +267,7 @@ impl PhysicsWorld2D {
         entities[ib].set_velocity(next_vel_b);
     }
 
-    /// Integrates velocities/positions, resolves flat spatial-grid collisions and arena bounds with zero per-step grid allocations, and returns contact events.
+    /// Integrates velocities/positions, resolves flat spatial-grid collisions using touched-cell clearing and persistent event storage with zero steady-state allocations, and returns a borrowed event slice.
     ///
     /// # Arguments
     ///
@@ -253,13 +277,14 @@ impl PhysicsWorld2D {
     ///
     /// # Returns
     ///
-    /// - `Vec<CollisionEvent>` - All solid and trigger contacts detected this step.
-    pub fn step(&mut self, world: &mut GameWorld, dt_secs: f32) -> Vec<CollisionEvent> {
+    /// - `&[CollisionEvent]` - Borrowed slice of solid and trigger contacts detected this step.
+    pub fn step_in_place(&mut self, world: &mut GameWorld, dt_secs: f32) -> &[CollisionEvent] {
         let cfg: PhysicsConfig = self.get_config();
         let gx_dt: f32 = cfg.get_gravity().get_x() * dt_secs;
         let gy_dt: f32 = cfg.get_gravity().get_y() * dt_secs;
         let pos_corr: f32 = cfg.get_position_correction();
-        let inv_cell: f32 = 1.0 / cfg.get_cell_size().max(8.0);
+        let cell_size: f32 = cfg.get_cell_size().max(8.0);
+        let inv_cell: f32 = 1.0 / cell_size;
         let arena_opt: Option<Rect> = {
             let PhysicsConfig { arena_bounds, .. } = cfg;
             arena_bounds
@@ -275,9 +300,20 @@ impl PhysicsWorld2D {
             sparse_nodes,
             sparse_active,
             sparse_bucket_scratch,
+            events_scratch,
+            touched_dense_cells,
+            touched_sparse_slots,
+            grid_min_cx: stored_min_cx,
+            grid_min_cy: stored_min_cy,
+            grid_w: stored_grid_w,
+            grid_h: stored_grid_h,
+            grid_cell_size: stored_cell_size,
+            grid_dense_valid,
             ..
         } = self;
         body_bounds.clear();
+        events_scratch.clear();
+        *grid_dense_valid = false;
         let mut integrated: usize = 0;
         let mut grid_min_cx: i32 = i32::MAX;
         let mut grid_max_cx: i32 = i32::MIN;
@@ -378,8 +414,7 @@ impl PhysicsWorld2D {
             }
         }
         let mut broad_count: usize = 0;
-        let mut events: Vec<CollisionEvent> = Vec::new();
-        if body_bounds.len() >= 2 {
+        if !body_bounds.is_empty() {
             let span_x_i64: i64 = (grid_max_cx as i64) - (grid_min_cx as i64) + 1;
             let span_y_i64: i64 = (grid_max_cy as i64) - (grid_min_cy as i64) + 1;
             let use_dense: bool = span_x_i64 > 0
@@ -391,8 +426,27 @@ impl PhysicsWorld2D {
                 let grid_w: usize = span_x_i64 as usize;
                 let grid_h: usize = span_y_i64 as usize;
                 let grid_cells: usize = grid_w * grid_h;
-                cell_counts.resize(grid_cells, 0);
-                cell_counts.fill(0);
+                for &cidx in touched_dense_cells.iter() {
+                    if cidx < cell_counts.len() {
+                        cell_counts[cidx] = 0;
+                    }
+                    if cidx < cell_offsets.len() {
+                        cell_offsets[cidx] = 0;
+                    }
+                    if cidx < cell_cursors.len() {
+                        cell_cursors[cidx] = 0;
+                    }
+                }
+                touched_dense_cells.clear();
+                if cell_counts.len() < grid_cells {
+                    cell_counts.resize(grid_cells, 0);
+                }
+                if cell_offsets.len() < grid_cells {
+                    cell_offsets.resize(grid_cells, 0);
+                }
+                if cell_cursors.len() < grid_cells {
+                    cell_cursors.resize(grid_cells, 0);
+                }
                 for b in body_bounds.iter() {
                     let rx0: usize = (b.min_cx - grid_min_cx) as usize;
                     let rx1: usize = (b.max_cx - grid_min_cx) as usize;
@@ -401,29 +455,35 @@ impl PhysicsWorld2D {
                     for ry in ry0..=ry1 {
                         let row_off: usize = ry * grid_w;
                         for rx in rx0..=rx1 {
-                            cell_counts[row_off + rx] += 1;
+                            let cidx: usize = row_off + rx;
+                            let prev: u32 = cell_counts[cidx];
+                            if prev == 0 {
+                                touched_dense_cells.push(cidx);
+                            }
+                            cell_counts[cidx] = prev + 1;
                         }
                     }
                 }
-                cell_offsets.resize(grid_cells, 0);
-                cell_cursors.resize(grid_cells, 0);
                 active_cells.clear();
                 let mut running: u32 = 0;
-                for ry in 0..grid_h {
-                    let cy: i32 = grid_min_cy + (ry as i32);
-                    let row_off: usize = ry * grid_w;
-                    for rx in 0..grid_w {
-                        let cidx: usize = row_off + rx;
-                        let cnt: u32 = cell_counts[cidx];
-                        cell_offsets[cidx] = running;
-                        cell_cursors[cidx] = running;
-                        running += cnt;
-                        if cnt >= 2 {
-                            active_cells.push((cidx, grid_min_cx + (rx as i32), cy));
-                        }
+                for &cidx in touched_dense_cells.iter() {
+                    let cnt: u32 = cell_counts[cidx];
+                    cell_offsets[cidx] = running;
+                    cell_cursors[cidx] = running;
+                    running += cnt;
+                    if cnt >= 2 {
+                        let ry: usize = cidx / grid_w;
+                        let rx: usize = cidx - ry * grid_w;
+                        active_cells.push((
+                            cidx,
+                            grid_min_cx + (rx as i32),
+                            grid_min_cy + (ry as i32),
+                        ));
                     }
                 }
-                cell_items.resize(running as usize, 0);
+                if cell_items.len() < (running as usize) {
+                    cell_items.resize(running as usize, 0);
+                }
                 for (slot_idx, b) in body_bounds.iter().enumerate() {
                     let slot_u32: u32 = slot_idx as u32;
                     let rx0: usize = (b.min_cx - grid_min_cx) as usize;
@@ -440,31 +500,40 @@ impl PhysicsWorld2D {
                         }
                     }
                 }
-                for &(cidx, cx, cy) in active_cells.iter() {
-                    let start: usize = cell_offsets[cidx] as usize;
-                    let end: usize = cell_cursors[cidx] as usize;
-                    let bucket: &[u32] = &cell_items[start..end];
-                    let n: usize = bucket.len();
-                    for i in 0..n {
-                        let ba: BodyGridBounds = body_bounds[bucket[i] as usize];
-                        for &sb_u32 in &bucket[(i + 1)..] {
-                            let bb: BodyGridBounds = body_bounds[sb_u32 as usize];
-                            if ba.min_cx.max(bb.min_cx) == cx && ba.min_cy.max(bb.min_cy) == cy {
-                                broad_count += 1;
-                                if (ba.layer & bb.mask) != 0 && (bb.layer & ba.mask) != 0 {
-                                    Self::resolve_pair(
-                                        entities,
-                                        ba.entity_idx as usize,
-                                        bb.entity_idx as usize,
-                                        pos_corr,
-                                        &mut events,
-                                    );
+                *stored_min_cx = grid_min_cx;
+                *stored_min_cy = grid_min_cy;
+                *stored_grid_w = grid_w;
+                *stored_grid_h = grid_h;
+                *stored_cell_size = cell_size;
+                *grid_dense_valid = true;
+                if body_bounds.len() >= 2 {
+                    for &(cidx, cx, cy) in active_cells.iter() {
+                        let start: usize = cell_offsets[cidx] as usize;
+                        let end: usize = cell_cursors[cidx] as usize;
+                        let bucket: &[u32] = &cell_items[start..end];
+                        let n: usize = bucket.len();
+                        for i in 0..n {
+                            let ba: BodyGridBounds = body_bounds[bucket[i] as usize];
+                            for &sb_u32 in &bucket[(i + 1)..] {
+                                let bb: BodyGridBounds = body_bounds[sb_u32 as usize];
+                                if ba.min_cx.max(bb.min_cx) == cx && ba.min_cy.max(bb.min_cy) == cy
+                                {
+                                    broad_count += 1;
+                                    if (ba.layer & bb.mask) != 0 && (bb.layer & ba.mask) != 0 {
+                                        Self::resolve_pair(
+                                            entities,
+                                            ba.entity_idx as usize,
+                                            bb.entity_idx as usize,
+                                            pos_corr,
+                                            events_scratch,
+                                        );
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            } else {
+            } else if body_bounds.len() >= 2 {
                 let needed_cap: usize = (total_cell_refs.saturating_mul(2).max(64))
                     .next_power_of_two()
                     .max(64);
@@ -477,10 +546,21 @@ impl PhysicsWorld2D {
                 };
                 if sparse_table.len() < needed_cap {
                     sparse_table.resize(needed_cap, empty_cell);
+                    for &slot_idx in touched_sparse_slots.iter() {
+                        if slot_idx < sparse_table.len() {
+                            sparse_table[slot_idx] = empty_cell;
+                        }
+                    }
+                } else {
+                    for &slot_idx in touched_sparse_slots.iter() {
+                        if slot_idx < sparse_table.len() {
+                            sparse_table[slot_idx] = empty_cell;
+                        }
+                    }
                 }
+                touched_sparse_slots.clear();
                 let cap: usize = sparse_table.len();
                 let mask: usize = cap - 1;
-                sparse_table.fill(empty_cell);
                 sparse_nodes.clear();
                 sparse_active.clear();
                 for (slot_idx, b) in body_bounds.iter().enumerate() {
@@ -503,6 +583,7 @@ impl PhysicsWorld2D {
                                     });
                                     cell.head = node_idx;
                                     cell.count = 1;
+                                    touched_sparse_slots.push(h);
                                     break;
                                 } else if cell.key == key {
                                     let prev_head: u32 = cell.head;
@@ -548,7 +629,7 @@ impl PhysicsWorld2D {
                                         ba.entity_idx as usize,
                                         bb.entity_idx as usize,
                                         pos_corr,
-                                        &mut events,
+                                        events_scratch,
                                     );
                                 }
                             }
@@ -557,8 +638,197 @@ impl PhysicsWorld2D {
                 }
             }
         }
-        self.set_last_stats(PhysicsStepStats::new(integrated, broad_count, events.len()));
-        events
+        world.sync_soa_from_entities();
+        let event_count: usize = events_scratch.len();
+        self.set_last_stats(PhysicsStepStats::new(integrated, broad_count, event_count));
+        self.last_events()
+    }
+
+    /// Integrates velocities/positions, resolves flat spatial-grid collisions and arena bounds, and returns contact events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable physics world.
+    /// - `&mut GameWorld` - Mutable ECS world containing entities and colliders.
+    /// - `f32` - Fixed physics timestep in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<CollisionEvent>` - All solid and trigger contacts detected this step.
+    pub fn step(&mut self, world: &mut GameWorld, dt_secs: f32) -> Vec<CollisionEvent> {
+        let slice: &[CollisionEvent] = self.step_in_place(world, dt_secs);
+        if slice.is_empty() {
+            Vec::new()
+        } else {
+            slice.to_vec()
+        }
+    }
+
+    /// Casts a 2D ray using Amanatides-Woo spatial-grid DDA over the persistent broad-phase grid built by `step` / `step_in_place`.
+    ///
+    /// Falls back automatically to `PhysicsWorld2D::raycast` if the dense grid has not yet been populated.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Physics world holding the populated spatial grid.
+    /// - `&GameWorld` - Game world to query.
+    /// - `Point` - Ray origin in world units.
+    /// - `Point` - Ray direction vector (normalized automatically).
+    /// - `f32` - Maximum ray distance.
+    /// - `u32` - Layer bitmask filter.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RaycastHit>` - Closest ray intersection hit, if any.
+    #[must_use]
+    pub fn raycast_grid(
+        &self,
+        world: &GameWorld,
+        origin: Point,
+        direction: Point,
+        max_distance: f32,
+        layer_mask: u32,
+    ) -> Option<RaycastHit> {
+        let Self {
+            body_bounds,
+            cell_offsets,
+            cell_cursors,
+            cell_items,
+            grid_min_cx,
+            grid_min_cy,
+            grid_w,
+            grid_h,
+            grid_cell_size,
+            grid_dense_valid,
+            ..
+        } = self;
+        if !*grid_dense_valid || *grid_w == 0 || *grid_h == 0 || body_bounds.is_empty() {
+            return Self::raycast(world, origin, direction, max_distance, layer_mask);
+        }
+        let len: f32 =
+            (direction.get_x() * direction.get_x() + direction.get_y() * direction.get_y()).sqrt();
+        if len <= 1e-6 || max_distance <= 0.0 {
+            return None;
+        }
+        let dx: f32 = direction.get_x() / len;
+        let dy: f32 = direction.get_y() / len;
+        let cs: f32 = (*grid_cell_size).max(8.0);
+        let inv_cs: f32 = 1.0 / cs;
+        let g_min_x: f32 = (*grid_min_cx as f32) * cs;
+        let g_min_y: f32 = (*grid_min_cy as f32) * cs;
+        let g_max_x: f32 = g_min_x + (*grid_w as f32) * cs;
+        let g_max_y: f32 = g_min_y + (*grid_h as f32) * cs;
+        let mut t_enter: f32 = 0.0;
+        let mut t_exit: f32 = max_distance;
+        if dx.abs() < 1e-7 {
+            if origin.get_x() < g_min_x || origin.get_x() > g_max_x {
+                return None;
+            }
+        } else {
+            let inv_dx: f32 = 1.0 / dx;
+            let tx0: f32 = (g_min_x - origin.get_x()) * inv_dx;
+            let tx1: f32 = (g_max_x - origin.get_x()) * inv_dx;
+            t_enter = t_enter.max(tx0.min(tx1));
+            t_exit = t_exit.min(tx0.max(tx1));
+        }
+        if dy.abs() < 1e-7 {
+            if origin.get_y() < g_min_y || origin.get_y() > g_max_y {
+                return None;
+            }
+        } else {
+            let inv_dy: f32 = 1.0 / dy;
+            let ty0: f32 = (g_min_y - origin.get_y()) * inv_dy;
+            let ty1: f32 = (g_max_y - origin.get_y()) * inv_dy;
+            t_enter = t_enter.max(ty0.min(ty1));
+            t_exit = t_exit.min(ty0.max(ty1));
+        }
+        if t_enter > t_exit {
+            return None;
+        }
+        let start_x: f32 = origin.get_x() + dx * t_enter;
+        let start_y: f32 = origin.get_y() + dy * t_enter;
+        let max_rx: i32 = (*grid_w as i32) - 1;
+        let max_ry: i32 = (*grid_h as i32) - 1;
+        let mut rx: i32 = (((start_x - g_min_x) * inv_cs).floor() as i32).clamp(0, max_rx);
+        let mut ry: i32 = (((start_y - g_min_y) * inv_cs).floor() as i32).clamp(0, max_ry);
+        let (step_x, t_delta_x, mut t_max_x): (i32, f32, f32) = if dx > 1e-7 {
+            let next_x: f32 = g_min_x + ((rx + 1) as f32) * cs;
+            (1, cs / dx, (next_x - origin.get_x()) / dx)
+        } else if dx < -1e-7 {
+            let next_x: f32 = g_min_x + (rx as f32) * cs;
+            (-1, -cs / dx, (next_x - origin.get_x()) / dx)
+        } else {
+            (0, f32::INFINITY, f32::INFINITY)
+        };
+        let (step_y, t_delta_y, mut t_max_y): (i32, f32, f32) = if dy > 1e-7 {
+            let next_y: f32 = g_min_y + ((ry + 1) as f32) * cs;
+            (1, cs / dy, (next_y - origin.get_y()) / dy)
+        } else if dy < -1e-7 {
+            let next_y: f32 = g_min_y + (ry as f32) * cs;
+            (-1, -cs / dy, (next_y - origin.get_y()) / dy)
+        } else {
+            (0, f32::INFINITY, f32::INFINITY)
+        };
+        let entities: &[EntityRecord] = world.get_entities().as_slice();
+        let mut closest: Option<RaycastHit> = None;
+        let mut best_t: f32 = max_distance;
+        let mut cell_t: f32 = t_enter;
+        let gw_usize: usize = *grid_w;
+        while rx >= 0 && rx <= max_rx && ry >= 0 && ry <= max_ry && cell_t <= best_t.min(t_exit) {
+            let cidx: usize = (ry as usize) * gw_usize + (rx as usize);
+            let start: usize = cell_offsets[cidx] as usize;
+            let end: usize = cell_cursors[cidx] as usize;
+            for &body_slot in &cell_items[start..end] {
+                let b: BodyGridBounds = body_bounds[body_slot as usize];
+                if (b.layer & layer_mask) == 0 {
+                    continue;
+                }
+                let Some(ent) = entities.get(b.entity_idx as usize) else {
+                    continue;
+                };
+                if !ent.get_alive() {
+                    continue;
+                }
+                let Some(col) = ent.collider_component() else {
+                    continue;
+                };
+                let pos: Point = ent.get_transform().get_position();
+                let hit_opt: Option<(f32, Point)> = match col.get_shape() {
+                    ColliderShape::Circle { radius } => {
+                        Self::ray_vs_circle(origin, (dx, dy), pos, radius, best_t)
+                    }
+                    ColliderShape::Aabb { width, height } => Self::ray_vs_aabb(
+                        origin,
+                        (dx, dy),
+                        Rect::new(
+                            pos.get_x() - width * 0.5,
+                            pos.get_y() - height * 0.5,
+                            width,
+                            height,
+                        ),
+                        best_t,
+                    ),
+                };
+                if let Some((t, normal)) = hit_opt
+                    && t < best_t
+                {
+                    best_t = t;
+                    let hit_pt: Point =
+                        Point::new(origin.get_x() + dx * t, origin.get_y() + dy * t);
+                    closest = Some(RaycastHit::new(ent.get_id(), hit_pt, normal, t));
+                }
+            }
+            if t_max_x < t_max_y {
+                cell_t = t_max_x;
+                t_max_x += t_delta_x;
+                rx += step_x;
+            } else {
+                cell_t = t_max_y;
+                t_max_y += t_delta_y;
+                ry += step_y;
+            }
+        }
+        closest
     }
 
     /// Casts a 2D ray from `origin` along normalized `direction` up to `max_distance` against colliders matching `layer_mask`.

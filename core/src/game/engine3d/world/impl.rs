@@ -121,7 +121,8 @@ impl Transform3D {
     /// - `f32` - Interpolated angle in radians.
     #[must_use]
     fn lerp_angle_rad(a: f32, b: f32, k: f32) -> f32 {
-        let raw: f32 = (b - a).rem_euclid(TAU);
+        let diff: f32 = b - a;
+        let raw: f32 = diff - (diff / TAU).floor() * TAU;
         let delta: f32 = if raw > PI { raw - TAU } else { raw };
         a + delta * k
     }
@@ -139,6 +140,45 @@ impl Transform3D {
     pub fn to_mat4(&self) -> Mat4 {
         Mat4::from_trs_euler(
             self.get_position(),
+            self.get_yaw_rad(),
+            self.get_pitch_rad(),
+            self.get_roll_rad(),
+            self.get_scale(),
+        )
+    }
+
+    /// Computes the exact analytical inverse TRS matrix (`S^-1 * R^T * T^-1`) for object-space raytracing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Transform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Mat4` - Inverse model matrix mapping world space back to local object space.
+    #[must_use]
+    pub fn to_inv_mat4(&self) -> Mat4 {
+        Mat4::inverse_trs_euler(
+            self.get_position(),
+            self.get_yaw_rad(),
+            self.get_pitch_rad(),
+            self.get_roll_rad(),
+            self.get_scale(),
+        )
+    }
+
+    /// Precomputes the inverse-transpose 3x3 normal basis `[col_x, col_y, col_z]` once per object.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Transform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `[Vec3; 3]` - Inverse-transpose 3x3 normal basis columns.
+    #[must_use]
+    pub fn normal_mat3(&self) -> [Vec3; 3] {
+        Mat4::normal_basis_from_euler_scale(
             self.get_yaw_rad(),
             self.get_pitch_rad(),
             self.get_roll_rad(),
@@ -216,7 +256,7 @@ impl Transform3D {
         self.rotate_vec(n).normalize()
     }
 
-    /// Transforms a local `Aabb3D` into an enclosing world-space `Aabb3D`.
+    /// Transforms a local `Aabb3D` into an enclosing world-space `Aabb3D` using Arvo's 18-multiply method (zero 8-corner loop, zero per-corner trigonometry).
     ///
     /// # Arguments
     ///
@@ -228,23 +268,7 @@ impl Transform3D {
     /// - `Aabb3D` - Enclosing world-space bounding box.
     #[must_use]
     pub fn transform_aabb(&self, local: Aabb3D) -> Aabb3D {
-        let mn: Vec3 = local.get_min();
-        let mx: Vec3 = local.get_max();
-        let corners: [Vec3; 8] = [
-            Vec3::new(mn.get_x(), mn.get_y(), mn.get_z()),
-            Vec3::new(mx.get_x(), mn.get_y(), mn.get_z()),
-            Vec3::new(mn.get_x(), mx.get_y(), mn.get_z()),
-            Vec3::new(mx.get_x(), mx.get_y(), mn.get_z()),
-            Vec3::new(mn.get_x(), mn.get_y(), mx.get_z()),
-            Vec3::new(mx.get_x(), mn.get_y(), mx.get_z()),
-            Vec3::new(mn.get_x(), mx.get_y(), mx.get_z()),
-            Vec3::new(mx.get_x(), mx.get_y(), mx.get_z()),
-        ];
-        let mut out: Aabb3D = Aabb3D::empty();
-        for c in corners.into_iter() {
-            out.expand_point(self.transform_point(c));
-        }
-        out
+        self.to_mat4().transform_aabb(local)
     }
 }
 
@@ -547,6 +571,8 @@ impl Default for World3D {
             sun: DirectionalLight3D::default(),
             bvh: Bvh3D::default(),
             dynamic_bvh: Bvh3D::default(),
+            mesh_local_bvhs: Vec::new(),
+            dynamic_instances: Vec::new(),
             bvh_dirty: true,
             dynamic_bvh_dirty: true,
             dynamic_topology_dirty: true,
@@ -863,15 +889,15 @@ impl World3D {
                 continue;
             };
             let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
-            let tr: Transform3D = obj.get_transform();
+            let model_m: Mat4 = obj.get_transform().to_mat4();
             let mat: PbrMaterial = obj.get_material();
             for tri in mesh.get_indices().iter() {
                 let (i0, i1, i2): (usize, usize, usize) =
                     (tri[0] as usize, tri[1] as usize, tri[2] as usize);
                 if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                    let p0: Vec3 = tr.transform_point(verts[i0].get_position());
-                    let p1: Vec3 = tr.transform_point(verts[i1].get_position());
-                    let p2: Vec3 = tr.transform_point(verts[i2].get_position());
+                    let p0: Vec3 = model_m.mul_point3(verts[i0].get_position());
+                    let p1: Vec3 = model_m.mul_point3(verts[i1].get_position());
+                    let p2: Vec3 = model_m.mul_point3(verts[i2].get_position());
                     out_tris.push(BvhTriangle::from_points(p0, p1, p2, mat));
                 }
             }
@@ -917,23 +943,600 @@ impl World3D {
                 dynamic_tris_scratch,
             );
             if dynamic_tris_scratch.is_empty() {
-                *dynamic_bvh = Bvh3D::default();
+                dynamic_bvh.rebuild_in_place(&[]);
             } else if !topology_dirty
                 && dynamic_bvh.refit_from_source(dynamic_tris_scratch.as_slice())
             {
                 if dynamic_bvh.needs_rebuild_after_refit(1.65) {
-                    *dynamic_bvh = Bvh3D::build(dynamic_tris_scratch.clone());
+                    dynamic_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
                     *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
                 } else {
                     *dynamic_bvh_refits = dynamic_bvh_refits.saturating_add(1);
                 }
             } else {
-                *dynamic_bvh = Bvh3D::build(dynamic_tris_scratch.clone());
+                dynamic_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
                 *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
             }
             *dynamic_bvh_dirty = false;
             *dynamic_topology_dirty = false;
         }
+        self.sync_dynamic_ray_instances();
+    }
+
+    /// Lazily constructs local-space BVH4/BVH8 trees for dynamic meshes and updates `dynamic_instances` from current object transforms with zero BVH rebuilds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    pub fn sync_dynamic_ray_instances(&mut self) {
+        let Self {
+            mesh_library,
+            objects,
+            mesh_local_bvhs,
+            dynamic_instances,
+            ..
+        } = self;
+        if mesh_local_bvhs.len() < mesh_library.len() {
+            mesh_local_bvhs.resize_with(mesh_library.len(), || None);
+        }
+        dynamic_instances.clear();
+        for (obj_idx, obj) in objects.iter().enumerate() {
+            if !obj.get_ray_trace_caster() || !obj.get_is_dynamic() {
+                continue;
+            }
+            let mesh_id: usize = obj.get_mesh_id();
+            let Some(chain) = mesh_library.get(mesh_id) else {
+                continue;
+            };
+            let Some(mesh) = chain.get_levels().first() else {
+                continue;
+            };
+            if mesh_local_bvhs[mesh_id].is_none() {
+                let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+                let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
+                let mut local_tris: Vec<BvhTriangle> = Vec::with_capacity(indices.len());
+                let neutral: PbrMaterial = PbrMaterial::default();
+                for tri in indices.iter() {
+                    let (i0, i1, i2): (usize, usize, usize) =
+                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                        local_tris.push(BvhTriangle::from_points(
+                            verts[i0].get_position(),
+                            verts[i1].get_position(),
+                            verts[i2].get_position(),
+                            neutral,
+                        ));
+                    }
+                }
+                mesh_local_bvhs[mesh_id] = Some(Bvh3D::build(local_tris));
+            }
+            let tr: Transform3D = obj.get_transform();
+            dynamic_instances.push(DynamicRayInstance {
+                obj_idx,
+                mesh_id,
+                world_bounds: obj.get_world_bounds(),
+                inv_model: tr.to_inv_mat4(),
+                normal_basis: tr.normal_mat3(),
+                material: obj.get_material(),
+            });
+        }
+    }
+
+    /// Updates only the inverse-model transform, normal basis, and world AABB of an existing dynamic instance without rebuilding any BVH.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `usize` - Scene object index.
+    /// - `Transform3D` - Interpolated world transform.
+    /// - `Aabb3D` - Interpolated world AABB.
+    pub(crate) fn override_dynamic_instance_pose(
+        &mut self,
+        obj_idx: usize,
+        transform: Transform3D,
+        world_bounds: Aabb3D,
+    ) {
+        let Self {
+            dynamic_instances, ..
+        } = self;
+        for inst in dynamic_instances.iter_mut() {
+            if inst.obj_idx == obj_idx {
+                inst.world_bounds = world_bounds;
+                inst.inv_model = transform.to_inv_mat4();
+                inst.normal_basis = transform.normal_mat3();
+                return;
+            }
+        }
+    }
+
+    /// Traces a shadow ray against object-space dynamic instances via inverse interpolated `Mat4` with zero dynamic BVH rebuilds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DynamicRayInstance]` - Active dynamic raytracing instances.
+    /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
+    /// - `(Vec3, Vec3, Vec3)` - World-space `(origin, dir, inv_dir)` ray triple.
+    /// - `(f32, f32)` - Distance bounds `(t_min, t_max)`.
+    /// - `&mut u32` - Per-thread local occluder triangle hint.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if occluded by any dynamic object at its current or interpolated pose.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn trace_any_shadow_dynamic_instances(
+        instances: &[DynamicRayInstance],
+        local_bvhs: &[Option<Bvh3D>],
+        ray: (Vec3, Vec3, Vec3),
+        bounds: (f32, f32),
+        dyn_cache: &mut u32,
+    ) -> bool {
+        let (origin, dir, inv_dir): (Vec3, Vec3, Vec3) = ray;
+        let (t_min, t_max): (f32, f32) = bounds;
+        for inst in instances.iter() {
+            if !inst
+                .world_bounds
+                .intersect_ray_near(origin, inv_dir, t_min, t_max)
+                .is_finite()
+            {
+                continue;
+            }
+            let Some(Some(local_bvh)) = local_bvhs.get(inst.mesh_id) else {
+                continue;
+            };
+            let local_orig: Vec3 = inst.inv_model.mul_point3(origin);
+            let local_dir: Vec3 = inst.inv_model.mul_vec3(dir);
+            let local_inv: Vec3 = Ray3D::safe_inv_vec(local_dir);
+            if local_bvh
+                .trace_any_shadow_cached(local_orig, local_dir, local_inv, t_min, t_max, dyn_cache)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Traces a coherent 4-ray shadow packet against static BVH and object-space inverse-interpolated dynamic instances.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Bvh3D` - Static world BVH4/BVH8.
+    /// - `&[DynamicRayInstance]` - Active object-space dynamic instances.
+    /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
+    /// - `&RayPacket4` - Coherent 4-ray shadow packet.
+    /// - `u8` - 4-bit mask of active rays to trace.
+    /// - `(f32, f32)` - Distance bounds `(t_min, t_max)`.
+    /// - `(&mut u32, &mut u32)` - `(static_cache, dynamic_cache)` occluder hints.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - 4-bit mask of occluded rays.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn trace_any_shadow_packet4_with_instances(
+        static_bvh: &Bvh3D,
+        instances: &[DynamicRayInstance],
+        local_bvhs: &[Option<Bvh3D>],
+        pkt: &RayPacket4,
+        active_mask: u8,
+        bounds: (f32, f32),
+        caches: (&mut u32, &mut u32),
+    ) -> u8 {
+        let (t_min, t_max): (f32, f32) = bounds;
+        let (static_cache, dyn_cache): (&mut u32, &mut u32) = caches;
+        let mut occluded: u8 =
+            static_bvh.trace_any_shadow_packet4(pkt, active_mask, t_min, t_max, static_cache);
+        let mut rem: u8 = active_mask & !occluded;
+        if rem == 0 || instances.is_empty() {
+            return occluded;
+        }
+        for inst in instances.iter() {
+            let Some(Some(local_bvh)) = local_bvhs.get(inst.mesh_id) else {
+                continue;
+            };
+            let mut hit_box_mask: u8 = 0;
+            let mut check: u8 = rem;
+            while check != 0 {
+                let r: usize = check.trailing_zeros() as usize;
+                check &= check - 1;
+                let orig_r: Vec3 = Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]);
+                let inv_r: Vec3 = Vec3::new(pkt.ix[r], pkt.iy[r], pkt.iz[r]);
+                if inst
+                    .world_bounds
+                    .intersect_ray_near(orig_r, inv_r, t_min, t_max)
+                    .is_finite()
+                {
+                    hit_box_mask |= 1_u8 << r;
+                }
+            }
+            if hit_box_mask == 0 {
+                continue;
+            }
+            let mut local_pkt: RayPacket4 = *pkt;
+            let mut tr_mask: u8 = hit_box_mask;
+            while tr_mask != 0 {
+                let r: usize = tr_mask.trailing_zeros() as usize;
+                tr_mask &= tr_mask - 1;
+                let lo: Vec3 = inst
+                    .inv_model
+                    .mul_point3(Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]));
+                let ld: Vec3 = inst
+                    .inv_model
+                    .mul_vec3(Vec3::new(pkt.dx[r], pkt.dy[r], pkt.dz[r]));
+                let li: Vec3 = Ray3D::safe_inv_vec(ld);
+                local_pkt.ox[r] = lo.get_x();
+                local_pkt.oy[r] = lo.get_y();
+                local_pkt.oz[r] = lo.get_z();
+                local_pkt.dx[r] = ld.get_x();
+                local_pkt.dy[r] = ld.get_y();
+                local_pkt.dz[r] = ld.get_z();
+                local_pkt.ix[r] = li.get_x();
+                local_pkt.iy[r] = li.get_y();
+                local_pkt.iz[r] = li.get_z();
+            }
+            let dyn_occ: u8 = local_bvh.trace_any_shadow_packet4(
+                &local_pkt,
+                hit_box_mask,
+                t_min,
+                t_max,
+                dyn_cache,
+            );
+            occluded |= dyn_occ;
+            rem &= !dyn_occ;
+            if rem == 0 {
+                break;
+            }
+        }
+        occluded
+    }
+
+    /// Traces a shadow/occlusion ray across static BVH and object-space inverse-interpolated dynamic instances.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Bvh3D` - Static world BVH.
+    /// - `&[DynamicRayInstance]` - Active dynamic raytracing instances.
+    /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
+    /// - `(Vec3, Vec3, Vec3)` - World-space `(origin, dir, inv_dir)` ray triple.
+    /// - `(f32, f32)` - Distance bounds `(t_min, t_max)`.
+    /// - `(&mut u32, &mut u32)` - `(static_cache, dynamic_cache)` occluder hints.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when occluded by static or dynamic geometry.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn trace_any_shadow_with_instances(
+        static_bvh: &Bvh3D,
+        instances: &[DynamicRayInstance],
+        local_bvhs: &[Option<Bvh3D>],
+        ray: (Vec3, Vec3, Vec3),
+        bounds: (f32, f32),
+        caches: (&mut u32, &mut u32),
+    ) -> bool {
+        let (origin, dir, inv_dir): (Vec3, Vec3, Vec3) = ray;
+        let (t_min, t_max): (f32, f32) = bounds;
+        let (static_cache, dyn_cache): (&mut u32, &mut u32) = caches;
+        if static_bvh.trace_any_shadow_cached(origin, dir, inv_dir, t_min, t_max, static_cache) {
+            return true;
+        }
+        if !instances.is_empty() {
+            return Self::trace_any_shadow_dynamic_instances(
+                instances, local_bvhs, ray, bounds, dyn_cache,
+            );
+        }
+        false
+    }
+
+    /// Traces a reflection/GI ray across static BVH and object-space inverse-interpolated dynamic instances, returning `(distance, world_normal, material)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Bvh3D` - Static world BVH.
+    /// - `&[DynamicRayInstance]` - Active object-space dynamic instances.
+    /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
+    /// - `(Vec3, Vec3, Vec3)` - World-space `(origin, dir, inv_dir)` ray triple.
+    /// - `(f32, f32)` - Distance bounds `(t_min, t_max)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, Vec3, PbrMaterial)>` - Closest hit distance, world-space unit normal, and PBR material.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn trace_closest_with_instances(
+        static_bvh: &Bvh3D,
+        instances: &[DynamicRayInstance],
+        local_bvhs: &[Option<Bvh3D>],
+        ray: (Vec3, Vec3, Vec3),
+        bounds: (f32, f32),
+    ) -> Option<(f32, Vec3, PbrMaterial)> {
+        let (origin, dir, inv_dir): (Vec3, Vec3, Vec3) = ray;
+        let (t_min, t_max): (f32, f32) = bounds;
+        let mut best_t: f32 = t_max;
+        let mut best_hit: Option<(f32, Vec3, PbrMaterial)> = static_bvh
+            .trace_closest_raw(origin, dir, inv_dir, t_min, t_max)
+            .map(|(st, si): (f32, usize)| {
+                let tri: &BvhTriangle = &static_bvh.get_triangles()[si];
+                best_t = st;
+                (st, tri.get_normal(), tri.get_material())
+            });
+        for inst in instances.iter() {
+            if !inst
+                .world_bounds
+                .intersect_ray_near(origin, inv_dir, t_min, best_t)
+                .is_finite()
+            {
+                continue;
+            }
+            let Some(Some(local_bvh)) = local_bvhs.get(inst.mesh_id) else {
+                continue;
+            };
+            let local_orig: Vec3 = inst.inv_model.mul_point3(origin);
+            let local_dir: Vec3 = inst.inv_model.mul_vec3(dir);
+            let local_inv: Vec3 = Ray3D::safe_inv_vec(local_dir);
+            if let Some((dt, di)) =
+                local_bvh.trace_closest_raw(local_orig, local_dir, local_inv, t_min, best_t)
+            {
+                best_t = dt;
+                let local_n: Vec3 = local_bvh.get_triangles()[di].get_normal();
+                let world_n: Vec3 = Mat4::transform_normal_with_basis(local_n, inst.normal_basis);
+                best_hit = Some((dt, world_n, inst.material));
+            }
+        }
+        best_hit
+    }
+
+    /// Traces a coherent 4-ray closest-hit packet across static BVH and object-space inverse-interpolated dynamic instances.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Bvh3D` - Static world BVH4/BVH8.
+    /// - `&[DynamicRayInstance]` - Active object-space dynamic instances.
+    /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
+    /// - `&RayPacket4` - Coherent 4-ray reflection or GI packet.
+    /// - `u8` - 4-bit mask of active rays.
+    /// - `(f32, f32)` - Distance bounds `(t_min, t_max)`.
+    ///
+    /// # Returns
+    ///
+    /// - `[Option<(f32, Vec3, PbrMaterial)>; 4]` - Closest hit distance, world normal, and material per lane.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn trace_closest_packet4_with_instances(
+        static_bvh: &Bvh3D,
+        instances: &[DynamicRayInstance],
+        local_bvhs: &[Option<Bvh3D>],
+        pkt: &RayPacket4,
+        active_mask: u8,
+        bounds: (f32, f32),
+    ) -> [Option<(f32, Vec3, PbrMaterial)>; 4] {
+        let (t_min, t_max): (f32, f32) = bounds;
+        let mut best_t: [f32; 4] = [t_max; 4];
+        let mut best_static_idx: [usize; 4] = [usize::MAX; 4];
+        static_bvh.trace_closest_packet4(
+            pkt,
+            active_mask,
+            t_min,
+            &mut best_t,
+            &mut best_static_idx,
+        );
+        let static_tris: &[BvhTriangle] = static_bvh.get_triangles().as_slice();
+        let mut out: [Option<(f32, Vec3, PbrMaterial)>; 4] = [None; 4];
+        let mut m: u8 = active_mask;
+        while m != 0 {
+            let r: usize = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let sidx: usize = best_static_idx[r];
+            if sidx != usize::MAX {
+                let tri: &BvhTriangle = &static_tris[sidx];
+                out[r] = Some((best_t[r], tri.get_normal(), tri.get_material()));
+            }
+        }
+        for inst in instances.iter() {
+            let Some(Some(local_bvh)) = local_bvhs.get(inst.mesh_id) else {
+                continue;
+            };
+            let mut hit_box_mask: u8 = 0;
+            let mut check: u8 = active_mask;
+            while check != 0 {
+                let r: usize = check.trailing_zeros() as usize;
+                check &= check - 1;
+                if inst
+                    .world_bounds
+                    .intersect_ray_near(
+                        Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]),
+                        Vec3::new(pkt.ix[r], pkt.iy[r], pkt.iz[r]),
+                        t_min,
+                        best_t[r],
+                    )
+                    .is_finite()
+                {
+                    hit_box_mask |= 1_u8 << r;
+                }
+            }
+            if hit_box_mask == 0 {
+                continue;
+            }
+            let mut local_pkt: RayPacket4 = *pkt;
+            let mut tr_mask: u8 = hit_box_mask;
+            while tr_mask != 0 {
+                let r: usize = tr_mask.trailing_zeros() as usize;
+                tr_mask &= tr_mask - 1;
+                let lo: Vec3 = inst
+                    .inv_model
+                    .mul_point3(Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]));
+                let ld: Vec3 = inst
+                    .inv_model
+                    .mul_vec3(Vec3::new(pkt.dx[r], pkt.dy[r], pkt.dz[r]));
+                let li: Vec3 = Ray3D::safe_inv_vec(ld);
+                local_pkt.ox[r] = lo.get_x();
+                local_pkt.oy[r] = lo.get_y();
+                local_pkt.oz[r] = lo.get_z();
+                local_pkt.dx[r] = ld.get_x();
+                local_pkt.dy[r] = ld.get_y();
+                local_pkt.dz[r] = ld.get_z();
+                local_pkt.ix[r] = li.get_x();
+                local_pkt.iy[r] = li.get_y();
+                local_pkt.iz[r] = li.get_z();
+            }
+            let mut dyn_idx: [usize; 4] = [usize::MAX; 4];
+            local_bvh.trace_closest_packet4(
+                &local_pkt,
+                hit_box_mask,
+                t_min,
+                &mut best_t,
+                &mut dyn_idx,
+            );
+            let local_tris: &[BvhTriangle] = local_bvh.get_triangles().as_slice();
+            let mut upd: u8 = hit_box_mask;
+            while upd != 0 {
+                let r: usize = upd.trailing_zeros() as usize;
+                upd &= upd - 1;
+                let di: usize = dyn_idx[r];
+                if di != usize::MAX {
+                    let wn: Vec3 = Mat4::transform_normal_with_basis(
+                        local_tris[di].get_normal(),
+                        inst.normal_basis,
+                    );
+                    out[r] = Some((best_t[r], wn, inst.material));
+                }
+            }
+        }
+        out
+    }
+
+    /// Traces a shadow ray using static BVH plus object-space inverse-interpolated dynamic instances.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `&Ray3D` - World-space shadow ray.
+    /// - `f32` - Minimum hit distance.
+    /// - `f32` - Maximum hit distance.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when occluded by static or dynamic geometry at its current/interpolated pose.
+    #[must_use]
+    pub fn trace_any_shadow_object_space(&self, ray: &Ray3D, t_min: f32, t_max: f32) -> bool {
+        let Self {
+            bvh,
+            dynamic_instances,
+            mesh_local_bvhs,
+            ..
+        } = self;
+        let mut sc: u32 = u32::MAX;
+        let mut dc: u32 = u32::MAX;
+        Self::trace_any_shadow_with_instances(
+            bvh,
+            dynamic_instances.as_slice(),
+            mesh_local_bvhs.as_slice(),
+            (
+                ray.get_origin(),
+                ray.get_direction(),
+                ray.get_inv_direction(),
+            ),
+            (t_min, t_max),
+            (&mut sc, &mut dc),
+        )
+    }
+
+    /// Traces a coherent 4-ray closest-hit packet against both the static BVH4 and object-space inverse-interpolated dynamic instances.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `&RayPacket4` - Coherent 4-ray query packet.
+    /// - `u8` - 4-bit mask of active rays (`0..=15`).
+    /// - `f32` - Minimum hit distance.
+    /// - `f32` - Maximum hit distance.
+    ///
+    /// # Returns
+    ///
+    /// - `[Option<RayHit3D>; 4]` - Closest hit surface with world normal and material per active lane.
+    #[must_use]
+    pub fn trace_closest_packet4(
+        &self,
+        pkt: &RayPacket4,
+        active_mask: u8,
+        t_min: f32,
+        t_max: f32,
+    ) -> [Option<RayHit3D>; 4] {
+        let Self {
+            bvh,
+            dynamic_instances,
+            mesh_local_bvhs,
+            ..
+        } = self;
+        let raw: [Option<(f32, Vec3, PbrMaterial)>; 4] = Self::trace_closest_packet4_with_instances(
+            bvh,
+            dynamic_instances.as_slice(),
+            mesh_local_bvhs.as_slice(),
+            pkt,
+            active_mask,
+            (t_min, t_max),
+        );
+        let mut out: [Option<RayHit3D>; 4] = [None; 4];
+        for lane in 0..4 {
+            if let Some((t, normal, material)) = raw[lane] {
+                let point: Vec3 = Vec3::new(
+                    pkt.ox[lane] + pkt.dx[lane] * t,
+                    pkt.oy[lane] + pkt.dy[lane] * t,
+                    pkt.oz[lane] + pkt.dz[lane] * t,
+                );
+                out[lane] = Some(RayHit3D {
+                    distance: t,
+                    point,
+                    normal,
+                    material,
+                });
+            }
+        }
+        out
+    }
+
+    /// Traces a closest-hit ray using static BVH plus object-space inverse-interpolated dynamic instances.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `&Ray3D` - World-space query ray.
+    /// - `f32` - Minimum hit distance.
+    /// - `f32` - Maximum hit distance.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RayHit3D>` - Closest hit surface with world-space normal and material.
+    #[must_use]
+    pub fn trace_closest_object_space(
+        &self,
+        ray: &Ray3D,
+        t_min: f32,
+        t_max: f32,
+    ) -> Option<RayHit3D> {
+        let Self {
+            bvh,
+            dynamic_instances,
+            mesh_local_bvhs,
+            ..
+        } = self;
+        let (t, normal, material): (f32, Vec3, PbrMaterial) = Self::trace_closest_with_instances(
+            bvh,
+            dynamic_instances.as_slice(),
+            mesh_local_bvhs.as_slice(),
+            (
+                ray.get_origin(),
+                ray.get_direction(),
+                ray.get_inv_direction(),
+            ),
+            (t_min, t_max),
+        )?;
+        Some(RayHit3D {
+            distance: t,
+            point: ray.get_origin().add(ray.get_direction().scale(t)),
+            normal,
+            material,
+        })
     }
 
     /// Returns the combined node count across both static and dynamic BVH acceleration trees.

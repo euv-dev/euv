@@ -7,27 +7,27 @@ tagline: Direct OS API bindings, multi-mode rendering, and unified window abstra
 
 ## Unified Architecture
 
-Every platform compiles the same `euv-core` runtime, layout engine, glyph rasterizer, and `DisplayList` paint pass:
+Every platform compiles the same `euv-core` runtime (SoA `SceneTree` + `Component::NEEDS_LIFECYCLE`, 24B SBO O(1) reactive runtime, Taffy-style `SplitLayoutCache`, `AppFrameArena` / `DisplayListFrameArena` + composite-only scroll, `CanvasCaching::RetainedStatic`, `StartupTelemetry` / `PresentOutcome`), lazy OS glyph rasterizer, and unified 64B `GpuPrimitiveInstance` direct-draw pipeline with native 240/360/480Hz+ VSync:
 
-- Web (`wasm32-unknown-unknown`): DOM Canvas 2D / WebGPU / WebGL2 via `web-sys`.
-- macOS (`aarch64-apple-darwin`): Direct `libobjc` + AppKit `NSWindow` + CoreGraphics + Metal (`CAMetalLayer`).
-- iOS and iPadOS (`aarch64-apple-ios`): Direct `libobjc` + UIKit (`UIDevice.userInterfaceIdiom` detection, SafeArea, Apple Pencil, Stage Manager) + Metal.
-- Android (`aarch64-linux-android`): Direct NDK `ANativeWindow` surface locking + Vulkan / GLES.
-- Windows (`x86_64-pc-windows-msvc`): Direct Win32 `user32`/`gdi32`/`kernel32` + Direct3D 12 HLSL shaders.
-- Linux (`x86_64-unknown-linux-gnu`): Runtime `dlopen` Wayland and X11 bindings + Vulkan / OpenGL.
+- Web (`wasm32-unknown-unknown`): WebGPU primary / WebGL2 fallback + demand-driven `rAF` + batched glyph strip via `web-sys`.
+- macOS (`aarch64-apple-darwin`): Direct `libobjc` + AppKit `NSWindow` + CoreText + `CAMetalLayer` + `CVDisplayLink` / `CADisplayLink`.
+- iOS and iPadOS (`aarch64-apple-ios`): Direct `libobjc` + UIKit (`UIDevice.userInterfaceIdiom` detection, SafeArea, Apple Pencil, Stage Manager) + `CAMetalLayer` + ProMotion `CADisplayLink`.
+- Android (`aarch64-linux-android`): Direct NDK `ANativeWindow` + persistent GLES3 / Vulkan + `Choreographer` + `CHANGE_FRAME_RATE_ALWAYS` + NDK FreeType.
+- Windows (`x86_64-pc-windows-msvc`): Direct Win32 + Direct3D 12 / DXGI 1.6 waitable swapchain (`AllowTearing`) + high-resolution waitable timers.
+- Linux (`x86_64-unknown-linux-gnu`): Runtime `dlopen` native Wayland primary + Vulkan WSI (and X11 `MIT-SHM` fallback) + persistent FreeType.
 
 ## Render Modes
 
-Switch rendering backends at initialization or runtime with `app.set_render_mode(...)`:
+`Renderer::new` instantiates strictly one active backend (allocating 0 CPU framebuffer bytes in GPU mode and creating the CPU reference fallback lazily only when required). Switch modes with `app.set_render_mode(...)`:
 
-- `RenderMode::Auto`: Selects hardware GPU when available and falls back seamlessly to software CPU rasterization.
-- `RenderMode::Software`: Analytical SDF tile rasterizer with dirty-rectangle damage tracking, padding-box child clipping, exact `GlyphAtlas` caret alignment (`DrawCommand::TextCaret`), and deterministic pixel hashing.
-- `RenderMode::Hardware`: Instanced quad/glyph/border batching emitting native WGSL, MSL, GLSL, or HLSL shaders.
+- `RenderMode::Auto`: Selects hardware GPU direct-draw when available and applies the 9-tier non-degrading `FallbackPolicyEngine` (`[480, 360, 240, 180, 144, 120, 90, 60, 30]` Hz, 1000Hz ceiling) without sacrificing visual fidelity.
+- `RenderMode::Software`: Analytical SDF tile rasterizer with padded adaptive `BandWorkerPool`, parallel separable `O(W*H)` `BackdropBlur`, inner-box rounded occlusion, exact `GlyphAtlas` caret alignment (`DrawCommand::TextCaret`), and deterministic pixel hashing.
+- `RenderMode::Hardware`: Unified 64-byte `GpuPrimitiveInstance` instanced uber-shader (RoundedRect, Gradient, Shadow, R8/RGBA8 GlyphAtlas, Image, SDF vector primitives, ExternalGpuSurface) across WGSL, MSL, GLSL ES 3.0, and HLSL plus effect-dependency Dual-Kawase `BackdropBlur`.
 - `RenderMode::Hybrid`: CPU vector rasterizer composited with GPU texture upload batches.
 
 ## Declarative Macros & IDE Navigation
 
-`euv-macros` compiles `view!`, `style!`, `design_tokens!`, `watch!`, `computed!`, `state!`, `#[state_store]`, `#[euv]`, and `#[event]` directly to static Rust without a virtual DOM:
+`euv-macros` compiles the single-word macro suite (`view!`, `style!`, `var!`, `state!`, `#[store]`, `watch!`, `computed!`, `#[component]`, `#[event]`, `emit!`, `on!`, `#[euv]`, plus `#[derive(Props)]`) directly to static Rust without a virtual DOM:
 
 - **Named Component Props & Go-to-Definition Schemas**: Primitive `view!` tags/properties resolve to flat re-exported schema structs (`euv::ViewElement`, `euv::ColumnElement`, `euv::TextElement`, etc.) and `style!` / `style: { ... }` keys resolve to `euv::StyleProps`. All styling on `view!` elements lives strictly inside `style: { ... }`, `style: style! { ... }`, or `style: expr`. Custom components derive `Props` and pass parameters as self-documenting named attributes (`EuvButton { label: "Save" tokens: tokens }`), expanding as `<ComponentPath as ::euv::ComponentProps>::init_props()` so IDE jump-to-definition lands directly on the component struct and each field declaration.
 - **Clean `style!` Syntax**: One style rule per line with zero trailing semicolons; the compiler rejects stray `;` tokens or multiple rules packed on a single line.
@@ -35,6 +35,6 @@ Switch rendering backends at initialization or runtime with `app.set_render_mode
 
 ## Route Lifecycle, Swipes & Interactive Overlays
 
-- **Active / Frozen / Destroyed Route Lifecycle**: Routes only execute reactive work while active; inactive routes freeze or destroy cleanly based on their lifecycle policy, with cross-route state updates safely propagated via `GlobalState` and `event!`.
-- **Twitter/X-Style Bottom Navigation & Horizontal Swipe Routing**: `EuvAppShell` pairs a persistent `EuvBottomNav`, live navbar FPS readout, and full-surface horizontal swipe routing across routes.
+- **Active / Frozen / Destroyed Route Lifecycle**: Routes only execute reactive work while active; inactive routes freeze or destroy cleanly based on their lifecycle policy (`Display::None` preserves `SplitLayoutCache` in O(1)), with cross-route state updates safely propagated via `#[store]` / `GlobalState` and `#[event]` / `emit!` / `on!`.
+- **Twitter/X-Style Bottom Navigation, Auto-Hide Chrome & Horizontal Swipe Routing**: `EuvAppShell` pairs a persistent `EuvBottomNav`, optional `auto_hide_chrome_on_scroll` with reactive topbar theming, live navbar FPS readout, and full-surface horizontal swipe routing across routes.
 - **Zero-Overshoot Bidirectional Drag Drawers & Sheets**: `EuvAppShell` left drawers, `EuvDrawer` right drawers, and `EuvSheet` bottom sheets animate with strictly monotonic easing (`EaseOutQuint` / `EaseOutCubic`) and include floating grabber handles supporting drag-to-close and drag-to-expand.

@@ -1,0 +1,2878 @@
+use super::*;
+
+#[test]
+fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_feature() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let frame_overview: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_overview.get_frame_hash(), 0);
+    let f_reactive_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_REACTIVE);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_REACTIVE);
+    assert_ne!(
+        f_reactive_0.get_frame_hash(),
+        frame_overview.get_frame_hash()
+    );
+    let f_inc: FrameStats = click_label(&mut app, "Increment (+1)");
+    assert_eq!(state.get_counter().get_untracked(), 2);
+    assert_eq!(state.get_doubled().get(), 4);
+    assert_ne!(f_inc.get_frame_hash(), f_reactive_0.get_frame_hash());
+    let f_batch: FrameStats = click_label(&mut app, "Batch (+10)");
+    assert_eq!(state.get_counter().get_untracked(), 12);
+    assert_eq!(state.get_doubled().get(), 24);
+    assert_ne!(f_batch.get_frame_hash(), f_inc.get_frame_hash());
+    let _: FrameStats = click_label(&mut app, "Reset");
+    assert_eq!(state.get_counter().get_untracked(), 0);
+    let f_render_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_RENDER);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_RENDER);
+    let f_render_hw: FrameStats = click_label(&mut app, "Hardware");
+    assert_eq!(state.get_render_mode_index().get_untracked(), 2);
+    assert_ne!(f_render_hw.get_frame_hash(), f_render_0.get_frame_hash());
+    let f_win_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_WINDOW);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_WINDOW);
+    let f_island: FrameStats = click_label(&mut app, "Toggle Dynamic Island");
+    assert!(state.get_island_active().get_untracked());
+    assert_eq!(state.get_island_progress().get_untracked(), 50);
+    assert_ne!(f_island.get_frame_hash(), f_win_0.get_frame_hash());
+    let _: FrameStats = click_label(&mut app, "Register euv:// Protocol");
+    assert!(
+        state
+            .get_protocol_status()
+            .get_untracked()
+            .contains("Registered")
+    );
+    let _: FrameStats = click_label(&mut app, "Request Camera Permission");
+    assert!(
+        state
+            .get_camera_perm_status()
+            .get_untracked()
+            .contains("Granted")
+    );
+    let _: FrameStats = click_label(&mut app, "Announce A11y + Haptic");
+    assert_eq!(state.get_a11y_announcements().get_untracked(), 1);
+    assert_eq!(state.get_haptic_pulses().get_untracked(), 1);
+    let a11y: A11yTree = app.a11y_tree();
+    assert!(a11y.get_nodes().len() >= 10);
+    let f_forms_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_FORMS);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_FORMS);
+    let inp_pt: Point = find_input_center_by_placeholder(&app, PLACEHOLDER_USERNAME);
+    let _: FrameStats = click_at(&mut app, inp_pt);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "_ok!".to_string()));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
+    ));
+    let f_typed: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_username().get_untracked().ends_with("_ok"));
+    assert_ne!(f_typed.get_frame_hash(), f_forms_0.get_frame_hash());
+    let bio_pt: Point = find_input_center_by_placeholder(&app, "Write notes...");
+    let _: FrameStats = click_at(&mut app, bio_pt);
+    app.dispatch_window_event(WindowEvent::TextInput(wid, " + E2E".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_bio().get_untracked().ends_with(" + E2E"));
+    let _: FrameStats = click_label(&mut app, "Pin Config");
+    assert!(state.get_pin_toggled().get_untracked());
+    let _: FrameStats = click_label(&mut app, "Prefer Hardware GPU Pipeline");
+    assert!(!state.get_hardware_accel().get_untracked());
+    let _: FrameStats = scroll_and_click_label(&mut app, "Enable deterministic frame telemetry");
+    assert!(!state.get_agree_terms().get_untracked());
+    let f_themes_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_THEMES);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_THEMES);
+    let initial_scheme: DesignScheme = state.get_theme().get_scheme().get_untracked();
+    let f_scheme: FrameStats = click_label(&mut app, "Cycle Design Scheme");
+    assert_ne!(
+        state.get_theme().get_scheme().get_untracked(),
+        initial_scheme
+    );
+    assert_ne!(f_scheme.get_frame_hash(), f_themes_0.get_frame_hash());
+    let f_dark: FrameStats = click_label(&mut app, "Toggle Light / Dark");
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert_ne!(f_dark.get_frame_hash(), f_scheme.get_frame_hash());
+    let f_data_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_DATA);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_DATA);
+    let prev_scroll: f32 = state.get_list_scroll_y().get_untracked();
+    let f_scroll: FrameStats = click_label(&mut app, "Scroll Down (+160px)");
+    assert!((state.get_list_scroll_y().get_untracked() - (prev_scroll + 160.0)).abs() < 0.01);
+    assert_ne!(f_scroll.get_frame_hash(), f_data_0.get_frame_hash());
+    let _: FrameStats = click_label(&mut app, "Back to Top");
+    assert!(state.get_list_scroll_y().get_untracked().abs() < 0.01);
+    let f_game_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_GAME);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_GAME);
+    let f_game_1: FrameStats = click_label(&mut app, "Step Physics (+3 Frames)");
+    assert_ne!(f_game_1.get_frame_hash(), f_game_0.get_frame_hash());
+    let f_ov_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_OVERLAYS);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_OVERLAYS);
+    let f_modal: FrameStats = click_label(&mut app, "Open Dialog Modal");
+    assert!(state.get_modal_open().get_untracked());
+    assert_ne!(f_modal.get_frame_hash(), f_ov_0.get_frame_hash());
+    let _: FrameStats = click_label(&mut app, "Close Modal");
+    assert!(!state.get_modal_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, "Toggle Toast Banner");
+    assert!(state.get_toast_visible().get_untracked());
+    let _: FrameStats = click_label(&mut app, "Toggle Drawer");
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_drawer_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, "Close Drawer");
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!state.get_drawer_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, "Toggle Sheet");
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_sheet_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, "Close Sheet");
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!state.get_sheet_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, "Alert Dialog");
+    assert!(state.get_alert_dialog_open().get_untracked());
+    let _: FrameStats = click_label(&mut app, "Continue");
+    assert!(!state.get_alert_dialog_open().get_untracked());
+    assert!(state.get_alert_dialog_confirmed().get_untracked());
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_DISPLAY);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_DISPLAY);
+    let _: FrameStats = click_label(&mut app, "@euv-dev");
+    assert!(state.get_hover_card_open().get_untracked());
+    let f_dyn_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_DYNAMIC);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_DYNAMIC);
+    let _: FrameStats = scroll_and_click_label(&mut app, "Download Partial WASM v1");
+    assert_eq!(
+        state.get_dynamic_hub().component_version(SLOT_WASM_WIDGET),
+        1
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "Increment Sibling (+1)");
+    assert_eq!(state.get_sibling_counter().get_untracked(), 1);
+    let f_dyn_banner_v1: FrameStats = scroll_and_click_label(&mut app, "Push Banner v1 (JSON)");
+    assert_eq!(
+        state.get_dynamic_hub().component_version(SLOT_PROMO_BANNER),
+        1
+    );
+    assert_eq!(state.get_sibling_counter().get_untracked(), 1);
+    assert_ne!(f_dyn_banner_v1.get_frame_hash(), f_dyn_0.get_frame_hash());
+    let _: FrameStats = scroll_and_click_label(&mut app, "Claim Dynamic Offer");
+    assert!(
+        state
+            .get_dynamic_action_log()
+            .get_untracked()
+            .contains("claim_offer")
+    );
+    let f_dyn_banner_v2: FrameStats = scroll_and_click_label(&mut app, "Push Banner v2 (Native)");
+    assert_eq!(
+        state.get_dynamic_hub().component_version(SLOT_PROMO_BANNER),
+        2
+    );
+    assert_ne!(
+        f_dyn_banner_v2.get_frame_hash(),
+        f_dyn_banner_v1.get_frame_hash()
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "Patch Metrics Widget");
+    assert_eq!(
+        state
+            .get_dynamic_hub()
+            .component_version(SLOT_METRICS_WIDGET),
+        1
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "Rollback Banner");
+    assert_eq!(
+        state.get_dynamic_hub().component_version(SLOT_PROMO_BANNER),
+        1
+    );
+    let f_dyn_page_v1: FrameStats = scroll_and_click_label(&mut app, "Hot-Update Page (v1)");
+    assert_eq!(state.get_dynamic_hub().page_version(ROUTE_DYNAMIC_PANEL), 1);
+    assert_ne!(
+        f_dyn_page_v1.get_frame_hash(),
+        f_dyn_banner_v2.get_frame_hash()
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "Apply Atomic Bundle");
+    assert_eq!(
+        state
+            .get_dynamic_hub()
+            .component_version(SLOT_METRICS_WIDGET),
+        2
+    );
+    assert_eq!(state.get_dynamic_hub().page_version(ROUTE_DYNAMIC_PANEL), 2);
+    let f_promo: FrameStats = scroll_and_click_label(&mut app, "Inject & Visit /promo-live");
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(state.get_route().get_untracked(), ROUTE_PROMO_LIVE);
+    assert!(state.get_dynamic_hub().has_dynamic_page(ROUTE_PROMO_LIVE));
+    assert_ne!(f_promo.get_frame_hash(), f_dyn_page_v1.get_frame_hash());
+    let _: FrameStats = click_label(&mut app, "Return to Dynamic OTA");
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(state.get_route().get_untracked(), ROUTE_DYNAMIC);
+    let _: FrameStats = click_label(&mut app, "Home");
+    assert_eq!(state.get_route().get_untracked(), ROUTE_OVERVIEW);
+}
+
+#[test]
+fn showcase_supports_render_mode_switching_and_theme_cycling() {
+    reset_reactive_runtime();
+    let sw_stats: FrameStats = run_headless_smoke(RenderMode::Software).unwrap();
+    let hw_stats: FrameStats = run_headless_smoke(RenderMode::Hardware).unwrap();
+    let hy_stats: FrameStats = run_headless_smoke(RenderMode::Hybrid).unwrap();
+    assert_ne!(sw_stats.get_frame_hash(), 0);
+    assert!(hw_stats.get_draw_batches() >= 1);
+    assert_eq!(sw_stats.get_frame_hash(), hy_stats.get_frame_hash());
+    let state: ShowcaseState = ShowcaseState::new();
+    let initial: DesignScheme = state.get_theme().get_scheme().get_untracked();
+    state.next_scheme();
+    assert_ne!(state.get_theme().get_scheme().get_untracked(), initial);
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light
+    );
+    state.toggle_theme_mode();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    let _: bool = state.get_render_mode_index().set(2);
+    assert_eq!(state.selected_render_mode(), RenderMode::Hardware);
+}
+
+#[test]
+fn instant_responsive_resize_adapts_shell_and_all_ten_pages_without_horizontal_overflow() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let f_desk: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        app.get_context().get_breakpoint().get_untracked(),
+        Breakpoint::Expanded
+    );
+    app.queue_window_command(WindowCommand::SetSize(wid, 768, 1024));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 768, 1024, 1.0));
+    let f_tab: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        app.get_context().get_breakpoint().get_untracked(),
+        Breakpoint::Medium
+    );
+    assert_ne!(f_tab.get_frame_hash(), f_desk.get_frame_hash());
+    app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    let f_mob: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        app.get_context().get_breakpoint().get_untracked(),
+        Breakpoint::Compact
+    );
+    assert_ne!(f_mob.get_frame_hash(), f_tab.get_frame_hash());
+    let menu_pt: Point = find_a11y_center(&app, "Menu");
+    let f_menu_open: FrameStats = click_at(&mut app, menu_pt);
+    assert_ne!(f_menu_open.get_frame_hash(), f_mob.get_frame_hash());
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = click_label(&mut app, NAV_LABEL_REACTIVE);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_REACTIVE);
+    let routes: [&str; 16] = [
+        ROUTE_OVERVIEW,
+        ROUTE_CHARTS,
+        ROUTE_MARKDOWN,
+        ROUTE_REACTIVE,
+        ROUTE_RENDER,
+        ROUTE_WINDOW,
+        ROUTE_FORMS,
+        ROUTE_THEMES,
+        ROUTE_DATA,
+        ROUTE_GAME,
+        ROUTE_GAME_3D,
+        ROUTE_MEDIA,
+        ROUTE_LAB,
+        ROUTE_OVERLAYS,
+        ROUTE_DYNAMIC,
+        ROUTE_STRESS,
+    ];
+    let sizes: [(u32, u32, Breakpoint); 3] = [
+        (390, 844, Breakpoint::Compact),
+        (768, 1024, Breakpoint::Medium),
+        (1280, 800, Breakpoint::Expanded),
+    ];
+    for (vw, vh, expected_bp) in sizes.into_iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            app.get_context().get_breakpoint().get_untracked(),
+            expected_bp
+        );
+        for route in routes.iter() {
+            let _: bool = state.get_route().set_if_changed((*route).to_string());
+            let stats: FrameStats = app.step_frame().unwrap();
+            assert_ne!(stats.get_frame_hash(), 0);
+            let overflows: Vec<(f32, f32, String)> = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut out: Vec<(f32, f32, String)> = Vec::new();
+                    for node in tree.get_nodes().iter() {
+                        if !node.get_alive()
+                            || node.get_style().get_layout().get_display() == Display::None
+                        {
+                            continue;
+                        }
+                        let mut clipped_by_scroll: bool = false;
+                        let mut anc: Option<NodeId> = node.parent_id();
+                        while let Some(pid) = anc {
+                            if let Some(pnode) = tree.get_node(pid) {
+                                let pb: Rect = pnode.get_layout_box().get_bounds();
+                                if pnode.get_style().get_layout().get_overflow() == Overflow::Scroll
+                                    && pb.get_width() > 0.0
+                                    && pb.right() <= (vw as f32) + 1.5
+                                {
+                                    clipped_by_scroll = true;
+                                    break;
+                                }
+                                anc = pnode.parent_id();
+                            } else {
+                                break;
+                            }
+                        }
+                        if clipped_by_scroll {
+                            continue;
+                        }
+                        let b: Rect = node.get_layout_box().get_bounds();
+                        if b.get_width() > 0.0 && b.right() > (vw as f32) + 1.5 {
+                            let tag: String = match node.get_kind() {
+                                NodeKind::Text(t) => format!("Text({t})"),
+                                other => format!("{other:?}"),
+                            };
+                            out.push((b.get_x(), b.right(), tag));
+                        }
+                    }
+                    out
+                },
+                Vec::new(),
+            );
+            assert!(
+                overflows.is_empty(),
+                "route `{route}` overflowed horizontally at {vw}x{vh}: {overflows:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys_work_e2e() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_DATA);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_DATA);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!app.has_active_animations());
+    let vlist_rect: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if n.get_alive() && n.virtual_scroll_metrics().is_some() {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid) {
+                        return b;
+                    }
+                }
+            }
+            Rect::default()
+        },
+        Rect::default(),
+    );
+    assert!(vlist_rect.get_width() > 100.0 && vlist_rect.get_height() > 100.0);
+    let hover_pt: Point = Point::new(
+        vlist_rect.get_x() + vlist_rect.get_width() * 0.5,
+        vlist_rect.get_y() + vlist_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(hover_pt.get_x(), hover_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let start_scroll: f32 = state.get_list_scroll_y().get_untracked();
+    for _ in 0..25 {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 96.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let end_scroll: f32 = state.get_list_scroll_y().get_untracked();
+    assert!(
+        end_scroll >= start_scroll + 2000.0,
+        "fast wheel scroll stalled: start={start_scroll} end={end_scroll}"
+    );
+    let synced_metrics: Option<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().find_map(|n: &SceneNode| {
+                if n.get_alive() {
+                    n.virtual_scroll_metrics()
+                } else {
+                    None
+                }
+            })
+        },
+        None,
+    );
+    assert!(
+        synced_metrics
+            .map(|(vy, total_h): (f32, f32)| (vy - end_scroll).abs() < 1.0 && total_h > 100_000.0)
+            .unwrap_or(false)
+    );
+    let sb_x: f32 = vlist_rect.right() - 5.0;
+    let sb_mid_y: f32 = vlist_rect.get_y() + vlist_rect.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(sb_x, sb_mid_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(sb_x, sb_mid_y),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let mid_scroll: f32 = state.get_list_scroll_y().get_untracked();
+    assert!(
+        mid_scroll > 1_400_000.0 && mid_scroll < 1_800_000.0,
+        "virtual scrollbar mid-track click expected ~1.6M, got {mid_scroll}"
+    );
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_FORMS);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let slider_bounds: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if n.get_alive()
+                    && matches!(n.get_kind(), NodeKind::Canvas(_))
+                    && n.get_handlers()
+                        .handler_for(&UiEventKind::PointerMove(Point::default()))
+                        .is_some()
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid) {
+                        return b;
+                    }
+                }
+            }
+            Rect::default()
+        },
+        Rect::default(),
+    );
+    assert!(slider_bounds.get_width() > 80.0);
+    let drag_start_x: f32 = slider_bounds.get_x() + slider_bounds.get_width() * 0.15;
+    let drag_end_x: f32 = slider_bounds.get_x() + slider_bounds.get_width() * 0.88;
+    let slider_mid_y: f32 = slider_bounds.get_y() + slider_bounds.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(drag_start_x, slider_mid_y),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let val_after_down: f32 = state.get_slider_value().get_untracked();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(drag_end_x, slider_mid_y + 42.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(drag_end_x, slider_mid_y + 42.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let val_after_drag: f32 = state.get_slider_value().get_untracked();
+    assert!(
+        val_after_down < 25.0 && val_after_drag > 80.0,
+        "slider drag failed: down={val_after_down} drag={val_after_drag}"
+    );
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_OVERLAYS);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = click_label(&mut app, "Open Dialog Modal");
+    assert!(app.has_active_animations());
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!app.has_active_animations());
+    let _: FrameStats = click_at(&mut app, Point::new(12.0, 12.0));
+    assert!(!state.get_modal_open().get_untracked());
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(!app.has_active_animations());
+    let _: FrameStats = click_label(&mut app, "Alert Dialog");
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_alert_dialog_open().get_untracked());
+    let _: FrameStats = click_at(&mut app, Point::new(12.0, 12.0));
+    assert!(!state.get_alert_dialog_open().get_untracked());
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_GAME);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+    ));
+    let f_game_a: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let f_game_b: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+    ));
+    assert_ne!(f_game_a.get_frame_hash(), f_game_b.get_frame_hash());
+    app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 3.0));
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_FORMS);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_FORMS);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 195.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 195.0, 120.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 195.0, 120.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let mobile_scrolled: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive() && n.get_layout_box().get_scroll_offset().get_y() > 50.0
+            })
+        },
+        false,
+    );
+    assert!(
+        mobile_scrolled,
+        "touch pan drag failed to scroll mobile viewport"
+    );
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_GAME_3D);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_GAME_3D);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let f3d_before: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = click_label(&mut app, "Switch Camera");
+    let f3d_hood: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 1);
+    assert_ne!(f3d_before.get_frame_hash(), f3d_hood.get_frame_hash());
+    let _: FrameStats = click_label(&mut app, "Switch Camera");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 2);
+    let _: FrameStats = click_label(&mut app, "Switch Camera");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 3);
+    let _: FrameStats = click_label(&mut app, "Switch Camera");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 0);
+    let _: FrameStats = click_label(&mut app, "Import .OBJ Monument");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(
+        state
+            .get_engine3d_import_status()
+            .get_untracked()
+            .contains("Imported")
+    );
+    let _: FrameStats = click_label(&mut app, "Import .glTF Tower");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = scroll_and_click_label(&mut app, "RT Full GI");
+    let _: FrameStats = scroll_and_click_label(&mut app, "Ultra");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let f3d_after: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    assert_eq!(
+        state
+            .get_engine3d_quality()
+            .get_untracked()
+            .get_ray_tracing(),
+        RayTracingMode::FullPathTracedGi
+    );
+    assert_ne!(f3d_before.get_frame_hash(), f3d_after.get_frame_hash());
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_MEDIA);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MEDIA);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = scroll_and_click_label(&mut app, "Next Frame");
+    assert_eq!(state.get_media_gif().get_untracked().get_current_frame(), 1);
+    let _: FrameStats = scroll_and_click_label(&mut app, "Trigger LIVE");
+    assert!(state.get_media_live().get_untracked().get_active_motion());
+    let _: FrameStats = scroll_and_click_label(&mut app, "Play Video");
+    assert_eq!(
+        state.get_media_video().get_untracked().get_state(),
+        PlaybackState::Playing
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "Play Audio");
+    assert_eq!(
+        state.get_media_audio().get_untracked().get_state(),
+        PlaybackState::Playing
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "Next Page");
+    assert_eq!(state.get_media_pdf().get_untracked().get_current_page(), 1);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(10, 500.0, 400.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(11, 560.0, 400.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(11, 660.0, 400.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(10, 500.0, 400.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(11, 660.0, 400.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.get_media_pdf().get_untracked().get_zoom() > 1.0);
+    assert_eq!(
+        app.get_context()
+            .get_gesture()
+            .get_untracked()
+            .map(|g: GestureEvent| g.get_kind()),
+        Some(GestureEventKind::Pinch)
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "Open euv Media Engine Spec");
+    assert!(
+        state
+            .get_media_html_link_log()
+            .get_untracked()
+            .contains("euv://docs/media-engine")
+    );
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_LAB);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_LAB);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_WINDOW);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_WINDOW);
+    let stuck_hover_count: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| {
+                    n.get_alive()
+                        && n.get_interaction().get_hovered()
+                        && n.get_style().get_paint().get_cursor() == CursorIcon::Pointer
+                })
+                .count()
+        },
+        0,
+    );
+    assert!(
+        stuck_hover_count <= 1,
+        "clicked sidebar items must never retain stuck hover states (found {stuck_hover_count})"
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.get_route().get_untracked(), ROUTE_LAB);
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_OVERLAYS);
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = click_label(&mut app, "Open Dialog Modal");
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_modal_open().get_untracked());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        !state.get_modal_open().get_untracked(),
+        "System Back must dismiss top EuvOverlayStack modal first"
+    );
+    assert_eq!(
+        state.get_route().get_untracked(),
+        ROUTE_OVERLAYS,
+        "System Back consumed by modal must not pop the active route"
+    );
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_LAB);
+    let _: FrameStats = scroll_and_click_label(&mut app, "Increment Preserved Counter");
+    let preserved_before: u32 = state.get_lab_resize_preserve_count().get_untracked();
+    app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 3.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_lab_resize_preserve_count().get_untracked(),
+        preserved_before,
+        "Live viewport resize must update layout only without clearing data"
+    );
+}
+
+#[test]
+fn global_wasm_takeover_responds_to_clicks_and_restores_native_shell() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_DYNAMIC);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_DYNAMIC);
+    let _: FrameStats = scroll_and_click_label(&mut app, "Download Global WASM v1");
+    assert_eq!(
+        state
+            .get_wasm_manager()
+            .global_version_signal()
+            .get_untracked(),
+        1
+    );
+    let _: FrameStats = click_label(&mut app, "Invoke Global WASM Action (+1)");
+    assert!(
+        state
+            .get_wasm_fault_status()
+            .get_untracked()
+            .contains("state=1"),
+        "expected Global WASM click to update state=1, got: {}",
+        state.get_wasm_fault_status().get_untracked()
+    );
+    let has_state1: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive() && matches!(n.get_kind(), NodeKind::Text(t) if t.contains("STATE #1"))
+            })
+        },
+        false,
+    );
+    assert!(
+        has_state1,
+        "expected Global WASM UI to re-render live STATE #1 after click"
+    );
+    let _: FrameStats = click_label(&mut app, "Return to Native Shell");
+    assert_eq!(
+        state
+            .get_wasm_manager()
+            .global_version_signal()
+            .get_untracked(),
+        0
+    );
+    let alive_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| n.get_alive())
+                .filter_map(|n: &SceneNode| match n.get_kind() {
+                    NodeKind::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect()
+        },
+        Vec::new(),
+    );
+    let has_brand: bool = alive_texts.iter().any(|t: &String| t == SHOWCASE_BRAND);
+    assert!(
+        has_brand,
+        "expected native EuvAppShell to be restored; alive_texts={alive_texts:?}"
+    );
+}
+
+#[test]
+fn responsive_five_widths_virtual_list_alignment_and_ai_schema_hooks_pass_zero_overflow() {
+    let viewports: [(u32, u32); 5] = [
+        (360, 800),
+        (390, 844),
+        (768, 1024),
+        (1280, 800),
+        (1440, 900),
+    ];
+    let routes: [&str; 16] = [
+        ROUTE_OVERVIEW,
+        ROUTE_CHARTS,
+        ROUTE_MARKDOWN,
+        ROUTE_LAB,
+        ROUTE_REACTIVE,
+        ROUTE_RENDER,
+        ROUTE_WINDOW,
+        ROUTE_FORMS,
+        ROUTE_THEMES,
+        ROUTE_DATA,
+        ROUTE_GAME,
+        ROUTE_GAME_3D,
+        ROUTE_MEDIA,
+        ROUTE_OVERLAYS,
+        ROUTE_DYNAMIC,
+        ROUTE_STRESS,
+    ];
+    for (vw, vh) in viewports.into_iter() {
+        reset_reactive_runtime();
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app(true, RenderMode::Software).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 2.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        let hooks: AiAppHooks = state.build_ai_hooks();
+        for route in routes.into_iter() {
+            let nav: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks(
+                &mut app,
+                AiSchemaRequest::ExecuteAction {
+                    action: AiAction::Navigate {
+                        route: route.to_string(),
+                    },
+                },
+                Some(&hooks),
+            );
+            assert!(nav.get_ok());
+            for _ in 0..8 {
+                if !app.has_active_animations() {
+                    break;
+                }
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            }
+            let snap: AiRuntimeSnapshot =
+                AiSchemaProtocol::snapshot_with_hooks(&app, true, Some(&hooks));
+            assert_eq!(snap.get_window().active_route_value(), Some(route));
+            assert!(snap.get_reactive().get_live_signals() > 0);
+            assert!(!snap.get_accessibility_tree().is_empty());
+            assert!(snap.game_stats_value().is_some());
+            let overflows: Vec<String> = snap
+                .get_anomalies()
+                .iter()
+                .filter(|a: &&AiLayoutAnomaly| a.get_kind() == AiAnomalyKind::HorizontalOverflow)
+                .map(|a: &AiLayoutAnomaly| a.get_message().clone())
+                .collect();
+            assert!(
+                overflows.is_empty(),
+                "Horizontal overflow at {vw}x{vh} route {route}: {overflows:?}"
+            );
+        }
+        if vw == 1440 {
+            let _: bool = state.get_route().set_if_changed(ROUTE_DATA.to_string());
+            let _: FrameStats = app.step_frame().unwrap();
+            let row20_y: f32 = find_text_center(&app, "Virtual Row #20").get_y();
+            let row17_y: f32 = find_text_center(&app, "Virtual Row #17").get_y();
+            assert!(
+                row20_y > row17_y && row20_y > 0.0,
+                "Expected Virtual Row #20 aligned inside viewport below clipped overscan"
+            );
+            let theme_resp: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks(
+                &mut app,
+                AiSchemaRequest::ExecuteAction {
+                    action: AiAction::SetTheme {
+                        scheme: Some("Linear".to_string()),
+                        mode: Some("Dark".to_string()),
+                    },
+                },
+                Some(&hooks),
+            );
+            assert!(theme_resp.get_ok());
+            assert_eq!(
+                state.get_theme().get_scheme().get_untracked(),
+                DesignScheme::Linear
+            );
+            assert_eq!(
+                state.get_theme().get_mode().get_untracked(),
+                ThemeMode::Dark
+            );
+            let game_resp: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks(
+                &mut app,
+                AiSchemaRequest::ExecuteAction {
+                    action: AiAction::GameControl {
+                        command: "camera_mode".to_string(),
+                        payload: AiSchemaProtocol::parse_json_value("2"),
+                    },
+                },
+                Some(&hooks),
+            );
+            assert!(game_resp.get_ok());
+            assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 2);
+        }
+    }
+}
+
+#[test]
+fn multitouch_lifecycle_stale_cleanup_and_smooth_scroll_inertia_never_freeze() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_LAB.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let touches_sig: Signal<Vec<(u64, Point)>> = app.get_context().get_active_touches();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 500.0, 360.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 580.0, 360.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(3, 640.0, 390.0),
+    ));
+    assert_eq!(touches_sig.get_untracked().len(), 3);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 610.0, 370.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 610.0, 370.0),
+    ));
+    assert_eq!(touches_sig.get_untracked().len(), 2);
+    app.reconcile_active_touch_ids(&[1]);
+    assert_eq!(touches_sig.get_untracked().len(), 1);
+    assert_eq!(touches_sig.get_untracked()[0].0, 1);
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
+    assert!(touches_sig.get_untracked().is_empty());
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(10, 520.0, 360.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(11, 600.0, 360.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Focused(wid, false));
+    assert!(touches_sig.get_untracked().is_empty());
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(520.0, 360.0),
+    ));
+    assert_eq!(touches_sig.get_untracked().len(), 1);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            0,
+            PointerDevice::Mouse,
+            Point::new(530.0, 360.0),
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    assert!(touches_sig.get_untracked().is_empty());
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 2.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_FORMS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 195.0, 500.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 240.0, 500.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 240.0, 500.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 195.0, 340.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 195.0, 340.0),
+    ));
+    let scroll_at_release: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(
+        scroll_at_release > 80.0,
+        "expected multi-touch handoff drag to scroll without freeze, got {scroll_at_release}"
+    );
+    for _ in 0..12 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let scroll_after_fling: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(
+        scroll_after_fling > scroll_at_release,
+        "expected smooth inertial fling glide after lift: release={scroll_at_release} after={scroll_after_fling}"
+    );
+    assert!(touches_sig.get_untracked().is_empty());
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(3, 195.0, 500.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(3, 195.0, 440.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(3, 195.0, 440.0),
+    ));
+    assert!(
+        !app.has_active_animations(),
+        "holding finger stationary before lift should cancel accidental fling"
+    );
+}
+
+#[test]
+fn interactive_stress_lab_buttons_execute_live_benchmarks_and_update_telemetry() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_STRESS);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_STRESS);
+    assert_eq!(state.get_stress_results().get_untracked().len(), 10);
+    let _: FrameStats = scroll_and_click_label(&mut app, "Run 100k List");
+    let _: FrameStats = scroll_and_click_label(&mut app, "Run 2k Layout");
+    let _: FrameStats = scroll_and_click_label(&mut app, "Run Drawer Anim");
+    let _: FrameStats = scroll_and_click_label(&mut app, "Run 240Hz Touch");
+    let results: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    let ran_count: usize = results
+        .iter()
+        .filter(|r: &&StressCaseResult| r.get_runs() > 0 && r.get_iterations() > 0)
+        .count();
+    assert_eq!(ran_count, 4);
+    assert!(
+        state
+            .get_stress_summary()
+            .get_untracked()
+            .contains("tap_drift=0.00px")
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, "Reset Telemetry");
+    let reset_rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    assert!(
+        reset_rows
+            .iter()
+            .all(|r: &StressCaseResult| r.get_runs() == 0)
+    );
+}
+
+#[test]
+fn showcase_freeze_lifecycle_markdown_studio_3d_max_defaults_and_double_back_exit_work() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let q3d: RenderQualityConfig = state.get_engine3d_quality().get_untracked();
+    assert_eq!(q3d.get_preset(), QualityPreset::Cinematic);
+    assert_eq!(q3d.get_ray_tracing(), RayTracingMode::FullPathTracedGi);
+    assert!((q3d.get_resolution_scale() - 1.0).abs() < 0.01);
+    assert!(state.get_game3d_host().get_paused().get());
+    assert!(state.get_game_host().get_paused().get());
+    let _: FrameStats = click_label(&mut app, NAV_LABEL_MARKDOWN);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
+    assert!(state.get_lifecycle_freezes().get_untracked() >= 1);
+    assert!(state.get_router().get_frozen_count().get_untracked() >= 1);
+    let _: FrameStats = click_label(&mut app, "Switch Eva Light / Dark Bold");
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    let _: FrameStats = click_label(&mut app, "Emit Custom Event");
+    let banner: ShowcaseGlobalBanner = GlobalState::get::<ShowcaseGlobalBanner>().unwrap();
+    assert_eq!(banner.get_pulses(), 1);
+    assert_eq!(banner.get_last_source(), ROUTE_MARKDOWN);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(state.get_route().get_untracked(), ROUTE_OVERVIEW);
+    assert!(app.get_running());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(app.get_running());
+    assert!(!app.get_context().get_exit_requested().get_untracked());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+    ));
+    assert!(app.get_context().get_exit_requested().get_untracked());
+    assert!(!app.get_running());
+}
+
+#[test]
+fn twitter_bottom_nav_swipe_routing_live_fps_drawer_drag_and_dropdown_width_work() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let has_fps_badge: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && n.a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == "Live FPS")
+            })
+        },
+        false,
+    );
+    assert!(has_fps_badge);
+    let has_home_dir: bool = find_text_center(&app, HOME_DIR_TITLE).get_x() >= 0.0;
+    assert!(has_home_dir);
+    let _: FrameStats = click_label(&mut app, BNAV_DOCS_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
+    let _: FrameStats = click_label(&mut app, BNAV_HOME_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_OVERVIEW);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(77, 900.0, 400.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(77, 420.0, 400.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(77, 420.0, 400.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_OVERLAYS);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_OVERLAYS);
+    let _: FrameStats = click_label(&mut app, "Quick Actions");
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_dropdown_open().get_untracked());
+    let (trigger_w, menu_w): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut trig: f32 = 0.0;
+            let mut menu: f32 = 0.0;
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() || node.get_style().get_layout().get_display() == Display::None
+                {
+                    continue;
+                }
+                if let Some(a11y) = node.a11y_props() {
+                    if a11y.get_label() == "Quick Actions" {
+                        trig = node.get_layout_box().get_bounds().get_width();
+                    } else if a11y.get_role() == A11yRole::Menu && menu == 0.0 {
+                        menu = node.get_layout_box().get_bounds().get_width();
+                    }
+                }
+            }
+            (trig, menu)
+        },
+        (0.0, 0.0),
+    );
+    assert!(trigger_w > 300.0);
+    assert!((trigger_w - menu_w).abs() < 1.0);
+    let _: FrameStats = click_label(&mut app, "Toggle Sheet");
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_sheet_open().get_untracked());
+    let sheet_grab_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if node.get_alive()
+                    && node.get_style().get_paint().get_cursor() == CursorIcon::NsResize
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid)
+                        && b.get_width() > 20.0
+                    {
+                        return Point::new(
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        );
+                    }
+                }
+            }
+            Point::new(-1.0, -1.0)
+        },
+        Point::new(-1.0, -1.0),
+    );
+    assert!(sheet_grab_pt.get_x() >= 0.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(sheet_grab_pt.get_x(), sheet_grab_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(sheet_grab_pt.get_x(), sheet_grab_pt.get_y() - 120.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(sheet_grab_pt.get_x(), sheet_grab_pt.get_y() - 120.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(state.get_sheet_open().get_untracked());
+    let expanded_grab_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if node.get_alive()
+                    && node.get_style().get_paint().get_cursor() == CursorIcon::NsResize
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid)
+                        && b.get_width() > 20.0
+                    {
+                        return Point::new(
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        );
+                    }
+                }
+            }
+            Point::new(-1.0, -1.0)
+        },
+        Point::new(-1.0, -1.0),
+    );
+    assert!(expanded_grab_pt.get_y() < sheet_grab_pt.get_y() - 60.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(expanded_grab_pt.get_x(), expanded_grab_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(expanded_grab_pt.get_x(), expanded_grab_pt.get_y() + 260.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(expanded_grab_pt.get_x(), expanded_grab_pt.get_y() + 260.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(!state.get_sheet_open().get_untracked());
+}
+
+#[test]
+fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_MARKDOWN.to_string());
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let mounts_before: u32 = state.get_lifecycle_mounts().get_untracked();
+    let md_scroll_id: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut best: Option<(f32, NodeId)> = None;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive()
+                    || !matches!(n.get_kind(), NodeKind::ScrollView)
+                    || n.get_style().get_layout().get_display() == Display::None
+                {
+                    continue;
+                }
+                let lb: LayoutBox = n.get_layout_box();
+                let max_y: f32 = (lb.get_content_size().get_height()
+                    - lb.get_content_bounds().get_height())
+                .max(0.0);
+                if max_y > 300.0 && best.map(|b: (f32, NodeId)| max_y > b.0).unwrap_or(true) {
+                    best = Some((max_y, NodeId::new(idx as u32, n.get_generation())));
+                }
+            }
+            best.map(|b: (f32, NodeId)| b.1).unwrap()
+        },
+        NodeId::default(),
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(md_scroll_id) {
+                node.get_mut_layout_box()
+                    .set_scroll_offset(Point::new(0.0, 260.0));
+            }
+        },
+        (),
+    );
+    let f_light: FrameStats = app.step_frame().unwrap();
+    state.toggle_theme_mode();
+    let f_dark: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.get_lifecycle_mounts().get_untracked(), mounts_before);
+    assert_ne!(f_dark.get_frame_hash(), f_light.get_frame_hash());
+    let scroll_after_dark: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(md_scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0)
+        },
+        -1.0,
+    );
+    assert!((scroll_after_dark - 260.0).abs() <= 1.0);
+    state.next_scheme();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.get_lifecycle_mounts().get_untracked(), mounts_before);
+    let scroll_after_scheme: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(md_scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0)
+        },
+        -1.0,
+    );
+    assert!((scroll_after_scheme - 260.0).abs() <= 1.0);
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: bool = state.get_route().set_if_changed(ROUTE_MARKDOWN.to_string());
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let scroll_after_freeze: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(md_scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0)
+        },
+        -1.0,
+    );
+    assert!((scroll_after_freeze - 260.0).abs() <= 1.0);
+    let _: bool = state.get_cmd_palette_open().set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let expected_card_bg: Color = untracked(|| state.get_theme().get_tokens().get())
+        .get_palette()
+        .get_card();
+    let cmd_modal_matches_theme: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && matches!(n.get_kind(), NodeKind::Text(t) if t == CMD_MODAL_TITLE)
+                    && n.parent_id()
+                        .and_then(|pid: NodeId| tree.get_node(pid))
+                        .and_then(|p: &SceneNode| p.get_style().get_paint().background_color())
+                        == Some(expected_card_bg)
+            })
+        },
+        false,
+    );
+    assert!(cmd_modal_matches_theme);
+}
+
+#[test]
+fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: bool = state.get_route().set_if_changed(ROUTE_MARKDOWN.to_string());
+    for (vp_w, vp_h) in [(360_u32, 800_u32), (1280_u32, 800_u32)].into_iter() {
+        app.dispatch_window_event(WindowEvent::Resized(wid, vp_w, vp_h, 1.0));
+        for _ in 0..20 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let has_doc_heading: bool = find_text_center(&app, MD_DOC_CARD_TITLE).get_x() >= 0.0;
+        assert!(has_doc_heading);
+        let md_large_canvases: usize = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_nodes()
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, n): &(usize, &SceneNode)| {
+                        let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
+                        n.get_alive()
+                            && tree.is_node_visible(nid)
+                            && matches!(n.get_kind(), NodeKind::Canvas(_))
+                            && n.get_layout_box().get_bounds().get_height() >= 120.0
+                    })
+                    .count()
+            },
+            0,
+        );
+        assert_eq!(md_large_canvases, 0);
+        let overflows: Vec<(f32, f32, String)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<(f32, f32, String)> = Vec::new();
+                for node in tree.get_nodes().iter() {
+                    if !node.get_alive()
+                        || node.get_style().get_layout().get_display() == Display::None
+                    {
+                        continue;
+                    }
+                    let mut clipped_by_scroll: bool = false;
+                    let mut anc: Option<NodeId> = node.parent_id();
+                    while let Some(pid) = anc {
+                        if let Some(pnode) = tree.get_node(pid) {
+                            let pb: Rect = pnode.get_layout_box().get_bounds();
+                            if pnode.get_style().get_layout().get_overflow() == Overflow::Scroll
+                                && pb.get_width() > 0.0
+                                && pb.right() <= (vp_w as f32) + 1.5
+                            {
+                                clipped_by_scroll = true;
+                                break;
+                            }
+                            anc = pnode.parent_id();
+                        } else {
+                            break;
+                        }
+                    }
+                    if clipped_by_scroll {
+                        continue;
+                    }
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    if b.get_width() > 0.0 && b.right() > (vp_w as f32) + 1.5 {
+                        out.push((b.get_x(), b.right(), format!("{:?}", node.get_kind())));
+                    }
+                }
+                out
+            },
+            Vec::new(),
+        );
+        assert!(
+            overflows.is_empty(),
+            "overflow on /markdown at {vp_w}x{vp_h}: {overflows:?}"
+        );
+    }
+    let _: bool = state.get_route().set_if_changed(ROUTE_MERMAID.to_string());
+    for (vp_w, vp_h) in [(360_u32, 800_u32), (1280_u32, 800_u32)].into_iter() {
+        app.dispatch_window_event(WindowEvent::Resized(wid, vp_w, vp_h, 1.0));
+        for _ in 0..20 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (mermaid_canvases, max_mermaid_y): (usize, f32) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut cnt: usize = 0;
+                let mut max_y: f32 = 0.0;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if n.get_alive()
+                        && tree.is_node_visible(nid)
+                        && matches!(n.get_kind(), NodeKind::Canvas(_))
+                        && n.get_layout_box().get_bounds().get_height() >= 120.0
+                    {
+                        cnt += 1;
+                        max_y = max_y.max(n.get_layout_box().get_bounds().get_y());
+                    }
+                }
+                (cnt, max_y)
+            },
+            (0, 0.0),
+        );
+        assert!(mermaid_canvases >= 1);
+        assert!(max_mermaid_y < 8000.0);
+        let overflows: Vec<(f32, f32, String)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<(f32, f32, String)> = Vec::new();
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !node.get_alive() || !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    let mut clipped_by_scroll: bool = false;
+                    let mut anc: Option<NodeId> = node.parent_id();
+                    while let Some(pid) = anc {
+                        if let Some(pnode) = tree.get_node(pid) {
+                            let pb: Rect = pnode.get_layout_box().get_bounds();
+                            if pnode.get_style().get_layout().get_overflow() == Overflow::Scroll
+                                && pb.get_width() > 0.0
+                                && pb.right() <= (vp_w as f32) + 1.5
+                            {
+                                clipped_by_scroll = true;
+                                break;
+                            }
+                            anc = pnode.parent_id();
+                        } else {
+                            break;
+                        }
+                    }
+                    if clipped_by_scroll {
+                        continue;
+                    }
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    if b.get_width() > 0.0 && b.right() > (vp_w as f32) + 1.5 {
+                        out.push((b.get_x(), b.right(), format!("{:?}", node.get_kind())));
+                    }
+                }
+                out
+            },
+            Vec::new(),
+        );
+        assert!(
+            overflows.is_empty(),
+            "overflow on /mermaid at {vp_w}x{vp_h}: {overflows:?}"
+        );
+    }
+}
+
+#[test]
+fn system_event_monitor_tracks_normalized_events_and_signals_live() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_SYSTEM.to_string());
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_system_event(SystemEvent::Background);
+    assert_eq!(app.app_state(), AppState::Background);
+    app.dispatch_system_event(SystemEvent::Foreground);
+    assert_eq!(app.app_state(), AppState::Active);
+    app.dispatch_system_event(SystemEvent::NetworkStatusChanged(NetworkStatus::Offline));
+    app.dispatch_system_event(SystemEvent::ThemeChanged(ThemeMode::Dark));
+    app.dispatch_system_event(SystemEvent::MemoryWarning(MemoryPressure::Warning));
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(stats.get_frame_hash(), 0);
+    assert!(state.get_system_event_count().get_untracked() >= 6);
+    let logs: Vec<String> = state.get_system_event_log().get_untracked();
+    assert!(
+        logs.iter()
+            .any(|entry: &String| entry.contains("Background"))
+    );
+    assert!(
+        logs.iter()
+            .any(|entry: &String| entry.contains("Foreground"))
+    );
+    assert!(logs.iter().any(|entry: &String| entry.contains("Offline")));
+    let has_monitor_heading: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && matches!(
+                        n.get_kind(),
+                        NodeKind::Text(t) if t == "System Events & Lifecycle Monitor"
+                    )
+            })
+        },
+        false,
+    );
+    assert!(has_monitor_heading);
+}
+
+#[test]
+fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessly() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    app.set_telemetry_enabled(true);
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_MARKDOWN.to_string());
+    for _ in 0_u32..16 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(600.0, 420.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 360.0)));
+    for _ in 0_u32..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let markdown_scroll_before: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| {
+                    n.get_alive() && n.get_style().get_layout().get_overflow() == Overflow::Scroll
+                })
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(markdown_scroll_before > 10.0);
+    let _: bool = state.get_route().set_if_changed(ROUTE_FORMS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_username().set_if_changed("alice_bg".to_string());
+    let _: bool = state
+        .get_bio()
+        .set_if_changed("preserved across sleep".to_string());
+    let _: bool = state.get_slider_value().set_if_changed(88.0);
+    state.toggle_theme_mode();
+    state.next_scheme();
+    let expected_scheme: DesignScheme = state.get_theme().get_scheme().get_untracked();
+    let _: bool = state.get_route().set_if_changed(ROUTE_STRESS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_MEDIA.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_media_gif().update(|gif: &mut GifAnimation| {
+        gif.set_playing(true);
+    });
+    let _: bool = state.get_media_live().update(|live: &mut LivePhotoAsset| {
+        live.set_motion_playing(true);
+    });
+    let _: bool = state.get_media_video().update(|video: &mut VideoTrack| {
+        video.set_state(PlaybackState::Playing);
+    });
+    let _: bool = state.get_media_audio().update(|audio: &mut AudioTrack| {
+        audio.set_state(PlaybackState::Playing);
+    });
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME.to_string());
+    for _ in 0_u32..6 {
+        let _: FrameStats = app.step_game_frame(0.02).unwrap();
+    }
+    assert!(!state.get_game_host().is_paused());
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
+    for _ in 0_u32..6 {
+        let _: FrameStats = app.step_game_frame(0.02).unwrap();
+    }
+    assert!(state.get_game_host().is_paused());
+    assert!(!state.get_game3d_host().is_paused());
+    let pre_bg_stats: FrameStats = app.step_game_frame(0.02).unwrap();
+    let hash_before_bg: u64 = pre_bg_stats.get_frame_hash();
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::Background));
+    assert!(app.is_background_frozen());
+    assert!(!app.should_pump_frames());
+    assert!(app.is_platform_frame_pump_paused());
+    assert!(state.get_bg_frozen().get_untracked());
+    assert_eq!(state.get_bg_freeze_count().get_untracked(), 1);
+    assert_eq!(state.get_bg_restore_count().get_untracked(), 0);
+    assert!(state.get_game_host().is_paused());
+    assert!(state.get_game3d_host().is_paused());
+    assert!(!state.get_media_gif().get_untracked().get_playing());
+    assert!(!state.get_media_live().get_untracked().get_active_motion());
+    assert_eq!(
+        state.get_media_video().get_untracked().get_state(),
+        PlaybackState::Paused
+    );
+    assert_eq!(
+        state.get_media_audio().get_untracked().get_state(),
+        PlaybackState::Paused
+    );
+    let clock_before_bg: u64 = app.get_context().elapsed_ms();
+    for _ in 0_u32..60 {
+        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+        let st: FrameStats = app.step_frame().unwrap();
+        let tel: FrameTelemetry = app.last_frame_telemetry();
+        assert_eq!(st.get_layout_nodes(), 0);
+        assert_eq!(st.get_draw_commands(), 0);
+        assert_eq!(st.get_draw_batches(), 0);
+        assert_eq!(st.get_pixels_shaded(), 0);
+        assert_eq!(st.get_frame_hash(), hash_before_bg);
+        assert!(tel.get_is_idle());
+        assert_eq!(tel.get_present_fps(), 0.0);
+    }
+    for _ in 0_u32..60 {
+        let st: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert_eq!(st.get_layout_nodes(), 0);
+        assert_eq!(st.get_draw_commands(), 0);
+        assert_eq!(st.get_draw_batches(), 0);
+        assert_eq!(st.get_pixels_shaded(), 0);
+        assert_eq!(st.get_frame_hash(), hash_before_bg);
+    }
+    assert_eq!(app.get_context().elapsed_ms(), clock_before_bg);
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
+    assert!(!app.is_background_frozen());
+    assert!(app.should_pump_frames());
+    assert!(!app.is_platform_frame_pump_paused());
+    assert!(!state.get_bg_frozen().get_untracked());
+    assert_eq!(state.get_bg_restore_count().get_untracked(), 1);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_GAME_3D);
+    assert!(state.get_game_host().is_paused());
+    assert!(!state.get_game3d_host().is_paused());
+    assert!(state.get_media_gif().get_untracked().get_playing());
+    assert!(state.get_media_live().get_untracked().get_active_motion());
+    assert_eq!(
+        state.get_media_video().get_untracked().get_state(),
+        PlaybackState::Playing
+    );
+    assert_eq!(
+        state.get_media_audio().get_untracked().get_state(),
+        PlaybackState::Playing
+    );
+    assert_eq!(state.get_username().get_untracked(), "alice_bg");
+    assert_eq!(state.get_bio().get_untracked(), "preserved across sleep");
+    assert!((state.get_slider_value().get_untracked() - 88.0).abs() < 0.01);
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        state.get_theme().get_scheme().get_untracked(),
+        expected_scheme
+    );
+    let restore_stats: FrameStats = app.step_game_frame(600.0).unwrap();
+    assert!(restore_stats.get_draw_commands() > 0);
+    assert!(restore_stats.get_pixels_shaded() > 0);
+    assert_eq!(app.get_context().elapsed_ms(), clock_before_bg);
+    let resumed_stats: FrameStats = app.step_game_frame(0.02).unwrap();
+    assert!(resumed_stats.get_pixels_shaded() > 0);
+    assert!(app.get_context().elapsed_ms() > clock_before_bg);
+    let _: bool = state.get_route().set_if_changed(ROUTE_MARKDOWN.to_string());
+    for _ in 0_u32..16 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let markdown_scroll_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| {
+                    n.get_alive() && n.get_style().get_layout().get_overflow() == Overflow::Scroll
+                })
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!((markdown_scroll_after - markdown_scroll_before).abs() < 1.0);
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME.to_string());
+    for _ in 0_u32..8 {
+        let _: FrameStats = app.step_game_frame(0.02).unwrap();
+    }
+    assert!(!state.get_game_host().is_paused());
+    assert!(state.get_game3d_host().is_paused());
+    app.dispatch_system_event(SystemEvent::Background);
+    assert!(state.get_game_host().is_paused());
+    assert!(state.get_game3d_host().is_paused());
+    app.dispatch_system_event(SystemEvent::Foreground);
+    assert!(!state.get_game_host().is_paused());
+    assert!(state.get_game3d_host().is_paused());
+    let _: bool = state.get_route().set_if_changed(ROUTE_SYSTEM.to_string());
+    for _ in 0_u32..16 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let has_freeze_telemetry: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && matches!(
+                        n.get_kind(),
+                        NodeKind::Text(t) if t.contains("Background Freeze: ACTIVE | Freezes: 2 | Restores: 2")
+                    )
+            })
+        },
+        false,
+    );
+    assert!(has_freeze_telemetry);
+}
+
+#[test]
+fn showcase_lazy_cold_start_icon_chrome_and_50_cycle_exit_reenter_stay_responsive() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!state.get_media_loaded().get());
+    assert!(!state.get_wasm_registry_loaded().get());
+    assert!(!state.get_stress_loaded().get());
+    assert!(!state.get_charts_loaded().get());
+    let mode_btn: Point = find_a11y_center(&app, BTN_MODE_A11Y);
+    assert!(mode_btn.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, mode_btn);
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    let scheme_before: DesignScheme = state.get_theme().get_scheme().get_untracked();
+    let scheme_btn: Point = find_a11y_center(&app, BTN_SCHEME_A11Y);
+    assert!(scheme_btn.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, scheme_btn);
+    assert_ne!(
+        state.get_theme().get_scheme().get_untracked(),
+        scheme_before
+    );
+    let search_btn: Point = find_a11y_center(&app, BTN_SEARCH_A11Y);
+    assert!(search_btn.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, search_btn);
+    assert!(state.get_cmd_palette_open().get_untracked());
+    assert!(EuvOverlayStack::dismiss_top());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!state.get_cmd_palette_open().get_untracked());
+    for cycle in 0..25u32 {
+        if cycle % 5 == 0 {
+            let _: bool = state.get_cmd_palette_open().set_if_changed(true);
+            enter_fullscreen();
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+        app.dispatch_window_event(WindowEvent::System(SystemEvent::Inactive));
+        app.dispatch_window_event(WindowEvent::System(SystemEvent::Background));
+        app.dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
+        if is_fullscreen_active() {
+            reset_fullscreen_state();
+        }
+        if EuvOverlayStack::active_count() > 0 {
+            let _: usize = EuvOverlayStack::dismiss_all();
+        }
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    assert_eq!(EuvOverlayStack::active_count(), 0);
+    assert!(!is_fullscreen_active());
+    assert!(!state.get_bg_frozen().get_untracked());
+    let mode_before_click: ThemeMode = state.get_theme().get_mode().get_untracked();
+    let mode_btn_after: Point = find_a11y_center(&app, BTN_MODE_A11Y);
+    assert!(mode_btn_after.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, mode_btn_after);
+    assert_ne!(
+        state.get_theme().get_mode().get_untracked(),
+        mode_before_click
+    );
+    let _: FrameStats = click_label(&mut app, BNAV_DOCS_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
+    for cycle in 0..50u32 {
+        if cycle % 5 == 0 {
+            enter_fullscreen();
+        }
+        reset_reactive_runtime();
+        let (mut re_app, re_state): (App, ShowcaseState) =
+            create_showcase_app(true, RenderMode::Software).unwrap();
+        let _: FrameStats = re_app.step_frame().unwrap();
+        assert_eq!(EuvOverlayStack::active_count(), 0);
+        assert!(!is_fullscreen_active());
+        if cycle % 10 == 0 || cycle == 49 {
+            let _: FrameStats = click_label(&mut re_app, BNAV_DOCS_LABEL);
+            assert_eq!(re_state.get_route().get_untracked(), ROUTE_MARKDOWN);
+        }
+        re_app.dispatch_window_event(WindowEvent::System(SystemEvent::Terminate));
+    }
+}
+
+#[test]
+fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom_drag() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!state.get_charts_loaded().get());
+    assert_eq!(ShowcaseState::breadcrumb_for_route(ROUTE_CHARTS), "Charts");
+    assert!(find_text_center(&app, BTN_OPEN_CHARTS).get_x() >= 0.0);
+    let _: FrameStats = scroll_and_click_label(&mut app, NAV_LABEL_CHARTS);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(state.get_route().get_untracked(), ROUTE_CHARTS);
+    assert!(state.get_charts_loaded().get());
+    let _: FrameStats = click_label(&mut app, BNAV_DOCS_LABEL);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_CHARTS);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_CHARTS);
+    let all_chart_canvases: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .filter(|(idx, n): &(usize, &SceneNode)| {
+                    let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
+                    n.get_alive()
+                        && tree.is_node_visible(nid)
+                        && matches!(n.get_kind(), NodeKind::Canvas(_))
+                        && n.get_layout_box().get_bounds().get_height() >= 240.0
+                })
+                .count()
+        },
+        0,
+    );
+    assert!(
+        all_chart_canvases >= 21,
+        "expected all 21 chart cards covering all 20 ECharts series, found {all_chart_canvases}"
+    );
+    let cat_labels: [(&str, usize); 6] = [
+        (CHARTS_CAT_CARTESIAN, 4),
+        (CHARTS_CAT_FINANCIAL, 4),
+        (CHARTS_CAT_RADIAL, 3),
+        (CHARTS_CAT_HIERARCHY, 6),
+        (CHARTS_CAT_GEO_FLOW, 4),
+        (CHARTS_CAT_ALL, 21),
+    ];
+    for (cat_lbl, expected_min) in cat_labels.into_iter() {
+        let stats: FrameStats = click_label(&mut app, cat_lbl);
+        assert_ne!(stats.get_frame_hash(), 0);
+        assert!(stats.get_draw_commands() >= 40);
+        let cnt: usize = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_nodes()
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, n): &(usize, &SceneNode)| {
+                        let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
+                        n.get_alive()
+                            && tree.is_node_visible(nid)
+                            && matches!(n.get_kind(), NodeKind::Canvas(_))
+                            && n.get_layout_box().get_bounds().get_height() >= 240.0
+                    })
+                    .count()
+            },
+            0,
+        );
+        assert_eq!(cnt, expected_min);
+    }
+    state.toggle_theme_mode();
+    let f_dark: FrameStats = app.step_frame().unwrap();
+    assert_ne!(f_dark.get_frame_hash(), 0);
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 220.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 280.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..45 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let dz_canvas_rect: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if n.get_alive()
+                    && matches!(n.get_kind(), NodeKind::Canvas(_))
+                    && n.style_ref().get_paint().get_stop_scroll_propagation()
+                    && n.get_layout_box().get_bounds().get_height() >= 240.0
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid)
+                        && b.get_width() > 100.0
+                        && b.get_y() >= 52.0
+                        && b.bottom() <= 760.0
+                    {
+                        return b;
+                    }
+                }
+            }
+            Rect::default()
+        },
+        Rect::default(),
+    );
+    assert!(
+        dz_canvas_rect.get_width() > 200.0,
+        "expected visible DataZoom chart canvas inside mobile viewport, got {dz_canvas_rect:?}"
+    );
+    let drag_x0: f32 = dz_canvas_rect.right() - 22.0;
+    let drag_y: f32 = dz_canvas_rect.bottom() - 22.0;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(41, drag_x0, drag_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(41, drag_x0 - 80.0, drag_y),
+    ));
+    let swipe_during_dz: f32 = app.get_context().get_swipe_drag_offset().get_untracked();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(41, drag_x0 - 80.0, drag_y),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        swipe_during_dz.abs() < 0.01,
+        "dragging EuvEChart DataZoom must keep swipe_drag_offset == 0.0, got {swipe_during_dz}"
+    );
+    let ev_log: String = state.get_charts_event_log().get_untracked();
+    assert!(
+        ev_log.contains("DataZoom range:"),
+        "expected DataZoom range update, got ev_log={ev_log:?} dz_canvas_rect={dz_canvas_rect:?}"
+    );
+    assert_eq!(state.get_route().get_untracked(), ROUTE_CHARTS);
+    let fs_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if n.a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == "Fullscreen")
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() > 0.0
+                    && b.get_y() >= 52.0
+                    && b.bottom() <= 760.0
+                {
+                    return Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    );
+                }
+            }
+            Point::new(-1.0, -1.0)
+        },
+        Point::new(-1.0, -1.0),
+    );
+    assert!(fs_pt.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, fs_pt);
+    assert!(is_fullscreen_active());
+    assert!(app.is_immersive_fullscreen());
+    let (fs_bounds, chrome_hidden): (Option<Rect>, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut portal_rect: Option<Rect> = None;
+            let mut visible_chrome: bool = false;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let lay: LayoutStyle = n.style_ref().get_layout();
+                let paint: PaintStyle = n.style_ref().get_paint();
+                if lay.get_z_index() == Z_INDEX_CHROME && lay.get_display() != Display::None {
+                    visible_chrome = true;
+                }
+                if matches!(n.get_kind(), NodeKind::Portal)
+                    && lay.get_z_index() == Z_INDEX_FULLSCREEN
+                    && lay.get_display() == Display::Flex
+                {
+                    assert_eq!(lay.get_padding(), Edges::all(0.0));
+                    assert_eq!(lay.get_margin(), Edges::all(0.0));
+                    assert_eq!(paint.get_radius(), CornerRadius::all(0.0));
+                    assert_eq!(paint.get_border().get_width(), 0.0);
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    portal_rect = tree.node_screen_bounds(nid);
+                }
+            }
+            (portal_rect, !visible_chrome)
+        },
+        (None, false),
+    );
+    let fs_rect: Rect = fs_bounds.expect("chart fullscreen portal must fill viewport");
+    assert!((fs_rect.get_x() - 0.0).abs() < 0.5);
+    assert!((fs_rect.get_y() - 0.0).abs() < 0.5);
+    assert!((fs_rect.get_width() - 390.0).abs() < 0.5);
+    assert!((fs_rect.get_height() - 844.0).abs() < 0.5);
+    assert!(chrome_hidden);
+    let close_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if n.a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == "Close")
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() > 0.0
+                    && b.get_height() > 0.0
+                {
+                    return Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    );
+                }
+            }
+            Point::new(-1.0, -1.0)
+        },
+        Point::new(-1.0, -1.0),
+    );
+    assert!(close_pt.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, close_pt);
+    assert!(!is_fullscreen_active());
+    assert!(!app.is_immersive_fullscreen());
+    assert_eq!(EuvOverlayStack::active_count(), 0);
+    let chrome_restored: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| {
+                    n.get_alive()
+                        && n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                        && n.style_ref().get_layout().get_display() == Display::Flex
+                })
+                .count()
+                >= 2
+        },
+        false,
+    );
+    assert!(chrome_restored);
+}
+
+#[test]
+fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    fn check_showcase_pill(a: &App, expected_idx: usize, vp_w: f32) {
+        let (dock, ind_opt, tabs): (Rect, Option<(Rect, f32)>, Vec<Rect>) =
+            a.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut d: Rect = Rect::default();
+                    let mut ind: Option<(Rect, f32)> = None;
+                    let mut t_list: Vec<Rect> = Vec::new();
+                    for (idx, n) in tree.get_nodes().iter().enumerate() {
+                        if !n.get_alive() {
+                            continue;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                        let lay: LayoutStyle = n.style_ref().get_layout();
+                        let b: Rect = tree
+                            .node_screen_bounds(nid)
+                            .unwrap_or_else(|| n.get_layout_box().get_bounds());
+                        if lay.get_position() == Position::Fixed
+                            && lay.get_z_index() == Z_INDEX_CHROME
+                            && (b.get_height() - 60.0).abs() < 1.5
+                        {
+                            d = b;
+                        }
+                        if lay.get_position() == Position::Absolute
+                            && lay.get_z_index() == 0
+                            && lay.get_height() == Length::Percent(100.0)
+                            && b.get_height() >= 40.0
+                            && lay.get_display() == Display::Flex
+                        {
+                            let tx: f32 =
+                                n.style_ref().get_paint().get_transform().get_translate_x();
+                            ind = Some((b, tx));
+                        }
+                        if lay.get_z_index() == 1
+                            && lay.get_height() == Length::Percent(100.0)
+                            && b.get_width() > 10.0
+                            && b.get_height() >= 40.0
+                        {
+                            t_list.push(b);
+                        }
+                    }
+                    t_list.sort_by(|x: &Rect, y: &Rect| x.get_x().total_cmp(&y.get_x()));
+                    (d, ind, t_list)
+                },
+                (Rect::default(), None, Vec::new()),
+            );
+        assert_eq!(tabs.len(), 5);
+        let (ind_r, tx): (Rect, f32) = ind_opt.expect("showcase bottom nav pill must be visible");
+        assert!(tx.abs() <= 0.5);
+        assert!((ind_r.get_x() - tabs[expected_idx].get_x()).abs() <= 0.5);
+        assert!((ind_r.get_width() - tabs[expected_idx].get_width()).abs() <= 0.5);
+        assert!((ind_r.get_y() - tabs[expected_idx].get_y()).abs() <= 0.5);
+        assert!(ind_r.get_x() >= dock.get_x() - 0.5);
+        assert!(ind_r.right() <= dock.right() + 0.5);
+        assert!(dock.right() <= vp_w + 0.5);
+    }
+    let _: FrameStats = click_label(&mut app, BNAV_STRESS_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_STRESS);
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    for &(w, h, dpr) in &[
+        (360_u32, 800_u32, 2.0_f32),
+        (480, 800, 2.0),
+        (768, 1024, 2.0),
+        (1280, 800, 1.0),
+        (360, 800, 3.0),
+        (844, 390, 3.0),
+        (390, 844, 3.0),
+    ] {
+        app.queue_window_command(WindowCommand::SetSize(wid, w, h));
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, dpr));
+        let _: FrameStats = app.step_frame().unwrap();
+        check_showcase_pill(&app, 3, w as f32);
+    }
+    let _: FrameStats = click_label(&mut app, BNAV_DOCS_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    check_showcase_pill(&app, 1, 390.0);
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    check_showcase_pill(&app, 1, 1280.0);
+    let (page_scroll_opt, code_pt_opt): (Option<NodeId>, Option<Point>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut code_pt: Option<Point> = None;
+                let mut page_scroll: Option<NodeId> = None;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if n.style_ref().get_layout().get_overflow() == Overflow::Scroll {
+                        let lbox: LayoutBox = n.get_layout_box();
+                        let max_x: f32 = (lbox.get_content_size().get_width()
+                            - lbox.get_content_bounds().get_width())
+                        .max(0.0);
+                        let max_y: f32 = (lbox.get_content_size().get_height()
+                            - lbox.get_content_bounds().get_height())
+                        .max(0.0);
+                        if max_x > 20.0
+                            && max_y <= 1.0
+                            && code_pt.is_none()
+                            && let Some(b) = tree.node_screen_bounds(nid)
+                            && b.get_y() >= 60.0
+                            && b.bottom() <= 720.0
+                        {
+                            let mut walk: Option<NodeId> = n.parent_id();
+                            while let Some(pid) = walk {
+                                if let Some(pn) = tree.get_node(pid) {
+                                    if pn.style_ref().get_layout().get_overflow()
+                                        == Overflow::Scroll
+                                    {
+                                        let plb: LayoutBox = pn.get_layout_box();
+                                        let pmax_y: f32 = (plb.get_content_size().get_height()
+                                            - plb.get_content_bounds().get_height())
+                                        .max(0.0);
+                                        if pmax_y > 100.0 {
+                                            page_scroll = Some(pid);
+                                            code_pt = Some(Point::new(
+                                                b.get_x() + b.get_width() * 0.5,
+                                                b.get_y() + b.get_height() * 0.5,
+                                            ));
+                                            break;
+                                        }
+                                    }
+                                    walk = pn.parent_id();
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                (page_scroll, code_pt)
+            },
+            (None, None),
+        );
+    if let (Some(page_id), Some(code_pt)) = (page_scroll_opt, code_pt_opt) {
+        let before_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(page_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y()
+            },
+            0.0,
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(code_pt.get_x(), code_pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let after_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(page_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y()
+            },
+            0.0,
+        );
+        assert!(after_y >= before_y + 100.0);
+    }
+}
+
+#[test]
+fn showcase_mounts_canonical_euv_brand_logo_image_and_window_icon() {
+    reset_reactive_runtime();
+    let (mut app, _state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let icon: ImageBuffer = app
+        .get_config()
+        .get_window()
+        .icon_value()
+        .expect("showcase window icon must be set");
+    assert_eq!(icon.get_width(), EUV_BRAND_LOGO_SIZE);
+    assert_eq!(icon.get_height(), EUV_BRAND_LOGO_SIZE);
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(stats.get_frame_hash(), 0);
+    let has_brand_image_node: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(
+                        node.get_kind(),
+                        NodeKind::Image(buf)
+                            if buf.get_width() == EUV_BRAND_LOGO_SIZE
+                                && buf.get_height() == EUV_BRAND_LOGO_SIZE
+                    )
+            })
+        },
+        false,
+    );
+    assert!(has_brand_image_node);
+}
+
+#[test]
+fn showcase_defaults_to_max_performance_hardware_first_and_uncapped_high_refresh() {
+    reset_reactive_runtime();
+    let (mut default_app, _): (App, ShowcaseState) = create_showcase_app_default(true).unwrap();
+    let default_cfg: RenderConfig = default_app.get_renderer().get_config();
+    assert_eq!(default_cfg.get_mode(), RenderMode::Auto);
+    assert!(default_cfg.get_dirty_rect_optimization());
+    assert_eq!(default_cfg.get_max_fps(), 0);
+    assert_eq!(default_app.fps_limit(), None);
+    let _: FrameStats = default_app.step_frame().unwrap();
+    for &plat in &[
+        PlatformKind::MacOs,
+        PlatformKind::Android,
+        PlatformKind::Ios,
+    ] {
+        reset_reactive_runtime();
+        let (mut app, _): (App, ShowcaseState) =
+            create_showcase_app_for_platform(plat, RenderMode::Auto).unwrap();
+        let cfg: RenderConfig = app.get_renderer().get_config();
+        assert_eq!(cfg.get_mode(), RenderMode::Auto);
+        assert_eq!(app.get_renderer().get_active_mode(), RenderMode::Hardware);
+        assert!(cfg.get_dirty_rect_optimization());
+        assert_eq!(cfg.get_max_fps(), 0);
+        assert_eq!(app.fps_limit(), None);
+        app.update_display_refresh_rate_hz(360.0);
+        assert!((app.display_refresh_rate_hz() - 360.0).abs() < 0.1);
+        let stats: FrameStats = app.step_frame().unwrap();
+        assert_eq!(stats.get_active_mode(), RenderMode::Hardware);
+    }
+    reset_reactive_runtime();
+    let (mut direct_app, _): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Hardware).unwrap();
+    assert!(
+        direct_app
+            .get_renderer()
+            .get_config()
+            .get_direct_gpu_present()
+    );
+    let direct_stats: FrameStats = direct_app.step_frame().unwrap();
+    assert!(direct_stats.get_gpu_direct_draw());
+    assert_eq!(direct_stats.get_cpu_rgba_upload_bytes(), 0);
+}
+
+#[test]
+fn showcase_page_render_and_fps_controls_are_strictly_component_scoped() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_for_platform(PlatformKind::MacOs, RenderMode::Auto).unwrap();
+    app.update_display_refresh_rate_hz(240.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    let initial_mode: RenderMode = app.get_renderer().get_active_mode();
+    let initial_cfg: RenderConfig = app.get_renderer().get_config();
+    assert_eq!(initial_mode, RenderMode::Hardware);
+    assert_eq!(app.fps_limit(), None);
+    let _: bool = state.get_route().set(ROUTE_WINDOW.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let expected_caps: [(usize, Option<u32>); 7] = [
+        (1, Some(30)),
+        (2, Some(60)),
+        (3, Some(120)),
+        (4, Some(144)),
+        (5, Some(240)),
+        (6, Some(360)),
+        (0, None),
+    ];
+    for &(idx, expected_cap) in expected_caps.iter() {
+        let _: bool = state.get_demo_fps_cap_index().set(idx);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(state.selected_demo_fps_cap(), expected_cap);
+        assert_eq!(app.fps_limit(), None);
+        assert_eq!(app.get_renderer().get_active_mode(), initial_mode);
+        assert_eq!(app.get_renderer().get_config(), initial_cfg);
+    }
+    let _: bool = state.get_route().set(ROUTE_RENDER.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for &(idx, expected_mode) in &[
+        (1_usize, RenderMode::Software),
+        (2, RenderMode::Hardware),
+        (3, RenderMode::Hybrid),
+        (0, RenderMode::Auto),
+    ] {
+        let _: bool = state.get_render_mode_index().set(idx);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(state.selected_render_mode(), expected_mode);
+        assert_eq!(app.get_renderer().get_active_mode(), initial_mode);
+        assert_eq!(app.get_renderer().get_config(), initial_cfg);
+    }
+    let _: bool = state.get_route().set(ROUTE_FORMS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_hardware_accel().set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(app.get_renderer().get_active_mode(), initial_mode);
+    assert_eq!(app.get_renderer().get_config(), initial_cfg);
+    assert_eq!(app.fps_limit(), None);
+    let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_engine3d_preset_idx().set(0);
+    let _: bool = state.get_engine3d_rt_idx().set(0);
+    let _: bool = state.get_engine3d_res_scale().set(75.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(app.get_renderer().get_active_mode(), initial_mode);
+    assert_eq!(app.get_renderer().get_config(), initial_cfg);
+    assert_eq!(app.fps_limit(), None);
+}
+
+#[test]
+fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = click_label(&mut app, BNAV_CASES_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_LAB);
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    fn locate_nav_and_chart_bounds(
+        a: &App,
+    ) -> (Rect, Option<Rect>, Rect, Option<Color>, Option<bool>) {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut tab_row_b: Rect = Rect::default();
+                let mut panel_b: Option<Rect> = None;
+                let mut chart_b: Rect = Rect::default();
+                let mut arch_bg: Option<Color> = None;
+                let mut arch_checked: Option<bool> = None;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if n.a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == "Architecture")
+                    {
+                        arch_bg = n.style_ref().get_paint().background_color();
+                        arch_checked = n.a11y_props().and_then(|a: A11yProps| a.checked_state());
+                        if let Some(row_id) = n.parent_id() {
+                            tab_row_b = tree.node_screen_bounds(row_id).unwrap_or_default();
+                            if let Some(nav_id) =
+                                tree.get_node(row_id).and_then(SceneNode::parent_id)
+                            {
+                                let nav_kids: Vec<NodeId> = tree.children_vec(nav_id);
+                                if nav_kids.len() >= 2 {
+                                    let pid: NodeId = nav_kids[1];
+                                    if tree.is_node_visible(pid) {
+                                        panel_b = tree.node_screen_bounds(pid);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let NodeKind::Text(t) = n.get_kind()
+                        && t.as_str() == "Frame Rate Telemetry (Bar)"
+                        && let Some(card_id) = n.parent_id()
+                    {
+                        chart_b = tree.node_screen_bounds(card_id).unwrap_or_default();
+                    }
+                }
+                (tab_row_b, panel_b, chart_b, arch_bg, arch_checked)
+            },
+            (Rect::default(), None, Rect::default(), None, None),
+        )
+    }
+    let (row_b0, panel_b0, chart_b0, _, checked0): (
+        Rect,
+        Option<Rect>,
+        Rect,
+        Option<Color>,
+        Option<bool>,
+    ) = locate_nav_and_chart_bounds(&app);
+    assert!(row_b0.get_height() > 20.0);
+    assert!(panel_b0.is_none());
+    assert_eq!(checked0, Some(false));
+    assert!(((chart_b0.get_y() - row_b0.bottom()) - SPACE_MD).abs() <= 1.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    for _ in 0..24 {
+        let pt: Point = find_a11y_center(&app, "Architecture");
+        if pt.get_y() >= 100.0 && pt.get_y() <= 640.0 {
+            break;
+        }
+        let step_dy: f32 = (pt.get_y() - 320.0).clamp(-360.0, 360.0);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(32.0, 200.0),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, step_dy)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let arch_pt: Point = find_a11y_center(&app, "Architecture");
+    assert!(arch_pt.get_y() >= 80.0 && arch_pt.get_y() <= 700.0);
+    let _: FrameStats = click_at(&mut app, arch_pt);
+    assert_eq!(state.get_lab_nav_menu_active().get_untracked(), Some(0));
+    let pal: ThemePalette = state.get_theme().current_tokens().get_palette();
+    let (row_b1, panel_b1_opt, chart_b1, arch_bg1, checked1): (
+        Rect,
+        Option<Rect>,
+        Rect,
+        Option<Color>,
+        Option<bool>,
+    ) = locate_nav_and_chart_bounds(&app);
+    let panel_b1: Rect = panel_b1_opt.expect("Architecture detail card must be visible");
+    assert_eq!(arch_bg1, Some(pal.get_primary()));
+    assert_eq!(checked1, Some(true));
+    assert!(((panel_b1.get_y() - row_b1.bottom()) - SPACE_MD).abs() <= 1.0);
+    assert!(((chart_b1.get_y() - panel_b1.bottom()) - SPACE_MD).abs() <= 1.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(32.0, 200.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = click_label(&mut app, BNAV_HOME_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_OVERVIEW);
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = click_label(&mut app, BNAV_CASES_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_LAB);
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(state.get_lab_nav_menu_active().get_untracked(), Some(0));
+    let (row_b2, panel_b2_opt, chart_b2, arch_bg2, checked2): (
+        Rect,
+        Option<Rect>,
+        Rect,
+        Option<Color>,
+        Option<bool>,
+    ) = locate_nav_and_chart_bounds(&app);
+    let panel_b2: Rect = panel_b2_opt.expect("Architecture detail card must survive route switch");
+    assert_eq!(arch_bg2, Some(pal.get_primary()));
+    assert_eq!(checked2, Some(true));
+    assert!(((panel_b2.get_y() - row_b2.bottom()) - SPACE_MD).abs() <= 1.0);
+    assert!(((chart_b2.get_y() - panel_b2.bottom()) - SPACE_MD).abs() <= 1.0);
+}
+
+#[test]
+fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    fn inspect_showcase_topbar(a: &App) -> (Option<Color>, Option<Color>, Color, Option<Color>) {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut bar_bg: Option<Color> = None;
+                let mut div_bg: Option<Color> = None;
+                let mut title_fg: Color = Color::rgba(0, 0, 0, 0);
+                let mut btn_bg: Option<Color> = None;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                        && n.style_ref().get_layout().get_display() == Display::Flex
+                        && tree.child_count(nid) == 2
+                    {
+                        let kids: Vec<NodeId> = tree.children_vec(nid);
+                        let bar_id: NodeId = kids[0];
+                        let div_id: NodeId = kids[1];
+                        if let Some(bar_n) = tree.get_node(bar_id) {
+                            bar_bg = bar_n.style_ref().get_paint().background_color();
+                        }
+                        if let Some(div_n) = tree.get_node(div_id) {
+                            div_bg = div_n.style_ref().get_paint().background_color();
+                        }
+                        let mut stack: Vec<NodeId> = vec![bar_id];
+                        while let Some(cur) = stack.pop() {
+                            if let Some(tn) = tree.get_node(cur) {
+                                if matches!(tn.get_kind(), NodeKind::Text(_))
+                                    && tn.style_ref().get_text().get_font_size() >= 14.5
+                                {
+                                    title_fg = tn.style_ref().get_text().get_color();
+                                }
+                                if tn
+                                    .a11y_props_ref()
+                                    .is_some_and(|a: &A11yProps| a.get_label() == BTN_SEARCH_A11Y)
+                                {
+                                    btn_bg = tn.style_ref().get_paint().background_color();
+                                }
+                                stack.extend(tree.children_iter(cur));
+                            }
+                        }
+                    }
+                }
+                (bar_bg, div_bg, title_fg, btn_bg)
+            },
+            (None, None, Color::rgba(0, 0, 0, 0), None),
+        )
+    }
+    for (scheme, mode) in [
+        (DesignScheme::Shadcn, ThemeMode::Dark),
+        (DesignScheme::Stripe, ThemeMode::Dark),
+        (DesignScheme::Stripe, ThemeMode::Light),
+        (DesignScheme::Material, ThemeMode::Light),
+    ]
+    .into_iter()
+    {
+        state.get_theme().select_scheme(scheme);
+        let _: bool = state.get_theme().get_mode().set_if_changed(mode);
+        let _: FrameStats = app.step_frame().unwrap();
+        let expected: ThemePalette = ThemeTokens::resolve(scheme, mode).get_palette();
+        let (bar_bg, div_bg, title_fg, btn_bg): (
+            Option<Color>,
+            Option<Color>,
+            Color,
+            Option<Color>,
+        ) = inspect_showcase_topbar(&app);
+        assert_eq!(bar_bg, Some(expected.get_card()));
+        assert_eq!(div_bg, Some(expected.get_border()));
+        assert_eq!(title_fg, expected.get_foreground());
+        assert_eq!(btn_bg, Some(expected.get_background()));
+    }
+    let _: FrameStats = click_label(&mut app, BNAV_DOCS_LABEL);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    fn inspect_shell_autohide_state(
+        a: &App,
+    ) -> (Display, PointerEvents, Display, PointerEvents, f32) {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut found_top: bool = false;
+                let mut top_disp: Display = Display::None;
+                let mut top_pe: PointerEvents = PointerEvents::None;
+                let mut bot_disp: Display = Display::None;
+                let mut bot_pe: PointerEvents = PointerEvents::None;
+                let mut outlet_h: f32 = 0.0;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    let paint: PaintStyle = n.style_ref().get_paint();
+                    if !found_top
+                        && lay.get_z_index() == Z_INDEX_CHROME
+                        && tree.child_count(nid) == 2
+                    {
+                        found_top = true;
+                        top_disp = lay.get_display();
+                        top_pe = paint.get_pointer_events();
+                    }
+                    if lay.get_z_index() == Z_INDEX_CHROME && lay.get_position() == Position::Fixed
+                    {
+                        bot_disp = lay.get_display();
+                        bot_pe = paint.get_pointer_events();
+                    }
+                    if matches!(n.get_kind(), NodeKind::ScrollView)
+                        && lay.get_z_index() != Z_INDEX_CHROME
+                        && tree.is_node_visible(nid)
+                    {
+                        let mut has_scroll_ancestor: bool = false;
+                        let mut cur: Option<NodeId> = n.parent_id();
+                        while let Some(pid) = cur {
+                            if let Some(pnode) = tree.get_node(pid) {
+                                if matches!(pnode.get_kind(), NodeKind::ScrollView) {
+                                    has_scroll_ancestor = true;
+                                    break;
+                                }
+                                cur = pnode.parent_id();
+                            } else {
+                                break;
+                            }
+                        }
+                        if !has_scroll_ancestor {
+                            let h: f32 = n.get_layout_box().get_bounds().get_height();
+                            if h > outlet_h {
+                                outlet_h = h;
+                            }
+                        }
+                    }
+                }
+                (top_disp, top_pe, bot_disp, bot_pe, outlet_h)
+            },
+            (
+                Display::None,
+                PointerEvents::None,
+                Display::None,
+                PointerEvents::None,
+                0.0,
+            ),
+        )
+    }
+    let (td0, tp0, bd0, bp0, h0): (Display, PointerEvents, Display, PointerEvents, f32) =
+        inspect_shell_autohide_state(&app);
+    assert_eq!(td0, Display::Flex);
+    assert_eq!(tp0, PointerEvents::Auto);
+    assert_eq!(bd0, Display::Flex);
+    assert_eq!(bp0, PointerEvents::Auto);
+    assert!(h0 < 800.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 220.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 220.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td1, tp1, bd1, bp1, h1): (Display, PointerEvents, Display, PointerEvents, f32) =
+        inspect_shell_autohide_state(&app);
+    let max_scroll_y_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| {
+                    n.get_alive() && matches!(n.get_kind(), NodeKind::ScrollView)
+                })
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert_eq!(
+        td1,
+        Display::None,
+        "expected topbar hidden after scroll: td1={td1:?} tp1={tp1:?} bd1={bd1:?} bp1={bp1:?} h1={h1} max_scroll_y={max_scroll_y_after}"
+    );
+    assert_eq!(tp1, PointerEvents::None);
+    assert_eq!(bd1, Display::None);
+    assert_eq!(bp1, PointerEvents::None);
+    assert!((h1 - 844.0).abs() <= 1.0);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td2, tp2, bd2, bp2, h2): (Display, PointerEvents, Display, PointerEvents, f32) =
+        inspect_shell_autohide_state(&app);
+    assert_eq!(td2, Display::Flex);
+    assert_eq!(tp2, PointerEvents::Auto);
+    assert_eq!(bd2, Display::Flex);
+    assert_eq!(bp2, PointerEvents::Auto);
+    assert!((h2 - h0).abs() <= 1.0);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 220.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td3, _, bd3, _, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+        inspect_shell_autohide_state(&app);
+    assert_eq!(td3, Display::None);
+    assert_eq!(bd3, Display::None);
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td4, tp4, bd4, bp4, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+        inspect_shell_autohide_state(&app);
+    assert_eq!(td4, Display::Flex);
+    assert_eq!(tp4, PointerEvents::Auto);
+    assert_eq!(bd4, Display::Flex);
+    assert_eq!(bp4, PointerEvents::Auto);
+    let _: bool = state.get_route().set_if_changed(ROUTE_DATA.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..12 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let overview_table_fs: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if n.a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == "Fullscreen")
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() > 0.0
+                    && b.get_height() > 0.0
+                {
+                    return Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    );
+                }
+            }
+            Point::new(-1.0, -1.0)
+        },
+        Point::new(-1.0, -1.0),
+    );
+    if overview_table_fs.get_y() > 700.0 || overview_table_fs.get_y() < 60.0 {
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(195.0, 220.0),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(
+            wid,
+            Point::new(0.0, (overview_table_fs.get_y() - 280.0).max(0.0)),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let fs_pt_visible: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if n.a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == "Fullscreen")
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_y() >= 10.0
+                    && b.bottom() <= 834.0
+                {
+                    return Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    );
+                }
+            }
+            Point::new(-1.0, -1.0)
+        },
+        Point::new(-1.0, -1.0),
+    );
+    assert!(fs_pt_visible.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, fs_pt_visible);
+    assert!(is_fullscreen_active());
+    let close_pt: Point = find_a11y_center(&app, "Close");
+    assert!(close_pt.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, close_pt);
+    assert!(!is_fullscreen_active());
+}

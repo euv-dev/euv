@@ -78,6 +78,32 @@ pub struct GpuScrollTileEntry {
     pub(crate) visible_this_frame: bool,
 }
 
+/// Queued dirty-rectangle sub-region upload for R8/RGBA8 glyph atlases and resident GPU image textures.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, New, PartialEq)]
+pub struct GpuTextureUploadRect {
+    /// Target texture pixel storage format (`R8Unorm` or `Rgba8Unorm`).
+    #[get(type(copy))]
+    pub(crate) format: GpuAtlasPixelFormat,
+    /// Texture slot index (`0` = R8 glyph atlas, `1` = RGBA8 color glyph atlas, `2+` = image textures).
+    #[get(type(copy))]
+    pub(crate) texture_slot: u8,
+    /// Left pixel coordinate of the dirty region inside the target texture.
+    #[get(type(copy))]
+    pub(crate) x: u32,
+    /// Top pixel coordinate of the dirty region inside the target texture.
+    #[get(type(copy))]
+    pub(crate) y: u32,
+    /// Dirty region width in pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Dirty region height in pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Monotonic GPU fence associated with this dirty-rect upload.
+    #[get(type(copy))]
+    pub(crate) fence_id: u64,
+}
+
 /// Evicted GPU texture or buffer awaiting GPU fence completion before final memory reclamation.
 #[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, New, PartialEq)]
 pub struct DeferredGpuReclaim {
@@ -155,4 +181,9 @@ pub struct GpuResourceRing {
     /// Cumulative count of deferred GPU resources reclaimed after fence completion.
     #[get(type(copy))]
     pub(crate) reclaimed_count: u64,
+    /// Pending dirty-rectangle sub-region uploads for R8/RGBA8 glyph atlases and GPU image textures.
+    pub(crate) pending_texture_uploads: Vec<GpuTextureUploadRect>,
+    /// Cumulative dirty-rectangle texture upload bytes queued through this ring.
+    #[get(type(copy))]
+    pub(crate) total_texture_upload_bytes: u64,
 }

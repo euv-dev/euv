@@ -1,10 +1,30 @@
 use super::*;
 
-/// Flat generation-indexed arena holding the entire retained UI scene graph.
+/// Flat generation-indexed arena holding the entire retained UI scene graph with dense SoA metadata and intrusive child topology.
 #[derive(CustomDebug, Data)]
 pub struct SceneTree {
     /// Contiguous node storage vector.
     pub(crate) nodes: Vec<SceneNode>,
+    /// Dense 8-byte SoA metadata parallel to `nodes` (generation, structural flags, dirty mask).
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) meta: Vec<NodeMeta>,
+    /// Dense 24-byte SoA intrusive doubly-linked tree topology parallel to `nodes` (0 `Vec<NodeId>` heap allocations).
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) topology: Vec<NodeTopology>,
+    /// Dense 32-byte SoA compact paint style array parallel to `nodes`.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) compact_paints: Vec<CompactPaintStyle>,
+    /// Sparse slot-recycled table of rare paint effects (`Shadow`, `LinearGradient`, `Transform2D`, `focus_ring`, `backdrop_blur`).
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) effect_table: EffectTable,
     /// Recycled slot indices for O(1) node allocation.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
@@ -15,6 +35,11 @@ pub struct SceneTree {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) live_count: usize,
+    /// Incrementally maintained count of attached `Lifecycle` observers for O(1) zero-lifecycle traversal skipping.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) live_lifecycle_count: usize,
     /// Root scene node handle.
     #[get(type(copy))]
     pub(crate) root: NodeId,
@@ -34,6 +59,11 @@ pub struct SceneTree {
     #[get_mut(pub(crate))]
     #[set(skip)]
     pub(crate) portal_nodes: Vec<NodeId>,
+    /// Incrementally maintained registry of live `Overflow::Scroll` container nodes.
+    #[get(skip)]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) scroll_nodes: Vec<NodeId>,
     /// Bounded list of nodes marked paint/scroll dirty since the last `collect_paint_damage` pass.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
@@ -84,13 +114,59 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(pub(crate))]
     pub(crate) last_collect_composite_only: bool,
+    /// Sparse generation-guarded theme ownership and origin snapshots keyed by arena slot index.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) theme_entries: HashMap<u32, ThemeNodeEntry>,
+    /// Dense per-node monotonic paint epoch parallel to `nodes` for O(1) `PaintFragmentCache` invalidation.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) paint_epochs: Vec<u32>,
+    /// Flag raised when `LayoutEngine` skips a `Display::None` node carrying `DIRTY_SUBTREE_LAYOUT` so `mark_dirty` never breaks early on stale descendant bits.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) has_stale_hidden_dirty: bool,
 }
+
+/// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.
+#[derive(Clone, Debug)]
+pub struct SceneChildIter<'a> {
+    /// Shared slice of scene metadata carrying slot generations.
+    pub(crate) meta: &'a [NodeMeta],
+    /// Shared slice of intrusive sibling links.
+    pub(crate) topology: &'a [NodeTopology],
+    /// Current forward cursor slot index (`NODE_INDEX_NONE` when exhausted).
+    pub(crate) head: u32,
+    /// Current backward cursor slot index (`NODE_INDEX_NONE` when exhausted).
+    pub(crate) tail: u32,
+    /// Remaining unyielded direct children count.
+    pub(crate) remaining: usize,
+}
+
+/// Shared scene storage pairing interior-mutable `SceneTree` access with a zero-steady-state-allocation deferred write queue.
+#[derive(CustomDebug)]
+pub(crate) struct SceneHandleInner {
+    /// Interior-mutable retained UI scene tree.
+    pub(crate) tree: RefCell<SceneTree>,
+    /// Fast-path flag indicating at least one deferred mutation is queued (avoids `RefCell` touch in steady state).
+    pub(crate) has_deferred: Cell<bool>,
+    /// Lazily populated queue of re-entrant scene mutations deferred while `tree` is actively borrowed.
+    #[debug(skip)]
+    pub(crate) deferred_writes: RefCell<Vec<DeferredSceneWrite>>,
+}
+
+/// RAII guard tracking active `SceneTree` borrow nesting depth on the current thread.
+#[derive(Debug)]
+pub(crate) struct SceneBorrowGuard;
 
 /// Shared handle wrapping a `SceneTree` so reactive `Effect` closures can patch nodes directly.
 #[derive(Clone, CustomDebug)]
 pub struct SceneHandle {
-    /// Shared interior-mutable reference to the thread-local scene tree.
-    pub(crate) inner: Rc<RefCell<SceneTree>>,
+    /// Shared interior-mutable scene storage and deferred mutation queue.
+    pub(crate) inner: Rc<SceneHandleInner>,
 }
 
 /// Ambient framework-managed UI context binding the active `SceneHandle`, responsive signals, and platform metadata.
@@ -173,16 +249,28 @@ pub struct Context {
     #[get(type(copy))]
     #[set(skip)]
     pub(crate) immersive_fullscreen: Signal<bool>,
-    /// Nested immersive fullscreen entry counter enabling balanced RAII enter/exit calls.
+    /// Live screen-aligned 6-DOF gravity, linear acceleration, and gyroscope sensor sample signal.
+    #[get(type(copy))]
+    pub(crate) device_motion: Signal<DeviceMotionSample>,
+    /// Shared reference-counted context lifetime owner storing clock, fullscreen depth, and owned signals disposed on final drop.
     #[debug(skip)]
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) fullscreen_depth: Rc<Cell<u32>>,
+    pub(crate) shared: Rc<ContextShared>,
+}
+
+/// Shared interior-mutable runtime metadata and signal ownership table disposed automatically when the last `Context` clone drops.
+#[derive(Debug)]
+pub(crate) struct ContextShared {
+    /// Nested immersive fullscreen entry counter enabling balanced RAII enter/exit calls.
+    pub(crate) fullscreen_depth: Cell<u32>,
     /// Monotonic runtime clock in milliseconds advanced deterministically by `App` frame steps.
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) clock_ms: Rc<Cell<u64>>,
+    pub(crate) clock_ms: Cell<u64>,
+    /// Detached reactive signals created by `Context::new` and disposed on final drop to guarantee zero lifecycle leak.
+    pub(crate) owned_signals: [SignalId; 24],
+    /// Reactive runtime epoch active when `owned_signals` were allocated.
+    pub(crate) runtime_epoch: u64,
 }
 
 /// RAII scope guard restoring the previous ambient `Context` on drop.

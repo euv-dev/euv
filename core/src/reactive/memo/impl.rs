@@ -71,15 +71,15 @@ impl<T> Memo<T>
 where
     T: Clone + PartialEq + 'static,
 {
-    /// Creates a new memoized derived computation with value-equality short-circuiting.
+    /// Creates a new lazy memoized derived computation evaluated on first read with value-equality short-circuiting.
     ///
     /// # Arguments
     ///
-    /// - `F` - Computation closure evaluated lazily when upstream dependencies change.
+    /// - `F` - Computation closure evaluated lazily on first read and whenever upstream dependencies change.
     ///
     /// # Returns
     ///
-    /// - `Self` - Copyable handle to the memo.
+    /// - `Self` - Copyable handle to the lazy memo.
     #[must_use]
     pub fn new<F>(mut compute: F) -> Self
     where
@@ -87,25 +87,21 @@ where
     {
         let id: MemoId = with_runtime(
             |rt: &mut ReactiveRuntime| {
-                rt.create_memo(move |slot: &mut Option<Box<dyn Any>>| {
+                rt.create_memo(move |slot: &mut SignalSlot| {
                     let next_val: T = compute();
-                    if let Some(prev_val) = slot
-                        .as_mut()
-                        .and_then(|boxed: &mut Box<dyn Any>| boxed.downcast_mut::<T>())
-                    {
+                    if let Some(prev_val) = slot.downcast_mut::<T>() {
                         if *prev_val == next_val {
                             return false;
                         }
                         *prev_val = next_val;
                         return true;
                     }
-                    *slot = Some(Box::new(next_val));
+                    slot.replace(next_val);
                     true
                 })
             },
             MemoId::default(),
         );
-        evaluate_memo(id);
         Self {
             id,
             marker: PhantomData,
@@ -143,18 +139,47 @@ where
         self.try_get().unwrap_or_default()
     }
 
-    /// Disposes this memo and detaches its dependency links.
+    /// Evaluates the memo if stale and applies `f` directly to a shared borrowed `&T` without cloning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Memo handle to borrow.
+    /// - `impl FnOnce(&T) -> R` - Read-only closure receiving `&T`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<R>` - Closure return value if alive and readable.
+    #[inline]
+    pub fn try_with_ref<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        read_memo_with_ref::<T, R>(self.id(), f)
+    }
+
+    /// Evaluates the memo if stale and applies `f` directly to a shared borrowed `&T` without cloning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Memo handle to borrow.
+    /// - `impl FnOnce(&T) -> R` - Read-only closure receiving `&T`.
+    ///
+    /// # Returns
+    ///
+    /// - `R` - Value returned by `f`.
+    #[inline]
+    pub fn with_ref<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.try_with_ref(f).unwrap()
+    }
+
+    /// Disposes this memo, unlinks all its edges in O(deg), and drops its cached value outside the runtime borrow.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Memo handle to dispose.
     pub fn dispose(&self) {
         let id: MemoId = self.id();
-        with_runtime(
-            |rt: &mut ReactiveRuntime| {
-                rt.dispose_memo(id);
-            },
-            (),
+        let dropped: SignalSlot = with_runtime(
+            |rt: &mut ReactiveRuntime| rt.dispose_memo(id),
+            SignalSlot::empty(),
         );
+        drop(dropped);
     }
 }

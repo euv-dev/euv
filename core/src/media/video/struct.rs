@@ -249,8 +249,11 @@ pub struct Mp4TrackInfo {
 /// Parsed pure-Rust MP4/ISOBMFF container demuxer supporting random-access keyframe seek and packet extraction.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct Mp4Demuxer {
-    /// Backing MP4 container bytes.
-    pub(crate) bytes: Vec<u8>,
+    /// Shared zero-copy backing MP4 container bytes.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) bytes: Arc<[u8]>,
     /// Major brand FourCC parsed from `ftyp` (e.g. `"isom"`, `"mp42"`).
     pub(crate) major_brand: String,
     /// Compatible brands listed in `ftyp`.
@@ -306,7 +309,7 @@ pub struct VideoDecoderConfig {
 }
 
 /// Demuxed video packet submitted to a `VideoDecoderBackend`.
-#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Data, Debug, Default)]
 pub struct EncodedVideoPacket {
     /// Zero-based sample index inside the track.
     #[get(type(copy))]
@@ -326,8 +329,17 @@ pub struct EncodedVideoPacket {
     /// `true` when this packet is an intra keyframe.
     #[get(type(copy))]
     pub(crate) is_keyframe: bool,
-    /// Encoded packet bytes.
-    pub(crate) data: Vec<u8>,
+    /// Zero-copy shared backing buffer containing encoded packet bytes.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) source: Arc<[u8]>,
+    /// Inclusive byte offset where this packet starts inside `source`.
+    #[get(type(copy))]
+    pub(crate) byte_start: usize,
+    /// Exclusive byte offset where this packet ends inside `source`.
+    #[get(type(copy))]
+    pub(crate) byte_end: usize,
 }
 
 /// Decoded video frame ordered by presentation timestamp (`pts_us`) with color/HDR metadata and GPU or pooled CPU backing.
@@ -409,8 +421,8 @@ pub struct PtsFrameQueue {
     /// Maximum frames retained simultaneously in the queue.
     #[get(type(copy))]
     pub(crate) capacity: usize,
-    /// Frames maintained in strictly non-decreasing `pts_us` order.
-    pub(crate) frames: Vec<DecodedVideoFrame>,
+    /// Frames maintained in strictly non-decreasing `pts_us` order for O(1) front pop and in-place retention.
+    pub(crate) frames: VecDeque<DecodedVideoFrame>,
     /// Total frames discarded because their `generation` was older than an active seek.
     #[get(type(copy))]
     pub(crate) stale_generation_drops: u64,
@@ -486,8 +498,8 @@ pub(crate) struct VideoWorkerShared {
 /// Asynchronous multi-threaded (native) / deterministic pumpable (wasm32) structured video playback pipeline.
 #[derive(CustomDebug)]
 pub struct VideoPlaybackPipeline {
-    /// Parsed MP4/ISOBMFF demuxer providing metadata and random-access sample lookup.
-    pub(crate) demuxer: Mp4Demuxer,
+    /// Shared parsed MP4/ISOBMFF demuxer providing metadata and zero-copy random-access sample lookup.
+    pub(crate) demuxer: Arc<Mp4Demuxer>,
     /// Bounded reusable CPU RGBA8 pixel buffer pool.
     pub(crate) pool: VideoFramePool,
     /// Audio-master / monotonic A/V synchronization scheduler.
@@ -502,10 +514,10 @@ pub struct VideoPlaybackPipeline {
     pub(crate) current_frame: Option<DecodedVideoFrame>,
     /// Active seek generation counter mirrored on the controller thread.
     pub(crate) active_generation: u64,
-    /// Shared synchronization pair coordinating the background decode worker on native targets.
+    /// Shared synchronization tuple `(state, condvar, fast_hold_hint_pts_us)` coordinating the background decode worker on native targets.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
-    pub(crate) worker_shared: Arc<(Mutex<VideoWorkerShared>, Condvar)>,
+    pub(crate) worker_shared: Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)>,
     /// Owned background decode thread handle joined cleanly on `Drop`.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]

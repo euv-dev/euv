@@ -50,12 +50,13 @@ locales:
 
 ## Overview
 
-Zero-JS static documentation site generator powered by `euv` + `euv-ui` (Rust/WASM), featuring YAML frontmatter site configuration, localized navigation, live client-side search, footer item declarations, and native VS Code Eva Bold syntax highlighting.
+Showcase zero-JS static & multi-locale WebAssembly (`build_multilocale_wasm_site`) documentation site generator powered by `euv` + `euv-ui` (`doc_kit`), featuring YAML frontmatter site configuration, localized navigation, live client-side search, footer item declarations, 11-family inline Mermaid SVGs, and native VS Code Eva Bold syntax highlighting.
 
 ## Responsibilities & Module Layout
 
-- `build.rs` — Reads YAML frontmatter from site `README.md` and compiles Markdown trees with zero guessing
-- `site` / `theme` — Responsive sidebar, table of contents, locale switcher, footer items (`footer_link`, `footer_items`), and live search
+- `parser` & `model` — Parses Markdown trees and YAML frontmatter site/locale metadata with deterministic TOC, summary, and route extraction
+- `generator` & `bundle` — Emits static zero-JS HTML, `search-index.json`, `sitemap.xml`, 11-family inline Mermaid SVGs, and multi-locale WASM site bundles (`build_multilocale_wasm_site`)
+- `viewer` — Interactive `euv` + `euv-ui` showcase documentation viewer built on `EuvAppShell` (`auto_hide_chrome_on_scroll`), `doc_kit` (`EuvDocToc`, `EuvDocPager`, `EuvDocSectionNav`, `EuvDocMetaBar`), reactive topbar theming, and live search
 - `docs/docs/en/` — Canonical framework guides, component catalog, and GFM + Eva Bold syntax verification pages
 
 ## Footer Items

@@ -114,6 +114,82 @@ pub(crate) struct BvhFlatNode {
     pub(crate) tri_count: u32,
 }
 
+/// Compact 128-byte 4-wide SoA BVH node (`BVH4`) storing four child AABBs in one cache line for NEON/SSE2 4-box SIMD traversal.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Bvh4Node {
+    /// Four child AABB minimum X coordinates.
+    pub(crate) min_x: [f32; 4],
+    /// Four child AABB minimum Y coordinates.
+    pub(crate) min_y: [f32; 4],
+    /// Four child AABB minimum Z coordinates.
+    pub(crate) min_z: [f32; 4],
+    /// Four child AABB maximum X coordinates.
+    pub(crate) max_x: [f32; 4],
+    /// Four child AABB maximum Y coordinates.
+    pub(crate) max_y: [f32; 4],
+    /// Four child AABB maximum Z coordinates.
+    pub(crate) max_z: [f32; 4],
+    /// Child `Bvh4Node` index when `leaf_count[c] == 0`, or first `BvhTri4` packet index when `leaf_count[c] > 0`.
+    pub(crate) child: [u32; 4],
+    /// Number of `BvhTri4` leaf packets for each child (`0` denotes an interior child node).
+    pub(crate) leaf_count: [u8; 4],
+    /// Number of populated child lanes (`1..=4`).
+    pub(crate) valid_count: u8,
+    /// Padding aligning `Bvh4Node` to 128 bytes.
+    pub(crate) _pad: [u8; 11],
+}
+
+/// Compact 256-byte 8-wide SoA BVH node (`BVH8`) storing eight child AABBs for x86_64 AVX2 8-box SIMD traversal.
+#[cfg(target_arch = "x86_64")]
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Bvh8Node {
+    /// Eight child AABB minimum X coordinates.
+    pub(crate) min_x: [f32; 8],
+    /// Eight child AABB minimum Y coordinates.
+    pub(crate) min_y: [f32; 8],
+    /// Eight child AABB minimum Z coordinates.
+    pub(crate) min_z: [f32; 8],
+    /// Eight child AABB maximum X coordinates.
+    pub(crate) max_x: [f32; 8],
+    /// Eight child AABB maximum Y coordinates.
+    pub(crate) max_y: [f32; 8],
+    /// Eight child AABB maximum Z coordinates.
+    pub(crate) max_z: [f32; 8],
+    /// Child `Bvh8Node` index when `leaf_count[c] == 0`, or first `BvhTri4` packet index when `leaf_count[c] > 0`.
+    pub(crate) child: [u32; 8],
+    /// Number of `BvhTri4` leaf packets for each child (`0` denotes an interior child node).
+    pub(crate) leaf_count: [u8; 8],
+    /// Number of populated child lanes (`1..=8`).
+    pub(crate) valid_count: u8,
+    /// Padding aligning `Bvh8Node` to 256 bytes.
+    pub(crate) _pad: [u8; 23],
+}
+
+/// Four-ray Structure-of-Arrays coherent ray packet for simultaneous 2x2 probe traversal.
+#[derive(Clone, Copy, Debug)]
+pub struct RayPacket4 {
+    /// Ray origins X across 4 lanes.
+    pub(crate) ox: [f32; 4],
+    /// Ray origins Y across 4 lanes.
+    pub(crate) oy: [f32; 4],
+    /// Ray origins Z across 4 lanes.
+    pub(crate) oz: [f32; 4],
+    /// Ray directions X across 4 lanes.
+    pub(crate) dx: [f32; 4],
+    /// Ray directions Y across 4 lanes.
+    pub(crate) dy: [f32; 4],
+    /// Ray directions Z across 4 lanes.
+    pub(crate) dz: [f32; 4],
+    /// Safe reciprocal directions X across 4 lanes.
+    pub(crate) ix: [f32; 4],
+    /// Safe reciprocal directions Y across 4 lanes.
+    pub(crate) iy: [f32; 4],
+    /// Safe reciprocal directions Z across 4 lanes.
+    pub(crate) iz: [f32; 4],
+}
+
 /// Flat-array Bounding Volume Hierarchy accelerating ray-traced shadows, reflections, and GI in O(log N).
 #[derive(Clone, Data, Debug, Default)]
 pub struct Bvh3D {
@@ -126,16 +202,48 @@ pub struct Bvh3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) geom: Vec<BvhGeomTri>,
-    /// 4-wide SoA leaf triangle packets referenced by `BvhFlatNode` leaves for SIMD ray intersection.
+    /// 4-wide SoA leaf triangle packets referenced by `Bvh4Node` and `BvhFlatNode` leaves for SIMD ray intersection.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) leaf_packets: Vec<BvhTri4>,
-    /// Hot 32-byte DFS-ordered BVH mirror for branchless cache-dense FMA traversal.
+    /// Hot 32-byte DFS-ordered BVH mirror preserved for incremental refit consistency.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) flat_nodes: Vec<BvhFlatNode>,
+    /// Compact 4-wide SoA BVH4 tree collapsed from `nodes` for SIMD 4-child traversal.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) bvh4_nodes: Vec<Bvh4Node>,
+    /// Source binary `nodes` index corresponding to each `(bvh4_node, lane)` slot for zero-alloc O(N) refits.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) bvh4_src_children: Vec<[u32; 4]>,
+    /// Root AABB cached for O(1) miss rejection before entering `bvh4_nodes`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) root_min: [f32; 3],
+    /// Root AABB maximum corner cached for O(1) miss rejection before entering `bvh4_nodes`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) root_max: [f32; 3],
+    /// Compact 8-wide SoA BVH8 tree collapsed from `nodes` for x86_64 AVX2 traversal.
+    #[cfg(target_arch = "x86_64")]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) bvh8_nodes: Vec<Bvh8Node>,
+    /// Source binary `nodes` index corresponding to each `(bvh8_node, lane)` slot for zero-alloc O(N) refits.
+    #[cfg(target_arch = "x86_64")]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) bvh8_src_children: Vec<[u32; 8]>,
     /// Mapping from partitioned `triangles[slot]` index back to its original caller triangle index for O(N) incremental refit.
     #[get(skip)]
     #[get_mut(skip)]

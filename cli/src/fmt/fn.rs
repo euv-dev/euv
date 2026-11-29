@@ -1,6 +1,6 @@
 use super::*;
 
-/// Formats all `euv` procedural macro bodies (`view!`, `style!`, `design_tokens!`, `state!`, etc.) in a single Rust source string deterministically and idempotently.
+/// Formats all `euv` procedural macro bodies (`view!`, `style!`, `var!`, `state!`, etc.) in a single Rust source string deterministically and idempotently.
 ///
 /// # Arguments
 ///

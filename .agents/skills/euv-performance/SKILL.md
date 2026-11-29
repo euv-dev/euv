@@ -52,16 +52,18 @@ metadata:
 3. **Layout Invalidation vs Layout Change Discipline**:
    - Report `layout.invalidations`, `layout.passes`, `layout.changed_passes`, and `layout.changed_nodes_total` separately.
    - Dirty flag sets, coalesced marks, and paint-only updates MUST NOT inflate `layout.changed_passes`; invariant `layout.changed_passes <= layout.passes` is enforced by the validator.
-4. **Six Observable Metric Families (`metrics/catalog-v1.json`)**:
+4. **Six Observable Metric Families, Counting Allocator, TTFF & Ultra-High-Refresh Budgets (`metrics/catalog-v1.json`)**:
    - `cpu_scheduling`, `memory_resources`, `gpu_display`, `layout_render_cache`, `frame_interaction`, `io_scenario`.
-   - Platform-exclusive counters use `platform.<platform>.*` extension IDs without colliding with common IDs.
-   - Common statistical metrics carry `value` + `statistic` + `samples`; leak lifecycle metrics carry `baseline`, `after_drain`, and `slope_per_cycle`.
+   - Measure steady-state per-frame heap allocations/bytes and 50-cycle native-heap leak probes via `CountingAllocator` (`#[global_allocator]`, `measure_allocations`, `probe_native_heap_lifecycle`), cold-start `t0..t7` stage latency via `StartupTelemetry` / `PresentOutcome` and `--ttff` (`ColdStartTtffReport`), and `p99.9` tail-latency budgets across **240Hz (`4166.7us`, `BUDGET_240HZ_US`)**, **360Hz (`2777.8us`, `BUDGET_360HZ_US`)**, and **480Hz (`2083.3us`, `BUDGET_480HZ_US`)**.
+   - Platform-exclusive counters use `platform.<platform>.*` extension IDs without colliding with common IDs; common statistical metrics carry `value` + `statistic` + `samples`, and leak lifecycle metrics carry `baseline`, `after_drain`, and `slope_per_cycle`.
 
 ## Executable Workflow & Validation Gates
 
-1. **Run Benchmarks & Emit Observability Report JSON**:
+1. **Run TTFF, Stress-Matrix & Emit Observability Report JSON**:
 
 ```sh
+cargo run --release -p euv-performance -- --ttff
+cargo run --release -p euv-performance -- --stress-matrix
 cargo run --release -p euv-performance -- --stress-matrix --observability-json > /tmp/euv-obs-report.json
 ```
 

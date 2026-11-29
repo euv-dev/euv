@@ -62,6 +62,52 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) page_padding: Option<Signal<Edges>>,
+    /// Whether vertical scrolling auto-hides the top bar and bottom navigation bar in Twitter/X style.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) auto_hide_chrome_on_scroll: bool,
+}
+
+/// Hysteresis tracker driving Twitter/X-style top and bottom chrome auto-hide during vertical scrolling.
+#[derive(Clone, Copy, Data, Debug, Default)]
+pub(crate) struct ChromeScrollAutoHideState {
+    /// Most recently observed active scroll container node handle.
+    #[get(type(copy))]
+    pub(crate) active_scroll_node: NodeId,
+    /// Whether `last_scroll_y` has been seeded for `active_scroll_node`.
+    #[get(type(copy))]
+    pub(crate) has_sample: bool,
+    /// Last observed vertical scroll offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) last_scroll_y: f32,
+    /// Signed accumulated vertical scroll delta in the current uninterrupted direction.
+    #[get(type(copy))]
+    pub(crate) accum_delta_y: f32,
+    /// Remaining downward scroll ticks suppressed after a viewport resize reveals chrome so leftover inertia does not immediately re-hide it.
+    #[get(type(copy))]
+    pub(crate) suppress_hide_ticks: u8,
+}
+
+/// Shared scroll observer state driving Twitter/X-style chrome auto-hide across direct and outlet scroll views.
+#[derive(Clone, Getter, New)]
+pub(crate) struct ChromeScrollObserver {
+    /// Whether auto-hide is enabled for the owning shell.
+    #[get(type(copy))]
+    pub(crate) enabled: bool,
+    /// Shared scene handle for reading scroll offsets.
+    pub(crate) scene: SceneHandle,
+    /// Shared hysteresis tracker state.
+    pub(crate) state: Rc<Cell<ChromeScrollAutoHideState>>,
+    /// Context-level immersive fullscreen signal.
+    #[get(type(copy))]
+    pub(crate) ctx_fs: Signal<bool>,
+    /// Compact drawer open state signal.
+    #[get(type(copy))]
+    pub(crate) menu_open: Signal<bool>,
+    /// Chrome hidden state signal updated on threshold crossings.
+    #[get(type(copy))]
+    pub(crate) chrome_hidden: Signal<bool>,
 }
 
 /// Hairline horizontal or vertical structural divider.
@@ -86,6 +132,11 @@ pub struct EuvPage {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional maximum content width constraint (`None` renders full fluid width).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) max_width: Option<Length>,
     /// Ordered section children rendered beneath the page header.
     #[new(skip)]
     pub(crate) sections: Vec<NodeId>,

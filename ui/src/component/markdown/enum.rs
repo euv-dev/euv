@@ -18,6 +18,20 @@ pub enum CodeLang {
     Yaml,
 }
 
+/// Sizing policy controlling how `EuvCodeBlock` expands or constrains its inline width and height.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum EuvCodeBlockSizeMode {
+    /// Automatically expands width and height to display the full code block without cramped fixed-height clipping while staying bounded inside constrained parent cards or viewports with smooth horizontal scrolling.
+    #[default]
+    AutoExpand,
+    /// Expands height automatically to show all lines without vertical clipping while constraining width to the parent container with full-area horizontal scrolling.
+    AutoExpandHeight,
+    /// Expands width naturally to the longest code line while constraining height (`max_height`) with full-area vertical scrolling.
+    AutoExpandWidth,
+    /// Constrains both width and height (`max_height`) with full-area 2D horizontal and vertical scrolling.
+    Fixed,
+}
+
 /// Syntax token classification mapped directly to VS Code `Eva Light Bold` / `Eva Dark Bold` TextMate scopes.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum CodeTokenKind {
@@ -143,16 +157,25 @@ pub enum EuvMarkdownBlock {
     },
     /// Rich inline paragraph.
     Paragraph(Vec<EuvMarkdownInline>),
-    /// Fenced syntax-highlighted code block.
+    /// Fenced or indented syntax-highlighted code block.
     CodeBlock {
         /// Language identifier (e.g. `"rust"`, `"ts"`, `"json"`).
         language: String,
+        /// Optional code fence header title or filename (`title="..."` / `filename="..."`).
+        title: Option<String>,
+        /// Optional 1-based highlighted line numbers parsed from `{1,3-5}` fence markers.
+        highlight_lines: Vec<usize>,
         /// Raw code body.
         code: String,
     },
     /// Native vector Mermaid diagram block (` ```mermaid `).
     Mermaid {
         /// Raw Mermaid diagram source text.
+        source: String,
+    },
+    /// Embedded native vector ECharts block (` ```echart ` or ` ```echarts `).
+    EChart {
+        /// Raw JSON or key-value ECharts specification text.
         source: String,
     },
     /// Display math block (`$$...$$`).
@@ -197,10 +220,12 @@ pub enum EuvMarkdownBlock {
         /// Image source URI or asset path.
         url: String,
     },
-    /// Collapsible `<details><summary>` disclosure block.
+    /// Collapsible `<details><summary>` or `::: details` disclosure block.
     Details {
         /// Toggle summary header.
         summary: String,
+        /// Whether the disclosure block starts expanded (`<details open>`).
+        open: bool,
         /// Content lines revealed when expanded.
         body: Vec<String>,
     },

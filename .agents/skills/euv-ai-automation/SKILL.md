@@ -39,7 +39,7 @@ metadata:
 - Scope action endpoints via short-lived `DevBridgeSession` (`ReadOnly` -> `403 ACTION_FORBIDDEN`, missing -> `401 SESSION_UNAUTHORIZED`, expired -> `401 SESSION_EXPIRED`, `ReadAndAct` -> `200 OK`).
 - Attach host route, theme, and game controls via `.with_hooks(AiAppHooks::new().on_route(...).on_scheme(...).on_game_stats(...).on_navigate(...).on_set_theme(...).on_game_control(...))`.
 - The resident background worker thread (`euv-dev-bridge`) isolates TCP accept, non-blocking HTTP parsing, and JSON serialization off the UI thread, exposing coalescing `GET /ai/observation` (`dropped_since_last_read`, `gap_detected`) and rejecting saturated queues with HTTP `429` (`BACKPRESSURE`).
-- Drain commands on the UI thread strictly via `bridge.poll_budgeted(&mut app, budget_us)` (cap at `<= 500us` for 120Hz/144Hz frames so idle UI-thread poll `p99 <= 0.5ms`).
+- Drain commands on the UI thread strictly via `bridge.poll_budgeted(&mut app, budget_us)` (cap at `<= 500us` for 120Hz–480Hz+ frames so idle UI-thread poll `p99 <= 0.5ms`).
 
 ### Loopback HTTP Endpoints (`automation/src/dev_gate/impl.rs`)
 

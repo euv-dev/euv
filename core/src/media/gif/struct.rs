@@ -112,8 +112,11 @@ pub struct GifDecodedFrame {
 /// Pure-Rust GIF87a/GIF89a container parser and indexed LZW frame decoder.
 #[derive(Clone, Data, Debug, Default)]
 pub struct GifDecoder {
-    /// Raw encoded GIF byte stream retained for on-demand bounded decoding.
-    pub(crate) bytes: Vec<u8>,
+    /// Raw encoded GIF byte stream shared via `Arc<[u8]>` for O(1) zero-copy cloning.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) bytes: Arc<[u8]>,
     /// Detected GIF header signature (`"GIF87a"` or `"GIF89a"`).
     pub(crate) version: String,
     /// Logical screen width in pixels (exact source dimension, never downscaled).
@@ -157,8 +160,8 @@ pub struct GifStreamPlayer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) index_scratch: Vec<u8>,
-    /// Bounded cache of composited frames capped by `max_predecode_frames` and `max_cache_bytes`.
-    pub(crate) cache: Vec<GifDecodedFrame>,
+    /// Bounded LRU cache of composited frames capped by `max_predecode_frames` and `max_cache_bytes`.
+    pub(crate) cache: VecDeque<GifDecodedFrame>,
     /// Cumulative RGBA8 bytes currently stored in `cache`.
     #[get(type(copy))]
     pub(crate) cache_bytes: usize,
@@ -233,6 +236,18 @@ pub struct GifEncodeFrameInput {
     pub(crate) local_palette: Option<Vec<[u8; 3]>>,
     /// Row-major palette indices in visual (non-interlaced) top-to-bottom order of length `width * height`.
     pub(crate) indices: Vec<u8>,
+}
+
+/// Reusable flat LZW dictionary table and packed bitstream scratch shared across frames in `GifEncoder::encode`.
+#[derive(Clone, Data, Debug)]
+pub(crate) struct GifLzwEncodeScratch {
+    /// Fixed reusable open-addressed flat table backing the 4096-entry GIF LZW dictionary (`gen << 32 | code << 20 | key`).
+    pub(crate) table: Vec<u64>,
+    /// Active table generation counter incremented in O(1) on every LZW clear code.
+    #[get(type(copy))]
+    pub(crate) generation: u32,
+    /// Reusable packed LZW bitstream buffer cleared between frames without reallocating.
+    pub(crate) packed_bytes: Vec<u8>,
 }
 
 /// Stateless pure-Rust GIF89a LZW encoder producing spec-compliant animated GIF streams.

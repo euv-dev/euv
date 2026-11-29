@@ -75,11 +75,9 @@ pub(crate) const fn build_lin_to_srgb_q4_lut() -> [u16; 4096] {
 ///
 /// # Returns
 ///
-/// - `([u8; 256], [u8; 256], [u8; 256], [u8; 256])` - Lookup tables `(lut_r, lut_g, lut_b, lut_a)` mapping destination channel bytes to blended output bytes.
+/// - `[[u8; 256]; 4]` - Lookup tables `[lut_r, lut_g, lut_b, lut_a]` mapping destination channel bytes to blended output bytes.
 #[must_use]
-pub(crate) fn build_linear_blend_luts(
-    color: Color,
-) -> ([u8; 256], [u8; 256], [u8; 256], [u8; 256]) {
+pub(crate) fn build_linear_blend_luts(color: Color) -> [[u8; 256]; 4] {
     let sa: u8 = color.get_a();
     let a: f32 = (sa as f32) * (1.0 / 255.0);
     let inv_a: f32 = 1.0 - a;
@@ -114,7 +112,7 @@ pub(crate) fn build_linear_blend_luts(
         let va: u32 = (d as u32) * inv_a_u32 + 128;
         lut_a[d] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
     }
-    (lut_r, lut_g, lut_b, lut_a)
+    [lut_r, lut_g, lut_b, lut_a]
 }
 
 /// Precomputes a 256-entry Q12.4 sRGB linear-light source-over table for one constant shadow channel and opacity.
@@ -318,13 +316,10 @@ pub(crate) fn fill_rgba_span_32(span: &mut [u8], rgba: [u8; 4]) {
 /// # Arguments
 ///
 /// - `&mut [u8]` - Pre-clipped destination RGBA8 byte slice.
-/// - `&([u8; 256], [u8; 256], [u8; 256], [u8; 256])` - Precomputed per-channel lookup tables `(lut_r, lut_g, lut_b, lut_a)`.
+/// - `&[[u8; 256]; 4]` - Precomputed per-channel lookup tables `[lut_r, lut_g, lut_b, lut_a]`.
 #[inline(always)]
-pub(crate) fn fill_span_linear_luts_slice(
-    span: &mut [u8],
-    luts: &([u8; 256], [u8; 256], [u8; 256], [u8; 256]),
-) {
-    let (lut_r, lut_g, lut_b, lut_a): &([u8; 256], [u8; 256], [u8; 256], [u8; 256]) = luts;
+pub(crate) fn fill_span_linear_luts_slice(span: &mut [u8], luts: &[[u8; 256]; 4]) {
+    let [lut_r, lut_g, lut_b, lut_a]: &[[u8; 256]; 4] = luts;
     let dst_px: &mut [[u8; 4]] = span.as_chunks_mut::<4>().0;
     let Some(&first_px) = dst_px.first() else {
         return;
@@ -406,7 +401,7 @@ pub(crate) fn fill_span_linear_slice(span: &mut [u8], color: Color) {
         return;
     }
     if span.len() >= 128 * 4 {
-        let luts: ([u8; 256], [u8; 256], [u8; 256], [u8; 256]) = build_linear_blend_luts(color);
+        let luts: [[u8; 256]; 4] = build_linear_blend_luts(color);
         fill_span_linear_luts_slice(span, &luts);
         return;
     }
@@ -432,17 +427,29 @@ pub(crate) fn fill_span_linear_slice(span: &mut [u8], color: Color) {
     }
 }
 
-/// Folds one 32-byte block (`4 x u64` little-endian words) into the 4 independent FNV-1a hash lanes.
+/// Folds one 64-byte block (`8 x u64` little-endian words) into 8 independent SIMD-friendly hash lanes with cross-lane mixing.
 ///
 /// # Arguments
 ///
-/// - `&mut [u64; 4]` - Mutable 4-lane FNV-1a hash accumulators.
-/// - `&[u8; 32]` - 32-byte input pixel block.
+/// - `&mut [u64; 8]` - Mutable 8-lane hash accumulators.
+/// - `&[u8; 64]` - 64-byte input pixel block.
 #[inline(always)]
-pub(crate) fn fold_fnv1a_32(lanes: &mut [u64; 4], blk: &[u8; 32]) {
+pub(crate) fn fold_fnv1a_64(lanes: &mut [u64; 8], blk: &[u8; 64]) {
     let (words, _): (&[[u8; 8]], &[u8]) = blk.as_chunks::<8>();
-    lanes[0] = (lanes[0] ^ u64::from_le_bytes(words[0])).wrapping_mul(FNV1A_PRIME);
-    lanes[1] = (lanes[1] ^ u64::from_le_bytes(words[1])).wrapping_mul(FNV1A_PRIME);
-    lanes[2] = (lanes[2] ^ u64::from_le_bytes(words[2])).wrapping_mul(FNV1A_PRIME);
-    lanes[3] = (lanes[3] ^ u64::from_le_bytes(words[3])).wrapping_mul(FNV1A_PRIME);
+    let w0: u64 = u64::from_le_bytes(words[0]);
+    let w1: u64 = u64::from_le_bytes(words[1]);
+    let w2: u64 = u64::from_le_bytes(words[2]);
+    let w3: u64 = u64::from_le_bytes(words[3]);
+    let w4: u64 = u64::from_le_bytes(words[4]);
+    let w5: u64 = u64::from_le_bytes(words[5]);
+    let w6: u64 = u64::from_le_bytes(words[6]);
+    let w7: u64 = u64::from_le_bytes(words[7]);
+    lanes[0] = lanes[0].wrapping_add(w0).rotate_left(13) ^ w4;
+    lanes[1] = lanes[1].wrapping_add(w1).rotate_left(13) ^ w5;
+    lanes[2] = lanes[2].wrapping_add(w2).rotate_left(13) ^ w6;
+    lanes[3] = lanes[3].wrapping_add(w3).rotate_left(13) ^ w7;
+    lanes[4] = lanes[4].wrapping_add(w4).rotate_left(19) ^ w0;
+    lanes[5] = lanes[5].wrapping_add(w5).rotate_left(19) ^ w1;
+    lanes[6] = lanes[6].wrapping_add(w6).rotate_left(19) ^ w2;
+    lanes[7] = lanes[7].wrapping_add(w7).rotate_left(19) ^ w3;
 }

@@ -511,3 +511,13 @@ pub struct TerminalTuiGridAdapter {
 /// Self-contained HTML5 report renderer linking `UiE2eResultV1` steps with same-frame layout, screenshot, and event evidence.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UiE2eHtmlReport;
+
+/// Single E2E attempt outcome containing the attempt record, optional first failure, and event log.
+pub(crate) struct UiE2eAttemptOutcome {
+    /// Structured per-attempt summary record.
+    pub(crate) record: UiE2eAttemptRecord,
+    /// First failing step record if the attempt failed.
+    pub(crate) first_fail: Option<UiE2eStepResultV1>,
+    /// Chronological execution event log for this attempt.
+    pub(crate) events: Vec<UiE2eEventLogEntry>,
+}

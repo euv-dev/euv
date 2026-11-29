@@ -184,70 +184,7 @@ fn parse_lowercase_flag_peek(fork: ParseStream<'_>) -> Result<bool> {
     Ok(!fork.peek(Brace))
 }
 
-/// Returns whether any node in `nodes` expands to code referencing `__euv_ctx`.
-///
-/// # Arguments
-///
-/// - `&[ViewNode]` - Sibling AST nodes to inspect.
-///
-/// # Returns
-///
-/// - `bool` - `true` when at least one descendant requires `__euv_ctx`.
-fn view_nodes_need_ctx(nodes: &[ViewNode]) -> bool {
-    nodes.iter().any(view_node_needs_ctx)
-}
-
-/// Returns whether `node` (or any nested descendant) expands to code referencing `__euv_ctx`.
-///
-/// # Arguments
-///
-/// - `&ViewNode` - Single AST node to inspect.
-///
-/// # Returns
-///
-/// - `bool` - `true` when expansion references `__euv_ctx`.
-fn view_node_needs_ctx(node: &ViewNode) -> bool {
-    match node {
-        ViewNode::StaticText(_) => true,
-        ViewNode::Expr(expr) => matches!(expr.as_ref(), Expr::Closure(_)),
-        ViewNode::Element(elem) => {
-            if is_component_element(&elem.path, elem.args.is_some()) {
-                view_nodes_need_ctx(&elem.children)
-            } else {
-                true
-            }
-        }
-        ViewNode::Spread(_, _) => false,
-        ViewNode::If(if_node) => view_if_needs_ctx(if_node),
-        ViewNode::For(for_node) => view_nodes_need_ctx(&for_node.body),
-        ViewNode::Match(match_node) => match_node
-            .arms
-            .iter()
-            .any(|arm: &ViewMatchArm| view_nodes_need_ctx(&arm.body)),
-    }
-}
-
-/// Returns whether any branch inside `if_node` references `__euv_ctx`.
-///
-/// # Arguments
-///
-/// - `&ViewIf` - Conditional AST node to inspect.
-///
-/// # Returns
-///
-/// - `bool` - `true` when any branch requires `__euv_ctx`.
-fn view_if_needs_ctx(if_node: &ViewIf) -> bool {
-    if view_nodes_need_ctx(&if_node.then_nodes) {
-        return true;
-    }
-    match &if_node.else_branch {
-        Some(ViewElseBranch::ElseIf(nested)) => view_if_needs_ctx(nested),
-        Some(ViewElseBranch::ElseBlock(nodes)) => view_nodes_need_ctx(nodes),
-        None => false,
-    }
-}
-
-/// Expands a parsed `ViewMacroInput` into zero-VDOM arena node construction tokens.
+/// Expands a parsed `ViewMacroInput` into zero-VDOM arena node construction tokens borrowing the ambient `Context` without cloning it.
 ///
 /// # Arguments
 ///
@@ -257,32 +194,32 @@ fn view_if_needs_ctx(if_node: &ViewIf) -> bool {
 ///
 /// - `proc_macro2::TokenStream` - Generated Rust expression evaluating to `::euv::NodeId`.
 pub(crate) fn expand_view(input: ViewMacroInput) -> proc_macro2::TokenStream {
-    if input.roots.len() == 1
-        && is_single_node_expr(&input.roots[0])
-        && !view_node_needs_ctx(&input.roots[0])
-    {
+    if input.roots.is_empty() {
+        return quote! {
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_fragment(),
+                    ::euv::NodeId::default(),
+                )
+            })
+        };
+    }
+    if input.roots.len() == 1 && is_single_node_expr(&input.roots[0]) {
         return expand_single_node(&input.roots[0]);
     }
-    let ctx_setup: proc_macro2::TokenStream = quote! {
-        let mut __euv_ctx_owned: ::euv::Context = ::euv::current_context();
-        let __euv_ctx: &mut ::euv::Context = &mut __euv_ctx_owned;
-    };
-    let body: proc_macro2::TokenStream = if input.roots.is_empty() {
-        quote! { __euv_ctx.fragment() }
-    } else if input.roots.len() == 1 && is_single_node_expr(&input.roots[0]) {
-        expand_single_node(&input.roots[0])
-    } else {
-        let root_ident: Ident = Ident::new(IDENT_ROOT, Span::call_site());
-        let attach: proc_macro2::TokenStream = expand_children_into(&root_ident, &input.roots);
-        quote! {
-            let #root_ident: ::euv::NodeId = __euv_ctx.fragment();
-            #attach
-            #root_ident
-        }
-    };
+    let root_ident: Ident = Ident::new(IDENT_ROOT, Span::call_site());
+    let attach: proc_macro2::TokenStream = expand_children_into(&root_ident, &input.roots);
     quote! {{
-        #ctx_setup
-        #body
+        let #root_ident: ::euv::NodeId = ::euv::with_current_context(
+            |__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_fragment(),
+                    ::euv::NodeId::default(),
+                )
+            },
+        );
+        #attach
+        #root_ident
     }}
 }
 
@@ -345,13 +282,23 @@ fn expand_single_node(node: &ViewNode) -> proc_macro2::TokenStream {
     match node {
         ViewNode::StaticText(lit) => {
             quote_spanned! {lit.span()=>
-                __euv_ctx.text(::euv::into_text(#lit), ::euv::Style::default())
+                {
+                    let __euv_txt: ::std::string::String = ::euv::into_text(#lit);
+                    ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                        __euv_ctx.get_scene().with_write(
+                            |__euv_tree: &mut ::euv::SceneTree| {
+                                __euv_tree.create_text(__euv_txt, ::euv::Style::default())
+                            },
+                            ::euv::NodeId::default(),
+                        )
+                    })
+                }
             }
         }
         ViewNode::Expr(expr) => match expr.as_ref() {
             Expr::Closure(_) => {
                 quote_spanned! {expr.span()=>
-                    __euv_ctx.reactive_text(::euv::Style::default(), #expr)
+                    ::euv::mount_reactive_text(::euv::Style::default(), #expr)
                 }
             }
             other => {
@@ -368,7 +315,14 @@ fn expand_single_node(node: &ViewNode) -> proc_macro2::TokenStream {
             let frag_ident: Ident = Ident::new(IDENT_FRAG, Span::call_site());
             let attach: proc_macro2::TokenStream = expand_node_into(&frag_ident, node);
             quote! {{
-                let #frag_ident: ::euv::NodeId = __euv_ctx.fragment();
+                let #frag_ident: ::euv::NodeId = ::euv::with_current_context(
+                    |__euv_ctx: &::euv::Context| {
+                        __euv_ctx.get_scene().with_write(
+                            |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_fragment(),
+                            ::euv::NodeId::default(),
+                        )
+                    },
+                );
                 #attach
                 #frag_ident
             }}
@@ -416,7 +370,14 @@ fn expand_children_into(parent: &Ident, children: &[ViewNode]) -> proc_macro2::T
                         ::euv::Component::mount,
                     ));
                 if !__euv_batch.is_empty() {
-                    __euv_ctx.append_many(#parent, &__euv_batch);
+                    ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                        __euv_ctx.get_scene().with_write(
+                            |__euv_tree: &mut ::euv::SceneTree| {
+                                __euv_tree.append_children(#parent, &__euv_batch);
+                            },
+                            (),
+                        );
+                    });
                 }
             }
         };
@@ -438,7 +399,14 @@ fn expand_children_into(parent: &Ident, children: &[ViewNode]) -> proc_macro2::T
                 let mut #batch_ident: ::std::vec::Vec<::euv::NodeId> = #vec_init;
                 #push_stmts
                 if !#batch_ident.is_empty() {
-                    __euv_ctx.append_many(#parent, &#batch_ident);
+                    ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                        __euv_ctx.get_scene().with_write(
+                            |__euv_tree: &mut ::euv::SceneTree| {
+                                __euv_tree.append_children(#parent, &#batch_ident);
+                            },
+                            (),
+                        );
+                    });
                 }
             }
         };
@@ -583,14 +551,28 @@ fn flush_child_batch(
         let single: proc_macro2::TokenStream = batch.remove(0);
         out.push(quote! {
             let __euv_child: ::euv::NodeId = #single;
-            __euv_ctx.append(#parent, __euv_child);
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| {
+                        __euv_tree.append_child(#parent, __euv_child);
+                    },
+                    (),
+                );
+            });
         });
     } else {
         let items: Vec<proc_macro2::TokenStream> = take(batch);
         let len: usize = items.len();
         out.push(quote! {
             let __euv_children: [::euv::NodeId; #len] = [#(#items),*];
-            __euv_ctx.append_many(#parent, &__euv_children);
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| {
+                        __euv_tree.append_children(#parent, &__euv_children);
+                    },
+                    (),
+                );
+            });
         });
     }
 }
@@ -615,7 +597,14 @@ fn expand_node_into(parent: &Ident, node: &ViewNode) -> proc_macro2::TokenStream
                         ::euv::Component::mount,
                     ));
                 if !__euv_batch.is_empty() {
-                    __euv_ctx.append_many(#parent, &__euv_batch);
+                    ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                        __euv_ctx.get_scene().with_write(
+                            |__euv_tree: &mut ::euv::SceneTree| {
+                                __euv_tree.append_children(#parent, &__euv_batch);
+                            },
+                            (),
+                        );
+                    });
                 }
             }
         },
@@ -637,7 +626,14 @@ fn expand_node_into(parent: &Ident, node: &ViewNode) -> proc_macro2::TokenStream
                         #body
                     }
                     if !#batch_ident.is_empty() {
-                        __euv_ctx.append_many(#parent, &#batch_ident);
+                        ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                            __euv_ctx.get_scene().with_write(
+                                |__euv_tree: &mut ::euv::SceneTree| {
+                                    __euv_tree.append_children(#parent, &#batch_ident);
+                                },
+                                (),
+                            );
+                        });
                     }
                 }
             }
@@ -667,7 +663,14 @@ fn expand_node_into(parent: &Ident, node: &ViewNode) -> proc_macro2::TokenStream
             let expr: proc_macro2::TokenStream = expand_single_node(other);
             quote! {
                 let __euv_child: ::euv::NodeId = #expr;
-                __euv_ctx.append(#parent, __euv_child);
+                ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                    __euv_ctx.get_scene().with_write(
+                        |__euv_tree: &mut ::euv::SceneTree| {
+                            __euv_tree.append_child(#parent, __euv_child);
+                        },
+                        (),
+                    );
+                });
             }
         }
     }
@@ -973,7 +976,16 @@ fn expand_component_if_into(
 fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
     let tag_ident: &Ident = match elem.path.get_ident() {
         Some(id) => id,
-        None => return quote! { __euv_ctx.fragment() },
+        None => {
+            return quote! {
+                ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                    __euv_ctx.get_scene().with_write(
+                        |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_fragment(),
+                        ::euv::NodeId::default(),
+                    )
+                })
+            };
+        }
     };
     let tag_name: String = tag_ident.to_string();
     let tag_span: Span = tag_ident.span();
@@ -1032,6 +1044,7 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
     let mut input_caret: Option<&Expr> = None;
     let mut image_source: Option<&Expr> = None;
     let mut canvas_painter: Option<&Expr> = None;
+    let mut canvas_caching: Option<&Expr> = None;
     let mut slot_id: Option<&Expr> = None;
     let mut slot_route: Option<&Expr> = None;
     let mut slot_hub: Option<&Expr> = None;
@@ -1162,6 +1175,12 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 }
                 canvas_painter = Some(val);
             }
+            PROP_CACHING => {
+                if tag_name != TAG_CANVAS {
+                    return Error::new(pspan, ERR_CACHING_ONLY_ON_CANVAS).to_compile_error();
+                }
+                canvas_caching = Some(val);
+            }
             PROP_A11Y => a11y_full = Some(val),
             PROP_ROLE => a11y_role = Some(val),
             PROP_A11Y_LABEL => a11y_label = Some(val),
@@ -1273,35 +1292,85 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
         }}
     };
     let node_creation: proc_macro2::TokenStream = match tag_name.as_str() {
-        TAG_VIEW | TAG_ROW | TAG_COLUMN | TAG_GRID => {
-            quote! { __euv_ctx.view(#style_expr) }
-        }
-        TAG_SCROLL => quote! { __euv_ctx.scroll_view(#style_expr) },
-        TAG_PORTAL => quote! { __euv_ctx.portal(#style_expr) },
-        TAG_FRAGMENT => quote! { __euv_ctx.fragment() },
+        TAG_VIEW | TAG_ROW | TAG_COLUMN | TAG_GRID => quote! {{
+            let __euv_s: ::euv::Style = #style_expr;
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_view(__euv_s),
+                    ::euv::NodeId::default(),
+                )
+            })
+        }},
+        TAG_SCROLL => quote! {{
+            let __euv_s: ::euv::Style = #style_expr;
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_scroll_view(__euv_s),
+                    ::euv::NodeId::default(),
+                )
+            })
+        }},
+        TAG_PORTAL => quote! {{
+            let __euv_s: ::euv::Style = #style_expr;
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_portal(__euv_s),
+                    ::euv::NodeId::default(),
+                )
+            })
+        }},
+        TAG_FRAGMENT => quote! {
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_fragment(),
+                    ::euv::NodeId::default(),
+                )
+            })
+        },
         TAG_TEXT => {
             if elem.children.len() > 1 {
                 return Error::new(tag_span, ERR_TEXT_CHILD_INVALID).to_compile_error();
             }
             if let Some(first) = elem.children.first() {
                 match first {
-                    ViewNode::StaticText(lit) => {
-                        quote_spanned! {lit.span()=> __euv_ctx.text(::euv::into_text(#lit), #style_expr) }
-                    }
+                    ViewNode::StaticText(lit) => quote_spanned! {lit.span()=>
+                        {
+                            let __euv_txt: ::std::string::String = ::euv::into_text(#lit);
+                            let __euv_s: ::euv::Style = #style_expr;
+                            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                                __euv_ctx.get_scene().with_write(
+                                    |__euv_tree: &mut ::euv::SceneTree| {
+                                        __euv_tree.create_text(__euv_txt, __euv_s)
+                                    },
+                                    ::euv::NodeId::default(),
+                                )
+                            })
+                        }
+                    },
                     ViewNode::Expr(expr) => match expr.as_ref() {
                         Expr::Closure(closure) => {
-                            quote_spanned! {closure.span()=> __euv_ctx.reactive_text(#style_expr, #closure) }
+                            quote_spanned! {closure.span()=> ::euv::mount_reactive_text(#style_expr, #closure) }
                         }
                         other => {
                             quote! {
-                                ::euv::TextNodeContent::mount_text_content(#other, __euv_ctx, #style_expr)
+                                ::euv::TextNodeContent::mount_text_current(#other, #style_expr)
                             }
                         }
                     },
                     _ => return Error::new(tag_span, ERR_TEXT_CHILD_INVALID).to_compile_error(),
                 }
             } else {
-                quote! { __euv_ctx.text(::std::string::String::new(), #style_expr) }
+                quote! {{
+                    let __euv_s: ::euv::Style = #style_expr;
+                    ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                        __euv_ctx.get_scene().with_write(
+                            |__euv_tree: &mut ::euv::SceneTree| {
+                                __euv_tree.create_text(::std::string::String::new(), __euv_s)
+                            },
+                            ::euv::NodeId::default(),
+                        )
+                    })
+                }}
             }
         }
         TAG_INPUT => {
@@ -1329,24 +1398,80 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 Some(d) => quote! { #d },
                 None => quote! { false },
             };
-            quote! {
-                __euv_ctx.input(
-                    ::euv::InputNodeState::new(#val_expr, #ph_expr, #caret_expr, #pw_expr, #ml_expr, #dis_expr),
-                    #style_expr,
-                )
-            }
+            quote! {{
+                let __euv_inp: ::euv::InputNodeState = ::euv::InputNodeState::new(
+                    #val_expr, #ph_expr, #caret_expr, #pw_expr, #ml_expr, #dis_expr,
+                );
+                let __euv_s: ::euv::Style = #style_expr;
+                ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                    __euv_ctx.get_scene().with_write(
+                        |__euv_tree: &mut ::euv::SceneTree| {
+                            __euv_tree.create_input(__euv_inp, __euv_s)
+                        },
+                        ::euv::NodeId::default(),
+                    )
+                })
+            }}
         }
         TAG_IMAGE => {
             let Some(src) = image_source else {
                 return Error::new(tag_span, ERR_IMAGE_MISSING_SOURCE).to_compile_error();
             };
-            quote_spanned! {src.span()=> __euv_ctx.image(#src, #style_expr) }
+            quote_spanned! {src.span()=>
+                {
+                    let __euv_img = #src;
+                    let __euv_s: ::euv::Style = #style_expr;
+                    ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                        __euv_ctx.get_scene().with_write(
+                            |__euv_tree: &mut ::euv::SceneTree| {
+                                __euv_tree.create_image(__euv_img, __euv_s)
+                            },
+                            ::euv::NodeId::default(),
+                        )
+                    })
+                }
+            }
         }
         TAG_CANVAS => {
             let Some(painter) = canvas_painter else {
                 return Error::new(tag_span, ERR_CANVAS_MISSING_PAINTER).to_compile_error();
             };
-            quote_spanned! {painter.span()=> __euv_ctx.canvas(#style_expr, #painter) }
+            let wrapped_painter: proc_macro2::TokenStream = wrap_canvas_painter(painter);
+            match canvas_caching {
+                Some(caching_expr) => quote_spanned! {painter.span()=>
+                    {
+                        let __euv_s: ::euv::Style = #style_expr;
+                        let __euv_caching: ::euv::CanvasCaching = #caching_expr;
+                        let __euv_cb: ::euv::CanvasDrawCallback = #wrapped_painter;
+                        ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                            __euv_ctx.get_scene().with_write(
+                                |__euv_tree: &mut ::euv::SceneTree| {
+                                    __euv_tree.create_canvas_with_caching(
+                                        __euv_s,
+                                        __euv_caching,
+                                        __euv_cb,
+                                    )
+                                },
+                                ::euv::NodeId::default(),
+                            )
+                        })
+                    }
+                },
+                None => quote_spanned! {painter.span()=>
+                    {
+                        let __euv_s: ::euv::Style = #style_expr;
+                        let __euv_cb: ::euv::CanvasDrawCallback = #wrapped_painter;
+                        ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                            __euv_ctx.get_scene().with_write(
+                                |__euv_tree: &mut ::euv::SceneTree| {
+                                    __euv_tree.create_canvas(__euv_s, __euv_cb)
+                                },
+                                ::euv::NodeId::default(),
+                            )
+                        })
+                    }
+                },
+            }
         }
         TAG_SLOT => {
             let Some(id_expr) = slot_id else {
@@ -1392,18 +1517,23 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 ::euv::Component::mount(__euv_slot)
             }}
         }
-        _ => quote! { __euv_ctx.fragment() },
+        _ => quote! {
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_fragment(),
+                    ::euv::NodeId::default(),
+                )
+            })
+        },
     };
     let node_ident: Ident = Ident::new(IDENT_NODE, Span::call_site());
     let mut pre_lock_stmts: Vec<proc_macro2::TokenStream> = Vec::new();
     let mut sync_tree_ops: Vec<proc_macro2::TokenStream> = Vec::new();
-    let mut sync_ctx_stmts: Vec<proc_macro2::TokenStream> = Vec::new();
     if let Some(f) = focusable {
         pre_lock_stmts.push(quote_spanned! {f.span()=> let __euv_focusable: bool = #f; });
         sync_tree_ops.push(quote! {
             __euv_n.get_mut_interaction().set_focusable(__euv_focusable);
         });
-        sync_ctx_stmts.push(quote_spanned! {f.span()=> __euv_ctx.set_focusable(#node_ident, #f); });
     }
     if let Some(cb) = on_click {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1418,7 +1548,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 __euv_p.set_cursor(::euv::CursorIcon::Pointer);
             }
         });
-        sync_ctx_stmts.push(quote_spanned! {cb.span()=> __euv_ctx.on_click(#node_ident, #cb); });
     }
     if let Some(cb) = on_change {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1428,7 +1557,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .get_mut_handlers()
                 .set_on_change(::core::option::Option::Some(__euv_on_change));
         });
-        sync_ctx_stmts.push(quote_spanned! {cb.span()=> __euv_ctx.on_change(#node_ident, #cb); });
     }
     if let Some(cb) = on_scroll {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1438,7 +1566,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .get_mut_handlers()
                 .set_on_scroll(::core::option::Option::Some(__euv_on_scroll));
         });
-        sync_ctx_stmts.push(quote_spanned! {cb.span()=> __euv_ctx.on_scroll(#node_ident, #cb); });
     }
     if let Some(cb) = on_pointer_down {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1452,8 +1579,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 __euv_p.set_cursor(::euv::CursorIcon::Pointer);
             }
         });
-        sync_ctx_stmts
-            .push(quote_spanned! {cb.span()=> __euv_ctx.on_pointer_down(#node_ident, #cb); });
     }
     if let Some(cb) = on_pointer_move {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1463,8 +1588,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .get_mut_handlers()
                 .set_on_pointer_move(::core::option::Option::Some(__euv_on_pmove));
         });
-        sync_ctx_stmts
-            .push(quote_spanned! {cb.span()=> __euv_ctx.on_pointer_move(#node_ident, #cb); });
     }
     if let Some(cb) = on_pointer_up {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1474,8 +1597,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .get_mut_handlers()
                 .set_on_pointer_up(::core::option::Option::Some(__euv_on_pup));
         });
-        sync_ctx_stmts
-            .push(quote_spanned! {cb.span()=> __euv_ctx.on_pointer_up(#node_ident, #cb); });
     }
     if let Some(cb) = on_pointer_enter {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1485,8 +1606,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .get_mut_handlers()
                 .set_on_pointer_enter(::core::option::Option::Some(__euv_on_penter));
         });
-        sync_ctx_stmts
-            .push(quote_spanned! {cb.span()=> __euv_ctx.on_pointer_enter(#node_ident, #cb); });
     }
     if let Some(cb) = on_pointer_leave {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1496,8 +1615,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .get_mut_handlers()
                 .set_on_pointer_leave(::core::option::Option::Some(__euv_on_pleave));
         });
-        sync_ctx_stmts
-            .push(quote_spanned! {cb.span()=> __euv_ctx.on_pointer_leave(#node_ident, #cb); });
     }
     if let Some(cb) = on_hover {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1511,7 +1628,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
             __euv_h.set_on_pointer_enter(::core::option::Option::Some(__euv_on_hover_enter));
             __euv_h.set_on_pointer_leave(::core::option::Option::Some(__euv_on_hover_leave));
         });
-        sync_ctx_stmts.push(quote_spanned! {cb.span()=> __euv_ctx.on_hover(#node_ident, #cb); });
     }
     if let Some(cb) = on_key {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1522,7 +1638,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .set_on_key_down(::core::option::Option::Some(__euv_on_key));
             __euv_n.get_mut_interaction().set_focusable(true);
         });
-        sync_ctx_stmts.push(quote_spanned! {cb.span()=> __euv_ctx.on_key(#node_ident, #cb); });
     }
     if let Some(cb) = on_focus {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1533,7 +1648,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .set_on_focus(::core::option::Option::Some(__euv_on_focus));
             __euv_n.get_mut_interaction().set_focusable(true);
         });
-        sync_ctx_stmts.push(quote_spanned! {cb.span()=> __euv_ctx.on_focus(#node_ident, #cb); });
     }
     if let Some(cb) = on_blur {
         let wrapped: proc_macro2::TokenStream = wrap_ui_event_handler(cb);
@@ -1543,7 +1657,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 .get_mut_handlers()
                 .set_on_blur(::core::option::Option::Some(__euv_on_blur));
         });
-        sync_ctx_stmts.push(quote_spanned! {cb.span()=> __euv_ctx.on_blur(#node_ident, #cb); });
     }
     if let Some(props_expr) = a11y_full {
         pre_lock_stmts.push(
@@ -1552,9 +1665,6 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
         sync_tree_ops.push(quote! {
             __euv_n.set_a11y(::core::option::Option::Some(__euv_a11y));
         });
-        sync_ctx_stmts.push(
-            quote_spanned! {props_expr.span()=> __euv_ctx.set_a11y(#node_ident, #props_expr); },
-        );
     } else if has_individual_a11y {
         let role_expr: proc_macro2::TokenStream = match a11y_role {
             Some(r) => quote_spanned! {r.span()=> #r },
@@ -1587,13 +1697,9 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
             #dis_stmt
             #chk_stmt
         };
-        pre_lock_stmts.push(build_a11y.clone());
+        pre_lock_stmts.push(build_a11y);
         sync_tree_ops.push(quote! {
             __euv_n.set_a11y(::core::option::Option::Some(__euv_a11y));
-        });
-        sync_ctx_stmts.push(quote! {
-            #build_a11y
-            __euv_ctx.set_a11y(#node_ident, __euv_a11y);
         });
     }
     let mut async_post_stmts: Vec<proc_macro2::TokenStream> = Vec::new();
@@ -1604,11 +1710,11 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
     }
     if let Some(cb) = bind_style {
         async_post_stmts
-            .push(quote_spanned! {cb.span()=> __euv_ctx.bind_style(#node_ident, #cb); });
+            .push(quote_spanned! {cb.span()=> ::euv::bind_style_current(#node_ident, #cb); });
     }
     if let Some(cb) = bind_children {
         async_post_stmts
-            .push(quote_spanned! {cb.span()=> __euv_ctx.bind_children(#node_ident, #cb); });
+            .push(quote_spanned! {cb.span()=> ::euv::bind_children_current(#node_ident, #cb); });
     }
     let has_children: bool = tag_name != TAG_TEXT
         && tag_name != TAG_SLOT
@@ -1696,13 +1802,29 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 }),
                 TAG_CANVAS => canvas_painter.map(|painter: &Expr| {
                     let wrapped_painter: proc_macro2::TokenStream = wrap_canvas_painter(painter);
-                    (
-                        quote! {
-                            let __euv_s: ::euv::Style = #style_expr;
-                            let __euv_cb: ::euv::CanvasDrawCallback = #wrapped_painter;
-                        },
-                        quote! { __euv_tree.create_canvas(__euv_s, __euv_cb) },
-                    )
+                    match canvas_caching {
+                        Some(caching_expr) => (
+                            quote! {
+                                let __euv_s: ::euv::Style = #style_expr;
+                                let __euv_caching: ::euv::CanvasCaching = #caching_expr;
+                                let __euv_cb: ::euv::CanvasDrawCallback = #wrapped_painter;
+                            },
+                            quote! {
+                                __euv_tree.create_canvas_with_caching(
+                                    __euv_s,
+                                    __euv_caching,
+                                    __euv_cb,
+                                )
+                            },
+                        ),
+                        None => (
+                            quote! {
+                                let __euv_s: ::euv::Style = #style_expr;
+                                let __euv_cb: ::euv::CanvasDrawCallback = #wrapped_painter;
+                            },
+                            quote! { __euv_tree.create_canvas(__euv_s, __euv_cb) },
+                        ),
+                    }
                 }),
                 _ => None,
             }
@@ -1719,37 +1841,45 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
             #(#schema_refs)*
             #create_prep
             #(#pre_lock_stmts)*
-            let #node_ident: ::euv::NodeId = __euv_ctx.get_scene().with_write(
-                |__euv_tree: &mut ::euv::SceneTree| {
-                    let __euv_id: ::euv::NodeId = #create_in_tree;
-                    if let ::core::option::Option::Some(__euv_n) = __euv_tree.get_node_mut(__euv_id) {
-                        #(#sync_tree_ops)*
-                    }
-                    __euv_id
+            let #node_ident: ::euv::NodeId = ::euv::with_current_context(
+                |__euv_ctx: &::euv::Context| {
+                    __euv_ctx.get_scene().with_write(
+                        |__euv_tree: &mut ::euv::SceneTree| {
+                            let __euv_id: ::euv::NodeId = #create_in_tree;
+                            if let ::core::option::Option::Some(__euv_n) =
+                                __euv_tree.get_node_mut(__euv_id)
+                            {
+                                #(#sync_tree_ops)*
+                            }
+                            __euv_id
+                        },
+                        ::euv::NodeId::default(),
+                    )
                 },
-                ::euv::NodeId::default(),
             );
             #(#async_post_stmts)*
             #children_stmts
             #node_ident
         }};
     }
-    let sync_post_block: proc_macro2::TokenStream = if sync_tree_ops.len() >= 2 {
+    let sync_post_block: proc_macro2::TokenStream = if sync_tree_ops.is_empty() {
+        quote! {}
+    } else {
         quote! {
             #(#pre_lock_stmts)*
-            __euv_ctx.get_scene().with_write(
-                |__euv_tree: &mut ::euv::SceneTree| {
-                    if let ::core::option::Option::Some(__euv_n) =
-                        __euv_tree.get_node_mut(#node_ident)
-                    {
-                        #(#sync_tree_ops)*
-                    }
-                },
-                (),
-            );
+            ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                __euv_ctx.get_scene().with_write(
+                    |__euv_tree: &mut ::euv::SceneTree| {
+                        if let ::core::option::Option::Some(__euv_n) =
+                            __euv_tree.get_node_mut(#node_ident)
+                        {
+                            #(#sync_tree_ops)*
+                        }
+                    },
+                    (),
+                );
+            });
         }
-    } else {
-        quote! { #(#sync_ctx_stmts)* }
     };
     quote! {{
         #(#schema_refs)*
@@ -1845,8 +1975,14 @@ fn build_slot_fallback(
     if children.is_empty() {
         return quote! {
             ::std::rc::Rc::new(move || -> ::euv::NodeId {
-                let mut __euv_ctx_owned: ::euv::Context = ::euv::current_context();
-                __euv_ctx_owned.view(::euv::Style::default())
+                ::euv::with_current_context(|__euv_ctx: &::euv::Context| {
+                    __euv_ctx.get_scene().with_write(
+                        |__euv_tree: &mut ::euv::SceneTree| {
+                            __euv_tree.create_view(::euv::Style::default())
+                        },
+                        ::euv::NodeId::default(),
+                    )
+                })
             })
         };
     }
@@ -1854,8 +1990,6 @@ fn build_slot_fallback(
         let single: proc_macro2::TokenStream = expand_single_node(&children[0]);
         return quote! {
             ::std::rc::Rc::new(move || -> ::euv::NodeId {
-                let mut __euv_ctx_owned: ::euv::Context = ::euv::current_context();
-                let __euv_ctx: &mut ::euv::Context = &mut __euv_ctx_owned;
                 #single
             })
         };
@@ -1864,14 +1998,19 @@ fn build_slot_fallback(
     let attach: proc_macro2::TokenStream = expand_children_into(&fb_root, children);
     quote! {
         ::std::rc::Rc::new(move || -> ::euv::NodeId {
-            let mut __euv_ctx_owned: ::euv::Context = ::euv::current_context();
-            let __euv_ctx: &mut ::euv::Context = &mut __euv_ctx_owned;
             let mut __euv_fb_style: ::euv::Style = ::euv::Style::default();
             __euv_fb_style
                 .get_mut_layout()
                 .set_flex_direction(::euv::FlexDirection::Column)
                 .set_width(::euv::Length::Percent(100.0));
-            let #fb_root: ::euv::NodeId = __euv_ctx.view(__euv_fb_style);
+            let #fb_root: ::euv::NodeId = ::euv::with_current_context(
+                |__euv_ctx: &::euv::Context| {
+                    __euv_ctx.get_scene().with_write(
+                        |__euv_tree: &mut ::euv::SceneTree| __euv_tree.create_view(__euv_fb_style),
+                        ::euv::NodeId::default(),
+                    )
+                },
+            );
             #attach
             #fb_root
         })

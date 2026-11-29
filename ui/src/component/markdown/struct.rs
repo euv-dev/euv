@@ -148,11 +148,16 @@ pub struct EuvCodeBlock {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) highlight_lines: Vec<usize>,
-    /// Maximum inline viewport height in logical pixels (`0.0` defaults to `360.0`).
+    /// Maximum inline viewport height in logical pixels used by `Fixed` and `AutoExpandWidth` modes (`0.0` defaults to `360.0`).
     #[new(skip)]
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) max_height: f32,
+    /// Inline width and height sizing mode (`EuvCodeBlockSizeMode::AutoExpand` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) size_mode: EuvCodeBlockSizeMode,
     /// Optional explicit text-selectability override (`None` defaults to `true`).
     #[new(skip)]
     #[get(skip)]
@@ -286,7 +291,7 @@ pub struct EuvMarkdownList {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_toggle_task: Option<MarkdownTaskCallback>,
+    pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
 }
 
 /// Native GFM Markdown table with column alignment (`Left`, `Center`, `Right`), horizontal scroll on narrow viewports, tinted header, and zebra striping.
@@ -394,6 +399,11 @@ pub struct EuvMarkdownDetails {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) selectable: Option<bool>,
+    /// Default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks inside expanded details (`EuvCodeBlockSizeMode::AutoExpand` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_block_size_mode: EuvCodeBlockSizeMode,
     /// Optional link-click handler inside expanded details.
     #[new(skip)]
     #[debug(skip)]
@@ -411,7 +421,7 @@ pub struct EuvMarkdownDetails {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_toggle_task: Option<MarkdownTaskCallback>,
+    pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
 }
 
 /// Complete GitHub-Flavored & Extended Markdown native document renderer composing every Markdown component, native vector `EuvMermaid`, and Eva-themed `EuvCodeBlock`.
@@ -427,6 +437,11 @@ pub struct EuvMarkdown {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) selectable: Option<bool>,
+    /// Default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks (`EuvCodeBlockSizeMode::AutoExpand` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_block_size_mode: EuvCodeBlockSizeMode,
     /// Optional link-click handler receiving the destination URL.
     #[new(skip)]
     #[debug(skip)]
@@ -444,5 +459,5 @@ pub struct EuvMarkdown {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_toggle_task: Option<MarkdownTaskCallback>,
+    pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
 }

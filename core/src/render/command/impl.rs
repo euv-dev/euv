@@ -1,8 +1,123 @@
 use super::*;
 
+/// Default empty per-frame arena initialized with FNV-1a digest seeds.
+impl Default for DisplayListFrameArena {
+    /// Creates an empty `DisplayListFrameArena`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready display list frame arena.
+    fn default() -> Self {
+        Self {
+            string_pool: Vec::new(),
+            portals_scratch: Vec::new(),
+            z_sort_scratch: Vec::new(),
+            portal_ancestors_scratch: Vec::new(),
+            base_layer_version: 0,
+            prev_base_digest: 0,
+            cur_base_digest: FNV1A_OFFSET_BASIS,
+            running_fast_hash: FNV1A_OFFSET_BASIS,
+            base_layer_finalized: false,
+        }
+    }
+}
+
+/// Non-allocating `Clone` preserving digest/version metadata while keeping cloned scratch buffers empty.
+impl Clone for DisplayListFrameArena {
+    /// Clones digest and version metadata without copying transient scratch buffers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source frame arena.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Cloned metadata with empty scratch buffers.
+    fn clone(&self) -> Self {
+        let Self {
+            base_layer_version,
+            prev_base_digest,
+            cur_base_digest,
+            running_fast_hash,
+            base_layer_finalized,
+            ..
+        } = self;
+        Self {
+            string_pool: Vec::new(),
+            portals_scratch: Vec::new(),
+            z_sort_scratch: Vec::new(),
+            portal_ancestors_scratch: Vec::new(),
+            base_layer_version: *base_layer_version,
+            prev_base_digest: *prev_base_digest,
+            cur_base_digest: *cur_base_digest,
+            running_fast_hash: *running_fast_hash,
+            base_layer_finalized: *base_layer_finalized,
+        }
+    }
+}
+
+/// Scratch-oblivious equality so internal pool/version state never perturbs logical `DisplayList` equality.
+impl PartialEq for DisplayListFrameArena {
+    /// Treats all frame arenas as equal for logical `DisplayList` comparisons.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - First frame arena.
+    /// - `&Self` - Second frame arena.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Always `true`.
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Command emission helpers for `DisplayList`.
 impl DisplayList {
-    /// Clears all commands while preserving allocated backing capacity.
+    /// Pre-reserves persistent command and string-pool storage so steady-state frames incur zero container reallocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    pub(crate) fn reserve_steady_state(&mut self) {
+        let Self {
+            commands, arena, ..
+        } = self;
+        if commands.capacity() < 512 {
+            commands.reserve(512 - commands.len());
+        }
+        if arena.string_pool.capacity() < DISPLAY_LIST_STRING_POOL_CAP {
+            arena
+                .string_pool
+                .reserve(DISPLAY_LIST_STRING_POOL_CAP - arena.string_pool.len());
+        }
+    }
+
+    /// Pre-populates spare pooled string buffers for scrollable scenes whose visible text count varies slightly across scroll positions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `usize` - Number of spare 128-byte pooled string slots to append up to `DISPLAY_LIST_STRING_POOL_CAP`.
+    pub(crate) fn prewarm_scroll_string_pool(&mut self, spare_count: usize) {
+        let Self { arena, .. } = self;
+        let target: usize = arena
+            .string_pool
+            .len()
+            .saturating_add(spare_count)
+            .min(DISPLAY_LIST_STRING_POOL_CAP);
+        if arena.string_pool.capacity() < DISPLAY_LIST_STRING_POOL_CAP {
+            arena
+                .string_pool
+                .reserve(DISPLAY_LIST_STRING_POOL_CAP - arena.string_pool.len());
+        }
+        while arena.string_pool.len() < target {
+            arena.string_pool.push(String::with_capacity(128));
+        }
+    }
+
+    /// Clears all commands while recycling backing `String` buffers into the per-frame string pool.
     ///
     /// # Arguments
     ///
@@ -10,20 +125,179 @@ impl DisplayList {
     /// - `Size` - Target logical viewport size.
     /// - `f32` - Active DPI scale factor.
     pub fn reset(&mut self, viewport: Size, scale_factor: f32) {
-        self.get_mut_commands().clear();
-        self.set_viewport(viewport);
-        self.set_scale_factor(scale_factor.max(0.5));
-        self.set_portal_split_index(0);
+        let safe_scale: f32 = scale_factor.max(0.5);
+        let Self {
+            commands,
+            viewport: vp,
+            scale_factor: sf,
+            portal_split_index,
+            arena,
+        } = self;
+        if arena.string_pool.capacity() < DISPLAY_LIST_STRING_POOL_CAP {
+            arena
+                .string_pool
+                .reserve(DISPLAY_LIST_STRING_POOL_CAP - arena.string_pool.len());
+        }
+        let pool_start: usize = arena.string_pool.len();
+        for cmd in commands.drain(..) {
+            match cmd {
+                DrawCommand::TextRun { mut text, .. } | DrawCommand::TextCaret { mut text, .. }
+                    if text.capacity() > 0
+                        && arena.string_pool.len() < DISPLAY_LIST_STRING_POOL_CAP =>
+                {
+                    text.clear();
+                    arena.string_pool.push(text);
+                }
+                _ => {}
+            }
+        }
+        if arena.string_pool.len() > pool_start + 1 {
+            arena.string_pool[pool_start..].reverse();
+        }
+        *vp = viewport;
+        *sf = safe_scale;
+        *portal_split_index = 0;
+        let mut seed: u64 = FNV1A_OFFSET_BASIS;
+        Self::mix_hash(&mut seed, viewport.get_width().to_bits() as u64);
+        Self::mix_hash(&mut seed, viewport.get_height().to_bits() as u64);
+        Self::mix_hash(&mut seed, safe_scale.to_bits() as u64);
+        arena.prev_base_digest = arena.cur_base_digest;
+        arena.cur_base_digest = seed;
+        arena.running_fast_hash = seed;
+        arena.base_layer_finalized = false;
     }
 
-    /// Appends a single `DrawCommand` to the list.
+    /// Allocates or reuses a pooled `String` filled with `src` so steady-state text emission performs zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list owning the string pool.
+    /// - `&str` - Source UTF-8 text slice.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Reused or newly allocated string equal to `src`.
+    #[inline]
+    #[must_use]
+    pub(crate) fn alloc_text(&mut self, src: &str) -> String {
+        if src.is_empty() {
+            return String::new();
+        }
+        let Self { arena, .. } = self;
+        let pool: &mut Vec<String> = &mut arena.string_pool;
+        let len: usize = pool.len();
+        if len > 0 {
+            let need: usize = src.len();
+            if pool[len - 1].capacity() >= need
+                && let Some(mut reused) = pool.pop()
+            {
+                reused.clear();
+                reused.push_str(src);
+                return reused;
+            }
+            for idx in (0..len.saturating_sub(1)).rev() {
+                if pool[idx].capacity() >= need {
+                    let mut reused: String = pool.swap_remove(idx);
+                    reused.clear();
+                    reused.push_str(src);
+                    return reused;
+                }
+            }
+            if let Some(mut reused) = pool.pop() {
+                reused.clear();
+                reused.push_str(src);
+                return reused;
+            }
+        }
+        let mut fresh: String = String::with_capacity(src.len().max(128));
+        fresh.push_str(src);
+        fresh
+    }
+
+    /// Appends a single `DrawCommand` to the list and updates O(1) streaming digests incrementally.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable display list.
     /// - `DrawCommand` - Command to push.
     pub fn push(&mut self, command: DrawCommand) {
-        self.get_mut_commands().push(command);
+        let Self {
+            commands, arena, ..
+        } = self;
+        Self::fold_command_fast(&mut arena.running_fast_hash, &command);
+        if !arena.base_layer_finalized {
+            Self::fold_command_full(&mut arena.cur_base_digest, &command);
+        }
+        commands.push(command);
+    }
+
+    /// Captures the current streaming digest pair before a speculative clip push so empty-clip rollback stays exact.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Display list reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64)` - Tuple `(running_fast_hash, cur_base_digest)`.
+    #[inline]
+    #[must_use]
+    pub(crate) fn snapshot_digest_state(&self) -> (u64, u64) {
+        let Self { arena, .. } = self;
+        (arena.running_fast_hash, arena.cur_base_digest)
+    }
+
+    /// Pops an empty speculative clip command and restores streaming digests to `saved`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `(u64, u64)` - Saved `(running_fast_hash, cur_base_digest)` prior to the clip push.
+    #[inline]
+    pub(crate) fn pop_empty_clip(&mut self, saved: (u64, u64)) {
+        let Self {
+            commands, arena, ..
+        } = self;
+        let _: Option<DrawCommand> = commands.pop();
+        arena.running_fast_hash = saved.0;
+        arena.cur_base_digest = saved.1;
+    }
+
+    /// Locks the base-layer split index and bumps the monotonic `base_layer_version` only if base commands changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `usize` - Command index separating base-scene commands from top-layer portals.
+    #[inline]
+    pub(crate) fn finalize_base_layer(&mut self, split_index: usize) {
+        let Self {
+            portal_split_index,
+            arena,
+            ..
+        } = self;
+        *portal_split_index = split_index;
+        Self::mix_hash(&mut arena.cur_base_digest, split_index as u64);
+        if arena.base_layer_version == 0 || arena.cur_base_digest != arena.prev_base_digest {
+            arena.base_layer_version = arena.base_layer_version.wrapping_add(1).max(1);
+        }
+        arena.base_layer_finalized = true;
+    }
+
+    /// Returns the O(1) monotonic base-layer version counter (`0` before the first finalized paint).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Display list reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Monotonic base-layer version incremented only when base commands change.
+    #[inline]
+    #[must_use]
+    pub fn base_layer_version(&self) -> u64 {
+        let Self { arena, .. } = self;
+        arena.base_layer_version
     }
 
     /// Returns total emitted command count.
@@ -60,12 +334,516 @@ impl DisplayList {
     ///
     /// - `&mut u64` - Mutable hash accumulator.
     /// - `u64` - Value to fold into the digest.
+    #[inline(always)]
     fn mix_hash(hash: &mut u64, value: u64) {
         *hash ^= value;
         *hash = hash.wrapping_mul(FNV1A_PRIME);
     }
 
-    /// Computes a fast O(commands) 64-bit FNV-1a digest over the display list without scanning framebuffer pixels.
+    /// Folds a single `DrawCommand` into the lightweight O(1)-per-push fast frame digest.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut u64` - Running FNV-1a accumulator.
+    /// - `&DrawCommand` - Command to fold.
+    #[inline]
+    fn fold_command_fast(hash: &mut u64, cmd: &DrawCommand) {
+        match cmd {
+            DrawCommand::Clear(c) => {
+                Self::mix_hash(hash, 1);
+                Self::mix_hash(hash, u32::from_le_bytes(c.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                border,
+                ..
+            } => {
+                Self::mix_hash(hash, 2);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_width().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_height().to_bits() as u64);
+                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
+                Self::mix_hash(hash, border.get_width().to_bits() as u64);
+            }
+            DrawCommand::LinearGradientRect { rect, gradient, .. } => {
+                Self::mix_hash(hash, 3);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
+                Self::mix_hash(
+                    hash,
+                    u32::from_le_bytes(gradient.get_start_color().to_rgba_bytes()) as u64,
+                );
+            }
+            DrawCommand::BoxShadow { rect, shadow, .. } => {
+                Self::mix_hash(hash, 4);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, shadow.get_blur_radius().to_bits() as u64);
+            }
+            DrawCommand::BackdropBlur {
+                rect, blur_radius, ..
+            } => {
+                Self::mix_hash(hash, 15);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
+                Self::mix_hash(hash, blur_radius.to_bits() as u64);
+            }
+            DrawCommand::TextRun { rect, text, style } => {
+                Self::mix_hash(hash, 5);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
+                Self::mix_hash(hash, text.len() as u64);
+                let bytes: &[u8] = text.as_bytes();
+                let prefix_len: usize = bytes.len().min(16);
+                for &byte in bytes[..prefix_len].iter() {
+                    Self::mix_hash(hash, byte as u64);
+                }
+                Self::mix_hash(
+                    hash,
+                    u32::from_le_bytes(style.get_color().to_rgba_bytes()) as u64,
+                );
+            }
+            DrawCommand::TextCaret {
+                text_rect,
+                text,
+                color,
+                ..
+            } => {
+                Self::mix_hash(hash, 13);
+                Self::mix_hash(hash, text_rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, text_rect.get_y().to_bits() as u64);
+                Self::mix_hash(hash, text.len() as u64);
+                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::Image { rect, buffer, .. } => {
+                Self::mix_hash(hash, 6);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, buffer.get_width() as u64);
+                Self::mix_hash(hash, buffer.get_height() as u64);
+            }
+            DrawCommand::SharedImage {
+                rect,
+                width,
+                height,
+                ..
+            } => {
+                Self::mix_hash(hash, 6);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, *width as u64);
+                Self::mix_hash(hash, *height as u64);
+            }
+            DrawCommand::Line {
+                from,
+                to,
+                color,
+                width,
+            } => {
+                Self::mix_hash(hash, 7);
+                Self::mix_hash(hash, from.get_x().to_bits() as u64);
+                Self::mix_hash(hash, to.get_y().to_bits() as u64);
+                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
+                Self::mix_hash(hash, width.to_bits() as u64);
+            }
+            DrawCommand::Circle {
+                center,
+                radius,
+                color,
+            } => {
+                Self::mix_hash(hash, 8);
+                Self::mix_hash(hash, center.get_x().to_bits() as u64);
+                Self::mix_hash(hash, center.get_y().to_bits() as u64);
+                Self::mix_hash(hash, radius.to_bits() as u64);
+                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::Triangle { p0, p1, p2, color } => {
+                Self::mix_hash(hash, 9);
+                Self::mix_hash(hash, p0.get_x().to_bits() as u64);
+                Self::mix_hash(hash, p1.get_y().to_bits() as u64);
+                Self::mix_hash(hash, p2.get_x().to_bits() as u64);
+                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::SpriteRegion {
+                rect,
+                src_rect,
+                tint,
+                ..
+            } => {
+                Self::mix_hash(hash, 10);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, src_rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::PushClip(r) => {
+                Self::mix_hash(hash, 11);
+                Self::mix_hash(hash, r.get_x().to_bits() as u64);
+                Self::mix_hash(hash, r.get_y().to_bits() as u64);
+            }
+            DrawCommand::PushRoundedClip { rect, radius } => {
+                Self::mix_hash(hash, 14);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
+                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
+            }
+            DrawCommand::PopClip => {
+                Self::mix_hash(hash, 12);
+            }
+        }
+    }
+
+    /// Folds a byte slice into an FNV-1a accumulator 8 bytes at a time for fast base-layer digesting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut u64` - Running hash accumulator.
+    /// - `&[u8]` - UTF-8 text byte slice.
+    #[inline]
+    fn fold_bytes_wordwise(hash: &mut u64, bytes: &[u8]) {
+        Self::mix_hash(hash, bytes.len() as u64);
+        let (chunks, rem): (&[[u8; 8]], &[u8]) = bytes.as_chunks::<8>();
+        for chunk in chunks.iter() {
+            Self::mix_hash(hash, u64::from_ne_bytes(*chunk));
+        }
+        if !rem.is_empty() {
+            let mut tail: u64 = 0;
+            for (idx, &b) in rem.iter().enumerate() {
+                tail |= (b as u64) << (idx * 8);
+            }
+            Self::mix_hash(hash, tail);
+        }
+    }
+
+    /// Folds a single `DrawCommand` with full visual fidelity into a running base-layer or canvas digest.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut u64` - Running FNV-1a accumulator.
+    /// - `&DrawCommand` - Command to fold.
+    #[inline]
+    pub(crate) fn fold_command_full(hash: &mut u64, cmd: &DrawCommand) {
+        match cmd {
+            DrawCommand::Clear(c) => {
+                Self::mix_hash(hash, 1);
+                Self::mix_hash(hash, u32::from_le_bytes(c.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                radius,
+                border,
+            } => {
+                Self::mix_hash(hash, 2);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((u32::from_le_bytes(color.to_rgba_bytes()) as u64) << 32)
+                        | (u32::from_le_bytes(border.get_color().to_rgba_bytes()) as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((radius.get_top_left().to_bits() as u64) << 32)
+                        | (radius.get_top_right().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((radius.get_bottom_right().to_bits() as u64) << 32)
+                        | (radius.get_bottom_left().to_bits() as u64),
+                );
+                Self::mix_hash(hash, border.get_width().to_bits() as u64);
+            }
+            DrawCommand::LinearGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => {
+                Self::mix_hash(hash, 3);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((u32::from_le_bytes(gradient.get_start_color().to_rgba_bytes()) as u64) << 32)
+                        | (u32::from_le_bytes(gradient.get_end_color().to_rgba_bytes()) as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((gradient.get_angle_deg().to_bits() as u64) << 32)
+                        | (radius.max_radius().to_bits() as u64),
+                );
+            }
+            DrawCommand::BoxShadow {
+                rect,
+                radius,
+                shadow,
+            } => {
+                Self::mix_hash(hash, 4);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((shadow.get_offset_x().to_bits() as u64) << 32)
+                        | (shadow.get_offset_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((shadow.get_blur_radius().to_bits() as u64) << 32)
+                        | (shadow.get_spread_radius().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((radius.max_radius().to_bits() as u64) << 32)
+                        | (u32::from_le_bytes(shadow.get_color().to_rgba_bytes()) as u64),
+                );
+            }
+            DrawCommand::BackdropBlur {
+                rect,
+                radius,
+                blur_radius,
+            } => {
+                Self::mix_hash(hash, 15);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((radius.max_radius().to_bits() as u64) << 32) | (blur_radius.to_bits() as u64),
+                );
+            }
+            DrawCommand::TextRun { rect, text, style } => {
+                Self::mix_hash(hash, 5);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                let style_flags: u64 = (style.get_family() as u64)
+                    | ((style.get_weight() as u64) << 8)
+                    | ((style.get_align() as u64) << 16)
+                    | (u64::from(style.get_italic()) << 24)
+                    | ((u32::from_le_bytes(style.get_color().to_rgba_bytes()) as u64) << 32);
+                Self::mix_hash(hash, style_flags);
+                Self::mix_hash(hash, style.get_font_size().to_bits() as u64);
+                Self::fold_bytes_wordwise(hash, text.as_bytes());
+            }
+            DrawCommand::TextCaret {
+                text_rect,
+                content_rect,
+                text,
+                style,
+                caret_height,
+                color,
+                multiline,
+            } => {
+                Self::mix_hash(hash, 13);
+                Self::mix_hash(
+                    hash,
+                    ((text_rect.get_x().to_bits() as u64) << 32)
+                        | (text_rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((content_rect.get_width().to_bits() as u64) << 32)
+                        | (caret_height.to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((style.get_font_size().to_bits() as u64) << 32)
+                        | (u32::from_le_bytes(color.to_rgba_bytes()) as u64)
+                            ^ u64::from(*multiline),
+                );
+                Self::fold_bytes_wordwise(hash, text.as_bytes());
+            }
+            DrawCommand::Image {
+                rect,
+                buffer,
+                radius,
+            } => {
+                Self::mix_hash(hash, 6);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((buffer.get_width() as u64) << 32) | (buffer.get_height() as u64),
+                );
+                Self::mix_hash(hash, buffer.get_pixels().as_ptr() as usize as u64);
+                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
+            }
+            DrawCommand::SharedImage {
+                rect,
+                width,
+                height,
+                pixels,
+                radius,
+            } => {
+                Self::mix_hash(hash, 6);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(hash, ((*width as u64) << 32) | (*height as u64));
+                Self::mix_hash(hash, pixels.as_ptr() as usize as u64);
+                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
+            }
+            DrawCommand::Line {
+                from,
+                to,
+                color,
+                width,
+            } => {
+                Self::mix_hash(hash, 7);
+                Self::mix_hash(
+                    hash,
+                    ((from.get_x().to_bits() as u64) << 32) | (from.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((to.get_x().to_bits() as u64) << 32) | (to.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((u32::from_le_bytes(color.to_rgba_bytes()) as u64) << 32)
+                        | (width.to_bits() as u64),
+                );
+            }
+            DrawCommand::Circle {
+                center,
+                radius,
+                color,
+            } => {
+                Self::mix_hash(hash, 8);
+                Self::mix_hash(
+                    hash,
+                    ((center.get_x().to_bits() as u64) << 32) | (center.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((radius.to_bits() as u64) << 32)
+                        | (u32::from_le_bytes(color.to_rgba_bytes()) as u64),
+                );
+            }
+            DrawCommand::Triangle { p0, p1, p2, color } => {
+                Self::mix_hash(hash, 9);
+                Self::mix_hash(
+                    hash,
+                    ((p0.get_x().to_bits() as u64) << 32) | (p0.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((p1.get_x().to_bits() as u64) << 32) | (p1.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((p2.get_x().to_bits() as u64) << 32) | (p2.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::SpriteRegion {
+                rect,
+                buffer,
+                src_rect,
+                tint,
+            } => {
+                Self::mix_hash(hash, 10);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(hash, buffer.get_pixels().as_ptr() as usize as u64);
+                Self::mix_hash(
+                    hash,
+                    ((src_rect.get_x().to_bits() as u64) << 32)
+                        | (src_rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::PushClip(r) => {
+                Self::mix_hash(hash, 11);
+                Self::mix_hash(
+                    hash,
+                    ((r.get_x().to_bits() as u64) << 32) | (r.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((r.get_width().to_bits() as u64) << 32) | (r.get_height().to_bits() as u64),
+                );
+            }
+            DrawCommand::PushRoundedClip { rect, radius } => {
+                Self::mix_hash(hash, 14);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((radius.get_top_left().to_bits() as u64) << 32)
+                        | (radius.get_top_right().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((radius.get_bottom_right().to_bits() as u64) << 32)
+                        | (radius.get_bottom_left().to_bits() as u64),
+                );
+            }
+            DrawCommand::PopClip => {
+                Self::mix_hash(hash, 12);
+            }
+        }
+    }
+
+    /// Returns the O(1) incrementally maintained 64-bit FNV-1a digest over the display list.
     ///
     /// # Arguments
     ///
@@ -74,147 +852,18 @@ impl DisplayList {
     /// # Returns
     ///
     /// - `u64` - Deterministic command-stream digest.
+    #[inline]
     #[must_use]
     pub fn fast_hash(&self) -> u64 {
-        let mut hash: u64 = FNV1A_OFFSET_BASIS;
-        Self::mix_hash(&mut hash, self.get_commands().len() as u64);
-        Self::mix_hash(&mut hash, self.get_viewport().get_width().to_bits() as u64);
-        Self::mix_hash(&mut hash, self.get_viewport().get_height().to_bits() as u64);
-        Self::mix_hash(&mut hash, self.get_scale_factor().to_bits() as u64);
-        for cmd in self.get_commands().iter() {
-            match cmd {
-                DrawCommand::Clear(c) => {
-                    Self::mix_hash(&mut hash, 1);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(c.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::FillRoundedRect {
-                    rect,
-                    color,
-                    border,
-                    ..
-                } => {
-                    Self::mix_hash(&mut hash, 2);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                    Self::mix_hash(&mut hash, border.get_width().to_bits() as u64);
-                }
-                DrawCommand::LinearGradientRect { rect, gradient, .. } => {
-                    Self::mix_hash(&mut hash, 3);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(
-                        &mut hash,
-                        u32::from_le_bytes(gradient.get_start_color().to_rgba_bytes()) as u64,
-                    );
-                }
-                DrawCommand::BoxShadow { rect, shadow, .. } => {
-                    Self::mix_hash(&mut hash, 4);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, shadow.get_blur_radius().to_bits() as u64);
-                }
-                DrawCommand::BackdropBlur {
-                    rect, blur_radius, ..
-                } => {
-                    Self::mix_hash(&mut hash, 15);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, blur_radius.to_bits() as u64);
-                }
-                DrawCommand::TextRun { rect, text, style } => {
-                    Self::mix_hash(&mut hash, 5);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, text.len() as u64);
-                    for byte in text.as_bytes().iter().take(16).copied() {
-                        Self::mix_hash(&mut hash, byte as u64);
-                    }
-                    Self::mix_hash(
-                        &mut hash,
-                        u32::from_le_bytes(style.get_color().to_rgba_bytes()) as u64,
-                    );
-                }
-                DrawCommand::TextCaret {
-                    text_rect,
-                    text,
-                    color,
-                    ..
-                } => {
-                    Self::mix_hash(&mut hash, 13);
-                    Self::mix_hash(&mut hash, text_rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, text_rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, text.len() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::Image { rect, buffer, .. } => {
-                    Self::mix_hash(&mut hash, 6);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, buffer.get_width() as u64);
-                    Self::mix_hash(&mut hash, buffer.get_height() as u64);
-                }
-                DrawCommand::Line {
-                    from,
-                    to,
-                    color,
-                    width,
-                } => {
-                    Self::mix_hash(&mut hash, 7);
-                    Self::mix_hash(&mut hash, from.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, to.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                    Self::mix_hash(&mut hash, width.to_bits() as u64);
-                }
-                DrawCommand::Circle {
-                    center,
-                    radius,
-                    color,
-                } => {
-                    Self::mix_hash(&mut hash, 8);
-                    Self::mix_hash(&mut hash, center.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, center.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::Triangle { p0, p1, p2, color } => {
-                    Self::mix_hash(&mut hash, 9);
-                    Self::mix_hash(&mut hash, p0.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, p1.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, p2.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::SpriteRegion {
-                    rect,
-                    src_rect,
-                    tint,
-                    ..
-                } => {
-                    Self::mix_hash(&mut hash, 10);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, src_rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::PushClip(r) => {
-                    Self::mix_hash(&mut hash, 11);
-                    Self::mix_hash(&mut hash, r.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, r.get_y().to_bits() as u64);
-                }
-                DrawCommand::PushRoundedClip { rect, radius } => {
-                    Self::mix_hash(&mut hash, 14);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.max_radius().to_bits() as u64);
-                }
-                DrawCommand::PopClip => {
-                    Self::mix_hash(&mut hash, 12);
-                }
-            }
-        }
+        let Self {
+            commands, arena, ..
+        } = self;
+        let mut hash: u64 = arena.running_fast_hash;
+        Self::mix_hash(&mut hash, commands.len() as u64);
         hash
     }
 
-    /// Computes a full collision-resistant 64-bit FNV-1a digest over the base-scene slice `commands[..portal_split_index]` for lossless portal backdrop caching.
+    /// Returns an O(1) monotonic base-layer cache token for lossless portal backdrop reuse without re-hashing command bytes.
     ///
     /// # Arguments
     ///
@@ -222,235 +871,25 @@ impl DisplayList {
     ///
     /// # Returns
     ///
-    /// - `u64` - Complete base-scene digest (guaranteed non-zero when commands are present).
+    /// - `u64` - Non-zero O(1) base-layer version or streaming digest.
+    #[inline]
     #[must_use]
     pub fn base_layer_hash(&self) -> u64 {
-        let split: usize = self.get_portal_split_index().min(self.get_commands().len());
-        let mut hash: u64 = FNV1A_OFFSET_BASIS;
-        Self::mix_hash(&mut hash, split as u64);
-        Self::mix_hash(&mut hash, self.get_viewport().get_width().to_bits() as u64);
-        Self::mix_hash(&mut hash, self.get_viewport().get_height().to_bits() as u64);
-        Self::mix_hash(&mut hash, self.get_scale_factor().to_bits() as u64);
-        for cmd in self.get_commands()[..split].iter() {
-            match cmd {
-                DrawCommand::Clear(c) => {
-                    Self::mix_hash(&mut hash, 1);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(c.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::FillRoundedRect {
-                    rect,
-                    color,
-                    radius,
-                    border,
-                } => {
-                    Self::mix_hash(&mut hash, 2);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                    Self::mix_hash(&mut hash, radius.get_top_left().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.get_top_right().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.get_bottom_right().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.get_bottom_left().to_bits() as u64);
-                    Self::mix_hash(&mut hash, border.get_width().to_bits() as u64);
-                    Self::mix_hash(
-                        &mut hash,
-                        u32::from_le_bytes(border.get_color().to_rgba_bytes()) as u64,
-                    );
-                }
-                DrawCommand::LinearGradientRect {
-                    rect,
-                    gradient,
-                    radius,
-                } => {
-                    Self::mix_hash(&mut hash, 3);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, gradient.get_angle_deg().to_bits() as u64);
-                    Self::mix_hash(
-                        &mut hash,
-                        u32::from_le_bytes(gradient.get_start_color().to_rgba_bytes()) as u64,
-                    );
-                    Self::mix_hash(
-                        &mut hash,
-                        u32::from_le_bytes(gradient.get_end_color().to_rgba_bytes()) as u64,
-                    );
-                    Self::mix_hash(&mut hash, radius.max_radius().to_bits() as u64);
-                }
-                DrawCommand::BoxShadow {
-                    rect,
-                    radius,
-                    shadow,
-                } => {
-                    Self::mix_hash(&mut hash, 4);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.max_radius().to_bits() as u64);
-                    Self::mix_hash(&mut hash, shadow.get_offset_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, shadow.get_offset_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, shadow.get_blur_radius().to_bits() as u64);
-                    Self::mix_hash(&mut hash, shadow.get_spread_radius().to_bits() as u64);
-                    Self::mix_hash(
-                        &mut hash,
-                        u32::from_le_bytes(shadow.get_color().to_rgba_bytes()) as u64,
-                    );
-                }
-                DrawCommand::BackdropBlur {
-                    rect,
-                    radius,
-                    blur_radius,
-                } => {
-                    Self::mix_hash(&mut hash, 15);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.max_radius().to_bits() as u64);
-                    Self::mix_hash(&mut hash, blur_radius.to_bits() as u64);
-                }
-                DrawCommand::TextRun { rect, text, style } => {
-                    Self::mix_hash(&mut hash, 5);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, style.get_font_size().to_bits() as u64);
-                    Self::mix_hash(&mut hash, style.get_family() as u64);
-                    Self::mix_hash(&mut hash, style.get_weight() as u64);
-                    Self::mix_hash(&mut hash, u64::from(style.get_italic()));
-                    Self::mix_hash(&mut hash, style.get_align() as u64);
-                    Self::mix_hash(
-                        &mut hash,
-                        u32::from_le_bytes(style.get_color().to_rgba_bytes()) as u64,
-                    );
-                    Self::mix_hash(&mut hash, text.len() as u64);
-                    for byte in text.as_bytes().iter().copied() {
-                        Self::mix_hash(&mut hash, byte as u64);
-                    }
-                }
-                DrawCommand::TextCaret {
-                    text_rect,
-                    content_rect,
-                    text,
-                    style,
-                    caret_height,
-                    color,
-                    multiline,
-                } => {
-                    Self::mix_hash(&mut hash, 13);
-                    Self::mix_hash(&mut hash, text_rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, text_rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, content_rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, caret_height.to_bits() as u64);
-                    Self::mix_hash(&mut hash, style.get_font_size().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u64::from(*multiline));
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                    Self::mix_hash(&mut hash, text.len() as u64);
-                    for byte in text.as_bytes().iter().copied() {
-                        Self::mix_hash(&mut hash, byte as u64);
-                    }
-                }
-                DrawCommand::Image {
-                    rect,
-                    buffer,
-                    radius,
-                } => {
-                    Self::mix_hash(&mut hash, 6);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, buffer.get_width() as u64);
-                    Self::mix_hash(&mut hash, buffer.get_height() as u64);
-                    Self::mix_hash(&mut hash, buffer.get_pixels().as_ptr() as usize as u64);
-                    Self::mix_hash(&mut hash, radius.max_radius().to_bits() as u64);
-                }
-                DrawCommand::Line {
-                    from,
-                    to,
-                    color,
-                    width,
-                } => {
-                    Self::mix_hash(&mut hash, 7);
-                    Self::mix_hash(&mut hash, from.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, from.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, to.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, to.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                    Self::mix_hash(&mut hash, width.to_bits() as u64);
-                }
-                DrawCommand::Circle {
-                    center,
-                    radius,
-                    color,
-                } => {
-                    Self::mix_hash(&mut hash, 8);
-                    Self::mix_hash(&mut hash, center.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, center.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::Triangle { p0, p1, p2, color } => {
-                    Self::mix_hash(&mut hash, 9);
-                    Self::mix_hash(&mut hash, p0.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, p0.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, p1.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, p1.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, p2.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, p2.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::SpriteRegion {
-                    rect,
-                    buffer,
-                    src_rect,
-                    tint,
-                } => {
-                    Self::mix_hash(&mut hash, 10);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, buffer.get_pixels().as_ptr() as usize as u64);
-                    Self::mix_hash(&mut hash, src_rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, src_rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
-                }
-                DrawCommand::PushClip(r) => {
-                    Self::mix_hash(&mut hash, 11);
-                    Self::mix_hash(&mut hash, r.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, r.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, r.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, r.get_height().to_bits() as u64);
-                }
-                DrawCommand::PushRoundedClip { rect, radius } => {
-                    Self::mix_hash(&mut hash, 14);
-                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
-                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.get_top_left().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.get_top_right().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.get_bottom_right().to_bits() as u64);
-                    Self::mix_hash(&mut hash, radius.get_bottom_left().to_bits() as u64);
-                }
-                DrawCommand::PopClip => {
-                    Self::mix_hash(&mut hash, 12);
-                }
-            }
+        let Self {
+            commands, arena, ..
+        } = self;
+        if arena.base_layer_finalized {
+            return arena.base_layer_version.max(1);
         }
+        let mut hash: u64 = arena.cur_base_digest;
+        Self::mix_hash(&mut hash, commands.len() as u64);
         if hash == 0 { 1 } else { hash }
     }
 }
 
 /// Telemetry and invalidation helpers for `PaintFragmentCache`.
 impl PaintFragmentCache {
-    /// Clears cached whole-list signature and all retained subtree fragments.
+    /// Clears cached whole-list signature, canvas stability records, and all retained subtree fragments.
     ///
     /// # Arguments
     ///
@@ -460,12 +899,18 @@ impl PaintFragmentCache {
             has_last_scene,
             last_has_canvas,
             slots,
+            cmd_slab,
+            text_slab,
+            canvas_stability,
             ..
         } = self;
         *has_last_scene = false;
         *last_has_canvas = false;
-        for slot in slots.iter_mut() {
-            *slot = None;
+        slots.fill(RetainedPaintFragment::default());
+        cmd_slab.clear();
+        text_slab.clear();
+        for entry in canvas_stability.iter_mut() {
+            *entry = CanvasStabilityEntry::default();
         }
     }
 
@@ -488,17 +933,407 @@ impl PaintFragmentCache {
         )
     }
 
-    /// Ensures the bounded direct-mapped slot table is allocated with `PAINT_FRAGMENT_CACHE_SLOTS` entries.
+    /// Ensures the bounded direct-mapped slot table and flat command/text slabs are pre-allocated once for zero steady-state allocations.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable fragment cache reference.
     #[inline]
     fn ensure_slots(&mut self) {
-        let Self { slots, .. } = self;
+        let Self {
+            slots,
+            cmd_slab,
+            text_slab,
+            ..
+        } = self;
         if slots.len() != PAINT_FRAGMENT_CACHE_SLOTS {
-            slots.resize_with(PAINT_FRAGMENT_CACHE_SLOTS, || None);
+            slots.resize(PAINT_FRAGMENT_CACHE_SLOTS, RetainedPaintFragment::default());
         }
+        if cmd_slab.capacity() < PAINT_FRAGMENT_CMD_SLAB_CAP {
+            cmd_slab.reserve_exact(PAINT_FRAGMENT_CMD_SLAB_CAP - cmd_slab.len());
+        }
+        if text_slab.capacity() < PAINT_FRAGMENT_TEXT_SLAB_CAP {
+            text_slab.reserve_exact(PAINT_FRAGMENT_TEXT_SLAB_CAP - text_slab.len());
+        }
+    }
+
+    /// Converts one `DrawCommand` into a slab-backed `CachedDrawCommand`, writing any text bytes into `text_dst` at `*text_cursor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DrawCommand` - Source display-list draw command.
+    /// - `&mut [u8]` - Destination UTF-8 byte buffer slice (either in-place slot or freshly extended tail).
+    /// - `&mut usize` - Running write cursor within `text_dst`.
+    /// - `usize` - Absolute base byte offset of `text_dst` inside `text_slab`.
+    ///
+    /// # Returns
+    ///
+    /// - `CachedDrawCommand` - Zero-String slab-backed draw command.
+    #[inline]
+    fn encode_cached_command(
+        cmd: &DrawCommand,
+        text_dst: &mut [u8],
+        text_cursor: &mut usize,
+        text_base: usize,
+    ) -> CachedDrawCommand {
+        match cmd {
+            DrawCommand::Clear(c) => CachedDrawCommand::Clear(*c),
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                radius,
+                border,
+            } => CachedDrawCommand::FillRoundedRect {
+                rect: *rect,
+                color: *color,
+                radius: *radius,
+                border: *border,
+            },
+            DrawCommand::LinearGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => CachedDrawCommand::LinearGradientRect {
+                rect: *rect,
+                gradient: *gradient,
+                radius: *radius,
+            },
+            DrawCommand::BoxShadow {
+                rect,
+                radius,
+                shadow,
+            } => CachedDrawCommand::BoxShadow {
+                rect: *rect,
+                radius: *radius,
+                shadow: *shadow,
+            },
+            DrawCommand::BackdropBlur {
+                rect,
+                radius,
+                blur_radius,
+            } => CachedDrawCommand::BackdropBlur {
+                rect: *rect,
+                radius: *radius,
+                blur_radius: *blur_radius,
+            },
+            DrawCommand::TextRun { rect, text, style } => {
+                let bytes: &[u8] = text.as_bytes();
+                let start_rel: usize = *text_cursor;
+                let end_rel: usize = start_rel.saturating_add(bytes.len());
+                text_dst[start_rel..end_rel].copy_from_slice(bytes);
+                *text_cursor = end_rel;
+                CachedDrawCommand::TextRun {
+                    rect: *rect,
+                    text_start: (text_base.saturating_add(start_rel)) as u32,
+                    text_len: bytes.len() as u32,
+                    style: *style,
+                }
+            }
+            DrawCommand::TextCaret {
+                text_rect,
+                content_rect,
+                text,
+                style,
+                caret_height,
+                color,
+                multiline,
+            } => {
+                let bytes: &[u8] = text.as_bytes();
+                let start_rel: usize = *text_cursor;
+                let end_rel: usize = start_rel.saturating_add(bytes.len());
+                text_dst[start_rel..end_rel].copy_from_slice(bytes);
+                *text_cursor = end_rel;
+                CachedDrawCommand::TextCaret {
+                    text_rect: *text_rect,
+                    content_rect: *content_rect,
+                    text_start: (text_base.saturating_add(start_rel)) as u32,
+                    text_len: bytes.len() as u32,
+                    style: *style,
+                    caret_height: *caret_height,
+                    color: *color,
+                    multiline: *multiline,
+                }
+            }
+            DrawCommand::Image {
+                rect,
+                buffer,
+                radius,
+            } => CachedDrawCommand::Image {
+                rect: *rect,
+                buffer: buffer.clone(),
+                radius: *radius,
+            },
+            DrawCommand::SharedImage {
+                rect,
+                width,
+                height,
+                pixels,
+                radius,
+            } => CachedDrawCommand::SharedImage {
+                rect: *rect,
+                width: *width,
+                height: *height,
+                pixels: Arc::clone(pixels),
+                radius: *radius,
+            },
+            DrawCommand::Line {
+                from,
+                to,
+                color,
+                width,
+            } => CachedDrawCommand::Line {
+                from: *from,
+                to: *to,
+                color: *color,
+                width: *width,
+            },
+            DrawCommand::Circle {
+                center,
+                radius,
+                color,
+            } => CachedDrawCommand::Circle {
+                center: *center,
+                radius: *radius,
+                color: *color,
+            },
+            DrawCommand::Triangle { p0, p1, p2, color } => CachedDrawCommand::Triangle {
+                p0: *p0,
+                p1: *p1,
+                p2: *p2,
+                color: *color,
+            },
+            DrawCommand::SpriteRegion {
+                rect,
+                buffer,
+                src_rect,
+                tint,
+            } => CachedDrawCommand::SpriteRegion {
+                rect: *rect,
+                buffer: buffer.clone(),
+                src_rect: *src_rect,
+                tint: *tint,
+            },
+            DrawCommand::PushClip(rect) => CachedDrawCommand::PushClip(*rect),
+            DrawCommand::PushRoundedClip { rect, radius } => CachedDrawCommand::PushRoundedClip {
+                rect: *rect,
+                radius: *radius,
+            },
+            DrawCommand::PopClip => CachedDrawCommand::PopClip,
+        }
+    }
+
+    /// Captures `cmd_slice` into `slot_idx` inside the pre-allocated flat command and text slabs with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable fragment cache reference.
+    /// - `usize` - Direct-mapped slot index in `0..PAINT_FRAGMENT_CACHE_SLOTS`.
+    /// - `(NodeId, u32, u32, Point, u64, u64)` - Metadata `(node_id, phys_scale_milli, opacity_bits, offset_phys, geom_hash, style_text_hash)`.
+    /// - `&[DrawCommand]` - Commands emitted for this subtree.
+    fn capture_fragment(
+        &mut self,
+        slot_idx: usize,
+        meta: (NodeId, u32, u32, Point, u64, u64),
+        cmd_slice: &[DrawCommand],
+    ) {
+        let (node_id, phys_scale_milli, opacity_bits, offset_phys, geom_hash, style_text_hash): (
+            NodeId,
+            u32,
+            u32,
+            Point,
+            u64,
+            u64,
+        ) = meta;
+        let Self {
+            slots,
+            cmd_slab,
+            text_slab,
+            fragment_misses,
+            fragment_evictions,
+            ..
+        } = self;
+        if slot_idx >= slots.len() {
+            return;
+        }
+        *fragment_misses = fragment_misses.wrapping_add(1);
+        let need_cmds: usize = cmd_slice.len();
+        let mut need_text: usize = 0;
+        for cmd in cmd_slice.iter() {
+            match cmd {
+                DrawCommand::TextRun { text, .. } | DrawCommand::TextCaret { text, .. } => {
+                    need_text = need_text.saturating_add(text.len());
+                }
+                _ => {}
+            }
+        }
+        if need_cmds > PAINT_FRAGMENT_CMD_SLAB_CAP || need_text > PAINT_FRAGMENT_TEXT_SLAB_CAP {
+            return;
+        }
+        let existing: RetainedPaintFragment = slots[slot_idx];
+        if existing.occupied && existing.node_id != node_id {
+            *fragment_evictions = fragment_evictions.wrapping_add(1);
+        }
+        if existing.occupied
+            && need_cmds <= (existing.cmd_cap as usize)
+            && need_text <= (existing.text_cap as usize)
+        {
+            let cmd_base: usize = existing.cmd_start as usize;
+            let text_base: usize = existing.text_start as usize;
+            let text_end: usize = text_base.saturating_add(need_text);
+            let mut text_cursor: usize = 0;
+            let text_dst: &mut [u8] = &mut text_slab[text_base..text_end];
+            for (i, cmd) in cmd_slice.iter().enumerate() {
+                cmd_slab[cmd_base + i] =
+                    Self::encode_cached_command(cmd, text_dst, &mut text_cursor, text_base);
+            }
+            slots[slot_idx] = RetainedPaintFragment {
+                occupied: true,
+                node_id,
+                phys_scale_milli,
+                opacity_bits,
+                offset_phys,
+                geom_hash,
+                style_text_hash,
+                cmd_start: existing.cmd_start,
+                cmd_len: need_cmds as u32,
+                cmd_cap: existing.cmd_cap,
+                text_start: existing.text_start,
+                text_cap: existing.text_cap,
+            };
+            return;
+        }
+        if cmd_slab.len().saturating_add(need_cmds) > PAINT_FRAGMENT_CMD_SLAB_CAP
+            || text_slab.len().saturating_add(need_text) > PAINT_FRAGMENT_TEXT_SLAB_CAP
+        {
+            let mut evicted: u64 = 0;
+            for s in slots.iter_mut() {
+                if s.occupied {
+                    evicted = evicted.saturating_add(1);
+                    *s = RetainedPaintFragment::default();
+                }
+            }
+            *fragment_evictions = fragment_evictions.wrapping_add(evicted);
+            cmd_slab.clear();
+            text_slab.clear();
+        }
+        let cmd_start: usize = cmd_slab.len();
+        let text_base: usize = text_slab.len();
+        let text_end: usize = text_base.saturating_add(need_text);
+        text_slab.resize(text_end, 0);
+        let mut text_cursor: usize = 0;
+        let text_dst: &mut [u8] = &mut text_slab[text_base..text_end];
+        for cmd in cmd_slice.iter() {
+            cmd_slab.push(Self::encode_cached_command(
+                cmd,
+                text_dst,
+                &mut text_cursor,
+                text_base,
+            ));
+        }
+        slots[slot_idx] = RetainedPaintFragment {
+            occupied: true,
+            node_id,
+            phys_scale_milli,
+            opacity_bits,
+            offset_phys,
+            geom_hash,
+            style_text_hash,
+            cmd_start: cmd_start as u32,
+            cmd_len: need_cmds as u32,
+            cmd_cap: need_cmds as u32,
+            text_start: text_base as u32,
+            text_cap: need_text as u32,
+        };
+    }
+
+    /// Records the commands emitted by one `NodeKind::Canvas` and returns `true` only if the canvas is dynamic or unverified.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable fragment cache reference.
+    /// - `NodeId` - Canvas node handle.
+    /// - `u32` - Quantized physical scale (`(scale * 1000.0).round() as u32`).
+    /// - `Rect` - Canvas logical bounds.
+    /// - `u64` - Active `SceneTree::revision`.
+    /// - `&[DrawCommand]` - Commands emitted by the canvas callback on this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the canvas must disable whole-list retention; `false` when proven static pure-vector.
+    #[inline]
+    fn record_canvas_output(
+        &mut self,
+        node_id: NodeId,
+        phys_scale_milli: u32,
+        bounds: Rect,
+        tree_revision: u64,
+        cmds: &[DrawCommand],
+    ) -> bool {
+        let slot_idx: usize = (node_id.get_index() as usize) & (CANVAS_STABILITY_SLOTS - 1);
+        let Self {
+            canvas_stability, ..
+        } = self;
+        let slot: &mut CanvasStabilityEntry = &mut canvas_stability[slot_idx];
+        let mut has_raster: bool = false;
+        let mut cmd_hash: u64 = FNV1A_OFFSET_BASIS;
+        for cmd in cmds.iter() {
+            if matches!(
+                cmd,
+                DrawCommand::Image { .. }
+                    | DrawCommand::SharedImage { .. }
+                    | DrawCommand::SpriteRegion { .. }
+            ) {
+                has_raster = true;
+                break;
+            }
+            DisplayList::fold_command_full(&mut cmd_hash, cmd);
+        }
+        if has_raster {
+            *slot = CanvasStabilityEntry {
+                node_id,
+                phys_scale_milli,
+                bounds,
+                tree_revision,
+                cmd_hash: 0,
+                stable_hits: 0,
+                proven_dynamic: true,
+                occupied: true,
+            };
+            return true;
+        }
+        if slot.occupied
+            && slot.node_id == node_id
+            && slot.phys_scale_milli == phys_scale_milli
+            && slot.bounds == bounds
+        {
+            if slot.proven_dynamic {
+                return true;
+            }
+            if slot.cmd_hash == cmd_hash {
+                slot.tree_revision = tree_revision;
+                slot.stable_hits = slot.stable_hits.saturating_add(1);
+                return slot.stable_hits < 2;
+            }
+            if slot.tree_revision == tree_revision {
+                slot.proven_dynamic = true;
+                return true;
+            }
+            slot.tree_revision = tree_revision;
+            slot.cmd_hash = cmd_hash;
+            slot.stable_hits = 1;
+            return true;
+        }
+        *slot = CanvasStabilityEntry {
+            node_id,
+            phys_scale_milli,
+            bounds,
+            tree_revision,
+            cmd_hash,
+            stable_hits: 1,
+            proven_dynamic: false,
+            occupied: true,
+        };
+        true
     }
 }
 
@@ -637,31 +1472,209 @@ impl PaintPass {
         }
     }
 
-    /// Computes `(geom_hash, style_text_hash)` for an eligible shallow clipped container, or `None` if uncacheable.
+    /// Quantizes a DPI scale factor into integer milli-units (`1.25 -> 1250`, `2.625 -> 2625`, `3.0 -> 3000`).
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Active DPI scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Quantized physical scale key in milli-units.
+    #[inline(always)]
+    #[must_use]
+    fn quantize_scale_milli(scale: f32) -> u32 {
+        (scale.max(0.5) * 1000.0).round() as u32
+    }
+
+    /// Recursively fingerprints children of a cacheable container up to bounded depth and node count.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Parent container node handle whose children are fingerprinted.
+    /// - `usize` - Current nesting depth (`1..=PAINT_FRAGMENT_MAX_DEPTH`).
+    /// - `Option<(Point, Rect, f32, f32)>` - Optional `(offset_phys, cull_rect, scale, inv_scale)` when ancestor overflow is unclipped.
+    /// - `(Option<NodeId>, Option<NodeId>)` - Active `(hover_target, text_selection_node)` handles.
+    /// - `&mut (usize, u64, u64)` - Mutable `(nodes_visited, geom_hash, style_text_hash)` accumulator.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when all descendants are pure, clean, and eligible for retained fragment caching.
+    #[inline]
+    #[must_use]
+    fn fingerprint_subtree_children(
+        tree: &SceneTree,
+        parent: NodeId,
+        depth: usize,
+        unclipped_cull: Option<(Point, Rect, f32, f32)>,
+        focus_pair: (Option<NodeId>, Option<NodeId>),
+        acc: &mut (usize, u64, u64),
+    ) -> bool {
+        let child_count: usize = tree.child_count(parent);
+        if depth > PAINT_FRAGMENT_MAX_DEPTH || child_count > PAINT_FRAGMENT_MAX_CHILDREN {
+            return false;
+        }
+        let (active_hover_target, selection_node): (Option<NodeId>, Option<NodeId>) = focus_pair;
+        Self::fx_fold(&mut acc.1, child_count as u64);
+        for cid in tree.children_iter(parent) {
+            if acc.0 >= PAINT_FRAGMENT_MAX_NODES
+                || active_hover_target == Some(cid)
+                || selection_node == Some(cid)
+                || tree.backdrop_blur_radius(cid) > 0.0
+            {
+                return false;
+            }
+            let Some(child) = tree.get_node(cid) else {
+                return false;
+            };
+            acc.0 += 1;
+            let c_inter: InteractionState = child.get_interaction();
+            let c_active: bool = c_inter.get_hovered() || c_inter.get_pressed();
+            if c_active || c_inter.get_focused() {
+                return false;
+            }
+            let c_style: &Style = child.style_ref();
+            if c_style.layout.get_position() == Position::Fixed {
+                return false;
+            }
+            let c_tag: u64 = match child.get_kind() {
+                NodeKind::View | NodeKind::Fragment => 1,
+                NodeKind::Text(text) => {
+                    Self::fx_fold_text(&mut acc.2, &c_style.text, text.as_str());
+                    Self::fx_fold_rect(&mut acc.1, child.layout_box.get_content_bounds());
+                    2
+                }
+                NodeKind::Image(buf) => {
+                    Self::fx_fold(&mut acc.2, tree.node_paint_epoch(cid) as u64);
+                    Self::fx_fold(
+                        &mut acc.2,
+                        ((buf.get_width() as u64) << 32) | (buf.get_height() as u64),
+                    );
+                    Self::fx_fold(&mut acc.2, buf.get_pixels().as_ptr() as usize as u64);
+                    3
+                }
+                NodeKind::Canvas(CanvasCaching::RetainedStatic) => {
+                    Self::fx_fold(&mut acc.2, tree.node_paint_epoch(cid) as u64);
+                    if let Some(cb) = child.canvas_callback() {
+                        let cb_addr: u64 = (Rc::as_ptr(&cb) as *const ()) as usize as u64;
+                        Self::fx_fold(&mut acc.2, cb_addr);
+                    }
+                    4
+                }
+                NodeKind::Portal
+                | NodeKind::Canvas(CanvasCaching::DynamicPerFrame)
+                | NodeKind::Input(_)
+                | NodeKind::ScrollView => {
+                    return false;
+                }
+            };
+            let c_id_bits: u64 = ((cid.get_index() as u64) << 32) | (cid.get_generation() as u64);
+            Self::fx_fold(&mut acc.1, c_id_bits);
+            let raw_b: Rect = child.layout_box.get_bounds();
+            Self::fx_fold_rect(&mut acc.1, raw_b);
+            let ct: Transform2D = c_style.paint.get_transform();
+            Self::fx_fold(
+                &mut acc.1,
+                ((ct.get_translate_x().to_bits() as u64) << 32)
+                    | (ct.get_translate_y().to_bits() as u64),
+            );
+            Self::fx_fold(
+                &mut acc.1,
+                ((ct.get_scale_x().to_bits() as u64) << 32) | (ct.get_scale_y().to_bits() as u64),
+            );
+            let c_lay_bits: u64 = (c_tag << 40)
+                | ((c_style.layout.get_display() as u64) << 32)
+                | ((c_style.layout.get_overflow() as u64) << 24)
+                | ((c_style.layout.get_z_index() as u32) as u64);
+            Self::fx_fold(&mut acc.2, c_lay_bits);
+            Self::fx_fold_paint(&mut acc.2, &c_style.paint);
+            let mut next_cull_check: Option<(Point, Rect, f32, f32)> = None;
+            if let Some((off_phys, cull_rect, scale, inv_scale)) = unclipped_cull {
+                let tx_phys: f32 = (ct.get_translate_x() * scale).round();
+                let ty_phys: f32 = (ct.get_translate_y() * scale).round();
+                let tot_x: f32 = off_phys.get_x() + tx_phys;
+                let tot_y: f32 = off_phys.get_y() + ty_phys;
+                let rx0: f32 = (raw_b.get_x() * scale).round();
+                let ry0: f32 = (raw_b.get_y() * scale).round();
+                let rx1: f32 = (raw_b.right() * scale).round();
+                let ry1: f32 = (raw_b.bottom() * scale).round();
+                let sw: f32 = ((rx1 - rx0).max(0.0) * ct.get_scale_x()).round().max(0.0);
+                let sh: f32 = ((ry1 - ry0).max(0.0) * ct.get_scale_y()).round().max(0.0);
+                let sdx: f32 = (((rx1 - rx0).max(0.0) - sw) * 0.5).round();
+                let sdy: f32 = (((ry1 - ry0).max(0.0) - sh) * 0.5).round();
+                let c_bounds: Rect = Rect::new(
+                    (rx0 + tot_x + sdx) * inv_scale,
+                    (ry0 + tot_y + sdy) * inv_scale,
+                    sw * inv_scale,
+                    sh * inv_scale,
+                );
+                let c_vis: Rect = Self::conservative_self_vis_rect(
+                    child,
+                    c_bounds,
+                    &c_style.paint,
+                    false,
+                    (tot_x, tot_y),
+                    scale,
+                    inv_scale,
+                );
+                let c_in_x: bool =
+                    c_vis.get_x() >= cull_rect.get_x() && c_vis.right() <= cull_rect.right();
+                let c_in_y: bool =
+                    c_vis.get_y() >= cull_rect.get_y() && c_vis.bottom() <= cull_rect.bottom();
+                if !c_in_x || !c_in_y {
+                    return false;
+                }
+                if c_style.layout.get_overflow() != Overflow::Hidden {
+                    let c_scroll: Point = child.layout_box.get_scroll_offset();
+                    let next_off: Point = Point::new(
+                        tot_x - (c_scroll.get_x() * scale).round(),
+                        tot_y - (c_scroll.get_y() * scale).round(),
+                    );
+                    next_cull_check = Some((next_off, cull_rect, scale, inv_scale));
+                }
+            }
+            if tree.has_children(cid)
+                && !Self::fingerprint_subtree_children(
+                    tree,
+                    cid,
+                    depth + 1,
+                    next_cull_check,
+                    focus_pair,
+                    acc,
+                )
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Computes `(geom_hash, style_text_hash)` for an eligible nested container subtree, or `None` if uncacheable.
     ///
     /// # Arguments
     ///
     /// - `&SceneTree` - Retained scene tree.
     /// - `NodeId` - Candidate container node handle.
     /// - `&SceneNode` - Candidate container node reference.
-    /// - `Option<NodeId>` - Active innermost hover target.
-    /// - `Option<NodeId>` - Active text selection node ID, if non-empty.
+    /// - `Option<(Point, Rect, f32, f32)>` - Optional child cull-verification context when container overflow is unclipped.
+    /// - `(Option<NodeId>, Option<NodeId>)` - Active `(hover_target, text_selection_node)` handles.
     ///
     /// # Returns
     ///
     /// - `Option<(u64, u64)>` - Tuple `(geom_hash, style_text_hash)` when the subtree is pure and cache-eligible.
     #[inline]
     #[must_use]
-    fn fingerprint_shallow_container(
+    fn fingerprint_subtree(
         tree: &SceneTree,
         node_id: NodeId,
         node: &SceneNode,
-        active_hover_target: Option<NodeId>,
-        selection_node: Option<NodeId>,
+        unclipped_cull: Option<(Point, Rect, f32, f32)>,
+        focus_pair: (Option<NodeId>, Option<NodeId>),
     ) -> Option<(u64, u64)> {
-        let children: &[NodeId] = node.get_children().as_slice();
-        if children.is_empty()
-            || children.len() > PAINT_FRAGMENT_MAX_CHILDREN
+        let child_count: usize = tree.child_count(node_id);
+        if child_count == 0
+            || child_count > PAINT_FRAGMENT_MAX_CHILDREN
             || tree.backdrop_blur_radius(node_id) > 0.0
         {
             return None;
@@ -669,7 +1682,7 @@ impl PaintPass {
         let style: &Style = node.style_ref();
         let transform: Transform2D = style.paint.get_transform();
         let scroll: Point = node.layout_box.get_scroll_offset();
-        let mut geom_h: u64 = children.len() as u64;
+        let mut geom_h: u64 = child_count as u64;
         Self::fx_fold_rect(&mut geom_h, node.layout_box.get_bounds());
         Self::fx_fold(
             &mut geom_h,
@@ -688,252 +1701,276 @@ impl PaintPass {
         let mut style_h: u64 =
             ((node_id.get_index() as u64) << 32) | (node_id.get_generation() as u64);
         Self::fx_fold_paint(&mut style_h, &style.paint);
-        for &cid in children.iter() {
-            if active_hover_target == Some(cid)
-                || selection_node == Some(cid)
-                || tree.backdrop_blur_radius(cid) > 0.0
-            {
-                return None;
-            }
-            let child: &SceneNode = tree.get_node(cid)?;
-            if !child.get_children().is_empty() {
-                return None;
-            }
-            let c_inter: InteractionState = child.get_interaction();
-            let c_active: bool = c_inter.get_hovered() || c_inter.get_pressed();
-            if c_active || c_inter.get_focused() {
-                return None;
-            }
-            let c_style: &Style = child.style_ref();
-            if c_style.layout.get_position() == Position::Fixed {
-                return None;
-            }
-            let c_tag: u64 = match child.get_kind() {
-                NodeKind::View | NodeKind::Fragment => 1,
-                NodeKind::Text(text) => {
-                    Self::fx_fold_text(&mut style_h, &c_style.text, text.as_str());
-                    Self::fx_fold_rect(&mut geom_h, child.layout_box.get_content_bounds());
-                    2
-                }
-                NodeKind::Image(buf) => {
-                    Self::fx_fold(
-                        &mut style_h,
-                        ((buf.get_width() as u64) << 32) | (buf.get_height() as u64),
-                    );
-                    Self::fx_fold(&mut style_h, buf.get_pixels().as_ptr() as usize as u64);
-                    3
-                }
-                NodeKind::Portal | NodeKind::Canvas | NodeKind::Input(_) | NodeKind::ScrollView => {
-                    return None;
-                }
-            };
-            let c_id_bits: u64 = ((cid.get_index() as u64) << 32) | (cid.get_generation() as u64);
-            Self::fx_fold(&mut geom_h, c_id_bits);
-            Self::fx_fold_rect(&mut geom_h, child.layout_box.get_bounds());
-            let ct: Transform2D = c_style.paint.get_transform();
-            Self::fx_fold(
-                &mut geom_h,
-                ((ct.get_translate_x().to_bits() as u64) << 32)
-                    | (ct.get_translate_y().to_bits() as u64),
-            );
-            Self::fx_fold(
-                &mut geom_h,
-                ((ct.get_scale_x().to_bits() as u64) << 32) | (ct.get_scale_y().to_bits() as u64),
-            );
-            let c_lay_bits: u64 = (c_tag << 40)
-                | ((c_style.layout.get_display() as u64) << 32)
-                | ((c_style.layout.get_overflow() as u64) << 24)
-                | ((c_style.layout.get_z_index() as u32) as u64);
-            Self::fx_fold(&mut style_h, c_lay_bits);
-            Self::fx_fold_paint(&mut style_h, &c_style.paint);
+        let mut acc: (usize, u64, u64) = (0, geom_h, style_h);
+        if !Self::fingerprint_subtree_children(
+            tree,
+            node_id,
+            1,
+            unclipped_cull,
+            focus_pair,
+            &mut acc,
+        ) {
+            return None;
         }
-        Some((geom_h, style_h))
+        Some((acc.1, acc.2))
     }
 
-    /// Shifts one `DrawCommand`'s logical coordinates by `(dx, dy)` for dyadic-scale scroll fragment reuse.
+    /// Translates a single physical-pixel-snapped logical coordinate by `d_phys` without cumulative drift across fractional DPRs.
     ///
     /// # Arguments
     ///
-    /// - `&DrawCommand` - Cached draw command.
-    /// - `f32` - Logical X translation delta.
-    /// - `f32` - Logical Y translation delta.
+    /// - `f32` - Cached logical coordinate.
+    /// - `f32` - Integer physical-pixel displacement delta.
+    /// - `f32` - Active DPI scale factor.
+    /// - `f32` - Reciprocal of `scale`.
+    /// - `bool` - True when `scale` is an exact power-of-two (`1.0`, `2.0`, `4.0`).
     ///
     /// # Returns
     ///
-    /// - `DrawCommand` - Translated command copy.
-    #[inline]
+    /// - `f32` - Bit-exact translated logical coordinate.
+    #[inline(always)]
     #[must_use]
-    fn translate_command(cmd: &DrawCommand, dx: f32, dy: f32) -> DrawCommand {
-        match cmd {
-            DrawCommand::Clear(c) => DrawCommand::Clear(*c),
-            DrawCommand::FillRoundedRect {
+    fn translate_coord(v: f32, d_phys: f32, scale: f32, inv_scale: f32, dyadic: bool) -> f32 {
+        if d_phys == 0.0 {
+            return v;
+        }
+        if dyadic {
+            return v + d_phys * inv_scale;
+        }
+        ((v * scale).round() + d_phys) * inv_scale
+    }
+
+    /// Translates a cached logical `Rect` origin by `(dx_phys, dy_phys)` preserving exact physical-pixel snapping across all DPRs.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Cached logical rectangle.
+    /// - `f32` - Physical X displacement delta.
+    /// - `f32` - Physical Y displacement delta.
+    /// - `f32` - Active DPI scale factor.
+    /// - `f32` - Reciprocal of `scale`.
+    /// - `bool` - True when `scale` is dyadic (`1.0`, `2.0`, `4.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Rect` - Translated logical rectangle with invariant width and height.
+    #[inline(always)]
+    #[must_use]
+    fn translate_rect(
+        rect: Rect,
+        dx_phys: f32,
+        dy_phys: f32,
+        scale: f32,
+        inv_scale: f32,
+        dyadic: bool,
+    ) -> Rect {
+        Rect::new(
+            Self::translate_coord(rect.get_x(), dx_phys, scale, inv_scale, dyadic),
+            Self::translate_coord(rect.get_y(), dy_phys, scale, inv_scale, dyadic),
+            rect.get_width(),
+            rect.get_height(),
+        )
+    }
+
+    /// Translates and emits one slab-backed `CachedDrawCommand` into `display_list` using the string pool for zero-alloc fragment reuse.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CachedDrawCommand` - Cached draw command inside `PaintFragmentCache::cmd_slab`.
+    /// - `&[u8]` - Backing UTF-8 byte slab (`PaintFragmentCache::text_slab`).
+    /// - `(f32, f32)` - Physical pixel displacement `(dx_phys, dy_phys)`.
+    /// - `(f32, f32, bool)` - Active `(scale, inv_scale, is_dyadic_scale)`.
+    /// - `&mut DisplayList` - Output display list receiving the translated command.
+    #[inline]
+    fn push_translated_command(
+        cmd: &CachedDrawCommand,
+        text_slab: &[u8],
+        delta_phys: (f32, f32),
+        scale_info: (f32, f32, bool),
+        display_list: &mut DisplayList,
+    ) {
+        let (dx_phys, dy_phys): (f32, f32) = delta_phys;
+        let (scale, inv_scale, dyadic): (f32, f32, bool) = scale_info;
+        let translated: DrawCommand = match cmd {
+            CachedDrawCommand::Clear(c) => DrawCommand::Clear(*c),
+            CachedDrawCommand::FillRoundedRect {
                 rect,
                 color,
                 radius,
                 border,
             } => DrawCommand::FillRoundedRect {
-                rect: Rect::new(
-                    rect.get_x() + dx,
-                    rect.get_y() + dy,
-                    rect.get_width(),
-                    rect.get_height(),
-                ),
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 color: *color,
                 radius: *radius,
                 border: *border,
             },
-            DrawCommand::LinearGradientRect {
+            CachedDrawCommand::LinearGradientRect {
                 rect,
                 gradient,
                 radius,
             } => DrawCommand::LinearGradientRect {
-                rect: Rect::new(
-                    rect.get_x() + dx,
-                    rect.get_y() + dy,
-                    rect.get_width(),
-                    rect.get_height(),
-                ),
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 gradient: *gradient,
                 radius: *radius,
             },
-            DrawCommand::BoxShadow {
+            CachedDrawCommand::BoxShadow {
                 rect,
                 radius,
                 shadow,
             } => DrawCommand::BoxShadow {
-                rect: Rect::new(
-                    rect.get_x() + dx,
-                    rect.get_y() + dy,
-                    rect.get_width(),
-                    rect.get_height(),
-                ),
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 radius: *radius,
                 shadow: *shadow,
             },
-            DrawCommand::BackdropBlur {
+            CachedDrawCommand::BackdropBlur {
                 rect,
                 radius,
                 blur_radius,
             } => DrawCommand::BackdropBlur {
-                rect: Rect::new(
-                    rect.get_x() + dx,
-                    rect.get_y() + dy,
-                    rect.get_width(),
-                    rect.get_height(),
-                ),
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 radius: *radius,
                 blur_radius: *blur_radius,
             },
-            DrawCommand::TextRun { rect, text, style } => DrawCommand::TextRun {
-                rect: Rect::new(
-                    rect.get_x() + dx,
-                    rect.get_y() + dy,
-                    rect.get_width(),
-                    rect.get_height(),
-                ),
-                text: text.clone(),
-                style: *style,
-            },
-            DrawCommand::TextCaret {
+            CachedDrawCommand::TextRun {
+                rect,
+                text_start,
+                text_len,
+                style,
+            } => {
+                let s: usize = *text_start as usize;
+                let e: usize = s.saturating_add(*text_len as usize);
+                let src: &str = text_slab
+                    .get(s..e)
+                    .and_then(|b: &[u8]| from_utf8(b).ok())
+                    .unwrap_or("");
+                DrawCommand::TextRun {
+                    rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
+                    text: display_list.alloc_text(src),
+                    style: *style,
+                }
+            }
+            CachedDrawCommand::TextCaret {
                 text_rect,
                 content_rect,
-                text,
+                text_start,
+                text_len,
                 style,
                 caret_height,
                 color,
                 multiline,
-            } => DrawCommand::TextCaret {
-                text_rect: Rect::new(
-                    text_rect.get_x() + dx,
-                    text_rect.get_y() + dy,
-                    text_rect.get_width(),
-                    text_rect.get_height(),
-                ),
-                content_rect: Rect::new(
-                    content_rect.get_x() + dx,
-                    content_rect.get_y() + dy,
-                    content_rect.get_width(),
-                    content_rect.get_height(),
-                ),
-                text: text.clone(),
-                style: *style,
-                caret_height: *caret_height,
-                color: *color,
-                multiline: *multiline,
-            },
-            DrawCommand::Image {
+            } => {
+                let s: usize = *text_start as usize;
+                let e: usize = s.saturating_add(*text_len as usize);
+                let src: &str = text_slab
+                    .get(s..e)
+                    .and_then(|b: &[u8]| from_utf8(b).ok())
+                    .unwrap_or("");
+                DrawCommand::TextCaret {
+                    text_rect: Self::translate_rect(
+                        *text_rect, dx_phys, dy_phys, scale, inv_scale, dyadic,
+                    ),
+                    content_rect: Self::translate_rect(
+                        *content_rect,
+                        dx_phys,
+                        dy_phys,
+                        scale,
+                        inv_scale,
+                        dyadic,
+                    ),
+                    text: display_list.alloc_text(src),
+                    style: *style,
+                    caret_height: *caret_height,
+                    color: *color,
+                    multiline: *multiline,
+                }
+            }
+            CachedDrawCommand::Image {
                 rect,
                 buffer,
                 radius,
             } => DrawCommand::Image {
-                rect: Rect::new(
-                    rect.get_x() + dx,
-                    rect.get_y() + dy,
-                    rect.get_width(),
-                    rect.get_height(),
-                ),
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 buffer: buffer.clone(),
                 radius: *radius,
             },
-            DrawCommand::Line {
+            CachedDrawCommand::SharedImage {
+                rect,
+                width,
+                height,
+                pixels,
+                radius,
+            } => DrawCommand::SharedImage {
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
+                width: *width,
+                height: *height,
+                pixels: Arc::clone(pixels),
+                radius: *radius,
+            },
+            CachedDrawCommand::Line {
                 from,
                 to,
                 color,
                 width,
             } => DrawCommand::Line {
-                from: Point::new(from.get_x() + dx, from.get_y() + dy),
-                to: Point::new(to.get_x() + dx, to.get_y() + dy),
+                from: Point::new(
+                    Self::translate_coord(from.get_x(), dx_phys, scale, inv_scale, dyadic),
+                    Self::translate_coord(from.get_y(), dy_phys, scale, inv_scale, dyadic),
+                ),
+                to: Point::new(
+                    Self::translate_coord(to.get_x(), dx_phys, scale, inv_scale, dyadic),
+                    Self::translate_coord(to.get_y(), dy_phys, scale, inv_scale, dyadic),
+                ),
                 color: *color,
                 width: *width,
             },
-            DrawCommand::Circle {
+            CachedDrawCommand::Circle {
                 center,
                 radius,
                 color,
             } => DrawCommand::Circle {
-                center: Point::new(center.get_x() + dx, center.get_y() + dy),
+                center: Point::new(
+                    Self::translate_coord(center.get_x(), dx_phys, scale, inv_scale, dyadic),
+                    Self::translate_coord(center.get_y(), dy_phys, scale, inv_scale, dyadic),
+                ),
                 radius: *radius,
                 color: *color,
             },
-            DrawCommand::Triangle { p0, p1, p2, color } => DrawCommand::Triangle {
-                p0: Point::new(p0.get_x() + dx, p0.get_y() + dy),
-                p1: Point::new(p1.get_x() + dx, p1.get_y() + dy),
-                p2: Point::new(p2.get_x() + dx, p2.get_y() + dy),
+            CachedDrawCommand::Triangle { p0, p1, p2, color } => DrawCommand::Triangle {
+                p0: Point::new(
+                    Self::translate_coord(p0.get_x(), dx_phys, scale, inv_scale, dyadic),
+                    Self::translate_coord(p0.get_y(), dy_phys, scale, inv_scale, dyadic),
+                ),
+                p1: Point::new(
+                    Self::translate_coord(p1.get_x(), dx_phys, scale, inv_scale, dyadic),
+                    Self::translate_coord(p1.get_y(), dy_phys, scale, inv_scale, dyadic),
+                ),
+                p2: Point::new(
+                    Self::translate_coord(p2.get_x(), dx_phys, scale, inv_scale, dyadic),
+                    Self::translate_coord(p2.get_y(), dy_phys, scale, inv_scale, dyadic),
+                ),
                 color: *color,
             },
-            DrawCommand::SpriteRegion {
+            CachedDrawCommand::SpriteRegion {
                 rect,
                 buffer,
                 src_rect,
                 tint,
             } => DrawCommand::SpriteRegion {
-                rect: Rect::new(
-                    rect.get_x() + dx,
-                    rect.get_y() + dy,
-                    rect.get_width(),
-                    rect.get_height(),
-                ),
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 buffer: buffer.clone(),
                 src_rect: *src_rect,
                 tint: *tint,
             },
-            DrawCommand::PushClip(rect) => DrawCommand::PushClip(Rect::new(
-                rect.get_x() + dx,
-                rect.get_y() + dy,
-                rect.get_width(),
-                rect.get_height(),
+            CachedDrawCommand::PushClip(rect) => DrawCommand::PushClip(Self::translate_rect(
+                *rect, dx_phys, dy_phys, scale, inv_scale, dyadic,
             )),
-            DrawCommand::PushRoundedClip { rect, radius } => DrawCommand::PushRoundedClip {
-                rect: Rect::new(
-                    rect.get_x() + dx,
-                    rect.get_y() + dy,
-                    rect.get_width(),
-                    rect.get_height(),
-                ),
+            CachedDrawCommand::PushRoundedClip { rect, radius } => DrawCommand::PushRoundedClip {
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 radius: *radius,
             },
-            DrawCommand::PopClip => DrawCommand::PopClip,
-        }
+            CachedDrawCommand::PopClip => DrawCommand::PopClip,
+        };
+        display_list.push(translated);
     }
 
     /// Compiles `tree` into `display_list`, culling offscreen nodes and honoring z-index stacking.
@@ -1233,26 +2270,21 @@ impl PaintPass {
         parent_opacity: f32,
         scratch: &mut PaintScratch<'_>,
     ) {
-        let Some(node) = tree.get_node(node_id) else {
-            return;
-        };
-        let raw_children: &[NodeId] = node.get_children().as_slice();
-        if raw_children.is_empty() {
+        if tree.get_node(node_id).is_none() {
             return;
         }
-        let needs_z_sort: bool = raw_children.len() > 1
-            && raw_children.iter().copied().any(|cid: NodeId| {
-                tree.get_node(cid)
-                    .map(|c: &SceneNode| c.style_ref().layout.get_z_index() != 0)
-                    .unwrap_or(false)
-            });
+        let child_count: usize = tree.child_count(node_id);
+        if child_count == 0 {
+            return;
+        }
+        let needs_z_sort: bool = child_count > 1 && tree.has_nonzero_z_child(node_id);
         if !needs_z_sort {
-            for child_id in raw_children.iter().copied() {
+            for child_id in tree.children_iter(node_id) {
                 Self::visit_culled_portal_child(tree, child_id, parent_opacity, scratch);
             }
         } else {
             let sort_start: usize = scratch.z_sort.len();
-            for (idx, cid) in raw_children.iter().copied().enumerate() {
+            for (idx, cid) in tree.children_iter(node_id).enumerate() {
                 if let Some(c) = tree.get_node(cid) {
                     scratch
                         .z_sort
@@ -1297,9 +2329,10 @@ impl PaintPass {
         display_list.push(DrawCommand::Clear(clear_color));
         let viewport_rect: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
         let active_hover_target: Option<NodeId> = Self::resolve_active_hover_target(tree);
-        let mut portals: Vec<(i32, usize, NodeId)> = take(&mut display_list.portals_scratch);
-        let mut z_sort: Vec<(i32, usize, NodeId)> = take(&mut display_list.z_sort_scratch);
-        let mut portal_ancestors: Vec<NodeId> = take(&mut display_list.portal_ancestors_scratch);
+        let mut portals: Vec<(i32, usize, NodeId)> = take(&mut display_list.arena.portals_scratch);
+        let mut z_sort: Vec<(i32, usize, NodeId)> = take(&mut display_list.arena.z_sort_scratch);
+        let mut portal_ancestors: Vec<NodeId> =
+            take(&mut display_list.arena.portal_ancestors_scratch);
         portals.clear();
         z_sort.clear();
         Self::collect_portal_ancestors(tree, &mut portal_ancestors);
@@ -1321,7 +2354,7 @@ impl PaintPass {
                 display_list,
             );
         }
-        display_list.set_portal_split_index(display_list.len());
+        display_list.finalize_base_layer(display_list.len());
         if portals.len() > 1 {
             portals.sort_by(|a: &(i32, usize, NodeId), b: &(i32, usize, NodeId)| {
                 a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
@@ -1350,9 +2383,9 @@ impl PaintPass {
         portals.clear();
         z_sort.clear();
         portal_ancestors.clear();
-        display_list.portals_scratch = portals;
-        display_list.z_sort_scratch = z_sort;
-        display_list.portal_ancestors_scratch = portal_ancestors;
+        display_list.arena.portals_scratch = portals;
+        display_list.arena.z_sort_scratch = z_sort;
+        display_list.arena.portal_ancestors_scratch = portal_ancestors;
     }
 
     /// Resolves the single innermost interactive non-scrim node along the active hover chain so nested controls never stack duplicate hover fills.
@@ -1375,8 +2408,8 @@ impl PaintPass {
             let paint: &PaintStyle = &style.paint;
             let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
                 || style.layout.get_position() == Position::Fixed;
-            let is_transparent_canvas: bool =
-                matches!(node.get_kind(), NodeKind::Canvas) && paint.background_color().is_none();
+            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
+                && paint.background_color().is_none();
             if !is_scrim && !is_transparent_canvas {
                 let is_interactive: bool = paint.get_cursor() == CursorIcon::Pointer
                     || node
@@ -1558,8 +2591,8 @@ impl PaintPass {
             }
             return;
         }
-        let raw_children: &[NodeId] = node.get_children().as_slice();
-        if !self_visible && raw_children.is_empty() {
+        let child_count: usize = tree.child_count(node_id);
+        if !self_visible && child_count == 0 {
             return;
         }
         let next_cull: Rect = clipped_cull.unwrap_or(cull_rect);
@@ -1572,7 +2605,7 @@ impl PaintPass {
             let base_paint: &PaintStyle = &style.paint;
             let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
                 || layout.get_position() == Position::Fixed;
-            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas)
+            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
                 && base_paint.background_color().is_none();
             if !is_scrim && !is_transparent_canvas {
                 let is_interactive: bool = base_paint.get_cursor() == CursorIcon::Pointer
@@ -1592,12 +2625,17 @@ impl PaintPass {
             }
         }
         let paint: &PaintStyle = paint_owned.as_ref().unwrap_or(&style.paint);
+        let phys_scale_milli: u32 = Self::quantize_scale_milli(scale);
         let mut frag_capture: Option<(usize, usize, u64, u64)> = None;
+        let frag_overflow_ok: bool = layout.get_overflow() == Overflow::Hidden
+            || (layout.get_overflow() == Overflow::Visible
+                && node_id != tree.get_root()
+                && child_count >= 2);
         if self_visible
             && scratch.fragments.is_some()
             && scratch.portals.is_some()
             && matches!(node.get_kind(), NodeKind::View)
-            && layout.get_overflow() == Overflow::Hidden
+            && frag_overflow_ok
             && !hovered
             && !pressed
             && !interaction.get_focused()
@@ -1612,43 +2650,53 @@ impl PaintPass {
                     .text_selection()
                     .filter(|s: &SelectionState| !s.is_empty())
                     .map(|s: SelectionState| s.get_node_id());
-                if let Some((geom_hash, style_text_hash)) = Self::fingerprint_shallow_container(
+                let unclipped_cull: Option<(Point, Rect, f32, f32)> =
+                    if layout.get_overflow() == Overflow::Hidden {
+                        None
+                    } else {
+                        let raw_node_scroll: Point = node.layout_box.get_scroll_offset();
+                        let child_off: Point = Point::new(
+                            total_off_x - (raw_node_scroll.get_x() * scale).round(),
+                            total_off_y - (raw_node_scroll.get_y() * scale).round(),
+                        );
+                        Some((child_off, cull_rect, scale, inv_scale))
+                    };
+                if let Some((geom_hash, style_text_hash)) = Self::fingerprint_subtree(
                     tree,
                     node_id,
                     node,
-                    active_hover_target,
-                    sel_node,
+                    unclipped_cull,
+                    (active_hover_target, sel_node),
                 ) {
                     let slot_idx: usize =
                         (node_id.get_index() as usize) & (PAINT_FRAGMENT_CACHE_SLOTS - 1);
-                    let scale_bits: u32 = scale.to_bits();
                     let opacity_bits: u32 = parent_opacity.to_bits();
                     let dyadic_12: bool = scale == 1.0 || scale == 2.0;
                     let dyadic_scale: bool = dyadic_12 || scale == 4.0;
                     if let Some(cache) = scratch.fragments.as_deref_mut()
-                        && let Some(cached) = cache.slots.get(slot_idx).and_then(Option::as_ref)
+                        && let Some(&cached) = cache.slots.get(slot_idx)
+                        && cached.occupied
                         && cached.node_id == node_id
-                        && cached.scale_bits == scale_bits
+                        && cached.phys_scale_milli == phys_scale_milli
                         && cached.opacity_bits == opacity_bits
                         && cached.geom_hash == geom_hash
                         && cached.style_text_hash == style_text_hash
                     {
-                        if cached.offset_phys == offset_phys {
-                            display_list
-                                .get_mut_commands()
-                                .extend_from_slice(cached.commands.as_slice());
-                            cache.fragment_hits = cache.fragment_hits.wrapping_add(1);
-                            return;
-                        }
-                        if dyadic_scale {
-                            let dx: f32 =
-                                (offset_phys.get_x() - cached.offset_phys.get_x()) * inv_scale;
-                            let dy: f32 =
-                                (offset_phys.get_y() - cached.offset_phys.get_y()) * inv_scale;
-                            let dst: &mut Vec<DrawCommand> = display_list.get_mut_commands();
-                            dst.reserve(cached.commands.len());
-                            for cmd in cached.commands.iter() {
-                                dst.push(Self::translate_command(cmd, dx, dy));
+                        let dx_phys: f32 = offset_phys.get_x() - cached.offset_phys.get_x();
+                        let dy_phys: f32 = offset_phys.get_y() - cached.offset_phys.get_y();
+                        let c_start: usize = cached.cmd_start as usize;
+                        let c_end: usize = c_start.saturating_add(cached.cmd_len as usize);
+                        if let Some(cmds) = cache.cmd_slab.get(c_start..c_end) {
+                            display_list.get_mut_commands().reserve(cmds.len());
+                            let text_slab: &[u8] = cache.text_slab.as_slice();
+                            for cmd in cmds.iter() {
+                                Self::push_translated_command(
+                                    cmd,
+                                    text_slab,
+                                    (dx_phys, dy_phys),
+                                    (scale, inv_scale, dyadic_scale),
+                                    display_list,
+                                );
                             }
                             cache.fragment_hits = cache.fragment_hits.wrapping_add(1);
                             return;
@@ -1755,9 +2803,10 @@ impl PaintPass {
                             });
                         }
                     }
+                    let pooled_text: String = display_list.alloc_text(text.as_str());
                     display_list.push(DrawCommand::TextRun {
                         rect: shifted_content,
-                        text: text.clone(),
+                        text: pooled_text,
                         style: text_style,
                     });
                 }
@@ -1767,13 +2816,18 @@ impl PaintPass {
                     let is_focused: bool = interaction.get_focused();
                     let rendered_text: String = if is_empty_value {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity * 0.55));
-                        input_state.get_placeholder().clone()
+                        display_list.alloc_text(input_state.get_placeholder().as_str())
                     } else if input_state.get_password() {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity));
-                        "*".repeat(input_state.get_value().chars().count())
+                        let star_count: usize = input_state.get_value().chars().count();
+                        let mut masked: String = display_list.alloc_text("");
+                        for _ in 0..star_count {
+                            masked.push('*');
+                        }
+                        masked
                     } else {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity));
-                        input_state.get_value().clone()
+                        display_list.alloc_text(input_state.get_value().as_str())
                     };
                     let content_b: Rect = node.layout_box.get_content_bounds();
                     let cx0: f32 = (content_b.get_x() * scale).round();
@@ -1817,7 +2871,7 @@ impl PaintPass {
                         };
                     let show_caret: bool = is_focused && tree.get_caret_visible();
                     let caret_text: String = if show_caret && !is_empty_value {
-                        rendered_text.clone()
+                        display_list.alloc_text(rendered_text.as_str())
                     } else {
                         String::new()
                     };
@@ -1849,8 +2903,7 @@ impl PaintPass {
                         radius: paint.get_radius(),
                     });
                 }
-                NodeKind::Canvas => {
-                    *scratch.saw_canvas = true;
+                NodeKind::Canvas(caching) => {
                     if let Some(callback) = node.canvas_callback()
                         && let Ok(mut func) = callback.try_borrow_mut()
                     {
@@ -1884,8 +2937,31 @@ impl PaintPass {
                         } else {
                             display_list.push(DrawCommand::PushClip(canvas_clip_rect));
                         }
+                        let canvas_cmd_start: usize = display_list.len();
                         func(bounds, display_list);
+                        let canvas_cmd_end: usize = display_list.len();
+                        if *caching != CanvasCaching::RetainedStatic {
+                            let canvas_is_dynamic: bool =
+                                if let Some(cache) = scratch.fragments.as_deref_mut() {
+                                    let emitted: &[DrawCommand] = &display_list.get_commands()
+                                        [canvas_cmd_start..canvas_cmd_end];
+                                    cache.record_canvas_output(
+                                        node_id,
+                                        phys_scale_milli,
+                                        bounds,
+                                        tree.get_revision(),
+                                        emitted,
+                                    )
+                                } else {
+                                    true
+                                };
+                            if canvas_is_dynamic {
+                                *scratch.saw_canvas = true;
+                            }
+                        }
                         display_list.push(DrawCommand::PopClip);
+                    } else if *caching == CanvasCaching::DynamicPerFrame {
+                        *scratch.saw_canvas = true;
                     }
                 }
                 NodeKind::View | NodeKind::ScrollView | NodeKind::Portal | NodeKind::Fragment => {}
@@ -1896,8 +2972,9 @@ impl PaintPass {
         let wants_scrollbar: bool = show_scrollbar
             && layout.get_overflow() == Overflow::Scroll
             && bounds.get_height() > 24.0;
-        let emit_clip: bool = clipped && (!raw_children.is_empty() || wants_scrollbar);
+        let emit_clip: bool = clipped && (child_count > 0 || wants_scrollbar);
         let clip_push_idx: usize = display_list.len();
+        let clip_saved_digest: (u64, u64) = display_list.snapshot_digest_state();
         if emit_clip {
             let bw: f32 = paint.get_border().get_width();
             let clip_rect: Rect = if bw > 0.0 {
@@ -1929,20 +3006,15 @@ impl PaintPass {
                 display_list.push(DrawCommand::PushClip(clip_rect));
             }
         }
-        if !raw_children.is_empty() {
+        if child_count > 0 {
             let raw_node_scroll: Point = node.layout_box.get_scroll_offset();
             let scroll_x_phys: f32 = (raw_node_scroll.get_x() * scale).round();
             let scroll_y_phys: f32 = (raw_node_scroll.get_y() * scale).round();
             let child_offset_phys: Point =
                 Point::new(total_off_x - scroll_x_phys, total_off_y - scroll_y_phys);
-            let needs_z_sort: bool = raw_children.len() > 1
-                && raw_children.iter().copied().any(|cid: NodeId| {
-                    tree.get_node(cid)
-                        .map(|c: &SceneNode| c.style_ref().layout.get_z_index() != 0)
-                        .unwrap_or(false)
-                });
+            let needs_z_sort: bool = child_count > 1 && tree.has_nonzero_z_child(node_id);
             if !needs_z_sort {
-                for child_id in raw_children.iter().copied() {
+                for child_id in tree.children_iter(node_id) {
                     Self::emit_node(
                         tree,
                         child_id,
@@ -1955,7 +3027,7 @@ impl PaintPass {
                 }
             } else {
                 let sort_start: usize = scratch.z_sort.len();
-                for (idx, cid) in raw_children.iter().copied().enumerate() {
+                for (idx, cid) in tree.children_iter(node_id).enumerate() {
                     if let Some(c) = tree.get_node(cid) {
                         scratch
                             .z_sort
@@ -2095,40 +3167,27 @@ impl PaintPass {
         }
         if emit_clip {
             if display_list.len() == clip_push_idx + 1 {
-                let _: Option<DrawCommand> = display_list.get_mut_commands().pop();
+                display_list.pop_empty_clip(clip_saved_digest);
             } else {
                 display_list.push(DrawCommand::PopClip);
             }
         }
         if let Some((cmd_start, slot_idx, geom_hash, style_text_hash)) = frag_capture
             && let Some(cache) = scratch.fragments.as_deref_mut()
-            && let Some(slot_ref) = cache.slots.get_mut(slot_idx)
         {
             let cmd_slice: &[DrawCommand] = &display_list.get_commands()[cmd_start..];
-            cache.fragment_misses = cache.fragment_misses.wrapping_add(1);
-            if let Some(existing) = slot_ref.as_mut() {
-                if existing.node_id != node_id {
-                    cache.fragment_evictions = cache.fragment_evictions.wrapping_add(1);
-                }
-                existing.node_id = node_id;
-                existing.scale_bits = scale.to_bits();
-                existing.opacity_bits = parent_opacity.to_bits();
-                existing.offset_phys = offset_phys;
-                existing.geom_hash = geom_hash;
-                existing.style_text_hash = style_text_hash;
-                existing.commands.clear();
-                existing.commands.extend_from_slice(cmd_slice);
-            } else {
-                *slot_ref = Some(RetainedPaintFragment {
+            cache.capture_fragment(
+                slot_idx,
+                (
                     node_id,
-                    scale_bits: scale.to_bits(),
-                    opacity_bits: parent_opacity.to_bits(),
+                    phys_scale_milli,
+                    parent_opacity.to_bits(),
                     offset_phys,
                     geom_hash,
                     style_text_hash,
-                    commands: cmd_slice.to_vec(),
-                });
-            }
+                ),
+                cmd_slice,
+            );
         }
     }
 }

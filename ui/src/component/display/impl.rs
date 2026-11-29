@@ -15,16 +15,15 @@ impl EuvTone {
     #[inline(always)]
     #[must_use]
     pub fn colors(&self, palette: ThemePalette) -> (Color, Color) {
-        match *self {
-            Self::Neutral => (palette.get_secondary(), palette.get_secondary_foreground()),
-            Self::Primary => (palette.get_primary(), palette.get_primary_foreground()),
-            Self::Success => (palette.get_success(), palette.get_success_foreground()),
-            Self::Warning => (palette.get_warning(), palette.get_warning_foreground()),
-            Self::Destructive => (
-                palette.get_destructive(),
-                palette.get_destructive_foreground(),
-            ),
-        }
+        let role: SurfaceRole = match *self {
+            Self::Neutral => SurfaceRole::Secondary,
+            Self::Primary => SurfaceRole::Primary,
+            Self::Success => SurfaceRole::Success,
+            Self::Warning => SurfaceRole::Warning,
+            Self::Destructive => SurfaceRole::Destructive,
+        };
+        let surface: SurfaceColors = palette.surface(role);
+        (surface.get_bg(), surface.get_fg())
     }
 }
 
@@ -62,7 +61,7 @@ impl EuvBadge {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let (bg, fg): (Color, Color) = self.get_tone().colors(p);
@@ -79,8 +78,11 @@ impl EuvBadge {
         row_st
             .get_mut_paint()
             .set_background(Some(bg))
-            .set_border(Border::new(1.0, p.get_border().with_alpha(72)))
-            .set_radius(CornerRadius::all(g.get_radius_sm().max(0.0)));
+            .set_border(Border::new(
+                g.get_border_width(),
+                p.get_border().with_alpha(72),
+            ))
+            .set_radius(CornerRadius::all(RADIUS_PILL));
         let mut txt_st: Style = Style::default();
         txt_st
             .get_mut_text()
@@ -135,11 +137,12 @@ impl EuvAlert {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let is_selectable: bool = self.get_selectable();
         let (accent, _): (Color, Color) = self.get_tone().colors(p);
+        let muted_surface: SurfaceColors = p.surface(SurfaceRole::Muted);
         let border_col: Color = match self.get_tone() {
             EuvTone::Primary | EuvTone::Neutral => p.get_border(),
             _ => accent.with_alpha(152),
@@ -158,7 +161,7 @@ impl EuvAlert {
             .set_overflow(Overflow::Hidden);
         col_st
             .get_mut_paint()
-            .set_background(Some(p.get_muted()))
+            .set_background(Some(muted_surface.get_bg()))
             .set_border(Border::new(g.get_border_width().max(0.0), border_col))
             .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)));
         let mut title_st: Style = Style::default();
@@ -167,7 +170,7 @@ impl EuvAlert {
             .get_mut_text()
             .set_font_size(14.0)
             .set_weight(FontWeight::SemiBold)
-            .set_color(p.get_foreground());
+            .set_color(muted_surface.get_fg());
         let mut desc_st: Style = Style::default();
         desc_st.get_mut_layout().set_width(Length::Percent(100.0));
         desc_st
@@ -212,6 +215,10 @@ impl EuvProgress {
 impl EuvProgress {
     /// Renders `EuvProgress` into the ambient framework-managed `Context`.
     ///
+    /// Track and fill share `RADIUS_PILL` with crisp, fringe-free end caps: `pct <= 0.001` renders track only,
+    /// `pct >= 0.999` renders fill only, and intermediate percentages paint non-overlapping clipped pill halves
+    /// while always reading live theme tokens.
+    ///
     /// # Arguments
     ///
     /// - `&Self` - Component descriptor reference.
@@ -220,44 +227,90 @@ impl EuvProgress {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
+        let base_tokens: ThemeTokens = self.get_tokens();
         let h: f32 = if self.get_height() > 0.0 {
             self.get_height().max(4.0)
         } else {
             8.0
         };
-        let pct: f32 = self.get_value().clamp(0.0, 1.0) * 100.0;
-        let radius: CornerRadius = CornerRadius::all((h * 0.5).max(0.0));
-        let mut track_st: Style = Style::default();
-        track_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(h))
-            .set_overflow(Overflow::Hidden);
-        track_st
-            .get_mut_paint()
-            .set_background(Some(p.get_secondary()))
-            .set_radius(radius);
-        let mut fill_st: Style = Style::default();
-        fill_st
-            .get_mut_layout()
-            .set_width(Length::Percent(pct))
-            .set_height(Length::Percent(100.0));
-        fill_st
-            .get_mut_paint()
-            .set_background(Some(p.get_primary()))
-            .set_radius(radius);
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                let track: NodeId = tree.create_view(track_st);
-                let fill: NodeId = tree.create_view(fill_st);
-                tree.append_child(track, fill);
-                track
-            },
-            NodeId::default(),
-        )
+        let frac: f32 = self.get_value().clamp(0.0, 1.0);
+        let paint_progress = move |bounds: Rect, dl: &mut DisplayList| {
+            let p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+            let pill: CornerRadius = CornerRadius::all(RADIUS_PILL);
+            if frac <= 0.001 {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: p.get_secondary(),
+                    radius: pill,
+                    border: Border::default(),
+                });
+                return;
+            }
+            if frac >= 0.999 {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: p.get_primary(),
+                    radius: pill,
+                    border: Border::default(),
+                });
+                return;
+            }
+            let total_w: f32 = bounds.get_width();
+            let split_w: f32 = (total_w * frac).round().clamp(0.0, total_w);
+            if split_w <= 0.0 {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: p.get_secondary(),
+                    radius: pill,
+                    border: Border::default(),
+                });
+                return;
+            }
+            if split_w >= total_w {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: p.get_primary(),
+                    radius: pill,
+                    border: Border::default(),
+                });
+                return;
+            }
+            let x: f32 = bounds.get_x();
+            let y: f32 = bounds.get_y();
+            let track_h: f32 = bounds.get_height();
+            dl.push(DrawCommand::PushClip(Rect::new(x, y, split_w, track_h)));
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: bounds,
+                color: p.get_primary(),
+                radius: pill,
+                border: Border::default(),
+            });
+            dl.push(DrawCommand::PopClip);
+            dl.push(DrawCommand::PushClip(Rect::new(
+                x + split_w,
+                y,
+                (total_w - split_w).max(0.0),
+                track_h,
+            )));
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: bounds,
+                color: p.get_secondary(),
+                radius: pill,
+                border: Border::default(),
+            });
+            dl.push(DrawCommand::PopClip);
+        };
+        view! {
+            canvas {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(h)
+                    radius: RADIUS_PILL
+                    overflow: Overflow::Hidden
+                }
+                painter: paint_progress
+            }
+        }
     }
 }
 
@@ -386,8 +439,9 @@ impl EuvVirtualList {
         F: FnMut(usize) -> NodeId + 'static,
     {
         let mut ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
-        let g: ThemeGeometry = self.get_tokens().get_geometry();
+        let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let p: ThemePalette = live_tok.get_palette();
+        let g: ThemeGeometry = live_tok.get_geometry();
         let scroll_sig: Signal<f32> = self.get_scroll_y();
         let total_items: usize = self.get_total_items();
         let overscan: usize = if self.get_overscan() == 0 {
@@ -396,9 +450,10 @@ impl EuvVirtualList {
             self.get_overscan()
         };
         let view_h: f32 = self.resolved_viewport_height().max(1.0);
-        let builder_cell: Rc<RefCell<VirtualRowBuilder>> =
-            Rc::new(RefCell::new(Box::new(row_builder)));
-        let builder_for_effect: Rc<RefCell<VirtualRowBuilder>> = Rc::clone(&builder_cell);
+        let builder_cell: Rc<RefCell<dyn FnMut(usize) -> NodeId + 'static>> =
+            Rc::new(RefCell::new(row_builder));
+        let builder_for_effect: Rc<RefCell<dyn FnMut(usize) -> NodeId + 'static>> =
+            Rc::clone(&builder_cell);
         let border_w: f32 = g.get_border_width();
         let inner_view_h: f32 = (view_h - border_w * 2.0).max(1.0);
         let item_h: f32 = self.get_item_height().max(1.0);
@@ -438,11 +493,12 @@ impl EuvVirtualList {
         let scene_for_handle: SceneHandle = scene_for_rows.clone();
         let ctx_for_rows: Context = ctx.clone();
         let ctx_for_handle: Context = ctx.clone();
-        let window: VirtualRowWindow = Rc::new(RefCell::new(VecDeque::new()));
-        let window_effect: VirtualRowWindow = Rc::clone(&window);
-        let window_handle: VirtualRowWindow = Rc::clone(&window);
+        let window: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> =
+            Rc::new(RefCell::new(VecDeque::new()));
+        let window_effect: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
+        let window_handle: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
         let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let window_cleanup: VirtualRowWindow = Rc::clone(&window);
+            let window_cleanup: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
             on_cleanup(move || {
                 if let Ok(mut guard) = window_cleanup.try_borrow_mut() {
                     while let Some((_, row_scope, _)) = guard.pop_front() {
@@ -559,14 +615,11 @@ impl EuvVirtualList {
                 }
                 next_children.clear();
                 next_children.reserve(new_end.saturating_sub(new_start));
-                let mut newly_attached: Vec<NodeId> = Vec::with_capacity(prefix_len + suffix_len);
                 if let Ok(mut guard) = window_effect.try_borrow_mut() {
                     for entry in built_prefix.drain(..).rev() {
-                        newly_attached.push(entry.2);
                         guard.push_front(entry);
                     }
                     for entry in built_suffix.drain(..) {
-                        newly_attached.push(entry.2);
                         guard.push_back(entry);
                     }
                     for &(_, _, node_id) in guard.iter() {
@@ -580,16 +633,8 @@ impl EuvVirtualList {
                         for old_node in retired_nodes.drain(..) {
                             tree.dispose_subtree(old_node);
                         }
-                        for new_node in newly_attached.iter().copied() {
-                            if let Some(child_node) = tree.get_node_mut(new_node) {
-                                child_node.set_parent(Some(rows_host));
-                            }
-                        }
-                        if let Some(host_node) = tree.get_node_mut(rows_host) {
-                            let kids: &mut Vec<NodeId> = host_node.get_mut_children();
-                            kids.clear();
-                            kids.extend_from_slice(next_children.as_slice());
-                        }
+                        let _: bool =
+                            tree.set_children_detached(rows_host, next_children.as_slice());
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
                         tree.mark_dirty(rows_host, dirty_l | dirty_c);
@@ -631,6 +676,232 @@ impl EuvVirtualList {
         F: FnMut(usize) -> NodeId + 'static,
     {
         self.mount_with_handle(row_builder).root()
+    }
+
+    /// Mounts a zero-allocation pooled virtual list that recycles mounted row subtrees and rebinds them in place on scroll.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Virtual list configuration.
+    /// - `Init` - Factory constructing one reusable row subtree `(row_root, row_state)` per pool slot.
+    /// - `Bind` - In-place binder updating a recycled row's `row_state` for a new item index inside `SceneTree`.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted reactive scroll viewport handle.
+    pub fn mount_pooled<S, Init, Bind>(&self, mut create_row: Init, mut bind_row: Bind) -> NodeId
+    where
+        S: 'static,
+        Init: FnMut() -> (NodeId, S) + 'static,
+        Bind: FnMut(&mut S, usize, &mut SceneTree) + 'static,
+    {
+        let mut ctx: Context = current_context();
+        let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let p: ThemePalette = live_tok.get_palette();
+        let g: ThemeGeometry = live_tok.get_geometry();
+        let scroll_sig: Signal<f32> = self.get_scroll_y();
+        let total_items: usize = self.get_total_items();
+        let overscan: usize = if self.get_overscan() == 0 {
+            3
+        } else {
+            self.get_overscan()
+        };
+        let view_h: f32 = self.resolved_viewport_height().max(1.0);
+        let border_w: f32 = g.get_border_width();
+        let inner_view_h: f32 = (view_h - border_w * 2.0).max(1.0);
+        let item_h: f32 = self.get_item_height().max(1.0);
+        let vis_count: usize = (view_h / item_h).ceil() as usize;
+        let total_h: f32 = (total_items as f32) * item_h;
+        let max_scroll: f32 = (total_h - inner_view_h).max(0.0);
+        let max_scroll_range: f32 = self.max_scroll_y();
+        let on_vlist_scroll = move |ev: &UiEvent| {
+            if let UiEventKind::Scroll(delta) = ev.get_kind() {
+                let next: f32 = (scroll_sig.get_untracked() + delta.get_y()).clamp(0.0, max_scroll);
+                let _: bool = scroll_sig.set_if_changed(next);
+            }
+        };
+        let container: NodeId = view! {
+            scroll {
+                style: {
+                    Style::default().column()
+                    width: Length::Percent(100.0)
+                    height: Length::Px(view_h)
+                    background: p.get_card()
+                    border: (border_w, p.get_border())
+                    radius: g.get_radius_md()
+                }
+                on_scroll: on_vlist_scroll
+            }
+        };
+        let mut rows_host_style: Style = Style::default();
+        rows_host_style
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Percent(100.0));
+        let rows_host: NodeId = ctx.view(rows_host_style);
+        ctx.append(container, rows_host);
+        let init_scroll: f32 = scroll_sig.get_untracked().clamp(0.0, max_scroll);
+        ctx.set_virtual_scroll(container, init_scroll, total_h);
+        let _: usize = overscan;
+        let max_pool_slots: usize = vis_count.saturating_add(1).min(total_items);
+        let spare_pool_rc: Rc<RefCell<Vec<(NodeId, S)>>> =
+            Rc::new(RefCell::new(Vec::with_capacity(max_pool_slots)));
+        untracked(|| {
+            with_context(ctx.clone(), || {
+                let mut pool_guard: RefMut<'_, Vec<(NodeId, S)>> = spare_pool_rc.borrow_mut();
+                for _ in 0..max_pool_slots {
+                    pool_guard.push(create_row());
+                }
+            });
+        });
+        let scene_for_rows: SceneHandle = ctx.get_scene().clone();
+        let scene_for_cleanup: SceneHandle = ctx.get_scene().clone();
+        let spare_for_cleanup: Rc<RefCell<Vec<(NodeId, S)>>> = Rc::clone(&spare_pool_rc);
+        let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            on_cleanup(move || {
+                let detached: Vec<(NodeId, S)> = take(&mut *spare_for_cleanup.borrow_mut());
+                if !detached.is_empty() {
+                    scene_for_cleanup.with_write(
+                        |tree: &mut SceneTree| {
+                            for (node_id, _) in detached.into_iter() {
+                                tree.dispose_subtree(node_id);
+                            }
+                        },
+                        (),
+                    );
+                }
+            });
+            let mut active_window: VecDeque<(usize, NodeId, S)> =
+                VecDeque::with_capacity(max_pool_slots);
+            let mut next_children: Vec<NodeId> = Vec::with_capacity(max_pool_slots);
+            let mut current_range: (usize, usize) = (0, 0);
+            let mut initialized: bool = false;
+            Effect::new(move || {
+                let raw_scroll: f32 = scroll_sig.get();
+                let cur_scroll: f32 = raw_scroll.clamp(0.0, max_scroll);
+                let (new_start, new_end): (usize, usize) = if total_items == 0 {
+                    (0, 0)
+                } else {
+                    let clamped_for_range: f32 = raw_scroll.clamp(0.0, max_scroll_range);
+                    let first_vis: usize = (clamped_for_range / item_h).floor() as usize;
+                    let start: usize = first_vis.min(total_items.saturating_sub(max_pool_slots));
+                    let end: usize = start.saturating_add(max_pool_slots).min(total_items);
+                    (start, end)
+                };
+                let local_scroll_y: f32 = (cur_scroll - (new_start as f32) * item_h).max(0.0);
+                if initialized && (new_start, new_end) == current_range {
+                    scene_for_rows.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_virtual_scroll(container, cur_scroll, total_h);
+                            tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
+                        },
+                        (),
+                    );
+                    return;
+                }
+                let (old_start, old_end): (usize, usize) = current_range;
+                let new_len: usize = new_end.saturating_sub(new_start);
+                if initialized && new_len == active_window.len() {
+                    current_range = (new_start, new_end);
+                    scene_for_rows.with_write(
+                        |tree: &mut SceneTree| {
+                            for (entry, idx) in active_window.iter_mut().zip(new_start..new_end) {
+                                if entry.0 != idx {
+                                    entry.0 = idx;
+                                    bind_row(&mut entry.2, idx, tree);
+                                }
+                            }
+                            tree.set_virtual_scroll(container, cur_scroll, total_h);
+                            tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
+                        },
+                        (),
+                    );
+                    return;
+                }
+                let has_overlap: bool = initialized
+                    && old_start < old_end
+                    && new_start < new_end
+                    && new_start < old_end
+                    && old_start < new_end;
+                let (prefix_start, prefix_end, suffix_start, suffix_end): (
+                    usize,
+                    usize,
+                    usize,
+                    usize,
+                ) = {
+                    let Ok(mut spare_pool) = spare_pool_rc.try_borrow_mut() else {
+                        return;
+                    };
+                    if has_overlap {
+                        while let Some(&(idx, _, _)) = active_window.front() {
+                            if idx < new_start {
+                                if let Some((_, node_id, state)) = active_window.pop_front() {
+                                    spare_pool.push((node_id, state));
+                                }
+                            } else {
+                                break;
+                            }
+                        }
+                        while let Some(&(idx, _, _)) = active_window.back() {
+                            if idx >= new_end {
+                                if let Some((_, node_id, state)) = active_window.pop_back() {
+                                    spare_pool.push((node_id, state));
+                                }
+                            } else {
+                                break;
+                            }
+                        }
+                        let keep_start: usize = old_start.max(new_start);
+                        let keep_end: usize = old_end.min(new_end);
+                        (new_start, keep_start, keep_end, new_end)
+                    } else {
+                        while let Some((_, node_id, state)) = active_window.pop_front() {
+                            spare_pool.push((node_id, state));
+                        }
+                        (new_start, new_end, new_end, new_end)
+                    }
+                };
+                current_range = (new_start, new_end);
+                initialized = true;
+                scene_for_rows.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Ok(mut spare_pool) = spare_pool_rc.try_borrow_mut() {
+                            for idx in (prefix_start..prefix_end).rev() {
+                                if let Some((node_id, mut state)) = spare_pool.pop() {
+                                    bind_row(&mut state, idx, tree);
+                                    active_window.push_front((idx, node_id, state));
+                                }
+                            }
+                            for idx in suffix_start..suffix_end {
+                                if let Some((node_id, mut state)) = spare_pool.pop() {
+                                    bind_row(&mut state, idx, tree);
+                                    active_window.push_back((idx, node_id, state));
+                                }
+                            }
+                        }
+                        next_children.clear();
+                        for &(_, node_id, _) in active_window.iter() {
+                            next_children.push(node_id);
+                        }
+                        let _: bool =
+                            tree.set_children_detached(rows_host, next_children.as_slice());
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
+                        tree.mark_dirty(rows_host, dirty_l | dirty_c);
+                        tree.set_virtual_scroll(container, cur_scroll, total_h);
+                        tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(container, vlist_scope);
+            },
+            (),
+        );
+        container
     }
 }
 
@@ -739,12 +1010,11 @@ impl EuvVirtualListHandle {
         };
         let built_opt: Option<(Scope, NodeId)> = untracked(|| {
             with_context(ctx.clone(), || {
-                builder
-                    .try_borrow_mut()
-                    .ok()
-                    .map(|mut build_row: RefMut<'_, VirtualRowBuilder>| {
+                builder.try_borrow_mut().ok().map(
+                    |mut build_row: RefMut<'_, dyn FnMut(usize) -> NodeId + 'static>| {
                         Scope::run(|_: Scope| build_row(index))
-                    })
+                    },
+                )
             })
         });
         let Some((new_scope, new_node)) = built_opt else {
@@ -775,15 +1045,7 @@ impl EuvVirtualListHandle {
         let host_id: NodeId = *rows_host;
         scene.with_write(
             |tree: &mut SceneTree| {
-                if let Some(child_node) = tree.get_node_mut(new_node) {
-                    child_node.set_parent(Some(host_id));
-                }
-                if let Some(host_node) = tree.get_node_mut(host_id) {
-                    let kids: &mut Vec<NodeId> = host_node.get_mut_children();
-                    if let Some(slot_ref) = kids.get_mut(slot) {
-                        *slot_ref = new_node;
-                    }
-                }
+                let _: bool = tree.replace_child(host_id, old_node, new_node);
                 tree.dispose_subtree(old_node);
                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                 let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
@@ -795,11 +1057,330 @@ impl EuvVirtualListHandle {
     }
 }
 
+/// Internal table grid and fullscreen modal builders for `EuvTable`.
+impl EuvTable {
+    /// Builds the dynamically sized unclipped table grid node tree directly inside `tree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable retained scene tree.
+    /// - `&[String]` - Ordered column header labels.
+    /// - `&[Vec<String>]` - Matrix of row cell strings.
+    /// - `&[f32]` - Precomputed per-column natural widths in logical pixels.
+    /// - `f32` - Total natural width across all columns in logical pixels.
+    /// - `ThemeTokens` - Active design tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted table inner column root handle.
+    fn mount_table_grid_in_tree(
+        tree: &mut SceneTree,
+        headers: &[String],
+        rows: &[Vec<String>],
+        col_widths: &[f32],
+        total_w: f32,
+        tokens: ThemeTokens,
+    ) -> NodeId {
+        let p: ThemePalette = tokens.get_palette();
+        let g: ThemeGeometry = tokens.get_geometry();
+        let col_count: usize = col_widths.len();
+        let safe_total_w: f32 = total_w.max(1.0);
+        let border_h: f32 = g.get_border_width().max(1.0);
+        let mut inner_col_st: Style = Style::default();
+        inner_col_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_min_width(Length::Px(safe_total_w))
+            .set_width(Length::Percent(100.0))
+            .set_flex_shrink(0.0);
+        let inner_col: NodeId = tree.create_view(inner_col_st);
+        let mut head_row_st: Style = Style::default();
+        head_row_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_width(Length::Percent(100.0))
+            .set_align_items(AlignItems::Stretch)
+            .set_overflow(Overflow::Hidden);
+        head_row_st
+            .get_mut_paint()
+            .set_background(Some(p.get_muted()));
+        let head_row: NodeId = tree.create_view(head_row_st);
+        let mut hdr_txt_st: Style = Style::default();
+        hdr_txt_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0));
+        hdr_txt_st
+            .get_mut_text()
+            .set_font_size(TABLE_HEADER_FONT_SIZE)
+            .set_weight(FontWeight::SemiBold)
+            .set_color(p.get_muted_foreground())
+            .set_overflow(TextOverflow::Wrap);
+        let mut body_txt_st: Style = Style::default();
+        body_txt_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0));
+        body_txt_st
+            .get_mut_text()
+            .set_font_size(TABLE_BODY_FONT_SIZE)
+            .set_color(p.get_foreground())
+            .set_overflow(TextOverflow::Wrap);
+        let mut cell_styles: Vec<Style> = Vec::with_capacity(col_count);
+        for &cw in col_widths.iter() {
+            let pct: f32 = (cw / safe_total_w) * 100.0;
+            let mut st: Style = Style::default();
+            st.get_mut_layout()
+                .set_flex_direction(FlexDirection::Row)
+                .set_width(Length::Percent(pct))
+                .set_min_width(Length::Px(cw))
+                .set_flex_shrink(0.0)
+                .set_align_items(AlignItems::Center)
+                .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                .set_overflow(Overflow::Hidden);
+            cell_styles.push(st);
+        }
+        let mut cell_buf: Vec<NodeId> = Vec::with_capacity(col_count);
+        for (ci, &cell_style) in cell_styles.iter().enumerate() {
+            let label: &str = headers.get(ci).map(String::as_str).unwrap_or("");
+            let cell_node: NodeId = tree.create_view(cell_style);
+            let txt_node: NodeId = tree.create_text(label.to_string(), hdr_txt_st);
+            tree.append_child(cell_node, txt_node);
+            cell_buf.push(cell_node);
+        }
+        if !cell_buf.is_empty() {
+            tree.append_children(head_row, &cell_buf);
+        }
+        let mut div_st: Style = Style::default();
+        div_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_height(Length::Px(border_h));
+        div_st.get_mut_paint().set_background(Some(p.get_border()));
+        let mut data_row_st: Style = Style::default();
+        data_row_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_width(Length::Percent(100.0))
+            .set_align_items(AlignItems::Stretch)
+            .set_overflow(Overflow::Hidden);
+        let even_bg: Color = p.get_card();
+        let odd_bg: Color = p.get_muted().with_alpha(96);
+        let mut all_rows: Vec<NodeId> = Vec::with_capacity(rows.len() * 2 + 1);
+        all_rows.push(head_row);
+        for (ri, row_cells) in rows.iter().enumerate() {
+            let div_node: NodeId = tree.create_view(div_st);
+            let mut row_st: Style = data_row_st;
+            row_st
+                .get_mut_paint()
+                .set_background(Some(if ri % 2 == 1 { odd_bg } else { even_bg }));
+            let row_node: NodeId = tree.create_view(row_st);
+            cell_buf.clear();
+            for (ci, &cell_style) in cell_styles.iter().enumerate() {
+                let cell_str: &str = row_cells.get(ci).map(String::as_str).unwrap_or("");
+                let cell_node: NodeId = tree.create_view(cell_style);
+                let txt_node: NodeId = tree.create_text(cell_str.to_string(), body_txt_st);
+                tree.append_child(cell_node, txt_node);
+                cell_buf.push(cell_node);
+            }
+            if !cell_buf.is_empty() {
+                tree.append_children(row_node, &cell_buf);
+            }
+            all_rows.push(div_node);
+            all_rows.push(row_node);
+        }
+        tree.append_children(inner_col, &all_rows);
+        inner_col
+    }
+
+    /// Mounts the full-viewport 2D scrollable fullscreen modal card for `EuvTable` on demand.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Active build context.
+    /// - `ThemeTokens` - Fallback design tokens resolved against live ambient theme.
+    /// - `&[String]` - Ordered column header labels.
+    /// - `&[Vec<String>]` - Matrix of row cell strings.
+    /// - `&[f32]` - Precomputed per-column natural widths in logical pixels.
+    /// - `f32` - Total natural width across all columns in logical pixels.
+    /// - `Signal<bool>` - Reactive fullscreen open state signal.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted fullscreen modal card root handle.
+    fn mount_fullscreen_modal_card(
+        ctx: &Context,
+        tokens: ThemeTokens,
+        headers: &[String],
+        rows: &[Vec<String>],
+        col_widths: &[f32],
+        total_w: f32,
+        fs_open: Signal<bool>,
+    ) -> NodeId {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_p: ThemePalette = live_tok.get_palette();
+        let live_g: ThemeGeometry = live_tok.get_geometry();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+        let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+        let summary_text: String = format!(
+            "{TABLE_HEADER_TITLE} · {} cols × {} rows",
+            col_widths.len(),
+            rows.len()
+        );
+        let grid_node: NodeId = ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                Self::mount_table_grid_in_tree(tree, headers, rows, col_widths, total_w, live_tok)
+            },
+            NodeId::default(),
+        );
+        let on_close_click = move |_: &UiEvent| {
+            let _: bool = fs_open.set_if_changed(false);
+        };
+        let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            let close_fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
+            draw_euv_icon(EuvIconName::Close, bounds, dl, close_fg);
+        };
+        let close_btn_sz: f32 = live_g.get_control_sm();
+        let mut top_bar_node: NodeId = NodeId::default();
+        let mut body_scroll_node: NodeId = NodeId::default();
+        let card: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    margin: Edges::all(0.0)
+                    padding: Edges::all(0.0)
+                    background: live_p.get_card()
+                    radius: 0.0
+                    overflow: Overflow::Hidden
+                    stop_scroll_propagation: true
+                    stop_event_propagation: true
+                }
+                row {
+                    node_ref: top_bar_node
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::new(
+                            SPACE_SM + init_safe.get_top(),
+                            SPACE_MD + init_safe.get_right(),
+                            SPACE_SM,
+                            SPACE_MD + init_safe.get_left()
+                        )
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                        background: live_p.get_muted()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: live_p.get_foreground()
+                            text_overflow: TextOverflow::Ellipsis
+                        }
+                        { summary_text }
+                    }
+                    row {
+                        style: {
+                            width: Length::Px(close_btn_sz)
+                            height: Length::Px(close_btn_sz)
+                            flex_shrink: 0.0
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            background: live_p.get_card()
+                            border: (live_g.get_border_width(), live_p.get_border())
+                            radius: live_g.get_radius_sm()
+                            overflow: Overflow::Hidden
+                            cursor: CursorIcon::Pointer
+                        }
+                        role: A11yRole::Button
+                        a11y_label: TABLE_BTN_CLOSE.to_string()
+                        on_click: on_close_click
+                        canvas {
+                            style: {
+                                width: Length::Px(14.0)
+                                height: Length::Px(14.0)
+                            }
+                            painter: paint_close_icon
+                        }
+                    }
+                }
+                view {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(live_g.get_border_width().max(1.0))
+                        background: live_p.get_border()
+                    }
+                }
+                scroll {
+                    node_ref: body_scroll_node
+                    style: {
+                        Style::default().column()
+                        flex_grow: 1.0
+                        flex_shrink: 1.0
+                        min_height: Length::Px(0.0)
+                        width: Length::Percent(100.0)
+                        align: AlignItems::Start
+                        padding: Edges::new(
+                            SPACE_MD,
+                            SPACE_MD + init_safe.get_right(),
+                            SPACE_MD + init_safe.get_bottom(),
+                            SPACE_MD + init_safe.get_left()
+                        )
+                        stop_scroll_propagation: true
+                    }
+                    { grid_node }
+                }
+            }
+        };
+        let handle_safe: SceneHandle = ctx.get_scene().clone();
+        let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let safe: SafeAreaInsets = safe_sig.get();
+                handle_safe.with_write(
+                    |tree: &mut SceneTree| {
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        if let Some(n) = tree.get_node_mut(top_bar_node) {
+                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
+                                SPACE_SM + safe.get_top(),
+                                SPACE_MD + safe.get_right(),
+                                SPACE_SM,
+                                SPACE_MD + safe.get_left(),
+                            ));
+                            tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(body_scroll_node) {
+                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
+                                SPACE_MD,
+                                SPACE_MD + safe.get_right(),
+                                SPACE_MD + safe.get_bottom(),
+                                SPACE_MD + safe.get_left(),
+                            ));
+                            tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(card, safe_scope);
+            },
+            (),
+        );
+        card
+    }
+}
+
 /// Declarative `#[component]` implementation for `EuvTable`.
 #[component]
 /// Inherent implementation of [`EuvTable`].
 impl EuvTable {
-    /// Renders `EuvTable` into the ambient framework-managed `Context`.
+    /// Renders `EuvTable` into the ambient framework-managed `Context` with dynamic unclipped column widths, 2D scrolling, and a fullscreen modal view.
     ///
     /// # Arguments
     ///
@@ -809,83 +1390,285 @@ impl EuvTable {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let tokens: ThemeTokens = self.get_tokens();
+        let ctx: Context = current_context();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let Self { headers, rows, .. } = self;
-        view! {
-            column {
-                style: {
-                    width: Length::Percent(100.0)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                }
-                row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                        background: p.get_muted()
-                        gap: SPACE_SM
+        let (col_widths, total_w): (Vec<f32>, f32) = compute_table_column_widths(
+            headers,
+            rows,
+            TABLE_HEADER_FONT_SIZE,
+            TABLE_BODY_FONT_SIZE,
+        );
+        let summary_text: String = format!(
+            "{TABLE_HEADER_TITLE} · {} cols × {} rows",
+            col_widths.len(),
+            rows.len()
+        );
+        let headers_rc: Rc<[String]> = Rc::from(headers.as_slice());
+        let rows_rc: Rc<[Vec<String>]> = Rc::from(rows.as_slice());
+        let col_widths_rc: Rc<[f32]> = Rc::from(col_widths.as_slice());
+        let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+        let radius_md: CornerRadius = CornerRadius::all(g.get_radius_md().max(0.0));
+        let radius_sm: CornerRadius = CornerRadius::all(g.get_radius_sm().max(0.0));
+        let border_w: f32 = g.get_border_width().max(1.0);
+        let ctrl_sm: f32 = g.get_control_sm();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let mut root_st: Style = Style::default();
+                root_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_width(Length::Percent(100.0))
+                    .set_overflow(Overflow::Hidden);
+                root_st
+                    .get_mut_paint()
+                    .set_background(Some(p.get_card()))
+                    .set_border(Border::new(g.get_border_width(), p.get_border()))
+                    .set_radius(radius_md);
+                let root: NodeId = tree.create_view(root_st);
+                let mut toolbar_st: Style = Style::default().selectable(false);
+                toolbar_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Row)
+                    .set_width(Length::Percent(100.0))
+                    .set_padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                    .set_justify_content(JustifyContent::SpaceBetween)
+                    .set_align_items(AlignItems::Center)
+                    .set_row_gap(SPACE_SM)
+                    .set_column_gap(SPACE_SM)
+                    .set_overflow(Overflow::Hidden);
+                toolbar_st
+                    .get_mut_paint()
+                    .set_background(Some(p.get_muted()));
+                let toolbar_row: NodeId = tree.create_view(toolbar_st);
+                let mut title_st: Style = Style::default();
+                title_st
+                    .get_mut_layout()
+                    .set_flex_grow(1.0)
+                    .set_flex_shrink(1.0)
+                    .set_min_width(Length::Px(0.0));
+                title_st
+                    .get_mut_text()
+                    .set_font_size(11.5)
+                    .set_weight(FontWeight::SemiBold)
+                    .set_color(p.get_muted_foreground())
+                    .set_overflow(TextOverflow::Ellipsis);
+                let title_node: NodeId = tree.create_text(summary_text, title_st);
+                let mut fs_btn_st: Style = Style::default();
+                fs_btn_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Row)
+                    .set_width(Length::Px(ctrl_sm))
+                    .set_height(Length::Px(ctrl_sm))
+                    .set_flex_shrink(0.0)
+                    .set_justify_content(JustifyContent::Center)
+                    .set_align_items(AlignItems::Center)
+                    .set_overflow(Overflow::Hidden);
+                fs_btn_st
+                    .get_mut_paint()
+                    .set_background(Some(p.get_card()))
+                    .set_border(Border::new(g.get_border_width(), p.get_border()))
+                    .set_radius(radius_sm)
+                    .set_cursor(CursorIcon::Pointer);
+                let fs_btn: NodeId = tree.create_view(fs_btn_st);
+                let mut icon_st: Style = Style::default();
+                icon_st
+                    .get_mut_layout()
+                    .set_width(Length::Px(13.0))
+                    .set_height(Length::Px(13.0));
+                let paint_fs_icon: CanvasDrawCallback =
+                    Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
+                        let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+                        let fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
+                        draw_euv_icon(EuvIconName::Maximize, bounds, dl, fg);
+                    }));
+                let fs_icon: NodeId = tree.create_canvas(icon_st, paint_fs_icon);
+                tree.append_child(fs_btn, fs_icon);
+                tree.append_children(toolbar_row, &[title_node, fs_btn]);
+                let mut div_st: Style = Style::default();
+                div_st
+                    .get_mut_layout()
+                    .set_width(Length::Percent(100.0))
+                    .set_height(Length::Px(border_w));
+                div_st.get_mut_paint().set_background(Some(p.get_border()));
+                let div_node: NodeId = tree.create_view(div_st);
+                let mut scroll_st: Style = Style::default();
+                scroll_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_align_items(AlignItems::Start)
+                    .set_width(Length::Percent(100.0))
+                    .set_max_height(Length::Px(TABLE_INLINE_MAX_HEIGHT));
+                let scroll_node: NodeId = tree.create_scroll_view(scroll_st);
+                let grid_node: NodeId = Self::mount_table_grid_in_tree(
+                    tree,
+                    headers,
+                    rows,
+                    &col_widths,
+                    total_w,
+                    tokens,
+                );
+                tree.append_child(scroll_node, grid_node);
+                let mut portal_st: Style = Style::default();
+                portal_st
+                    .get_mut_layout()
+                    .set_display(Display::None)
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_position(Position::Fixed)
+                    .set_top(Some(0.0))
+                    .set_right(Some(0.0))
+                    .set_bottom(Some(0.0))
+                    .set_left(Some(0.0))
+                    .set_width(Length::Percent(100.0))
+                    .set_height(Length::Percent(100.0))
+                    .set_padding(Edges::all(0.0))
+                    .set_margin(Edges::all(0.0))
+                    .set_justify_content(JustifyContent::Start)
+                    .set_align_items(AlignItems::Stretch)
+                    .set_overflow(Overflow::Hidden)
+                    .set_z_index(Z_INDEX_FULLSCREEN);
+                portal_st
+                    .get_mut_paint()
+                    .set_background(Some(p.get_card()))
+                    .set_border(Border::default())
+                    .set_radius(CornerRadius::all(0.0))
+                    .set_pointer_events(PointerEvents::None)
+                    .set_stop_scroll_propagation(true)
+                    .set_stop_event_propagation(true);
+                let fs_portal: NodeId = tree.create_portal(portal_st);
+                let ctx_fs: Context = ctx.clone();
+                let headers_fs: Rc<[String]> = Rc::clone(&headers_rc);
+                let rows_fs: Rc<[Vec<String>]> = Rc::clone(&rows_rc);
+                let widths_fs: Rc<[f32]> = Rc::clone(&col_widths_rc);
+                let on_open_fs: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                    if let Some(sig) = fs_open_slot.get() {
+                        let _: bool = sig.set_if_changed(true);
+                        return;
                     }
-                    for h in headers.iter() {
-                        view {
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                overflow: Overflow::Hidden
+                    let fs_open: Signal<bool> = Signal::new(true);
+                    fs_open_slot.set(Some(fs_open));
+                    let handle_ov: SceneHandle = ctx_fs.get_scene().clone();
+                    let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+                    let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+                    let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+                    let ctx_build: Context = ctx_fs.clone();
+                    let headers_build: Rc<[String]> = Rc::clone(&headers_fs);
+                    let rows_build: Rc<[Vec<String>]> = Rc::clone(&rows_fs);
+                    let widths_build: Rc<[f32]> = Rc::clone(&widths_fs);
+                    let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                        on_cleanup(move || {
+                            if fs_cleanup.replace(false) {
+                                exit_fullscreen();
                             }
-                            text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 12.0
-                                    font_weight: FontWeight::SemiBold
-                                    color: p.get_muted_foreground()
-                                    text_overflow: TextOverflow::Ellipsis
-                                }
-                                { h.as_str() }
+                        });
+                        let _: Effect = EuvOverlayStack::bind_signal(
+                            fs_open,
+                            TABLE_FULLSCREEN_OVERLAY_NAME,
+                            Z_INDEX_FULLSCREEN,
+                        );
+                        Effect::new(move || {
+                            let is_open: bool = fs_open.get();
+                            if is_open == prev_open.replace(is_open) {
+                                return;
                             }
-                        }
-                    }
-                }
-                for row_cells in rows.iter() {
-                    view {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(g.get_border_width().max(1.0))
-                            background: p.get_border()
-                        }
-                    }
-                    row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                            gap: SPACE_SM
-                        }
-                        for cell_text in row_cells.iter() {
-                            view {
-                                style: {
-                                    flex_grow: 1.0
-                                    flex_shrink: 1.0
-                                    min_width: Length::Px(0.0)
-                                    overflow: Overflow::Hidden
+                            if is_open {
+                                if !fs_acquired.replace(true) {
+                                    enter_fullscreen();
                                 }
-                                text {
-                                    style: {
-                                        width: Length::Percent(100.0)
-                                        font_size: 13.0
-                                        color: p.get_foreground()
-                                        text_overflow: TextOverflow::Ellipsis
-                                    }
-                                    { cell_text.as_str() }
+                                let live_bg: Color =
+                                    live_tokens_untracked(base_tokens).get_palette().get_card();
+                                let modal_card: NodeId = with_context(ctx_build.clone(), || {
+                                    Self::mount_fullscreen_modal_card(
+                                        &ctx_build,
+                                        base_tokens,
+                                        &headers_build,
+                                        &rows_build,
+                                        &widths_build,
+                                        total_w,
+                                        fs_open,
+                                    )
+                                });
+                                handle_ov.with_write(
+                                    |t: &mut SceneTree| {
+                                        let from_op: f32 = t
+                                            .get_node(fs_portal)
+                                            .filter(|n: &&SceneNode| {
+                                                n.style_ref().get_layout().get_display()
+                                                    != Display::None
+                                            })
+                                            .map(|n: &SceneNode| {
+                                                n.style_ref().get_paint().get_opacity()
+                                            })
+                                            .unwrap_or(0.0);
+                                        t.cancel_subtree_transitions(fs_portal);
+                                        t.replace_children(fs_portal, vec![modal_card]);
+                                        if let Some(n) = t.get_node_mut(fs_portal) {
+                                            let st: &mut Style = n.get_mut_style();
+                                            st.get_mut_layout().set_display(Display::Flex);
+                                            st.get_mut_paint()
+                                                .set_background(Some(live_bg))
+                                                .set_pointer_events(PointerEvents::Auto)
+                                                .set_opacity(from_op)
+                                                .set_transform(Transform2D::default());
+                                        }
+                                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                        t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                        t.start_transition(NodeTransition::fade(
+                                            fs_portal, from_op, 1.0, 0.18, false,
+                                        ));
+                                    },
+                                    (),
+                                );
+                            } else {
+                                if fs_acquired.replace(false) {
+                                    exit_fullscreen();
                                 }
+                                handle_ov.with_write(
+                                    |t: &mut SceneTree| {
+                                        let cur_op: f32 = t
+                                            .get_node(fs_portal)
+                                            .map(|n: &SceneNode| {
+                                                n.style_ref().get_paint().get_opacity()
+                                            })
+                                            .unwrap_or(1.0);
+                                        t.cancel_subtree_transitions(fs_portal);
+                                        if let Some(n) = t.get_node_mut(fs_portal) {
+                                            n.get_mut_style()
+                                                .get_mut_paint()
+                                                .set_pointer_events(PointerEvents::None);
+                                        }
+                                        t.mark_dirty(fs_portal, DIRTY_PAINT);
+                                        t.start_transition(NodeTransition::fade(
+                                            fs_portal, cur_op, 0.0, 0.18, true,
+                                        ));
+                                    },
+                                    (),
+                                );
                             }
-                        }
-                    }
+                        })
+                    });
+                    ctx_fs.get_scene().with_write(
+                        |t: &mut SceneTree| {
+                            t.attach_scope(root, ov_scope);
+                        },
+                        (),
+                    );
+                }));
+                if let Some(node) = tree.get_node_mut(fs_btn) {
+                    node.get_mut_handlers().set_on_click(Some(on_open_fs));
+                    node.get_mut_interaction().set_focusable(true);
+                    *node.get_mut_a11y() = Some(A11yProps::new(
+                        A11yRole::Button,
+                        TABLE_BTN_FULLSCREEN.to_string(),
+                    ));
                 }
-            }
-        }
+                tree.append_children(root, &[toolbar_row, div_node, scroll_node, fs_portal]);
+                root
+            },
+            NodeId::default(),
+        )
     }
 }

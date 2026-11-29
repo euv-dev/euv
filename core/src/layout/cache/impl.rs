@@ -80,111 +80,401 @@ impl AvailableSpace {
         (self.get_origin_x() - incoming.get_origin_x()).abs() <= 0.001
             && (self.get_origin_y() - incoming.get_origin_y()).abs() <= 0.001
     }
+
+    /// Encodes `stretch_width` and `stretch_height` into Taffy-style `(known_w, known_h)` values (`NaN` when unstretched).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source available space.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Pair of `(known_w, known_h)` with `f32::NAN` sentinel for unstretched axes.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn known_dimensions(&self) -> (f32, f32) {
+        let known_w: f32 = if self.get_stretch_width() {
+            self.get_width()
+        } else {
+            f32::NAN
+        };
+        let known_h: f32 = if self.get_stretch_height() {
+            self.get_height()
+        } else {
+            f32::NAN
+        };
+        (known_w, known_h)
+    }
 }
 
-/// Bounded 2-way set-associative text measurement cache operations.
+/// Public read-only accessors for `SplitCacheStats`.
+impl SplitCacheStats {
+    /// Returns the number of O(1) measure cache hits in `SplitLayoutCache::measure_slots`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split cache diagnostics snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Measure cache hit count.
+    #[must_use]
+    #[inline(always)]
+    pub fn measure_hits(&self) -> u64 {
+        let Self { measure_hits, .. } = self;
+        *measure_hits
+    }
+
+    /// Returns the number of measure cache misses in `ComputeSize` mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split cache diagnostics snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Measure cache miss count.
+    #[must_use]
+    #[inline(always)]
+    pub fn measure_misses(&self) -> u64 {
+        let Self { measure_misses, .. } = self;
+        *measure_misses
+    }
+
+    /// Returns the number of O(1) final layout cache hits in `SplitLayoutCache::final_slots`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split cache diagnostics snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Final layout cache hit count.
+    #[must_use]
+    #[inline(always)]
+    pub fn final_hits(&self) -> u64 {
+        let Self { final_hits, .. } = self;
+        *final_hits
+    }
+
+    /// Returns the number of final layout cache misses in `PerformLayout` mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split cache diagnostics snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Final layout cache miss count.
+    #[must_use]
+    #[inline(always)]
+    pub fn final_misses(&self) -> u64 {
+        let Self { final_misses, .. } = self;
+        *final_misses
+    }
+
+    /// Returns the number of `Display::None` subtrees short-circuited in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split cache diagnostics snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - `Display::None` O(1) skip count.
+    #[must_use]
+    #[inline(always)]
+    pub fn display_none_skips(&self) -> u64 {
+        let Self {
+            display_none_skips, ..
+        } = self;
+        *display_none_skips
+    }
+
+    /// Returns the number of text measurements served from `TextSizeCache` without invoking the measurer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split cache diagnostics snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Interval or wrapped text cache hit count.
+    #[must_use]
+    #[inline(always)]
+    pub fn text_interval_hits(&self) -> u64 {
+        let Self {
+            text_interval_hits, ..
+        } = self;
+        *text_interval_hits
+    }
+
+    /// Returns the number of text measurements that reused cached per-node text hashes without re-hashing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split cache diagnostics snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Cached text hash reuse count.
+    #[must_use]
+    #[inline(always)]
+    pub fn text_hash_reuses(&self) -> u64 {
+        let Self {
+            text_hash_reuses, ..
+        } = self;
+        *text_hash_reuses
+    }
+}
+
+/// Bounded 2-way set-associative interval-aware text measurement cache operations.
 impl TextSizeCache {
-    /// Returns the cached bounding box for `(text, style, max_width)` or computes and caches it via `measure_fn`.
+    /// Measures `(text, style, max_width)` using a precomputed `(hash_a, hash_b, text_len)` key without re-hashing `text`.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable text-size cache.
-    /// - `&str` - UTF-8 text string to measure.
-    /// - `TextStyle` - Typography style parameters affecting measurement.
+    /// - `&str` - UTF-8 text string to measure on miss.
+    /// - `(u64, u64, u32)` - Precomputed `(hash_a, hash_b, text_len)` identity of `text`.
+    /// - `TextStyle` - Active typography style.
     /// - `Option<f32>` - Optional maximum wrap width in logical pixels.
-    /// - `F` - Closure invoked only on a cache miss to measure the exact bounding `Size`.
+    /// - `F` - Closure invoked only on a cache miss to compute exact bounding `Size`.
     ///
     /// # Returns
     ///
-    /// - `Size` - Exact measured bounding box.
-    pub(crate) fn get_or_measure<F>(
+    /// - `TextSizeMeasurement` - Measured bounding size, unwrapped interval flag, and cache-hit flag.
+    pub(crate) fn get_or_measure_hashed<F>(
         &mut self,
         text: &str,
+        text_key: (u64, u64, u32),
         style: TextStyle,
         max_width: Option<f32>,
-        measure_fn: F,
-    ) -> Size
+        mut measure_fn: F,
+    ) -> TextSizeMeasurement
     where
-        F: FnOnce(&str, TextStyle, Option<f32>) -> Size,
+        F: FnMut(&str, TextStyle, Option<f32>) -> Size,
     {
-        let Ok(text_len) = u32::try_from(text.len()) else {
-            return measure_fn(text, style, max_width);
-        };
-        let (hash_a, hash_b): (u64, u64) = Self::hash_text_128(text.as_bytes());
-        let font_size_bits: u32 = Self::normalize_f32_bits(style.get_font_size());
-        let line_height_bits: u32 = Self::normalize_f32_bits(style.get_line_height());
-        let letter_spacing_bits: u32 = Self::normalize_f32_bits(style.get_letter_spacing());
-        let max_width_bits: u32 = match max_width {
-            Some(w) if w.is_nan() => 0,
-            Some(w) => Self::normalize_f32_bits(w),
-            None => TEXT_SIZE_MAX_WIDTH_NONE_BITS,
-        };
-        let style_flags: u16 = Self::pack_style_flags(style);
-        let style_mix: u64 = ((font_size_bits as u64) << 32)
-            ^ (max_width_bits as u64)
-            ^ ((line_height_bits as u64).rotate_left(17))
-            ^ ((letter_spacing_bits as u64).rotate_left(41))
-            ^ ((style_flags as u64).wrapping_mul(TEXT_HASH_PRIME_B));
+        if text.is_empty() {
+            let line_h: f32 = (style.get_font_size() * style.get_line_height()).max(1.0);
+            return TextSizeMeasurement {
+                size: Size::new(0.0, line_h),
+                unwrapped: true,
+                max_content_w: 0.0,
+                cache_hit: true,
+            };
+        }
+        let (hash_a, hash_b, text_len): (u64, u64, u32) = text_key;
+        let style_key: TextStyleKey = Self::build_style_key(style);
+        let style_mix: u64 = ((style_key.font_size_bits as u64) << 32)
+            ^ ((style_key.line_height_bits as u64).rotate_left(17))
+            ^ ((style_key.letter_spacing_bits as u64).rotate_left(41))
+            ^ ((style_key.style_flags as u64).wrapping_mul(TEXT_HASH_PRIME_B));
         let set_index: usize = (((hash_a ^ style_mix).wrapping_mul(TEXT_HASH_FINAL_A) >> 16)
             as usize)
             & TEXT_SIZE_CACHE_SET_MASK;
         let base: usize = set_index * TEXT_SIZE_CACHE_WAYS;
-        let probe: TextSizeEntry = TextSizeEntry {
-            hash_a,
-            hash_b,
-            text_len,
-            font_size_bits,
-            line_height_bits,
-            letter_spacing_bits,
-            max_width_bits,
-            width: 0.0,
-            height: 0.0,
-            style_flags,
-        };
         let Self { entries } = self;
         if entries.is_empty() {
             entries.resize(TEXT_SIZE_CACHE_SLOTS, TextSizeEntry::default());
         }
         let way0: TextSizeEntry = entries[base];
-        if Self::entry_matches(way0, probe) {
-            return Size::new(way0.width, way0.height);
+        if !Self::entry_key_matches(way0, hash_a, hash_b, text_len, style_key) {
+            let way1: TextSizeEntry = entries[base + 1];
+            if Self::entry_key_matches(way1, hash_a, hash_b, text_len, style_key) {
+                entries[base] = way1;
+                entries[base + 1] = way0;
+            } else {
+                entries[base + 1] = way0;
+                entries[base] = TextSizeEntry {
+                    hash_a,
+                    hash_b,
+                    text_len,
+                    style_key,
+                    entry_flags: 0,
+                    min_content_w: 0.0,
+                    max_content_w: 0.0,
+                    single_line_h: 0.0,
+                    none_w: 0.0,
+                    none_h: 0.0,
+                    last_max_w_bits: TEXT_SIZE_MAX_WIDTH_NONE_BITS,
+                    last_wrapped_w: 0.0,
+                    last_wrapped_h: 0.0,
+                };
+            }
         }
-        let way1: TextSizeEntry = entries[base + 1];
-        if Self::entry_matches(way1, probe) {
-            entries[base] = way1;
-            entries[base + 1] = way0;
-            return Size::new(way1.width, way1.height);
-        }
-        let measured: Size = measure_fn(text, style, max_width);
-        entries[base + 1] = way0;
-        entries[base] = TextSizeEntry {
-            width: measured.get_width(),
-            height: measured.get_height(),
-            ..probe
+        let entry: &mut TextSizeEntry = &mut entries[base];
+        let effective_limit: Option<f32> = match max_width {
+            Some(w) if w.is_nan() => Some(0.0),
+            other => other,
         };
-        measured
-    }
-
-    /// Checks whether a cached `TextSizeEntry` matches all text and typography key fields of `probe`.
-    ///
-    /// # Arguments
-    ///
-    /// - `TextSizeEntry` - Candidate cache entry.
-    /// - `TextSizeEntry` - Probe entry carrying all key fields to match.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when the entry is populated and matches every key component.
-    #[inline(always)]
-    fn entry_matches(entry: TextSizeEntry, probe: TextSizeEntry) -> bool {
-        entry.style_flags == probe.style_flags
-            && entry.text_len == probe.text_len
-            && entry.hash_a == probe.hash_a
-            && entry.hash_b == probe.hash_b
-            && entry.max_width_bits == probe.max_width_bits
-            && entry.font_size_bits == probe.font_size_bits
-            && entry.line_height_bits == probe.line_height_bits
-            && entry.letter_spacing_bits == probe.letter_spacing_bits
+        let max_w_bits: u32 = match effective_limit {
+            Some(w) => Self::normalize_f32_bits(w),
+            None => TEXT_SIZE_MAX_WIDTH_NONE_BITS,
+        };
+        match style.get_overflow() {
+            TextOverflow::Clip => {
+                if (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_UNWRAPPED) != 0 {
+                    return TextSizeMeasurement {
+                        size: Size::new(entry.max_content_w, entry.single_line_h),
+                        unwrapped: true,
+                        max_content_w: entry.max_content_w,
+                        cache_hit: true,
+                    };
+                }
+                let measured: Size = measure_fn(text, style, None);
+                entry.min_content_w = measured.get_width();
+                entry.max_content_w = measured.get_width();
+                entry.single_line_h = measured.get_height();
+                entry.entry_flags |=
+                    TEXT_SIZE_ENTRY_HAS_UNWRAPPED | TEXT_SIZE_ENTRY_HAS_MIN_CONTENT;
+                TextSizeMeasurement {
+                    size: measured,
+                    unwrapped: true,
+                    max_content_w: entry.max_content_w,
+                    cache_hit: false,
+                }
+            }
+            TextOverflow::Ellipsis => {
+                let mut had_unwrapped: bool =
+                    (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_UNWRAPPED) != 0;
+                if !had_unwrapped {
+                    let unwrapped_sz: Size = measure_fn(text, style, None);
+                    entry.max_content_w = unwrapped_sz.get_width();
+                    entry.single_line_h = unwrapped_sz.get_height();
+                    entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_UNWRAPPED;
+                    had_unwrapped = false;
+                }
+                let fits_untruncated: bool = match effective_limit {
+                    None => true,
+                    Some(limit) => limit <= 0.0 || entry.max_content_w <= limit + 0.5,
+                };
+                if fits_untruncated {
+                    return TextSizeMeasurement {
+                        size: Size::new(entry.max_content_w, entry.single_line_h),
+                        unwrapped: true,
+                        max_content_w: entry.max_content_w,
+                        cache_hit: had_unwrapped,
+                    };
+                }
+                if (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_WRAPPED) != 0
+                    && entry.last_max_w_bits == max_w_bits
+                {
+                    return TextSizeMeasurement {
+                        size: Size::new(entry.last_wrapped_w, entry.last_wrapped_h),
+                        unwrapped: false,
+                        max_content_w: entry.max_content_w,
+                        cache_hit: true,
+                    };
+                }
+                let measured: Size = measure_fn(text, style, effective_limit);
+                entry.last_max_w_bits = max_w_bits;
+                entry.last_wrapped_w = measured.get_width();
+                entry.last_wrapped_h = measured.get_height();
+                entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_WRAPPED;
+                TextSizeMeasurement {
+                    size: measured,
+                    unwrapped: false,
+                    max_content_w: entry.max_content_w,
+                    cache_hit: false,
+                }
+            }
+            TextOverflow::Wrap => {
+                let active_limit: Option<f32> = effective_limit.filter(|w: &f32| *w > 0.0);
+                let Some(limit) = active_limit else {
+                    if (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_NONE) != 0 {
+                        return TextSizeMeasurement {
+                            size: Size::new(entry.none_w, entry.none_h),
+                            unwrapped: true,
+                            max_content_w: entry.none_w,
+                            cache_hit: true,
+                        };
+                    }
+                    let measured: Size = measure_fn(text, style, None);
+                    entry.none_w = measured.get_width();
+                    entry.none_h = measured.get_height();
+                    entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_NONE;
+                    if !Self::has_line_edge_spaces(text) {
+                        entry.max_content_w = measured.get_width();
+                        entry.single_line_h = measured.get_height();
+                        entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_UNWRAPPED;
+                    }
+                    return TextSizeMeasurement {
+                        size: measured,
+                        unwrapped: true,
+                        max_content_w: measured.get_width(),
+                        cache_hit: false,
+                    };
+                };
+                if (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_UNWRAPPED) != 0
+                    && (limit >= entry.max_content_w
+                        || ((entry.entry_flags & TEXT_SIZE_ENTRY_HAS_MIN_CONTENT) != 0
+                            && (entry.min_content_w - entry.max_content_w).abs() <= 0.001))
+                {
+                    return TextSizeMeasurement {
+                        size: Size::new(entry.max_content_w, entry.single_line_h),
+                        unwrapped: true,
+                        max_content_w: entry.max_content_w,
+                        cache_hit: true,
+                    };
+                }
+                if (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_WRAPPED) != 0
+                    && entry.last_max_w_bits == max_w_bits
+                {
+                    let known_max: f32 = if (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_UNWRAPPED) != 0
+                    {
+                        entry.max_content_w
+                    } else {
+                        f32::INFINITY
+                    };
+                    return TextSizeMeasurement {
+                        size: Size::new(entry.last_wrapped_w, entry.last_wrapped_h),
+                        unwrapped: false,
+                        max_content_w: known_max,
+                        cache_hit: true,
+                    };
+                }
+                let measured: Size = measure_fn(text, style, Some(limit));
+                let line_h: f32 = (style.get_font_size() * style.get_line_height()).max(1.0);
+                let expected_h: f32 = (Self::count_raw_lines(text) as f32) * line_h;
+                if (measured.get_height() - expected_h).abs() <= 0.01 {
+                    entry.max_content_w = measured.get_width();
+                    entry.single_line_h = measured.get_height();
+                    entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_UNWRAPPED;
+                    if measured.get_width() > limit {
+                        entry.min_content_w = measured.get_width();
+                        entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_MIN_CONTENT;
+                    }
+                    TextSizeMeasurement {
+                        size: measured,
+                        unwrapped: true,
+                        max_content_w: entry.max_content_w,
+                        cache_hit: false,
+                    }
+                } else {
+                    entry.last_max_w_bits = max_w_bits;
+                    entry.last_wrapped_w = measured.get_width();
+                    entry.last_wrapped_h = measured.get_height();
+                    entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_WRAPPED;
+                    if limit <= 1.01 {
+                        entry.min_content_w = measured.get_width();
+                        entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_MIN_CONTENT;
+                    }
+                    let known_max: f32 = if (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_UNWRAPPED) != 0
+                    {
+                        entry.max_content_w
+                    } else {
+                        f32::INFINITY
+                    };
+                    TextSizeMeasurement {
+                        size: measured,
+                        unwrapped: false,
+                        max_content_w: known_max,
+                        cache_hit: false,
+                    }
+                }
+            }
+        }
     }
 
     /// Computes two independent 64-bit hashes over `bytes` in a single 8-byte-chunked pass.
@@ -197,7 +487,7 @@ impl TextSizeCache {
     ///
     /// - `(u64, u64)` - Pair of independent 64-bit hashes with avalanche mixing.
     #[inline(always)]
-    fn hash_text_128(bytes: &[u8]) -> (u64, u64) {
+    pub(crate) fn hash_text_128(bytes: &[u8]) -> (u64, u64) {
         let len: usize = bytes.len();
         let len_u64: u64 = len as u64;
         let mut h1: u64 = TEXT_HASH_SEED_A ^ len_u64;
@@ -234,6 +524,103 @@ impl TextSizeCache {
         h2 = h2.wrapping_mul(TEXT_HASH_FINAL_B);
         h2 ^= h2 >> 31;
         (h1, h2)
+    }
+
+    /// Checks whether a cached `TextSizeEntry` matches the `(hash_a, hash_b, text_len, style_key)` key.
+    ///
+    /// # Arguments
+    ///
+    /// - `TextSizeEntry` - Candidate cache entry.
+    /// - `u64` - Primary text hash.
+    /// - `u64` - Secondary text hash.
+    /// - `u32` - Text byte length.
+    /// - `TextStyleKey` - Packed typography key.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the entry is occupied and matches all key components.
+    #[inline(always)]
+    fn entry_key_matches(
+        entry: TextSizeEntry,
+        hash_a: u64,
+        hash_b: u64,
+        text_len: u32,
+        style_key: TextStyleKey,
+    ) -> bool {
+        entry.style_key == style_key
+            && entry.text_len == text_len
+            && entry.hash_a == hash_a
+            && entry.hash_b == hash_b
+    }
+
+    /// Packs a `TextStyle` into a compact `TextStyleKey` with `TEXT_SIZE_ENTRY_OCCUPIED` set.
+    ///
+    /// # Arguments
+    ///
+    /// - `TextStyle` - Source typography style.
+    ///
+    /// # Returns
+    ///
+    /// - `TextStyleKey` - Normalized typography key.
+    #[inline(always)]
+    fn build_style_key(style: TextStyle) -> TextStyleKey {
+        TextStyleKey {
+            font_size_bits: Self::normalize_f32_bits(style.get_font_size()),
+            line_height_bits: Self::normalize_f32_bits(style.get_line_height()),
+            letter_spacing_bits: Self::normalize_f32_bits(style.get_letter_spacing()),
+            style_flags: Self::pack_style_flags(style),
+        }
+    }
+
+    /// Counts explicit `\n`-delimited raw lines in `text`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Input UTF-8 string.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of raw lines (`>= 1`).
+    #[inline(always)]
+    fn count_raw_lines(text: &str) -> usize {
+        let bytes: &[u8] = text.as_bytes();
+        if !bytes.contains(&b'\n') {
+            return 1;
+        }
+        let mut count: usize = 1;
+        for &b in bytes.iter() {
+            if b == b'\n' {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Checks whether any `\n`-delimited line in `text` begins or ends with an ASCII space.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Input UTF-8 string.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when leading or trailing spaces could differentiate `None` vs wrapped widths.
+    #[inline(always)]
+    fn has_line_edge_spaces(text: &str) -> bool {
+        let bytes: &[u8] = text.as_bytes();
+        if bytes.is_empty() {
+            return false;
+        }
+        if !bytes.contains(&b'\n') {
+            return bytes[0] == b' ' || bytes[bytes.len() - 1] == b' ';
+        }
+        for line in text.split('\n') {
+            let lb: &[u8] = line.as_bytes();
+            if !lb.is_empty() && (lb[0] == b' ' || lb[lb.len() - 1] == b' ') {
+                return true;
+            }
+        }
+        false
     }
 
     /// Normalizes floating-point bits so `-0.0` and `+0.0` map identically.
@@ -284,5 +671,596 @@ impl TextSizeCache {
             | (weight_bits << 2)
             | (overflow_bits << 5)
             | (italic_bit << 7)
+    }
+}
+
+/// Matching helpers for `MeasureCacheSlot`.
+impl MeasureCacheSlot {
+    /// Checks whether this LRU measure slot matches an incoming constraint and content generation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Candidate measure cache slot.
+    /// - `AvailableSpace` - Incoming sizing constraint.
+    /// - `u32` - Expected node `content_gen`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the cached measurement is guaranteed exact for `space`.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn matches(&self, space: AvailableSpace, expected_gen: u32) -> bool {
+        let Self {
+            occupied,
+            known_w,
+            known_h,
+            avail_w,
+            avail_h,
+            viewport_w,
+            viewport_h,
+            min_avail_w,
+            run_mode,
+            content_gen,
+            dep_flags,
+            ..
+        } = self;
+        if !*occupied || *content_gen != expected_gen {
+            return false;
+        }
+        let mode_compatible: bool = matches!(
+            *run_mode,
+            LayoutRunMode::ComputeSize | LayoutRunMode::PerformLayout
+        );
+        if !mode_compatible {
+            return false;
+        }
+        let (in_kw, in_kh): (f32, f32) = space.known_dimensions();
+        let kw_ok: bool = (known_w.is_nan() && in_kw.is_nan())
+            || (!known_w.is_nan() && !in_kw.is_nan() && (*known_w - in_kw).abs() <= 0.01);
+        if !kw_ok {
+            return false;
+        }
+        let kh_ok: bool = (known_h.is_nan() && in_kh.is_nan())
+            || (!known_h.is_nan() && !in_kh.is_nan() && (*known_h - in_kh).abs() <= 0.01);
+        if !kh_ok {
+            return false;
+        }
+        let in_aw: f32 = space.get_width();
+        let aw_ok: bool = if (*dep_flags & LAYOUT_DEP_AVAIL_W) != 0 {
+            (*avail_w - in_aw).abs() <= 0.01
+        } else {
+            in_aw >= *min_avail_w
+        };
+        if !aw_ok {
+            return false;
+        }
+        if (*dep_flags & LAYOUT_DEP_AVAIL_H) != 0 && (*avail_h - space.get_height()).abs() > 0.01 {
+            return false;
+        }
+        if (*dep_flags & LAYOUT_DEP_VIEWPORT) != 0 {
+            let vp: Size = space.get_viewport();
+            if (*viewport_w - vp.get_width()).abs() > 0.01
+                || (*viewport_h - vp.get_height()).abs() > 0.01
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// SoA layout cache, subtree-bounds, text-hash, and generation-stamped dedup operations.
+impl SplitLayoutCache {
+    /// Advances the layout pass epoch in O(1), clearing `invalidated_epochs` only on `u32` wrap-around.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    #[inline(always)]
+    pub(crate) fn begin_pass(&mut self) {
+        let Self {
+            invalidated_epochs,
+            pass_epoch,
+            ..
+        } = self;
+        let next: u32 = pass_epoch.wrapping_add(1);
+        if next == 0 {
+            invalidated_epochs.fill(0);
+            *pass_epoch = 1;
+        } else {
+            *pass_epoch = next;
+        }
+    }
+
+    /// Advances the snapshot deduplication generation in O(1), clearing `snapshot_seen_gen` only on wrap-around.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    #[inline(always)]
+    pub(crate) fn begin_snapshot_pass(&mut self) {
+        let Self {
+            snapshot_seen_gen,
+            snapshot_gen,
+            ..
+        } = self;
+        let next: u32 = snapshot_gen.wrapping_add(1);
+        if next == 0 {
+            snapshot_seen_gen.fill(0);
+            *snapshot_gen = 1;
+        } else {
+            *snapshot_gen = next;
+        }
+    }
+
+    /// Checks whether `node_id` has already been recorded in the active damage-tracking pass in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `node_id` was already recorded during the active pass.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn is_snapshot_seen(&self, node_id: NodeId) -> bool {
+        let Self {
+            snapshot_seen_gen,
+            snapshot_gen,
+            ..
+        } = self;
+        let idx: usize = node_id.as_usize();
+        idx < snapshot_seen_gen.len() && snapshot_seen_gen[idx] == *snapshot_gen
+    }
+
+    /// Stamps `node_id` as recorded in the active damage-tracking pass in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `NodeId` - Target node handle.
+    #[inline(always)]
+    pub(crate) fn mark_snapshot_seen(&mut self, node_id: NodeId) {
+        let Self {
+            snapshot_seen_gen,
+            snapshot_gen,
+            ..
+        } = self;
+        let idx: usize = node_id.as_usize();
+        if idx >= snapshot_seen_gen.len() {
+            snapshot_seen_gen.resize(idx + 1, 0);
+        }
+        snapshot_seen_gen[idx] = *snapshot_gen;
+    }
+
+    /// Ensures all parallel SoA vectors cover `idx` and resets stale slot metadata when `node_gen` changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `NodeId` - Live scene node handle.
+    /// - `bool` - Whether the node currently carries any `DIRTY_LAYOUT_PASS_MASK` bit.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, u32)` - Arena index and active `content_gen` for `node_id`.
+    #[inline(always)]
+    pub(crate) fn prepare_node(&mut self, node_id: NodeId, is_dirty: bool) -> (usize, u32) {
+        let idx: usize = node_id.as_usize();
+        let node_gen: u32 = node_id.get_generation();
+        let Self {
+            node_gens,
+            content_gens,
+            invalidated_epochs,
+            measure_slots,
+            final_slots,
+            text_hashes,
+            subtree_bounds,
+            subtree_flags,
+            snapshot_seen_gen,
+            pass_epoch,
+            ..
+        } = self;
+        if idx >= node_gens.len() {
+            let new_len: usize = idx + 1;
+            node_gens.resize(new_len, 0);
+            content_gens.resize(new_len, 0);
+            invalidated_epochs.resize(new_len, 0);
+            measure_slots.resize(new_len, [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS]);
+            final_slots.resize(new_len, None);
+            text_hashes.resize(new_len, NodeTextHashSlot::default());
+            subtree_bounds.resize(new_len, Rect::default());
+            subtree_flags.resize(new_len, 0);
+            snapshot_seen_gen.resize(new_len, 0);
+        }
+        if node_gens[idx] != node_gen {
+            node_gens[idx] = node_gen;
+            content_gens[idx] = 1;
+            invalidated_epochs[idx] = *pass_epoch;
+            measure_slots[idx] = [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS];
+            final_slots[idx] = None;
+            text_hashes[idx] = NodeTextHashSlot::default();
+            subtree_bounds[idx] = Rect::default();
+            subtree_flags[idx] = 0;
+            return (idx, 1);
+        }
+        if is_dirty && invalidated_epochs[idx] != *pass_epoch {
+            let next_gen: u32 = content_gens[idx].wrapping_add(1).max(1);
+            content_gens[idx] = next_gen;
+            invalidated_epochs[idx] = *pass_epoch;
+            measure_slots[idx] = [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS];
+            final_slots[idx] = None;
+            return (idx, next_gen);
+        }
+        (idx, content_gens[idx])
+    }
+
+    /// Probes the 4-slot LRU `measure_slots[idx]` for a hit matching `(space, content_gen)` and promotes MRU.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `usize` - Node arena index.
+    /// - `AvailableSpace` - Incoming sizing constraint.
+    /// - `u32` - Active node `content_gen`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Size, u8, f32)>` - Cached `(size, dep_flags, min_avail_w)` on hit.
+    #[inline(always)]
+    pub(crate) fn lookup_measure(
+        &mut self,
+        idx: usize,
+        space: AvailableSpace,
+        content_gen: u32,
+    ) -> Option<(Size, u8, f32)> {
+        let Self { measure_slots, .. } = self;
+        let slots: &mut [MeasureCacheSlot; MEASURE_CACHE_SLOTS] = &mut measure_slots[idx];
+        for pos in 0..MEASURE_CACHE_SLOTS {
+            if slots[pos].matches(space, content_gen) {
+                let hit: MeasureCacheSlot = slots[pos];
+                if pos > 0 {
+                    let mut shift: usize = pos;
+                    while shift > 0 {
+                        slots[shift] = slots[shift - 1];
+                        shift -= 1;
+                    }
+                    slots[0] = hit;
+                }
+                return Some((hit.size, hit.dep_flags, hit.min_avail_w));
+            }
+        }
+        None
+    }
+
+    /// Inserts a newly measured `(space, size, dep_flags, min_avail_w)` into the front of `measure_slots[idx]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `usize` - Node arena index.
+    /// - `AvailableSpace` - Constraint under which `size` was computed.
+    /// - `LayoutRunMode` - Execution mode that produced this entry.
+    /// - `u32` - Active node `content_gen`.
+    /// - `(Size, u8, f32)` - Measured `(size, dep_flags, min_avail_w)` tuple.
+    #[inline(always)]
+    pub(crate) fn store_measure(
+        &mut self,
+        idx: usize,
+        space: AvailableSpace,
+        run_mode: LayoutRunMode,
+        content_gen: u32,
+        result: (Size, u8, f32),
+    ) {
+        let (size, dep_flags, min_avail_w): (Size, u8, f32) = result;
+        let (known_w, known_h): (f32, f32) = space.known_dimensions();
+        let vp: Size = space.get_viewport();
+        let new_slot: MeasureCacheSlot = MeasureCacheSlot {
+            occupied: true,
+            known_w,
+            known_h,
+            avail_w: space.get_width(),
+            avail_h: space.get_height(),
+            viewport_w: vp.get_width(),
+            viewport_h: vp.get_height(),
+            min_avail_w,
+            run_mode,
+            content_gen,
+            dep_flags,
+            size,
+        };
+        let Self { measure_slots, .. } = self;
+        let slots: &mut [MeasureCacheSlot; MEASURE_CACHE_SLOTS] = &mut measure_slots[idx];
+        slots[3] = slots[2];
+        slots[2] = slots[1];
+        slots[1] = slots[0];
+        slots[0] = new_slot;
+    }
+
+    /// Reads the cached `FinalLayoutSlot` at `idx` when matching `content_gen`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split layout cache reference.
+    /// - `usize` - Node arena index.
+    /// - `u32` - Active node `content_gen`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FinalLayoutSlot>` - Matching committed final layout slot, if valid.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn lookup_final(&self, idx: usize, content_gen: u32) -> Option<FinalLayoutSlot> {
+        let Self { final_slots, .. } = self;
+        let slot: FinalLayoutSlot = final_slots[idx]?;
+        if slot.subtree_gen == content_gen {
+            Some(slot)
+        } else {
+            None
+        }
+    }
+
+    /// Writes `slot` into `final_slots[idx]` without touching `measure_slots[idx]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `usize` - Node arena index.
+    /// - `FinalLayoutSlot` - Committed final layout snapshot.
+    #[inline(always)]
+    pub(crate) fn store_final(&mut self, idx: usize, slot: FinalLayoutSlot) {
+        let Self { final_slots, .. } = self;
+        final_slots[idx] = Some(slot);
+    }
+
+    /// Marks `final_slots[idx]` as post-stretched by its parent and updates `subtree_bounds[idx]` to include `bounds`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `NodeId` - Target child node handle.
+    /// - `Rect` - Post-stretched border-box bounds.
+    /// - `Transform2D` - Node paint transform.
+    /// - `bool` - Whether the node clips descendants (`Overflow::Hidden | Scroll`).
+    #[inline(always)]
+    pub(crate) fn mark_post_stretched(
+        &mut self,
+        node_id: NodeId,
+        bounds: Rect,
+        transform: Transform2D,
+        is_clipped: bool,
+    ) {
+        let idx: usize = node_id.as_usize();
+        let Self {
+            node_gens,
+            final_slots,
+            subtree_bounds,
+            subtree_flags,
+            ..
+        } = self;
+        if idx >= node_gens.len() || node_gens[idx] != node_id.get_generation() {
+            return;
+        }
+        if let Some(slot) = final_slots[idx].as_mut() {
+            slot.post_stretched = true;
+        }
+        let own_vis: Rect = shifted_node_bounds(bounds, Point::default(), transform);
+        if is_clipped || (subtree_flags[idx] & SUBTREE_FLAG_VALID) == 0 {
+            subtree_bounds[idx] = own_vis;
+            subtree_flags[idx] |= SUBTREE_FLAG_VALID;
+        } else {
+            subtree_bounds[idx] = subtree_bounds[idx].union(own_vis);
+        }
+    }
+
+    /// Returns or computes the cached 128-bit text hash for `node_id` without re-hashing unchanged text.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `NodeId` - Target text or input node handle.
+    /// - `&str` - Active UTF-8 text slice.
+    /// - `bool` - Whether `DIRTY_TEXT` is set on the node.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u64, u64, u32, bool)>` - `(hash_a, hash_b, text_len, reused)` tuple where `reused` is `true` on hash cache hit.
+    #[inline(always)]
+    pub(crate) fn text_hash_for_node(
+        &mut self,
+        node_id: NodeId,
+        text: &str,
+        dirty_text: bool,
+    ) -> Option<(u64, u64, u32, bool)> {
+        let text_len: u32 = u32::try_from(text.len()).ok()?;
+        let text_ptr: usize = text.as_ptr() as usize;
+        let idx: usize = node_id.as_usize();
+        let node_gen: u32 = node_id.get_generation();
+        let Self { text_hashes, .. } = self;
+        if idx >= text_hashes.len() {
+            text_hashes.resize(idx + 1, NodeTextHashSlot::default());
+        }
+        let slot: &mut NodeTextHashSlot = &mut text_hashes[idx];
+        if !dirty_text
+            && slot.node_gen == node_gen
+            && slot.text_len == text_len
+            && slot.text_ptr == text_ptr
+        {
+            return Some((slot.hash_a, slot.hash_b, text_len, true));
+        }
+        let (hash_a, hash_b): (u64, u64) = TextSizeCache::hash_text_128(text.as_bytes());
+        slot.node_gen = node_gen;
+        slot.hash_a = hash_a;
+        slot.hash_b = hash_b;
+        slot.text_len = text_len;
+        slot.text_ptr = text_ptr;
+        Some((hash_a, hash_b, text_len, false))
+    }
+
+    /// Shifts cached `final_slot` and `subtree_bounds` for `node_id` by `(dx, dy)` during subtree translation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `NodeId` - Translated node handle.
+    /// - `f32` - Horizontal delta in logical pixels.
+    /// - `f32` - Vertical delta in logical pixels.
+    #[inline(always)]
+    pub(crate) fn translate_node_cache(&mut self, node_id: NodeId, dx: f32, dy: f32) {
+        let idx: usize = node_id.as_usize();
+        let Self {
+            node_gens,
+            final_slots,
+            subtree_bounds,
+            subtree_flags,
+            ..
+        } = self;
+        if idx >= node_gens.len() || node_gens[idx] != node_id.get_generation() {
+            return;
+        }
+        if let Some(slot) = final_slots[idx].as_mut() {
+            slot.space.set_origin_x(slot.space.get_origin_x() + dx);
+            slot.space.set_origin_y(slot.space.get_origin_y() + dy);
+            slot.bounds.set_x(slot.bounds.get_x() + dx);
+            slot.bounds.set_y(slot.bounds.get_y() + dy);
+            slot.content_bounds.set_x(slot.content_bounds.get_x() + dx);
+            slot.content_bounds.set_y(slot.content_bounds.get_y() + dy);
+        }
+        if (subtree_flags[idx] & SUBTREE_FLAG_VALID) != 0 {
+            let next_x: f32 = subtree_bounds[idx].get_x() + dx;
+            let next_y: f32 = subtree_bounds[idx].get_y() + dy;
+            subtree_bounds[idx].set_x(next_x);
+            subtree_bounds[idx].set_y(next_y);
+        }
+    }
+
+    /// Stores the computed spatial `subtree_bounds` and `has_nonzero_z_child` flag for `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `usize` - Node arena index.
+    /// - `Rect` - Computed subtree visual/interactive bounds in root logical coordinates.
+    /// - `bool` - Whether any immediate child has `z_index != 0`.
+    #[inline(always)]
+    pub(crate) fn store_subtree_meta(
+        &mut self,
+        idx: usize,
+        bounds: Rect,
+        has_nonzero_z_child: bool,
+    ) {
+        let Self {
+            subtree_bounds,
+            subtree_flags,
+            ..
+        } = self;
+        subtree_bounds[idx] = bounds;
+        let mut flags: u8 = SUBTREE_FLAG_VALID;
+        if has_nonzero_z_child {
+            flags |= SUBTREE_FLAG_NONZERO_Z_CHILD;
+        }
+        subtree_flags[idx] = flags;
+    }
+
+    /// Reads the cached `subtree_bounds` for `node_id` if valid for its generation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split layout cache reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Cached subtree bounds in root logical coordinates, if populated and valid.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn subtree_bounds_for(&self, node_id: NodeId) -> Option<Rect> {
+        let idx: usize = node_id.as_usize();
+        let Self {
+            node_gens,
+            subtree_bounds,
+            subtree_flags,
+            ..
+        } = self;
+        if idx < node_gens.len()
+            && node_gens[idx] == node_id.get_generation()
+            && (subtree_flags[idx] & SUBTREE_FLAG_VALID) != 0
+        {
+            Some(subtree_bounds[idx])
+        } else {
+            None
+        }
+    }
+
+    /// Returns whether `node_id` has a cached `has_nonzero_z_child == false` guarantee for fast-path hit testing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split layout cache reference.
+    /// - `NodeId` - Container node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - `Some(has_nonzero_z_child)` when valid metadata is cached for `node_id`.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn has_nonzero_z_child(&self, node_id: NodeId) -> Option<bool> {
+        let idx: usize = node_id.as_usize();
+        let Self {
+            node_gens,
+            subtree_flags,
+            ..
+        } = self;
+        if idx < node_gens.len()
+            && node_gens[idx] == node_id.get_generation()
+            && (subtree_flags[idx] & SUBTREE_FLAG_VALID) != 0
+        {
+            Some((subtree_flags[idx] & SUBTREE_FLAG_NONZERO_Z_CHILD) != 0)
+        } else {
+            None
+        }
+    }
+
+    /// Stamps the synced `SceneTree` root and revision after a completed layout pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `NodeId` - Laid-out scene root handle.
+    /// - `u64` - `SceneTree::revision` snapshot.
+    #[inline(always)]
+    pub(crate) fn mark_synced(&mut self, root: NodeId, revision: u64) {
+        let Self {
+            synced_root,
+            synced_tree_revision,
+            ..
+        } = self;
+        *synced_root = root;
+        *synced_tree_revision = revision;
+    }
+
+    /// Checks whether cached `subtree_bounds` and `has_nonzero_z_child` are strictly synchronized with `tree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Split layout cache reference.
+    /// - `&SceneTree` - Live scene tree being hit-tested.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `tree` has not been mutated since the last layout pass on the same root.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn is_synced_with(&self, tree: &SceneTree) -> bool {
+        let Self {
+            synced_root,
+            synced_tree_revision,
+            ..
+        } = self;
+        *synced_root == tree.get_root()
+            && *synced_tree_revision == tree.get_revision()
+            && synced_root.is_valid()
     }
 }

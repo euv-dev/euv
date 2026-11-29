@@ -33,3 +33,15 @@ pub(crate) const TEXT_MULTI_CLICK_MAX_SECS: f32 = 0.45;
 
 /// Maximum pointer drift in logical pixels allowed between consecutive clicks for double/triple-click selection.
 pub(crate) const TEXT_MULTI_CLICK_MAX_DIST_DP: f32 = 16.0;
+
+/// Uncapped upper display refresh ceiling in Hertz enforced by the app runner pacing and telemetry math.
+pub(crate) const RUNNER_MAX_REFRESH_RATE_HZ: f32 = 1000.0;
+
+/// Maximum inter-event gap in nanoseconds for classifying consecutive scroll deltas as a precision trackpad/touch stream (28 ms).
+pub(crate) const PRECISION_SCROLL_STREAM_MAX_GAP_NS: u64 = 28_000_000;
+
+/// Minimum single-event delta in logical pixels treated as a discrete mouse-wheel detent when no precision stream is active.
+pub(crate) const DISCRETE_WHEEL_DETENT_MIN_DP: f32 = 24.0;
+
+/// Exponential velocity decay constant (`1/s`) for frame-rate-invariant smooth scroll inertia.
+pub(crate) const SCROLL_INERTIA_DECAY_RATE: f32 = 3.2;

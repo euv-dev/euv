@@ -605,6 +605,38 @@ impl Default for DynamicUpdateHub {
     }
 }
 
+/// Disposes all hub-owned detached signals when the final `DynamicUpdateHub` reference drops.
+impl Drop for DynamicHubState {
+    /// Releases every detached signal registered by this hub so repeated lifecycle cycles retain zero heap entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub interior state being dropped.
+    fn drop(&mut self) {
+        let Self {
+            component_signals,
+            page_signals,
+            routes_signal,
+            telemetry_signal,
+            last_action,
+            runtime_epoch,
+            ..
+        } = self;
+        if *runtime_epoch != current_runtime_epoch() {
+            return;
+        }
+        routes_signal.dispose();
+        telemetry_signal.dispose();
+        last_action.dispose();
+        for sig in component_signals.values() {
+            sig.dispose();
+        }
+        for sig in page_signals.values() {
+            sig.dispose();
+        }
+    }
+}
+
 /// Component-level, page-level, and atomic bundle dynamic update orchestration on `DynamicUpdateHub`.
 impl DynamicUpdateHub {
     /// Creates a new `DynamicUpdateHub` with empty component/page registries and zero telemetry.
@@ -623,6 +655,7 @@ impl DynamicUpdateHub {
             telemetry_signal: Signal::new_detached(DynamicTelemetry::default()),
             last_action: Signal::new_detached(None),
             action_handlers: Vec::new(),
+            runtime_epoch: current_runtime_epoch(),
         };
         Self {
             inner: Rc::new(RefCell::new(state)),
@@ -767,7 +800,7 @@ impl DynamicUpdateHub {
             self.record_rejection();
             return Err(DynamicUpdateError::EmptyTargetId);
         }
-        let builder_rc: DynamicBuilderFn = Rc::new(builder);
+        let builder_rc: Rc<dyn Fn() -> NodeId> = Rc::new(builder);
         let res: Result<
             (Signal<u64>, Signal<DynamicTelemetry>, DynamicTelemetry),
             DynamicUpdateError,
@@ -940,16 +973,22 @@ impl DynamicUpdateHub {
                     .or_insert_with(|| Signal::new_detached(0));
                 let mut tel: DynamicTelemetry = state.telemetry_signal.get_untracked();
                 tel.set_pages_applied(tel.get_pages_applied().saturating_add(1));
-                Ok((
+                Ok(PageApplyCommit {
                     page_sig,
-                    state.routes_signal,
-                    state.telemetry_signal,
+                    routes_sig: state.routes_signal,
+                    tel_sig: state.telemetry_signal,
                     tel,
                     is_new_route,
-                ))
+                })
             });
         match res {
-            Ok((page_sig, routes_sig, tel_sig, tel, is_new_route)) => {
+            Ok(PageApplyCommit {
+                page_sig,
+                routes_sig,
+                tel_sig,
+                tel,
+                is_new_route,
+            }) => {
                 batch(|| {
                     let _: bool = page_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
                     if is_new_route {
@@ -1015,7 +1054,7 @@ impl DynamicUpdateHub {
             self.record_rejection();
             return Err(DynamicUpdateError::EmptyTargetId);
         }
-        let builder_rc: DynamicBuilderFn = Rc::new(builder);
+        let builder_rc: Rc<dyn Fn() -> NodeId> = Rc::new(builder);
         let res: Result<PageApplyCommit, DynamicUpdateError> =
             self.with_state_mut(|state: &mut DynamicHubState| {
                 let is_new_route: bool = state
@@ -1053,16 +1092,22 @@ impl DynamicUpdateHub {
                     .or_insert_with(|| Signal::new_detached(0));
                 let mut tel: DynamicTelemetry = state.telemetry_signal.get_untracked();
                 tel.set_pages_applied(tel.get_pages_applied().saturating_add(1));
-                Ok((
+                Ok(PageApplyCommit {
                     page_sig,
-                    state.routes_signal,
-                    state.telemetry_signal,
+                    routes_sig: state.routes_signal,
+                    tel_sig: state.telemetry_signal,
                     tel,
                     is_new_route,
-                ))
+                })
             });
         match res {
-            Ok((page_sig, routes_sig, tel_sig, tel, is_new_route)) => {
+            Ok(PageApplyCommit {
+                page_sig,
+                routes_sig,
+                tel_sig,
+                tel,
+                is_new_route,
+            }) => {
                 batch(|| {
                     let _: bool = page_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
                     if is_new_route {
@@ -1114,17 +1159,23 @@ impl DynamicUpdateHub {
                     .or_insert_with(|| Signal::new_detached(0));
                 let mut tel: DynamicTelemetry = state.telemetry_signal.get_untracked();
                 tel.set_rollbacks(tel.get_rollbacks().saturating_add(1));
-                Ok((
+                Ok(PageRollbackCommit {
                     next_ver,
                     page_sig,
-                    state.routes_signal,
-                    state.telemetry_signal,
+                    routes_sig: state.routes_signal,
+                    tel_sig: state.telemetry_signal,
                     tel,
                     route_removed,
-                ))
+                })
             });
-        let (next_ver, page_sig, routes_sig, tel_sig, tel, route_removed): PageRollbackCommit =
-            res?;
+        let PageRollbackCommit {
+            next_ver,
+            page_sig,
+            routes_sig,
+            tel_sig,
+            tel,
+            route_removed,
+        } = res?;
         batch(|| {
             let _: bool = page_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
             if route_removed {
@@ -1263,16 +1314,22 @@ impl DynamicUpdateHub {
                     dirty_signals.push(sig);
                     tel.set_pages_applied(tel.get_pages_applied().saturating_add(1));
                 }
-                Ok((
+                Ok(BundleApplyCommit {
                     dirty_signals,
                     added_route,
-                    state.routes_signal,
-                    state.telemetry_signal,
+                    routes_sig: state.routes_signal,
+                    tel_sig: state.telemetry_signal,
                     tel,
-                ))
+                })
             });
         match validation {
-            Ok((dirty_signals, added_route, routes_sig, tel_sig, tel)) => {
+            Ok(BundleApplyCommit {
+                dirty_signals,
+                added_route,
+                routes_sig,
+                tel_sig,
+                tel,
+            }) => {
                 batch(|| {
                     for sig in dirty_signals.into_iter() {
                         let _: bool = sig.update(|v: &mut u64| *v = v.wrapping_add(1));
@@ -1591,16 +1648,16 @@ impl DynamicUpdateHub {
     ///
     /// - `&Self` - Hub reference.
     /// - `&str` - Component slot identifier.
-    /// - `&DynamicBuilderFn` - Compiled fallback builder closure.
+    /// - `&Rc<dyn Fn() -> NodeId>` - Compiled fallback builder closure.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted native scene node handle.
     #[must_use]
-    pub fn mount_component_or_fallback(&self, id: &str, fallback: &DynamicBuilderFn) -> NodeId {
+    pub fn mount_component_or_fallback(&self, id: &str, fb: &Rc<dyn Fn() -> NodeId>) -> NodeId {
         let key: &str = id.trim();
         let Self { inner } = self;
-        let native_builder: Option<DynamicBuilderFn> = if let Ok(state) = inner.try_borrow() {
+        let native_builder: Option<Rc<dyn Fn() -> NodeId>> = if let Ok(state) = inner.try_borrow() {
             match state
                 .components
                 .get(key)
@@ -1619,7 +1676,7 @@ impl DynamicUpdateHub {
         if let Some(builder) = native_builder {
             builder()
         } else {
-            fallback()
+            fb()
         }
     }
 
@@ -1629,13 +1686,13 @@ impl DynamicUpdateHub {
     ///
     /// - `&Self` - Hub reference.
     /// - `&str` - Target route path.
-    /// - `&DynamicBuilderFn` - Compiled fallback page builder closure.
+    /// - `&Rc<dyn Fn() -> NodeId>` - Compiled fallback page builder closure.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted native page node handle.
     #[must_use]
-    pub fn mount_page_or_fallback(&self, route: &str, fallback: &DynamicBuilderFn) -> NodeId {
+    pub fn mount_page_or_fallback(&self, route: &str, fallback: &Rc<dyn Fn() -> NodeId>) -> NodeId {
         let trimmed: &str = route.trim();
         let owned_key: String = if trimmed.is_empty() || trimmed.starts_with('/') {
             String::new()
@@ -1648,7 +1705,7 @@ impl DynamicUpdateHub {
             owned_key.as_str()
         };
         let Self { inner } = self;
-        let native_builder: Option<DynamicBuilderFn> = if let Ok(state) = inner.try_borrow() {
+        let native_builder: Option<Rc<dyn Fn() -> NodeId>> = if let Ok(state) = inner.try_borrow() {
             match state
                 .pages
                 .get(key)
@@ -1732,6 +1789,7 @@ impl DynamicUpdateHub {
             telemetry_signal: Signal::new_detached(DynamicTelemetry::default()),
             last_action: Signal::new_detached(None),
             action_handlers: Vec::new(),
+            runtime_epoch: current_runtime_epoch(),
         };
         operation(&mut fallback)
     }
@@ -1758,7 +1816,7 @@ impl Component for DynamicComponentSlot {
             id, fallback, hub, ..
         } = self;
         let slot_id: String = id.clone();
-        let fb: DynamicBuilderFn = fallback.clone();
+        let fb: Rc<dyn Fn() -> NodeId> = fallback.clone();
         let active_hub: DynamicUpdateHub =
             hub.clone().unwrap_or_else(|| ctx.get_dynamic_hub().clone());
         let rev_sig: Signal<u64> = active_hub.component_revision_signal(&slot_id);
@@ -1830,7 +1888,7 @@ impl Component for DynamicPageSlot {
             ..
         } = self;
         let normalized: String = normalize_dynamic_route(route);
-        let fb: DynamicBuilderFn = fallback.clone();
+        let fb: Rc<dyn Fn() -> NodeId> = fallback.clone();
         let active_hub: DynamicUpdateHub =
             hub.clone().unwrap_or_else(|| ctx.get_dynamic_hub().clone());
         let rev_sig: Signal<u64> = active_hub.page_revision_signal(&normalized);
@@ -1867,7 +1925,7 @@ impl Component for DynamicPageOutlet {
         let route_sig: Signal<String> = self.get_route();
         let host_style: Style = self.get_style();
         let Self { fallback, hub, .. } = self;
-        let fb_outer: DynamicRouteFallbackFn = fallback.clone();
+        let fb_outer: Rc<dyn Fn(&str) -> NodeId> = fallback.clone();
         let active_hub: DynamicUpdateHub =
             hub.clone().unwrap_or_else(|| ctx.get_dynamic_hub().clone());
         let effective_style: Style = if host_style == Style::default() {
@@ -1882,9 +1940,9 @@ impl Component for DynamicPageOutlet {
             let active_route: String = normalize_dynamic_route(&route_sig.get());
             let page_rev_sig: Signal<u64> = active_hub.page_revision_signal(&active_route);
             let _: u64 = page_rev_sig.get();
-            let fallback_c: DynamicRouteFallbackFn = fb_outer.clone();
+            let fallback_c: Rc<dyn Fn(&str) -> NodeId> = fb_outer.clone();
             let route_for_fb: String = active_route.clone();
-            let fb: DynamicBuilderFn = Rc::new(move || fallback_c(&route_for_fb));
+            let fb: Rc<dyn Fn() -> NodeId> = Rc::new(move || fallback_c(&route_for_fb));
             let page_node: NodeId = active_hub.mount_page_or_fallback(&active_route, &fb);
             let should_animate: bool = match prev_route_cell.try_borrow_mut() {
                 Ok(mut slot) => {

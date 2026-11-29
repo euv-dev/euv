@@ -33,6 +33,81 @@ unsafe extern "system" {
     ///
     /// - `i32` - Non-zero on success.
     fn GetSystemPowerStatus(status: *mut Win32SystemPowerStatus) -> i32;
+    /// Dynamically loads a Windows DLL by UTF-16 module name.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const u16` - Null-terminated UTF-16 DLL path or name.
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Loaded `HMODULE` or `0`.
+    fn LoadLibraryW(lib_file_name: *const u16) -> isize;
+    /// Creates a high-resolution Windows 10+ waitable timer breaking the 15.625ms scheduler quantum cap.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Optional security attributes (`null`).
+    /// - `*const u16` - Optional timer name (`null`).
+    /// - `u32` - Creation flags (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`).
+    /// - `u32` - Desired access mask (`TIMER_ALL_ACCESS`).
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Waitable timer `HANDLE` or `0`.
+    fn CreateWaitableTimerExW(
+        timer_attributes: *const c_void,
+        timer_name: *const u16,
+        flags: u32,
+        desired_access: u32,
+    ) -> isize;
+    /// Arms a waitable timer with relative 100-nanosecond due time.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Waitable timer `HANDLE`.
+    /// - `*const i64` - Negative relative due time in 100-nanosecond units.
+    /// - `i32` - Repeat period in milliseconds (`0` for one-shot).
+    /// - `*const c_void` - Optional completion routine (`null`).
+    /// - `*mut c_void` - Optional routine argument (`null_mut`).
+    /// - `i32` - Resume flag (`0`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn SetWaitableTimer(
+        timer: isize,
+        due_time: *const i64,
+        period: i32,
+        completion_routine: *const c_void,
+        arg_to_completion_routine: *mut c_void,
+        resume: i32,
+    ) -> i32;
+    /// Blocks until `handle` becomes signaled or `milliseconds` elapses.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Kernel waitable `HANDLE`.
+    /// - `u32` - Timeout in milliseconds (`WIN32_WAIT_INFINITE`).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Wait status code.
+    fn WaitForSingleObject(handle: isize, milliseconds: u32) -> u32;
+}
+
+#[link(name = "winmm")]
+unsafe extern "system" {
+    /// Requests minimum system multimedia timer resolution in milliseconds (`1` ms for 240/360/480Hz+ pacing).
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Requested timer resolution in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - `TIMERR_NOERROR` (`0`) on success.
+    fn timeBeginPeriod(period: u32) -> u32;
 }
 
 #[link(name = "user32")]
@@ -76,12 +151,84 @@ unsafe extern "system" {
     /// # Arguments
     ///
     /// - `isize` - Window `HWND`.
-    /// - `i32` - Index (`-16` for `GWL_STYLE`).
+    /// - `i32` - Index (`GWL_STYLE`).
     ///
     /// # Returns
     ///
     /// - `i32` - Style flags.
     fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+    /// Replaces a 32-bit window style attribute (`GWL_STYLE`).
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Window `HWND`.
+    /// - `i32` - Index (`GWL_STYLE`).
+    /// - `i32` - New style flags.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Previous style flags.
+    fn SetWindowLongW(hwnd: isize, index: i32, new_long: i32) -> i32;
+    /// Captures restored windowed geometry before entering borderless fullscreen.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Window `HWND`.
+    /// - `*mut Win32WindowPlacement` - Output placement struct.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn GetWindowPlacement(hwnd: isize, lpwndpl: *mut Win32WindowPlacement) -> i32;
+    /// Restores saved windowed geometry after exiting borderless fullscreen.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Window `HWND`.
+    /// - `*const Win32WindowPlacement` - Saved placement struct.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn SetWindowPlacement(hwnd: isize, lpwndpl: *const Win32WindowPlacement) -> i32;
+    /// Resolves the `HMONITOR` hosting `hwnd` for per-monitor refresh rate and fullscreen bounds.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Window `HWND`.
+    /// - `u32` - Fallback flag (`MONITOR_DEFAULTTONEAREST`).
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - `HMONITOR` handle or `0`.
+    fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
+    /// Queries per-monitor display bounds and GDI device name (`sz_device`).
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Target `HMONITOR`.
+    /// - `*mut Win32MonitorInfoExW` - In-out `MONITORINFOEXW` struct with `cb_size` populated.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn GetMonitorInfoW(h_monitor: isize, lpmi: *mut Win32MonitorInfoExW) -> i32;
+    /// Queries active monitor display settings including exact vertical refresh rate (`dm_display_frequency`).
+    ///
+    /// # Arguments
+    ///
+    /// - `*const u16` - Null-terminated UTF-16 GDI display device name (or null for primary).
+    /// - `u32` - Mode index (`ENUM_CURRENT_SETTINGS`).
+    /// - `*mut Win32DevModeW` - In-out `DEVMODEW` struct with `dm_size` populated.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn EnumDisplaySettingsW(
+        lpsz_device_name: *const u16,
+        i_mode_num: u32,
+        lp_dev_mode: *mut Win32DevModeW,
+    ) -> i32;
     /// Marks a window's client rectangle valid after handling `WM_PAINT`.
     ///
     /// # Arguments
@@ -347,29 +494,155 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Queries the native vertical display refresh rate via Win32 GDI `GetDeviceCaps(..., VREFRESH)`.
-///
-/// # Arguments
-///
-/// - `usize` - Target Win32 `HWND` (`0` queries the primary screen DC).
+/// Requests 1ms Windows multimedia timer resolution once per process so frame sleeps never stall at 15.625ms (64 FPS).
 ///
 /// # Returns
 ///
-/// - `f32` - Native monitor refresh rate in Hertz (`60.0` fallback).
+/// - `bool` - `true` when `timeBeginPeriod(1)` succeeded.
+pub fn win32_enable_high_res_timer() -> bool {
+    *WIN32_HIGH_RES_TIMER_INIT.get_or_init(|| -> bool {
+        // SAFETY: Standard Win32 multimedia timer resolution request.
+        unsafe { timeBeginPeriod(1) == 0 }
+    })
+}
+
+/// Sleeps for `duration_us` microseconds using a cached high-resolution `CreateWaitableTimerExW` handle (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`).
+///
+/// # Arguments
+///
+/// - `u64` - Sleep duration in microseconds.
+pub fn win32_sleep_precise_us(duration_us: u64) {
+    if duration_us == 0 {
+        return;
+    }
+    let _: bool = win32_enable_high_res_timer();
+    let timer_handle: isize = WIN32_WAITABLE_TIMER
+        .try_with(|slot: &Cell<isize>| -> isize {
+            let existing: isize = slot.get();
+            if existing != 0 {
+                return existing;
+            }
+            // SAFETY: Allocates a thread-local high-resolution waitable timer with standard Win32 flags.
+            let created: isize = unsafe {
+                let hi: isize = CreateWaitableTimerExW(
+                    null(),
+                    null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS,
+                );
+                if hi != 0 {
+                    hi
+                } else {
+                    CreateWaitableTimerExW(null(), null(), 0, TIMER_ALL_ACCESS)
+                }
+            };
+            slot.set(created);
+            created
+        })
+        .unwrap_or(0);
+    if timer_handle == 0 {
+        return;
+    }
+    let due_time_100ns: i64 = -((duration_us.min(60_000_000) as i64).saturating_mul(10));
+    // SAFETY: Arms and waits on the live thread-local waitable timer handle.
+    unsafe {
+        if SetWaitableTimer(timer_handle, &due_time_100ns, 0, null(), null_mut(), 0) != 0 {
+            let _: u32 = WaitForSingleObject(timer_handle, WIN32_WAIT_INFINITE);
+        }
+    }
+}
+
+/// Probes `dxgi.dll` once per process for DXGI 1.6 waitable swapchain and `ALLOW_TEARING` capability.
+///
+/// # Returns
+///
+/// - `Win32DxgiSwapChainConfig` - Resolved waitable swapchain and VRR tearing flags.
+#[must_use]
+pub fn win32_probe_dxgi_swapchain_config() -> Win32DxgiSwapChainConfig {
+    *WIN32_DXGI_SWAPCHAIN_CONFIG.get_or_init(|| -> Win32DxgiSwapChainConfig {
+        let dxgi_wide: Vec<u16> = win32_wide(WIN32_DLL_DXGI);
+        // SAFETY: Loads `dxgi.dll` once and checks for `CreateDXGIFactory1` export.
+        let dxgi_ok: bool = unsafe {
+            let mut module: isize = GetModuleHandleW(dxgi_wide.as_ptr());
+            if module == 0 {
+                module = LoadLibraryW(dxgi_wide.as_ptr());
+            }
+            if module == 0 {
+                false
+            } else {
+                !GetProcAddress(
+                    module as *mut c_void,
+                    WIN32_SYM_CREATE_DXGI_FACTORY1.as_ptr(),
+                )
+                .is_null()
+            }
+        };
+        if dxgi_ok {
+            Win32DxgiSwapChainConfig {
+                dxgi_available: true,
+                allow_tearing: true,
+                swap_chain_flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+                    | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING,
+                present_flags: DXGI_PRESENT_ALLOW_TEARING,
+            }
+        } else {
+            Win32DxgiSwapChainConfig::default()
+        }
+    })
+}
+
+/// Queries the native vertical display refresh rate of the specific monitor hosting `hwnd` via `MonitorFromWindow` + `EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)`, falling back to GDI `GetDeviceCaps`.
+///
+/// # Arguments
+///
+/// - `usize` - Target Win32 `HWND` (`0` queries the primary display settings).
+///
+/// # Returns
+///
+/// - `f32` - Active monitor refresh rate in Hertz (`60.0` fallback).
 #[must_use]
 pub(crate) fn win32_display_refresh_rate_hz(hwnd: usize) -> f32 {
-    // SAFETY: Standard Win32 GDI device-context acquisition and release.
+    // SAFETY: Standard Win32 per-monitor `GetMonitorInfoW` + `EnumDisplaySettingsW` and GDI fallback.
     unsafe {
+        let mut dev_mode: Win32DevModeW = MaybeUninit::<Win32DevModeW>::zeroed().assume_init();
+        dev_mode.dm_size = size_of::<Win32DevModeW>() as u16;
+        let mut queried_per_monitor: bool = false;
+        if hwnd != 0 {
+            let monitor: isize = MonitorFromWindow(hwnd as isize, MONITOR_DEFAULTTONEAREST);
+            if monitor != 0 {
+                let mut mon_info: Win32MonitorInfoExW =
+                    MaybeUninit::<Win32MonitorInfoExW>::zeroed().assume_init();
+                mon_info.cb_size = size_of::<Win32MonitorInfoExW>() as u32;
+                if GetMonitorInfoW(monitor, &mut mon_info) != 0
+                    && EnumDisplaySettingsW(
+                        mon_info.sz_device.as_ptr(),
+                        ENUM_CURRENT_SETTINGS,
+                        &mut dev_mode,
+                    ) != 0
+                {
+                    queried_per_monitor = true;
+                }
+            }
+        }
+        if !queried_per_monitor
+            && EnumDisplaySettingsW(null(), ENUM_CURRENT_SETTINGS, &mut dev_mode) != 0
+        {
+            queried_per_monitor = true;
+        }
+        if queried_per_monitor && dev_mode.dm_display_frequency >= 24 {
+            return (dev_mode.dm_display_frequency as f32)
+                .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+        }
         let hdc: isize = GetDC(hwnd as isize);
         if hdc == 0 {
-            return 60.0;
+            return FALLBACK_REFRESH_RATE_HZ;
         }
         let hz: i32 = GetDeviceCaps(hdc, GDI_VREFRESH);
         let _: i32 = ReleaseDC(hwnd as isize, hdc);
         if hz >= 24 {
-            (hz as f32).clamp(24.0, 480.0)
+            (hz as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
         } else {
-            60.0
+            FALLBACK_REFRESH_RATE_HZ
         }
     }
 }
@@ -547,6 +820,9 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
             let phys_h: u32 = (rect.bottom - rect.top).max(1) as u32;
             win32_push_event(hwnd, Win32EventPayload::Resized(phys_w, phys_h, scale));
         }
+        WM_DISPLAYCHANGE => {
+            win32_push_event(hwnd, Win32EventPayload::DisplayChanged);
+        }
         WM_PAINT => {
             // SAFETY: Validates client rect so Win32 stops re-sending WM_PAINT in a spin loop.
             let _: i32 = unsafe { ValidateRect(hwnd, null()) };
@@ -637,6 +913,7 @@ pub(crate) fn win32_create_window(
     config: &WindowConfig,
     class_registered: &mut bool,
 ) -> Result<(usize, usize, f32), PlatformError> {
+    let _: bool = win32_enable_high_res_timer();
     win32_enable_dpi_awareness();
     let class_wide: Vec<u16> = win32_wide(WIN32_CLASS_NAME);
     let title_wide: Vec<u16> = win32_wide(config.get_title());
@@ -700,9 +977,6 @@ pub(crate) fn win32_create_window(
         if config.get_always_on_top() {
             let _: i32 = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE);
         }
-        if config.get_visible() {
-            let _: i32 = ShowWindow(hwnd, SW_SHOW);
-        }
         let dpi: u32 = GetDpiForWindow(hwnd);
         let scale: f32 = if dpi > 0 {
             (dpi as f32) / WIN32_DEFAULT_DPI
@@ -713,12 +987,51 @@ pub(crate) fn win32_create_window(
     }
 }
 
-/// Blits an RGBA8 `Framebuffer` directly onto a Win32 `HWND` client rectangle via `StretchDIBits`.
+/// Converts a sub-rectangle of an RGBA8 `Framebuffer` into tightly packed BGRA8 pixels for dirty-rect GDI fallback.
+///
+/// # Arguments
+///
+/// - `&Framebuffer` - Source RGBA8 framebuffer.
+/// - `u32` - Inclusive left pixel coordinate.
+/// - `u32` - Inclusive top pixel coordinate.
+/// - `u32` - Sub-rectangle width in pixels.
+/// - `u32` - Sub-rectangle height in pixels.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Tightly packed BGRA8 bytes (`width * height * 4`).
+fn win32_pack_bgra_subrect(
+    framebuffer: &Framebuffer,
+    x0: u32,
+    y0: u32,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let fb_w: usize = framebuffer.get_width() as usize;
+    let src: &[u8] = framebuffer.get_pixels().as_slice();
+    let mut bgra: Vec<u8> = Vec::with_capacity((width as usize) * (height as usize) * 4);
+    for row in y0..(y0 + height) {
+        let row_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
+        let row_end: usize = row_start + (width as usize) * 4;
+        if row_end <= src.len() {
+            for px in src[row_start..row_end].chunks_exact(4) {
+                bgra.push(px[2]);
+                bgra.push(px[1]);
+                bgra.push(px[0]);
+                bgra.push(px[3]);
+            }
+        }
+    }
+    bgra
+}
+
+/// Blits an RGBA8 `Framebuffer` (or only `dirty_rect` on 1:1 surfaces) onto a Win32 `HWND` via GDI `StretchDIBits`.
 ///
 /// # Arguments
 ///
 /// - `usize` - Win32 `HWND`.
 /// - `&Framebuffer` - Source RGBA8 framebuffer.
+/// - `Option<Rect>` - Optional dirty pixel sub-rectangle avoiding full-frame BGRA conversion on partial updates.
 ///
 /// # Returns
 ///
@@ -726,32 +1039,18 @@ pub(crate) fn win32_create_window(
 pub(crate) fn win32_present_dib(
     hwnd: usize,
     framebuffer: &Framebuffer,
+    dirty_rect: Option<Rect>,
 ) -> Result<(), PlatformError> {
     if hwnd == 0 {
         return Ok(());
     }
-    let bgra: Vec<u8> = framebuffer.to_bgra_bytes();
-    let src_w: i32 = framebuffer.get_width() as i32;
-    let src_h: i32 = framebuffer.get_height() as i32;
+    let fb_w: u32 = framebuffer.get_width();
+    let fb_h: u32 = framebuffer.get_height();
+    let src_w: i32 = fb_w as i32;
+    let src_h: i32 = fb_h as i32;
     if src_w <= 0 || src_h <= 0 {
         return Ok(());
     }
-    let info: BitmapInfo = BitmapInfo {
-        header: BitmapInfoHeader {
-            bi_size: size_of::<BitmapInfoHeader>() as u32,
-            bi_width: src_w,
-            bi_height: -src_h,
-            bi_planes: 1,
-            bi_bit_count: 32,
-            bi_compression: BI_RGB,
-            bi_size_image: bgra.len() as u32,
-            bi_x_pels_per_meter: 0,
-            bi_y_pels_per_meter: 0,
-            bi_clr_used: 0,
-            bi_clr_important: 0,
-        },
-        colors: [0],
-    };
     // SAFETY: `bgra` and `info` stay alive across the synchronous `StretchDIBits` call.
     unsafe {
         let mut client: Win32Rect = Win32Rect::default();
@@ -767,27 +1066,92 @@ pub(crate) fn win32_present_dib(
             src_h
         };
         let hdc: isize = GetDC(hwnd as isize);
-        if hdc != 0 {
-            if dst_w != src_w || dst_h != src_h {
-                let _: i32 = SetStretchBltMode(hdc, STRETCH_HALFTONE);
-            }
-            let _: i32 = StretchDIBits(
-                hdc,
-                0,
-                0,
-                dst_w,
-                dst_h,
-                0,
-                0,
-                src_w,
-                src_h,
-                bgra.as_ptr().cast::<c_void>(),
-                &info,
-                DIB_RGB_COLORS,
-                SRCCOPY,
-            );
-            let _: i32 = ReleaseDC(hwnd as isize, hdc);
+        if hdc == 0 {
+            return Ok(());
         }
+        if dst_w == src_w
+            && dst_h == src_h
+            && let Some(r) = dirty_rect
+        {
+            let x0: u32 = (r.get_x().floor().max(0.0) as u32).min(fb_w);
+            let y0: u32 = (r.get_y().floor().max(0.0) as u32).min(fb_h);
+            let x1: u32 = ((r.get_x() + r.get_width()).ceil().max(0.0) as u32).min(fb_w);
+            let y1: u32 = ((r.get_y() + r.get_height()).ceil().max(0.0) as u32).min(fb_h);
+            if x1 > x0 && y1 > y0 {
+                let rw: u32 = x1 - x0;
+                let rh: u32 = y1 - y0;
+                let bgra: Vec<u8> = win32_pack_bgra_subrect(framebuffer, x0, y0, rw, rh);
+                let info: BitmapInfo = BitmapInfo {
+                    header: BitmapInfoHeader {
+                        bi_size: size_of::<BitmapInfoHeader>() as u32,
+                        bi_width: rw as i32,
+                        bi_height: -(rh as i32),
+                        bi_planes: 1,
+                        bi_bit_count: 32,
+                        bi_compression: BI_RGB,
+                        bi_size_image: bgra.len() as u32,
+                        bi_x_pels_per_meter: 0,
+                        bi_y_pels_per_meter: 0,
+                        bi_clr_used: 0,
+                        bi_clr_important: 0,
+                    },
+                    colors: [0],
+                };
+                let _: i32 = StretchDIBits(
+                    hdc,
+                    x0 as i32,
+                    y0 as i32,
+                    rw as i32,
+                    rh as i32,
+                    0,
+                    0,
+                    rw as i32,
+                    rh as i32,
+                    bgra.as_ptr().cast::<c_void>(),
+                    &info,
+                    DIB_RGB_COLORS,
+                    SRCCOPY,
+                );
+                let _: i32 = ReleaseDC(hwnd as isize, hdc);
+                return Ok(());
+            }
+        }
+        let bgra: Vec<u8> = framebuffer.to_bgra_bytes();
+        let info: BitmapInfo = BitmapInfo {
+            header: BitmapInfoHeader {
+                bi_size: size_of::<BitmapInfoHeader>() as u32,
+                bi_width: src_w,
+                bi_height: -src_h,
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: BI_RGB,
+                bi_size_image: bgra.len() as u32,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            colors: [0],
+        };
+        if dst_w != src_w || dst_h != src_h {
+            let _: i32 = SetStretchBltMode(hdc, STRETCH_HALFTONE);
+        }
+        let _: i32 = StretchDIBits(
+            hdc,
+            0,
+            0,
+            dst_w,
+            dst_h,
+            0,
+            0,
+            src_w,
+            src_h,
+            bgra.as_ptr().cast::<c_void>(),
+            &info,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+        let _: i32 = ReleaseDC(hwnd as isize, hdc);
     }
     Ok(())
 }
@@ -929,6 +1293,14 @@ pub(crate) fn win32_pump_messages(
                     low_power,
                 )));
             }
+            Win32EventPayload::DisplayChanged => {
+                if let Some(rec) = windows.get_mut(&wid) {
+                    let hz: f32 = win32_display_refresh_rate_hz(rec.get_hwnd());
+                    rec.get_mut_state()
+                        .get_mut_display()
+                        .set_refresh_rate_hz(hz.round() as u32);
+                }
+            }
             Win32EventPayload::Destroyed => {
                 events.push(WindowEvent::System(SystemEvent::Terminate));
             }
@@ -1000,6 +1372,64 @@ pub(crate) fn win32_set_topmost(hwnd: usize, on_top: bool) {
     // SAFETY: Valid Win32 `SetWindowPos` call.
     unsafe {
         let _: i32 = SetWindowPos(hwnd as isize, z, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE);
+    }
+}
+
+/// Toggles Win32 borderless fullscreen while preserving and restoring windowed style and `WINDOWPLACEMENT`.
+///
+/// # Arguments
+///
+/// - `usize` - Win32 `HWND`.
+/// - `bool` - `true` to enter borderless fullscreen; `false` to restore windowed bounds.
+/// - `&mut i32` - Storage slot preserving pre-fullscreen `GWL_STYLE`.
+/// - `&mut Win32WindowPlacement` - Storage slot preserving pre-fullscreen `WINDOWPLACEMENT`.
+pub(crate) fn win32_set_fullscreen(
+    hwnd: usize,
+    fullscreen: bool,
+    saved_style: &mut i32,
+    saved_placement: &mut Win32WindowPlacement,
+) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: Standard Win32 borderless fullscreen transition using `MonitorFromWindow` + `SetWindowPos`.
+    unsafe {
+        let win: isize = hwnd as isize;
+        if fullscreen {
+            let current_style: i32 = GetWindowLongW(win, GWL_STYLE);
+            *saved_style = current_style;
+            saved_placement.length = size_of::<Win32WindowPlacement>() as u32;
+            let _: i32 = GetWindowPlacement(win, saved_placement);
+            let monitor: isize = MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST);
+            let mut mon_info: Win32MonitorInfoExW =
+                MaybeUninit::<Win32MonitorInfoExW>::zeroed().assume_init();
+            mon_info.cb_size = size_of::<Win32MonitorInfoExW>() as u32;
+            if monitor != 0 && GetMonitorInfoW(monitor, &mut mon_info) != 0 {
+                let borderless_style: i32 = ((current_style as u32) & !WS_OVERLAPPEDWINDOW) as i32;
+                let _: i32 = SetWindowLongW(win, GWL_STYLE, borderless_style);
+                let bounds: Win32Rect = mon_info.rc_monitor;
+                let _: i32 = SetWindowPos(
+                    win,
+                    0,
+                    bounds.left,
+                    bounds.top,
+                    (bounds.right - bounds.left).max(1),
+                    (bounds.bottom - bounds.top).max(1),
+                    SWP_FULLSCREEN_ENTER,
+                );
+            }
+        } else {
+            let restore_style: i32 = if *saved_style != 0 {
+                *saved_style
+            } else {
+                WS_OVERLAPPEDWINDOW as i32
+            };
+            let _: i32 = SetWindowLongW(win, GWL_STYLE, restore_style);
+            if saved_placement.length == size_of::<Win32WindowPlacement>() as u32 {
+                let _: i32 = SetWindowPlacement(win, saved_placement);
+            }
+            let _: i32 = SetWindowPos(win, 0, 0, 0, 0, 0, SWP_FULLSCREEN_EXIT);
+        }
     }
 }
 

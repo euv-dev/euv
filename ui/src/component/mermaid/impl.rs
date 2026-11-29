@@ -54,8 +54,10 @@ impl EuvMermaid {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
-        let tokens: ThemeTokens = self.get_tokens();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let g: ThemeGeometry = tokens.get_geometry();
+        let ctrl_sm: f32 = g.get_control_sm();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             source,
@@ -92,7 +94,7 @@ impl EuvMermaid {
             }
         };
         let paint_inline_copy_icon = move |bounds: Rect, dl: &mut DisplayList| {
-            let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let cur_eva: CodeThemePalette = CodeThemePalette::resolve(cur_tok.get_mode());
             if copied_sig.get_untracked() {
                 draw_euv_icon(
@@ -112,7 +114,7 @@ impl EuvMermaid {
         let inline_cache: RefCell<Option<(Rect, ThemeTokens, Vec<DrawCommand>)>> =
             RefCell::new(None);
         let paint_inline = move |bounds: Rect, dl: &mut DisplayList| {
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             if let Ok(guard) = inline_cache.try_borrow()
                 && let Some((cached_bounds, cached_tok, cached_cmds)) = guard.as_ref()
                 && *cached_bounds == bounds
@@ -132,7 +134,7 @@ impl EuvMermaid {
         };
         let paint_fs_icon = move |bounds: Rect, dl: &mut DisplayList| {
             let live_eva: CodeThemePalette =
-                CodeThemePalette::resolve(live_tokens_untracked(tokens).get_mode());
+                CodeThemePalette::resolve(live_tokens_untracked(base_tokens).get_mode());
             draw_code_fullscreen_icon(bounds, dl, live_eva.get_function());
         };
         let diag_fs: Rc<MermaidDiagram> = Rc::clone(&diagram);
@@ -140,34 +142,50 @@ impl EuvMermaid {
         let fs_cb_copy: Option<MarkdownStrCallback> = on_copy.clone();
         let fs_title_rc: Option<Rc<str>> = header_title_rc.clone();
         let ctx_fs_copy: Context = ctx.clone();
-        let build_fs_children = move || -> Vec<NodeId> {
-            if !fs_open.get() {
-                return Vec::new();
-            }
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let build_fs_panel = move || -> NodeId {
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
+            let modal_ctrl_h: f32 = live_g.get_control_sm();
+            let close_surface: SurfaceColors = live_p.surface(SurfaceRole::Primary);
             let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
             let diag_modal: Rc<MermaidDiagram> = Rc::clone(&diag_fs);
-            let modal_cache: RefCell<Option<(Rect, ThemeTokens, Vec<DrawCommand>)>> =
-                RefCell::new(None);
+            let modal_base_w: f32 = nat_sz.get_width().max(640.0);
+            let modal_base_h: f32 = nat_sz.get_height().max(320.0);
+            let zoom_sig: Signal<f32> = Signal::new(1.0);
+            let modal_cache: RefCell<Option<MermaidModalPaintEntry>> = RefCell::new(None);
             let paint_modal = move |bounds: Rect, dl: &mut DisplayList| {
-                let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+                let cur_zoom: f32 = zoom_sig.get_untracked();
+                let zoom_bits: u32 = cur_zoom.to_bits();
                 if let Ok(guard) = modal_cache.try_borrow()
-                    && let Some((cached_bounds, cached_tok, cached_cmds)) = guard.as_ref()
-                    && *cached_bounds == bounds
-                    && *cached_tok == cur_tok
+                    && let Some(cached) = guard.as_ref()
+                    && cached.bounds == bounds
+                    && cached.tokens == cur_tok
+                    && cached.zoom_bits == zoom_bits
                 {
                     dl.get_mut_commands()
-                        .extend_from_slice(cached_cmds.as_slice());
+                        .extend_from_slice(cached.commands.as_slice());
                     return;
                 }
                 let mut scratch: DisplayList = DisplayList::default();
-                draw_mermaid_diagram(&diag_modal, bounds, &mut scratch, cur_tok);
+                let base_rect: Rect =
+                    Rect::new(bounds.get_x(), bounds.get_y(), modal_base_w, modal_base_h);
+                draw_mermaid_diagram(&diag_modal, base_rect, &mut scratch, cur_tok);
+                scale_mermaid_display_list(
+                    scratch.get_mut_commands(),
+                    Point::new(bounds.get_x(), bounds.get_y()),
+                    cur_zoom,
+                );
                 let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
                 dl.get_mut_commands().extend_from_slice(cmds.as_slice());
                 if let Ok(mut guard) = modal_cache.try_borrow_mut() {
-                    *guard = Some((bounds, cur_tok, cmds));
+                    *guard = Some(MermaidModalPaintEntry {
+                        bounds,
+                        tokens: cur_tok,
+                        zoom_bits,
+                        commands: cmds,
+                    });
                 }
             };
             let modal_src: Rc<str> = Rc::clone(&fs_src_copy);
@@ -199,7 +217,7 @@ impl EuvMermaid {
                 }
             };
             let paint_modal_copy_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
                 let cur_eva: CodeThemePalette = CodeThemePalette::resolve(cur_tok.get_mode());
                 if copied_sig.get_untracked() {
                     draw_euv_icon(
@@ -213,16 +231,35 @@ impl EuvMermaid {
                 }
             };
             let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                draw_euv_icon(
-                    EuvIconName::Minimize,
-                    bounds,
-                    dl,
-                    cur_p.get_primary_foreground(),
-                );
+                let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+                let close_fg: Color = cur_p.surface(SurfaceRole::Primary).get_fg();
+                draw_euv_icon(EuvIconName::Minimize, bounds, dl, close_fg);
             };
             let on_close_fs = move |_: &UiEvent| {
                 let _: bool = fs_open.set_if_changed(false);
+            };
+            let on_zoom_out = move |_: &UiEvent| {
+                let _: bool = zoom_sig.update(|z: &mut f32| {
+                    *z = (*z - MERMAID_ZOOM_STEP).clamp(MERMAID_ZOOM_MIN, MERMAID_ZOOM_MAX);
+                });
+            };
+            let on_zoom_in = move |_: &UiEvent| {
+                let _: bool = zoom_sig.update(|z: &mut f32| {
+                    *z = (*z + MERMAID_ZOOM_STEP).clamp(MERMAID_ZOOM_MIN, MERMAID_ZOOM_MAX);
+                });
+            };
+            let body_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let body_scroll_reset: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
+            let scene_reset: SceneHandle = ctx_fs_copy.get_scene().clone();
+            let on_zoom_reset = move |_: &UiEvent| {
+                let _: bool = zoom_sig.set_if_changed(1.0);
+                let sc: NodeId = body_scroll_reset.get();
+                scene_reset.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_scroll_offset(sc, Point::default());
+                    },
+                    (),
+                );
             };
             let init_copy_a11y: String = if copied_sig.get_untracked() {
                 MERMAID_BTN_COPIED.to_string()
@@ -238,6 +275,8 @@ impl EuvMermaid {
                 .set_flex_direction(FlexDirection::Column);
             let mut top_bar_node: NodeId = NodeId::default();
             let mut body_scroll_node: NodeId = NodeId::default();
+            let mut modal_canvas_node: NodeId = NodeId::default();
+            let mut zoom_reset_txt: NodeId = NodeId::default();
             let mut modal_copy_btn: NodeId = NodeId::default();
             let mut modal_copy_icon: NodeId = NodeId::default();
             let modal_panel: NodeId = view! {
@@ -268,6 +307,7 @@ impl EuvMermaid {
                             justify: JustifyContent::SpaceBetween
                             align: AlignItems::Center
                             gap: SPACE_SM
+                            overflow: Overflow::Hidden
                             background: live_eva.get_header_bg()
                         }
                         row {
@@ -281,8 +321,12 @@ impl EuvMermaid {
                             }
                             row {
                                 style: {
-                                    padding: Edges::symmetric(3.0, 8.0)
+                                    height: Length::Px(modal_ctrl_h)
+                                    padding: Edges::symmetric(0.0, SPACE_SM)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
                                     radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
                                     background: live_eva.get_background()
                                     border: (1.0, live_eva.get_border())
                                 }
@@ -316,13 +360,91 @@ impl EuvMermaid {
                                 gap: SPACE_XS
                             }
                             row {
-                                node_ref: modal_copy_btn
                                 style: {
-                                    width: Length::Px(28.0)
-                                    height: Length::Px(28.0)
+                                    width: Length::Px(modal_ctrl_h)
+                                    height: Length::Px(modal_ctrl_h)
                                     justify: JustifyContent::Center
                                     align: AlignItems::Center
                                     radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
+                                    cursor: CursorIcon::Pointer
+                                    background: live_eva.get_background()
+                                    border: (1.0, live_eva.get_border())
+                                }
+                                role: A11yRole::Button
+                                a11y_label: MERMAID_BTN_ZOOM_OUT.to_string()
+                                on_click: on_zoom_out
+                                text {
+                                    style: {
+                                        font_size: 14.0
+                                        font_weight: FontWeight::Bold
+                                        color: live_p.get_foreground()
+                                        text_overflow: TextOverflow::Clip
+                                    }
+                                    { MERMAID_ZOOM_MINUS }
+                                }
+                            }
+                            row {
+                                style: {
+                                    height: Length::Px(modal_ctrl_h)
+                                    padding: Edges::symmetric(0.0, SPACE_SM)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
+                                    radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
+                                    cursor: CursorIcon::Pointer
+                                    background: live_eva.get_background()
+                                    border: (1.0, live_eva.get_border())
+                                }
+                                role: A11yRole::Button
+                                a11y_label: MERMAID_BTN_ZOOM_RESET.to_string()
+                                on_click: on_zoom_reset
+                                text {
+                                    node_ref: zoom_reset_txt
+                                    style: {
+                                        font_size: 11.0
+                                        font_family: FontFamily::Monospace
+                                        font_weight: FontWeight::SemiBold
+                                        color: live_p.get_foreground()
+                                        text_overflow: TextOverflow::Clip
+                                    }
+                                    { MERMAID_ZOOM_INIT_LABEL }
+                                }
+                            }
+                            row {
+                                style: {
+                                    width: Length::Px(modal_ctrl_h)
+                                    height: Length::Px(modal_ctrl_h)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
+                                    radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
+                                    cursor: CursorIcon::Pointer
+                                    background: live_eva.get_background()
+                                    border: (1.0, live_eva.get_border())
+                                }
+                                role: A11yRole::Button
+                                a11y_label: MERMAID_BTN_ZOOM_IN.to_string()
+                                on_click: on_zoom_in
+                                text {
+                                    style: {
+                                        font_size: 14.0
+                                        font_weight: FontWeight::Bold
+                                        color: live_p.get_foreground()
+                                        text_overflow: TextOverflow::Clip
+                                    }
+                                    { MERMAID_ZOOM_PLUS }
+                                }
+                            }
+                            row {
+                                node_ref: modal_copy_btn
+                                style: {
+                                    width: Length::Px(modal_ctrl_h)
+                                    height: Length::Px(modal_ctrl_h)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
+                                    radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
                                     cursor: CursorIcon::Pointer
                                     background: live_eva.get_background()
                                     border: (1.0, live_eva.get_border())
@@ -341,13 +463,14 @@ impl EuvMermaid {
                             }
                             row {
                                 style: {
-                                    width: Length::Px(28.0)
-                                    height: Length::Px(28.0)
+                                    width: Length::Px(modal_ctrl_h)
+                                    height: Length::Px(modal_ctrl_h)
                                     justify: JustifyContent::Center
                                     align: AlignItems::Center
                                     radius: live_g.get_radius_sm()
+                                    overflow: Overflow::Hidden
                                     cursor: CursorIcon::Pointer
-                                    background: live_p.get_primary()
+                                    background: close_surface.get_bg()
                                 }
                                 role: A11yRole::Button
                                 a11y_label: MERMAID_BTN_CLOSE.to_string()
@@ -387,17 +510,41 @@ impl EuvMermaid {
                             stop_scroll_propagation: true
                         }
                         canvas {
+                            node_ref: modal_canvas_node
                             style: {
-                                width: Length::Px(nat_sz.get_width().max(640.0))
-                                height: Length::Px(nat_sz.get_height().max(320.0))
+                                width: Length::Px(modal_base_w)
+                                height: Length::Px(modal_base_h)
+                                flex_shrink: 0.0
+                                cursor: CursorIcon::Grab
                             }
                             painter: paint_modal
                         }
                     }
                 }
             };
+            body_scroll_cell.set(body_scroll_node);
             let handle_safe: SceneHandle = ctx_fs_copy.get_scene().clone();
+            let handle_zoom: SceneHandle = handle_safe.clone();
             let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                let _: Effect = Effect::new(move || {
+                    let z: f32 = zoom_sig.get();
+                    let next_w: f32 = (modal_base_w * z).max(240.0);
+                    let next_h: f32 = (modal_base_h * z).max(160.0);
+                    let pct_label: String = format!("{}%", (z * 100.0).round() as u32);
+                    handle_zoom.with_write(
+                        |tree: &mut SceneTree| {
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            if let Some(n) = tree.get_node_mut(modal_canvas_node) {
+                                let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                                lay.set_width(Length::Px(next_w))
+                                    .set_height(Length::Px(next_h));
+                                tree.mark_dirty(modal_canvas_node, dirty_l | DIRTY_PAINT);
+                            }
+                            tree.set_text(zoom_reset_txt, pct_label);
+                        },
+                        (),
+                    );
+                });
                 Effect::new(move || {
                     let safe: SafeAreaInsets = safe_sig.get();
                     handle_safe.with_write(
@@ -434,7 +581,7 @@ impl EuvMermaid {
             );
             modal_copy_btn_cell.set(modal_copy_btn);
             modal_copy_icon_cell.set(modal_copy_icon);
-            vec![modal_panel]
+            modal_panel
         };
         let mut fs_portal: NodeId = NodeId::default();
         let mut inline_copy_btn: NodeId = NodeId::default();
@@ -474,8 +621,12 @@ impl EuvMermaid {
                         row {
                             style: {
                                 flex_shrink: 0.0
-                                padding: Edges::symmetric(3.0, 8.0)
+                                height: Length::Px(ctrl_sm)
+                                padding: Edges::symmetric(0.0, SPACE_SM)
+                                justify: JustifyContent::Center
+                                align: AlignItems::Center
                                 radius: g.get_radius_sm()
+                                overflow: Overflow::Hidden
                                 background: eva.get_background()
                                 border: (1.0, eva.get_border())
                             }
@@ -510,9 +661,10 @@ impl EuvMermaid {
                         }
                         row {
                             style: {
-                                width: Length::Px(26.0)
-                                height: Length::Px(26.0)
+                                width: Length::Px(ctrl_sm)
+                                height: Length::Px(ctrl_sm)
                                 radius: g.get_radius_sm()
+                                overflow: Overflow::Hidden
                                 justify: JustifyContent::Center
                                 align: AlignItems::Center
                                 cursor: CursorIcon::Pointer
@@ -533,9 +685,10 @@ impl EuvMermaid {
                         row {
                             node_ref: inline_copy_btn
                             style: {
-                                width: Length::Px(26.0)
-                                height: Length::Px(26.0)
+                                width: Length::Px(ctrl_sm)
+                                height: Length::Px(ctrl_sm)
                                 radius: g.get_radius_sm()
+                                overflow: Overflow::Hidden
                                 justify: JustifyContent::Center
                                 align: AlignItems::Center
                                 cursor: CursorIcon::Pointer
@@ -574,6 +727,8 @@ impl EuvMermaid {
                         style: {
                             width: Length::Px(nat_sz.get_width())
                             height: Length::Px(nat_sz.get_height())
+                            flex_shrink: 0.0
+                            cursor: CursorIcon::Grab
                         }
                         painter: paint_inline
                     }
@@ -600,12 +755,12 @@ impl EuvMermaid {
                         stop_event_propagation: true
                         z_index: Z_INDEX_FULLSCREEN
                     }
-                    bind_children: build_fs_children
                 }
             }
         };
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_copy: SceneHandle = handle.clone();
+        let ctx_build: Context = ctx.clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
@@ -648,21 +803,33 @@ impl EuvMermaid {
                         enter_fullscreen();
                     }
                     let live_eva: CodeThemePalette =
-                        CodeThemePalette::resolve(live_tokens_untracked(tokens).get_mode());
+                        CodeThemePalette::resolve(live_tokens_untracked(base_tokens).get_mode());
+                    let modal_panel: NodeId = with_context(ctx_build.clone(), &build_fs_panel);
                     handle.with_write(
                         |tree: &mut SceneTree| {
+                            let from_op: f32 = tree
+                                .get_node(fs_portal)
+                                .filter(|n: &&SceneNode| {
+                                    n.style_ref().get_layout().get_display() != Display::None
+                                })
+                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .unwrap_or(0.0);
                             tree.cancel_subtree_transitions(fs_portal);
+                            tree.replace_children(fs_portal, vec![modal_panel]);
                             if let Some(n) = tree.get_node_mut(fs_portal) {
                                 let st: &mut Style = n.get_mut_style();
                                 st.get_mut_layout().set_display(Display::Flex);
                                 st.get_mut_paint()
                                     .set_background(Some(live_eva.get_background()))
                                     .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(1.0)
+                                    .set_opacity(from_op)
                                     .set_transform(Transform2D::default());
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            tree.start_transition(NodeTransition::fade(
+                                fs_portal, from_op, 1.0, 0.18, false,
+                            ));
                         },
                         (),
                     );
@@ -672,17 +839,20 @@ impl EuvMermaid {
                     }
                     handle.with_write(
                         |tree: &mut SceneTree| {
+                            let cur_op: f32 = tree
+                                .get_node(fs_portal)
+                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .unwrap_or(1.0);
                             tree.cancel_subtree_transitions(fs_portal);
                             if let Some(n) = tree.get_node_mut(fs_portal) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::None);
-                                st.get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_pointer_events(PointerEvents::None);
                             }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            tree.mark_dirty(fs_portal, DIRTY_PAINT);
+                            tree.start_transition(NodeTransition::fade(
+                                fs_portal, cur_op, 0.0, 0.18, true,
+                            ));
                         },
                         (),
                     );

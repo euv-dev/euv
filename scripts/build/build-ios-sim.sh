@@ -6,6 +6,34 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../env/common.sh"
 load_local_env
 
+RENDER_MODE_ARG="${EUV_IOS_RENDER_MODE:-hardware}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --render-mode)
+      RENDER_MODE_ARG="${2:-hardware}"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
+case "${RENDER_MODE_ARG}" in
+  hybrid)
+    HOST_RENDER_MODE_EXPR="RenderMode::Hybrid"
+    ;;
+  auto)
+    HOST_RENDER_MODE_EXPR="RenderMode::Auto"
+    ;;
+  software|cpu)
+    HOST_RENDER_MODE_EXPR="RenderMode::Software"
+    ;;
+  *)
+    HOST_RENDER_MODE_EXPR="RenderMode::Hardware"
+    ;;
+esac
+
 SIM_UDID=""
 if [ "${EUV_IOS_SKIP_LAUNCH:-0}" != "1" ]; then
   SIM_UDID="${EUV_IOS_SIM_UDID:-$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -n 1 || true)}"
@@ -19,12 +47,17 @@ SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 CLANG="$(xcrun --sdk iphonesimulator --find clang)"
 
 mkdir -p "${BUILD_DIR}/src"
+cat > "${BUILD_DIR}/src/host_config.rs" <<EOF
+use euv::RenderMode;
+
+pub const HOST_RENDER_MODE: RenderMode = ${HOST_RENDER_MODE_EXPR};
+EOF
 cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 [workspace]
 
 [package]
 name = "euv-ios-host"
-version = "0.46.1"
+version = "0.47.0"
 edition = "2024"
 
 [lib]
@@ -42,11 +75,14 @@ panic = "abort"
 EOF
 
 cat > "${BUILD_DIR}/src/lib.rs" <<'EOF'
+mod host_config;
+
 use std::ffi::{CStr, CString, c_char};
 use euv::{
-    App, ImeEvent, KeyCode, KeyEvent, MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus,
-    PlatformKind, PointerEvent, RenderMode, SafeAreaInsets, SystemEvent, SystemTheme, WindowEvent,
-    WindowId, register_native_action_bridge, reset_reactive_runtime,
+    App, DeviceMotionSample, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
+    MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, PointerEvent,
+    SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId, register_native_action_bridge,
+    reset_reactive_runtime,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -98,13 +134,15 @@ pub extern "C" fn euv_ios_create(
     } else {
         PlatformKind::Ios
     };
-    let Ok((mut app, state)) = create_showcase_app_for_platform(platform, RenderMode::Software) else {
+    let Ok((mut app, state)) =
+        create_showcase_app_for_platform(platform, host_config::HOST_RENDER_MODE)
+    else {
         return std::ptr::null_mut();
     };
     app.get_mut_renderer()
         .get_mut_software()
         .set_font_provider(NativeSystemFont::system());
-    let hz: f32 = refresh_hz.clamp(24.0, 480.0);
+    let hz: f32 = refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
     app.update_display_refresh_rate_hz(hz);
     let wid: WindowId = app.get_window_state().get_id();
     let pw: u32 = phys_width.max(200);
@@ -156,7 +194,7 @@ pub unsafe extern "C" fn euv_ios_update_refresh_rate(handle: *mut EuvIosHandle, 
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
     h.app
-        .update_display_refresh_rate_hz(refresh_hz.clamp(24.0, 480.0));
+        .update_display_refresh_rate_hz(refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ));
 }
 
 #[unsafe(no_mangle)]
@@ -216,10 +254,10 @@ pub unsafe extern "C" fn euv_ios_theme(handle: *mut EuvIosHandle, is_dark: i32) 
         return;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
-    let mode: SystemTheme = if is_dark != 0 {
-        SystemTheme::Dark
+    let mode: ThemeMode = if is_dark != 0 {
+        ThemeMode::Dark
     } else {
-        SystemTheme::Light
+        ThemeMode::Light
     };
     h.app.dispatch_system_event(SystemEvent::ThemeChanged(mode));
 }
@@ -279,6 +317,39 @@ pub unsafe extern "C" fn euv_ios_clipboard_changed(handle: *mut EuvIosHandle) {
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
     h.app.dispatch_system_event(SystemEvent::ClipboardChanged);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_device_motion(
+    handle: *mut EuvIosHandle,
+    gx: f32,
+    gy: f32,
+    gz: f32,
+    lx: f32,
+    ly: f32,
+    lz: f32,
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    pitch: f32,
+    roll: f32,
+    yaw: f32,
+    timestamp_ns: u64,
+) {
+    if handle.is_null() {
+        return;
+    }
+    let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    let sample: DeviceMotionSample = DeviceMotionSample::from_vectors(
+        [gx, gy, gz],
+        [lx, ly, lz],
+        [wx, wy, wz],
+        [pitch, roll, yaw],
+        timestamp_ns,
+        true,
+    );
+    h.app
+        .dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(sample)));
 }
 
 #[unsafe(no_mangle)]
@@ -462,7 +533,10 @@ pub unsafe extern "C" fn euv_ios_step(
         return 0;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
-    let Ok(stats) = h.app.step_game_frame(dt.clamp(1.0 / 480.0, 0.05)) else {
+    let Ok(stats) = h
+        .app
+        .step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
+    else {
         return 0;
     };
     let prev_w: u32 = h.width;
@@ -527,6 +601,7 @@ EOF
 cat > "${BUILD_DIR}/main.m" <<'EOF'
 #import <UIKit/UIKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreMotion/CoreMotion.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UserNotifications/UserNotifications.h>
@@ -538,6 +613,8 @@ cat > "${BUILD_DIR}/main.m" <<'EOF'
 @property (nonatomic, assign) BOOL keyboardVisible;
 @property (nonatomic, assign) BOOL immersiveFullscreen;
 - (void)setDisplayLinkPaused:(BOOL)paused;
+- (void)startDeviceMotionUpdates;
+- (void)stopDeviceMotionUpdates;
 - (void)ensureLiveSession;
 - (void)shutdownSession;
 - (void)syncSafeArea;
@@ -621,6 +698,7 @@ extern void euv_ios_low_power(EuvIosHandle *handle, int32_t enabled);
 extern void euv_ios_locale(EuvIosHandle *handle, const char *locale);
 extern void euv_ios_deep_link(EuvIosHandle *handle, const char *uri);
 extern void euv_ios_clipboard_changed(EuvIosHandle *handle);
+extern void euv_ios_device_motion(EuvIosHandle *handle, float gx, float gy, float gz, float lx, float ly, float lz, float wx, float wy, float wz, float pitch, float roll, float yaw, uint64_t timestamp_ns);
 extern void euv_ios_network(EuvIosHandle *handle, int32_t status_tag);
 extern void euv_ios_resize(EuvIosHandle *handle, uint32_t phys_width, uint32_t phys_height, float scale);
 extern void euv_ios_set_safe_area(EuvIosHandle *handle, float top, float right, float bottom, float left);
@@ -640,9 +718,16 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
 @property (nonatomic, assign) CGColorSpaceRef colorSpace;
 @property (nonatomic, strong) id<MTLDevice> metalDevice;
 @property (nonatomic, strong) id<MTLCommandQueue> metalQueue;
-@property (nonatomic, strong) id<MTLTexture> stagingTexture;
+@property (nonatomic, strong) id<MTLRenderPipelineState> blitPipeline;
+@property (nonatomic, strong) id<MTLTexture> stagingTex0;
+@property (nonatomic, strong) id<MTLTexture> stagingTex1;
+@property (nonatomic, assign) uint32_t stagingSlot;
 @property (nonatomic, assign) uint32_t stagingW;
 @property (nonatomic, assign) uint32_t stagingH;
+@property (nonatomic, strong) dispatch_semaphore_t inFlightSemaphore;
+@property (nonatomic, assign) BOOL hasPresentedFirstFrame;
+@property (nonatomic, assign) uint32_t lastPhysW;
+@property (nonatomic, assign) uint32_t lastPhysH;
 @property (nonatomic, assign) CGFloat lastLogicalW;
 @property (nonatomic, assign) CGFloat lastLogicalH;
 @property (nonatomic, assign) CGFloat lastScale;
@@ -652,6 +737,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
 @property (nonatomic, assign) double accumRenderMs;
 @property (nonatomic, assign) double maxRenderMs;
 @property (nonatomic, assign) uint64_t droppedFrames;
+@property (nonatomic, strong) CMMotionManager *motionManager;
 @end
 
 @implementation EuvCanvasView
@@ -660,7 +746,74 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
     return [CAMetalLayer class];
 }
 
+- (void)startDeviceMotionUpdates {
+    if (!_motionManager) {
+        _motionManager = [[CMMotionManager alloc] init];
+    }
+    if (!_motionManager.isDeviceMotionAvailable || _motionManager.isDeviceMotionActive) {
+        return;
+    }
+    double maxHz = fmax((double)_targetRefreshHz, 60.0);
+    _motionManager.deviceMotionUpdateInterval = 1.0 / maxHz;
+    __weak EuvCanvasView *weakSelf = self;
+    [_motionManager startDeviceMotionUpdatesToQueue:[NSOperationQueue mainQueue]
+                                        withHandler:^(CMDeviceMotion *motion, NSError *error) {
+        EuvCanvasView *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.handle || !motion || error) {
+            return;
+        }
+        const float G = 9.80665f;
+        float dx = (float)motion.gravity.x;
+        float dy = (float)motion.gravity.y;
+        float dz = (float)motion.gravity.z;
+        float ux = (float)motion.userAcceleration.x;
+        float uy = (float)motion.userAcceleration.y;
+        float uz = (float)motion.userAcceleration.z;
+        float rx = (float)motion.rotationRate.x;
+        float ry = (float)motion.rotationRate.y;
+        float rz = (float)motion.rotationRate.z;
+        UIInterfaceOrientation orient = UIInterfaceOrientationPortrait;
+        if (strongSelf.window && strongSelf.window.windowScene) {
+            orient = strongSelf.window.windowScene.interfaceOrientation;
+        }
+        float sx = dx, sy = dy;
+        float sux = ux, suy = uy;
+        float srx = rx, sry = ry;
+        if (orient == UIInterfaceOrientationLandscapeRight) {
+            sx = -dy; sy = dx;
+            sux = -uy; suy = ux;
+            srx = -ry; sry = rx;
+        } else if (orient == UIInterfaceOrientationLandscapeLeft) {
+            sx = dy; sy = -dx;
+            sux = uy; suy = -ux;
+            srx = ry; sry = -rx;
+        } else if (orient == UIInterfaceOrientationPortraitUpsideDown) {
+            sx = -dx; sy = -dy;
+            sux = -ux; suy = -uy;
+            srx = -rx; sry = -ry;
+        }
+        float gx = sx * G;
+        float gy = -sy * G;
+        float gz = dz * G;
+        float lx = sux * G;
+        float ly = -suy * G;
+        float lz = uz * G;
+        float roll = atan2f(gx, gy);
+        float pitch = atan2f(-gz, hypotf(gx, gy));
+        float yaw = (float)motion.attitude.yaw;
+        uint64_t tsNs = (uint64_t)(fmax(0.0, motion.timestamp) * 1e9);
+        euv_ios_device_motion(strongSelf.handle, gx, gy, gz, lx, ly, lz, srx, sry, rz, pitch, roll, yaw, tsNs);
+    }];
+}
+
+- (void)stopDeviceMotionUpdates {
+    if (_motionManager && _motionManager.isDeviceMotionActive) {
+        [_motionManager stopDeviceMotionUpdates];
+    }
+}
+
 - (void)shutdownSession {
+    [self stopDeviceMotionUpdates];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_displayLink) {
         [_displayLink invalidate];
@@ -676,9 +829,13 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
         euv_ios_system_lifecycle(closing, 6);
         euv_ios_destroy(closing);
     }
-    _stagingTexture = nil;
+    _stagingTex0 = nil;
+    _stagingTex1 = nil;
     _stagingW = 0;
     _stagingH = 0;
+    _hasPresentedFirstFrame = NO;
+    _lastPhysW = 0;
+    _lastPhysH = 0;
 }
 
 - (void)ensureLiveSession {
@@ -713,6 +870,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
         (float)initSafe.left
     );
     [self syncThemeTrait];
+    [self startDeviceMotionUpdates];
 }
 
 - (void)dealloc {
@@ -820,18 +978,10 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             }
         }
     }
-    if (@available(iOS 26.0, *)) {
-        UIViewLayoutRegion *region = [UIViewLayoutRegion safeAreaLayoutRegionWithCornerAdaptation:UIViewLayoutRegionAdaptivityAxisVertical];
-        UIEdgeInsets adapted = [self edgeInsetsForLayoutRegion:region];
-        if (adapted.top > insets.top) insets.top = adapted.top;
-        if (adapted.right > insets.right) insets.right = adapted.right;
-        if (adapted.bottom > insets.bottom) insets.bottom = adapted.bottom;
-        if (adapted.left > insets.left) insets.left = adapted.left;
-    }
     BOOL isIpad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
     if (isIpad) {
-        if (insets.top < 24.0) {
-            insets.top = 40.0;
+        if (insets.top < 1.0) {
+            insets.top = 24.0;
         }
     } else if (insets.top < 20.0) {
         CGFloat screenH = fmax(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
@@ -896,11 +1046,22 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
                 CAMetalLayer *ml = (CAMetalLayer *)self.layer;
                 ml.device = _metalDevice;
                 ml.pixelFormat = MTLPixelFormatRGBA8Unorm;
-                ml.framebufferOnly = NO;
+                ml.framebufferOnly = YES;
                 ml.maximumDrawableCount = 3;
                 ml.presentsWithTransaction = NO;
                 ml.contentsScale = scale;
                 _metalQueue = [_metalDevice newCommandQueue];
+                _inFlightSemaphore = dispatch_semaphore_create(2);
+                NSString *msl = @"#include <metal_stdlib>\nusing namespace metal;\nstruct VsOut{float4 pos [[position]];float2 uv;};\nvertex VsOut euv_ios_blit_vs(uint vid [[vertex_id]]){float2 p=float2((vid==1)?3.0:-1.0,(vid==2)?-3.0:1.0);VsOut o;o.pos=float4(p,0.0,1.0);o.uv=float2(p.x*0.5+0.5,0.5-p.y*0.5);return o;}\nfragment float4 euv_ios_blit_fs(VsOut in [[stage_in]],texture2d<float> tex [[texture(0)]]){constexpr sampler s(filter::nearest,address::clamp_to_edge);return tex.sample(s,in.uv);}\n";
+                NSError *err = nil;
+                id<MTLLibrary> lib = [_metalDevice newLibraryWithSource:msl options:nil error:&err];
+                if (lib) {
+                    MTLRenderPipelineDescriptor *pdesc = [[MTLRenderPipelineDescriptor alloc] init];
+                    pdesc.vertexFunction = [lib newFunctionWithName:@"euv_ios_blit_vs"];
+                    pdesc.fragmentFunction = [lib newFunctionWithName:@"euv_ios_blit_fs"];
+                    pdesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                    _blitPipeline = [_metalDevice newRenderPipelineStateWithDescriptor:pdesc error:&err];
+                }
             }
         }
         NSInteger maxHz = UIScreen.mainScreen.maximumFramesPerSecond;
@@ -913,6 +1074,12 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
         int32_t isIpad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) ? 1 : 0;
         UIEdgeInsets initSafe = [self resolveEffectiveSafeArea];
         _lastDispatchedSafeArea = initSafe;
+        _lastLogicalW = w;
+        _lastLogicalH = h;
+        _lastScale = scale;
+        _lastPhysW = physW;
+        _lastPhysH = physH;
+        _hasPresentedFirstFrame = NO;
         _handle = euv_ios_create(
             physW,
             physH,
@@ -929,11 +1096,10 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withTarget:self action:@selector(syncThemeTrait)];
         }
         [self syncThemeTrait];
-        [self presentFrameWithDt:[self nominalFrameDt] force:YES];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(onDisplayLink:)];
         if (@available(iOS 15.0, *)) {
-            float minHz = (_targetRefreshHz >= 120.0f) ? 80.0f : 60.0f;
-            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(minHz, _targetRefreshHz, _targetRefreshHz);
+            float maxRangeHz = fmaxf(_targetRefreshHz, 480.0f);
+            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60.0f, maxRangeHz, _targetRefreshHz);
         } else {
             _displayLink.preferredFramesPerSecond = (NSInteger)_targetRefreshHz;
         }
@@ -958,7 +1124,9 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
     [self syncSafeArea];
-    [self presentFrameWithDt:[self nominalFrameDt] force:YES];
+    if (_hasPresentedFirstFrame) {
+        [self presentFrameWithDt:[self nominalFrameDt] force:YES];
+    }
 }
 
 - (void)didMoveToWindow {
@@ -976,8 +1144,8 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             }
             if (_displayLink) {
                 if (@available(iOS 15.0, *)) {
-                    float minHz = (_targetRefreshHz >= 120.0f) ? 80.0f : 60.0f;
-                    _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(minHz, _targetRefreshHz, _targetRefreshHz);
+                    float maxRangeHz = fmaxf(_targetRefreshHz, 480.0f);
+                    _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60.0f, maxRangeHz, _targetRefreshHz);
                 } else {
                     _displayLink.preferredFramesPerSecond = (NSInteger)_targetRefreshHz;
                 }
@@ -1000,12 +1168,19 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
         ? self.traitCollection.displayScale
         : (self.window.screen.scale > 0 ? self.window.screen.scale : UIScreen.mainScreen.scale);
     CGFloat scale = fmin(4.5, rawScale);
+    uint32_t physW = (uint32_t)llround(self.bounds.size.width * scale);
+    uint32_t physH = (uint32_t)llround(self.bounds.size.height * scale);
+    BOOL geomChanged = (physW != _lastPhysW) || (physH != _lastPhysH) || (fabs(scale - _lastScale) > 0.01);
+    if (!geomChanged && _hasPresentedFirstFrame) {
+        [self syncSafeArea];
+        return;
+    }
     _lastLogicalW = self.bounds.size.width;
     _lastLogicalH = self.bounds.size.height;
     _lastScale = scale;
+    _lastPhysW = physW;
+    _lastPhysH = physH;
     self.layer.contentsScale = scale;
-    uint32_t physW = (uint32_t)llround(self.bounds.size.width * scale);
-    uint32_t physH = (uint32_t)llround(self.bounds.size.height * scale);
     if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
         CAMetalLayer *ml = (CAMetalLayer *)self.layer;
         ml.contentsScale = scale;
@@ -1013,22 +1188,32 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
     }
     euv_ios_resize(_handle, physW, physH, (float)scale);
     [self syncSafeArea];
-    [self presentFrameWithDt:[self nominalFrameDt] force:YES];
+    if (_hasPresentedFirstFrame) {
+        [self presentFrameWithDt:[self nominalFrameDt] force:YES];
+    }
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self syncViewportScaleAndBounds];
+    if (!_hasPresentedFirstFrame && self.window && self.bounds.size.width > 0 && self.bounds.size.height > 0) {
+        _hasPresentedFirstFrame = YES;
+        [self presentFrameWithDt:[self nominalFrameDt] force:YES];
+    }
 }
 
 - (void)setBounds:(CGRect)bounds {
     [super setBounds:bounds];
-    [self syncViewportScaleAndBounds];
+    if (_hasPresentedFirstFrame) {
+        [self syncViewportScaleAndBounds];
+    }
 }
 
 - (void)setFrame:(CGRect)frame {
     [super setFrame:frame];
-    [self syncViewportScaleAndBounds];
+    if (_hasPresentedFirstFrame) {
+        [self syncViewportScaleAndBounds];
+    }
 }
 
 - (void)onDisplayLink:(CADisplayLink *)link {
@@ -1046,69 +1231,72 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
         [self syncViewportScaleAndBounds];
         return;
     }
+    if (!_hasPresentedFirstFrame && self.window && curW > 0 && curH > 0) {
+        _hasPresentedFirstFrame = YES;
+        [self presentFrameWithDt:dt force:YES];
+        return;
+    }
     [self presentFrameWithDt:dt force:NO];
 }
 
 - (BOOL)presentMetalPixels:(const uint8_t *)pixels width:(uint32_t)w height:(uint32_t)h dirtyX:(uint32_t)dx dirtyY:(uint32_t)dy dirtyW:(uint32_t)dw dirtyH:(uint32_t)dh forceFull:(BOOL)forceFull {
-    if (!_metalDevice || !_metalQueue || ![self.layer isKindOfClass:[CAMetalLayer class]]) {
+    if (!_metalDevice || !_metalQueue || !_blitPipeline || ![self.layer isKindOfClass:[CAMetalLayer class]]) {
         return NO;
     }
     CAMetalLayer *ml = (CAMetalLayer *)self.layer;
     if ((uint32_t)llround(ml.drawableSize.width) != w || (uint32_t)llround(ml.drawableSize.height) != h) {
         ml.drawableSize = CGSizeMake(w, h);
     }
-    BOOL fullUpload = forceFull || !_stagingTexture || _stagingW != w || _stagingH != h || dw == 0 || dh == 0;
-    if (!_stagingTexture || _stagingW != w || _stagingH != h) {
+    if (_inFlightSemaphore) {
+        dispatch_semaphore_wait(_inFlightSemaphore, DISPATCH_TIME_FOREVER);
+    }
+    BOOL resized = (!_stagingTex0 || !_stagingTex1 || _stagingW != w || _stagingH != h);
+    if (resized) {
         MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
                                                                                         width:w
                                                                                        height:h
                                                                                     mipmapped:NO];
         desc.usage = MTLTextureUsageShaderRead;
         desc.storageMode = MTLStorageModeShared;
-        _stagingTexture = [_metalDevice newTextureWithDescriptor:desc];
+        _stagingTex0 = [_metalDevice newTextureWithDescriptor:desc];
+        _stagingTex1 = [_metalDevice newTextureWithDescriptor:desc];
         _stagingW = w;
         _stagingH = h;
-        fullUpload = YES;
     }
-    if (!_stagingTexture) {
+    id<MTLTexture> activeTex = ((_stagingSlot & 1u) == 0u) ? _stagingTex0 : _stagingTex1;
+    _stagingSlot += 1u;
+    if (!activeTex) {
+        if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
         return NO;
     }
     NSUInteger rowBytes = (NSUInteger)w * 4;
-    if (fullUpload) {
-        [_stagingTexture replaceRegion:MTLRegionMake2D(0, 0, w, h)
-                           mipmapLevel:0
-                             withBytes:pixels
-                           bytesPerRow:rowBytes];
-    } else {
-        uint32_t cx = dx < w ? dx : 0;
-        uint32_t cy = dy < h ? dy : 0;
-        uint32_t cw = (cx + dw <= w) ? dw : (w - cx);
-        uint32_t ch = (cy + dh <= h) ? dh : (h - cy);
-        const uint8_t *subPtr = pixels + ((size_t)cy * (size_t)w + (size_t)cx) * 4;
-        [_stagingTexture replaceRegion:MTLRegionMake2D(cx, cy, cw, ch)
-                           mipmapLevel:0
-                             withBytes:subPtr
-                           bytesPerRow:rowBytes];
-    }
+    [activeTex replaceRegion:MTLRegionMake2D(0, 0, w, h)
+                 mipmapLevel:0
+                   withBytes:pixels
+                 bytesPerRow:rowBytes];
+    (void)dx; (void)dy; (void)dw; (void)dh; (void)forceFull;
     id<CAMetalDrawable> drawable = [ml nextDrawable];
-    if (!drawable || !drawable.texture) {
+    if (!drawable || !drawable.texture || drawable.texture.width != w || drawable.texture.height != h) {
+        if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
         return NO;
     }
-    if (drawable.texture.width != w || drawable.texture.height != h) {
-        return NO;
-    }
+    MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = drawable.texture;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLCommandBuffer> cmd = [_metalQueue commandBuffer];
-    id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
-    [blit copyFromTexture:_stagingTexture
-              sourceSlice:0
-              sourceLevel:0
-             sourceOrigin:MTLOriginMake(0, 0, 0)
-               sourceSize:MTLSizeMake(w, h, 1)
-                toTexture:drawable.texture
-         destinationSlice:0
-         destinationLevel:0
-        destinationOrigin:MTLOriginMake(0, 0, 0)];
-    [blit endEncoding];
+    id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:_blitPipeline];
+    [enc setFragmentTexture:activeTex atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    dispatch_semaphore_t sem = _inFlightSemaphore;
+    if (sem) {
+        [cmd addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull buf) {
+            (void)buf;
+            dispatch_semaphore_signal(sem);
+        }];
+    }
     [cmd presentDrawable:drawable];
     [cmd commit];
     return YES;
@@ -1356,6 +1544,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             [vc.canvasView ensureLiveSession];
             if (vc.canvasView.handle) {
                 [vc.canvasView setDisplayLinkPaused:NO];
+                [vc.canvasView startDeviceMotionUpdates];
                 euv_ios_system_lifecycle(vc.canvasView.handle, 3);
                 euv_ios_focus(vc.canvasView.handle, 1);
                 [vc.canvasView syncSafeArea];
@@ -1395,6 +1584,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
     if (self.window && [self.window.rootViewController isKindOfClass:[EuvViewController class]]) {
         EuvViewController *vc = (EuvViewController *)self.window.rootViewController;
         if (vc.canvasView && vc.canvasView.handle) {
+            [vc.canvasView stopDeviceMotionUpdates];
             [vc.canvasView setDisplayLinkPaused:YES];
             euv_ios_system_lifecycle(vc.canvasView.handle, 5);
         }
@@ -1479,7 +1669,7 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Euv Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.46.1</string>
+    <key>CFBundleShortVersionString</key><string>0.47.0</string>
     <key>CFBundleVersion</key><string>8</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>LSRequiresIPhoneOS</key><true/>
@@ -1498,6 +1688,7 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
         </dict>
     </dict>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
+    <key>NSMotionUsageDescription</key><string>Motion sensors drive physically accurate liquid water gravity and sloshing simulation.</string>
     <key>UIDeviceFamily</key>
     <array>
         <integer>1</integer>
@@ -1534,8 +1725,9 @@ python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${APP_BUNDLE}/AppIcon60x60@
 python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${APP_BUNDLE}/AppIcon.png" 1024 "${EUV_APP_ICON:-}"
 "${CLANG}" -arch arm64 -isysroot "${SDK_PATH}" -mios-simulator-version-min=17.0 -fobjc-arc \
   "${BUILD_DIR}/main.m" "${STATIC_LIB}" \
-  -framework UIKit -framework UserNotifications -framework Metal -framework CoreGraphics -framework QuartzCore -framework CoreText -framework CoreFoundation -framework Foundation \
+  -framework UIKit -framework UserNotifications -framework CoreMotion -framework Metal -framework CoreGraphics -framework QuartzCore -framework CoreText -framework CoreFoundation -framework Foundation \
   -o "${APP_BUNDLE}/EuvShowcase"
+strip -x "${APP_BUNDLE}/EuvShowcase"
 codesign --force --sign - "${APP_BUNDLE}"
 
 if [ "${EUV_IOS_SKIP_LAUNCH:-0}" != "1" ]; then

@@ -12,8 +12,8 @@ thread_local! {
     /// Tracks whether the hidden browser IME proxy input is currently focused.
     pub(crate) static WEB_IME_ACTIVE: Cell<bool> = const { Cell::new(false) };
     /// Retained browser `requestAnimationFrame` callback cancelled on background and restarted on foreground.
-    pub(crate) static WEB_RAF_CALLBACK: RefCell<Option<WebRafCallback>> = const { RefCell::new(None) };
-    /// Active browser `requestAnimationFrame` handle (`None` while background-frozen so 0 frames fire).
+    pub(crate) static WEB_RAF_CALLBACK: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
+    /// Active browser `requestAnimationFrame` handle (`None` while idle or background-frozen so 0 frames fire).
     pub(crate) static WEB_RAF_ID: Cell<Option<i32>> = const { Cell::new(None) };
     /// Last browser rAF timestamp in milliseconds (`0.0` on boot or foreground resume to prevent dt spikes).
     pub(crate) static WEB_RAF_LAST_TS: Cell<f64> = const { Cell::new(0.0) };
@@ -21,4 +21,12 @@ thread_local! {
     pub(crate) static WEB_RAF_ACCUM_SECS: Cell<f32> = const { Cell::new(0.0) };
     /// Accumulated frame counter for host display refresh-rate detection in the browser rAF loop.
     pub(crate) static WEB_RAF_ACCUM_FRAMES: Cell<u32> = const { Cell::new(0) };
+    /// Set once initial browser display refresh rate has been measured so idle pages can park rAF completely.
+    pub(crate) static WEB_RAF_CALIBRATED: Cell<bool> = const { Cell::new(false) };
+    /// Cached canvas geometry `(left, top, css_w, css_h, dpr)` maintained by `ResizeObserver` and DPR listeners to avoid per-rAF layout reflows.
+    pub(crate) static WEB_CACHED_VIEWPORT: Cell<(f64, f64, f64, f64, f32)> = const { Cell::new((0.0, 0.0, 1200.0, 800.0, 1.0)) };
+    /// Dirty flag raised by `ResizeObserver`, `resize`, or DPR listeners when `WEB_CACHED_VIEWPORT` must be applied to `App`.
+    pub(crate) static WEB_VIEWPORT_DIRTY: Cell<bool> = const { Cell::new(false) };
+    /// Lock-free mirror of `App::should_pump_frames()` readable without borrowing `WEB_SHOWCASE_RUNTIME` during re-entrant wakeups.
+    pub(crate) static WEB_SHOULD_PUMP: Cell<bool> = const { Cell::new(true) };
 }

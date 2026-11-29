@@ -1,6 +1,6 @@
 use super::*;
 
-/// Subscriber handle stored on reactive signal and memo dependency lists.
+/// Subscriber handle stored on reactive signal and memo dependency graphs.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum SubscriberId {
     /// A memoized derived computation subscriber.
@@ -30,20 +30,6 @@ pub enum NodeState {
     Dirty,
 }
 
-/// Inline small-list storage eliminating heap allocations for 0..=2 reactive subscribers or dependencies.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) enum SmallSubList<T> {
-    /// Zero items stored inline without heap allocation.
-    #[default]
-    Empty,
-    /// Single item stored inline without heap allocation.
-    One(T),
-    /// Two distinct items stored inline in insertion order without heap allocation.
-    Two(T, T),
-    /// Heap-backed fallback used when three or more items are present.
-    Many(Vec<T>),
-}
-
 /// Zero-allocation snapshot of upstream `MemoId` dependencies during `NodeState::Check` verification.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MemoCheckDeps {
@@ -60,7 +46,7 @@ pub(crate) enum MemoReadPrep<T> {
     /// Memo was already `NodeState::Clean`; dependency tracked and value cloned in one borrow.
     Ready(Option<T>),
     /// Memo is `NodeState::Dirty`; compute closure and prior value staged with tracking frame pushed.
-    Compute(StagedMemo),
+    Compute(MemoComputeFn, SignalSlot),
     /// Memo is `NodeState::Check`; upstream memo dependencies extracted for pull verification.
     Check(MemoCheckDeps),
 }
@@ -70,7 +56,7 @@ pub(crate) enum MemoEvalPrep {
     /// Memo is already `NodeState::Clean` or disposed and requires no work.
     Clean,
     /// Memo is `NodeState::Dirty`; compute closure and prior value staged with tracking frame pushed.
-    Compute(StagedMemo),
+    Compute(MemoComputeFn, SignalSlot),
     /// Memo is `NodeState::Check`; upstream memo dependencies extracted for pull verification.
     Check(MemoCheckDeps),
 }
@@ -90,10 +76,10 @@ pub(crate) enum FlushStep {
 pub(crate) enum DirtyTarget {
     /// Zero downstream subscribers; dirty propagation exits immediately.
     Empty,
-    /// Single downstream subscriber handled inline without touching `dirty_queue`.
-    One(SubscriberId),
-    /// Two downstream subscribers handled inline without touching `dirty_queue`.
-    Two(SubscriberId, SubscriberId),
-    /// Three or more subscribers stored in heap `Vec`, drained through reusable `dirty_queue`.
+    /// Single downstream packed subscriber tag handled inline without touching `dirty_queue`.
+    One(u32),
+    /// Two downstream packed subscriber tags handled inline without touching `dirty_queue`.
+    Two(u32, u32),
+    /// Three or more subscribers walked from the source's intrusive subscriber list through `dirty_queue`.
     Many,
 }

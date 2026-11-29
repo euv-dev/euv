@@ -34,6 +34,47 @@ pub struct InteractionState {
     pub(crate) pressed: bool,
 }
 
+/// Theme-origin paint snapshot recorded the first time a node is restyled by an in-place theme remap.
+///
+/// Remapping always resolves from this origin snapshot (single hop) instead of chaining heuristic
+/// value matches across successive themes, so multi-hop theme switches never drift and round trips
+/// restore the exact original paint.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct ThemeBaseline {
+    /// Opaque 16-bit theme identifier (UI layer lookup index) the snapshot was captured under.
+    #[get(type(copy))]
+    pub(crate) origin_key: u16,
+    /// Paint (background, gradient, border, radii, shadow, focus ring) captured under the origin theme.
+    #[get(type(copy))]
+    pub(crate) paint: PaintStyle,
+    /// Text color captured under the origin theme.
+    #[get(type(copy))]
+    pub(crate) text_color: Color,
+    /// Effective ancestor-composited background behind this node under the origin theme.
+    #[get(type(copy))]
+    pub(crate) origin_eff_bg: Color,
+    /// Optional hover paint override captured under the origin theme.
+    #[get(type(copy))]
+    pub(crate) hover: Option<PaintStyle>,
+}
+
+/// Generation-guarded per-slot theme bookkeeping stored sparsely on `SceneTree`.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub(crate) struct ThemeNodeEntry {
+    /// Node generation the entry belongs to (stale entries are ignored and overwritten).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) generation: u32,
+    /// Whether a component reactively owns this node's themed paint (generic remaps skip it).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) owned: bool,
+    /// Theme-origin paint snapshot used by in-place remaps.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) baseline: Option<ThemeBaseline>,
+}
+
 /// Lazily allocated cold optional metadata boxed out of `SceneNode` to keep the hot node arena compact.
 #[derive(CustomDebug, Data, Default)]
 pub(crate) struct NodeExtras {
@@ -64,6 +105,61 @@ pub(crate) struct NodeExtras {
     pub(crate) lifecycles: Vec<Rc<dyn Lifecycle>>,
 }
 
+/// Dense 8-byte SoA per-node metadata entry stored contiguously in `SceneTree` (8 nodes per 64B cache line).
+#[derive(Clone, Copy, Data, Debug, Default, Eq, New, PartialEq)]
+pub(crate) struct NodeMeta {
+    /// Generation tag matching live `NodeId` handles.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) generation: u32,
+    /// Per-node structural bitflags (`NODE_FLAG_*`).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) flags: u16,
+    /// Surgical dirty bitmask mirrored in SoA for cache-dense traversal.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) dirty: u16,
+}
+
+/// Dense 24-byte SoA intrusive doubly-linked tree topology entry eliminating per-container `Vec<NodeId>` heap allocations.
+#[derive(Clone, Copy, Data, Debug, Eq, PartialEq)]
+pub(crate) struct NodeTopology {
+    /// Parent slot index (`NODE_INDEX_NONE` when detached or root).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) parent: u32,
+    /// First direct child slot index (`NODE_INDEX_NONE` when leaf).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) first_child: u32,
+    /// Last direct child slot index (`NODE_INDEX_NONE` when leaf) enabling O(1) append and reverse iteration.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) last_child: u32,
+    /// Next sibling slot index (`NODE_INDEX_NONE` at tail).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) next_sibling: u32,
+    /// Previous sibling slot index (`NODE_INDEX_NONE` at head).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) prev_sibling: u32,
+    /// Cached direct child count for O(1) `child_count` and `has_children` queries.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) child_count: u32,
+}
+
 /// Retained scene node stored contiguously inside `SceneTree`.
 #[derive(CustomDebug, Data)]
 pub struct SceneNode {
@@ -77,6 +173,11 @@ pub struct SceneNode {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) alive: bool,
+    /// Compact structural flags (`NODE_FLAG_ALIVE`, `NODE_FLAG_HAS_EXTRAS`, `NODE_FLAG_HAS_LIFECYCLE`, `NODE_FLAG_HAS_SCOPE`).
+    #[get(type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) node_flags: u16,
     /// Semantic kind and node-specific payload.
     pub(crate) kind: NodeKind,
     /// Compiled layout, paint, and typography style.
@@ -96,8 +197,6 @@ pub struct SceneNode {
     /// Parent node handle if attached to the tree.
     #[get(skip)]
     pub(crate) parent: Option<NodeId>,
-    /// Ordered child node handles.
-    pub(crate) children: Vec<NodeId>,
     /// Interactive focus/hover/pressed state.
     #[get(type(copy))]
     pub(crate) interaction: InteractionState,

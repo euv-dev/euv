@@ -1,22 +1,32 @@
 //! euv-performance
 //!
-//! Reproducible CPU, reactive propagation, retained layout cache, and
-//! multi-mode rendering benchmark suite for the cross-platform euv runtime.
+//! Reproducible CPU, reactive propagation, retained layout cache,
+//! cold-start TTFF, steady-state allocation, and multi-mode rendering benchmark suite
+//! for the cross-platform euv runtime.
 
+mod allocator;
 mod observability;
 mod stress;
 mod suite;
+mod ttff;
 
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {observability::*, stress::*, suite::*};
+pub use {allocator::*, observability::*, stress::*, suite::*, ttff::*};
 
 use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
     collections::{HashMap, HashSet},
     env::consts::OS,
+    fmt::Write,
     rc::Rc,
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
+    },
     time::{Duration, Instant},
 };
 
@@ -32,7 +42,7 @@ use std::{
 use {
     euv::*,
     euv_ui::*,
-    lombok_macros::{Getter, New},
+    lombok_macros::{Data, Getter, New},
     serde::{Deserialize, Serialize},
     serde_json::to_string_pretty,
 };

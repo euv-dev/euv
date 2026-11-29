@@ -65,4 +65,8 @@ pub struct IosPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) pump_paused: bool,
+    /// Cached `CGColorSpaceRef` reused across all frame presentations (avoids per-frame CoreGraphics alloc).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) cached_color_space: usize,
 }

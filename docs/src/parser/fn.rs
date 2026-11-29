@@ -259,7 +259,15 @@ fn parse_markdown_page_with_frontmatter(
         title: fm_title,
         order: fm_order,
         tagline: fm_tagline,
+        description: fm_description,
         section: fm_section,
+        updated: fm_updated,
+        home: fm_home,
+        hero_text: fm_hero_text,
+        actions: fm_actions,
+        stats: fm_stats,
+        features: fm_features,
+        sidebar: fm_sidebar,
         ..
     } = frontmatter;
     let fallback_title: String = first_h1_title
@@ -275,10 +283,14 @@ fn parse_markdown_page_with_frontmatter(
     {
         let _: DocTocItem = toc.remove(0);
     }
-    let default_order: i32 = if route == ROUTE_ROOT { -1000 } else { 100 };
+    let default_order: i32 = if route == ROUTE_ROOT || fm_home {
+        -1000
+    } else {
+        100
+    };
     let order: i32 = fm_order.unwrap_or(default_order);
     let section: String = fm_section.unwrap_or_else(|| default_section.to_string());
-    let summary: String = fm_tagline.unwrap_or_else(|| {
+    let summary: String = fm_tagline.or(fm_description).unwrap_or_else(|| {
         blocks
             .iter()
             .find_map(|b: &DocBlock| match b {
@@ -297,7 +309,123 @@ fn parse_markdown_page_with_frontmatter(
         toc,
     );
     page.set_markdown_body(body.to_string());
+    page.set_updated(fm_updated);
+    page.set_home_meta(fm_home, fm_hero_text, fm_actions, fm_stats, fm_features);
+    page.set_hide_sidebar(fm_sidebar == Some(false));
     page
+}
+
+/// Deduplicates locale entries by content directory while preserving declaration order.
+///
+/// # Arguments
+///
+/// - `&[DocLocaleConfig]` - Declared locale entries from frontmatter.
+///
+/// # Returns
+///
+/// - `Vec<DocLocaleConfig>` - Unique locale entries ordered by first occurrence of `dir`.
+#[must_use]
+pub fn unique_locales(locales: &[DocLocaleConfig]) -> Vec<DocLocaleConfig> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<DocLocaleConfig> = Vec::with_capacity(locales.len());
+    for loc in locales.iter() {
+        let key: String = loc.get_dir().trim().to_ascii_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if seen.insert(key) {
+            out.push(loc.clone());
+        }
+    }
+    out
+}
+
+/// Inspects `<src_dir>/README.md` and `<src_dir>/../README.md` for a multi-locale `DocSiteConfig` frontmatter block.
+///
+/// # Arguments
+///
+/// - `&Path` - Source documentation directory (for example `docs/`).
+///
+/// # Returns
+///
+/// - `Option<DocSiteConfig>` - Parsed site and locale configuration when `site:` or `locales:` is declared.
+#[must_use]
+pub fn load_site_config(src_dir: &Path) -> Option<DocSiteConfig> {
+    let mut candidates: Vec<PathBuf> = vec![src_dir.join(README_FILENAME)];
+    if let Some(parent) = src_dir.parent() {
+        candidates.push(parent.join(README_FILENAME));
+    }
+    let mut fallback: Option<DocSiteConfig> = None;
+    for candidate in candidates.into_iter() {
+        if !candidate.is_file() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&candidate) else {
+            continue;
+        };
+        let (fm, _): (DocFrontmatter, &str) = split_frontmatter(&raw);
+        let has_locales: bool = !fm.locales.is_empty();
+        let has_site: bool = fm.site.is_some();
+        if has_locales {
+            return Some(DocSiteConfig {
+                site: fm.site.unwrap_or_default(),
+                locales: fm.locales,
+            });
+        }
+        if has_site && fallback.is_none() {
+            fallback = Some(DocSiteConfig {
+                site: fm.site.unwrap_or_default(),
+                locales: Vec::new(),
+            });
+        }
+    }
+    fallback
+}
+
+/// Loads a single locale content directory using shared `DocSiteConfig` and active `DocLocaleConfig` metadata.
+///
+/// # Arguments
+///
+/// - `&Path` - Root Markdown source directory containing per-locale folders (e.g. `docs/`).
+/// - `&DocSiteConfig` - Shared site configuration parsed from root `README.md`.
+/// - `&DocLocaleConfig` - Active locale entry specifying `dir`, `prefix`, `lang`, and labels.
+/// - `Option<&Path>` - Optional output directory excluded from scanning.
+///
+/// # Returns
+///
+/// - `io::Result<DocSite>` - Loaded, ordered, and metadata-annotated documentation site for this locale.
+pub fn load_locale_site(
+    src_dir: &Path,
+    cfg: &DocSiteConfig,
+    locale: &DocLocaleConfig,
+    exclude_dir: Option<&Path>,
+) -> io::Result<DocSite> {
+    let locale_dir_name: &str = locale.get_dir().trim();
+    let content_dir: PathBuf = if locale_dir_name.is_empty() {
+        src_dir.to_path_buf()
+    } else {
+        let joined: PathBuf = src_dir.join(locale_dir_name);
+        if joined.is_dir() {
+            joined
+        } else {
+            src_dir.to_path_buf()
+        }
+    };
+    let title_override: Option<&str> = locale
+        .try_get_title()
+        .as_deref()
+        .or_else(|| cfg.get_site().try_get_title().as_deref());
+    let mut site: DocSite = load_doc_site_excluding(&content_dir, title_override, exclude_dir)?;
+    if let Some(desc) = locale
+        .try_get_description()
+        .as_deref()
+        .or_else(|| cfg.get_site().try_get_description().as_deref())
+        && !desc.trim().is_empty()
+    {
+        site.tagline = desc.trim().to_string();
+    }
+    site.apply_locale_metadata(cfg, Some(locale));
+    Ok(site)
 }
 
 /// Recursively loads all `.md` files under `root_dir` into a sorted `DocSite`.
@@ -359,6 +487,9 @@ pub(crate) fn load_doc_site_excluding(
     files.sort();
     let mut pages: Vec<DocPage> = Vec::with_capacity(files.len());
     let mut seen_routes: BTreeSet<String> = BTreeSet::new();
+    let mut detected_site_cfg: Option<DocSiteConfig> = None;
+    let mut root_sidebar_ranks: HashMap<String, i32> = HashMap::new();
+    let mut dir_sidebar_ranks: HashMap<(String, String), i32> = HashMap::new();
     let mut detected_title: Option<String> = None;
     let mut detected_tagline: Option<String> = None;
     for file_path in files.into_iter() {
@@ -366,14 +497,48 @@ pub(crate) fn load_doc_site_excluding(
         let rel: &Path = file_path.strip_prefix(root_dir).unwrap_or(&file_path);
         let (mut route, section): (String, String) = route_and_section_from_rel_path(rel);
         let (mut frontmatter, body): (DocFrontmatter, &str) = split_frontmatter(&raw);
-        if route == ROUTE_ROOT
-            && let Some(site_cfg) = frontmatter.site.take()
-        {
-            if detected_title.is_none() {
-                detected_title = site_cfg.try_get_title().clone();
+        if !frontmatter.sidebar_order.is_empty() {
+            let parent_rel: String = rel
+                .parent()
+                .map(|p: &Path| {
+                    p.iter()
+                        .map(|seg: &OsStr| slugify(&seg.to_string_lossy()))
+                        .collect::<Vec<String>>()
+                        .join("/")
+                })
+                .unwrap_or_default();
+            for (rank_idx, entry_name) in frontmatter.sidebar_order.iter().enumerate() {
+                let key: String = slugify(entry_name);
+                if key.is_empty() {
+                    continue;
+                }
+                let rank_val: i32 = (rank_idx as i32) * 10 - 500;
+                if parent_rel.is_empty() {
+                    let _: Option<i32> = root_sidebar_ranks.insert(key, rank_val);
+                } else {
+                    let _: Option<i32> =
+                        dir_sidebar_ranks.insert((parent_rel.clone(), key), rank_val);
+                }
             }
-            if detected_tagline.is_none() {
-                detected_tagline = site_cfg.try_get_description().clone();
+        }
+        if route == ROUTE_ROOT {
+            let fm_locales: Vec<DocLocaleConfig> = take(&mut frontmatter.locales);
+            if let Some(site_cfg) = frontmatter.site.take() {
+                if detected_title.is_none() {
+                    detected_title = site_cfg.try_get_title().clone();
+                }
+                if detected_tagline.is_none() {
+                    detected_tagline = site_cfg.try_get_description().clone();
+                }
+                detected_site_cfg = Some(DocSiteConfig {
+                    site: site_cfg,
+                    locales: fm_locales,
+                });
+            } else if !fm_locales.is_empty() {
+                detected_site_cfg = Some(DocSiteConfig {
+                    site: DocSiteFrontmatter::default(),
+                    locales: fm_locales,
+                });
             }
         }
         if seen_routes.contains(&route) {
@@ -402,9 +567,63 @@ pub(crate) fn load_doc_site_excluding(
             body,
         ));
     }
+    if !root_sidebar_ranks.is_empty() || !dir_sidebar_ranks.is_empty() {
+        for page in pages.iter_mut() {
+            if page.get_route() == ROUTE_ROOT || page.get_order() != 100 {
+                continue;
+            }
+            let computed_order: Option<i32> = {
+                let trimmed: &str = page.get_route().trim_matches('/');
+                let mut segs: Vec<&str> = trimmed.split('/').collect();
+                let mut found: Option<i32> = None;
+                if let Some(last) = segs.pop() {
+                    let parent_key: String = segs.join("/");
+                    if !parent_key.is_empty()
+                        && let Some(&rank) = dir_sidebar_ranks.get(&(parent_key, last.to_string()))
+                    {
+                        found = Some(rank);
+                    }
+                }
+                if found.is_none()
+                    && let Some(first_seg) = trimmed.split('/').next()
+                    && let Some(&rank) = root_sidebar_ranks.get(first_seg)
+                {
+                    let is_group_index: bool = !trimmed.contains('/');
+                    found = Some(if is_group_index { rank } else { rank + 1 });
+                }
+                found
+            };
+            if let Some(new_order) = computed_order {
+                page.order = new_order;
+            }
+        }
+    }
     pages.sort_by(|a: &DocPage, b: &DocPage| {
-        section_sort_rank(a.get_section())
-            .cmp(&section_sort_rank(b.get_section()))
+        let a_root_rank: i32 = a
+            .get_route()
+            .trim_matches('/')
+            .split('/')
+            .next()
+            .and_then(|seg: &str| root_sidebar_ranks.get(seg).copied())
+            .unwrap_or(i32::MAX);
+        let b_root_rank: i32 = b
+            .get_route()
+            .trim_matches('/')
+            .split('/')
+            .next()
+            .and_then(|seg: &str| root_sidebar_ranks.get(seg).copied())
+            .unwrap_or(i32::MAX);
+        if a.get_route() == ROUTE_ROOT && b.get_route() != ROUTE_ROOT {
+            return Ordering::Less;
+        }
+        if b.get_route() == ROUTE_ROOT && a.get_route() != ROUTE_ROOT {
+            return Ordering::Greater;
+        }
+        a_root_rank
+            .cmp(&b_root_rank)
+            .then_with(|| {
+                section_sort_rank(a.get_section()).cmp(&section_sort_rank(b.get_section()))
+            })
             .then_with(|| a.get_section().cmp(b.get_section()))
             .then_with(|| a.get_order().cmp(&b.get_order()))
             .then_with(|| a.get_route().cmp(b.get_route()))
@@ -426,7 +645,13 @@ pub(crate) fn load_doc_site_excluding(
         .or(detected_title)
         .unwrap_or(fallback_site_title);
     let site_tagline: String = detected_tagline.unwrap_or_else(|| DOCS_SITE_TAGLINE.to_string());
-    Ok(DocSite::new(site_title, site_tagline, pages))
+    let mut site: DocSite = DocSite::new(site_title, site_tagline, pages);
+    if let Some(cfg) = detected_site_cfg.as_ref() {
+        site.apply_locale_metadata(cfg, None);
+    } else {
+        site.release_marker = EUV_DOCS_RELEASE_MARKER.to_string();
+    }
+    Ok(site)
 }
 
 /// Returns the canonical sidebar and pagination ordering rank for a section label.

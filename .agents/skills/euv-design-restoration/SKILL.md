@@ -28,9 +28,9 @@ metadata:
 
 2. **Authoritative `euv-ui` Component Mapping**:
 
-- Shell & Navigation: `EuvAppShell` (unified sidebar/navbar brand mark), `EuvBottomNav`, `EuvRouter` / `EuvRouterOutlet` (`PageRetention::Freeze`).
+- Shell & Navigation: `EuvAppShell` (unified sidebar/navbar brand mark with `CanvasCaching::RetainedStatic`, `auto_hide_chrome_on_scroll`, reactive topbar theming), `EuvBottomNav`, `EuvRouter` / `EuvRouterOutlet` (`PageRetention::Freeze`), and `doc_kit` (`EuvDocToc`, `EuvDocPager`, `EuvDocSectionNav`, `EuvDocMetaBar`).
 - Overlays & Pickers: `EuvDrawer`, `EuvSheet`, unified full-width `EuvDropdown` / `EuvSelect` / `EuvCombobox` / `EuvNativeSelect` / `EuvDatePicker` (trigger height `g.get_control_md()`, popup width matched 1:1 to trigger width).
-- Rich Content & Data Visualization: `EuvMarkdown` (GFM, alerts, math, footnotes), `EuvCodeBlock` (native monospace, `TextOverflow::Clip`, VS Code Eva Light/Dark Bold), `EuvMermaid` (vector diagrams), `EuvEChart` (20-series ECharts suite via `EuvChartOption`), and `EuvChart` (lightweight Bar/Line/Area).
+- Rich Content & Data Visualization: `EuvMarkdown` (GFM, alerts, math, footnotes, no-ellipsis wrapped `EuvMarkdownTable` with full-area 2D scroll + fullscreen), `EuvCodeBlock` (`EuvCodeBlockSizeMode::AutoExpand` default, native monospace, `TextOverflow::Clip`, VS Code Eva Light/Dark Bold), `EuvMermaid` (11 vector diagram families with full-area 2D scroll + fullscreen), `EuvEChart` (20+ series ECharts suite via `EuvChartOption` + fullscreen), and `EuvChart` (lightweight Bar/Line/Area).
 
 3. **Mandatory Layout, Macro & Safe-Area Invariants (`AGENTS.md` §2–§3)**:
 
@@ -69,7 +69,7 @@ metadata:
 5. **Multi-Timestamp Frame-Continuity & Tail-Latency Verification**:
 
 - Step deterministic frames via `App::step_game_frame(dt)` / `UiAutomator::step_frames(n)` and capture `AiSchemaProtocol::capture_same_frame(&app, true, true, hooks)` at `t0`, mid-transition, and settled frames; assert `synced == true`, monotonic geometry bounds, changing `rgba_fnv1a` during active motion, and stable `rgba_fnv1a` once settled (`has_active_animations == false`).
-- Enforce release frame budgets: **144Hz `<= 6.94ms`** and **120Hz `<= 8.33ms`** with `0` frames exceeding `6.94ms` in `--stress-matrix`.
+- Enforce ultra-high-refresh release budgets with non-degrading fallback: **240Hz `<= 4.17ms`**, **360Hz `<= 2.78ms`**, and **480Hz `<= 2.08ms`** (`p99.9` & `CountingAllocator` alloc counts in `--stress-matrix`, plus `--ttff` `StartupTelemetry` cold-start gates).
 
 ## Verification Commands
 

@@ -84,8 +84,11 @@ pub struct GpuCompositeTarget {
 /// Single reusable RGBA8 backing slot inside a bounded `RenderBufferPool`.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct PooledRenderBufferSlot {
-    /// Persistent pixel buffer reused across frames without per-frame heap allocation.
-    pub(crate) pixels: Vec<u8>,
+    /// Persistent shared pixel buffer reused across frames without per-frame heap allocation or blit memcpy.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pixels: Option<Arc<Vec<u8>>>,
     /// Current logical frame width stored in `pixels`.
     #[get(type(copy))]
     pub(crate) width: u32,
@@ -159,6 +162,28 @@ pub struct RenderBufferPool {
     pub(crate) state: Rc<RefCell<RenderBufferPoolState>>,
 }
 
+/// Zero-copy shared reference handle to a rendered RGBA8 frame buffer backed by `Arc<Vec<u8>>` for direct display-list submission.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct PooledFrameRef {
+    /// Rendered frame width in pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Rendered frame height in pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Assigned submission fence value.
+    #[get(type(copy))]
+    pub(crate) fence_id: u64,
+    /// Slot acquisition generation.
+    #[get(type(copy))]
+    pub(crate) generation: u64,
+    /// Reference-counted shared RGBA8 pixel bytes (`0` byte copy on clone or blit).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pixels: Arc<Vec<u8>>,
+}
+
 /// RAII lease holding exclusive mutable access to a pooled RGBA8 buffer slot, returning it on drop or fence commit.
 #[derive(CustomDebug, Data)]
 pub struct PooledFrameLease {
@@ -183,8 +208,11 @@ pub struct PooledFrameLease {
     /// Slot acquisition generation.
     #[get(type(copy))]
     pub(crate) generation: u64,
-    /// Checked-out pixel storage buffer swapped back into the pool slot upon release.
-    pub(crate) pixels: Vec<u8>,
+    /// Checked-out shared pixel storage buffer swapped back into the pool slot upon release.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pixels: Option<Arc<Vec<u8>>>,
     /// Whether this lease has already been returned to the pool.
     #[get(type(copy))]
     pub(crate) released: bool,

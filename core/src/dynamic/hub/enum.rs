@@ -73,5 +73,5 @@ pub(crate) enum DynamicPayload {
     /// Declarative cross-platform server-driven UI tree specification.
     Spec(DynamicNodeSpec),
     /// Hot-swapped native Rust builder closure.
-    Native(#[debug(skip)] DynamicBuilderFn),
+    Native(#[debug(skip)] Rc<dyn Fn() -> NodeId>),
 }

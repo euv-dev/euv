@@ -5,16 +5,14 @@
 //! 17 design schemes, virtualized lists, and overlays.
 
 mod app;
-mod charts;
 mod pages;
 mod state;
-mod stress;
 
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {app::*, charts::*, pages::*, state::*, stress::*};
+pub use {app::*, pages::*, state::*};
 
 #[cfg(debug_assertions)]
 use euv_automation::AI_SCHEMA_PROTOCOL_VERSION;
@@ -23,10 +21,14 @@ use euv_automation::{
     AiAction, AiAnomalyKind, AiLayoutAnomaly, AiRuntimeSnapshot, AiSchemaRequest, AiSchemaResponse,
 };
 #[cfg(any(debug_assertions, test))]
-use euv_automation::{AiAppHooks, AiJsonValue, AiSchemaProtocol};
+use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
 #[cfg(target_arch = "wasm32")]
-use std::cell::{RefCell, RefMut};
-use std::{cell::Cell, f32::consts::PI, rc::Rc};
+use std::cell::RefMut;
+use std::{
+    cell::{Cell, RefCell},
+    f32::consts::PI,
+    rc::Rc,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
@@ -37,7 +39,7 @@ use std::{
     time::Instant,
 };
 use {
-    euv::*,
+    euv::{PointerEvent, *},
     euv_automation::DevAutomationBridge,
     euv_ui::*,
     lombok_macros::{Data, Getter},

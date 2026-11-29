@@ -8,10 +8,10 @@ pub(crate) const GLYPH_INDEX_KEY_MASK: u64 = (1_u64 << 40) - 1;
 pub(crate) const GLYPH_INDEX_SLOT_SHIFT: u32 = 40;
 
 /// Initial power-of-two capacity of the open-addressed `GlyphAtlas::glyph_index` table.
-pub(crate) const GLYPH_INDEX_INIT_CAP: usize = 256;
+pub(crate) const GLYPH_INDEX_INIT_CAP: usize = 512;
 
 /// Initial reservation capacity of `GlyphAtlas::entries` on first insertion.
-pub(crate) const GLYPH_ENTRIES_INIT_CAP: usize = 128;
+pub(crate) const GLYPH_ENTRIES_INIT_CAP: usize = 256;
 
 /// Multiplicative avalanche constant for single-probe `GlyphKey` hashing.
 pub(crate) const GLYPH_INDEX_HASH_MULT: u64 = 0x517C_C1B7_2722_0A95;
@@ -30,3 +30,9 @@ pub(crate) const GLYPH_ATLAS_MIN_BUDGET_BYTES: usize = 1024;
 
 /// Fixed per-entry metadata overhead (struct fields, index slot, and LRU tick) counted toward `GlyphAtlas::resident_bytes`.
 pub(crate) const GLYPH_ENTRY_OVERHEAD_BYTES: usize = 64;
+
+/// Lowest ASCII decimal digit byte (`0`) prewarmed in a single batch when any digit glyph is requested.
+pub(crate) const ASCII_DIGIT_ZERO: u8 = b'0';
+
+/// Highest ASCII decimal digit byte (`9`) prewarmed in a single batch when any digit glyph is requested.
+pub(crate) const ASCII_DIGIT_NINE: u8 = b'9';

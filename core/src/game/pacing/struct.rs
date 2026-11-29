@@ -9,6 +9,9 @@ pub struct PacingDecision {
     /// Monotonic simulation delta time in seconds (`0.0` for deferred, capped, or lifecycle-only frames).
     #[get(type(copy))]
     pub(crate) sim_dt_secs: f32,
+    /// Monotonic simulation delta time in integer nanoseconds (`0` for deferred, capped, or lifecycle-only frames).
+    #[get(type(copy))]
+    pub(crate) sim_dt_ns: u64,
     /// Monotonic VSync timestamp in nanoseconds associated with this decision.
     #[get(type(copy))]
     pub(crate) timestamp_ns: u64,
@@ -70,9 +73,15 @@ pub struct FramePacingController {
     /// Last VSync monotonic timestamp in nanoseconds (`0` before first VSync or after rebase).
     #[get(type(copy))]
     pub(crate) last_vsync_ns: u64,
+    /// Last VSync timestamp at which a frame was actually submitted (`StepAndRender`), tracked separately from `last_vsync_ns`.
+    #[get(type(copy))]
+    pub(crate) last_submitted_vsync_ns: u64,
     /// Last presented frame monotonic timestamp in nanoseconds for explicit user cap pacing.
     #[get(type(copy))]
     pub(crate) last_present_ns: u64,
+    /// Fixed simulation step duration in nanoseconds used to clamp `sim_dt_ns <= 2 * fixed_step_ns`.
+    #[get(type(copy))]
+    pub(crate) fixed_step_ns: u64,
     /// Monotonic timestamp of the earliest unpresented input event (`0` when no input is pending).
     #[get(type(copy))]
     pub(crate) oldest_pending_input_ns: u64,

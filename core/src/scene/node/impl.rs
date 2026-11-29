@@ -1,5 +1,25 @@
 use super::*;
 
+/// Detached default for `NodeTopology` with all link indices set to `NODE_INDEX_NONE`.
+impl Default for NodeTopology {
+    /// Creates an unattached leaf `NodeTopology` entry.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Detached topology slot.
+    #[inline(always)]
+    fn default() -> Self {
+        Self {
+            parent: NODE_INDEX_NONE,
+            first_child: NODE_INDEX_NONE,
+            last_child: NODE_INDEX_NONE,
+            next_sibling: NODE_INDEX_NONE,
+            prev_sibling: NODE_INDEX_NONE,
+            child_count: 0,
+        }
+    }
+}
+
 /// Safe optional accessors for `SceneNode`.
 impl SceneNode {
     /// Creates an initialized live `SceneNode` with `generation` and `kind`.
@@ -19,19 +39,19 @@ impl SceneNode {
         Self {
             generation,
             alive: true,
+            node_flags: NODE_FLAG_ALIVE,
             kind,
             style,
             layout_box: LayoutBox::default(),
             last_constraint: None,
             dirty: DirtyFlags::all(),
             parent: None,
-            children: Vec::new(),
             interaction: InteractionState::new(focusable, false, false, false),
             extras: None,
         }
     }
 
-    /// Returns whether this node has lazily allocated cold optional metadata (`NodeExtras`).
+    /// Returns whether this node has lazily allocated cold optional metadata (`NodeExtras`), gated by `NODE_FLAG_HAS_EXTRAS`.
     ///
     /// # Arguments
     ///
@@ -43,11 +63,10 @@ impl SceneNode {
     #[must_use]
     #[inline(always)]
     pub(crate) fn has_extras(&self) -> bool {
-        let Self { extras, .. } = self;
-        extras.is_some()
+        (self.get_node_flags() & NODE_FLAG_HAS_EXTRAS) != 0
     }
 
-    /// Lazily allocates and returns a mutable reference to `NodeExtras`.
+    /// Lazily allocates and returns a mutable reference to `NodeExtras`, raising `NODE_FLAG_HAS_EXTRAS`.
     ///
     /// # Arguments
     ///
@@ -58,17 +77,22 @@ impl SceneNode {
     /// - `&mut NodeExtras` - Mutable reference to boxed cold metadata.
     #[inline]
     fn extras_mut(&mut self) -> &mut NodeExtras {
+        let next_flags: u16 = self.get_node_flags() | NODE_FLAG_HAS_EXTRAS;
+        let _: &mut Self = self.set_node_flags(next_flags);
         let Self { extras, .. } = self;
         extras.get_or_insert_with(Box::default)
     }
 
-    /// Drops any lazily allocated cold metadata on node disposal.
+    /// Drops any lazily allocated cold metadata on node disposal and clears extras flags.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable scene node.
     #[inline(always)]
     pub(crate) fn clear_extras(&mut self) {
+        let extras_bits: u16 = NODE_FLAG_HAS_EXTRAS + NODE_FLAG_HAS_LIFECYCLE + NODE_FLAG_HAS_SCOPE;
+        let cleared: u16 = self.get_node_flags() & !extras_bits;
+        let _: &mut Self = self.set_node_flags(cleared);
         let Self { extras, .. } = self;
         *extras = None;
     }
@@ -87,6 +111,67 @@ impl SceneNode {
     pub fn style_ref(&self) -> &Style {
         let Self { style, .. } = self;
         style
+    }
+
+    /// Returns a shared reference to the compiled `LayoutStyle` without copying by value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&LayoutStyle` - Borrowed layout style reference.
+    #[must_use]
+    #[inline(always)]
+    pub fn layout_ref(&self) -> &LayoutStyle {
+        self.style_ref().layout_ref()
+    }
+
+    /// Returns a shared reference to the compiled `PaintStyle` without copying by value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&PaintStyle` - Borrowed paint style reference.
+    #[must_use]
+    #[inline(always)]
+    pub fn paint_ref(&self) -> &PaintStyle {
+        self.style_ref().paint_ref()
+    }
+
+    /// Returns a shared reference to the compiled `TextStyle` without copying by value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&TextStyle` - Borrowed typography style reference.
+    #[must_use]
+    #[inline(always)]
+    pub fn text_ref(&self) -> &TextStyle {
+        self.style_ref().text_ref()
+    }
+
+    /// Returns a shared reference to the computed `LayoutBox` without copying by value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&LayoutBox` - Borrowed layout geometry reference.
+    #[must_use]
+    #[inline(always)]
+    pub fn layout_box_ref(&self) -> &LayoutBox {
+        let Self { layout_box, .. } = self;
+        layout_box
     }
 
     /// Returns the optional parent `NodeId`.
@@ -272,7 +357,14 @@ impl SceneNode {
         if !self.has_extras() && value.is_none() {
             return self;
         }
+        let has_scope: bool = value.is_some();
         let _: &mut NodeExtras = self.extras_mut().set_scope(value);
+        let next_flags: u16 = if has_scope {
+            self.get_node_flags() | NODE_FLAG_HAS_SCOPE
+        } else {
+            self.get_node_flags() & !NODE_FLAG_HAS_SCOPE
+        };
+        let _: &mut Self = self.set_node_flags(next_flags);
         self
     }
 
@@ -485,6 +577,8 @@ impl SceneNode {
     #[inline]
     pub fn add_lifecycle(&mut self, hook: Rc<dyn Lifecycle>) {
         self.extras_mut().get_mut_lifecycles().push(hook);
+        let next_flags: u16 = self.get_node_flags() | NODE_FLAG_HAS_LIFECYCLE;
+        let _: &mut Self = self.set_node_flags(next_flags);
     }
 
     /// Returns a mutable reference to the lifecycle observer vector.
@@ -550,6 +644,8 @@ impl SceneNode {
     /// - `Vec<Rc<dyn Lifecycle>>` - Drained lifecycle observers.
     #[inline]
     pub(crate) fn take_lifecycles(&mut self) -> Vec<Rc<dyn Lifecycle>> {
+        let cleared: u16 = self.get_node_flags() & !NODE_FLAG_HAS_LIFECYCLE;
+        let _: &mut Self = self.set_node_flags(cleared);
         let Self { extras, .. } = self;
         match extras.as_deref_mut() {
             Some(ext) if !ext.lifecycles.is_empty() => take(ext.get_mut_lifecycles()),

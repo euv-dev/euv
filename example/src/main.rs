@@ -2,7 +2,6 @@
 use std::path::Path;
 use std::{
     env,
-    hint::spin_loop,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -14,12 +13,15 @@ use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
 use euv_example::{FLAG_CAPTURE_DIR, capture_showcase_screenshots};
 use {
-    euv::{FrameStats, RenderMode},
+    euv::{FrameStats, MIN_REFRESH_RATE_HZ, RenderMode},
     euv_example::{
-        FLAG_HARDWARE, FLAG_HEADLESS, FLAG_HYBRID, FLAG_INTERACTIVE, FLAG_SOFTWARE, ROUTE_GAME,
-        ROUTE_GAME_3D, create_showcase_app, run_headless_smoke,
+        FLAG_HARDWARE, FLAG_HEADLESS, FLAG_HYBRID, FLAG_INTERACTIVE, FLAG_SOFTWARE,
+        create_showcase_app, run_headless_smoke,
     },
 };
+
+/// Upper display refresh-rate ceiling supported by the interactive native showcase loop (`1000 Hz`).
+const MAIN_MAX_REFRESH_RATE_HZ: f32 = 1000.0;
 
 /// Body of the `main` free function.
 fn main() {
@@ -90,6 +92,7 @@ fn main() {
                             .with_hooks(state.build_ai_hooks());
                     let mut last_stats: FrameStats = FrameStats::default();
                     let mut prev_tick: Instant = Instant::now();
+                    let mut next_deadline: Instant = prev_tick;
                     while app.get_running() {
                         if !app.should_pump_frames() {
                             match app.wait_background_events() {
@@ -99,19 +102,18 @@ fn main() {
                                     break;
                                 }
                             }
-                            prev_tick = Instant::now();
+                            let resume_now: Instant = Instant::now();
+                            prev_tick = resume_now;
+                            next_deadline = resume_now;
                             continue;
                         }
+                        let _: bool = state.poll_async_loads();
                         let frame_start: Instant = Instant::now();
                         let dt: f32 = frame_start
                             .duration_since(prev_tick)
                             .as_secs_f32()
-                            .clamp(0.001, 0.05);
+                            .clamp(1.0 / MAIN_MAX_REFRESH_RATE_HZ, 0.05);
                         prev_tick = frame_start;
-                        let on_game_route: bool = {
-                            let cur: String = state.get_route().get_untracked();
-                            cur == ROUTE_GAME || cur == ROUTE_GAME_3D
-                        };
                         match app.step_game_frame(dt) {
                             Ok(stats) => last_stats = stats,
                             Err(err) => {
@@ -123,36 +125,24 @@ fn main() {
                         {
                             let _: usize = dev_bridge.poll(&mut app);
                         }
-                        let elapsed: Duration = frame_start.elapsed();
-                        let active_anim: bool = app.has_active_animations();
-                        let busy_game_or_anim: bool = on_game_route || active_anim;
-                        let native_hz: f64 =
-                            f64::from(app.display_refresh_rate_hz().clamp(24.0, 480.0));
+                        let native_hz: f64 = f64::from(
+                            app.display_refresh_rate_hz()
+                                .clamp(MIN_REFRESH_RATE_HZ, MAIN_MAX_REFRESH_RATE_HZ),
+                        );
                         let target_hz: f64 = app
                             .fps_limit()
                             .map(|fps: u32| f64::from(fps.max(1)))
                             .unwrap_or(native_hz);
-                        let frame_budget: Duration = Duration::from_micros(
-                            (1_000_000.0 / target_hz).round().max(1000.0) as u64,
-                        );
-                        let target: Duration =
-                            if busy_game_or_anim || last_stats.get_pixels_shaded() > 0 {
-                                frame_budget
-                            } else {
-                                frame_budget.max(Duration::from_millis(4))
-                            };
-                        if let Some(remaining) = target.checked_sub(elapsed) {
-                            if busy_game_or_anim {
-                                let spin_guard: Duration = Duration::from_micros(1500);
-                                if let Some(coarse) = remaining.checked_sub(spin_guard) {
-                                    sleep(coarse);
-                                }
-                                while frame_start.elapsed() < target {
-                                    spin_loop();
-                                }
-                            } else {
-                                sleep(remaining);
+                        let target: Duration = Duration::from_secs_f64(1.0 / target_hz);
+                        next_deadline = next_deadline.checked_add(target).unwrap_or(frame_start);
+                        let now: Instant = Instant::now();
+                        if now >= next_deadline {
+                            if now.duration_since(next_deadline) > target {
+                                next_deadline = now;
                             }
+                        } else {
+                            let remaining: Duration = next_deadline.duration_since(now);
+                            sleep(remaining);
                         }
                     }
                     print_stats(&last_stats);

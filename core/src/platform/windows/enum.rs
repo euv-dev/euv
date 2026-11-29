@@ -35,6 +35,8 @@ pub(crate) enum Win32EventPayload {
     ThemeUpdated,
     /// System power / battery-saver status changed (`WM_POWERBROADCAST`).
     PowerStatusChanged(bool),
+    /// Monitor resolution or display refresh rate changed (`WM_DISPLAYCHANGE`).
+    DisplayChanged,
     /// Window destroyed (`WM_DESTROY`).
     Destroyed,
 }

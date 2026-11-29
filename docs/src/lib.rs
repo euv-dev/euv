@@ -1,9 +1,11 @@
 //! euv-docs
 //!
-//! Cross-platform documentation viewer and static site generator powered by
-//! euv and euv-ui, parsing Markdown and YAML frontmatter into native UI scenes
-//! or static HTML/JSON bundles.
+//! Cross-platform documentation viewer, static HTML/SVG generator, and
+//! multi-locale zero-JS/zero-CSS WebAssembly site builder powered by
+//! euv and euv-ui.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod bundle;
 mod generator;
 mod model;
 mod parser;
@@ -13,6 +15,8 @@ mod viewer;
 #[path = "../tests/mod.rs"]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use bundle::*;
 pub use {generator::*, model::*, parser::*, viewer::*};
 
 pub(crate) use parser::{
@@ -20,10 +24,12 @@ pub(crate) use parser::{
     should_skip_dir, slugify,
 };
 
-#[cfg(test)]
-use std::env;
+#[cfg(target_arch = "wasm32")]
+use std::cell::{RefCell, RefMut};
 use std::{
     borrow::Cow,
+    cell::Cell,
+    cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap},
     f32::consts::{FRAC_PI_2, PI, TAU},
     ffi::{OsStr, OsString},
@@ -33,11 +39,16 @@ use std::{
     iter::Peekable,
     mem::take,
     path::{Components, Path, PathBuf},
+    rc::Rc,
     str::Chars,
 };
-
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    env,
+    process::{Command, ExitStatus},
+};
 use {
-    chrono::Utc,
+    chrono::{DateTime, Utc},
     euv::*,
     euv_ui::*,
     lombok_macros::{Data, Getter, New},
@@ -46,6 +57,13 @@ use {
         Tag, TagEnd,
     },
     serde::{Deserialize, Serialize},
-    serde_json::{to_string, to_string_pretty},
+    serde_json::{Value, to_string, to_string_pretty},
     serde_yaml::from_str,
+};
+#[cfg(target_arch = "wasm32")]
+use {
+    js_sys::{Function, Promise, Reflect},
+    wasm_bindgen::{JsCast, JsValue},
+    wasm_bindgen_futures::{JsFuture, spawn_local},
+    web_sys::{HtmlCanvasElement, Window, window},
 };

@@ -19,17 +19,60 @@ impl Default for LinuxPlatform {
     }
 }
 
-/// X11/Wayland system event injection helpers for `LinuxPlatform`.
+/// X11/Wayland system event injection and Wayland VSync/output callbacks for `LinuxPlatform`.
 impl LinuxPlatform {
     /// Enqueues a normalized Linux `SystemEvent` to be drained on the next `poll_events()` tick.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable Linux platform backend.
     /// - `SystemEvent` - System event to enqueue.
     pub fn push_system_event(&mut self, event: SystemEvent) {
         self.get_mut_pending_events()
             .push(WindowEvent::System(event));
+    }
+
+    /// Records a Wayland `wl_output.mode` refresh rate in millihertz (e.g. `240000` -> `240Hz`) for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Wayland window identifier.
+    /// - `u32` - Output refresh rate in millihertz.
+    pub fn on_wayland_output_mode(&mut self, id: WindowId, refresh_milli_hz: u32) {
+        if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+            rec.set_wayland_output_refresh_milli_hz(refresh_milli_hz);
+            let hz: f32 = ((refresh_milli_hz as f32) / 1000.0)
+                .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+            rec.get_mut_state()
+                .get_mut_display()
+                .set_refresh_rate_hz(hz.round() as u32);
+        }
+    }
+
+    /// Handles a Wayland `wl_surface::frame` done callback and schedules a redraw when active.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Wayland window identifier.
+    pub fn on_wayland_frame_callback(&mut self, id: WindowId) {
+        if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+            rec.set_wayland_frame_callback_pending(false);
+        }
+        if !self.get_pump_paused() {
+            self.get_mut_pending_events()
+                .push(WindowEvent::RedrawRequested(id));
+        }
+    }
+
+    /// Records a Wayland `wp_presentation` feedback timestamp in nanoseconds for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Wayland window identifier.
+    /// - `u64` - Compositor presentation timestamp in nanoseconds.
+    pub fn on_wayland_presentation_feedback(&mut self, id: WindowId, timestamp_ns: u64) {
+        if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+            rec.set_wayland_presentation_time_ns(timestamp_ns);
+        }
     }
 }
 
@@ -39,14 +82,12 @@ impl WindowController for LinuxPlatform {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable Linux platform.
     /// - `WindowCommand` - Command to apply.
     ///
     /// # Returns
     ///
     /// - `Result<(), PlatformError>` - Execution status.
     fn apply_command(&mut self, command: WindowCommand) -> Result<(), PlatformError> {
-        let lib: usize = self.get_x11_lib();
         match command {
             WindowCommand::SetTitle(id, title) => {
                 let rec: &mut LinuxWindowRecord = self
@@ -54,7 +95,7 @@ impl WindowController for LinuxPlatform {
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 if !rec.get_is_wayland() {
-                    linux_x11_set_title(lib, rec.get_display(), rec.get_window(), &title);
+                    linux_x11_set_title(rec.get_display(), rec.get_window(), &title);
                 }
                 rec.get_mut_config().set_title(title);
                 Ok(())
@@ -67,7 +108,7 @@ impl WindowController for LinuxPlatform {
                 let w: u32 = width.max(1);
                 let h: u32 = height.max(1);
                 if !rec.get_is_wayland() {
-                    linux_x11_resize(lib, rec.get_display(), rec.get_window(), w, h);
+                    linux_x11_resize(rec.get_display(), rec.get_window(), w, h);
                 }
                 let scale: f32 = rec.get_state().get_scale_factor();
                 rec.get_mut_config().set_width(w);
@@ -85,8 +126,10 @@ impl WindowController for LinuxPlatform {
                     .get_mut_windows()
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                if !rec.get_is_wayland() {
-                    linux_x11_destroy(lib, rec.get_display(), rec.get_window());
+                if rec.get_is_wayland() {
+                    linux_wayland_disconnect(rec.get_display());
+                } else {
+                    linux_x11_destroy(rec.get_display(), rec.get_window());
                 }
                 Ok(())
             }
@@ -202,6 +245,12 @@ impl PlatformBackend for LinuxPlatform {
                 visual: native.get_visual(),
                 depth: native.get_depth(),
                 wm_delete_atom: native.get_wm_delete_atom(),
+                revealed: native.get_is_wayland(),
+                mit_shm_available: native.get_mit_shm_available(),
+                wayland_vulkan_wsi: native.get_wayland_vulkan_wsi(),
+                wayland_output_refresh_milli_hz: 0,
+                wayland_presentation_time_ns: 0,
+                wayland_frame_callback_pending: false,
             },
         );
         Ok(state)
@@ -262,34 +311,28 @@ impl PlatformBackend for LinuxPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
-        let lib: usize = self.get_x11_lib();
         let Self {
             windows,
             pending_events,
             ..
         } = self;
-        linux_x11_pump_events(lib, windows, pending_events);
+        linux_x11_pump_events(windows, pending_events);
         take(pending_events)
     }
 
-    /// Blocks on X11 `XNextEvent` with zero CPU usage until an OS event wakes the connection, then drains queued events.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable Linux platform.
+    /// Blocks on Wayland `wl_display_dispatch` or X11 `XNextEvent` with zero CPU usage until an OS event wakes the connection.
     ///
     /// # Returns
     ///
     /// - `Vec<WindowEvent>` - Events received upon wake.
     fn wait_for_events(&mut self) -> Vec<WindowEvent> {
-        let lib: usize = self.get_x11_lib();
         let Self {
             windows,
             pending_events,
             ..
         } = self;
         if pending_events.is_empty() && !windows.is_empty() {
-            linux_x11_wait_events(lib, windows, pending_events);
+            linux_x11_wait_events(windows, pending_events);
         }
         take(pending_events)
     }
@@ -333,12 +376,52 @@ impl PlatformBackend for LinuxPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
-        let lib: usize = self.get_x11_lib();
-        let rec: &LinuxWindowRecord = self
-            .get_windows()
-            .get(&id)
-            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        linux_x11_present_framebuffer(lib, rec, framebuffer)
+        self.present_framebuffer_region(id, framebuffer, DamageRegion::full())
+    }
+
+    /// Presents `framebuffer` (or only `damage`) onto the active Linux X11 or Wayland window and maps X11 windows after Frame 1.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target window handle.
+    /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+    /// - `DamageRegion` - Damaged pixel region updated this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Presentation status.
+    fn present_framebuffer_region(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+        damage: DamageRegion,
+    ) -> Result<(), PlatformError> {
+        let dirty_rect: Option<Rect> = if damage.get_full_damage() {
+            None
+        } else {
+            damage.bounds_rect()
+        };
+        let (res, should_map, display, window): (Result<(), PlatformError>, bool, usize, u64) = {
+            let rec: &LinuxWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let present_res: Result<(), PlatformError> =
+                linux_x11_present_framebuffer(rec, framebuffer, dirty_rect);
+            (
+                present_res,
+                !rec.get_is_wayland() && !rec.get_revealed() && rec.get_config().get_visible(),
+                rec.get_display(),
+                rec.get_window(),
+            )
+        };
+        if res.is_ok() && should_map {
+            linux_x11_map_window(display, window);
+            if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                rec.set_revealed(true);
+            }
+        }
+        res
     }
 
     /// Reads cached clipboard text.
@@ -396,6 +479,16 @@ impl PlatformBackend for LinuxPlatform {
     ///
     /// - `f32` - Active display refresh rate in Hertz.
     fn display_refresh_rate_hz(&self) -> f32 {
+        if let Some(wl_milli_hz) = self
+            .get_windows()
+            .values()
+            .find(|rec: &&LinuxWindowRecord| {
+                rec.get_is_wayland() && rec.get_wayland_output_refresh_milli_hz() >= 24_000
+            })
+            .map(LinuxWindowRecord::get_wayland_output_refresh_milli_hz)
+        {
+            return ((wl_milli_hz as f32) / 1000.0).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+        }
         let (display, window): (*mut c_void, usize) = self
             .get_windows()
             .values()

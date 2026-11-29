@@ -304,12 +304,12 @@ fn system_event_normalizer_enforces_canonical_order_and_deduplicates_events() {
             .is_empty()
     );
     assert_eq!(
-        env_norm.normalize(SystemEvent::ThemeChanged(SystemTheme::Dark)),
-        vec![SystemEvent::ThemeChanged(SystemTheme::Dark)]
+        env_norm.normalize(SystemEvent::ThemeChanged(ThemeMode::Dark)),
+        vec![SystemEvent::ThemeChanged(ThemeMode::Dark)]
     );
     assert!(
         env_norm
-            .normalize(SystemEvent::ThemeChanged(SystemTheme::Dark))
+            .normalize(SystemEvent::ThemeChanged(ThemeMode::Dark))
             .is_empty()
     );
     assert!(
@@ -421,7 +421,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     let last_resize: Rc<Cell<(f32, f32, f32)>> = Rc::new(Cell::new((0.0, 0.0, 0.0)));
     let last_safe: Rc<Cell<SafeAreaInsets>> = Rc::new(Cell::new(SafeAreaInsets::default()));
     let last_orient: Rc<Cell<Option<ScreenOrientation>>> = Rc::new(Cell::new(None));
-    let last_theme: Rc<Cell<Option<SystemTheme>>> = Rc::new(Cell::new(None));
+    let last_theme: Rc<Cell<Option<ThemeMode>>> = Rc::new(Cell::new(None));
     let last_locale: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let last_kb: Rc<Cell<(bool, f32)>> = Rc::new(Cell::new((false, 0.0)));
     let last_mem: Rc<Cell<Option<MemoryPressure>>> = Rc::new(Cell::new(None));
@@ -434,7 +434,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     let active_terminate_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let manual_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let state_sig_cell: Rc<Cell<Option<Signal<AppState>>>> = Rc::new(Cell::new(None));
-    let theme_sig_cell: Rc<Cell<Option<Signal<SystemTheme>>>> = Rc::new(Cell::new(None));
+    let theme_sig_cell: Rc<Cell<Option<Signal<ThemeMode>>>> = Rc::new(Cell::new(None));
     let net_sig_cell: Rc<Cell<Option<Signal<NetworkStatus>>>> = Rc::new(Cell::new(None));
     let kb_sig_cell: Rc<Cell<Option<Signal<f32>>>> = Rc::new(Cell::new(None));
     let safe_sig_cell: Rc<Cell<Option<Signal<SafeAreaInsets>>>> = Rc::new(Cell::new(None));
@@ -452,7 +452,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     let res_c: Rc<Cell<(f32, f32, f32)>> = last_resize.clone();
     let safe_c: Rc<Cell<SafeAreaInsets>> = last_safe.clone();
     let ori_c: Rc<Cell<Option<ScreenOrientation>>> = last_orient.clone();
-    let thm_c: Rc<Cell<Option<SystemTheme>>> = last_theme.clone();
+    let thm_c: Rc<Cell<Option<ThemeMode>>> = last_theme.clone();
     let loc_c: Rc<RefCell<String>> = last_locale.clone();
     let kb_c: Rc<Cell<(bool, f32)>> = last_kb.clone();
     let mem_c: Rc<Cell<Option<MemoryPressure>>> = last_mem.clone();
@@ -465,7 +465,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     let act_term_c: Rc<Cell<u32>> = active_terminate_hits.clone();
     let man_c: Rc<Cell<u32>> = manual_hits.clone();
     let st_sig_c: Rc<Cell<Option<Signal<AppState>>>> = state_sig_cell.clone();
-    let th_sig_c: Rc<Cell<Option<Signal<SystemTheme>>>> = theme_sig_cell.clone();
+    let th_sig_c: Rc<Cell<Option<Signal<ThemeMode>>>> = theme_sig_cell.clone();
     let nt_sig_c: Rc<Cell<Option<Signal<NetworkStatus>>>> = net_sig_cell.clone();
     let kb_sig_c: Rc<Cell<Option<Signal<f32>>>> = kb_sig_cell.clone();
     let sf_sig_c: Rc<Cell<Option<Signal<SafeAreaInsets>>>> = safe_sig_cell.clone();
@@ -513,7 +513,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
                 on_orientation_change(move |orient: ScreenOrientation| {
                     ori_c.set(Some(orient));
                 });
-            let _: SystemEventSubscription = on_theme_change(move |theme: SystemTheme| {
+            let _: SystemEventSubscription = on_theme_change(move |theme: ThemeMode| {
                 thm_c.set(Some(theme));
             });
             let _: SystemEventSubscription = on_locale_change(move |loc: &str| {
@@ -559,14 +559,14 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
         ctx.view(Style::default())
     });
     let state_sig: Signal<AppState> = state_sig_cell.get().unwrap();
-    let theme_sig: Signal<SystemTheme> = theme_sig_cell.get().unwrap();
+    let theme_sig: Signal<ThemeMode> = theme_sig_cell.get().unwrap();
     let net_sig: Signal<NetworkStatus> = net_sig_cell.get().unwrap();
     let kb_sig: Signal<f32> = kb_sig_cell.get().unwrap();
     let safe_sig: Signal<SafeAreaInsets> = safe_sig_cell.get().unwrap();
     assert_eq!(app.app_state(), AppState::Active);
     assert_eq!(app.app_state_signal().get_untracked(), AppState::Active);
     assert_eq!(state_sig.get_untracked(), AppState::Active);
-    app.dispatch_window_event(PlatformEvent::System(SystemEvent::Background));
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::Background));
     assert_eq!(app.app_state(), AppState::Background);
     assert_eq!(state_sig.get_untracked(), AppState::Background);
     assert_eq!(inactive_count.get(), 1);
@@ -587,8 +587,8 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     assert_eq!(last_safe.get(), safe_insets);
     assert_eq!(safe_sig.get_untracked(), safe_insets);
     app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Dark));
-    assert_eq!(last_theme.get(), Some(SystemTheme::Dark));
-    assert_eq!(theme_sig.get_untracked(), SystemTheme::Dark);
+    assert_eq!(last_theme.get(), Some(ThemeMode::Dark));
+    assert_eq!(theme_sig.get_untracked(), ThemeMode::Dark);
     app.dispatch_system_event(SystemEvent::LocaleChanged("ja-JP".to_string()));
     assert_eq!(last_locale.borrow().as_str(), "ja-JP");
     app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
@@ -737,4 +737,323 @@ fn page_and_subtree_visibility_dispatch_isolates_target_subtree() {
     app.get_context().emit_page_appear();
     assert!(log.borrow().iter().any(|s: &String| s == "lc:a:disappear"));
     assert!(log.borrow().iter().any(|s: &String| s == "lc:b:appear"));
+}
+
+#[test]
+fn style_and_scene_soa_sizes_and_effect_table_recycling_meet_budgets() {
+    assert_eq!(size_of::<CompactPaintStyle>(), 32);
+    assert!(size_of::<LayoutStyle>() <= 112);
+    assert_eq!(size_of::<NodeMeta>(), 8);
+    assert_eq!(size_of::<NodeTopology>(), 24);
+    let mut table: EffectTable = EffectTable::new();
+    assert!(table.is_empty());
+    let empty_id: u32 = table.insert(PaintEffectEntry::default());
+    assert_eq!(empty_id, EFFECT_ID_NONE);
+    let mut paint: PaintStyle = PaintStyle::default();
+    paint
+        .set_background(Some(Color::rgb(12, 34, 56)))
+        .set_border(Border::new(2.0, Color::rgb(90, 91, 92)))
+        .set_radius(CornerRadius::new(4.25, 8.5, 12.75, 16.0))
+        .set_opacity(0.75)
+        .set_cursor(CursorIcon::Pointer)
+        .set_pointer_events(PointerEvents::None)
+        .set_stop_scroll_propagation(true)
+        .set_stop_event_propagation(true)
+        .set_shadow(Some(Shadow::new(
+            0.0,
+            4.0,
+            12.0,
+            0.0,
+            Color::rgba(0, 0, 0, 64),
+        )));
+    let entry: PaintEffectEntry = PaintEffectEntry::from_paint_and_blur(&paint, 6.0);
+    let id1: u32 = table.insert(entry);
+    assert_eq!(id1, 1);
+    assert_eq!(table.len(), 1);
+    assert_eq!(
+        table.get(id1).map(PaintEffectEntry::get_backdrop_blur),
+        Some(6.0)
+    );
+    let compact: CompactPaintStyle = CompactPaintStyle::from_paint(&paint, id1);
+    assert_eq!(compact.background_color(), Some(Color::rgb(12, 34, 56)));
+    assert_eq!(compact.border(), Border::new(2.0, Color::rgb(90, 91, 92)));
+    assert_eq!(
+        compact.corner_radius(),
+        CornerRadius::new(4.25, 8.5, 12.75, 16.0)
+    );
+    assert_eq!(compact.cursor(), CursorIcon::Pointer);
+    assert_eq!(compact.pointer_events(), PointerEvents::None);
+    assert!(compact.stop_scroll_propagation());
+    assert!(compact.stop_event_propagation());
+    assert_eq!(compact.get_effect_id(), id1);
+    let cleared_id: u32 = table.update(id1, PaintEffectEntry::default());
+    assert_eq!(cleared_id, EFFECT_ID_NONE);
+    assert!(table.is_empty());
+    let reused_id: u32 = table.insert(entry);
+    assert_eq!(reused_id, id1);
+    let mut lay: LayoutStyle = LayoutStyle::default();
+    lay.set_display(Display::Grid)
+        .set_position(Position::Fixed)
+        .set_flex_direction(FlexDirection::RowReverse)
+        .set_flex_wrap(FlexWrap::Wrap)
+        .set_justify_content(JustifyContent::SpaceEvenly)
+        .set_align_items(AlignItems::Stretch)
+        .set_align_self(AlignSelf::End)
+        .set_overflow(Overflow::Scroll)
+        .set_width(Length::Percent(50.0))
+        .set_height(Length::Px(240.0))
+        .set_min_width(Length::Px(100.0))
+        .set_max_height(Length::Percent(90.0))
+        .set_top(Some(12.0))
+        .set_bottom(None)
+        .set_aspect_ratio(Some(1.5));
+    let lay_copy: LayoutStyle = lay;
+    assert_eq!(lay, lay_copy);
+    assert_eq!(lay.get_display(), Display::Grid);
+    assert_eq!(lay.get_position(), Position::Fixed);
+    assert_eq!(lay.get_flex_direction(), FlexDirection::RowReverse);
+    assert_eq!(lay.get_flex_wrap(), FlexWrap::Wrap);
+    assert_eq!(lay.get_justify_content(), JustifyContent::SpaceEvenly);
+    assert_eq!(lay.get_align_items(), AlignItems::Stretch);
+    assert_eq!(lay.get_align_self(), AlignSelf::End);
+    assert_eq!(lay.get_overflow(), Overflow::Scroll);
+    assert_eq!(lay.get_width(), Length::Percent(50.0));
+    assert_eq!(lay.get_height(), Length::Px(240.0));
+    assert_eq!(lay.get_min_width(), Length::Px(100.0));
+    assert_eq!(lay.get_max_height(), Length::Percent(90.0));
+    assert_eq!(lay.top_offset(), Some(12.0));
+    assert_eq!(lay.bottom_offset(), None);
+    assert_eq!(lay.aspect_ratio_value(), Some(1.5));
+}
+
+#[test]
+fn scene_tree_intrusive_topology_nonzero_z_scroll_registry_hover_and_dirty_scroll_work() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let a: NodeId = tree.create_view(Style::default());
+    let b: NodeId = tree.create_view(Style::default().z_index(5));
+    let c: NodeId = tree.create_scroll_view(Style::default());
+    let d: NodeId = tree.create_view(Style::default());
+    tree.append_children(root, &[a, b, c]);
+    assert_eq!(tree.child_count(root), 3);
+    assert!(tree.has_children(root));
+    assert_eq!(tree.first_child(root), Some(a));
+    assert_eq!(tree.last_child(root), Some(c));
+    assert_eq!(tree.next_sibling(a), Some(b));
+    assert_eq!(tree.prev_sibling(c), Some(b));
+    assert_eq!(tree.children_vec(root), vec![a, b, c]);
+    let rev: Vec<NodeId> = tree.children_iter(root).rev().collect();
+    assert_eq!(rev, vec![c, b, a]);
+    assert!(tree.has_nonzero_z_child(root));
+    assert_eq!(tree.scroll_nodes(), &[c]);
+    assert!(tree.replace_child(root, b, d));
+    assert_eq!(tree.children_vec(root), vec![a, d, c]);
+    assert!(!tree.has_nonzero_z_child(root));
+    let _: bool = tree.mutate_style(d, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_z_index(3);
+    });
+    assert!(tree.has_nonzero_z_child(root));
+    let _: bool = tree.set_children_detached(root, &[c, a]);
+    assert_eq!(tree.children_vec(root), vec![c, a]);
+    assert!(!tree.has_nonzero_z_child(root));
+    let nested: NodeId = tree.create_view(Style::default());
+    tree.append_child(a, nested);
+    assert!(tree.is_in_subtree(nested, a));
+    assert!(!tree.is_in_subtree(c, a));
+    tree.get_mut_focus().set_hovered(Some(nested));
+    tree.get_mut_focus().set_pressed(Some(nested));
+    tree.get_mut_focus().set_focused(Some(c));
+    tree.get_node_mut(nested)
+        .unwrap()
+        .get_mut_interaction()
+        .set_hovered(true);
+    tree.clear_subtree_hover(a);
+    assert_eq!(tree.get_focus().hovered_node(), None);
+    assert_eq!(tree.get_focus().pressed_node(), None);
+    assert_eq!(tree.get_focus().focused_node(), Some(c));
+    assert!(
+        !tree
+            .get_node(nested)
+            .unwrap()
+            .get_interaction()
+            .get_hovered()
+    );
+    assert_eq!(DIRTY_ANCESTOR_PAINT_TRIGGER & DIRTY_SCROLL, 0);
+    let _: DamageRegion = tree.collect_paint_damage(1.0);
+    tree.mark_dirty(c, DIRTY_SCROLL | DIRTY_COMPOSITE);
+    let root_bits: u16 = tree.get_node(root).unwrap().get_dirty().get_bits();
+    assert_ne!(root_bits & DIRTY_SUBTREE_COMPOSITE, 0);
+    assert_eq!(root_bits & DIRTY_SUBTREE_PAINT, 0);
+    let _: bool = tree.mutate_style(a, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_overflow(Overflow::Scroll);
+    });
+    assert_eq!(tree.scroll_nodes(), &[c, a]);
+    tree.dispose_subtree(c);
+    assert_eq!(tree.scroll_nodes(), &[a]);
+}
+
+#[test]
+fn retained_static_canvas_preserves_paint_fragment_whole_list_cache_hits() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let static_painter: CanvasDrawCallback =
+        Rc::new(RefCell::new(|rect: Rect, dl: &mut DisplayList| {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect,
+                color: Color::rgb(10, 20, 30),
+                radius: CornerRadius::default(),
+                border: Border::default(),
+            });
+        }));
+    let static_cv: NodeId = tree.create_canvas_with_caching(
+        Style::default()
+            .width(Length::Px(32.0))
+            .height(Length::Px(32.0)),
+        CanvasCaching::RetainedStatic,
+        static_painter,
+    );
+    tree.append_child(root, static_cv);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(200.0, 200.0);
+    let _: LayoutStats = layout_engine.compute(&mut tree, vp);
+    let mut cache: PaintFragmentCache = PaintFragmentCache::default();
+    let mut dl: DisplayList = DisplayList::default();
+    PaintPass::build_retained(
+        &tree,
+        vp,
+        1.0,
+        COLOR_TRANSPARENT,
+        false,
+        &mut dl,
+        &mut cache,
+    );
+    assert_eq!(cache.get_whole_list_hits(), 0);
+    PaintPass::build_retained(
+        &tree,
+        vp,
+        1.0,
+        COLOR_TRANSPARENT,
+        false,
+        &mut dl,
+        &mut cache,
+    );
+    assert_eq!(cache.get_whole_list_hits(), 1);
+    let dyn_painter: CanvasDrawCallback =
+        Rc::new(RefCell::new(|_rect: Rect, _dl: &mut DisplayList| {}));
+    let dyn_cv: NodeId = tree.create_canvas_with_caching(
+        Style::default()
+            .width(Length::Px(32.0))
+            .height(Length::Px(32.0)),
+        CanvasCaching::DynamicPerFrame,
+        dyn_painter,
+    );
+    tree.append_child(root, dyn_cv);
+    let _: LayoutStats = layout_engine.compute(&mut tree, vp);
+    PaintPass::build_retained(
+        &tree,
+        vp,
+        1.0,
+        COLOR_TRANSPARENT,
+        false,
+        &mut dl,
+        &mut cache,
+    );
+    let hits_before_dyn: u64 = cache.get_whole_list_hits();
+    PaintPass::build_retained(
+        &tree,
+        vp,
+        1.0,
+        COLOR_TRANSPARENT,
+        false,
+        &mut dl,
+        &mut cache,
+    );
+    assert_eq!(cache.get_whole_list_hits(), hits_before_dyn);
+}
+
+#[test]
+fn with_current_context_bind_children_scope_cleanup_and_keyed_reconciliation_work() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(320, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let list_sig: Signal<Vec<u32>> = Signal::new(vec![1, 2]);
+    let keyed_sig: Signal<Vec<u32>> = Signal::new(vec![10, 20, 30]);
+    let unkeyed_drops: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let keyed_drops: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let unkeyed_drops_c: Rc<Cell<u32>> = Rc::clone(&unkeyed_drops);
+    let keyed_drops_c: Rc<Cell<u32>> = Rc::clone(&keyed_drops);
+    let keyed_parent_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let keyed_parent_c: Rc<Cell<NodeId>> = Rc::clone(&keyed_parent_cell);
+    let _: NodeId = app.mount(move || {
+        let plat: PlatformKind = with_current_context(|ctx: &Context| ctx.get_platform());
+        assert_eq!(plat, current_platform());
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(Style::default().column());
+        let unkeyed_parent: NodeId = ctx.view(Style::default().column());
+        let keyed_parent: NodeId = ctx.view(Style::default().column());
+        ctx.append_many(root, &[unkeyed_parent, keyed_parent]);
+        let ud: Rc<Cell<u32>> = Rc::clone(&unkeyed_drops_c);
+        ctx.bind_children(unkeyed_parent, move || {
+            let vals: Vec<u32> = list_sig.get();
+            if vals.is_empty() {
+                return Vec::new();
+            }
+            let ud_inner: Rc<Cell<u32>> = Rc::clone(&ud);
+            on_cleanup(move || {
+                ud_inner.set(ud_inner.get() + 1);
+            });
+            vals.into_iter()
+                .map(|v: u32| {
+                    with_current_context(|c: &Context| {
+                        c.get_scene().with_write(
+                            |t: &mut SceneTree| t.create_text(format!("u{v}"), Style::default()),
+                            NodeId::default(),
+                        )
+                    })
+                })
+                .collect()
+        });
+        let kd: Rc<Cell<u32>> = Rc::clone(&keyed_drops_c);
+        ctx.bind_children_keyed(
+            keyed_parent,
+            move || keyed_sig.get(),
+            |item: &u32| *item,
+            move |item: u32| {
+                let kd_inner: Rc<Cell<u32>> = Rc::clone(&kd);
+                on_cleanup(move || {
+                    kd_inner.set(kd_inner.get() + 1);
+                });
+                with_current_context(|c: &Context| {
+                    c.get_scene().with_write(
+                        |t: &mut SceneTree| t.create_text(format!("k{item}"), Style::default()),
+                        NodeId::default(),
+                    )
+                })
+            },
+        );
+        keyed_parent_c.set(keyed_parent);
+        root
+    });
+    let keyed_parent: NodeId = keyed_parent_cell.get();
+    let initial_keyed: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_vec(keyed_parent),
+        Vec::new(),
+    );
+    assert_eq!(initial_keyed.len(), 3);
+    assert_eq!(unkeyed_drops.get(), 0);
+    let _: bool = list_sig.set(Vec::new());
+    assert_eq!(unkeyed_drops.get(), 1);
+    let _: bool = keyed_sig.set(vec![30, 10, 40]);
+    let reordered_keyed: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_vec(keyed_parent),
+        Vec::new(),
+    );
+    assert_eq!(reordered_keyed.len(), 3);
+    assert_eq!(reordered_keyed[0], initial_keyed[2]);
+    assert_eq!(reordered_keyed[1], initial_keyed[0]);
+    assert_ne!(reordered_keyed[2], initial_keyed[1]);
+    assert_eq!(keyed_drops.get(), 1);
 }

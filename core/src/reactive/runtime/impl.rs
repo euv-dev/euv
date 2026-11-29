@@ -1,415 +1,5 @@
 use super::*;
 
-/// Inline small-list operations for reactive subscriber and dependency collections.
-impl<T> SmallSubList<T>
-where
-    T: Copy + PartialEq,
-{
-    /// Returns `true` when zero entries are stored.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Small list reference.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` if the list contains no items.
-    #[must_use]
-    #[inline(always)]
-    pub(crate) fn is_empty(&self) -> bool {
-        match self {
-            Self::Empty => true,
-            Self::One(_) | Self::Two(_, _) => false,
-            Self::Many(vec) => vec.is_empty(),
-        }
-    }
-
-    /// Returns the number of stored entries.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Small list reference.
-    ///
-    /// # Returns
-    ///
-    /// - `usize` - Number of items currently stored.
-    #[must_use]
-    #[inline(always)]
-    pub(crate) fn len(&self) -> usize {
-        match self {
-            Self::Empty => 0,
-            Self::One(_) => 1,
-            Self::Two(_, _) => 2,
-            Self::Many(vec) => vec.len(),
-        }
-    }
-
-    /// Returns the entry at `index` if in bounds.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Small list reference.
-    /// - `usize` - Zero-based item index.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<T>` - Copied item at `index`, or `None` when out of bounds.
-    #[must_use]
-    #[inline(always)]
-    pub(crate) fn get(&self, index: usize) -> Option<T> {
-        match self {
-            Self::Empty => None,
-            Self::One(first) => {
-                if index == 0 {
-                    Some(*first)
-                } else {
-                    None
-                }
-            }
-            Self::Two(first, second) => match index {
-                0 => Some(*first),
-                1 => Some(*second),
-                _ => None,
-            },
-            Self::Many(vec) => vec.get(index).copied(),
-        }
-    }
-
-    /// Checks whether `target` already exists within the prefix `0..end`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Small list reference.
-    /// - `usize` - Exclusive upper index bound of the prefix.
-    /// - `T` - Entry to search for.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when `target` appears before index `end`.
-    #[must_use]
-    #[inline(always)]
-    pub(crate) fn contains_prefix(&self, end: usize, target: T) -> bool {
-        if end == 0 {
-            return false;
-        }
-        match self {
-            Self::Empty => false,
-            Self::One(first) => *first == target,
-            Self::Two(first, second) => {
-                if *first == target {
-                    true
-                } else {
-                    end > 1 && *second == target
-                }
-            }
-            Self::Many(vec) => {
-                let bound: usize = end.min(vec.len());
-                vec[..bound].contains(&target)
-            }
-        }
-    }
-
-    /// Finds the first index `>= start` whose entry equals `target`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Small list reference.
-    /// - `usize` - Inclusive start index.
-    /// - `T` - Entry to locate.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<usize>` - Matching index if found at or after `start`.
-    #[must_use]
-    #[inline(always)]
-    pub(crate) fn find_from(&self, start: usize, target: T) -> Option<usize> {
-        match self {
-            Self::Empty => None,
-            Self::One(first) => {
-                if start == 0 && *first == target {
-                    Some(0)
-                } else {
-                    None
-                }
-            }
-            Self::Two(first, second) => {
-                if start == 0 && *first == target {
-                    Some(0)
-                } else if start <= 1 && *second == target {
-                    Some(1)
-                } else {
-                    None
-                }
-            }
-            Self::Many(vec) => {
-                let mut idx: usize = start;
-                while idx < vec.len() {
-                    if vec[idx] == target {
-                        return Some(idx);
-                    }
-                    idx += 1;
-                }
-                None
-            }
-        }
-    }
-
-    /// Swaps two in-bounds entries at `a` and `b`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable small list reference.
-    /// - `usize` - First element index.
-    /// - `usize` - Second element index.
-    #[inline(always)]
-    pub(crate) fn swap(&mut self, a: usize, b: usize) {
-        if a == b {
-            return;
-        }
-        match self {
-            Self::Empty | Self::One(_) => {}
-            Self::Two(first, second) => {
-                if (a == 0 && b == 1) || (a == 1 && b == 0) {
-                    swap(first, second);
-                }
-            }
-            Self::Many(vec) => {
-                if a < vec.len() && b < vec.len() {
-                    vec.swap(a, b);
-                }
-            }
-        }
-    }
-
-    /// Appends `value` assuming uniqueness has already been established by the caller.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable small list reference.
-    /// - `T` - Unique entry to append.
-    #[inline(always)]
-    pub(crate) fn push_unchecked(&mut self, value: T) {
-        match self {
-            Self::Empty => {
-                *self = Self::One(value);
-            }
-            Self::One(first) => {
-                *self = Self::Two(*first, value);
-            }
-            Self::Two(first, second) => {
-                let mut list: Vec<T> = Vec::with_capacity(INITIAL_SUBSCRIBER_CAPACITY);
-                list.push(*first);
-                list.push(*second);
-                list.push(value);
-                *self = Self::Many(list);
-            }
-            Self::Many(vec) => {
-                vec.push(value);
-            }
-        }
-    }
-
-    /// Splits off and returns all entries at indices `>= keep_len`, keeping `0..keep_len` in place.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable small list reference.
-    /// - `usize` - Number of leading entries to retain.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Removed tail entries.
-    #[inline(always)]
-    pub(crate) fn take_tail(&mut self, keep_len: usize) -> Self {
-        match self {
-            Self::Empty => Self::Empty,
-            Self::One(first) => {
-                if keep_len == 0 {
-                    let item: T = *first;
-                    *self = Self::Empty;
-                    Self::One(item)
-                } else {
-                    Self::Empty
-                }
-            }
-            Self::Two(first, second) => match keep_len {
-                0 => {
-                    let a: T = *first;
-                    let b: T = *second;
-                    *self = Self::Empty;
-                    Self::Two(a, b)
-                }
-                1 => {
-                    let a: T = *first;
-                    let b: T = *second;
-                    *self = Self::One(a);
-                    Self::One(b)
-                }
-                _ => Self::Empty,
-            },
-            Self::Many(vec) => {
-                if keep_len >= vec.len() {
-                    return Self::Empty;
-                }
-                let removed: usize = vec.len() - keep_len;
-                if removed == 1
-                    && let Some(item) = vec.pop()
-                {
-                    return Self::One(item);
-                }
-                if removed == 2
-                    && let Some(second) = vec.pop()
-                    && let Some(first) = vec.pop()
-                {
-                    return Self::Two(first, second);
-                }
-                Self::Many(vec.split_off(keep_len))
-            }
-        }
-    }
-
-    /// Appends `value` if it is not already present, promoting inline storage to `Many` only on the third unique item.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable small list reference.
-    /// - `T` - Entry to insert uniquely.
-    #[inline(always)]
-    pub(crate) fn push_unique(&mut self, value: T) {
-        match self {
-            Self::Empty => {
-                *self = Self::One(value);
-            }
-            Self::One(first) => {
-                if *first != value {
-                    *self = Self::Two(*first, value);
-                }
-            }
-            Self::Two(first, second) => {
-                if *first != value && *second != value {
-                    let mut list: Vec<T> = Vec::with_capacity(INITIAL_SUBSCRIBER_CAPACITY);
-                    list.push(*first);
-                    list.push(*second);
-                    list.push(value);
-                    *self = Self::Many(list);
-                }
-            }
-            Self::Many(vec) => {
-                if !vec.contains(&value) {
-                    vec.push(value);
-                }
-            }
-        }
-    }
-
-    /// Removes every occurrence of `target` while preserving insertion order of remaining entries.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable small list reference.
-    /// - `T` - Entry value to remove.
-    #[inline(always)]
-    pub(crate) fn remove_item(&mut self, target: T) {
-        match self {
-            Self::Empty => {}
-            Self::One(first) => {
-                if *first == target {
-                    *self = Self::Empty;
-                }
-            }
-            Self::Two(first, second) => {
-                if *first == target {
-                    *self = Self::One(*second);
-                } else if *second == target {
-                    *self = Self::One(*first);
-                }
-            }
-            Self::Many(vec) => {
-                vec.retain(|item: &T| *item != target);
-            }
-        }
-    }
-
-    /// Empties all stored items while retaining heap capacity if already promoted to `Many`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable small list reference.
-    #[inline(always)]
-    pub(crate) fn clear(&mut self) {
-        match self {
-            Self::Empty => {}
-            Self::One(_) | Self::Two(_, _) => {
-                *self = Self::Empty;
-            }
-            Self::Many(vec) => {
-                vec.clear();
-            }
-        }
-    }
-
-    /// Visits every stored item in insertion order without allocating.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Small list reference.
-    /// - `F` - Visitor closure receiving each copied item.
-    #[inline(always)]
-    pub(crate) fn for_each<F>(&self, mut visit: F)
-    where
-        F: FnMut(T),
-    {
-        match self {
-            Self::Empty => {}
-            Self::One(first) => {
-                visit(*first);
-            }
-            Self::Two(first, second) => {
-                visit(*first);
-                visit(*second);
-            }
-            Self::Many(vec) => {
-                for item in vec.iter().copied() {
-                    visit(item);
-                }
-            }
-        }
-    }
-
-    /// Drains and visits every stored item in insertion order while retaining `Many` heap capacity.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable small list reference.
-    /// - `F` - Visitor closure receiving each drained item.
-    #[inline(always)]
-    pub(crate) fn drain_each<F>(&mut self, mut visit: F)
-    where
-        F: FnMut(T),
-    {
-        match self {
-            Self::Empty => {}
-            Self::One(first) => {
-                let item: T = *first;
-                *self = Self::Empty;
-                visit(item);
-            }
-            Self::Two(first, second) => {
-                let a: T = *first;
-                let b: T = *second;
-                *self = Self::Empty;
-                visit(a);
-                visit(b);
-            }
-            Self::Many(vec) => {
-                for item in vec.drain(..) {
-                    visit(item);
-                }
-            }
-        }
-    }
-}
-
 /// Panic-safe tracking guard helpers.
 impl TrackingGuard {
     /// Creates an armed `TrackingGuard` protecting the newly pushed observer frame.
@@ -435,38 +25,9 @@ impl TrackingGuard {
     }
 }
 
-/// Dirty-propagation target extraction for subscriber small-lists.
-impl SmallSubList<SubscriberId> {
-    /// Extracts a zero-allocation copyable dispatch target for dirty propagation.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Subscriber list reference.
-    ///
-    /// # Returns
-    ///
-    /// - `DirtyTarget` - Inline target for 0..=2 subscribers or `Many` heap fallback.
-    #[must_use]
-    #[inline(always)]
-    pub(crate) fn dirty_target(&self) -> DirtyTarget {
-        match self {
-            Self::Empty => DirtyTarget::Empty,
-            Self::One(sub) => DirtyTarget::One(*sub),
-            Self::Two(first, second) => DirtyTarget::Two(*first, *second),
-            Self::Many(vec) => {
-                if vec.is_empty() {
-                    DirtyTarget::Empty
-                } else {
-                    DirtyTarget::Many
-                }
-            }
-        }
-    }
-}
-
 /// Unwind cleanup popping any leaked observer frame if a reactive computation panics.
 impl Drop for TrackingGuard {
-    /// Pops the leaked frame from `observer_stack` when unwinding while still armed.
+    /// Pops the leaked frame from `observer_stack` and resyncs `TRACKING_ACTIVE` when unwinding while armed.
     ///
     /// # Arguments
     ///
@@ -476,8 +37,7 @@ impl Drop for TrackingGuard {
         if *active {
             with_runtime(
                 |rt: &mut ReactiveRuntime| {
-                    let _: Option<Option<(SubscriberId, usize)>> =
-                        rt.get_mut_observer_stack().pop();
+                    rt.abort_tracking();
                 },
                 (),
             );
@@ -485,9 +45,105 @@ impl Drop for TrackingGuard {
     }
 }
 
+/// Shared borrow nesting guard helpers for zero-clone `Signal::with_ref` / `Memo::with_ref`.
+impl RefBorrowGuard {
+    /// Increments the thread-local shared borrow nesting depth and returns a panic-safe guard.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Guard restoring the prior borrow depth and flushing deferred tracks on outermost drop.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn enter() -> Self {
+        let prev_depth: u32 = REF_BORROW_DEPTH
+            .try_with(|depth: &Cell<u32>| {
+                let prev: u32 = depth.get();
+                depth.set(prev.saturating_add(1));
+                prev
+            })
+            .unwrap_or(0);
+        Self { prev_depth }
+    }
+}
+
+/// Restores shared borrow depth and flushes deferred nested dependency tracks on outermost exit.
+impl Drop for RefBorrowGuard {
+    /// Decrements shared borrow depth and replays deferred tracks once depth returns to zero.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable guard being dropped.
+    #[inline]
+    fn drop(&mut self) {
+        let Self { prev_depth } = *self;
+        let _: Result<(), _> = REF_BORROW_DEPTH.try_with(|depth: &Cell<u32>| {
+            depth.set(prev_depth);
+        });
+        if prev_depth == 0 {
+            flush_pending_ref_tracks();
+        }
+    }
+}
+
+/// Untracked scope guard helpers supporting both normal and nested shared-borrow contexts.
+impl UntrackedGuard {
+    /// Suspends dependency tracking and pushes an untracked observer sentinel when unborrowed.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Guard restoring tracking state on scope exit or panic unwind.
+    #[must_use]
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        let prev_active: bool = set_tracking_active(false);
+        let pushed_frame: bool = if ref_borrow_depth() == 0 {
+            with_runtime(
+                |rt: &mut ReactiveRuntime| {
+                    rt.get_mut_observer_stack().push(None);
+                    true
+                },
+                false,
+            )
+        } else {
+            false
+        };
+        Self {
+            prev_active,
+            pushed_frame,
+        }
+    }
+}
+
+/// Restores tracking state when exiting an `untracked(...)` block.
+impl Drop for UntrackedGuard {
+    /// Pops any pushed untracked sentinel frame and restores `TRACKING_ACTIVE`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable guard being dropped.
+    #[inline]
+    fn drop(&mut self) {
+        let Self {
+            prev_active,
+            pushed_frame,
+        } = *self;
+        if pushed_frame {
+            with_runtime(
+                |rt: &mut ReactiveRuntime| {
+                    let _: Option<Option<ObserverFrame>> = rt.get_mut_observer_stack().pop();
+                    rt.sync_tracking_active();
+                },
+                (),
+            );
+        } else {
+            let _: bool = set_tracking_active(prev_active);
+        }
+    }
+}
+
 /// Default initialization for `ReactiveRuntime`.
 impl Default for ReactiveRuntime {
-    /// Creates an empty reactive runtime with preallocated arena buffers.
+    /// Creates an empty reactive runtime with slim 32-slot (~12 KiB) cold-start arena preallocation.
     ///
     /// # Returns
     ///
@@ -502,10 +158,14 @@ impl Default for ReactiveRuntime {
             free_effects: Vec::new(),
             scopes: Vec::with_capacity(INITIAL_ARENA_CAPACITY),
             free_scopes: Vec::new(),
+            edges: Vec::with_capacity(INITIAL_ARENA_CAPACITY),
+            free_edges: Vec::new(),
+            edge_index: HashMap::new(),
+            edge_alloc_count: 0,
             observer_stack: Vec::new(),
             scope_stack: Vec::new(),
             pending_effects: Vec::new(),
-            dirty_queue: Vec::with_capacity(INITIAL_SUBSCRIBER_CAPACITY),
+            dirty_queue: Vec::with_capacity(INITIAL_DIRTY_QUEUE_CAPACITY),
             check_scratch: Vec::new(),
             flush_batch_scratch: Vec::new(),
             scope_stack_scratch: Vec::new(),
@@ -522,9 +182,49 @@ impl Default for ReactiveRuntime {
     }
 }
 
-/// Core arena operations for `ReactiveRuntime`.
+/// Core arena, O(1) intrusive edge slab, and epoch-tracking operations for `ReactiveRuntime`.
 impl ReactiveRuntime {
-    /// Allocates a new signal slot storing `initial_value`.
+    /// Synchronizes the thread-local `TRACKING_ACTIVE` fast flag with the top of `observer_stack`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive runtime reference.
+    #[inline(always)]
+    pub(crate) fn sync_tracking_active(&self) {
+        let active: bool = matches!(self.get_observer_stack().last(), Some(Some(_)));
+        let _: bool = set_tracking_active(active);
+    }
+
+    /// Extracts a zero-allocation `DirtyTarget` from a source's intrusive subscriber list head.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive runtime reference.
+    /// - `u32` - Source's `sub_head` edge index (`EDGE_NONE` when empty).
+    ///
+    /// # Returns
+    ///
+    /// - `DirtyTarget` - Inline 0/1/2 subscriber fast-path target or `DirtyTarget::Many`.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn dirty_target_from_head(&self, sub_head: u32) -> DirtyTarget {
+        if sub_head == EDGE_NONE {
+            return DirtyTarget::Empty;
+        }
+        let edges: &[ReactiveEdge] = self.get_edges();
+        let first_edge: &ReactiveEdge = &edges[sub_head as usize];
+        let next_idx: u32 = first_edge.get_next_sub();
+        if next_idx == EDGE_NONE {
+            return DirtyTarget::One(first_edge.get_sub_tag());
+        }
+        let second_edge: &ReactiveEdge = &edges[next_idx as usize];
+        if second_edge.get_next_sub() == EDGE_NONE {
+            return DirtyTarget::Two(first_edge.get_sub_tag(), second_edge.get_sub_tag());
+        }
+        DirtyTarget::Many
+    }
+
+    /// Allocates a new SBO signal slot storing `initial_value` without heap allocation for payloads `<= 24 B`.
     ///
     /// # Arguments
     ///
@@ -538,22 +238,26 @@ impl ReactiveRuntime {
     where
         T: 'static,
     {
-        let boxed: Box<dyn Any> = Box::new(initial_value);
+        let slot_val: SignalSlot = SignalSlot::new(initial_value);
         let id: SignalId = if let Some(index) = self.get_mut_free_signals().pop() {
             let entry: &mut SignalEntry = &mut self.get_mut_signals()[index as usize];
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
             entry.set_version(0);
-            entry.set_value(Some(boxed));
-            entry.get_mut_subscribers().clear();
+            entry.set_value(slot_val);
+            entry.set_sub_head(EDGE_NONE);
+            entry.set_sub_tail(EDGE_NONE);
+            entry.set_sub_count(0);
             SignalId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_signals().len() as u32;
             self.get_mut_signals().push(SignalEntry {
                 generation: 1,
                 version: 0,
-                value: Some(boxed),
-                subscribers: SmallSubList::Empty,
+                value: slot_val,
+                sub_head: EDGE_NONE,
+                sub_tail: EDGE_NONE,
+                sub_count: 0,
             });
             SignalId::from_slot(SlotId::new(index, 1))
         };
@@ -563,7 +267,7 @@ impl ReactiveRuntime {
         id
     }
 
-    /// Allocates a new root-lifetime signal in the arena without binding it to the active transient `Scope`.
+    /// Allocates a new root-lifetime SBO signal in the arena without binding it to the active transient `Scope`.
     ///
     /// # Arguments
     ///
@@ -577,22 +281,26 @@ impl ReactiveRuntime {
     where
         T: 'static,
     {
-        let boxed: Box<dyn Any> = Box::new(initial_value);
+        let slot_val: SignalSlot = SignalSlot::new(initial_value);
         if let Some(index) = self.get_mut_free_signals().pop() {
             let entry: &mut SignalEntry = &mut self.get_mut_signals()[index as usize];
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
             entry.set_version(0);
-            entry.set_value(Some(boxed));
-            entry.get_mut_subscribers().clear();
+            entry.set_value(slot_val);
+            entry.set_sub_head(EDGE_NONE);
+            entry.set_sub_tail(EDGE_NONE);
+            entry.set_sub_count(0);
             SignalId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_signals().len() as u32;
             self.get_mut_signals().push(SignalEntry {
                 generation: 1,
                 version: 0,
-                value: Some(boxed),
-                subscribers: SmallSubList::Empty,
+                value: slot_val,
+                sub_head: EDGE_NONE,
+                sub_tail: EDGE_NONE,
+                sub_count: 0,
             });
             SignalId::from_slot(SlotId::new(index, 1))
         }
@@ -619,7 +327,7 @@ impl ReactiveRuntime {
                 .get_signals()
                 .get(slot.as_usize())
                 .map(|e: &SignalEntry| {
-                    e.get_generation() == slot.get_generation() && e.value.is_some()
+                    e.get_generation() == slot.get_generation() && e.get_value().is_some()
                 })
                 .unwrap_or(false);
             if alive {
@@ -697,7 +405,7 @@ impl ReactiveRuntime {
                 .get_signals()
                 .get(slot.as_usize())
                 .map(|e: &SignalEntry| {
-                    e.get_generation() == slot.get_generation() && e.value.is_some()
+                    e.get_generation() == slot.get_generation() && e.get_value().is_some()
                 })
                 .unwrap_or(false);
             if alive {
@@ -772,8 +480,7 @@ impl ReactiveRuntime {
         if entry.get_generation() != slot.get_generation() {
             return None;
         }
-        let boxed: &Box<dyn Any> = entry.value.as_ref()?;
-        boxed.downcast_ref::<T>().cloned()
+        entry.get_value().downcast_ref::<T>().cloned()
     }
 
     /// Reads a signal value without recording any reactive dependency.
@@ -796,8 +503,7 @@ impl ReactiveRuntime {
         if entry.get_generation() != slot.get_generation() {
             return None;
         }
-        let boxed: &Box<dyn Any> = entry.value.as_ref()?;
-        boxed.downcast_ref::<T>().cloned()
+        entry.get_value().downcast_ref::<T>().cloned()
     }
 
     /// Returns whether a live signal slot currently has one or more active subscribers.
@@ -817,13 +523,124 @@ impl ReactiveRuntime {
             .get(slot.as_usize())
             .map(|entry: &SignalEntry| {
                 entry.get_generation() == slot.get_generation()
-                    && entry.value.is_some()
-                    && !entry.get_subscribers().is_empty()
+                    && entry.get_value().is_some()
+                    && entry.get_sub_head() != EDGE_NONE
             })
             .unwrap_or(false)
     }
 
-    /// Writes a new signal value in place and propagates dirty notifications without heap allocations.
+    /// Returns whether a live signal slot stores its payload inline in the 24-byte SBO buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reference to the reactive runtime.
+    /// - `SignalId` - Signal identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when alive and stored inline without heap allocation.
+    #[inline]
+    pub(crate) fn signal_is_inline(&self, id: SignalId) -> bool {
+        let slot: SlotId = id.slot();
+        self.get_signals()
+            .get(slot.as_usize())
+            .map(|entry: &SignalEntry| {
+                entry.get_generation() == slot.get_generation() && entry.get_value().is_inline()
+            })
+            .unwrap_or(false)
+    }
+
+    /// Returns the number of live edges currently linked in the intrusive dependency edge slab.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reference to the reactive runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of live dependency edges.
+    #[must_use]
+    pub(crate) fn live_edge_count(&self) -> usize {
+        self.get_edges()
+            .len()
+            .saturating_sub(self.get_free_edges().len())
+    }
+
+    /// Returns the number of active subscribers attached to signal `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reference to the reactive runtime.
+    /// - `SignalId` - Signal identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active subscriber count, or `0` if disposed.
+    #[must_use]
+    pub(crate) fn signal_subscriber_count(&self, id: SignalId) -> usize {
+        let slot: SlotId = id.slot();
+        self.get_signals()
+            .get(slot.as_usize())
+            .filter(|entry: &&SignalEntry| {
+                entry.get_generation() == slot.get_generation() && entry.get_value().is_some()
+            })
+            .map(|entry: &SignalEntry| entry.get_sub_count() as usize)
+            .unwrap_or(0)
+    }
+
+    /// Returns the number of active upstream dependencies tracked by effect `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reference to the reactive runtime.
+    /// - `EffectId` - Effect identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active dependency count, or `0` if disposed.
+    #[must_use]
+    pub(crate) fn effect_dependency_count(&self, id: EffectId) -> usize {
+        let slot: SlotId = id.slot();
+        self.get_effects()
+            .get(slot.as_usize())
+            .filter(|entry: &&EffectEntry| {
+                entry.get_generation() == slot.get_generation() && entry.get_alive()
+            })
+            .map(|entry: &EffectEntry| entry.get_dep_count() as usize)
+            .unwrap_or(0)
+    }
+
+    /// Collects the ordered `(edge_index, source_tag)` list currently linked to effect `id` for diagnostics and testing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reference to the reactive runtime.
+    /// - `EffectId` - Effect identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(u32, u32)>` - Active `(edge_index, source_tag)` pairs in dependency order.
+    #[must_use]
+    pub(crate) fn effect_edge_snapshot(&self, id: EffectId) -> Vec<(u32, u32)> {
+        let slot: SlotId = id.slot();
+        let Some(entry) = self.get_effects().get(slot.as_usize()) else {
+            return Vec::new();
+        };
+        if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
+            return Vec::new();
+        }
+        let edges: &[ReactiveEdge] = self.get_edges();
+        let mut out: Vec<(u32, u32)> = Vec::with_capacity(entry.get_dep_count() as usize);
+        let mut cur: u32 = entry.get_dep_head();
+        while cur != EDGE_NONE {
+            let edge: &ReactiveEdge = &edges[cur as usize];
+            out.push((cur, edge.get_source_tag()));
+            cur = edge.get_next_dep();
+        }
+        out
+    }
+
+    /// Writes a new signal value in place inside its SBO slot and propagates dirty notifications without heap allocations.
     ///
     /// # Arguments
     ///
@@ -841,25 +658,20 @@ impl ReactiveRuntime {
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let Some(entry) = self.get_mut_signals().get_mut(idx) else {
-            return (false, false);
+        let sub_head: u32 = {
+            let Some(entry) = self.get_mut_signals().get_mut(idx) else {
+                return (false, false);
+            };
+            let stale: bool = entry.get_generation() != slot.get_generation();
+            if stale || entry.get_value().is_empty() {
+                return (false, false);
+            }
+            entry.get_mut_value().replace(value);
+            let next_ver: u64 = entry.get_version().wrapping_add(1);
+            entry.set_version(next_ver);
+            entry.get_sub_head()
         };
-        let stale: bool = entry.get_generation() != slot.get_generation();
-        if stale || entry.value.is_none() {
-            return (false, false);
-        }
-        if let Some(existing) = entry
-            .value
-            .as_mut()
-            .and_then(|boxed: &mut Box<dyn Any>| boxed.downcast_mut::<T>())
-        {
-            *existing = value;
-        } else {
-            entry.set_value(Some(Box::new(value)));
-        }
-        let next_ver: u64 = entry.get_version().wrapping_add(1);
-        entry.set_version(next_ver);
-        let target: DirtyTarget = entry.get_subscribers().dirty_target();
+        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
         let next_clock: u64 = self.get_clock().wrapping_add(1);
         self.set_clock(next_clock);
         if matches!(target, DirtyTarget::Empty) {
@@ -872,7 +684,7 @@ impl ReactiveRuntime {
         (true, should_flush)
     }
 
-    /// Takes a live signal's boxed payload for zero-clone in-place mutation outside the runtime borrow.
+    /// Moves a live signal's SBO payload out for zero-clone in-place mutation outside the runtime borrow.
     ///
     /// # Arguments
     ///
@@ -881,9 +693,9 @@ impl ReactiveRuntime {
     ///
     /// # Returns
     ///
-    /// - `Option<Box<dyn Any>>` - Existing boxed value when the slot is alive and matches type `T`.
+    /// - `Option<SignalSlot>` - Existing SBO slot when alive and matching type `T`.
     #[inline]
-    pub(crate) fn take_signal_box<T>(&mut self, id: SignalId) -> Option<Box<dyn Any>>
+    pub(crate) fn take_signal_slot<T>(&mut self, id: SignalId) -> Option<SignalSlot>
     where
         T: 'static,
     {
@@ -892,41 +704,44 @@ impl ReactiveRuntime {
         if entry.get_generation() != slot.get_generation() {
             return None;
         }
-        if !entry
-            .value
-            .as_ref()
-            .is_some_and(|boxed: &Box<dyn Any>| boxed.is::<T>())
-        {
+        if !entry.get_value().is::<T>() {
             return None;
         }
-        entry.value.take()
+        Some(entry.get_mut_value().take())
     }
 
-    /// Restores a mutated signal payload box, bumps version and clock, and returns immediately when unobserved.
+    /// Restores a mutated SBO signal slot, bumps version and clock, and returns immediately when unobserved.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `SignalId` - Signal identifier receiving its mutated payload.
-    /// - `Box<dyn Any>` - Mutated payload box previously taken via `take_signal_box`.
+    /// - `SignalId` - Signal identifier receiving its mutated SBO slot.
+    /// - `SignalSlot` - Mutated SBO slot previously taken via `take_signal_slot`.
     ///
     /// # Returns
     ///
     /// - `(bool, bool)` - Tuple `(updated, should_flush)` indicating whether the signal was alive and whether effects must flush.
     #[inline]
-    pub(crate) fn commit_signal_box(&mut self, id: SignalId, boxed: Box<dyn Any>) -> (bool, bool) {
+    pub(crate) fn commit_signal_slot(
+        &mut self,
+        id: SignalId,
+        slot_val: SignalSlot,
+    ) -> (bool, bool) {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let Some(entry) = self.get_mut_signals().get_mut(idx) else {
-            return (false, false);
+        let sub_head: u32 = {
+            let Some(entry) = self.get_mut_signals().get_mut(idx) else {
+                return (false, false);
+            };
+            if entry.get_generation() != slot.get_generation() {
+                return (false, false);
+            }
+            entry.set_value(slot_val);
+            let next_ver: u64 = entry.get_version().wrapping_add(1);
+            entry.set_version(next_ver);
+            entry.get_sub_head()
         };
-        if entry.get_generation() != slot.get_generation() {
-            return (false, false);
-        }
-        entry.set_value(Some(boxed));
-        let next_ver: u64 = entry.get_version().wrapping_add(1);
-        entry.set_version(next_ver);
-        let target: DirtyTarget = entry.get_subscribers().dirty_target();
+        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
         let next_clock: u64 = self.get_clock().wrapping_add(1);
         self.set_clock(next_clock);
         if matches!(target, DirtyTarget::Empty) {
@@ -957,25 +772,20 @@ impl ReactiveRuntime {
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let Some(entry) = self.get_mut_signals().get_mut(idx) else {
-            return false;
+        let sub_head: u32 = {
+            let Some(entry) = self.get_mut_signals().get_mut(idx) else {
+                return false;
+            };
+            let stale: bool = entry.get_generation() != slot.get_generation();
+            if stale || entry.get_value().is_empty() {
+                return false;
+            }
+            entry.get_mut_value().replace(value);
+            let next_ver: u64 = entry.get_version().wrapping_add(1);
+            entry.set_version(next_ver);
+            entry.get_sub_head()
         };
-        let stale: bool = entry.get_generation() != slot.get_generation();
-        if stale || entry.value.is_none() {
-            return false;
-        }
-        if let Some(existing) = entry
-            .value
-            .as_mut()
-            .and_then(|boxed: &mut Box<dyn Any>| boxed.downcast_mut::<T>())
-        {
-            *existing = value;
-        } else {
-            entry.set_value(Some(Box::new(value)));
-        }
-        let next_ver: u64 = entry.get_version().wrapping_add(1);
-        entry.set_version(next_ver);
-        let target: DirtyTarget = entry.get_subscribers().dirty_target();
+        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
         let next_clock: u64 = self.get_clock().wrapping_add(1);
         self.set_clock(next_clock);
         if matches!(target, DirtyTarget::Empty) {
@@ -1036,26 +846,25 @@ impl ReactiveRuntime {
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let Some(entry) = self.get_mut_signals().get_mut(idx) else {
-            return (false, false);
+        let sub_head: u32 = {
+            let Some(entry) = self.get_mut_signals().get_mut(idx) else {
+                return (false, false);
+            };
+            if entry.get_generation() != slot.get_generation() {
+                return (false, false);
+            }
+            let Some(current) = entry.get_mut_value().downcast_mut::<T>() else {
+                return (false, false);
+            };
+            if *current == value {
+                return (false, false);
+            }
+            *current = value;
+            let next_ver: u64 = entry.get_version().wrapping_add(1);
+            entry.set_version(next_ver);
+            entry.get_sub_head()
         };
-        if entry.get_generation() != slot.get_generation() {
-            return (false, false);
-        }
-        let Some(current) = entry
-            .value
-            .as_mut()
-            .and_then(|boxed: &mut Box<dyn Any>| boxed.downcast_mut::<T>())
-        else {
-            return (false, false);
-        };
-        if *current == value {
-            return (false, false);
-        }
-        *current = value;
-        let next_ver: u64 = entry.get_version().wrapping_add(1);
-        entry.set_version(next_ver);
-        let target: DirtyTarget = entry.get_subscribers().dirty_target();
+        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
         let next_clock: u64 = self.get_clock().wrapping_add(1);
         self.set_clock(next_clock);
         if matches!(target, DirtyTarget::Empty) {
@@ -1068,19 +877,19 @@ impl ReactiveRuntime {
         (true, should_flush)
     }
 
-    /// Allocates a new memo slot with an in-place type-erased computation closure.
+    /// Allocates a new lazy memo slot with an in-place SBO computation closure.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `F` - Memo computation closure mutating the cached value in place and returning `changed`.
+    /// - `F` - Memo computation closure mutating the cached `SignalSlot` in place and returning `changed`.
     ///
     /// # Returns
     ///
-    /// - `MemoId` - Handle for the newly created memo.
+    /// - `MemoId` - Handle for the newly created lazy memo.
     pub(crate) fn create_memo<F>(&mut self, compute: F) -> MemoId
     where
-        F: FnMut(&mut Option<Box<dyn Any>>) -> bool + 'static,
+        F: FnMut(&mut SignalSlot) -> bool + 'static,
     {
         let depth: u32 = (self.get_observer_stack().len() as u32).saturating_add(1);
         let compute_rc: MemoComputeFn = Rc::new(RefCell::new(compute));
@@ -1090,10 +899,16 @@ impl ReactiveRuntime {
             entry.set_generation(next_gen);
             entry.set_version(0);
             entry.set_state(NodeState::Dirty);
-            entry.set_value(None);
+            entry.set_value(SignalSlot::empty());
             entry.set_compute(Some(compute_rc));
-            entry.get_mut_dependencies().clear();
-            entry.get_mut_subscribers().clear();
+            entry.set_dep_head(EDGE_NONE);
+            entry.set_dep_tail(EDGE_NONE);
+            entry.set_dep_count(0);
+            entry.set_dep_epoch(0);
+            entry.set_dep_indexed(false);
+            entry.set_sub_head(EDGE_NONE);
+            entry.set_sub_tail(EDGE_NONE);
+            entry.set_sub_count(0);
             entry.set_depth(depth);
             MemoId::from_slot(SlotId::new(index, next_gen))
         } else {
@@ -1102,10 +917,16 @@ impl ReactiveRuntime {
                 generation: 1,
                 version: 0,
                 state: NodeState::Dirty,
-                value: None,
+                value: SignalSlot::empty(),
                 compute: Some(compute_rc),
-                dependencies: SmallSubList::Empty,
-                subscribers: SmallSubList::Empty,
+                dep_head: EDGE_NONE,
+                dep_tail: EDGE_NONE,
+                dep_count: 0,
+                dep_epoch: 0,
+                dep_indexed: false,
+                sub_head: EDGE_NONE,
+                sub_tail: EDGE_NONE,
+                sub_count: 0,
                 depth,
             });
             MemoId::from_slot(SlotId::new(index, 1))
@@ -1116,7 +937,7 @@ impl ReactiveRuntime {
         id
     }
 
-    /// Allocates a new effect slot and schedules it for immediate execution.
+    /// Allocates a new effect slot ready for initial execution.
     ///
     /// # Arguments
     ///
@@ -1139,7 +960,11 @@ impl ReactiveRuntime {
             entry.set_alive(true);
             entry.set_scheduled(false);
             entry.set_callback(Some(callback_rc));
-            entry.get_mut_dependencies().clear();
+            entry.set_dep_head(EDGE_NONE);
+            entry.set_dep_tail(EDGE_NONE);
+            entry.set_dep_count(0);
+            entry.set_dep_epoch(0);
+            entry.set_dep_indexed(false);
             entry.set_depth(depth);
             entry.set_frozen_depth(0);
             entry.set_pending_while_frozen(false);
@@ -1151,7 +976,11 @@ impl ReactiveRuntime {
                 alive: true,
                 scheduled: false,
                 callback: Some(callback_rc),
-                dependencies: SmallSubList::Empty,
+                dep_head: EDGE_NONE,
+                dep_tail: EDGE_NONE,
+                dep_count: 0,
+                dep_epoch: 0,
+                dep_indexed: false,
                 depth,
                 frozen_depth: 0,
                 pending_while_frozen: false,
@@ -1241,171 +1070,626 @@ impl ReactiveRuntime {
         }
     }
 
-    /// Records `dependency` on the currently executing observer using O(1) cursor reuse on stable graphs.
+    /// Begins an epoch-stamped dependency-tracking pass for `subscriber`, pushing an `ObserverFrame`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reference to the reactive runtime.
+    /// - `SubscriberId` - Memo or effect beginning execution.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if the subscriber is alive and a tracking frame was pushed.
+    pub(crate) fn begin_tracking(&mut self, subscriber: SubscriberId) -> bool {
+        let frame: ObserverFrame = match subscriber {
+            SubscriberId::Memo(memo_id) => {
+                let slot: SlotId = memo_id.slot();
+                let Self { memos, edges, .. } = self;
+                let Some(entry) = memos.get_mut(slot.as_usize()) else {
+                    return false;
+                };
+                if entry.get_generation() != slot.get_generation() || entry.compute.is_none() {
+                    return false;
+                }
+                let dep_head: u32 = entry.get_dep_head();
+                let mut next_epoch: u32 = entry.get_dep_epoch().wrapping_add(1);
+                if next_epoch == 0 {
+                    let mut cur: u32 = dep_head;
+                    while cur != EDGE_NONE {
+                        let edge: &mut ReactiveEdge = &mut edges[cur as usize];
+                        edge.set_epoch(0);
+                        cur = edge.get_next_dep();
+                    }
+                    next_epoch = 1;
+                }
+                entry.set_dep_epoch(next_epoch);
+                ObserverFrame {
+                    sub_tag: encode_memo_sub_tag(slot.get_index()),
+                    generation: slot.get_generation(),
+                    epoch: next_epoch,
+                    cursor_edge: dep_head,
+                    last_edge: EDGE_NONE,
+                    visited_count: 0,
+                }
+            }
+            SubscriberId::Effect(effect_id) => {
+                let slot: SlotId = effect_id.slot();
+                let Self { effects, edges, .. } = self;
+                let Some(entry) = effects.get_mut(slot.as_usize()) else {
+                    return false;
+                };
+                if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
+                    return false;
+                }
+                let dep_head: u32 = entry.get_dep_head();
+                let mut next_epoch: u32 = entry.get_dep_epoch().wrapping_add(1);
+                if next_epoch == 0 {
+                    let mut cur: u32 = dep_head;
+                    while cur != EDGE_NONE {
+                        let edge: &mut ReactiveEdge = &mut edges[cur as usize];
+                        edge.set_epoch(0);
+                        cur = edge.get_next_dep();
+                    }
+                    next_epoch = 1;
+                }
+                entry.set_dep_epoch(next_epoch);
+                ObserverFrame {
+                    sub_tag: encode_effect_sub_tag(slot.get_index()),
+                    generation: slot.get_generation(),
+                    epoch: next_epoch,
+                    cursor_edge: dep_head,
+                    last_edge: EDGE_NONE,
+                    visited_count: 0,
+                }
+            }
+        };
+        self.get_mut_observer_stack().push(Some(frame));
+        let _: bool = set_tracking_active(true);
+        true
+    }
+
+    /// Pops the top tracking frame without sweeping dependencies (used on panic unwind or recursive borrow bailout).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reference to the reactive runtime.
+    pub(crate) fn abort_tracking(&mut self) {
+        let _: Option<Option<ObserverFrame>> = self.get_mut_observer_stack().pop();
+        self.sync_tracking_active();
+    }
+
+    /// Finds an existing live edge `(source_tag, sub_tag)` in O(1) using `edge_index` or the shorter `<= 16` adjacency list.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive runtime reference.
+    /// - `u32` - Packed source tag.
+    /// - `u32` - Packed subscriber tag.
+    /// - `u32` - Subscriber's `dep_head` edge index.
+    /// - `u32` - Subscriber's current `dep_count`.
+    /// - `bool` - Whether the subscriber is indexed in `edge_index`.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Existing edge slab index or `EDGE_NONE` when absent.
+    #[must_use]
+    fn find_existing_edge(
+        &self,
+        source_tag: u32,
+        sub_tag: u32,
+        sub_dep_head: u32,
+        sub_dep_count: u32,
+        sub_dep_indexed: bool,
+    ) -> u32 {
+        if sub_dep_head == EDGE_NONE {
+            return EDGE_NONE;
+        }
+        let (src_sub_head, src_sub_count): (u32, u32) = if is_memo_source_tag(source_tag) {
+            let Some(entry) = self.get_memos().get(decode_edge_tag_index(source_tag)) else {
+                return EDGE_NONE;
+            };
+            (entry.get_sub_head(), entry.get_sub_count())
+        } else {
+            let Some(entry) = self.get_signals().get(decode_edge_tag_index(source_tag)) else {
+                return EDGE_NONE;
+            };
+            (entry.get_sub_head(), entry.get_sub_count())
+        };
+        if src_sub_head == EDGE_NONE {
+            return EDGE_NONE;
+        }
+        if sub_dep_indexed {
+            let key: u64 = edge_index_key(source_tag, sub_tag);
+            return self
+                .get_edge_index()
+                .get(&key)
+                .copied()
+                .unwrap_or(EDGE_NONE);
+        }
+        let edges: &[ReactiveEdge] = self.get_edges();
+        if sub_dep_count <= src_sub_count {
+            let mut cur: u32 = sub_dep_head;
+            while cur != EDGE_NONE {
+                let edge: &ReactiveEdge = &edges[cur as usize];
+                if edge.get_source_tag() == source_tag {
+                    return cur;
+                }
+                cur = edge.get_next_dep();
+            }
+        } else {
+            let mut cur: u32 = src_sub_head;
+            while cur != EDGE_NONE {
+                let edge: &ReactiveEdge = &edges[cur as usize];
+                if edge.get_sub_tag() == sub_tag {
+                    return cur;
+                }
+                cur = edge.get_next_sub();
+            }
+        }
+        EDGE_NONE
+    }
+
+    /// Allocates or recycles an intrusive edge and links it in O(1) into both the source subscriber list and subscriber dependency list.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reference to the reactive runtime.
+    /// - `u32` - Packed source tag.
+    /// - `u32` - Packed subscriber tag.
+    /// - `u32` - Existing dependency edge before which the new edge should be inserted (`EDGE_NONE` appends at tail).
+    /// - `u32` - Tracking epoch stamped onto the new edge.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Allocated edge slab index.
+    fn link_edge(&mut self, source_tag: u32, sub_tag: u32, before_dep: u32, epoch: u32) -> u32 {
+        let Self {
+            signals,
+            memos,
+            effects,
+            edges,
+            free_edges,
+            edge_index,
+            edge_alloc_count,
+            ..
+        } = self;
+        let edge_idx: u32 = if let Some(recycled) = free_edges.pop() {
+            recycled
+        } else {
+            let next_idx: u32 = edges.len() as u32;
+            edges.push(ReactiveEdge {
+                source_tag: EDGE_NONE,
+                sub_tag: EDGE_NONE,
+                prev_sub: EDGE_NONE,
+                next_sub: EDGE_NONE,
+                prev_dep: EDGE_NONE,
+                next_dep: EDGE_NONE,
+                epoch: 0,
+            });
+            next_idx
+        };
+        *edge_alloc_count = edge_alloc_count.wrapping_add(1);
+        let src_idx: usize = decode_edge_tag_index(source_tag);
+        let prev_sub: u32 = if is_memo_source_tag(source_tag) {
+            let memo: &mut MemoEntry = &mut memos[src_idx];
+            let tail: u32 = memo.get_sub_tail();
+            if tail == EDGE_NONE {
+                memo.set_sub_head(edge_idx);
+            }
+            memo.set_sub_tail(edge_idx);
+            let next_count: u32 = memo.get_sub_count().saturating_add(1);
+            memo.set_sub_count(next_count);
+            tail
+        } else {
+            let sig: &mut SignalEntry = &mut signals[src_idx];
+            let tail: u32 = sig.get_sub_tail();
+            if tail == EDGE_NONE {
+                sig.set_sub_head(edge_idx);
+            }
+            sig.set_sub_tail(edge_idx);
+            let next_count: u32 = sig.get_sub_count().saturating_add(1);
+            sig.set_sub_count(next_count);
+            tail
+        };
+        if prev_sub != EDGE_NONE {
+            edges[prev_sub as usize].set_next_sub(edge_idx);
+        }
+        let (prev_dep, next_dep): (u32, u32) = if before_dep != EDGE_NONE {
+            let before_prev: u32 = edges[before_dep as usize].get_prev_dep();
+            edges[before_dep as usize].set_prev_dep(edge_idx);
+            if before_prev != EDGE_NONE {
+                edges[before_prev as usize].set_next_dep(edge_idx);
+            }
+            (before_prev, before_dep)
+        } else {
+            let sub_idx: usize = decode_edge_tag_index(sub_tag);
+            let tail: u32 = if is_effect_sub_tag(sub_tag) {
+                effects[sub_idx].get_dep_tail()
+            } else {
+                memos[sub_idx].get_dep_tail()
+            };
+            if tail != EDGE_NONE {
+                edges[tail as usize].set_next_dep(edge_idx);
+            }
+            (tail, EDGE_NONE)
+        };
+        let edge: &mut ReactiveEdge = &mut edges[edge_idx as usize];
+        edge.set_source_tag(source_tag);
+        edge.set_sub_tag(sub_tag);
+        edge.set_prev_sub(prev_sub);
+        edge.set_next_sub(EDGE_NONE);
+        edge.set_prev_dep(prev_dep);
+        edge.set_next_dep(next_dep);
+        edge.set_epoch(epoch);
+        let sub_idx: usize = decode_edge_tag_index(sub_tag);
+        let (now_indexed, promoted_head): (bool, u32) = if is_effect_sub_tag(sub_tag) {
+            let eff: &mut EffectEntry = &mut effects[sub_idx];
+            if prev_dep == EDGE_NONE {
+                eff.set_dep_head(edge_idx);
+            }
+            if next_dep == EDGE_NONE {
+                eff.set_dep_tail(edge_idx);
+            }
+            let next_count: u32 = eff.get_dep_count().saturating_add(1);
+            eff.set_dep_count(next_count);
+            if eff.get_dep_indexed() {
+                (true, EDGE_NONE)
+            } else if next_count > EDGE_INDEX_THRESHOLD {
+                eff.set_dep_indexed(true);
+                (false, eff.get_dep_head())
+            } else {
+                (false, EDGE_NONE)
+            }
+        } else {
+            let memo: &mut MemoEntry = &mut memos[sub_idx];
+            if prev_dep == EDGE_NONE {
+                memo.set_dep_head(edge_idx);
+            }
+            if next_dep == EDGE_NONE {
+                memo.set_dep_tail(edge_idx);
+            }
+            let next_count: u32 = memo.get_dep_count().saturating_add(1);
+            memo.set_dep_count(next_count);
+            if memo.get_dep_indexed() {
+                (true, EDGE_NONE)
+            } else if next_count > EDGE_INDEX_THRESHOLD {
+                memo.set_dep_indexed(true);
+                (false, memo.get_dep_head())
+            } else {
+                (false, EDGE_NONE)
+            }
+        };
+        if now_indexed {
+            let key: u64 = edge_index_key(source_tag, sub_tag);
+            let _: Option<u32> = edge_index.insert(key, edge_idx);
+        } else if promoted_head != EDGE_NONE {
+            let mut cur: u32 = promoted_head;
+            while cur != EDGE_NONE {
+                let cur_edge: &ReactiveEdge = &edges[cur as usize];
+                let key: u64 = edge_index_key(cur_edge.get_source_tag(), sub_tag);
+                let _: Option<u32> = edge_index.insert(key, cur);
+                cur = cur_edge.get_next_dep();
+            }
+        }
+        edge_idx
+    }
+
+    /// Unlinks edge `edge_idx` from both source and subscriber doubly-linked lists in O(1) and returns it to `free_edges`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reference to the reactive runtime.
+    /// - `u32` - Edge slab index to unlink and recycle.
+    fn unlink_edge(&mut self, edge_idx: u32) {
+        let Self {
+            signals,
+            memos,
+            effects,
+            edges,
+            free_edges,
+            edge_index,
+            observer_stack,
+            ..
+        } = self;
+        let Some(edge_copy) = edges.get(edge_idx as usize).copied() else {
+            return;
+        };
+        let source_tag: u32 = edge_copy.get_source_tag();
+        if source_tag == EDGE_NONE {
+            return;
+        }
+        let sub_tag: u32 = edge_copy.get_sub_tag();
+        let prev_sub: u32 = edge_copy.get_prev_sub();
+        let next_sub: u32 = edge_copy.get_next_sub();
+        let prev_dep: u32 = edge_copy.get_prev_dep();
+        let next_dep: u32 = edge_copy.get_next_dep();
+        let edge_epoch: u32 = edge_copy.get_epoch();
+        if prev_sub != EDGE_NONE {
+            edges[prev_sub as usize].set_next_sub(next_sub);
+        }
+        if next_sub != EDGE_NONE {
+            edges[next_sub as usize].set_prev_sub(prev_sub);
+        }
+        let src_idx: usize = decode_edge_tag_index(source_tag);
+        if is_memo_source_tag(source_tag) {
+            if let Some(memo) = memos.get_mut(src_idx) {
+                if memo.get_sub_head() == edge_idx {
+                    memo.set_sub_head(next_sub);
+                }
+                if memo.get_sub_tail() == edge_idx {
+                    memo.set_sub_tail(prev_sub);
+                }
+                let next_count: u32 = memo.get_sub_count().saturating_sub(1);
+                memo.set_sub_count(next_count);
+            }
+        } else if let Some(sig) = signals.get_mut(src_idx) {
+            if sig.get_sub_head() == edge_idx {
+                sig.set_sub_head(next_sub);
+            }
+            if sig.get_sub_tail() == edge_idx {
+                sig.set_sub_tail(prev_sub);
+            }
+            let next_count: u32 = sig.get_sub_count().saturating_sub(1);
+            sig.set_sub_count(next_count);
+        }
+        if prev_dep != EDGE_NONE {
+            edges[prev_dep as usize].set_next_dep(next_dep);
+        }
+        if next_dep != EDGE_NONE {
+            edges[next_dep as usize].set_prev_dep(prev_dep);
+        }
+        let sub_idx: usize = decode_edge_tag_index(sub_tag);
+        let was_indexed: bool = if is_effect_sub_tag(sub_tag) {
+            if let Some(eff) = effects.get_mut(sub_idx) {
+                if eff.get_dep_head() == edge_idx {
+                    eff.set_dep_head(next_dep);
+                }
+                if eff.get_dep_tail() == edge_idx {
+                    eff.set_dep_tail(prev_dep);
+                }
+                let next_count: u32 = eff.get_dep_count().saturating_sub(1);
+                eff.set_dep_count(next_count);
+                let indexed: bool = eff.get_dep_indexed();
+                if next_count == 0 {
+                    eff.set_dep_indexed(false);
+                }
+                indexed
+            } else {
+                false
+            }
+        } else if let Some(memo) = memos.get_mut(sub_idx) {
+            if memo.get_dep_head() == edge_idx {
+                memo.set_dep_head(next_dep);
+            }
+            if memo.get_dep_tail() == edge_idx {
+                memo.set_dep_tail(prev_dep);
+            }
+            let next_count: u32 = memo.get_dep_count().saturating_sub(1);
+            memo.set_dep_count(next_count);
+            let indexed: bool = memo.get_dep_indexed();
+            if next_count == 0 {
+                memo.set_dep_indexed(false);
+            }
+            indexed
+        } else {
+            false
+        };
+        if was_indexed {
+            let key: u64 = edge_index_key(source_tag, sub_tag);
+            let _: Option<u32> = edge_index.remove(&key);
+        }
+        for frame_opt in observer_stack.iter_mut() {
+            if let Some(frame) = frame_opt.as_mut()
+                && frame.get_sub_tag() == sub_tag
+            {
+                if frame.get_cursor_edge() == edge_idx {
+                    frame.set_cursor_edge(next_dep);
+                }
+                if frame.get_last_edge() == edge_idx {
+                    frame.set_last_edge(EDGE_NONE);
+                }
+                if edge_epoch == frame.get_epoch() {
+                    let next_visited: u32 = frame.get_visited_count().saturating_sub(1);
+                    frame.set_visited_count(next_visited);
+                }
+            }
+        }
+        let dead_edge: &mut ReactiveEdge = &mut edges[edge_idx as usize];
+        dead_edge.set_source_tag(EDGE_NONE);
+        dead_edge.set_sub_tag(EDGE_NONE);
+        dead_edge.set_prev_sub(EDGE_NONE);
+        dead_edge.set_next_sub(EDGE_NONE);
+        dead_edge.set_prev_dep(EDGE_NONE);
+        dead_edge.set_next_dep(EDGE_NONE);
+        dead_edge.set_epoch(0);
+        free_edges.push(edge_idx);
+    }
+
+    /// Records `dependency` on the currently executing observer using O(1) epoch stamping without tail-truncation thrashing.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `DependencyId` - The dependency accessed during evaluation.
     pub(crate) fn track_dependency(&mut self, dependency: DependencyId) {
-        let Some(Some((subscriber, cursor))) = self.get_observer_stack().last().copied() else {
+        let Some(Some(frame)) = self.get_observer_stack().last().copied() else {
             return;
         };
-        let reuse_outcome: Option<usize> = match subscriber {
-            SubscriberId::Memo(memo_id) => {
-                let slot: SlotId = memo_id.slot();
-                let Some(entry) = self.get_mut_memos().get_mut(slot.as_usize()) else {
-                    return;
-                };
-                if entry.get_generation() != slot.get_generation() {
-                    return;
-                }
-                let deps: &mut SmallSubList<DependencyId> = entry.get_mut_dependencies();
-                if deps.get(cursor) == Some(dependency) {
-                    Some(cursor + 1)
-                } else if deps.contains_prefix(cursor, dependency) {
-                    return;
-                } else if let Some(found_idx) = deps.find_from(cursor + 1, dependency) {
-                    deps.swap(cursor, found_idx);
-                    Some(cursor + 1)
-                } else {
-                    None
-                }
-            }
-            SubscriberId::Effect(effect_id) => {
-                let slot: SlotId = effect_id.slot();
-                let Some(entry) = self.get_mut_effects().get_mut(slot.as_usize()) else {
-                    return;
-                };
-                if entry.get_generation() != slot.get_generation() {
-                    return;
-                }
-                let deps: &mut SmallSubList<DependencyId> = entry.get_mut_dependencies();
-                if deps.get(cursor) == Some(dependency) {
-                    Some(cursor + 1)
-                } else if deps.contains_prefix(cursor, dependency) {
-                    return;
-                } else if let Some(found_idx) = deps.find_from(cursor + 1, dependency) {
-                    deps.swap(cursor, found_idx);
-                    Some(cursor + 1)
-                } else {
-                    None
-                }
-            }
-        };
-        if let Some(next_cursor) = reuse_outcome {
-            if let Some(Some((_, top_cursor))) = self.get_mut_observer_stack().last_mut() {
-                *top_cursor = next_cursor;
-            }
-            return;
-        }
-        self.detach_tail_dependencies(subscriber, cursor);
-        match dependency {
+        let sub_tag: u32 = frame.get_sub_tag();
+        let sub_gen: u32 = frame.get_generation();
+        let epoch: u32 = frame.get_epoch();
+        let cursor_edge: u32 = frame.get_cursor_edge();
+        let last_edge: u32 = frame.get_last_edge();
+        let source_tag: u32 = match dependency {
             DependencyId::Signal(sig_id) => {
                 let slot: SlotId = sig_id.slot();
-                if let Some(entry) = self.get_mut_signals().get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.get_mut_subscribers().push_unique(subscriber);
+                let Some(entry) = self.get_signals().get(slot.as_usize()) else {
+                    return;
+                };
+                if entry.get_generation() != slot.get_generation() || entry.get_value().is_empty() {
+                    return;
                 }
+                encode_signal_source_tag(slot.get_index())
             }
             DependencyId::Memo(memo_id) => {
                 let slot: SlotId = memo_id.slot();
-                if let Some(entry) = self.get_mut_memos().get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.get_mut_subscribers().push_unique(subscriber);
+                let Some(entry) = self.get_memos().get(slot.as_usize()) else {
+                    return;
+                };
+                if entry.get_generation() != slot.get_generation() || entry.compute.is_none() {
+                    return;
+                }
+                encode_memo_source_tag(slot.get_index())
+            }
+        };
+        let (sub_dep_head, sub_dep_count, sub_dep_indexed): (u32, u32, bool) =
+            if is_effect_sub_tag(sub_tag) {
+                let Some(entry) = self.get_effects().get(decode_edge_tag_index(sub_tag)) else {
+                    return;
+                };
+                if entry.get_generation() != sub_gen || !entry.get_alive() {
+                    return;
+                }
+                (
+                    entry.get_dep_head(),
+                    entry.get_dep_count(),
+                    entry.get_dep_indexed(),
+                )
+            } else {
+                let Some(entry) = self.get_memos().get(decode_edge_tag_index(sub_tag)) else {
+                    return;
+                };
+                if entry.get_generation() != sub_gen || entry.compute.is_none() {
+                    return;
+                }
+                (
+                    entry.get_dep_head(),
+                    entry.get_dep_count(),
+                    entry.get_dep_indexed(),
+                )
+            };
+        if cursor_edge != EDGE_NONE {
+            let edge: &mut ReactiveEdge = &mut self.get_mut_edges()[cursor_edge as usize];
+            if edge.get_source_tag() == source_tag {
+                let first_visit: bool = edge.get_epoch() != epoch;
+                edge.set_epoch(epoch);
+                let next_dep: u32 = edge.get_next_dep();
+                if let Some(Some(top)) = self.get_mut_observer_stack().last_mut() {
+                    top.set_cursor_edge(next_dep);
+                    top.set_last_edge(cursor_edge);
+                    if first_visit {
+                        let next_visited: u32 = top.get_visited_count().saturating_add(1);
+                        top.set_visited_count(next_visited);
+                    }
+                }
+                return;
+            }
+            if last_edge != EDGE_NONE
+                && self.get_edges()[last_edge as usize].get_source_tag() == source_tag
+            {
+                return;
+            }
+            let lookahead: u32 = self.get_edges()[cursor_edge as usize].get_next_dep();
+            if lookahead != EDGE_NONE {
+                let next_edge: &mut ReactiveEdge = &mut self.get_mut_edges()[lookahead as usize];
+                if next_edge.get_source_tag() == source_tag {
+                    let first_visit: bool = next_edge.get_epoch() != epoch;
+                    next_edge.set_epoch(epoch);
+                    let after_lookahead: u32 = next_edge.get_next_dep();
+                    if let Some(Some(top)) = self.get_mut_observer_stack().last_mut() {
+                        top.set_cursor_edge(after_lookahead);
+                        top.set_last_edge(lookahead);
+                        if first_visit {
+                            let next_visited: u32 = top.get_visited_count().saturating_add(1);
+                            top.set_visited_count(next_visited);
+                        }
+                    }
+                    return;
                 }
             }
+        } else if last_edge != EDGE_NONE
+            && self.get_edges()[last_edge as usize].get_source_tag() == source_tag
+        {
+            return;
         }
-        match subscriber {
-            SubscriberId::Memo(memo_id) => {
-                let slot: SlotId = memo_id.slot();
-                if let Some(entry) = self.get_mut_memos().get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.get_mut_dependencies().push_unchecked(dependency);
+        let existing_edge: u32 = self.find_existing_edge(
+            source_tag,
+            sub_tag,
+            sub_dep_head,
+            sub_dep_count,
+            sub_dep_indexed,
+        );
+        if existing_edge != EDGE_NONE {
+            let edge: &mut ReactiveEdge = &mut self.get_mut_edges()[existing_edge as usize];
+            let first_visit: bool = edge.get_epoch() != epoch;
+            let existing_next: u32 = edge.get_next_dep();
+            if first_visit {
+                edge.set_epoch(epoch);
+            }
+            if let Some(Some(top)) = self.get_mut_observer_stack().last_mut() {
+                top.set_last_edge(existing_edge);
+                if first_visit {
+                    top.set_cursor_edge(existing_next);
+                    let next_visited: u32 = top.get_visited_count().saturating_add(1);
+                    top.set_visited_count(next_visited);
                 }
             }
-            SubscriberId::Effect(effect_id) => {
-                let slot: SlotId = effect_id.slot();
-                if let Some(entry) = self.get_mut_effects().get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.get_mut_dependencies().push_unchecked(dependency);
-                }
-            }
+            return;
         }
-        if let Some(Some((_, top_cursor))) = self.get_mut_observer_stack().last_mut() {
-            *top_cursor = cursor + 1;
+        let new_edge: u32 = self.link_edge(source_tag, sub_tag, cursor_edge, epoch);
+        if let Some(Some(top)) = self.get_mut_observer_stack().last_mut() {
+            top.set_last_edge(new_edge);
+            let next_visited: u32 = top.get_visited_count().saturating_add(1);
+            top.set_visited_count(next_visited);
         }
     }
 
-    /// Pops the top tracking frame and unsubscribes any stale tail dependencies beyond its final cursor.
+    /// Pops the top tracking frame and sweeps only truly unvisited edges (`edge.epoch != current_epoch`), exiting in O(1) when all edges were visited.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
     pub(crate) fn finish_tracking(&mut self) {
-        if let Some(Some((subscriber, cursor))) = self.get_mut_observer_stack().pop() {
-            self.detach_tail_dependencies(subscriber, cursor);
-        }
-    }
-
-    /// Truncates `subscriber`'s dependency list to `keep_len` and unsubscribes from any removed tail dependencies.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `SubscriberId` - Observer whose tail dependencies should be trimmed.
-    /// - `usize` - Number of active leading dependencies to retain.
-    fn detach_tail_dependencies(&mut self, subscriber: SubscriberId, keep_len: usize) {
-        let stale: SmallSubList<DependencyId> = match subscriber {
-            SubscriberId::Memo(memo_id) => {
-                let slot: SlotId = memo_id.slot();
-                match self.get_mut_memos().get_mut(slot.as_usize()) {
-                    Some(entry) if entry.get_generation() == slot.get_generation() => {
-                        let deps: &mut SmallSubList<DependencyId> = entry.get_mut_dependencies();
-                        if deps.len() <= keep_len {
-                            return;
-                        }
-                        deps.take_tail(keep_len)
-                    }
-                    _ => return,
-                }
-            }
-            SubscriberId::Effect(effect_id) => {
-                let slot: SlotId = effect_id.slot();
-                match self.get_mut_effects().get_mut(slot.as_usize()) {
-                    Some(entry) if entry.get_generation() == slot.get_generation() => {
-                        let deps: &mut SmallSubList<DependencyId> = entry.get_mut_dependencies();
-                        if deps.len() <= keep_len {
-                            return;
-                        }
-                        deps.take_tail(keep_len)
-                    }
-                    _ => return,
-                }
-            }
+        let popped: Option<Option<ObserverFrame>> = self.get_mut_observer_stack().pop();
+        self.sync_tracking_active();
+        let Some(Some(frame)) = popped else {
+            return;
         };
-        stale.for_each(|dep: DependencyId| match dep {
-            DependencyId::Signal(sig_id) => {
-                let slot: SlotId = sig_id.slot();
-                if let Some(entry) = self.get_mut_signals().get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.get_mut_subscribers().remove_item(subscriber);
-                }
+        let sub_tag: u32 = frame.get_sub_tag();
+        let sub_gen: u32 = frame.get_generation();
+        let epoch: u32 = frame.get_epoch();
+        let visited_count: u32 = frame.get_visited_count();
+        let (dep_head, dep_count): (u32, u32) = if is_effect_sub_tag(sub_tag) {
+            let Some(entry) = self.get_effects().get(decode_edge_tag_index(sub_tag)) else {
+                return;
+            };
+            if entry.get_generation() != sub_gen || !entry.get_alive() {
+                return;
             }
-            DependencyId::Memo(memo_id) => {
-                let slot: SlotId = memo_id.slot();
-                if let Some(entry) = self.get_mut_memos().get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.get_mut_subscribers().remove_item(subscriber);
-                }
+            (entry.get_dep_head(), entry.get_dep_count())
+        } else {
+            let Some(entry) = self.get_memos().get(decode_edge_tag_index(sub_tag)) else {
+                return;
+            };
+            if entry.get_generation() != sub_gen || entry.compute.is_none() {
+                return;
             }
-        });
+            (entry.get_dep_head(), entry.get_dep_count())
+        };
+        if visited_count >= dep_count {
+            return;
+        }
+        let mut cur: u32 = dep_head;
+        while cur != EDGE_NONE {
+            let (next_dep, edge_epoch): (u32, u32) = {
+                let edge: &ReactiveEdge = &self.get_edges()[cur as usize];
+                (edge.get_next_dep(), edge.get_epoch())
+            };
+            if edge_epoch != epoch {
+                self.unlink_edge(cur);
+            }
+            cur = next_dep;
+        }
     }
 
     /// Drains pending effects into the reusable batch buffer while preserving `pending_effects` capacity and tracking depth order.
@@ -1492,28 +1776,40 @@ impl ReactiveRuntime {
     pub(crate) fn collect_check_memos(&mut self, memo_idx: usize) -> Option<MemoCheckDeps> {
         let Self {
             memos,
+            edges,
             check_scratch,
             ..
         } = self;
-        let entry: &MemoEntry = memos.get(memo_idx)?;
+        let dep_head: u32 = memos.get(memo_idx)?.get_dep_head();
         let mut inline_buf: [MemoId; 4] = [MemoId::default(); 4];
         let mut inline_len: usize = 0;
         let mut spill_start: Option<usize> = None;
-        entry.get_dependencies().for_each(|dep: DependencyId| {
-            if let DependencyId::Memo(parent_memo) = dep {
-                if spill_start.is_some() {
-                    check_scratch.push(parent_memo);
-                } else if inline_len < inline_buf.len() {
-                    inline_buf[inline_len] = parent_memo;
-                    inline_len += 1;
-                } else {
-                    let start: usize = check_scratch.len();
-                    check_scratch.extend_from_slice(&inline_buf);
-                    check_scratch.push(parent_memo);
-                    spill_start = Some(start);
+        let mut cur: u32 = dep_head;
+        while cur != EDGE_NONE {
+            let edge: &ReactiveEdge = &edges[cur as usize];
+            let source_tag: u32 = edge.get_source_tag();
+            if is_memo_source_tag(source_tag) {
+                let src_idx: usize = decode_edge_tag_index(source_tag);
+                if let Some(parent_entry) = memos.get(src_idx) {
+                    let parent_memo: MemoId = MemoId::from_slot(SlotId::new(
+                        src_idx as u32,
+                        parent_entry.get_generation(),
+                    ));
+                    if spill_start.is_some() {
+                        check_scratch.push(parent_memo);
+                    } else if inline_len < inline_buf.len() {
+                        inline_buf[inline_len] = parent_memo;
+                        inline_len += 1;
+                    } else {
+                        let start: usize = check_scratch.len();
+                        check_scratch.extend_from_slice(&inline_buf);
+                        check_scratch.push(parent_memo);
+                        spill_start = Some(start);
+                    }
                 }
             }
-        });
+            cur = edge.get_next_dep();
+        }
         if let Some(start) = spill_start {
             Some(MemoCheckDeps::Spill(start, check_scratch.len()))
         } else if inline_len == 0 {
@@ -1534,8 +1830,8 @@ impl ReactiveRuntime {
     pub(crate) fn propagate_signal_dirty(&mut self, signal_idx: usize, target: DirtyTarget) {
         match target {
             DirtyTarget::Empty => {}
-            DirtyTarget::One(sub) => {
-                self.mark_single_subscriber_dirty(sub, false);
+            DirtyTarget::One(sub_tag) => {
+                self.mark_single_subscriber_dirty(sub_tag, false);
             }
             DirtyTarget::Two(first, second) => {
                 self.mark_single_subscriber_dirty(first, false);
@@ -1558,8 +1854,8 @@ impl ReactiveRuntime {
     pub(crate) fn propagate_memo_dirty(&mut self, memo_idx: usize, target: DirtyTarget) {
         match target {
             DirtyTarget::Empty => {}
-            DirtyTarget::One(sub) => {
-                self.mark_single_subscriber_dirty(sub, true);
+            DirtyTarget::One(sub_tag) => {
+                self.mark_single_subscriber_dirty(sub_tag, true);
             }
             DirtyTarget::Two(first, second) => {
                 self.mark_single_subscriber_dirty(first, true);
@@ -1576,10 +1872,10 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `EffectId` - Effect identifier to schedule or flag while frozen.
+    /// - `u32` - Packed effect subscriber tag to schedule or flag while frozen.
     /// - `bool` - `true` when propagating from a pulled memo recomputation.
     #[inline(always)]
-    fn schedule_dirty_effect(&mut self, effect_id: EffectId, from_memo: bool) {
+    fn schedule_dirty_effect(&mut self, sub_tag: u32, from_memo: bool) {
         let Self {
             effects,
             observer_stack,
@@ -1588,24 +1884,24 @@ impl ReactiveRuntime {
         } = self;
         if from_memo
             && !observer_stack.is_empty()
-            && observer_stack
-                .iter()
-                .any(|frame: &Option<(SubscriberId, usize)>| {
-                    matches!(frame, Some((SubscriberId::Effect(active), _)) if *active == effect_id)
-                })
+            && observer_stack.iter().any(|frame: &Option<ObserverFrame>| {
+                matches!(frame, Some(active) if active.get_sub_tag() == sub_tag)
+            })
         {
             return;
         }
-        let slot: SlotId = effect_id.slot();
-        if let Some(entry) = effects.get_mut(slot.as_usize())
-            && entry.get_generation() == slot.get_generation()
+        let eff_idx: usize = decode_edge_tag_index(sub_tag);
+        if let Some(entry) = effects.get_mut(eff_idx)
             && entry.get_alive()
         {
             if entry.get_frozen_depth() > 0 {
                 entry.set_pending_while_frozen(true);
             } else if !entry.get_scheduled() {
                 entry.set_scheduled(true);
-                pending_effects.push(effect_id);
+                let eff_id: EffectId =
+                    EffectId::from_slot(SlotId::new(eff_idx as u32, entry.get_generation()));
+                pending_effects.push(eff_id);
+                notify_frame_needed();
             }
         }
     }
@@ -1615,69 +1911,62 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `SubscriberId` - Direct downstream subscriber.
+    /// - `u32` - Packed direct downstream subscriber tag.
     /// - `bool` - `true` when propagating from a pulled memo recomputation.
     #[inline]
-    fn mark_single_subscriber_dirty(&mut self, first_sub: SubscriberId, from_memo: bool) {
-        let mut cur_sub: SubscriberId = first_sub;
+    fn mark_single_subscriber_dirty(&mut self, first_sub: u32, from_memo: bool) {
+        let mut cur_sub: u32 = first_sub;
         let mut target_state: NodeState = NodeState::Dirty;
         loop {
-            match cur_sub {
-                SubscriberId::Effect(effect_id) => {
-                    self.schedule_dirty_effect(effect_id, from_memo);
+            if is_effect_sub_tag(cur_sub) {
+                self.schedule_dirty_effect(cur_sub, from_memo);
+                return;
+            }
+            let idx: usize = decode_edge_tag_index(cur_sub);
+            let sub_head: u32 = {
+                let Some(entry) = self.get_mut_memos().get_mut(idx) else {
+                    return;
+                };
+                if entry.compute.is_none() {
                     return;
                 }
-                SubscriberId::Memo(memo_id) => {
-                    let slot: SlotId = memo_id.slot();
-                    let idx: usize = slot.as_usize();
-                    let next_target: DirtyTarget = {
-                        let Some(entry) = self.get_mut_memos().get_mut(idx) else {
-                            return;
-                        };
-                        let stale: bool = entry.get_generation() != slot.get_generation();
-                        if stale || entry.compute.is_none() {
-                            return;
-                        }
-                        let cur_state: NodeState = entry.get_state();
-                        let check_covered: bool =
-                            cur_state == NodeState::Check && target_state == NodeState::Check;
-                        if cur_state == NodeState::Dirty || check_covered {
-                            return;
-                        }
-                        entry.set_state(target_state);
-                        entry.get_subscribers().dirty_target()
-                    };
-                    match next_target {
-                        DirtyTarget::Empty => return,
-                        DirtyTarget::One(next_sub) => {
-                            cur_sub = next_sub;
-                            target_state = NodeState::Check;
-                        }
-                        DirtyTarget::Two(first, second) => {
-                            let dq: &mut Vec<(SubscriberId, NodeState)> =
-                                self.get_mut_dirty_queue();
-                            dq.clear();
-                            dq.push((first, NodeState::Check));
-                            dq.push((second, NodeState::Check));
-                            self.drain_dirty_queue(from_memo);
-                            return;
-                        }
-                        DirtyTarget::Many => {
-                            let Self {
-                                memos, dirty_queue, ..
-                            } = self;
-                            dirty_queue.clear();
-                            if let Some(entry) = memos.get(idx)
-                                && let SmallSubList::Many(vec) = entry.get_subscribers()
-                            {
-                                for child_sub in vec.iter().copied() {
-                                    dirty_queue.push((child_sub, NodeState::Check));
-                                }
-                            }
-                            self.drain_dirty_queue(from_memo);
-                            return;
-                        }
+                let cur_state: NodeState = entry.get_state();
+                let check_covered: bool =
+                    cur_state == NodeState::Check && target_state == NodeState::Check;
+                if cur_state == NodeState::Dirty || check_covered {
+                    return;
+                }
+                entry.set_state(target_state);
+                entry.get_sub_head()
+            };
+            let next_target: DirtyTarget = self.dirty_target_from_head(sub_head);
+            match next_target {
+                DirtyTarget::Empty => return,
+                DirtyTarget::One(next_sub) => {
+                    cur_sub = next_sub;
+                    target_state = NodeState::Check;
+                }
+                DirtyTarget::Two(first, second) => {
+                    let dq: &mut Vec<(u32, NodeState)> = self.get_mut_dirty_queue();
+                    dq.clear();
+                    dq.push((first, NodeState::Check));
+                    dq.push((second, NodeState::Check));
+                    self.drain_dirty_queue(from_memo);
+                    return;
+                }
+                DirtyTarget::Many => {
+                    let Self {
+                        edges, dirty_queue, ..
+                    } = self;
+                    dirty_queue.clear();
+                    let mut cur_edge: u32 = sub_head;
+                    while cur_edge != EDGE_NONE {
+                        let edge: &ReactiveEdge = &edges[cur_edge as usize];
+                        dirty_queue.push((edge.get_sub_tag(), NodeState::Check));
+                        cur_edge = edge.get_next_sub();
                     }
+                    self.drain_dirty_queue(from_memo);
+                    return;
                 }
             }
         }
@@ -1692,16 +1981,18 @@ impl ReactiveRuntime {
     pub(crate) fn mark_signal_subscribers_dirty(&mut self, signal_idx: usize) {
         let Self {
             signals,
+            edges,
             dirty_queue,
             ..
         } = self;
         dirty_queue.clear();
         if let Some(entry) = signals.get(signal_idx) {
-            entry
-                .get_subscribers()
-                .for_each(|subscriber: SubscriberId| {
-                    dirty_queue.push((subscriber, NodeState::Dirty));
-                });
+            let mut cur: u32 = entry.get_sub_head();
+            while cur != EDGE_NONE {
+                let edge: &ReactiveEdge = &edges[cur as usize];
+                dirty_queue.push((edge.get_sub_tag(), NodeState::Dirty));
+                cur = edge.get_next_sub();
+            }
         }
         self.drain_dirty_queue(false);
     }
@@ -1714,15 +2005,19 @@ impl ReactiveRuntime {
     /// - `usize` - Memo arena slot index.
     pub(crate) fn mark_memo_subscribers_dirty(&mut self, memo_idx: usize) {
         let Self {
-            memos, dirty_queue, ..
+            memos,
+            edges,
+            dirty_queue,
+            ..
         } = self;
         dirty_queue.clear();
         if let Some(entry) = memos.get(memo_idx) {
-            entry
-                .get_subscribers()
-                .for_each(|subscriber: SubscriberId| {
-                    dirty_queue.push((subscriber, NodeState::Dirty));
-                });
+            let mut cur: u32 = entry.get_sub_head();
+            while cur != EDGE_NONE {
+                let edge: &ReactiveEdge = &edges[cur as usize];
+                dirty_queue.push((edge.get_sub_tag(), NodeState::Dirty));
+                cur = edge.get_next_sub();
+            }
         }
         self.drain_dirty_queue(true);
     }
@@ -1737,185 +2032,185 @@ impl ReactiveRuntime {
         let Self {
             memos,
             effects,
+            edges,
             observer_stack,
             pending_effects,
             dirty_queue,
             ..
         } = self;
         let check_running: bool = from_memo && !observer_stack.is_empty();
-        while let Some((sub, target_state)) = dirty_queue.pop() {
-            match sub {
-                SubscriberId::Memo(memo_id) => {
-                    let slot: SlotId = memo_id.slot();
-                    if let Some(entry) = memos.get_mut(slot.as_usize()) {
-                        let stale: bool = entry.get_generation() != slot.get_generation();
-                        if stale || entry.compute.is_none() {
-                            continue;
-                        }
-                        let cur_state: NodeState = entry.get_state();
-                        let check_covered: bool =
-                            cur_state == NodeState::Check && target_state == NodeState::Check;
-                        if cur_state == NodeState::Dirty || check_covered {
-                            continue;
-                        }
-                        entry.set_state(target_state);
-                        match entry.get_subscribers() {
-                            SmallSubList::Empty => {}
-                            SmallSubList::One(child_sub) => {
-                                dirty_queue.push((*child_sub, NodeState::Check));
-                            }
-                            SmallSubList::Two(first, second) => {
-                                dirty_queue.push((*first, NodeState::Check));
-                                dirty_queue.push((*second, NodeState::Check));
-                            }
-                            SmallSubList::Many(vec) => {
-                                for child_sub in vec.iter().copied() {
-                                    dirty_queue.push((child_sub, NodeState::Check));
-                                }
-                            }
-                        }
+        while let Some((sub_tag, target_state)) = dirty_queue.pop() {
+            if is_effect_sub_tag(sub_tag) {
+                if check_running
+                    && observer_stack.iter().any(|frame: &Option<ObserverFrame>| {
+                        matches!(frame, Some(active) if active.get_sub_tag() == sub_tag)
+                    })
+                {
+                    continue;
+                }
+                let eff_idx: usize = decode_edge_tag_index(sub_tag);
+                if let Some(entry) = effects.get_mut(eff_idx)
+                    && entry.get_alive()
+                {
+                    if entry.get_frozen_depth() > 0 {
+                        entry.set_pending_while_frozen(true);
+                    } else if !entry.get_scheduled() {
+                        entry.set_scheduled(true);
+                        let eff_id: EffectId = EffectId::from_slot(SlotId::new(
+                            eff_idx as u32,
+                            entry.get_generation(),
+                        ));
+                        pending_effects.push(eff_id);
+                        notify_frame_needed();
                     }
                 }
-                SubscriberId::Effect(effect_id) => {
-                    if check_running
-                        && observer_stack.iter().any(
-                            |frame: &Option<(SubscriberId, usize)>| {
-                                matches!(frame, Some((SubscriberId::Effect(active), _)) if *active == effect_id)
-                            },
-                        )
-                    {
+            } else {
+                let memo_idx: usize = decode_edge_tag_index(sub_tag);
+                if let Some(entry) = memos.get_mut(memo_idx) {
+                    if entry.compute.is_none() {
                         continue;
                     }
-                    let slot: SlotId = effect_id.slot();
-                    if let Some(entry) = effects.get_mut(slot.as_usize())
-                        && entry.get_generation() == slot.get_generation()
-                        && entry.get_alive()
-                    {
-                        if entry.get_frozen_depth() > 0 {
-                            entry.set_pending_while_frozen(true);
-                        } else if !entry.get_scheduled() {
-                            entry.set_scheduled(true);
-                            pending_effects.push(effect_id);
-                        }
+                    let cur_state: NodeState = entry.get_state();
+                    let check_covered: bool =
+                        cur_state == NodeState::Check && target_state == NodeState::Check;
+                    if cur_state == NodeState::Dirty || check_covered {
+                        continue;
+                    }
+                    entry.set_state(target_state);
+                    let mut cur_edge: u32 = entry.get_sub_head();
+                    while cur_edge != EDGE_NONE {
+                        let edge: &ReactiveEdge = &edges[cur_edge as usize];
+                        dirty_queue.push((edge.get_sub_tag(), NodeState::Check));
+                        cur_edge = edge.get_next_sub();
                     }
                 }
             }
         }
     }
 
-    /// Detaches a subscriber from all of its previously tracked upstream dependencies while preserving heap capacity.
+    /// Detaches a subscriber from all upstream dependencies in strict O(deg_in) time (O(1) per edge).
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `SubscriberId` - Subscriber whose dependency links should be cleared.
     pub(crate) fn clear_dependencies(&mut self, subscriber: SubscriberId) {
-        let mut deps: SmallSubList<DependencyId> = match subscriber {
+        match subscriber {
             SubscriberId::Memo(memo_id) => {
                 let slot: SlotId = memo_id.slot();
-                match self.get_mut_memos().get_mut(slot.as_usize()) {
-                    Some(entry) if entry.get_generation() == slot.get_generation() => {
-                        take(entry.get_mut_dependencies())
+                let idx: usize = slot.as_usize();
+                loop {
+                    let head: u32 = match self.get_memos().get(idx) {
+                        Some(entry) if entry.get_generation() == slot.get_generation() => {
+                            entry.get_dep_head()
+                        }
+                        _ => break,
+                    };
+                    if head == EDGE_NONE {
+                        break;
                     }
-                    _ => SmallSubList::Empty,
+                    self.unlink_edge(head);
                 }
             }
             SubscriberId::Effect(effect_id) => {
                 let slot: SlotId = effect_id.slot();
-                match self.get_mut_effects().get_mut(slot.as_usize()) {
-                    Some(entry) if entry.get_generation() == slot.get_generation() => {
-                        take(entry.get_mut_dependencies())
+                let idx: usize = slot.as_usize();
+                loop {
+                    let head: u32 = match self.get_effects().get(idx) {
+                        Some(entry) if entry.get_generation() == slot.get_generation() => {
+                            entry.get_dep_head()
+                        }
+                        _ => break,
+                    };
+                    if head == EDGE_NONE {
+                        break;
                     }
-                    _ => SmallSubList::Empty,
-                }
-            }
-        };
-        if deps.is_empty() {
-            return;
-        }
-        deps.drain_each(|dep: DependencyId| match dep {
-            DependencyId::Signal(sig_id) => {
-                let slot: SlotId = sig_id.slot();
-                if let Some(entry) = self.get_mut_signals().get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.get_mut_subscribers().remove_item(subscriber);
-                }
-            }
-            DependencyId::Memo(memo_id) => {
-                let slot: SlotId = memo_id.slot();
-                if let Some(entry) = self.get_mut_memos().get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.get_mut_subscribers().remove_item(subscriber);
-                }
-            }
-        });
-        if matches!(deps, SmallSubList::Many(_)) {
-            match subscriber {
-                SubscriberId::Memo(memo_id) => {
-                    let slot: SlotId = memo_id.slot();
-                    if let Some(entry) = self.get_mut_memos().get_mut(slot.as_usize())
-                        && entry.get_generation() == slot.get_generation()
-                    {
-                        entry.set_dependencies(deps);
-                    }
-                }
-                SubscriberId::Effect(effect_id) => {
-                    let slot: SlotId = effect_id.slot();
-                    if let Some(entry) = self.get_mut_effects().get_mut(slot.as_usize())
-                        && entry.get_generation() == slot.get_generation()
-                    {
-                        entry.set_dependencies(deps);
-                    }
+                    self.unlink_edge(head);
                 }
             }
         }
     }
 
-    /// Disposes a signal slot and returns it to the free list.
+    /// Disposes a signal slot, unlinks all subscriber edges in O(deg_out), and returns its `SignalSlot` for drop outside borrows.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `SignalId` - Signal identifier to dispose.
-    pub(crate) fn dispose_signal(&mut self, id: SignalId) {
+    ///
+    /// # Returns
+    ///
+    /// - `SignalSlot` - Previously stored signal payload (or empty slot if already disposed).
+    pub(crate) fn dispose_signal(&mut self, id: SignalId) -> SignalSlot {
         let slot: SlotId = id.slot();
-        if let Some(entry) = self.get_mut_signals().get_mut(slot.as_usize())
-            && entry.get_generation() == slot.get_generation()
-            && entry.value.is_some()
-        {
-            entry.set_value(None);
-            entry.get_mut_subscribers().clear();
+        let idx: usize = slot.as_usize();
+        let is_live: bool = self
+            .get_signals()
+            .get(idx)
+            .is_some_and(|entry: &SignalEntry| {
+                entry.get_generation() == slot.get_generation() && entry.get_value().is_some()
+            });
+        if !is_live {
+            return SignalSlot::empty();
+        }
+        loop {
+            let head: u32 = self.get_signals()[idx].get_sub_head();
+            if head == EDGE_NONE {
+                break;
+            }
+            self.unlink_edge(head);
+        }
+        let dropped: SignalSlot = {
+            let entry: &mut SignalEntry = &mut self.get_mut_signals()[idx];
+            let taken: SignalSlot = entry.get_mut_value().take();
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
-            self.get_mut_free_signals().push(slot.get_index());
-        }
+            taken
+        };
+        self.get_mut_free_signals().push(slot.get_index());
+        dropped
     }
 
-    /// Disposes a memo slot and detaches its dependencies.
+    /// Disposes a memo slot, unlinking all incoming and outgoing edges in O(deg), and returns its cached `SignalSlot`.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `MemoId` - Memo identifier to dispose.
-    pub(crate) fn dispose_memo(&mut self, id: MemoId) {
-        self.clear_dependencies(SubscriberId::Memo(id));
+    ///
+    /// # Returns
+    ///
+    /// - `SignalSlot` - Previously cached memo payload (or empty slot if already disposed).
+    pub(crate) fn dispose_memo(&mut self, id: MemoId) -> SignalSlot {
         let slot: SlotId = id.slot();
-        if let Some(entry) = self.get_mut_memos().get_mut(slot.as_usize())
-            && entry.get_generation() == slot.get_generation()
-            && entry.compute.is_some()
-        {
-            entry.set_value(None);
+        let idx: usize = slot.as_usize();
+        let is_live: bool = self.get_memos().get(idx).is_some_and(|entry: &MemoEntry| {
+            entry.get_generation() == slot.get_generation() && entry.compute.is_some()
+        });
+        if !is_live {
+            return SignalSlot::empty();
+        }
+        self.clear_dependencies(SubscriberId::Memo(id));
+        loop {
+            let head: u32 = self.get_memos()[idx].get_sub_head();
+            if head == EDGE_NONE {
+                break;
+            }
+            self.unlink_edge(head);
+        }
+        let dropped: SignalSlot = {
+            let entry: &mut MemoEntry = &mut self.get_mut_memos()[idx];
+            let taken: SignalSlot = entry.get_mut_value().take();
             entry.set_compute(None);
-            entry.get_mut_subscribers().clear();
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
-            self.get_mut_free_memos().push(slot.get_index());
-        }
+            taken
+        };
+        self.get_mut_free_memos().push(slot.get_index());
+        dropped
     }
 
-    /// Disposes an effect slot and detaches its dependencies.
+    /// Disposes an effect slot and unlinks all dependency edges in O(deg_in).
     ///
     /// # Arguments
     ///
@@ -2046,12 +2341,33 @@ impl ReactiveRuntime {
             self.dispose_effect(eff);
         }
         while let Some(memo) = self.get_mut_dispose_memos_scratch().pop() {
-            self.dispose_memo(memo);
+            let _: SignalSlot = self.dispose_memo(memo);
         }
         while let Some(sig) = self.get_mut_dispose_signals_scratch().pop() {
-            self.dispose_signal(sig);
+            let _: SignalSlot = self.dispose_signal(sig);
         }
         all_cleanups
+    }
+
+    /// Returns a snapshot of edge slab counts and arena capacities for telemetry and regression tests.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reference to the reactive runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `ReactiveGraphMetrics` - Snapshot of edge counts and arena capacities.
+    #[must_use]
+    pub fn graph_metrics(&self) -> ReactiveGraphMetrics {
+        ReactiveGraphMetrics::new(
+            self.live_edge_count(),
+            self.get_edge_alloc_count(),
+            self.get_signals().capacity(),
+            self.get_memos().capacity(),
+            self.get_effects().capacity(),
+            self.get_scopes().capacity(),
+        )
     }
 
     /// Computes live diagnostic statistics for the runtime arena.
@@ -2068,7 +2384,7 @@ impl ReactiveRuntime {
         let live_signals: usize = self
             .get_signals()
             .iter()
-            .filter(|entry: &&SignalEntry| entry.value.is_some())
+            .filter(|entry: &&SignalEntry| entry.get_value().is_some())
             .count();
         let live_memos: usize = self
             .get_memos()
@@ -2195,6 +2511,7 @@ impl ReactiveRuntime {
                         if !eff.get_scheduled() {
                             eff.set_scheduled(true);
                             pending_effects.push(eff_id);
+                            notify_frame_needed();
                             any_resumed_dirty = true;
                         }
                     }

@@ -21,20 +21,25 @@ pub(crate) fn build_toolbox_icon_btn<F>(
 where
     F: FnMut(&UiEvent) + 'static,
 {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let p: ThemePalette = init_tok.get_palette();
+    let g: ThemeGeometry = init_tok.get_geometry();
+    let btn_sz: f32 = g.get_control_sm();
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_euv_icon(icon, bounds, dl, live_p.get_muted_foreground());
+        let eff_bg: Color = blend_over(live_p.get_muted().multiply_alpha(0.55), live_p.get_card());
+        let fg: Color = live_p.readable_foreground_with(live_p.get_muted_foreground(), eff_bg);
+        draw_euv_icon(icon, bounds, dl, fg);
     };
     view! {
         row {
             style: {
-                width: Length::Px(26.0)
-                height: Length::Px(26.0)
+                width: Length::Px(btn_sz)
+                height: Length::Px(btn_sz)
                 justify: JustifyContent::Center
                 align: AlignItems::Center
                 radius: g.get_radius_sm()
+                overflow: Overflow::Hidden
                 background: p.get_muted().multiply_alpha(0.55)
                 border: (1.0, p.get_border())
                 cursor: CursorIcon::Pointer
@@ -111,72 +116,74 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
     let canvas_node: NodeId = w.canvas_node;
     let state_sig: Signal<EuvChartState> = w.state_sig;
     let opt_sig: Option<Signal<EuvChartOption>> = w.opt_sig;
-    let scene_down: SceneHandle = ctx.get_scene().clone();
-    let res_down: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
-    let b_down: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
-    let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
-    let opt_down: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
-    ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
-        let UiEventKind::PointerDown(raw_pt) = ev.get_kind() else {
-            return;
-        };
-        let Some(pt) = to_canvas_point(&scene_down, canvas_node, *raw_pt, &b_down) else {
-            return;
-        };
-        let cur_st: EuvChartState = state_sig.get_untracked();
-        if let Ok(r_guard) = res_down.try_borrow() {
-            if let Some(sl) = r_guard.slider_rects_opt() {
-                if rect_contains(sl.get_left_handle(), pt) {
-                    drag_down.set((
-                        ChartDragTarget::SliderLeft,
-                        pt.get_x(),
-                        cur_st.get_zoom_start_pct(),
-                        cur_st.get_zoom_end_pct(),
-                    ));
-                    return;
-                }
-                if rect_contains(sl.get_right_handle(), pt) {
-                    drag_down.set((
-                        ChartDragTarget::SliderRight,
-                        pt.get_x(),
-                        cur_st.get_zoom_start_pct(),
-                        cur_st.get_zoom_end_pct(),
-                    ));
-                    return;
-                }
-                if rect_contains(sl.get_window_rect(), pt) {
-                    drag_down.set((
-                        ChartDragTarget::SliderWindow,
-                        pt.get_x(),
-                        cur_st.get_zoom_start_pct(),
-                        cur_st.get_zoom_end_pct(),
-                    ));
-                    return;
-                }
-            }
-            let cur_opt: EuvChartOption = match opt_sig {
-                Some(sig) => sig.get_untracked(),
-                None => (*opt_down).clone(),
+    if w.enable_drag {
+        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let res_down: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
+        let b_down: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
+        let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
+        let opt_down: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
+        ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
+            let UiEventKind::PointerDown(raw_pt) = ev.get_kind() else {
+                return;
             };
-            let has_inside: bool = cur_opt
-                .get_data_zoom()
-                .iter()
-                .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Inside);
-            if has_inside && rect_contains(r_guard.get_plot_rect(), pt) {
-                drag_down.set((
-                    ChartDragTarget::InsidePan,
-                    pt.get_x(),
-                    cur_st.get_zoom_start_pct(),
-                    cur_st.get_zoom_end_pct(),
-                ));
+            let Some(pt) = to_canvas_point(&scene_down, canvas_node, *raw_pt, &b_down) else {
+                return;
+            };
+            let cur_st: EuvChartState = state_sig.get_untracked();
+            if let Ok(r_guard) = res_down.try_borrow() {
+                if let Some(sl) = r_guard.slider_rects_opt() {
+                    if rect_contains(sl.get_left_handle(), pt) {
+                        drag_down.set((
+                            ChartDragTarget::SliderLeft,
+                            pt.get_x(),
+                            cur_st.get_zoom_start_pct(),
+                            cur_st.get_zoom_end_pct(),
+                        ));
+                        return;
+                    }
+                    if rect_contains(sl.get_right_handle(), pt) {
+                        drag_down.set((
+                            ChartDragTarget::SliderRight,
+                            pt.get_x(),
+                            cur_st.get_zoom_start_pct(),
+                            cur_st.get_zoom_end_pct(),
+                        ));
+                        return;
+                    }
+                    if rect_contains(sl.get_window_rect(), pt) {
+                        drag_down.set((
+                            ChartDragTarget::SliderWindow,
+                            pt.get_x(),
+                            cur_st.get_zoom_start_pct(),
+                            cur_st.get_zoom_end_pct(),
+                        ));
+                        return;
+                    }
+                }
+                let cur_opt: EuvChartOption = match opt_sig {
+                    Some(sig) => sig.get_untracked(),
+                    None => (*opt_down).clone(),
+                };
+                let has_inside: bool = cur_opt
+                    .get_data_zoom()
+                    .iter()
+                    .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Inside);
+                if has_inside && rect_contains(r_guard.get_plot_rect(), pt) {
+                    drag_down.set((
+                        ChartDragTarget::InsidePan,
+                        pt.get_x(),
+                        cur_st.get_zoom_start_pct(),
+                        cur_st.get_zoom_end_pct(),
+                    ));
+                }
             }
-        }
-    });
+        });
+    }
     let scene_move: SceneHandle = ctx.get_scene().clone();
     let res_move: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
     let b_move: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
     let drag_move: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
-    let z_cb_move: Option<EuvChartZoomCallback> = w.on_zoom_change.clone();
+    let z_cb_move: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change.clone();
     ctx.on_pointer_move(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::PointerMove(raw_pt) = ev.get_kind() else {
             return;
@@ -309,7 +316,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
     });
     let opt_scroll: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
     let res_scroll: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
-    let z_cb_scroll: Option<EuvChartZoomCallback> = w.on_zoom_change;
+    let z_cb_scroll: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change;
     ctx.on_scroll(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::Scroll(delta) = ev.get_kind() else {
             return;

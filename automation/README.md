@@ -25,7 +25,7 @@
 
 ## Responsibilities & Module Layout
 
-- `automator` — High-level `UiAutomator` driver with zero-snapshot direct `SceneTree` queries, synthetic clicks, hovers, text input, resizes, and scripted flows
+- `driver` & `selector` — High-level `UiAutomator` driver and `UiSelector` with zero-snapshot direct `SceneTree` queries, synthetic clicks, hovers, text input, resizes, and scripted flows
 - `schema` — `AiSchemaRequest` / `AiSchemaResponse` v1/v2 handlers (`SnapshotV2`, `QueryNodesProjected`, `QuerySubtree`, `QueryDelta`, `CheckActionable`, `capture_same_frame`) with RGBA pixel redaction (`AiRedactedRegion` / `mask_rgba_regions`) and `AiAppHooks`
 - `dev_gate` — Resident background-thread loopback HTTP dev bridge (`DevAutomationBridge`, `start_read_only`, scoped `DevBridgeSession`, coalescing `GET /ai/observation`, `429 BACKPRESSURE`, `poll_budgeted`) stripped to 0 bytes in release builds
 - `e2e` & `fixture` — `UiE2eFlowV1` (JSON + YAML), `UiE2eRecorder`, `UiE2eReplayer` (monotonic/virtual clock + pre-action occlusion guard), `UiE2eResultV1`, `UiE2eHtmlReport`, `UiE2eMigrationProposal`, multi-platform `UiE2ePlatformAdapter` matrix, and `OrderWorkspaceFixture`

@@ -43,7 +43,126 @@ pub(crate) fn linux_dlsym(handle: *mut c_void, sym: &'static str) -> *mut c_void
     unsafe { dlsym(handle, sym.as_ptr().cast::<c_char>()) }
 }
 
-/// Queries the native Linux display refresh rate via `EUV_REFRESH_RATE_HZ` or `libXrandr.so.2`.
+/// Resolves and caches all `libX11.so.6` function pointers once per process (zero per-frame `dlsym`).
+///
+/// # Returns
+///
+/// - `&'static LinuxX11Syms` - Cached X11 symbol table.
+pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
+    LINUX_X11_SYMS.get_or_init(|| -> LinuxX11Syms {
+        // SAFETY: Opens `libX11.so.6` once for the process lifetime and resolves static symbol names.
+        unsafe {
+            let x11: *mut c_void = dlopen(LINUX_LIB_X11.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            if x11.is_null() {
+                return LinuxX11Syms::default();
+            }
+            LinuxX11Syms {
+                lib: x11 as usize,
+                open_display: linux_dlsym(x11, SYM_X_OPEN_DISPLAY) as usize,
+                default_screen: linux_dlsym(x11, SYM_X_DEFAULT_SCREEN) as usize,
+                root_window: linux_dlsym(x11, SYM_X_ROOT_WINDOW) as usize,
+                create_simple_window: linux_dlsym(x11, SYM_X_CREATE_SIMPLE_WINDOW) as usize,
+                store_name: linux_dlsym(x11, SYM_X_STORE_NAME) as usize,
+                map_window: linux_dlsym(x11, SYM_X_MAP_WINDOW) as usize,
+                resize_window: linux_dlsym(x11, SYM_X_RESIZE_WINDOW) as usize,
+                destroy_window: linux_dlsym(x11, SYM_X_DESTROY_WINDOW) as usize,
+                flush: linux_dlsym(x11, SYM_X_FLUSH) as usize,
+                default_gc: linux_dlsym(x11, SYM_X_DEFAULT_GC) as usize,
+                default_visual: linux_dlsym(x11, SYM_X_DEFAULT_VISUAL) as usize,
+                default_depth: linux_dlsym(x11, SYM_X_DEFAULT_DEPTH) as usize,
+                create_image: linux_dlsym(x11, SYM_X_CREATE_IMAGE) as usize,
+                put_image: linux_dlsym(x11, SYM_X_PUT_IMAGE) as usize,
+                free: linux_dlsym(x11, SYM_X_FREE) as usize,
+                select_input: linux_dlsym(x11, SYM_X_SELECT_INPUT) as usize,
+                intern_atom: linux_dlsym(x11, SYM_X_INTERN_ATOM) as usize,
+                set_wm_protocols: linux_dlsym(x11, SYM_X_SET_WM_PROTOCOLS) as usize,
+                pending: linux_dlsym(x11, SYM_X_PENDING) as usize,
+                next_event: linux_dlsym(x11, SYM_X_NEXT_EVENT) as usize,
+                lookup_string: linux_dlsym(x11, SYM_X_LOOKUP_STRING) as usize,
+                resource_manager_string: linux_dlsym(x11, SYM_X_RESOURCE_MANAGER_STRING) as usize,
+            }
+        }
+    })
+}
+
+/// Resolves and caches `libXrandr.so.2` function pointers once per process (eliminates `dlopen` handle leak).
+///
+/// # Returns
+///
+/// - `&'static LinuxXRandrSyms` - Cached XRandR symbol table.
+pub(crate) fn linux_xrandr_syms() -> &'static LinuxXRandrSyms {
+    LINUX_XRANDR_SYMS.get_or_init(|| -> LinuxXRandrSyms {
+        // SAFETY: Opens `libXrandr.so.2` once for the process lifetime and resolves static symbol names.
+        unsafe {
+            let xrandr: *mut c_void = dlopen(LINUX_LIB_XRANDR.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            if xrandr.is_null() {
+                return LinuxXRandrSyms::default();
+            }
+            LinuxXRandrSyms {
+                get_screen_info: linux_dlsym(xrandr, SYM_XRR_GET_SCREEN_INFO) as usize,
+                config_current_rate: linux_dlsym(xrandr, SYM_XRR_CONFIG_CURRENT_RATE) as usize,
+                free_screen_config_info: linux_dlsym(xrandr, SYM_XRR_FREE_SCREEN_CONFIG_INFO)
+                    as usize,
+            }
+        }
+    })
+}
+
+/// Resolves and caches `libXext.so.6` MIT-SHM function pointers once per process.
+///
+/// # Returns
+///
+/// - `&'static LinuxXShmSyms` - Cached MIT-SHM symbol table.
+pub(crate) fn linux_xshm_syms() -> &'static LinuxXShmSyms {
+    LINUX_XSHM_SYMS.get_or_init(|| -> LinuxXShmSyms {
+        // SAFETY: Opens `libXext.so.6` once for the process lifetime and resolves MIT-SHM symbols.
+        unsafe {
+            let xext: *mut c_void = dlopen(LINUX_LIB_XEXT.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            if xext.is_null() {
+                return LinuxXShmSyms::default();
+            }
+            LinuxXShmSyms {
+                query_extension: linux_dlsym(xext, SYM_XSHM_QUERY_EXTENSION) as usize,
+                create_image: linux_dlsym(xext, SYM_XSHM_CREATE_IMAGE) as usize,
+                attach: linux_dlsym(xext, SYM_XSHM_ATTACH) as usize,
+                detach: linux_dlsym(xext, SYM_XSHM_DETACH) as usize,
+                put_image: linux_dlsym(xext, SYM_XSHM_PUT_IMAGE) as usize,
+            }
+        }
+    })
+}
+
+/// Resolves and caches `libwayland-client.so.0` + Vulkan Wayland WSI symbols once per process.
+///
+/// # Returns
+///
+/// - `&'static LinuxWaylandSyms` - Cached Wayland symbol table.
+pub(crate) fn linux_wayland_syms() -> &'static LinuxWaylandSyms {
+    LINUX_WAYLAND_SYMS.get_or_init(|| -> LinuxWaylandSyms {
+        // SAFETY: Opens `libwayland-client.so.0` and optional `libvulkan.so.1` once for the process lifetime.
+        unsafe {
+            let wl: *mut c_void = dlopen(LINUX_LIB_WAYLAND.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            if wl.is_null() {
+                return LinuxWaylandSyms::default();
+            }
+            let vk: *mut c_void = dlopen(LINUX_LIB_VULKAN.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            let vulkan_wsi_available: bool =
+                !vk.is_null() && !linux_dlsym(vk, SYM_VK_CREATE_WAYLAND_SURFACE).is_null();
+            LinuxWaylandSyms {
+                lib: wl as usize,
+                display_connect: linux_dlsym(wl, SYM_WL_DISPLAY_CONNECT) as usize,
+                display_disconnect: linux_dlsym(wl, SYM_WL_DISPLAY_DISCONNECT) as usize,
+                display_dispatch_pending: linux_dlsym(wl, SYM_WL_DISPLAY_DISPATCH_PENDING) as usize,
+                display_dispatch: linux_dlsym(wl, SYM_WL_DISPLAY_DISPATCH) as usize,
+                display_flush: linux_dlsym(wl, SYM_WL_DISPLAY_FLUSH) as usize,
+                display_roundtrip: linux_dlsym(wl, SYM_WL_DISPLAY_ROUNDTRIP) as usize,
+                vulkan_wsi_available,
+            }
+        }
+    })
+}
+
+/// Queries the native Linux display refresh rate via `EUV_REFRESH_RATE_HZ` or cached `libXrandr.so.2`.
 ///
 /// # Arguments
 ///
@@ -58,54 +177,52 @@ pub(crate) fn linux_display_refresh_rate_hz(display: *mut c_void, window: usize)
     if let Ok(val) = env::var(LINUX_REFRESH_ENV_VAR)
         && let Ok(parsed) = val.trim().parse::<f32>()
         && parsed.is_finite()
-        && parsed >= 24.0
+        && parsed >= MIN_REFRESH_RATE_HZ
     {
-        return parsed.clamp(24.0, 480.0);
+        return parsed.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
     }
     if display.is_null() || window == 0 {
-        return 60.0;
+        return FALLBACK_REFRESH_RATE_HZ;
     }
-    // SAFETY: Dynamically loads optional `libXrandr.so.2` symbols at runtime without link dependency.
+    let syms: &LinuxXRandrSyms = linux_xrandr_syms();
+    if syms.get_screen_info == 0
+        || syms.config_current_rate == 0
+        || syms.free_screen_config_info == 0
+    {
+        return FALLBACK_REFRESH_RATE_HZ;
+    }
+    // SAFETY: Invokes cached `libXrandr.so.2` function pointers with exact C ABI.
     unsafe {
-        let xrandr: *mut c_void = dlopen(LINUX_LIB_XRANDR.as_ptr().cast::<c_char>(), RTLD_LAZY);
-        if xrandr.is_null() {
-            return 60.0;
-        }
-        let get_info_sym: *mut c_void = linux_dlsym(xrandr, SYM_XRR_GET_SCREEN_INFO);
-        let cur_rate_sym: *mut c_void = linux_dlsym(xrandr, SYM_XRR_CONFIG_CURRENT_RATE);
-        let free_info_sym: *mut c_void = linux_dlsym(xrandr, SYM_XRR_FREE_SCREEN_CONFIG_INFO);
-        if get_info_sym.is_null() || cur_rate_sym.is_null() || free_info_sym.is_null() {
-            return 60.0;
-        }
         let get_info: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void =
-            transmute(get_info_sym);
-        let cur_rate: unsafe extern "C" fn(*mut c_void) -> i16 = transmute(cur_rate_sym);
-        let free_info: unsafe extern "C" fn(*mut c_void) = transmute(free_info_sym);
+            transmute(syms.get_screen_info as *const c_void);
+        let cur_rate: unsafe extern "C" fn(*mut c_void) -> i16 =
+            transmute(syms.config_current_rate as *const c_void);
+        let free_info: unsafe extern "C" fn(*mut c_void) =
+            transmute(syms.free_screen_config_info as *const c_void);
         let config: *mut c_void = get_info(display, window);
         if config.is_null() {
-            return 60.0;
+            return FALLBACK_REFRESH_RATE_HZ;
         }
         let rate: i16 = cur_rate(config);
         free_info(config);
         if rate >= 24 {
-            (rate as f32).clamp(24.0, 480.0)
+            (rate as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
         } else {
-            60.0
+            FALLBACK_REFRESH_RATE_HZ
         }
     }
 }
 
-/// Queries the Linux display DPI scale factor from environment variables or `XResourceManagerString` (`Xft.dpi`).
+/// Queries the Linux display DPI scale factor from environment variables or cached `XResourceManagerString` (`Xft.dpi`).
 ///
 /// # Arguments
 ///
-/// - `*mut c_void` - Loaded `libX11` handle.
-/// - `*mut c_void` - Active X11 `Display*`.
+/// - `*mut c_void` - Active X11 `Display*` (or null on Wayland).
 ///
 /// # Returns
 ///
 /// - `f32` - Clamped DPI scale factor in `[1.0, 4.0]`.
-pub(crate) fn linux_x11_query_scale_factor(x11: *mut c_void, display: *mut c_void) -> f32 {
+pub(crate) fn linux_x11_query_scale_factor(display: *mut c_void) -> f32 {
     for var_name in LINUX_DPI_ENV_VARS.iter() {
         if let Ok(val) = env::var(var_name)
             && let Ok(parsed) = val.trim().parse::<f32>()
@@ -115,11 +232,12 @@ pub(crate) fn linux_x11_query_scale_factor(x11: *mut c_void, display: *mut c_voi
             return parsed.clamp(1.0, 4.0);
         }
     }
-    let rm_sym: *mut c_void = linux_dlsym(x11, SYM_X_RESOURCE_MANAGER_STRING);
-    if !rm_sym.is_null() && !display.is_null() {
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if syms.resource_manager_string != 0 && !display.is_null() {
         // SAFETY: Valid `XResourceManagerString` ABI call returning an owned Xlib string.
         unsafe {
-            let x_rm: unsafe extern "C" fn(*mut c_void) -> *const c_char = transmute(rm_sym);
+            let x_rm: unsafe extern "C" fn(*mut c_void) -> *const c_char =
+                transmute(syms.resource_manager_string as *const c_void);
             let raw_ptr: *const c_char = x_rm(display);
             if !raw_ptr.is_null()
                 && let Ok(text) = CStr::from_ptr(raw_ptr).to_str()
@@ -140,7 +258,52 @@ pub(crate) fn linux_x11_query_scale_factor(x11: *mut c_void, display: *mut c_voi
     1.0
 }
 
-/// Attempts to open a native Linux display connection via X11 or Wayland `dlopen`.
+/// Checks whether the X11 server supports MIT-SHM shared-memory image blitting via cached `XShmQueryExtension`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Active X11 `Display*`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when MIT-SHM is supported on `display`.
+fn linux_x11_probe_mit_shm(display: *mut c_void) -> bool {
+    let shm: &LinuxXShmSyms = linux_xshm_syms();
+    if display.is_null()
+        || shm.query_extension == 0
+        || shm.create_image == 0
+        || shm.attach == 0
+        || shm.detach == 0
+        || shm.put_image == 0
+    {
+        return false;
+    }
+    // SAFETY: Standard `XShmQueryExtension(Display*) -> Bool` ABI call.
+    unsafe {
+        let query_fn: unsafe extern "C" fn(*mut c_void) -> i32 =
+            transmute(shm.query_extension as *const c_void);
+        query_fn(display) != 0
+    }
+}
+
+/// Returns whether native Wayland should be attempted ahead of X11 (`WAYLAND_DISPLAY` set and `EUV_LINUX_FORCE_X11 != "1"`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when Wayland is preferred.
+#[must_use]
+fn linux_should_prefer_wayland() -> bool {
+    if let Ok(force_x11) = env::var(LINUX_FORCE_X11_ENV)
+        && force_x11.trim() == "1"
+    {
+        return false;
+    }
+    env::var(LINUX_WAYLAND_DISPLAY_ENV)
+        .map(|val: String| !val.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// Attempts to open a native Linux display connection, preferring Wayland (with Vulkan WSI) before falling back to X11.
 ///
 /// # Arguments
 ///
@@ -152,145 +315,159 @@ pub(crate) fn linux_x11_query_scale_factor(x11: *mut c_void, display: *mut c_voi
 pub(crate) fn linux_create_native_window(
     config: &WindowConfig,
 ) -> Result<LinuxNativeWindowHandle, PlatformError> {
-    // SAFETY: Dynamically loads standard Linux display libraries at runtime without link-time dependency.
+    // SAFETY: Invokes cached dynamic Linux Wayland and X11 symbols with verified C ABI.
     unsafe {
-        let x11: *mut c_void = dlopen(LINUX_LIB_X11.as_ptr().cast::<c_char>(), RTLD_LAZY);
-        if !x11.is_null() {
-            let open_sym: *mut c_void = linux_dlsym(x11, SYM_X_OPEN_DISPLAY);
-            let screen_sym: *mut c_void = linux_dlsym(x11, SYM_X_DEFAULT_SCREEN);
-            let root_sym: *mut c_void = linux_dlsym(x11, SYM_X_ROOT_WINDOW);
-            let create_sym: *mut c_void = linux_dlsym(x11, SYM_X_CREATE_SIMPLE_WINDOW);
-            let store_sym: *mut c_void = linux_dlsym(x11, SYM_X_STORE_NAME);
-            let map_sym: *mut c_void = linux_dlsym(x11, SYM_X_MAP_WINDOW);
-            let flush_sym: *mut c_void = linux_dlsym(x11, SYM_X_FLUSH);
-            let gc_sym: *mut c_void = linux_dlsym(x11, SYM_X_DEFAULT_GC);
-            let visual_sym: *mut c_void = linux_dlsym(x11, SYM_X_DEFAULT_VISUAL);
-            let depth_sym: *mut c_void = linux_dlsym(x11, SYM_X_DEFAULT_DEPTH);
-            let select_sym: *mut c_void = linux_dlsym(x11, SYM_X_SELECT_INPUT);
-            let intern_sym: *mut c_void = linux_dlsym(x11, SYM_X_INTERN_ATOM);
-            let proto_sym: *mut c_void = linux_dlsym(x11, SYM_X_SET_WM_PROTOCOLS);
-            if !open_sym.is_null()
-                && !screen_sym.is_null()
-                && !root_sym.is_null()
-                && !create_sym.is_null()
-            {
-                let x_open: unsafe extern "C" fn(*const c_char) -> *mut c_void =
-                    transmute(open_sym);
-                let display: *mut c_void = x_open(null());
-                if !display.is_null() {
-                    let x_screen: unsafe extern "C" fn(*mut c_void) -> i32 = transmute(screen_sym);
-                    let x_root: unsafe extern "C" fn(*mut c_void, i32) -> u64 = transmute(root_sym);
-                    let x_create: unsafe extern "C" fn(
-                        *mut c_void,
-                        u64,
-                        i32,
-                        i32,
-                        u32,
-                        u32,
-                        u32,
-                        u64,
-                        u64,
-                    ) -> u64 = transmute(create_sym);
-                    let screen: i32 = x_screen(display);
-                    let root: u64 = x_root(display, screen);
-                    let scale_factor: f32 = linux_x11_query_scale_factor(x11, display);
-                    let phys_w: u32 = ((config.get_width() as f32) * scale_factor)
-                        .round()
-                        .max(1.0) as u32;
-                    let phys_h: u32 = ((config.get_height() as f32) * scale_factor)
-                        .round()
-                        .max(1.0) as u32;
-                    let (pos_x, pos_y): (i32, i32) = config.position_value().unwrap_or((0, 0));
-                    let win: u64 = x_create(display, root, pos_x, pos_y, phys_w, phys_h, 0, 0, 0);
-                    let gc: usize = if !gc_sym.is_null() {
-                        let x_gc: unsafe extern "C" fn(*mut c_void, i32) -> *mut c_void =
-                            transmute(gc_sym);
-                        x_gc(display, screen) as usize
-                    } else {
-                        0
-                    };
-                    let visual: usize = if !visual_sym.is_null() {
-                        let x_vis: unsafe extern "C" fn(*mut c_void, i32) -> *mut c_void =
-                            transmute(visual_sym);
-                        x_vis(display, screen) as usize
-                    } else {
-                        0
-                    };
-                    let depth: u32 = if !depth_sym.is_null() {
-                        let x_dep: unsafe extern "C" fn(*mut c_void, i32) -> i32 =
-                            transmute(depth_sym);
-                        x_dep(display, screen).max(24) as u32
-                    } else {
-                        24
-                    };
-                    if !select_sym.is_null() {
-                        let x_select: unsafe extern "C" fn(*mut c_void, u64, isize) -> i32 =
-                            transmute(select_sym);
-                        let _: i32 = x_select(display, win, X11_EVENT_MASK);
-                    }
-                    let mut wm_delete_atom: u64 = 0;
-                    if !intern_sym.is_null() && !proto_sym.is_null() {
-                        let x_intern: unsafe extern "C" fn(*mut c_void, *const c_char, i32) -> u64 =
-                            transmute(intern_sym);
-                        let x_proto: unsafe extern "C" fn(*mut c_void, u64, *mut u64, i32) -> i32 =
-                            transmute(proto_sym);
-                        wm_delete_atom =
-                            x_intern(display, ATOM_WM_DELETE_WINDOW.as_ptr().cast::<c_char>(), 0);
-                        if wm_delete_atom != 0 {
-                            let _: i32 = x_proto(display, win, &mut wm_delete_atom, 1);
-                        }
-                    }
-                    if !store_sym.is_null()
-                        && let Ok(c_title) = CString::new(config.get_title().as_str())
-                    {
-                        let x_store: unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> i32 =
-                            transmute(store_sym);
-                        let _: i32 = x_store(display, win, c_title.as_ptr());
-                    }
-                    if config.get_visible() && !map_sym.is_null() {
-                        let x_map: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
-                            transmute(map_sym);
-                        let _: i32 = x_map(display, win);
-                    }
-                    if !flush_sym.is_null() {
-                        let x_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
-                            transmute(flush_sym);
-                        let _: i32 = x_flush(display);
-                    }
-                    return Ok(LinuxNativeWindowHandle {
-                        lib: x11 as usize,
-                        is_wayland: false,
-                        display: display as usize,
-                        window: win,
-                        gc,
-                        visual,
-                        depth,
-                        wm_delete_atom,
-                        scale_factor,
-                    });
-                }
-            }
-        }
-        let wl: *mut c_void = dlopen(LINUX_LIB_WAYLAND.as_ptr().cast::<c_char>(), RTLD_LAZY);
-        if !wl.is_null() {
-            let connect_sym: *mut c_void = linux_dlsym(wl, SYM_WL_DISPLAY_CONNECT);
-            if !connect_sym.is_null() {
+        if linux_should_prefer_wayland() {
+            let wl: &LinuxWaylandSyms = linux_wayland_syms();
+            if wl.lib != 0 && wl.display_connect != 0 {
                 let wl_connect: unsafe extern "C" fn(*const c_char) -> *mut c_void =
-                    transmute(connect_sym);
+                    transmute(wl.display_connect as *const c_void);
                 let wl_display: *mut c_void = wl_connect(null());
                 if !wl_display.is_null() {
+                    if wl.display_roundtrip != 0 {
+                        let wl_roundtrip: unsafe extern "C" fn(*mut c_void) -> i32 =
+                            transmute(wl.display_roundtrip as *const c_void);
+                        let _: i32 = wl_roundtrip(wl_display);
+                    }
+                    let scale_factor: f32 = linux_x11_query_scale_factor(null_mut());
                     return Ok(LinuxNativeWindowHandle {
-                        lib: wl as usize,
+                        lib: wl.lib,
                         is_wayland: true,
                         display: wl_display as usize,
                         window: 0,
                         gc: 0,
                         visual: 0,
-                        depth: 24,
+                        depth: 32,
                         wm_delete_atom: 0,
-                        scale_factor: 1.0,
+                        scale_factor,
+                        mit_shm_available: false,
+                        wayland_vulkan_wsi: wl.vulkan_wsi_available,
                     });
                 }
+            }
+        }
+        let x11: &LinuxX11Syms = linux_x11_syms();
+        if x11.lib != 0
+            && x11.open_display != 0
+            && x11.default_screen != 0
+            && x11.root_window != 0
+            && x11.create_simple_window != 0
+        {
+            let x_open: unsafe extern "C" fn(*const c_char) -> *mut c_void =
+                transmute(x11.open_display as *const c_void);
+            let display: *mut c_void = x_open(null());
+            if !display.is_null() {
+                let x_screen: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(x11.default_screen as *const c_void);
+                let x_root: unsafe extern "C" fn(*mut c_void, i32) -> u64 =
+                    transmute(x11.root_window as *const c_void);
+                let x_create: unsafe extern "C" fn(
+                    *mut c_void,
+                    u64,
+                    i32,
+                    i32,
+                    u32,
+                    u32,
+                    u32,
+                    u64,
+                    u64,
+                ) -> u64 = transmute(x11.create_simple_window as *const c_void);
+                let screen: i32 = x_screen(display);
+                let root: u64 = x_root(display, screen);
+                let scale_factor: f32 = linux_x11_query_scale_factor(display);
+                let phys_w: u32 = ((config.get_width() as f32) * scale_factor)
+                    .round()
+                    .max(1.0) as u32;
+                let phys_h: u32 = ((config.get_height() as f32) * scale_factor)
+                    .round()
+                    .max(1.0) as u32;
+                let (pos_x, pos_y): (i32, i32) = config.position_value().unwrap_or((0, 0));
+                let win: u64 = x_create(display, root, pos_x, pos_y, phys_w, phys_h, 0, 0, 0);
+                let gc: usize = if x11.default_gc != 0 {
+                    let x_gc: unsafe extern "C" fn(*mut c_void, i32) -> *mut c_void =
+                        transmute(x11.default_gc as *const c_void);
+                    x_gc(display, screen) as usize
+                } else {
+                    0
+                };
+                let visual: usize = if x11.default_visual != 0 {
+                    let x_vis: unsafe extern "C" fn(*mut c_void, i32) -> *mut c_void =
+                        transmute(x11.default_visual as *const c_void);
+                    x_vis(display, screen) as usize
+                } else {
+                    0
+                };
+                let depth: u32 = if x11.default_depth != 0 {
+                    let x_dep: unsafe extern "C" fn(*mut c_void, i32) -> i32 =
+                        transmute(x11.default_depth as *const c_void);
+                    x_dep(display, screen).max(24) as u32
+                } else {
+                    24
+                };
+                if x11.select_input != 0 {
+                    let x_select: unsafe extern "C" fn(*mut c_void, u64, isize) -> i32 =
+                        transmute(x11.select_input as *const c_void);
+                    let _: i32 = x_select(display, win, X11_EVENT_MASK);
+                }
+                let mut wm_delete_atom: u64 = 0;
+                if x11.intern_atom != 0 && x11.set_wm_protocols != 0 {
+                    let x_intern: unsafe extern "C" fn(*mut c_void, *const c_char, i32) -> u64 =
+                        transmute(x11.intern_atom as *const c_void);
+                    let x_proto: unsafe extern "C" fn(*mut c_void, u64, *mut u64, i32) -> i32 =
+                        transmute(x11.set_wm_protocols as *const c_void);
+                    wm_delete_atom =
+                        x_intern(display, ATOM_WM_DELETE_WINDOW.as_ptr().cast::<c_char>(), 0);
+                    if wm_delete_atom != 0 {
+                        let _: i32 = x_proto(display, win, &mut wm_delete_atom, 1);
+                    }
+                }
+                if x11.store_name != 0
+                    && let Ok(c_title) = CString::new(config.get_title().as_str())
+                {
+                    let x_store: unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> i32 =
+                        transmute(x11.store_name as *const c_void);
+                    let _: i32 = x_store(display, win, c_title.as_ptr());
+                }
+                if x11.flush != 0 {
+                    let x_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
+                        transmute(x11.flush as *const c_void);
+                    let _: i32 = x_flush(display);
+                }
+                let mit_shm_available: bool = linux_x11_probe_mit_shm(display);
+                return Ok(LinuxNativeWindowHandle {
+                    lib: x11.lib,
+                    is_wayland: false,
+                    display: display as usize,
+                    window: win,
+                    gc,
+                    visual,
+                    depth,
+                    wm_delete_atom,
+                    scale_factor,
+                    mit_shm_available,
+                    wayland_vulkan_wsi: false,
+                });
+            }
+        }
+        let wl: &LinuxWaylandSyms = linux_wayland_syms();
+        if wl.lib != 0 && wl.display_connect != 0 {
+            let wl_connect: unsafe extern "C" fn(*const c_char) -> *mut c_void =
+                transmute(wl.display_connect as *const c_void);
+            let wl_display: *mut c_void = wl_connect(null());
+            if !wl_display.is_null() {
+                return Ok(LinuxNativeWindowHandle {
+                    lib: wl.lib,
+                    is_wayland: true,
+                    display: wl_display as usize,
+                    window: 0,
+                    gc: 0,
+                    visual: 0,
+                    depth: 32,
+                    wm_delete_atom: 0,
+                    scale_factor: linux_x11_query_scale_factor(null_mut()),
+                    mit_shm_available: false,
+                    wayland_vulkan_wsi: wl.vulkan_wsi_available,
+                });
             }
         }
     }
@@ -299,46 +476,135 @@ pub(crate) fn linux_create_native_window(
     ))
 }
 
-/// Blits an RGBA8 `Framebuffer` directly onto a live X11 `Window` via `XCreateImage` + `XPutImage` + `XFlush`.
+/// Maps an X11 window via cached `XMapWindow` + `XFlush` after Frame 1 has been presented.
 ///
 /// # Arguments
 ///
-/// - `usize` - Loaded `libX11` handle.
-/// - `&LinuxWindowRecord` - Active X11 window metadata containing `display`, `window`, `gc`, `visual`, and `depth`.
+/// - `usize` - Active X11 `Display*`.
+/// - `u64` - Target X11 `Window`.
+pub(crate) fn linux_x11_map_window(display: usize, window: u64) {
+    if display == 0 || window == 0 {
+        return;
+    }
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if syms.map_window == 0 {
+        return;
+    }
+    // SAFETY: Invokes cached `XMapWindow` and optional `XFlush` on a live X11 connection.
+    unsafe {
+        let x_map: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
+            transmute(syms.map_window as *const c_void);
+        let _: i32 = x_map(display as *mut c_void, window);
+        if syms.flush != 0 {
+            let x_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(syms.flush as *const c_void);
+            let _: i32 = x_flush(display as *mut c_void);
+        }
+    }
+}
+
+/// Packs a dirty sub-rectangle of an RGBA8 `Framebuffer` into contiguous BGRA8 pixels for X11 sub-rect `XPutImage`.
+///
+/// # Arguments
+///
+/// - `&Framebuffer` - Source RGBA8 framebuffer.
+/// - `u32` - Inclusive left pixel coordinate.
+/// - `u32` - Inclusive top pixel coordinate.
+/// - `u32` - Sub-rectangle width in pixels.
+/// - `u32` - Sub-rectangle height in pixels.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Packed BGRA8 sub-rectangle bytes.
+fn linux_pack_bgra_subrect(
+    framebuffer: &Framebuffer,
+    x0: u32,
+    y0: u32,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let fb_w: usize = framebuffer.get_width() as usize;
+    let src: &[u8] = framebuffer.get_pixels().as_slice();
+    let mut bgra: Vec<u8> = Vec::with_capacity((width as usize) * (height as usize) * 4);
+    for row in y0..(y0 + height) {
+        let row_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
+        let row_end: usize = row_start + (width as usize) * 4;
+        if row_end <= src.len() {
+            for px in src[row_start..row_end].as_chunks::<4>().0 {
+                bgra.push(px[2]);
+                bgra.push(px[1]);
+                bgra.push(px[0]);
+                bgra.push(px[3]);
+            }
+        }
+    }
+    bgra
+}
+
+/// Blits an RGBA8 `Framebuffer` (or only `dirty_rect`) onto an X11 `Window` using cached symbols (zero per-frame `dlsym`).
+///
+/// # Arguments
+///
+/// - `&LinuxWindowRecord` - Active X11 or Wayland window metadata.
 /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+/// - `Option<Rect>` - Optional dirty pixel sub-rectangle avoiding full-frame socket transfers.
 ///
 /// # Returns
 ///
 /// - `Result<(), PlatformError>` - Presentation status.
 pub(crate) fn linux_x11_present_framebuffer(
-    lib: usize,
     rec: &LinuxWindowRecord,
     framebuffer: &Framebuffer,
+    dirty_rect: Option<Rect>,
 ) -> Result<(), PlatformError> {
-    if lib == 0
-        || rec.get_is_wayland()
-        || rec.get_display() == 0
-        || rec.get_window() == 0
-        || rec.get_gc() == 0
-        || rec.get_visual() == 0
+    if rec.get_is_wayland() {
+        let wl: &LinuxWaylandSyms = linux_wayland_syms();
+        if rec.get_display() != 0 && wl.display_flush != 0 {
+            // SAFETY: Flushes outgoing Wayland protocol requests on the live `wl_display*`.
+            unsafe {
+                let wl_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(wl.display_flush as *const c_void);
+                let _: i32 = wl_flush(rec.get_display() as *mut c_void);
+            }
+        }
+        return Ok(());
+    }
+    if rec.get_display() == 0 || rec.get_window() == 0 || rec.get_gc() == 0 || rec.get_visual() == 0
     {
         return Ok(());
     }
-    let w: u32 = framebuffer.get_width();
-    let h: u32 = framebuffer.get_height();
-    if w == 0 || h == 0 {
+    let fb_w: u32 = framebuffer.get_width();
+    let fb_h: u32 = framebuffer.get_height();
+    if fb_w == 0 || fb_h == 0 {
         return Ok(());
     }
-    let x11: *mut c_void = lib as *mut c_void;
-    let create_img_sym: *mut c_void = linux_dlsym(x11, SYM_X_CREATE_IMAGE);
-    let put_img_sym: *mut c_void = linux_dlsym(x11, SYM_X_PUT_IMAGE);
-    let free_sym: *mut c_void = linux_dlsym(x11, SYM_X_FREE);
-    let flush_sym: *mut c_void = linux_dlsym(x11, SYM_X_FLUSH);
-    if create_img_sym.is_null() || put_img_sym.is_null() {
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if syms.create_image == 0 || syms.put_image == 0 {
         return Ok(());
     }
-    let mut bgra: Vec<u8> = framebuffer.to_bgra_bytes();
-    let stride: i32 = (w as i32) * 4;
+    let (dst_x, dst_y, blit_w, blit_h, mut bgra): (i32, i32, u32, u32, Vec<u8>) = match dirty_rect {
+        Some(r) => {
+            let x0: u32 = (r.get_x().floor().max(0.0) as u32).min(fb_w);
+            let y0: u32 = (r.get_y().floor().max(0.0) as u32).min(fb_h);
+            let x1: u32 = ((r.get_x() + r.get_width()).ceil().max(0.0) as u32).min(fb_w);
+            let y1: u32 = ((r.get_y() + r.get_height()).ceil().max(0.0) as u32).min(fb_h);
+            if x1 > x0 && y1 > y0 && (x1 - x0 < fb_w || y1 - y0 < fb_h) {
+                let rw: u32 = x1 - x0;
+                let rh: u32 = y1 - y0;
+                (
+                    x0 as i32,
+                    y0 as i32,
+                    rw,
+                    rh,
+                    linux_pack_bgra_subrect(framebuffer, x0, y0, rw, rh),
+                )
+            } else {
+                (0, 0, fb_w, fb_h, framebuffer.to_bgra_bytes())
+            }
+        }
+        None => (0, 0, fb_w, fb_h, framebuffer.to_bgra_bytes()),
+    };
+    let stride: i32 = (blit_w as i32) * 4;
     // SAFETY: `bgra` remains alive across `XPutImage`; `XFree` frees only the XImage header without touching `bgra`.
     unsafe {
         let x_create_img: unsafe extern "C" fn(
@@ -352,7 +618,7 @@ pub(crate) fn linux_x11_present_framebuffer(
             u32,
             i32,
             i32,
-        ) -> *mut c_void = transmute(create_img_sym);
+        ) -> *mut c_void = transmute(syms.create_image as *const c_void);
         let x_put_img: unsafe extern "C" fn(
             *mut c_void,
             u64,
@@ -364,7 +630,7 @@ pub(crate) fn linux_x11_present_framebuffer(
             i32,
             u32,
             u32,
-        ) -> i32 = transmute(put_img_sym);
+        ) -> i32 = transmute(syms.put_image as *const c_void);
         let display: *mut c_void = rec.get_display() as *mut c_void;
         let visual: *mut c_void = rec.get_visual() as *mut c_void;
         let gc: *mut c_void = rec.get_gc() as *mut c_void;
@@ -375,20 +641,33 @@ pub(crate) fn linux_x11_present_framebuffer(
             X11_Z_PIXMAP,
             0,
             bgra.as_mut_ptr().cast::<c_char>(),
-            w,
-            h,
+            blit_w,
+            blit_h,
             32,
             stride,
         );
         if !img.is_null() {
-            let _: i32 = x_put_img(display, rec.get_window(), gc, img, 0, 0, 0, 0, w, h);
-            if !free_sym.is_null() {
-                let x_free: unsafe extern "C" fn(*mut c_void) -> i32 = transmute(free_sym);
+            let _: i32 = x_put_img(
+                display,
+                rec.get_window(),
+                gc,
+                img,
+                0,
+                0,
+                dst_x,
+                dst_y,
+                blit_w,
+                blit_h,
+            );
+            if syms.free != 0 {
+                let x_free: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(syms.free as *const c_void);
                 let _: i32 = x_free(img);
             }
         }
-        if !flush_sym.is_null() {
-            let x_flush: unsafe extern "C" fn(*mut c_void) -> i32 = transmute(flush_sym);
+        if syms.flush != 0 {
+            let x_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(syms.flush as *const c_void);
             let _: i32 = x_flush(display);
         }
     }
@@ -678,26 +957,41 @@ unsafe fn linux_x11_handle_raw_event(
     }
 }
 
-/// Pumps all queued X11 events non-blockingly via `XPending` / `XNextEvent` and translates them to `WindowEvent`s.
+/// Pumps all queued X11 and Wayland events non-blockingly using cached symbols (zero per-frame `dlsym`).
 ///
 /// # Arguments
 ///
-/// - `usize` - Loaded `libX11` handle.
 /// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
 /// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
 pub(crate) fn linux_x11_pump_events(
-    lib: usize,
     windows: &mut HashMap<WindowId, LinuxWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
 ) {
-    if lib == 0 || windows.is_empty() {
+    if windows.is_empty() {
         return;
     }
-    let x11: *mut c_void = lib as *mut c_void;
-    let pending_sym: *mut c_void = linux_dlsym(x11, SYM_X_PENDING);
-    let next_sym: *mut c_void = linux_dlsym(x11, SYM_X_NEXT_EVENT);
-    let lookup_sym: *mut c_void = linux_dlsym(x11, SYM_X_LOOKUP_STRING);
-    if pending_sym.is_null() || next_sym.is_null() {
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if wl.display_dispatch_pending != 0 {
+        let mut wl_displays: Vec<usize> = Vec::new();
+        for rec in windows.values() {
+            if rec.get_is_wayland()
+                && rec.get_display() != 0
+                && !wl_displays.contains(&rec.get_display())
+            {
+                wl_displays.push(rec.get_display());
+            }
+        }
+        // SAFETY: Non-blocking `wl_display_dispatch_pending` on live Wayland displays.
+        unsafe {
+            let wl_dispatch_pending: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(wl.display_dispatch_pending as *const c_void);
+            for disp in wl_displays.into_iter() {
+                let _: i32 = wl_dispatch_pending(disp as *mut c_void);
+            }
+        }
+    }
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if syms.pending == 0 || syms.next_event == 0 {
         return;
     }
     let displays: Vec<usize> = {
@@ -710,11 +1004,13 @@ pub(crate) fn linux_x11_pump_events(
         }
         seen
     };
-    // SAFETY: Standard Xlib non-blocking event loop with matching LP64 event struct layouts.
+    let lookup_sym: *mut c_void = syms.lookup_string as *mut c_void;
+    // SAFETY: Standard Xlib non-blocking event loop using cached function pointers.
     unsafe {
-        let x_pending: unsafe extern "C" fn(*mut c_void) -> i32 = transmute(pending_sym);
+        let x_pending: unsafe extern "C" fn(*mut c_void) -> i32 =
+            transmute(syms.pending as *const c_void);
         let x_next: unsafe extern "C" fn(*mut c_void, *mut X11EventRaw) -> i32 =
-            transmute(next_sym);
+            transmute(syms.next_event as *const c_void);
         for disp_addr in displays.into_iter() {
             let disp: *mut c_void = disp_addr as *mut c_void;
             let mut raw: X11EventRaw = X11EventRaw { pad: [0; 24] };
@@ -726,19 +1022,33 @@ pub(crate) fn linux_x11_pump_events(
     }
 }
 
-/// Blocks on X11 `XNextEvent` with zero CPU usage until an OS event wakes the connection, then drains remaining events.
+/// Blocks on Wayland `wl_display_dispatch` or X11 `XNextEvent` with zero CPU usage until an OS event wakes the connection.
 ///
 /// # Arguments
 ///
-/// - `usize` - Loaded `libX11` handle.
 /// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
 /// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
 pub(crate) fn linux_x11_wait_events(
-    lib: usize,
     windows: &mut HashMap<WindowId, LinuxWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
 ) {
-    if lib == 0 || windows.is_empty() {
+    if windows.is_empty() {
+        return;
+    }
+    if let Some(wl_disp) = windows
+        .values()
+        .find(|rec: &&LinuxWindowRecord| rec.get_is_wayland() && rec.get_display() != 0)
+        .map(LinuxWindowRecord::get_display)
+    {
+        let wl: &LinuxWaylandSyms = linux_wayland_syms();
+        if wl.display_dispatch != 0 {
+            // SAFETY: Standard blocking Wayland `wl_display_dispatch` on live `wl_display*`.
+            unsafe {
+                let wl_dispatch: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(wl.display_dispatch as *const c_void);
+                let _: i32 = wl_dispatch(wl_disp as *mut c_void);
+            }
+        }
         return;
     }
     let first_disp: usize = windows
@@ -749,90 +1059,101 @@ pub(crate) fn linux_x11_wait_events(
     if first_disp == 0 {
         return;
     }
-    let x11: *mut c_void = lib as *mut c_void;
-    let next_sym: *mut c_void = linux_dlsym(x11, SYM_X_NEXT_EVENT);
-    let lookup_sym: *mut c_void = linux_dlsym(x11, SYM_X_LOOKUP_STRING);
-    if next_sym.is_null() {
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if syms.next_event == 0 {
         return;
     }
+    let lookup_sym: *mut c_void = syms.lookup_string as *mut c_void;
     // SAFETY: Standard blocking Xlib `XNextEvent` wait on active `Display*`.
     unsafe {
         let x_next: unsafe extern "C" fn(*mut c_void, *mut X11EventRaw) -> i32 =
-            transmute(next_sym);
+            transmute(syms.next_event as *const c_void);
         let mut raw: X11EventRaw = X11EventRaw { pad: [0; 24] };
         let _: i32 = x_next(first_disp as *mut c_void, &mut raw);
         linux_x11_handle_raw_event(&raw, lookup_sym, windows, out_events);
     }
-    linux_x11_pump_events(lib, windows, out_events);
+    linux_x11_pump_events(windows, out_events);
 }
 
-/// Updates an X11 window title via dynamically resolved `XStoreName`.
+/// Disconnects a Wayland display handle cleanly via cached `wl_display_disconnect`.
 ///
 /// # Arguments
 ///
-/// - `usize` - Loaded `libX11` handle.
+/// - `usize` - Active `wl_display*`.
+pub(crate) fn linux_wayland_disconnect(display: usize) {
+    if display == 0 {
+        return;
+    }
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if wl.display_disconnect == 0 {
+        return;
+    }
+    // SAFETY: Disconnects a live `wl_display*` returned by `wl_display_connect`.
+    unsafe {
+        let disconnect: unsafe extern "C" fn(*mut c_void) =
+            transmute(wl.display_disconnect as *const c_void);
+        disconnect(display as *mut c_void);
+    }
+}
+
+/// Updates an X11 window title via cached `XStoreName`.
+///
+/// # Arguments
+///
 /// - `usize` - X11 `Display*`.
 /// - `u64` - X11 `Window`.
 /// - `&str` - New title.
-pub(crate) fn linux_x11_set_title(lib: usize, display: usize, window: u64, title: &str) {
-    if lib == 0 || display == 0 || window == 0 {
-        return;
-    }
-    let sym: *mut c_void = linux_dlsym(lib as *mut c_void, SYM_X_STORE_NAME);
-    if sym.is_null() {
+pub(crate) fn linux_x11_set_title(display: usize, window: u64, title: &str) {
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if display == 0 || window == 0 || syms.store_name == 0 {
         return;
     }
     if let Ok(c_title) = CString::new(title) {
         // SAFETY: Valid `XStoreName` ABI call with live `CString`.
         unsafe {
-            let func: unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> i32 = transmute(sym);
+            let func: unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> i32 =
+                transmute(syms.store_name as *const c_void);
             let _: i32 = func(display as *mut c_void, window, c_title.as_ptr());
         }
     }
 }
 
-/// Resizes an X11 window via dynamically resolved `XResizeWindow`.
+/// Resizes an X11 window via cached `XResizeWindow`.
 ///
 /// # Arguments
 ///
-/// - `usize` - Loaded `libX11` handle.
 /// - `usize` - X11 `Display*`.
 /// - `u64` - X11 `Window`.
 /// - `u32` - Width.
 /// - `u32` - Height.
-pub(crate) fn linux_x11_resize(lib: usize, display: usize, window: u64, width: u32, height: u32) {
-    if lib == 0 || display == 0 || window == 0 {
-        return;
-    }
-    let sym: *mut c_void = linux_dlsym(lib as *mut c_void, SYM_X_RESIZE_WINDOW);
-    if sym.is_null() {
+pub(crate) fn linux_x11_resize(display: usize, window: u64, width: u32, height: u32) {
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if display == 0 || window == 0 || syms.resize_window == 0 {
         return;
     }
     // SAFETY: Valid `XResizeWindow` ABI call.
     unsafe {
-        let func: unsafe extern "C" fn(*mut c_void, u64, u32, u32) -> i32 = transmute(sym);
+        let func: unsafe extern "C" fn(*mut c_void, u64, u32, u32) -> i32 =
+            transmute(syms.resize_window as *const c_void);
         let _: i32 = func(display as *mut c_void, window, width.max(1), height.max(1));
     }
 }
 
-/// Destroys an X11 window via dynamically resolved `XDestroyWindow`.
+/// Destroys an X11 window via cached `XDestroyWindow`.
 ///
 /// # Arguments
 ///
-/// - `usize` - Loaded `libX11` handle.
 /// - `usize` - X11 `Display*`.
 /// - `u64` - X11 `Window`.
-pub(crate) fn linux_x11_destroy(lib: usize, display: usize, window: u64) {
-    if lib == 0 || display == 0 || window == 0 {
-        return;
-    }
-    let sym: *mut c_void = linux_dlsym(lib as *mut c_void, SYM_X_DESTROY_WINDOW);
-    if sym.is_null() {
+pub(crate) fn linux_x11_destroy(display: usize, window: u64) {
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if display == 0 || window == 0 || syms.destroy_window == 0 {
         return;
     }
     // SAFETY: Valid `XDestroyWindow` ABI call.
     unsafe {
-        let func: unsafe extern "C" fn(*mut c_void, u64) -> i32 = transmute(sym);
+        let func: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
+            transmute(syms.destroy_window as *const c_void);
         let _: i32 = func(display as *mut c_void, window);
     }
 }

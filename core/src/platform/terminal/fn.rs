@@ -62,14 +62,14 @@ unsafe extern "C" {
     ///
     /// # Arguments
     ///
-    /// - `*mut UnixPollFd` - Array of `pollfd` descriptors.
+    /// - `*mut c_void` - Array of `pollfd` descriptors.
     /// - `usize` - Number of descriptors.
     /// - `i32` - Timeout in milliseconds (`0` for non-blocking).
     ///
     /// # Returns
     ///
     /// - `i32` - Number of ready descriptors, `0` on timeout, or `-1` on error.
-    fn poll(fds: *mut UnixPollFd, nfds: usize, timeout: i32) -> i32;
+    fn poll(fds: *mut c_void, nfds: usize, timeout: i32) -> i32;
     /// Reads up to `count` bytes from POSIX file descriptor `fd`.
     ///
     /// # Arguments
@@ -441,7 +441,11 @@ pub fn terminal_read_pty_bytes(timeout_ms: i32) -> Vec<u8> {
         };
         // SAFETY: Standard non-blocking POSIX `poll` and `read` on `STDIN_FILENO`.
         unsafe {
-            let ready: i32 = poll(&mut pfd, 1, timeout_ms.max(0));
+            let ready: i32 = poll(
+                (&mut pfd as *mut UnixPollFd).cast::<c_void>(),
+                1,
+                timeout_ms.max(0),
+            );
             if ready <= 0 || (pfd.revents & UNIX_POLLIN) == 0 {
                 return Vec::new();
             }

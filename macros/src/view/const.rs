@@ -154,6 +154,9 @@ pub(crate) const PROP_SOURCE: &str = "source";
 /// Property keyword for canvas painter closure.
 pub(crate) const PROP_PAINTER: &str = "painter";
 
+/// Property keyword for canvas caching policy (`CanvasCaching::DynamicPerFrame` or `CanvasCaching::RetainedStatic`).
+pub(crate) const PROP_CACHING: &str = "caching";
+
 /// Property keyword for complete `A11yProps` expression.
 pub(crate) const PROP_A11Y: &str = "a11y";
 
@@ -241,6 +244,7 @@ pub(crate) const KNOWN_VIEW_PROPS: &[&str] = &[
     PROP_CARET,
     PROP_SOURCE,
     PROP_PAINTER,
+    PROP_CACHING,
     PROP_A11Y,
     PROP_ROLE,
     PROP_A11Y_LABEL,
@@ -312,6 +316,10 @@ pub(crate) const ERR_SOURCE_ONLY_ON_IMAGE: &str =
 /// Error message when `painter:` is placed on a non-`canvas` element.
 pub(crate) const ERR_PAINTER_ONLY_ON_CANVAS: &str =
     "`painter:` is only valid on `canvas { painter: ... }` elements";
+
+/// Error message when `caching:` is placed on a non-`canvas` element.
+pub(crate) const ERR_CACHING_ONLY_ON_CANVAS: &str =
+    "`caching:` is only valid on `canvas { caching: ... painter: ... }` elements";
 
 /// Error message when input-only properties are placed on a non-`input` element.
 pub(crate) const ERR_INPUT_PROP_ONLY_ON_INPUT: &str = "`value:`, `placeholder:`, `password:`, `multiline:`, `disabled:`, and `caret:` are only valid on `input { ... }` elements";

@@ -89,7 +89,7 @@ pub enum SystemEvent {
     /// Device or window orientation changed.
     OrientationChanged(ScreenOrientation),
     /// Host OS/browser light or dark theme preference changed.
-    ThemeChanged(SystemTheme),
+    ThemeChanged(ThemeMode),
     /// Host OS/browser preferred BCP-47 locale changed.
     LocaleChanged(String),
     /// Soft virtual keyboard / IME visibility or covered height changed.
@@ -111,4 +111,6 @@ pub enum SystemEvent {
     DeepLink(String),
     /// System clipboard content changed.
     ClipboardChanged,
+    /// Real hardware gyroscope/accelerometer/gravity sensor sample aligned to the current screen axes.
+    DeviceMotion(DeviceMotionSample),
 }

@@ -2,7 +2,7 @@ use super::*;
 
 /// Parser for `OnEventInput`.
 impl Parse for OnEventInput {
-    /// Parses `EventType => handler` syntax for `on_event!`.
+    /// Parses `EventType => handler` syntax for `on!`.
     ///
     /// # Arguments
     ///

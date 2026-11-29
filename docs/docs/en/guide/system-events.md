@@ -35,7 +35,7 @@ Every hook registered inside a reactive `Scope` (including routed pages) automat
 
 ```rust
 let app_state: Signal<AppState> = use_app_state();
-let sys_theme: Signal<SystemTheme> = use_system_theme();
+let sys_theme: Signal<ThemeMode> = use_system_theme();
 let network: Signal<NetworkStatus> = use_network_status();
 let keyboard_h: Signal<f32> = use_keyboard_height();
 let safe_area: Signal<SafeAreaInsets> = use_safe_area();

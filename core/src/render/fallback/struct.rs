@@ -108,6 +108,9 @@ pub struct FallbackPolicyEngine {
     /// Most recent fallback action emitted by this engine.
     #[get(type(copy))]
     pub(crate) last_action: FallbackAction,
+    /// Current step along the 4-step non-degrading fallback ladder.
+    #[get(type(copy))]
+    pub(crate) active_ladder_step: FallbackLadderStep,
     /// Total number of presentation cadence adjustments performed.
     #[get(type(copy))]
     pub(crate) total_cadence_steps: u64,
@@ -131,6 +134,9 @@ pub struct SurfacePresentState {
     /// Outcome recorded by the most recent frame tick.
     #[get(type(copy))]
     pub(crate) last_outcome: FrameSubmitOutcome,
+    /// Detailed present outcome recorded by the most recent frame tick.
+    #[get(type(copy))]
+    pub(crate) last_present_outcome: PresentOutcome,
     /// Surface generation on which a failed submission must be automatically retried.
     #[get(type(copy))]
     pub(crate) pending_retry_generation: u64,
@@ -146,6 +152,9 @@ pub struct SurfacePresentState {
     /// Cumulative count of `FrameSubmitOutcome::SkippedNoDamage` ticks.
     #[get(type(copy))]
     pub(crate) total_skipped: u64,
+    /// Cumulative count of `PresentOutcome::WaitInFlight` backpressure ticks.
+    #[get(type(copy))]
+    pub(crate) total_wait_in_flight: u64,
     /// Cumulative count of `FrameSubmitOutcome::SubmitFailed` presentations.
     #[get(type(copy))]
     pub(crate) total_failed: u64,

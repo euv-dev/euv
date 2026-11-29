@@ -380,16 +380,16 @@ pub(crate) fn expand_style(input: StyleBlockInput) -> proc_macro2::TokenStream {
     }
 }
 
-/// Expands `DesignTokenBlockInput` into span-preserving typed `const` items.
+/// Expands `DesignTokenBlockInput` from `var! { ... }` into span-preserving typed `const` items.
 ///
 /// # Arguments
 ///
-/// - `DesignTokenBlockInput` - Parsed design token entries.
+/// - `DesignTokenBlockInput` - Parsed constant variable entries.
 ///
 /// # Returns
 ///
 /// - `proc_macro2::TokenStream` - Generated constant declarations.
-pub(crate) fn expand_design_tokens(input: DesignTokenBlockInput) -> proc_macro2::TokenStream {
+pub(crate) fn expand_var(input: DesignTokenBlockInput) -> proc_macro2::TokenStream {
     let items: Vec<proc_macro2::TokenStream> = input
         .entries
         .iter()

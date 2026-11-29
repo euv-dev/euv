@@ -1609,10 +1609,10 @@ pub(crate) fn apply_shadow_strip_span(
 ///
 /// - `&[u8]` - Source RGBA8 pixel byte slice.
 /// - `&mut [u8]` - Destination RGBA8 pixel byte slice of matching length.
-/// - `&RgbaLutQuad` - Precomputed per-channel lookup tables `(lut_r, lut_g, lut_b, lut_a)`.
+/// - `&[[u8; 256]; 4]` - Precomputed per-channel lookup tables `[lut_r, lut_g, lut_b, lut_a]`.
 #[inline(always)]
-pub(crate) fn apply_rgba_luts_copy(src: &[u8], dst: &mut [u8], luts: &RgbaLutQuad) {
-    let (lut_r, lut_g, lut_b, lut_a): &RgbaLutQuad = luts;
+pub(crate) fn apply_rgba_luts_copy(src: &[u8], dst: &mut [u8], luts: &[[u8; 256]; 4]) {
+    let [lut_r, lut_g, lut_b, lut_a]: &[[u8; 256]; 4] = luts;
     let src_px: &[[u8; 4]] = src.as_chunks::<4>().0;
     let dst_px: &mut [[u8; 4]] = dst.as_chunks_mut::<4>().0;
     let Some(&first_px) = src_px.first() else {
@@ -1708,13 +1708,13 @@ pub(crate) fn expand_opt_rect(acc: &mut Option<Rect>, rect: Rect) {
 /// - `&mut [u8]` - Destination horizontal band pixel buffer.
 /// - `&[u8]` - Matching source horizontal band pixel buffer from `base_cache_pixels`.
 /// - `(usize, usize, usize, usize)` - Row layout `(row_stride, height, x0_bytes, row_bytes)`.
-/// - `Option<&RgbaLutQuad>` - Optional 256-entry linear-light scrim LUT fused into the restore pass.
+/// - `Option<&[[u8; 256]; 4]>` - Optional 256-entry linear-light scrim LUT fused into the restore pass.
 #[inline(always)]
 pub(crate) fn restore_band_strip(
     dst: &mut [u8],
     src: &[u8],
     row_spec: (usize, usize, usize, usize),
-    scrim_luts: Option<&RgbaLutQuad>,
+    scrim_luts: Option<&[[u8; 256]; 4]>,
 ) {
     let (row_stride, height, x0_bytes, row_bytes): (usize, usize, usize, usize) = row_spec;
     if row_bytes == 0 || height == 0 || dst.len() != src.len() {
@@ -1753,24 +1753,642 @@ pub(crate) fn restore_band_strip(
     }
 }
 
-/// Returns the process-wide persistent horizontal-band rasterizer worker pool, lazily spawning warm threads once.
+/// Computes exact Q24 fixed-point reciprocal `ceil(2^24 / (2*rad + 1))` matching integer division `sum / (2*rad + 1)` bit-for-bit for all `rad <= 24`.
+///
+/// # Arguments
+///
+/// - `u32` - Clamped integer box-filter half-radius (`1..=24`).
 ///
 /// # Returns
 ///
-/// - `&'static BandWorkerPool` - Shared persistent band worker pool reference.
-#[cfg(not(target_arch = "wasm32"))]
+/// - `u64` - Fixed-point Q24 reciprocal multiplier.
+#[inline(always)]
 #[must_use]
-pub(crate) fn global_band_worker_pool() -> &'static BandWorkerPool {
-    BAND_WORKER_POOL.get_or_init(BandWorkerPool::new)
+pub(crate) const fn blur_inv_window_q24(rad: u32) -> u64 {
+    let win: u64 = (rad as u64) * 2 + 1;
+    (1_u64 << 24).div_ceil(win)
 }
 
-/// Executes dynamic work-stealing horizontal band rasterization for `job` until all strips are claimed.
+/// Executes Pass 1 of separable sliding-window `O(W*H)` `BackdropBlur` into disjoint `horiz_strip` for halo rows `[row_range.0, row_range.1)`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Immutable framebuffer RGBA8 bytes.
+/// - `&mut [[u8; 4]]` - Mutable horizontal scratch slice covering strictly `(row_range.1 - row_range.0) * sw` pixels.
+/// - `&BlurPassDesc` - Shared blur pass descriptor.
+/// - `(usize, usize)` - Local halo row range `(ly_start, ly_end)`.
+pub(crate) fn blur_horiz_strip_slices(
+    fb_pixels: &[u8],
+    horiz_strip: &mut [[u8; 4]],
+    desc: &BlurPassDesc,
+    row_range: (usize, usize),
+) {
+    let (ly_start, ly_end): (usize, usize) = row_range;
+    let sw: usize = desc.sw as usize;
+    let sh: usize = desc.sh as usize;
+    let clamped_end: usize = ly_end.min(sh);
+    if sw == 0 || ly_start >= clamped_end {
+        return;
+    }
+    let fb_stride: usize = (desc.fb_w as usize) * 4;
+    let sx0_bytes: usize = (desc.sx0 as usize) * 4;
+    let r_i: isize = desc.rad as isize;
+    let sw_i: isize = sw as isize;
+    let inv_q24: u64 = desc.inv_win_q24;
+    for ly in ly_start..clamped_end {
+        let fb_y: usize = (desc.sy0 as usize) + ly;
+        let row_start: usize = fb_y * fb_stride + sx0_bytes;
+        let row_end: usize = row_start + sw * 4;
+        let Some(src_bytes) = fb_pixels.get(row_start..row_end) else {
+            continue;
+        };
+        let src_px: &[[u8; 4]] = src_bytes.as_chunks::<4>().0;
+        let local_off: usize = (ly - ly_start) * sw;
+        let Some(dst_row) = horiz_strip.get_mut(local_off..local_off + sw) else {
+            continue;
+        };
+        let mut ar: u32 = 0;
+        let mut ag: u32 = 0;
+        let mut ab: u32 = 0;
+        let mut aa: u32 = 0;
+        for dx in -r_i..=r_i {
+            let nx: usize = dx.clamp(0, sw_i - 1) as usize;
+            let px: [u8; 4] = src_px[nx];
+            ar += px[0] as u32;
+            ag += px[1] as u32;
+            ab += px[2] as u32;
+            aa += px[3] as u32;
+        }
+        dst_row[0] = [
+            (((ar as u64) * inv_q24) >> 24) as u8,
+            (((ag as u64) * inv_q24) >> 24) as u8,
+            (((ab as u64) * inv_q24) >> 24) as u8,
+            (((aa as u64) * inv_q24) >> 24) as u8,
+        ];
+        for (lx, dst_px) in dst_row.iter_mut().enumerate().take(sw).skip(1) {
+            let out_x: usize = ((lx as isize) - 1 - r_i).clamp(0, sw_i - 1) as usize;
+            let in_x: usize = ((lx as isize) + r_i).clamp(0, sw_i - 1) as usize;
+            let out_px: [u8; 4] = src_px[out_x];
+            let in_px: [u8; 4] = src_px[in_x];
+            ar = ar + (in_px[0] as u32) - (out_px[0] as u32);
+            ag = ag + (in_px[1] as u32) - (out_px[1] as u32);
+            ab = ab + (in_px[2] as u32) - (out_px[2] as u32);
+            aa = aa + (in_px[3] as u32) - (out_px[3] as u32);
+            *dst_px = [
+                (((ar as u64) * inv_q24) >> 24) as u8,
+                (((ag as u64) * inv_q24) >> 24) as u8,
+                (((ab as u64) * inv_q24) >> 24) as u8,
+                (((aa as u64) * inv_q24) >> 24) as u8,
+            ];
+        }
+    }
+}
+
+/// Executes Pass 1 of separable sliding-window `O(W*H)` `BackdropBlur` over halo rows `[ly_start, ly_end)` inside a native parallel worker strip.
+///
+/// # Arguments
+///
+/// - `&BlurPassDesc` - Shared blur pass descriptor referencing read-only framebuffer pixels and mutable horizontal scratch.
+/// - `usize` - Inclusive starting local halo row index (`0..sh`).
+/// - `usize` - Exclusive ending local halo row index (`ly_start..=sh`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn blur_horiz_strip(desc: &BlurPassDesc, ly_start: usize, ly_end: usize) {
+    let sw: usize = desc.sw as usize;
+    let sh: usize = desc.sh as usize;
+    let clamped_end: usize = ly_end.min(sh);
+    if sw == 0 || ly_start >= clamped_end || desc.fb_ptr == 0 || desc.horiz_ptr == 0 {
+        return;
+    }
+    let strip_start: usize = ly_start.saturating_mul(sw);
+    let strip_elems: usize = (clamped_end - ly_start).saturating_mul(sw);
+    if strip_start.saturating_add(strip_elems) > desc.horiz_len {
+        return;
+    }
+    // SAFETY: Caller guarantees `fb_ptr` points to immutable framebuffer bytes of length `fb_len` during Pass 1.
+    let fb_pixels: &[u8] = unsafe { from_raw_parts(desc.fb_ptr as *const u8, desc.fb_len) };
+    // SAFETY: Each strip writes strictly disjoint row ranges `[strip_start .. strip_start + strip_elems)` inside `horiz_len`.
+    let horiz_strip: &mut [[u8; 4]] = unsafe {
+        from_raw_parts_mut(
+            (desc.horiz_ptr as *mut [u8; 4]).add(strip_start),
+            strip_elems,
+        )
+    };
+    blur_horiz_strip_slices(fb_pixels, horiz_strip, desc, (ly_start, clamped_end));
+}
+
+/// Evaluates whether physical pixel center `(x + 0.5, y + 0.5)` lies inside the rounded backdrop-blur destination mask.
+///
+/// # Arguments
+///
+/// - `u32` - Physical X coordinate.
+/// - `u32` - Physical Y coordinate.
+/// - `(f32, f32, f32, f32)` - Tuple `(cx, cy, hx, hy)` center and half-extents.
+/// - `CornerRadius` - Physical corner radii.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the pixel lies inside the rounded backdrop-blur shape (`dist <= 0.5`).
+#[inline(always)]
+#[must_use]
+fn blur_pixel_inside_rounded(
+    x: u32,
+    y: u32,
+    box_geom: (f32, f32, f32, f32),
+    radius: CornerRadius,
+) -> bool {
+    let (cx, cy, hx, hy): (f32, f32, f32, f32) = box_geom;
+    let px_f: f32 = (x as f32) + 0.5 - cx;
+    let py_f: f32 = (y as f32) + 0.5 - cy;
+    let corner_r: f32 = if px_f < 0.0 {
+        if py_f < 0.0 {
+            radius.get_top_left()
+        } else {
+            radius.get_bottom_left()
+        }
+    } else if py_f < 0.0 {
+        radius.get_top_right()
+    } else {
+        radius.get_bottom_right()
+    }
+    .min(hx)
+    .min(hy)
+    .max(0.0);
+    let qx: f32 = px_f.abs() - (hx - corner_r);
+    let qy: f32 = py_f.abs() - (hy - corner_r);
+    let dist: f32 = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner_r;
+    dist <= 0.5
+}
+
+/// Executes Pass 2 of separable sliding-window `O(W*H)` `BackdropBlur` into disjoint `fb_strip` over destination rows `[y_range.0, y_range.1)`.
+///
+/// # Arguments
+///
+/// - `&mut [u8]` - Mutable framebuffer RGBA8 bytes covering strictly rows `[y_range.0, y_range.1)`.
+/// - `&[[u8; 4]]` - Immutable Pass-1 horizontal blur output buffer.
+/// - `&BlurPassDesc` - Shared blur pass descriptor.
+/// - `(u32, u32)` - Destination row range `(clamped_y0, clamped_y1)`.
+///
+/// # Returns
+///
+/// - `usize` - Number of destination pixels updated in `[clamped_y0, clamped_y1)`.
+pub(crate) fn blur_vert_strip_slices(
+    fb_strip: &mut [u8],
+    horiz: &[[u8; 4]],
+    desc: &BlurPassDesc,
+    y_range: (u32, u32),
+) -> usize {
+    let (y_start, y_end): (u32, u32) = y_range;
+    let clamped_y0: u32 = y_start.max(desc.y0);
+    let clamped_y1: u32 = y_end.min(desc.y1);
+    let out_w: usize = desc.x1.saturating_sub(desc.x0) as usize;
+    if clamped_y0 >= clamped_y1 || out_w == 0 || desc.sw == 0 || desc.sh == 0 {
+        return 0;
+    }
+    let sw: usize = desc.sw as usize;
+    let sh_i: isize = desc.sh as isize;
+    let r_i: isize = desc.rad as isize;
+    let lx_off: usize = (desc.x0 - desc.sx0) as usize;
+    let inv_q24: u64 = desc.inv_win_q24;
+    let fb_stride: usize = (desc.fb_w as usize) * 4;
+    let x0_bytes: usize = (desc.x0 as usize) * 4;
+    let row_out_bytes: usize = out_w * 4;
+    let cx: f32 = desc.rect.get_x() + desc.rect.get_width() * 0.5;
+    let cy: f32 = desc.rect.get_y() + desc.rect.get_height() * 0.5;
+    let hx: f32 = desc.rect.get_width() * 0.5;
+    let hy: f32 = desc.rect.get_height() * 0.5;
+    let max_r_ceil: f32 = desc.radius.max_radius().min(hx).min(hy).ceil() + 1.0;
+    let safe_y0: u32 = (desc.rect.get_y() + max_r_ceil).ceil().max(0.0) as u32;
+    let safe_y1: u32 = (desc.rect.bottom() - max_r_ceil).floor().max(0.0) as u32;
+    let mut col_sums: Vec<[u32; 4]> = BAND_BLUR_COL_SCRATCH
+        .try_with(|cell: &RefCell<Vec<[u32; 4]>>| {
+            cell.try_borrow_mut()
+                .ok()
+                .map(|mut guard: RefMut<'_, Vec<[u32; 4]>>| take(&mut *guard))
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    col_sums.clear();
+    col_sums.resize(out_w, [0, 0, 0, 0]);
+    let first_ly: isize = (clamped_y0 - desc.sy0) as isize;
+    for dy in -r_i..=r_i {
+        let ny: usize = (first_ly + dy).clamp(0, sh_i - 1) as usize;
+        let row_off: usize = ny * sw + lx_off;
+        if row_off + out_w > horiz.len() {
+            continue;
+        }
+        let h_row: &[[u8; 4]] = &horiz[row_off..row_off + out_w];
+        for (acc, px) in col_sums.iter_mut().zip(h_row.iter()) {
+            acc[0] += px[0] as u32;
+            acc[1] += px[1] as u32;
+            acc[2] += px[2] as u32;
+            acc[3] += px[3] as u32;
+        }
+    }
+    let mut shaded: usize = 0;
+    for y in clamped_y0..clamped_y1 {
+        let dst_byte_off: usize = ((y - clamped_y0) as usize) * fb_stride + x0_bytes;
+        if let Some(dst_slice) = fb_strip.get_mut(dst_byte_off..dst_byte_off + row_out_bytes) {
+            let dst_px: &mut [[u8; 4]] = dst_slice.as_chunks_mut::<4>().0;
+            let row_unrounded: bool = !desc.has_radius || (y >= safe_y0 && y < safe_y1);
+            if row_unrounded {
+                for (dp, acc) in dst_px.iter_mut().zip(col_sums.iter()) {
+                    *dp = [
+                        (((acc[0] as u64) * inv_q24) >> 24) as u8,
+                        (((acc[1] as u64) * inv_q24) >> 24) as u8,
+                        (((acc[2] as u64) * inv_q24) >> 24) as u8,
+                        (((acc[3] as u64) * inv_q24) >> 24) as u8,
+                    ];
+                }
+                shaded += out_w;
+            } else {
+                for (c, (dp, acc)) in dst_px.iter_mut().zip(col_sums.iter()).enumerate() {
+                    let x: u32 = desc.x0 + (c as u32);
+                    if blur_pixel_inside_rounded(x, y, (cx, cy, hx, hy), desc.radius) {
+                        *dp = [
+                            (((acc[0] as u64) * inv_q24) >> 24) as u8,
+                            (((acc[1] as u64) * inv_q24) >> 24) as u8,
+                            (((acc[2] as u64) * inv_q24) >> 24) as u8,
+                            (((acc[3] as u64) * inv_q24) >> 24) as u8,
+                        ];
+                        shaded += 1;
+                    }
+                }
+            }
+        }
+        if y + 1 < clamped_y1 {
+            let cur_ly: isize = (y - desc.sy0) as isize;
+            let out_ny: usize = (cur_ly - r_i).clamp(0, sh_i - 1) as usize;
+            let in_ny: usize = (cur_ly + 1 + r_i).clamp(0, sh_i - 1) as usize;
+            let out_off: usize = out_ny * sw + lx_off;
+            let in_off: usize = in_ny * sw + lx_off;
+            if out_off + out_w <= horiz.len() && in_off + out_w <= horiz.len() {
+                let out_row: &[[u8; 4]] = &horiz[out_off..out_off + out_w];
+                let in_row: &[[u8; 4]] = &horiz[in_off..in_off + out_w];
+                for ((acc, out_px), in_px) in
+                    col_sums.iter_mut().zip(out_row.iter()).zip(in_row.iter())
+                {
+                    acc[0] = acc[0] + (in_px[0] as u32) - (out_px[0] as u32);
+                    acc[1] = acc[1] + (in_px[1] as u32) - (out_px[1] as u32);
+                    acc[2] = acc[2] + (in_px[2] as u32) - (out_px[2] as u32);
+                    acc[3] = acc[3] + (in_px[3] as u32) - (out_px[3] as u32);
+                }
+            }
+        }
+    }
+    let _: bool = BAND_BLUR_COL_SCRATCH
+        .try_with(|cell: &RefCell<Vec<[u32; 4]>>| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                *guard = col_sums;
+            }
+        })
+        .is_ok();
+    shaded
+}
+
+/// Executes Pass 2 of separable sliding-window `O(W*H)` `BackdropBlur` over destination rows `[y_start, y_end)` inside a native parallel worker strip.
+///
+/// # Arguments
+///
+/// - `&BlurPassDesc` - Shared blur pass descriptor referencing read-only horizontal scratch and mutable framebuffer rows.
+/// - `u32` - Inclusive starting physical destination row (`y0..y1`).
+/// - `u32` - Exclusive ending physical destination row (`y_start..=y1`).
+///
+/// # Returns
+///
+/// - `usize` - Number of destination pixels updated in `[y_start, y_end)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn blur_vert_strip(desc: &BlurPassDesc, y_start: u32, y_end: u32) -> usize {
+    let clamped_y0: u32 = y_start.max(desc.y0);
+    let clamped_y1: u32 = y_end.min(desc.y1);
+    if clamped_y0 >= clamped_y1
+        || desc.x0 >= desc.x1
+        || desc.sw == 0
+        || desc.sh == 0
+        || desc.fb_ptr == 0
+        || desc.horiz_ptr == 0
+    {
+        return 0;
+    }
+    let fb_stride: usize = (desc.fb_w as usize) * 4;
+    let strip_start: usize = (clamped_y0 as usize).saturating_mul(fb_stride);
+    let strip_bytes: usize = ((clamped_y1 - clamped_y0) as usize).saturating_mul(fb_stride);
+    if strip_start.saturating_add(strip_bytes) > desc.fb_len {
+        return 0;
+    }
+    // SAFETY: Caller guarantees `horiz_ptr` points to immutable Pass-1 output of length `horiz_len` during Pass 2.
+    let horiz: &[[u8; 4]] =
+        unsafe { from_raw_parts(desc.horiz_ptr as *const [u8; 4], desc.horiz_len) };
+    // SAFETY: Each strip mutates strictly disjoint framebuffer rows `[clamped_y0 .. clamped_y1)` within `fb_len`.
+    let fb_strip: &mut [u8] =
+        unsafe { from_raw_parts_mut((desc.fb_ptr as *mut u8).add(strip_start), strip_bytes) };
+    blur_vert_strip_slices(fb_strip, horiz, desc, (clamped_y0, clamped_y1))
+}
+
+/// Computes the 64-bit coarse 8x8 tile mask of viewport tiles strictly contained inside opaque rectangle `rect`.
+///
+/// # Arguments
+///
+/// - `Rect` - Strictly opaque physical rectangle.
+/// - `u32` - Surface physical width in pixels.
+/// - `u32` - Surface physical height in pixels.
+///
+/// # Returns
+///
+/// - `u64` - Bitmask where bit `ty * 8 + tx` is `1` only when tile `(tx, ty)` is 100% covered by `rect`.
+#[inline(always)]
+#[must_use]
+pub(crate) fn occlusion_tile_mask_contained(rect: Rect, phys_w: u32, phys_h: u32) -> u64 {
+    if phys_w == 0 || phys_h == 0 || rect.get_width() <= 0.0 || rect.get_height() <= 0.0 {
+        return 0;
+    }
+    let tile_w: f32 = (phys_w as f32) / (OCCLUSION_TILE_GRID_DIM as f32);
+    let tile_h: f32 = (phys_h as f32) / (OCCLUSION_TILE_GRID_DIM as f32);
+    let rx0: f32 = rect.get_x();
+    let ry0: f32 = rect.get_y();
+    let rx1: f32 = rect.right();
+    let ry1: f32 = rect.bottom();
+    let mut tx0: u32 = ((rx0 / tile_w).ceil().max(0.0) as u32).min(OCCLUSION_TILE_GRID_DIM);
+    let mut ty0: u32 = ((ry0 / tile_h).ceil().max(0.0) as u32).min(OCCLUSION_TILE_GRID_DIM);
+    let mut tx1: u32 = ((rx1 / tile_w).floor().max(0.0) as u32).min(OCCLUSION_TILE_GRID_DIM);
+    let mut ty1: u32 = ((ry1 / tile_h).floor().max(0.0) as u32).min(OCCLUSION_TILE_GRID_DIM);
+    while tx0 < OCCLUSION_TILE_GRID_DIM && rx0 > (tx0 as f32) * tile_w {
+        tx0 += 1;
+    }
+    while ty0 < OCCLUSION_TILE_GRID_DIM && ry0 > (ty0 as f32) * tile_h {
+        ty0 += 1;
+    }
+    while tx1 > 0 && rx1 < (tx1 as f32) * tile_w {
+        tx1 -= 1;
+    }
+    while ty1 > 0 && ry1 < (ty1 as f32) * tile_h {
+        ty1 -= 1;
+    }
+    if tx0 >= tx1 || ty0 >= ty1 {
+        return 0;
+    }
+    let mut row_bits: u64 = 0;
+    for tx in tx0..tx1 {
+        row_bits |= 1_u64 << tx;
+    }
+    let mut mask: u64 = 0;
+    for ty in ty0..ty1 {
+        mask |= row_bits << (ty * OCCLUSION_TILE_GRID_DIM);
+    }
+    mask
+}
+
+/// Computes the 64-bit coarse 8x8 tile mask of all viewport tiles overlapped by candidate rectangle `rect`.
+///
+/// # Arguments
+///
+/// - `Rect` - Candidate draw command physical bounds.
+/// - `u32` - Surface physical width in pixels.
+/// - `u32` - Surface physical height in pixels.
+///
+/// # Returns
+///
+/// - `u64` - Bitmask where bit `ty * 8 + tx` is `1` for every tile intersecting `rect`.
+#[inline(always)]
+#[must_use]
+pub(crate) fn occlusion_tile_mask_overlapped(rect: Rect, phys_w: u32, phys_h: u32) -> u64 {
+    if phys_w == 0 || phys_h == 0 || rect.get_width() <= 0.0 || rect.get_height() <= 0.0 {
+        return 0;
+    }
+    let tile_w: f32 = (phys_w as f32) / (OCCLUSION_TILE_GRID_DIM as f32);
+    let tile_h: f32 = (phys_h as f32) / (OCCLUSION_TILE_GRID_DIM as f32);
+    let rx0: f32 = rect.get_x();
+    let ry0: f32 = rect.get_y();
+    let rx1: f32 = rect.right();
+    let ry1: f32 = rect.bottom();
+    let mut tx0: u32 = ((rx0 / tile_w).floor().max(0.0) as u32).min(OCCLUSION_TILE_GRID_DIM);
+    let mut ty0: u32 = ((ry0 / tile_h).floor().max(0.0) as u32).min(OCCLUSION_TILE_GRID_DIM);
+    let mut tx1: u32 = ((rx1 / tile_w).ceil().max(0.0) as u32).min(OCCLUSION_TILE_GRID_DIM);
+    let mut ty1: u32 = ((ry1 / tile_h).ceil().max(0.0) as u32).min(OCCLUSION_TILE_GRID_DIM);
+    while tx0 > 0 && rx0 < (tx0 as f32) * tile_w {
+        tx0 -= 1;
+    }
+    while ty0 > 0 && ry0 < (ty0 as f32) * tile_h {
+        ty0 -= 1;
+    }
+    while tx1 < OCCLUSION_TILE_GRID_DIM && rx1 > (tx1 as f32) * tile_w {
+        tx1 += 1;
+    }
+    while ty1 < OCCLUSION_TILE_GRID_DIM && ry1 > (ty1 as f32) * tile_h {
+        ty1 += 1;
+    }
+    if tx0 >= tx1 || ty0 >= ty1 {
+        return 0;
+    }
+    let mut row_bits: u64 = 0;
+    for tx in tx0..tx1 {
+        row_bits |= 1_u64 << tx;
+    }
+    let mut mask: u64 = 0;
+    for ty in ty0..ty1 {
+        mask |= row_bits << (ty * OCCLUSION_TILE_GRID_DIM);
+    }
+    mask
+}
+
+/// Returns the process-wide `BandWorkerPool` only when already warm and ready, without ever blocking Frame 1.
+///
+/// # Returns
+///
+/// - `Option<&'static BandWorkerPool>` - Warm worker pool reference if background initialization completed.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(always)]
+#[must_use]
+pub(crate) fn try_get_ready_band_worker_pool() -> Option<&'static BandWorkerPool> {
+    if BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY {
+        BAND_WORKER_POOL.get()
+    } else {
+        None
+    }
+}
+
+/// Returns `true` when the background `BandWorkerPool` has completed asynchronous post-Frame-1 warm-up.
+///
+/// # Returns
+///
+/// - `bool` - `true` when worker threads are ready for lock-free dispatch.
+#[must_use]
+pub fn is_band_worker_pool_ready() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
+/// Returns the current adaptive worker spin iteration limit (`~3072` during active motion, `0` when idle).
+///
+/// # Returns
+///
+/// - `u32` - Active adaptive spin iteration count.
+#[must_use]
+pub fn band_worker_active_spin_limit() -> u32 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        BAND_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed) as u32
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        0
+    }
+}
+
+/// Updates the adaptive worker hybrid spin limit (`~3072` active during animation/scroll, `0` immediately on idle).
+///
+/// # Arguments
+///
+/// - `bool` - `true` for active high-frequency animation/scroll; `false` to drop spin to `0` immediately.
+pub(crate) fn set_band_worker_spin_active(active: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let limit: usize = if active {
+            BAND_WORKER_SPIN_LIMIT_ACTIVE as usize
+        } else {
+            BAND_WORKER_SPIN_LIMIT_IDLE as usize
+        };
+        BAND_ACTIVE_SPIN_LIMIT.store(limit, Ordering::Relaxed);
+        if let Some(pool) = try_get_ready_band_worker_pool() {
+            pool.shared.spin_limit.store(limit, Ordering::Relaxed);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: bool = active;
+    }
+}
+
+/// Triggers non-blocking asynchronous background initialization of `BandWorkerPool` after Frame 1 completes.
+pub fn warm_band_worker_pool_async() {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if BAND_POOL_STATE
+            .compare_exchange(
+                BAND_POOL_UNINITIALIZED,
+                BAND_POOL_SPAWNING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return;
+        }
+        let spawned: io::Result<JoinHandle<()>> = Builder::new()
+            .name(BAND_POOL_INIT_THREAD_NAME.to_string())
+            .spawn(|| {
+                let pool: &BandWorkerPool = BAND_WORKER_POOL.get_or_init(BandWorkerPool::new);
+                let cur_spin: usize = BAND_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed);
+                pool.shared.spin_limit.store(cur_spin, Ordering::Relaxed);
+                BAND_POOL_STATE.store(BAND_POOL_READY, Ordering::Release);
+            });
+        if spawned.is_err() {
+            BAND_POOL_STATE.store(BAND_POOL_UNINITIALIZED, Ordering::Release);
+        }
+    }
+}
+
+/// Executes dynamic work-stealing horizontal band rasterization or separable blur strips for `job` until all strips are claimed.
 ///
 /// # Arguments
 ///
 /// - `&BandJob` - Active frame dispatch descriptor pointing to caller-pinned slices.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_band_job_loop(job: &BandJob) {
+    match job.kind {
+        BandJobKind::BlurHoriz => {
+            let desc: &BlurPassDesc = &job.blur_desc;
+            let strip_rows: usize = (desc.strip_rows as usize).max(1);
+            let total_strips: usize = desc.strip_count;
+            let sh: usize = desc.sh as usize;
+            loop {
+                let idx: usize = job.next_idx.value.fetch_add(1, Ordering::AcqRel);
+                if idx >= total_strips {
+                    break;
+                }
+                let ly_start: usize = idx.saturating_mul(strip_rows).min(sh);
+                let ly_end: usize = ly_start.saturating_add(strip_rows).min(sh);
+                if ly_start < ly_end {
+                    blur_horiz_strip(desc, ly_start, ly_end);
+                }
+            }
+            return;
+        }
+        BandJobKind::BlurVert => {
+            let desc: &BlurPassDesc = &job.blur_desc;
+            let strip_rows: u32 = desc.strip_rows.max(1);
+            let total_strips: usize = desc.strip_count;
+            let mut local_shaded: usize = 0;
+            loop {
+                let idx: usize = job.next_idx.value.fetch_add(1, Ordering::AcqRel);
+                if idx >= total_strips {
+                    break;
+                }
+                let y_start: u32 = desc
+                    .y0
+                    .saturating_add((idx as u32).saturating_mul(strip_rows))
+                    .min(desc.y1);
+                let y_end: u32 = y_start.saturating_add(strip_rows).min(desc.y1);
+                if y_start < y_end {
+                    local_shaded += blur_vert_strip(desc, y_start, y_end);
+                }
+            }
+            if local_shaded > 0 {
+                let _: usize = job
+                    .total_shaded
+                    .value
+                    .fetch_add(local_shaded, Ordering::AcqRel);
+            }
+            return;
+        }
+        BandJobKind::HashTiles => {
+            let fb: &Framebuffer = unsafe { &*(job.tasks_ptr as *const Framebuffer) };
+            let total_chunks: usize = job.tasks_len;
+            let hash_tiles_ptr: *mut u64 = job.commands_ptr as *mut u64;
+            let total_tiles: usize = job.commands_len;
+            let dirty_bits_ptr: *const u64 = job.prepped_ptr as *const u64;
+            let tiles_x: usize = job.prepped_len.max(1);
+            loop {
+                let chunk_idx: usize = job.next_idx.value.fetch_add(1, Ordering::AcqRel);
+                if chunk_idx >= total_chunks {
+                    break;
+                }
+                let start_tile: usize = chunk_idx.saturating_mul(16);
+                let end_tile: usize = start_tile.saturating_add(16).min(total_tiles);
+                if dirty_bits_ptr.is_null() {
+                    for tile_idx in start_tile..end_tile {
+                        let ty: u32 = (tile_idx / tiles_x) as u32;
+                        let tx: u32 = (tile_idx % tiles_x) as u32;
+                        let h: u64 = fb.hash_tile_fnv1a(tx, ty);
+                        unsafe {
+                            *hash_tiles_ptr.add(tile_idx) = h;
+                        }
+                    }
+                } else {
+                    for tile_idx in start_tile..end_tile {
+                        let word: u64 = unsafe { *dirty_bits_ptr.add(tile_idx >> 6) };
+                        if ((word >> (tile_idx & 63)) & 1) == 0 {
+                            continue;
+                        }
+                        let ty: u32 = (tile_idx / tiles_x) as u32;
+                        let tx: u32 = (tile_idx % tiles_x) as u32;
+                        let h: u64 = fb.hash_tile_fnv1a(tx, ty);
+                        unsafe {
+                            *hash_tiles_ptr.add(tile_idx) = h;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        BandJobKind::RasterBands => {}
+    }
     let tasks: &[BandTaskSlice] =
         unsafe { from_raw_parts(job.tasks_ptr as *const BandTaskSlice, job.tasks_len) };
     let commands: &[DrawCommand] =
@@ -1794,14 +2412,14 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
         )
     };
     let atlas: &GlyphAtlas = unsafe { &*(job.atlas_ptr as *const GlyphAtlas) };
-    let scrim_luts: Option<&RgbaLutQuad> = if job.scrim_luts_ptr != 0 {
-        Some(unsafe { &*(job.scrim_luts_ptr as *const RgbaLutQuad) })
+    let scrim_luts: Option<&[[u8; 256]; 4]> = if job.scrim_luts_ptr != 0 {
+        Some(unsafe { &*(job.scrim_luts_ptr as *const [[u8; 256]; 4]) })
     } else {
         None
     };
     let mut local_shaded: usize = 0;
     loop {
-        let idx: usize = job.next_idx.fetch_add(1, Ordering::AcqRel);
+        let idx: usize = job.next_idx.value.fetch_add(1, Ordering::AcqRel);
         if idx >= tasks.len() {
             break;
         }
@@ -1834,12 +2452,20 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             &mut band,
             commands,
             prepped,
-            (positioned_glyphs, caret_rects, rounded_clips, corner_masks),
+            BandAuxSlices {
+                positioned_glyphs,
+                caret_rects,
+                rounded_clips,
+                corner_masks,
+            },
             atlas,
             (job.scale, job.aa),
         );
     }
     if local_shaded > 0 {
-        let _: usize = job.total_shaded.fetch_add(local_shaded, Ordering::AcqRel);
+        let _: usize = job
+            .total_shaded
+            .value
+            .fetch_add(local_shaded, Ordering::AcqRel);
     }
 }

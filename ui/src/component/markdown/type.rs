@@ -1,7 +1,4 @@
 use super::*;
 
-/// Shared string callback type used for Markdown hyperlinks and code-block Copy actions.
+/// Shared string callback type used for Markdown, Mermaid, and documentation navigation actions.
 pub type MarkdownStrCallback = Rc<dyn Fn(&str)>;
-
-/// Shared task-checkbox toggle callback receiving `(item_index, next_checked)`.
-pub type MarkdownTaskCallback = Rc<dyn Fn(usize, bool)>;

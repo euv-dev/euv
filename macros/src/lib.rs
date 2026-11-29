@@ -1,9 +1,10 @@
 //! euv-macros
 //!
 //! Zero-overhead native procedural macros for the cross-platform euv UI framework,
-//! compiling declarative `view!`, `style!`, `design_tokens!`, `watch!`, `computed!`,
-//! `state!`, `#[state_store]`, and `#[euv]` directly into arena scene graph operations
-//! with span-preserving IDE completion and actionable compile-time diagnostics.
+//! compiling declarative `view!`, `style!`, `var!`, `watch!`, `computed!`,
+//! `state!`, `#[store]`, `#[component]`, `#[event]`, `emit!`, `on!`, and `#[euv]`
+//! directly into arena scene graph operations with span-preserving IDE completion
+//! and actionable compile-time diagnostics.
 
 mod component;
 mod diagnostic;
@@ -128,19 +129,31 @@ pub fn style(input: TokenStream) -> TokenStream {
     expand_style(parsed).into()
 }
 
-/// Compile-time design token macro generating span-preserving typed `const` items.
+/// Compile-time design token variable macro generating span-preserving typed `const` items.
+///
+/// ```
+/// use euv::*;
+///
+/// var! {
+///     const ACCENT_HEX: u32 = 0x2563EB;
+///     pub const SPACING_BASE: f32 = 8.0;
+/// }
+///
+/// assert_eq!(ACCENT_HEX, 0x2563EB);
+/// assert!((SPACING_BASE - 8.0).abs() < f32::EPSILON);
+/// ```
 ///
 /// # Arguments
 ///
-/// - `TokenStream` - Design token definition entries.
+/// - `TokenStream` - Typed constant variable definition entries.
 ///
 /// # Returns
 ///
-/// - `TokenStream` - Expanded constant declarations.
+/// - `TokenStream` - Expanded `#vis const #name: #ty = #value;` constant declarations.
 #[proc_macro]
-pub fn design_tokens(input: TokenStream) -> TokenStream {
+pub fn var(input: TokenStream) -> TokenStream {
     let parsed: DesignTokenBlockInput = parse_macro_input!(input as DesignTokenBlockInput);
-    expand_design_tokens(parsed).into()
+    expand_var(parsed).into()
 }
 
 /// Ergonomic reactive side-effect macro watching one or more signals or a global state type.
@@ -224,7 +237,24 @@ pub fn emit(input: TokenStream) -> TokenStream {
     expand_emit(expr).into()
 }
 
-/// Subscribes a scope-owned listener to a typed cross-component custom event (`on_event!(MyEvent => |ev| { ... })`).
+/// Subscribes a scope-owned listener to a typed cross-component custom event (`on!(MyEvent => |ev| { ... })`).
+///
+/// ```
+/// use euv::*;
+///
+/// #[event]
+/// struct PingEvent {
+///     seq: u32,
+/// }
+///
+/// reset_reactive_runtime();
+/// let received: Signal<u32> = Signal::new(0);
+/// let _sub: Effect = on!(PingEvent => move |ev: &PingEvent| {
+///     let _: bool = received.set(ev.seq);
+/// });
+/// emit!(PingEvent { seq: 7 });
+/// assert_eq!(received.get_untracked(), 7);
+/// ```
 ///
 /// # Arguments
 ///
@@ -234,12 +264,28 @@ pub fn emit(input: TokenStream) -> TokenStream {
 ///
 /// - `TokenStream` - Expanded `::euv::EventBus::on::<EventType, _>(handler)` returning `::euv::Effect`.
 #[proc_macro]
-pub fn on_event(input: TokenStream) -> TokenStream {
+pub fn on(input: TokenStream) -> TokenStream {
     let parsed: OnEventInput = parse_macro_input!(input as OnEventInput);
-    expand_on_event(parsed).into()
+    expand_on(parsed).into()
 }
 
 /// Attribute macro turning a struct into a typed app-wide `GlobalState` store with `.provide()`, `::use_global()`, `::get_global()`, `::set_global()`, `::update_global()`, and `::watch_global()`.
+///
+/// ```
+/// use euv::*;
+///
+/// #[store]
+/// #[derive(Debug, Default, PartialEq)]
+/// struct CounterStore {
+///     count: u32,
+/// }
+///
+/// reset_reactive_runtime();
+/// let sig: Signal<CounterStore> = state!(global CounterStore = CounterStore { count: 2 });
+/// assert_eq!(CounterStore::get_global(), Some(CounterStore { count: 2 }));
+/// let _: bool = CounterStore::update_global(|s: &mut CounterStore| s.count += 3);
+/// assert_eq!(sig.get_untracked().count, 5);
+/// ```
 ///
 /// # Arguments
 ///
@@ -250,9 +296,9 @@ pub fn on_event(input: TokenStream) -> TokenStream {
 ///
 /// - `TokenStream` - Expanded struct plus global state store methods.
 #[proc_macro_attribute]
-pub fn state_store(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn store(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let parsed: ItemStruct = parse_macro_input!(item as ItemStruct);
-    expand_state_store_attr(parsed).into()
+    expand_store_attr(parsed).into()
 }
 
 /// Unified reactive state macro for scoped local state and typed app-wide global state.

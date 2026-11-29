@@ -874,7 +874,7 @@ impl AiAppHooks {
     #[must_use]
     pub(crate) fn read_route(&self) -> Option<String> {
         let Self { route_getter, .. } = self;
-        route_getter.as_ref().map(|f: &AiRouteGetter| f())
+        route_getter.as_ref().map(|f: &Rc<dyn Fn() -> String>| f())
     }
 
     /// Invokes the scheme getter if registered.
@@ -889,7 +889,7 @@ impl AiAppHooks {
     #[must_use]
     pub(crate) fn read_scheme(&self) -> Option<String> {
         let Self { scheme_getter, .. } = self;
-        scheme_getter.as_ref().map(|f: &AiSchemeGetter| f())
+        scheme_getter.as_ref().map(|f: &Rc<dyn Fn() -> String>| f())
     }
 
     /// Invokes the game telemetry getter if registered.
@@ -906,7 +906,9 @@ impl AiAppHooks {
         let Self {
             game_stats_getter, ..
         } = self;
-        game_stats_getter.as_ref().map(|f: &AiGameStatsGetter| f())
+        game_stats_getter
+            .as_ref()
+            .map(|f: &Rc<dyn Fn() -> Value>| f())
     }
 
     /// Executes the registered route navigation hook.
@@ -1700,12 +1702,12 @@ impl AiSchemaProtocol {
     ///
     /// # Returns
     ///
-    /// - `AiIdentityRefs<'a>` - Extended semantic identity tuple.
+    /// - `[Option<&'a str>; 5]` - Extended semantic identity `[stable_key, test_id, component_key, row_key, source_location]`.
     #[must_use]
     fn resolve_extended_identity_refs<'a>(
         raw_key: Option<&'a str>,
         a11y_opt: Option<&'a A11yProps>,
-    ) -> AiIdentityRefs<'a> {
+    ) -> [Option<&'a str>; 5] {
         let clean_key: Option<&'a str> = raw_key.map(str::trim).filter(|s: &&str| !s.is_empty());
         let hint_str: Option<&'a str> = a11y_opt
             .map(|a: &'a A11yProps| a.get_hint().trim())
@@ -1736,7 +1738,7 @@ impl AiSchemaProtocol {
             .map(|a: &'a A11yProps| a.get_label().trim())
             .filter(|s: &&str| !s.is_empty());
         let stable_key: Option<&'a str> = clean_key.or(hint_key).or(hint_test_id).or(a11y_label);
-        (stable_key, test_id, component_key, row_key, source_location)
+        [stable_key, test_id, component_key, row_key, source_location]
     }
 
     /// Extracts borrowed `(stable_key, test_id)` slices from optional explicit node key and `A11yProps` with zero allocation.
@@ -1754,7 +1756,7 @@ impl AiSchemaProtocol {
         raw_key: Option<&'a str>,
         a11y_opt: Option<&'a A11yProps>,
     ) -> (Option<&'a str>, Option<&'a str>) {
-        let (stable_key, test_id, _, _, _): AiIdentityRefs<'a> =
+        let [stable_key, test_id, _, _, _]: [Option<&'a str>; 5] =
             Self::resolve_extended_identity_refs(raw_key, a11y_opt);
         (stable_key, test_id)
     }
@@ -1768,21 +1770,21 @@ impl AiSchemaProtocol {
     ///
     /// # Returns
     ///
-    /// - `AiIdentityOwned` - Owned `(stable_key, test_id, component_key, row_key, source_location)`.
+    /// - `[Option<String>; 5]` - Owned `[stable_key, test_id, component_key, row_key, source_location]`.
     #[must_use]
     fn resolve_extended_identity(
         raw_key: Option<&str>,
         a11y_opt: Option<&A11yProps>,
-    ) -> AiIdentityOwned {
-        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityRefs<'_> =
+    ) -> [Option<String>; 5] {
+        let [stable_key, test_id, component_key, row_key, source_location]: [Option<&str>; 5] =
             Self::resolve_extended_identity_refs(raw_key, a11y_opt);
-        (
+        [
             stable_key.map(str::to_string),
             test_id.map(str::to_string),
             component_key.map(str::to_string),
             row_key.map(str::to_string),
             source_location.map(str::to_string),
-        )
+        ]
     }
 
     /// Collects non-empty reconciliation keys from all live scene nodes into an index map.
@@ -1873,7 +1875,7 @@ impl AiSchemaProtocol {
                 }
             }
             NodeKind::ScrollView => ROLE_SCROLL_CONTAINER,
-            NodeKind::Canvas => ROLE_CANVAS,
+            NodeKind::Canvas(_) => ROLE_CANVAS,
             NodeKind::Portal => ROLE_DIALOG,
             NodeKind::Image(_) => ROLE_IMAGE,
             NodeKind::View | NodeKind::Fragment => {
@@ -1903,7 +1905,7 @@ impl AiSchemaProtocol {
             NodeKind::Input(_) => KIND_INPUT,
             NodeKind::Image(_) => KIND_IMAGE,
             NodeKind::ScrollView => KIND_SCROLL_VIEW,
-            NodeKind::Canvas => KIND_CANVAS,
+            NodeKind::Canvas(_) => KIND_CANVAS,
             NodeKind::Portal => KIND_PORTAL,
             NodeKind::Fragment => KIND_FRAGMENT,
         }
@@ -2100,7 +2102,7 @@ impl AiSchemaProtocol {
             .filter(|s: &&str| !s.is_empty())
             .map(str::to_string);
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
-        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityOwned =
+        let [stable_key, test_id, component_key, row_key, source_location]: [Option<String>; 5] =
             Self::resolve_extended_identity(raw_key, a11y_opt);
         let sensitive: bool =
             Self::is_sensitive_node(node, raw_key, test_id.as_deref(), a11y_label_ref);
@@ -2150,7 +2152,7 @@ impl AiSchemaProtocol {
             }
             NodeKind::Image(_) => (KIND_IMAGE, None, None, None),
             NodeKind::ScrollView => (KIND_SCROLL_VIEW, None, None, None),
-            NodeKind::Canvas => (KIND_CANVAS, None, None, None),
+            NodeKind::Canvas(_) => (KIND_CANVAS, None, None, None),
             NodeKind::Portal => (KIND_PORTAL, None, None, None),
             NodeKind::Fragment => (KIND_FRAGMENT, None, None, None),
         };
@@ -2173,13 +2175,14 @@ impl AiSchemaProtocol {
         };
         let can_descend: bool =
             include_children && max_depth.map(|limit: usize| depth < limit).unwrap_or(true);
+        let child_count: usize = tree.child_count(node_id);
         let mut children: Vec<AiLayoutNode> = if can_descend {
-            Vec::with_capacity(node.get_children().len())
+            Vec::with_capacity(child_count)
         } else {
             Vec::new()
         };
         if can_descend {
-            for child_id in node.get_children().iter().copied() {
+            for child_id in tree.children_iter(node_id) {
                 if let Some(child_node) = Self::build_layout_node_inner(
                     tree,
                     keys,
@@ -2258,7 +2261,7 @@ impl AiSchemaProtocol {
         let virtual_list: Option<AiVirtualListMeta> =
             node.virtual_scroll_metrics()
                 .map(|(v_scroll, v_total): (f32, f32)| {
-                    AiVirtualListMeta::new(v_scroll, v_total, node.get_children().len())
+                    AiVirtualListMeta::new(v_scroll, v_total, child_count)
                 });
         let style_summary: AiStyleSummary = AiStyleSummary {
             display: Self::display_label(layout.get_display()).to_string(),
@@ -2435,12 +2438,12 @@ impl AiSchemaProtocol {
                 stable_key == Some(expected.as_str())
             }
             UiSelector::ByComponentKey(expected) => {
-                let (_, _, comp_key, _, _): AiIdentityRefs<'_> =
+                let [_, _, comp_key, _, _]: [Option<&str>; 5] =
                     Self::resolve_extended_identity_refs(raw_key, a11y_opt);
                 comp_key == Some(expected.as_str())
             }
             UiSelector::ByRowKey(expected) => {
-                let (_, _, _, row_key, _): AiIdentityRefs<'_> =
+                let [_, _, _, row_key, _]: [Option<&str>; 5] =
                     Self::resolve_extended_identity_refs(raw_key, a11y_opt);
                 row_key == Some(expected.as_str())
             }
@@ -2555,7 +2558,7 @@ impl AiSchemaProtocol {
             } else {
                 eff_clip
             };
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_direct_scene_matches(
                 (tree, keys),
                 selector,
@@ -2614,7 +2617,7 @@ impl AiSchemaProtocol {
                 return true;
             }
         }
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             if Self::has_direct_scene_match(tree, keys, selector, child_id, target_count, found) {
                 return true;
             }
@@ -2813,7 +2816,7 @@ impl AiSchemaProtocol {
             ));
         }
         let is_content_node: bool = match node.get_kind() {
-            NodeKind::Input(_) | NodeKind::Canvas | NodeKind::Image(_) => true,
+            NodeKind::Input(_) | NodeKind::Canvas(_) | NodeKind::Image(_) => true,
             NodeKind::Text(t) => !t.trim().is_empty(),
             _ => false,
         };
@@ -2831,17 +2834,17 @@ impl AiSchemaProtocol {
                 b,
             ));
         }
-        let children: &[NodeId] = node.get_children().as_slice();
-        if children.is_empty() {
+        let child_count: usize = tree.child_count(node_id);
+        if child_count == 0 {
             return;
         }
         let child_scroll: Point = Point::new(
             eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
             eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
         );
-        if children.len() >= 2 {
+        if child_count >= 2 {
             let mark: usize = text_scratch.len();
-            for child_id in children.iter().copied() {
+            for child_id in tree.children_iter(node_id) {
                 if let Some(child) = tree.get_node(child_id)
                     && matches!(child.get_kind(), NodeKind::Text(_))
                 {
@@ -2900,7 +2903,7 @@ impl AiSchemaProtocol {
                 && b.get_width() > 0.0
                 && b.right() <= viewport_w + 2.0
                 && b.get_x() >= -2.0);
-        for child_id in children.iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::detect_anomalies_direct(
                 tree,
                 child_id,
@@ -3310,12 +3313,11 @@ impl AiSchemaProtocol {
             AiLayoutState::Measured
         };
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
-        let (stable_key, test_id, component_key, row_key, source_location): AiIdentityOwned =
+        let [stable_key, test_id, component_key, row_key, source_location]: [Option<String>; 5] =
             Self::resolve_extended_identity(raw_key, a11y_opt);
-        let children_indices: Vec<u32> = node
-            .get_children()
-            .iter()
-            .map(|c: &NodeId| c.get_index())
+        let children_indices: Vec<u32> = tree
+            .children_iter(node_id)
+            .map(|c: NodeId| c.get_index())
             .collect();
         out.push(AiLogicalNode {
             node_index: node_id.get_index(),
@@ -3330,7 +3332,7 @@ impl AiSchemaProtocol {
             layout_state,
             children_indices,
         });
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_logical_nodes(
                 tree,
                 keys,
@@ -3468,7 +3470,7 @@ impl AiSchemaProtocol {
             } else {
                 eff_clip
             };
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_paint_nodes(
                 (tree, keys),
                 child_id,
@@ -3587,7 +3589,7 @@ impl AiSchemaProtocol {
             eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
             eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
         );
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_redacted_regions_inner(
                 tree,
                 keys,

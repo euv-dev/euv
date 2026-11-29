@@ -186,7 +186,7 @@ impl DeterministicTextMeasurer {
             && char_count > 2
         {
             let dot_w: f32 = Self::ascii_advance(
-                b'.',
+                ASCII_DOT_BYTE,
                 is_mono,
                 font_size,
                 bold_factor,
@@ -783,7 +783,7 @@ impl DeterministicTextMeasurer {
                 f32,
             ) = metrics;
             let dot_w: f32 = Self::ascii_advance(
-                b'.',
+                ASCII_DOT_BYTE,
                 is_mono,
                 font_size,
                 bold_factor,
@@ -826,6 +826,63 @@ impl DeterministicTextMeasurer {
             }
         } else {
             lines.push(TextLine::new(raw_line.to_string(), width));
+        }
+    }
+
+    /// Checks with zero heap allocations whether `text` lays out as one unmodified line identical to `measure(text, style, max_width)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Measurer reference.
+    /// - `&'a str` - Input UTF-8 string.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<f32>` - Optional maximum available width constraint.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(&'a str, f32)>` - Exact single line slice and `line_height_px`, or `None` when multi-line wrap or ellipsis truncation is required.
+    #[must_use]
+    pub(crate) fn try_single_line<'a>(
+        &self,
+        text: &'a str,
+        style: TextStyle,
+        max_width: Option<f32>,
+    ) -> Option<(&'a str, f32)> {
+        if text.is_empty() || text.as_bytes().contains(&b'\n') {
+            return None;
+        }
+        let line_height_px: f32 = (style.get_font_size() * style.get_line_height()).max(1.0);
+        match style.get_overflow() {
+            TextOverflow::Clip => Some((text, line_height_px)),
+            TextOverflow::Ellipsis => {
+                if let Some(limit) = max_width
+                    && limit > 0.0
+                {
+                    let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) =
+                        Self::style_metrics(style);
+                    let (width, char_count): (f32, usize) =
+                        Self::measure_raw_line_width(text, metrics);
+                    if width > limit + 0.5 && char_count > 2 {
+                        return None;
+                    }
+                }
+                Some((text, line_height_px))
+            }
+            TextOverflow::Wrap => {
+                if let Some(raw_limit) = max_width.filter(|w: &f32| *w > 0.0) {
+                    if text.starts_with(' ') || text.ends_with(' ') {
+                        return None;
+                    }
+                    let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) =
+                        Self::style_metrics(style);
+                    let (width, _): (f32, usize) = Self::measure_raw_line_width(text, metrics);
+                    let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
+                    if width + 1e-3 > limit {
+                        return None;
+                    }
+                }
+                Some((text, line_height_px))
+            }
         }
     }
 }

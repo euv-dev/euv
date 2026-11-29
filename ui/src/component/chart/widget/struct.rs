@@ -41,7 +41,7 @@ pub struct EuvEChart {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_zoom_change: Option<EuvChartZoomCallback>,
+    pub(crate) on_zoom_change: Option<Rc<dyn Fn(f32, f32)>>,
 }
 
 /// Bundled shared handles used to attach pointer, click, drag, and wheel listeners to `EuvEChart`.
@@ -65,7 +65,9 @@ pub(crate) struct ChartPointerWiring {
     /// Optional legend change callback.
     pub(crate) on_legend_change: Option<EuvChartLegendCallback>,
     /// Optional data-zoom change callback.
-    pub(crate) on_zoom_change: Option<EuvChartZoomCallback>,
+    pub(crate) on_zoom_change: Option<Rc<dyn Fn(f32, f32)>>,
+    /// Whether `PointerDown` drag handlers should be attached (enabled only when DataZoom is active).
+    pub(crate) enable_drag: bool,
 }
 
 /// Cached vector `DrawCommand` snapshot reused across identical chart frames.

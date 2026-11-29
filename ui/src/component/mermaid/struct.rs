@@ -1,5 +1,18 @@
 use super::*;
 
+/// Custom Mermaid `classDef` style palette entry applied to flowchart nodes.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct MermaidClassDef {
+    /// Declared class name.
+    pub(crate) name: String,
+    /// Optional fill color expression (`#hex` or named CSS color).
+    pub(crate) fill: Option<String>,
+    /// Optional stroke border color expression.
+    pub(crate) stroke: Option<String>,
+    /// Optional label text color expression.
+    pub(crate) text_color: Option<String>,
+}
+
 /// Single node inside a Mermaid flowchart or state diagram.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct MermaidFlowNode {
@@ -11,8 +24,23 @@ pub struct MermaidFlowNode {
     #[get(type(copy))]
     pub(crate) shape: MermaidNodeShape,
     /// Optional enclosing subgraph index.
-    #[get(skip)]
+    #[get(type(copy))]
     pub(crate) subgraph: Option<usize>,
+    /// Attached Mermaid CSS class names from `:::` or `class` directives.
+    #[new(skip)]
+    pub(crate) classes: Vec<String>,
+    /// Optional custom fill color resolved from `style` or `classDef`.
+    #[new(skip)]
+    pub(crate) fill: Option<String>,
+    /// Optional custom border stroke color resolved from `style` or `classDef`.
+    #[new(skip)]
+    pub(crate) stroke: Option<String>,
+    /// Optional custom text foreground color resolved from `style` or `classDef`.
+    #[new(skip)]
+    pub(crate) text_color: Option<String>,
+    /// Optional click directive target URL or callback name.
+    #[new(skip)]
+    pub(crate) click_url: Option<String>,
 }
 
 /// Directed or undirected edge connecting two flowchart/state nodes.
@@ -29,11 +57,21 @@ pub struct MermaidFlowEdge {
     pub(crate) style: MermaidEdgeStyle,
 }
 
-/// Named subgraph group box enclosing a subset of flowchart nodes.
+/// Named subgraph group box enclosing a subset of flowchart or composite state nodes.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct MermaidSubgraph {
     /// Visible subgraph title.
     pub(crate) title: String,
+    /// Optional subgraph identifier used for references.
+    #[new(skip)]
+    pub(crate) id: String,
+    /// Optional enclosing parent subgraph index for nested subgraphs.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) parent: Option<usize>,
+    /// Optional inner layout direction override (`direction LR`, `direction TD`, etc.).
+    #[new(skip)]
+    pub(crate) direction: Option<MermaidFlowDirection>,
 }
 
 /// Parsed Mermaid flowchart or state graph.
@@ -46,8 +84,55 @@ pub struct MermaidFlowchart {
     pub(crate) nodes: Vec<MermaidFlowNode>,
     /// Ordered connectors.
     pub(crate) edges: Vec<MermaidFlowEdge>,
-    /// Named subgraph frames.
+    /// Named subgraph frames (including nested subgraphs).
     pub(crate) subgraphs: Vec<MermaidSubgraph>,
+    /// Declared `classDef` style definitions.
+    pub(crate) class_defs: Vec<MermaidClassDef>,
+}
+
+/// Active execution bar along a participant lifeline in a `sequenceDiagram`.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct MermaidSeqActivation {
+    /// Participant column index.
+    #[get(type(copy))]
+    pub(crate) participant_idx: usize,
+    /// Starting message row index.
+    #[get(type(copy))]
+    pub(crate) start_row: usize,
+    /// Ending message row index (inclusive).
+    #[get(type(copy))]
+    pub(crate) end_row: usize,
+}
+
+/// Branch separator row (`else`, `and`, `option`) inside a `MermaidSeqBlock`.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct MermaidSeqBlockDivider {
+    /// Message row index where the divider splits the block.
+    #[get(type(copy))]
+    pub(crate) row_idx: usize,
+    /// Optional branch condition label.
+    pub(crate) label: String,
+}
+
+/// Framed control-flow block (`loop`, `alt`, `opt`, `par`, `critical`, `break`, `rect`) in a `sequenceDiagram`.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct MermaidSeqBlock {
+    /// Fragment block kind.
+    #[get(type(copy))]
+    pub(crate) kind: MermaidSeqBlockKind,
+    /// Fragment header caption.
+    pub(crate) label: String,
+    /// First message row index inside this block.
+    #[get(type(copy))]
+    pub(crate) start_row: usize,
+    /// Last message row index inside this block (inclusive).
+    #[get(type(copy))]
+    pub(crate) end_row: usize,
+    /// Nesting depth (`0` = outermost).
+    #[get(type(copy))]
+    pub(crate) depth: usize,
+    /// Internal `else` / `and` / `option` divider rows.
+    pub(crate) dividers: Vec<MermaidSeqBlockDivider>,
 }
 
 /// Single message or note step inside a Mermaid `sequenceDiagram`.
@@ -61,21 +146,34 @@ pub struct MermaidSequenceMessage {
     pub(crate) to_idx: usize,
     /// Message label or note copy.
     pub(crate) text: String,
-    /// Connector style (`Solid` or `Dashed`).
+    /// Connector style (`Solid`, `Dashed`, `OpenArrow`, `CrossArrow`, `AsyncArrow`, etc.).
     #[get(type(copy))]
     pub(crate) style: MermaidEdgeStyle,
-    /// When `true`, renders as a callout note spanning `from_idx..=to_idx`.
+    /// When `true`, renders as a callout note anchored to `from_idx..=to_idx`.
     #[get(type(copy))]
     pub(crate) is_note: bool,
+    /// Placement rule for sequence notes (`Over`, `LeftOf`, `RightOf`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) note_placement: MermaidSeqNotePlacement,
 }
 
-/// Parsed Mermaid `sequenceDiagram` with ordered participants and message rows.
+/// Parsed Mermaid `sequenceDiagram` with ordered participants, actor markers, autonumbering, activations, and nested control blocks.
 #[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
 pub struct MermaidSequence {
     /// Ordered participant `(id, display_label)` entries.
     pub(crate) participants: Vec<(String, String)>,
     /// Ordered chronological message/note steps.
     pub(crate) messages: Vec<MermaidSequenceMessage>,
+    /// Parallel flags indicating whether each participant is an `actor` (`true`) or box (`false`).
+    pub(crate) actor_flags: Vec<bool>,
+    /// Whether `autonumber` prefixes message labels sequentially.
+    #[get(type(copy))]
+    pub(crate) autonumber: bool,
+    /// Recorded lifeline activation spans.
+    pub(crate) activations: Vec<MermaidSeqActivation>,
+    /// Recorded nested control-flow fragment boxes.
+    pub(crate) blocks: Vec<MermaidSeqBlock>,
 }
 
 /// Single class entity inside a Mermaid `classDiagram`.
@@ -85,6 +183,9 @@ pub struct MermaidClassBox {
     pub(crate) name: String,
     /// Declared field and method member lines.
     pub(crate) members: Vec<String>,
+    /// Optional UML stereotype annotation (for example `<<interface>>`, `<<abstract>>`, `<<service>>`).
+    #[new(skip)]
+    pub(crate) stereotype: String,
 }
 
 /// Relationship connector between two classes inside a `classDiagram`.
@@ -99,6 +200,10 @@ pub struct MermaidClassRelation {
     /// Dashed or solid connector style.
     #[get(type(copy))]
     pub(crate) style: MermaidEdgeStyle,
+    /// UML marker semantics (`Inheritance`, `Composition`, `Aggregation`, `Dependency`, etc.).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) rel_kind: MermaidClassRelKind,
 }
 
 /// Parsed Mermaid `classDiagram`.
@@ -132,6 +237,10 @@ pub struct MermaidErRelation {
     pub(crate) right_card: String,
     /// Relationship verb label.
     pub(crate) label: String,
+    /// When `true`, renders a non-identifying dashed relationship line (`..`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) dashed: bool,
 }
 
 /// Parsed Mermaid `erDiagram`.
@@ -189,7 +298,107 @@ pub struct MermaidGanttChart {
     pub(crate) tasks: Vec<MermaidGanttTask>,
 }
 
-/// Native vector Mermaid diagram component rendering flowcharts, sequence, state, class, ER, pie, and Gantt charts onto `euv` `canvas` with H+V scrolling and fullscreen inspection.
+/// Single chronological milestone period inside a Mermaid `timeline` diagram.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct MermaidTimelineEvent {
+    /// Optional enclosing section name.
+    pub(crate) section: String,
+    /// Period heading label (e.g. `"2026 Q1"`).
+    pub(crate) period: String,
+    /// Ordered event descriptions within this period.
+    pub(crate) items: Vec<String>,
+}
+
+/// Parsed Mermaid `timeline` diagram.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct MermaidTimeline {
+    /// Optional timeline heading title.
+    pub(crate) title: String,
+    /// Ordered milestone period columns.
+    pub(crate) events: Vec<MermaidTimelineEvent>,
+}
+
+/// Single hierarchical node inside a Mermaid `mindmap` diagram.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct MermaidMindmapNode {
+    /// Visible node caption.
+    pub(crate) label: String,
+    /// Tree indentation depth (`0` = root).
+    #[get(type(copy))]
+    pub(crate) depth: usize,
+    /// Node geometric outline shape.
+    #[get(type(copy))]
+    pub(crate) shape: MermaidNodeShape,
+}
+
+/// Parsed Mermaid `mindmap` hierarchy.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct MermaidMindmap {
+    /// Ordered pre-order mindmap nodes.
+    pub(crate) nodes: Vec<MermaidMindmapNode>,
+}
+
+/// Single bar or line series inside a Mermaid `xychart-beta` diagram.
+#[derive(Clone, Data, Debug, New, PartialEq)]
+pub struct MermaidXySeries {
+    /// `true` for bar series, `false` for line series.
+    #[get(type(copy))]
+    pub(crate) is_bar: bool,
+    /// Ordered numeric data points matching `x_labels`.
+    pub(crate) values: Vec<f32>,
+}
+
+/// Parsed Mermaid `xychart-beta` / `xychart` diagram.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct MermaidXyChart {
+    /// Optional chart title.
+    pub(crate) title: String,
+    /// Categorical X-axis tick labels.
+    pub(crate) x_labels: Vec<String>,
+    /// Optional Y-axis caption.
+    pub(crate) y_label: String,
+    /// Resolved minimum Y-axis scale bound.
+    #[get(type(copy))]
+    pub(crate) y_min: f32,
+    /// Resolved maximum Y-axis scale bound.
+    #[get(type(copy))]
+    pub(crate) y_max: f32,
+    /// Ordered bar and line series.
+    pub(crate) series: Vec<MermaidXySeries>,
+}
+
+/// Single commit node inside a Mermaid `gitGraph` diagram.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct MermaidGitCommit {
+    /// Commit display identifier or short hash.
+    pub(crate) id: String,
+    /// Active branch name where this commit lives.
+    pub(crate) branch: String,
+    /// Zero-based horizontal branch lane index.
+    #[get(type(copy))]
+    pub(crate) lane: usize,
+    /// Optional tag badge attached to this commit.
+    pub(crate) tag: String,
+    /// Optional commit highlight style (`""`, `"HIGHLIGHT"`, `"REVERSE"`).
+    pub(crate) commit_type: String,
+    /// Optional source branch lane index when this commit represents a `merge`.
+    #[get(type(copy))]
+    pub(crate) merge_from_lane: Option<usize>,
+    /// Optional previous commit index on the same branch or branch point.
+    #[get(type(copy))]
+    pub(crate) parent_idx: Option<usize>,
+}
+
+/// Parsed Mermaid `gitGraph` commit and branch topology.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct MermaidGitGraph {
+    /// Ordered branch names (index = lane).
+    pub(crate) branches: Vec<String>,
+    /// Ordered commit history steps.
+    pub(crate) commits: Vec<MermaidGitCommit>,
+}
+
+/// Native vector Mermaid diagram component rendering flowcharts, sequence, state, class, ER, pie, Gantt, timeline, mindmap, XY chart, and gitGraph diagrams onto `euv` `canvas` with H+V scrolling and fullscreen inspection.
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMermaid {
     /// Raw Mermaid diagram source text.
@@ -208,4 +417,16 @@ pub struct EuvMermaid {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_copy: Option<MarkdownStrCallback>,
+}
+
+/// Cached scaled fullscreen display-list entry keyed by `(bounds, tokens, zoom_bits)`.
+pub(crate) struct MermaidModalPaintEntry {
+    /// Logical canvas bounds when cached.
+    pub(crate) bounds: Rect,
+    /// Active theme tokens when cached.
+    pub(crate) tokens: ThemeTokens,
+    /// Zoom factor raw `f32` bits when cached.
+    pub(crate) zoom_bits: u32,
+    /// Cached scaled draw commands.
+    pub(crate) commands: Vec<DrawCommand>,
 }

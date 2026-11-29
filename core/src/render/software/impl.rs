@@ -2,7 +2,6 @@ use super::*;
 
 /// Persistent work-stealing multi-core band pool methods for `BandWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
-/// Inherent implementation of [`BandWorkerPool`].
 impl BandWorkerPool {
     /// Creates a persistent worker pool sized to the host CPU count (clamped to `1..=16` total threads including the caller).
     ///
@@ -23,8 +22,9 @@ impl BandWorkerPool {
         let shared: Arc<BandPoolShared> = Arc::new(BandPoolShared {
             active_job: AtomicUsize::new(0),
             active_workers: AtomicUsize::new(0),
-            caller_parked: AtomicUsize::new(0),
+            spin_limit: AtomicUsize::new(BAND_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed)),
             shutdown: AtomicUsize::new(0),
+            caller_parked: AlignedAtomicUsize::default(),
             caller_lock: Mutex::new(()),
             wake_caller: Condvar::new(),
             slots,
@@ -38,6 +38,8 @@ impl BandWorkerPool {
                 let mut seen_epoch: usize = 0;
                 loop {
                     let mut spins: u32 = 0;
+                    let mut spin_budget: u32 =
+                        shared_clone.spin_limit.load(Ordering::Relaxed) as u32;
                     let job_ptr: usize = loop {
                         let cur_epoch: usize = slot.epoch.load(Ordering::Acquire);
                         if cur_epoch != seen_epoch {
@@ -50,8 +52,12 @@ impl BandWorkerPool {
                         if shared_clone.shutdown.load(Ordering::Acquire) != 0 {
                             return;
                         }
-                        if spins < BAND_WORKER_SPIN_LIMIT {
+                        if spins < spin_budget {
                             spins += 1;
+                            if (spins & 63) == 0 {
+                                spin_budget =
+                                    shared_clone.spin_limit.load(Ordering::Relaxed) as u32;
+                            }
                             spin_loop();
                             continue;
                         }
@@ -86,9 +92,9 @@ impl BandWorkerPool {
                     let job: &BandJob = unsafe { &*(job_ptr as *const BandJob) };
                     run_band_job_loop(job);
                     let expected: usize = shared_clone.active_workers.load(Ordering::Acquire);
-                    let finished: usize = job.workers_done.fetch_add(1, Ordering::SeqCst) + 1;
+                    let finished: usize = job.workers_done.value.fetch_add(1, Ordering::SeqCst) + 1;
                     if finished >= expected
-                        && shared_clone.caller_parked.load(Ordering::SeqCst) != 0
+                        && shared_clone.caller_parked.value.load(Ordering::SeqCst) != 0
                         && let Ok(_guard) = shared_clone.caller_lock.lock()
                     {
                         shared_clone.wake_caller.notify_one();
@@ -201,17 +207,16 @@ impl BandWorkerPool {
         let Self {
             worker_count,
             dispatch_tasks,
-            shared,
             ..
         } = self;
         let (y0, y1, band_count, max_workers): (u32, u32, usize, usize) = band_range;
         let (commands, prepped): (&[DrawCommand], &[PreppedCommand]) = cmd_slices;
-        let (positioned_glyphs, caret_rects, rounded_clips, corner_masks): (
-            &[PositionedGlyph],
-            &[Rect],
-            &[RoundedClipMask],
-            &[CachedCornerMask],
-        ) = aux;
+        let BandAuxSlices {
+            positioned_glyphs,
+            caret_rects,
+            rounded_clips,
+            corner_masks,
+        } = aux;
         let (scale, aa, restore): (f32, AntialiasingMode, BandRestoreSpec<'_>) = render_opts;
         let fb_w: u32 = framebuffer.get_width();
         let fb_h: u32 = framebuffer.get_height();
@@ -285,10 +290,11 @@ impl BandWorkerPool {
             cur_y += chunk_rows;
             cur_byte_off += chunk_len;
         }
-        let scrim_luts_ptr: usize = restore.scrim_luts.map_or(0, |luts: &RgbaLutQuad| {
-            (luts as *const RgbaLutQuad) as usize
+        let scrim_luts_ptr: usize = restore.scrim_luts.map_or(0, |luts: &[[u8; 256]; 4]| {
+            (luts as *const [[u8; 256]; 4]) as usize
         });
         let job: BandJob = BandJob {
+            kind: BandJobKind::RasterBands,
             tasks_ptr: tasks.as_ptr() as usize,
             tasks_len: tasks.len(),
             commands_ptr: commands.as_ptr() as usize,
@@ -307,21 +313,160 @@ impl BandWorkerPool {
             scrim_luts_ptr,
             scale,
             aa,
-            next_idx: AtomicUsize::new(0),
-            workers_done: AtomicUsize::new(0),
-            total_shaded: AtomicUsize::new(0),
+            blur_desc: BlurPassDesc::default(),
+            next_idx: AlignedAtomicUsize::default(),
+            workers_done: AlignedAtomicUsize::default(),
+            total_shaded: AlignedAtomicUsize::default(),
         };
         let dispatch_workers: usize = worker_budget.min(tasks.len().saturating_sub(1));
-        if dispatch_workers == 0 {
+        self.dispatch_job(&job, dispatch_workers)
+    }
+
+    /// Executes one separable sliding-window `BackdropBlur` pass (`BlurHoriz` or `BlurVert`) across `BandWorkerPool`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Worker pool reference.
+    /// - `BandJobKind` - Blur pass variant (`BlurHoriz` or `BlurVert`).
+    /// - `BlurPassDesc` - Shared blur pass strip descriptor.
+    /// - `usize` - Maximum background worker threads to wake for this pass.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total shaded pixels reported by the pass (`0` for `BlurHoriz`).
+    pub(crate) fn execute_blur_pass(
+        &self,
+        kind: BandJobKind,
+        blur_desc: BlurPassDesc,
+        max_workers: usize,
+    ) -> usize {
+        let Self {
+            worker_count,
+            dispatch_tasks,
+            ..
+        } = self;
+        let worker_budget: usize = (*worker_count)
+            .min(max_workers)
+            .min(blur_desc.strip_count.saturating_sub(1));
+        let job: BandJob = BandJob {
+            kind,
+            tasks_ptr: 0,
+            tasks_len: 0,
+            commands_ptr: 0,
+            commands_len: 0,
+            prepped_ptr: 0,
+            prepped_len: 0,
+            glyphs_ptr: 0,
+            glyphs_len: 0,
+            caret_rects_ptr: 0,
+            caret_rects_len: 0,
+            rounded_clips_ptr: 0,
+            rounded_clips_len: 0,
+            corner_masks_ptr: 0,
+            corner_masks_len: 0,
+            atlas_ptr: 0,
+            scrim_luts_ptr: 0,
+            scale: 1.0,
+            aa: AntialiasingMode::None,
+            blur_desc,
+            next_idx: AlignedAtomicUsize::default(),
+            workers_done: AlignedAtomicUsize::default(),
+            total_shaded: AlignedAtomicUsize::default(),
+        };
+        if worker_budget == 0 {
             run_band_job_loop(&job);
-            return job.total_shaded.load(Ordering::Acquire);
+            return job.total_shaded.value.load(Ordering::Acquire);
+        }
+        let Ok(_guard) = dispatch_tasks.try_lock() else {
+            run_band_job_loop(&job);
+            return job.total_shaded.value.load(Ordering::Acquire);
+        };
+        self.dispatch_job(&job, worker_budget)
+    }
+
+    /// Rehashes all dirty `128x16` framebuffer hash tiles in parallel across `BandWorkerPool` in 16-tile (128-byte aligned) chunks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Worker pool reference.
+    /// - `&Framebuffer` - Source RGBA8 framebuffer.
+    /// - `&mut [u64]` - Destination tile hash array.
+    /// - `Option<&[u64]>` - Optional dirty-tile bitset (`None` rehashes all tiles).
+    /// - `u32` - Tile grid width (`w.div_ceil(FB_HASH_TILE_W)`).
+    pub(crate) fn execute_hash_tiles(
+        &self,
+        fb: &Framebuffer,
+        hash_tiles: &mut [u64],
+        dirty_bits: Option<&[u64]>,
+        tiles_x: u32,
+    ) {
+        let total_tiles: usize = hash_tiles.len();
+        let total_chunks: usize = total_tiles.div_ceil(16);
+        let Self {
+            worker_count,
+            dispatch_tasks,
+            ..
+        } = self;
+        let worker_budget: usize = (*worker_count).min(5).min(total_chunks.saturating_sub(1));
+        let job: BandJob = BandJob {
+            kind: BandJobKind::HashTiles,
+            tasks_ptr: (fb as *const Framebuffer) as usize,
+            tasks_len: total_chunks,
+            commands_ptr: hash_tiles.as_mut_ptr() as usize,
+            commands_len: total_tiles,
+            prepped_ptr: dirty_bits.map_or(0, |b: &[u64]| b.as_ptr() as usize),
+            prepped_len: tiles_x as usize,
+            glyphs_ptr: 0,
+            glyphs_len: 0,
+            caret_rects_ptr: 0,
+            caret_rects_len: 0,
+            rounded_clips_ptr: 0,
+            rounded_clips_len: 0,
+            corner_masks_ptr: 0,
+            corner_masks_len: 0,
+            atlas_ptr: 0,
+            scrim_luts_ptr: 0,
+            scale: 1.0,
+            aa: AntialiasingMode::None,
+            blur_desc: BlurPassDesc::default(),
+            next_idx: AlignedAtomicUsize::default(),
+            workers_done: AlignedAtomicUsize::default(),
+            total_shaded: AlignedAtomicUsize::default(),
+        };
+        if worker_budget == 0 {
+            run_band_job_loop(&job);
+            return;
+        }
+        let Ok(_guard) = dispatch_tasks.try_lock() else {
+            run_band_job_loop(&job);
+            return;
+        };
+        let _: usize = self.dispatch_job(&job, worker_budget);
+    }
+
+    /// Publishes `job` to `dispatch_workers` background workers, joins work-stealing on the caller, and awaits completion.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Worker pool reference.
+    /// - `&BandJob` - Stack-pinned job descriptor valid until all workers complete.
+    /// - `usize` - Number of background worker threads to wake.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Accumulated `job.total_shaded` count.
+    fn dispatch_job(&self, job: &BandJob, dispatch_workers: usize) -> usize {
+        let Self { shared, .. } = self;
+        if dispatch_workers == 0 {
+            run_band_job_loop(job);
+            return job.total_shaded.value.load(Ordering::Acquire);
         }
         shared
             .active_workers
             .store(dispatch_workers, Ordering::Relaxed);
         shared
             .active_job
-            .store((&job as *const BandJob) as usize, Ordering::Release);
+            .store((job as *const BandJob) as usize, Ordering::Release);
         let active_slots: &[BandWorkerSlot] = &shared.slots[..dispatch_workers];
         for slot in active_slots.iter() {
             let next_epoch: usize = slot.epoch.load(Ordering::Relaxed).wrapping_add(1);
@@ -334,35 +479,39 @@ impl BandWorkerPool {
                 slot.wake.notify_one();
             }
         }
-        run_band_job_loop(&job);
+        run_band_job_loop(job);
+        let caller_spin_limit: u32 = if shared.spin_limit.load(Ordering::Relaxed) > 0 {
+            BAND_CALLER_SPIN_LIMIT_ACTIVE
+        } else {
+            BAND_CALLER_SPIN_LIMIT_IDLE
+        };
         let mut caller_spins: u32 = 0;
-        while job.workers_done.load(Ordering::Acquire) < dispatch_workers {
-            if caller_spins < BAND_CALLER_SPIN_LIMIT {
+        while job.workers_done.value.load(Ordering::Acquire) < dispatch_workers {
+            if caller_spins < caller_spin_limit {
                 caller_spins += 1;
                 spin_loop();
                 continue;
             }
             if let Ok(mut guard) = shared.caller_lock.lock() {
-                shared.caller_parked.store(1, Ordering::SeqCst);
-                while job.workers_done.load(Ordering::SeqCst) < dispatch_workers {
+                shared.caller_parked.value.store(1, Ordering::SeqCst);
+                while job.workers_done.value.load(Ordering::SeqCst) < dispatch_workers {
                     let Ok(next_guard) = shared.wake_caller.wait(guard) else {
                         break;
                     };
                     guard = next_guard;
                 }
-                shared.caller_parked.store(0, Ordering::SeqCst);
+                shared.caller_parked.value.store(0, Ordering::SeqCst);
             } else {
                 spin_loop();
             }
         }
         shared.active_job.store(0, Ordering::Release);
-        job.total_shaded.load(Ordering::Acquire)
+        job.total_shaded.value.load(Ordering::Acquire)
     }
 }
 
 /// Clean shutdown and thread join when a `BandWorkerPool` instance is dropped.
 #[cfg(not(target_arch = "wasm32"))]
-/// Implements [`Drop`] for [`BandWorkerPool`].
 impl Drop for BandWorkerPool {
     /// Signals all background worker threads to exit and joins every handle.
     ///
@@ -704,6 +853,473 @@ impl TextLayoutCache {
     }
 }
 
+/// Open-addressed relative-offset glyph run cache avoiding per-char `GlyphAtlas` LRU mutation during scrolling.
+impl PositionedGlyphRunCache {
+    /// Clears all cached runs while preserving allocated table and flat-slab capacities.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    pub(crate) fn clear(&mut self) {
+        let Self {
+            slots,
+            glyph_slab,
+            entries,
+            entry_keys,
+            entry_last_used,
+            max_cached_slot,
+            miss_streak,
+            frame_misses,
+            ..
+        } = self;
+        slots.fill(EMPTY_POSITIONED_RUN_SLOT);
+        glyph_slab.clear();
+        entries.clear();
+        entry_keys.clear();
+        entry_last_used.clear();
+        *max_cached_slot = 0;
+        *miss_streak = 0;
+        *frame_misses = 0;
+    }
+
+    /// Updates frame-level miss-streak tracking so streaming virtual-list churn bypasses cache slab writes while static UI stays cached.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    pub(crate) fn begin_frame(&mut self) {
+        let Self {
+            miss_streak,
+            frame_misses,
+            ..
+        } = self;
+        if *frame_misses < 8 {
+            *miss_streak = 0;
+        }
+        *frame_misses = 0;
+    }
+
+    /// Returns `true` when sustained unique-string churn (`>= 64` consecutive misses without a hit) makes direct positioning faster than slab insertion.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Positioned glyph run cache reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when direct streaming bypass is active.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn is_streaming(&self) -> bool {
+        let Self { miss_streak, .. } = self;
+        *miss_streak >= 64
+    }
+
+    /// Records a bypassed streaming cache miss so telemetry and frame-level decay remain exact.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    #[inline(always)]
+    pub(crate) fn record_streaming_miss(&mut self) {
+        let Self {
+            cache_misses,
+            miss_streak,
+            frame_misses,
+            ..
+        } = self;
+        *cache_misses = cache_misses.wrapping_add(1);
+        *miss_streak = miss_streak.saturating_add(1);
+        *frame_misses = frame_misses.saturating_add(1);
+    }
+
+    /// Lazily pre-allocates the fixed flat-slab storage and LRU scratch buffers once so steady-state inserts and evictions allocate zero bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    fn ensure_initialized(&mut self) {
+        let Self {
+            slots,
+            glyph_slab,
+            entries,
+            entry_keys,
+            entry_last_used,
+            evict_keep,
+            evict_slab_scratch,
+            ..
+        } = self;
+        if slots.is_empty() {
+            slots.resize(POSITIONED_RUN_CACHE_SLOTS, EMPTY_POSITIONED_RUN_SLOT);
+            entries.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
+            entry_keys.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
+            entry_last_used.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
+            glyph_slab.reserve_exact(POSITIONED_RUN_GLYPH_SLAB_CAP);
+            evict_keep.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
+            evict_slab_scratch.reserve_exact(POSITIONED_RUN_GLYPH_SLAB_CAP);
+        }
+    }
+
+    /// Invalidates cached runs if `GlyphAtlas` evicted slots, changed font chains, or shrank below cached slot indices.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    /// - `&GlyphAtlas` - Active glyph atlas reference.
+    pub(crate) fn sync_atlas_epoch(&mut self, atlas: &GlyphAtlas) {
+        let evictions: u64 = atlas.get_evictions();
+        let font_rev: u64 = atlas.get_font_chain_revision();
+        let atlas_len: usize = atlas.len();
+        let needs_clear: bool = {
+            let Self {
+                entries,
+                atlas_evictions,
+                font_chain_revision,
+                max_cached_slot,
+                ..
+            } = self;
+            !entries.is_empty()
+                && (*atlas_evictions != evictions
+                    || *font_chain_revision != font_rev
+                    || (*max_cached_slot as usize) >= atlas_len)
+        };
+        if needs_clear {
+            self.clear();
+        }
+        let Self {
+            atlas_evictions,
+            font_chain_revision,
+            ..
+        } = self;
+        *atlas_evictions = evictions;
+        *font_chain_revision = font_rev;
+    }
+
+    /// Returns cumulative telemetry `(hits, misses, cached_entries)` for `PositionedGlyphRunCache`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Cache reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64, usize)` - Tuple `(cache_hits, cache_misses, entry_count)`.
+    #[must_use]
+    pub(crate) fn stats(&self) -> (u64, u64, usize) {
+        let Self {
+            cache_hits,
+            cache_misses,
+            entries,
+            ..
+        } = self;
+        (*cache_hits, *cache_misses, entries.len())
+    }
+
+    /// Computes initial power-of-two probe slot index for `(key_hash, width_bits, phys_scale_milli)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Deterministic text+style FxHash.
+    /// - `u32` - Logical width IEEE-754 bits.
+    /// - `u32` - Quantized physical scale factor in milli-units.
+    /// - `usize` - Power-of-two slot bitmask.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Initial probe index in `0..=mask`.
+    #[inline(always)]
+    #[must_use]
+    fn slot_start(key_hash: u64, width_bits: u32, phys_scale_milli: u32, mask: usize) -> usize {
+        let packed: u64 = (width_bits as u64) | ((phys_scale_milli as u64) << 32);
+        let mixed: u64 = (key_hash ^ packed).wrapping_mul(FX_HASH_K64);
+        ((mixed ^ (mixed >> 32)) as usize) & mask
+    }
+
+    /// Compacts `entries` and `glyph_slab` down to `target_count` entries and `target_glyphs` slab slots with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    /// - `usize` - Maximum entry count to retain after eviction.
+    /// - `usize` - Maximum glyph slab occupancy to retain after eviction.
+    fn compact_lru_to(&mut self, target_count: usize, target_glyphs: usize) {
+        let Self {
+            slots,
+            glyph_slab,
+            entries,
+            entry_keys,
+            entry_last_used,
+            evict_keep,
+            evict_slab_scratch,
+            max_cached_slot,
+            evictions,
+            ..
+        } = self;
+        let count: usize = entries.len();
+        if count == 0 {
+            return;
+        }
+        let mut min_tick: u64 = u64::MAX;
+        let mut max_tick: u64 = 0;
+        for &tick in entry_last_used.iter().take(count) {
+            min_tick = min_tick.min(tick);
+            max_tick = max_tick.max(tick);
+        }
+        let mut cutoff: u64 = max_tick.saturating_sub(target_count as u64);
+        let mut kept_est: usize = 0;
+        let mut kept_glyphs_est: usize = 0;
+        for idx in 0..count {
+            if entry_last_used[idx] > cutoff {
+                kept_est += 1;
+                kept_glyphs_est = kept_glyphs_est.saturating_add(entries[idx].glyph_len as usize);
+            }
+        }
+        if kept_est < target_count / 2 && max_tick > min_tick {
+            let span: u64 = max_tick.saturating_sub(min_tick);
+            cutoff = min_tick.saturating_add((span.saturating_mul(3)) / 4);
+            kept_est = 0;
+            kept_glyphs_est = 0;
+            for idx in 0..count {
+                if entry_last_used[idx] > cutoff {
+                    kept_est += 1;
+                    kept_glyphs_est =
+                        kept_glyphs_est.saturating_add(entries[idx].glyph_len as usize);
+                }
+            }
+        }
+        let _: (usize, usize) = (kept_est, kept_glyphs_est);
+        evict_keep.clear();
+        evict_keep.resize(count, false);
+        let mut kept_count: usize = 0;
+        let mut kept_glyphs: usize = 0;
+        for idx in (0..count).rev() {
+            if entry_last_used[idx] > cutoff {
+                let g_len: usize = entries[idx].glyph_len as usize;
+                if kept_count < target_count && kept_glyphs.saturating_add(g_len) <= target_glyphs {
+                    evict_keep[idx] = true;
+                    kept_count += 1;
+                    kept_glyphs = kept_glyphs.saturating_add(g_len);
+                }
+            }
+        }
+        let evicted_now: usize = count.saturating_sub(kept_count);
+        if evicted_now == 0 {
+            return;
+        }
+        evict_slab_scratch.clear();
+        let mut write_idx: usize = 0;
+        let mut next_max_slot: u32 = 0;
+        for (read_idx, &kept) in evict_keep.iter().enumerate() {
+            if kept {
+                let mut entry: CachedPositionedGlyphRun = entries[read_idx];
+                let old_s: usize = entry.glyph_start as usize;
+                let old_e: usize = old_s.saturating_add(entry.glyph_len as usize);
+                let new_start: u32 = evict_slab_scratch.len() as u32;
+                if old_e <= glyph_slab.len() {
+                    evict_slab_scratch.extend_from_slice(&glyph_slab[old_s..old_e]);
+                }
+                entry.glyph_start = new_start;
+                entries[write_idx] = entry;
+                if write_idx != read_idx {
+                    entry_keys[write_idx] = entry_keys[read_idx];
+                    entry_last_used[write_idx] = entry_last_used[read_idx];
+                }
+                next_max_slot = next_max_slot.max(entry.max_glyph_slot);
+                write_idx += 1;
+            }
+        }
+        entries.truncate(write_idx);
+        entry_keys.truncate(write_idx);
+        entry_last_used.truncate(write_idx);
+        swap(glyph_slab, evict_slab_scratch);
+        evict_slab_scratch.clear();
+        *max_cached_slot = next_max_slot;
+        *evictions = evictions.saturating_add(evicted_now as u64);
+        slots.fill(EMPTY_POSITIONED_RUN_SLOT);
+        if !slots.is_empty() {
+            let mask: usize = slots.len() - 1;
+            for (slot_entry_idx, &(kh, wb, sm)) in entry_keys.iter().enumerate() {
+                let mut idx: usize = Self::slot_start(kh, wb, sm, mask);
+                while slots[idx].entry_idx != u32::MAX {
+                    idx = (idx + 1) & mask;
+                }
+                slots[idx] = PositionedGlyphRunSlot {
+                    key_hash: kh,
+                    width_bits: wb,
+                    phys_scale_milli: sm,
+                    entry_idx: slot_entry_idx as u32,
+                };
+            }
+        }
+    }
+
+    /// Evicts least-recently-used positioned glyph runs at frame boundaries when count or slab usage exceeds configured ceilings.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    pub(crate) fn evict_lru_if_needed(&mut self) {
+        let (count, slab_len): (usize, usize) = {
+            let Self {
+                entries,
+                glyph_slab,
+                ..
+            } = self;
+            (entries.len(), glyph_slab.len())
+        };
+        let slab_trigger: usize =
+            POSITIONED_RUN_GLYPH_SLAB_CAP.saturating_sub(POSITIONED_RUN_MAX_TEXT_LEN);
+        if count < POSITIONED_RUN_CACHE_LIMIT && slab_len <= slab_trigger {
+            return;
+        }
+        let target_count: usize = POSITIONED_RUN_CACHE_LIMIT / 4;
+        let target_glyphs: usize = POSITIONED_RUN_GLYPH_SLAB_CAP / 4;
+        self.compact_lru_to(target_count, target_glyphs);
+    }
+
+    /// Probes the cache for `(key_hash, width_bits, phys_scale_milli)` returning the cached descriptor and flat glyph slice on hit.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    /// - `u64` - Deterministic text+style hash.
+    /// - `u32` - Logical box width bits.
+    /// - `u32` - Quantized physical scale factor in milli-units.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(CachedPositionedGlyphRun, &[PositionedGlyph])>` - Cached descriptor and relative glyph slice if resident.
+    pub(crate) fn lookup(
+        &mut self,
+        key_hash: u64,
+        width_bits: u32,
+        phys_scale_milli: u32,
+    ) -> Option<(CachedPositionedGlyphRun, &[PositionedGlyph])> {
+        let Self {
+            slots,
+            glyph_slab,
+            entries,
+            entry_last_used,
+            lru_clock,
+            cache_hits,
+            miss_streak,
+            ..
+        } = self;
+        if slots.is_empty() {
+            return None;
+        }
+        let mask: usize = slots.len() - 1;
+        let mut idx: usize = Self::slot_start(key_hash, width_bits, phys_scale_milli, mask);
+        loop {
+            let slot: PositionedGlyphRunSlot = slots[idx];
+            if slot.entry_idx == u32::MAX {
+                return None;
+            }
+            if slot.key_hash == key_hash
+                && slot.width_bits == width_bits
+                && slot.phys_scale_milli == phys_scale_milli
+            {
+                *cache_hits = cache_hits.wrapping_add(1);
+                *miss_streak = 0;
+                *lru_clock = lru_clock.wrapping_add(1);
+                if let Some(tick) = entry_last_used.get_mut(slot.entry_idx as usize) {
+                    *tick = *lru_clock;
+                }
+                let run: CachedPositionedGlyphRun = *entries.get(slot.entry_idx as usize)?;
+                let g_s: usize = run.glyph_start as usize;
+                let g_e: usize = g_s.saturating_add(run.glyph_len as usize);
+                let slice: &[PositionedGlyph] = glyph_slab.get(g_s..g_e)?;
+                return Some((run, slice));
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Populates a new relative glyph run directly inside `glyph_slab` with zero heap allocations and returns its descriptor and slice.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable positioned glyph run cache.
+    /// - `(u64, u32, u32)` - Tuple `(key_hash, width_bits, phys_scale_milli)`.
+    /// - `usize` - Upper-bound glyph count needed for this run (bounded by `POSITIONED_RUN_MAX_TEXT_LEN`).
+    /// - `F` - Builder appending relative `PositionedGlyph` entries directly into `glyph_slab` and returning `(has_fractional_x, max_glyph_slot)`.
+    ///
+    /// # Returns
+    ///
+    /// - `(CachedPositionedGlyphRun, &[PositionedGlyph])` - Inserted descriptor and borrowed relative glyph slice.
+    pub(crate) fn insert_with<F>(
+        &mut self,
+        key: (u64, u32, u32),
+        max_glyphs: usize,
+        build_fn: F,
+    ) -> (CachedPositionedGlyphRun, &[PositionedGlyph])
+    where
+        F: FnOnce(&mut Vec<PositionedGlyph>) -> (bool, u32),
+    {
+        self.ensure_initialized();
+        let needs_evict: bool = {
+            let Self {
+                entries,
+                glyph_slab,
+                ..
+            } = self;
+            entries.len() >= POSITIONED_RUN_CACHE_LIMIT
+                || glyph_slab.len().saturating_add(max_glyphs) > POSITIONED_RUN_GLYPH_SLAB_CAP
+        };
+        if needs_evict {
+            let target_count: usize = POSITIONED_RUN_CACHE_LIMIT / 4;
+            let target_glyphs: usize = POSITIONED_RUN_GLYPH_SLAB_CAP
+                .saturating_sub(max_glyphs.max(POSITIONED_RUN_MAX_TEXT_LEN))
+                .min(POSITIONED_RUN_GLYPH_SLAB_CAP / 4);
+            self.compact_lru_to(target_count, target_glyphs);
+        }
+        let (key_hash, width_bits, phys_scale_milli): (u64, u32, u32) = key;
+        let Self {
+            slots,
+            glyph_slab,
+            entries,
+            entry_keys,
+            entry_last_used,
+            lru_clock,
+            max_cached_slot,
+            cache_misses,
+            miss_streak,
+            frame_misses,
+            ..
+        } = self;
+        let glyph_start: usize = glyph_slab.len();
+        let (has_fractional_x, max_glyph_slot): (bool, u32) = build_fn(glyph_slab);
+        let glyph_end: usize = glyph_slab.len();
+        let run: CachedPositionedGlyphRun = CachedPositionedGlyphRun {
+            glyph_start: glyph_start as u32,
+            glyph_len: (glyph_end.saturating_sub(glyph_start)) as u32,
+            has_fractional_x,
+            max_glyph_slot,
+        };
+        *cache_misses = cache_misses.wrapping_add(1);
+        *miss_streak = miss_streak.saturating_add(1);
+        *frame_misses = frame_misses.saturating_add(1);
+        *lru_clock = lru_clock.wrapping_add(1);
+        *max_cached_slot = (*max_cached_slot).max(max_glyph_slot);
+        let entry_idx: u32 = entries.len() as u32;
+        entries.push(run);
+        entry_keys.push((key_hash, width_bits, phys_scale_milli));
+        entry_last_used.push(*lru_clock);
+        let mask: usize = slots.len() - 1;
+        let mut idx: usize = Self::slot_start(key_hash, width_bits, phys_scale_milli, mask);
+        while slots[idx].entry_idx != u32::MAX {
+            idx = (idx + 1) & mask;
+        }
+        slots[idx] = PositionedGlyphRunSlot {
+            key_hash,
+            width_bits,
+            phys_scale_milli,
+            entry_idx,
+        };
+        (run, &glyph_slab[glyph_start..glyph_end])
+    }
+}
+
 /// Precomputed rounded-clip corner coverage cache operations for `CornerMaskCache`.
 impl CornerMaskCache {
     /// Returns the number of cached quadrant coverage masks.
@@ -999,14 +1615,62 @@ impl SoftwareRenderer {
         config: RenderConfig,
         font_provider: NativeSystemFont,
     ) -> Self {
+        let allocate_cpu_fb: bool = !config.get_direct_gpu_present() && width > 0 && height > 0;
+        let (
+            framebuffer,
+            text_layout_cache,
+            clip_cap,
+            prepped_cap,
+            rc_cap,
+            glyph_cap,
+            line_cap,
+            caret_cap,
+        ): (
+            Option<Framebuffer>,
+            TextLayoutCache,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+        ) = if allocate_cpu_fb {
+            (
+                Some(Framebuffer::allocate(width, height)),
+                TextLayoutCache::with_capacity(TEXT_LAYOUT_CACHE_SLOTS),
+                16,
+                256,
+                32,
+                2048,
+                64,
+                8,
+            )
+        } else {
+            (None, TextLayoutCache::default(), 0, 0, 0, 0, 0, 0)
+        };
+        let cull_cap: usize = if allocate_cpu_fb { 256 } else { 0 };
+        let sentinel_cap: usize = if allocate_cpu_fb { 32 } else { 0 };
+        let (hash_tile_cap, hash_dirty_cap): (usize, usize) = if allocate_cpu_fb {
+            let tx: usize = width.div_ceil(FB_HASH_TILE_W) as usize;
+            let ty: usize = height.div_ceil(FB_HASH_TILE_H) as usize;
+            let total: usize = tx.saturating_mul(ty);
+            (total, total.div_ceil(64))
+        } else {
+            (0, 0)
+        };
         Self {
-            framebuffer: Framebuffer::allocate(width, height),
+            framebuffer,
             glyph_atlas: GlyphAtlas::default(),
             font_provider,
             measurer: DeterministicTextMeasurer,
-            text_layout_cache: TextLayoutCache::with_capacity(TEXT_LAYOUT_CACHE_SLOTS),
-            clip_stack: Vec::with_capacity(8),
-            rounded_clip_stack: Vec::with_capacity(8),
+            text_layout_cache,
+            positioned_glyph_run_cache: PositionedGlyphRunCache::default(),
+            blur_horiz_scratch: Vec::new(),
+            cull_keep_scratch: Vec::with_capacity(cull_cap),
+            cull_compacted_scratch: Vec::with_capacity(cull_cap),
+            cull_sentinels_scratch: Vec::with_capacity(sentinel_cap),
+            clip_stack: Vec::with_capacity(clip_cap),
+            rounded_clip_stack: Vec::with_capacity(clip_cap),
             antialiasing: config.get_antialiasing(),
             tile_size: config.get_tile_size().max(16),
             base_cache_width: 0,
@@ -1014,17 +1678,17 @@ impl SoftwareRenderer {
             base_cache_hash: 0,
             prev_base_hash: 0,
             base_cache_pixels: Vec::new(),
-            prepped_scratch: Vec::with_capacity(64),
-            rounded_clips_scratch: Vec::with_capacity(16),
-            positioned_glyphs_scratch: Vec::with_capacity(256),
-            line_glyphs_scratch: Vec::with_capacity(64),
-            caret_rects_scratch: Vec::with_capacity(4),
+            prepped_scratch: Vec::with_capacity(prepped_cap),
+            rounded_clips_scratch: Vec::with_capacity(rc_cap),
+            positioned_glyphs_scratch: Vec::with_capacity(glyph_cap),
+            line_glyphs_scratch: Vec::with_capacity(line_cap),
+            caret_rects_scratch: Vec::with_capacity(caret_cap),
             corner_mask_cache: CornerMaskCache::default(),
             prev_portal_bounds: None,
             prev_portal_scrim: None,
             prepped_bounds: None,
             prepped_fg_bounds: None,
-            clip_scope_scratch: Vec::with_capacity(8),
+            clip_scope_scratch: Vec::with_capacity(clip_cap),
             cached_scrim_color: None,
             cached_scrim_luts: None,
             serial_dispatches: 0,
@@ -1034,6 +1698,344 @@ impl SoftwareRenderer {
             adaptive_threshold_override: 0,
             last_serial_us: 0,
             last_parallel_us: 0,
+            rendered_frames: 0,
+            telemetry_enabled: false,
+            high_frequency_active: false,
+            hash_tiles: Vec::with_capacity(hash_tile_cap),
+            hash_dirty_bits: Vec::with_capacity(hash_dirty_cap),
+            hash_tiles_w: 0,
+            hash_tiles_h: 0,
+            hash_tiles_valid: false,
+        }
+    }
+
+    /// Marks every `128x16` hash tile intersecting physical `rect` as dirty for O(dirty_tiles) incremental hashing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable software renderer.
+    /// - `Rect` - Physical pixel rectangle mutated on the current frame.
+    fn mark_hash_dirty_rect(&mut self, rect: Rect) {
+        let Self {
+            hash_dirty_bits,
+            hash_tiles_w,
+            hash_tiles_h,
+            hash_tiles_valid,
+            ..
+        } = self;
+        if !*hash_tiles_valid || *hash_tiles_w == 0 || *hash_tiles_h == 0 {
+            return;
+        }
+        let w: u32 = *hash_tiles_w;
+        let h: u32 = *hash_tiles_h;
+        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(w);
+        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(h);
+        let x1: u32 = (rect.right().ceil().max(0.0) as u32).min(w);
+        let y1: u32 = (rect.bottom().ceil().max(0.0) as u32).min(h);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let tiles_x: u32 = w.div_ceil(FB_HASH_TILE_W);
+        let tx0: u32 = x0 / FB_HASH_TILE_W;
+        let tx1: u32 = (x1 - 1) / FB_HASH_TILE_W;
+        let ty0: u32 = y0 / FB_HASH_TILE_H;
+        let ty1: u32 = (y1 - 1) / FB_HASH_TILE_H;
+        for ty in ty0..=ty1 {
+            let row_base: usize = (ty as usize).saturating_mul(tiles_x as usize);
+            for tx in tx0..=tx1 {
+                let tile_idx: usize = row_base.saturating_add(tx as usize);
+                let word_idx: usize = tile_idx >> 6;
+                let bit_mask: u64 = 1_u64 << (tile_idx & 63);
+                if let Some(word) = hash_dirty_bits.get_mut(word_idx) {
+                    *word |= bit_mask;
+                }
+            }
+        }
+    }
+
+    /// Computes a deterministic framebuffer hash bit-exact with `Framebuffer::fnv1a_hash` by rehashing only tiles dirtied since the previous hash.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable software renderer.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic framebuffer hash bit-exact with `get_framebuffer().fnv1a_hash()`.
+    #[must_use]
+    pub(crate) fn incremental_framebuffer_hash(&mut self) -> u64 {
+        let Self {
+            framebuffer,
+            hash_tiles,
+            hash_dirty_bits,
+            hash_tiles_w,
+            hash_tiles_h,
+            hash_tiles_valid,
+            ..
+        } = self;
+        let Some(fb) = framebuffer.as_ref() else {
+            return EMPTY_FRAMEBUFFER.fnv1a_hash();
+        };
+        let w: u32 = fb.get_width();
+        let h: u32 = fb.get_height();
+        if w == 0 || h == 0 || fb.get_pixels().is_empty() {
+            *hash_tiles_valid = false;
+            return fb.fnv1a_hash();
+        }
+        let tiles_x: u32 = w.div_ceil(FB_HASH_TILE_W);
+        let tiles_y: u32 = h.div_ceil(FB_HASH_TILE_H);
+        let total_tiles: usize = (tiles_x as usize).saturating_mul(tiles_y as usize);
+        if !*hash_tiles_valid
+            || *hash_tiles_w != w
+            || *hash_tiles_h != h
+            || hash_tiles.len() != total_tiles
+        {
+            hash_tiles.resize(total_tiles, 0);
+            let dirty_words: usize = total_tiles.div_ceil(64);
+            hash_dirty_bits.clear();
+            hash_dirty_bits.resize(dirty_words, 0);
+            #[cfg(not(target_arch = "wasm32"))]
+            let hashed_parallel: bool = if total_tiles >= 256
+                && BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY
+                && let Some(pool) = BAND_WORKER_POOL.get()
+            {
+                pool.execute_hash_tiles(fb, hash_tiles.as_mut_slice(), None, tiles_x);
+                true
+            } else {
+                false
+            };
+            #[cfg(target_arch = "wasm32")]
+            let hashed_parallel: bool = false;
+            if !hashed_parallel {
+                let mut idx: usize = 0;
+                for ty in 0..tiles_y {
+                    for tx in 0..tiles_x {
+                        hash_tiles[idx] = fb.hash_tile_fnv1a(tx, ty);
+                        idx += 1;
+                    }
+                }
+            }
+            *hash_tiles_w = w;
+            *hash_tiles_h = h;
+            *hash_tiles_valid = true;
+            return Framebuffer::fold_tile_hashes(w, h, hash_tiles.as_slice());
+        }
+        let mut dirty_tile_count: usize = 0;
+        for &word in hash_dirty_bits.iter() {
+            dirty_tile_count = dirty_tile_count.saturating_add(word.count_ones() as usize);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if dirty_tile_count >= 256
+            && BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY
+            && let Some(pool) = BAND_WORKER_POOL.get()
+        {
+            pool.execute_hash_tiles(
+                fb,
+                hash_tiles.as_mut_slice(),
+                Some(hash_dirty_bits.as_slice()),
+                tiles_x,
+            );
+            hash_dirty_bits.fill(0);
+            return Framebuffer::fold_tile_hashes(w, h, hash_tiles.as_slice());
+        }
+        for (word_idx, word_ref) in hash_dirty_bits.iter_mut().enumerate() {
+            let mut word: u64 = *word_ref;
+            if word == 0 {
+                continue;
+            }
+            *word_ref = 0;
+            let base_tile: usize = word_idx << 6;
+            while word != 0 {
+                let bit: usize = word.trailing_zeros() as usize;
+                word &= word - 1;
+                let tile_idx: usize = base_tile.saturating_add(bit);
+                if tile_idx < total_tiles {
+                    let ty: u32 = (tile_idx / (tiles_x as usize)) as u32;
+                    let tx: u32 = (tile_idx % (tiles_x as usize)) as u32;
+                    hash_tiles[tile_idx] = fb.hash_tile_fnv1a(tx, ty);
+                }
+            }
+        }
+        Framebuffer::fold_tile_hashes(w, h, hash_tiles.as_slice())
+    }
+
+    /// Returns a reference to the resident RGBA8 framebuffer, or a zero-sized empty sentinel when unallocated.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Software renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Framebuffer` - Resident framebuffer or zero-byte empty sentinel.
+    #[must_use]
+    pub fn get_framebuffer(&self) -> &Framebuffer {
+        self.framebuffer.as_ref().unwrap_or(&EMPTY_FRAMEBUFFER)
+    }
+
+    /// Returns the resident RGBA8 framebuffer if allocated, or `None` when GPU direct-draw skips CPU framebuffer allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Software renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Framebuffer>` - Resident framebuffer reference, if present.
+    #[must_use]
+    pub fn framebuffer_opt(&self) -> Option<&Framebuffer> {
+        let Self { framebuffer, .. } = self;
+        framebuffer.as_ref()
+    }
+
+    /// Returns total allocated CPU framebuffer bytes currently held by this software renderer (`0` when unallocated).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Software renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Allocated CPU RGBA8 framebuffer byte count.
+    #[must_use]
+    pub fn allocated_framebuffer_bytes(&self) -> usize {
+        let Self { framebuffer, .. } = self;
+        framebuffer.as_ref().map_or(0, Framebuffer::allocated_bytes)
+    }
+
+    /// Releases the resident CPU RGBA8 framebuffer and cached portal backdrop bytes to reclaim host RAM in GPU direct-draw mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable software renderer.
+    pub fn release_framebuffer(&mut self) {
+        let Self {
+            framebuffer,
+            base_cache_width,
+            base_cache_height,
+            base_cache_hash,
+            prev_base_hash,
+            base_cache_pixels,
+            prev_portal_bounds,
+            prev_portal_scrim,
+            ..
+        } = self;
+        *framebuffer = None;
+        *base_cache_width = 0;
+        *base_cache_height = 0;
+        *base_cache_hash = 0;
+        *prev_base_hash = 0;
+        base_cache_pixels.clear();
+        base_cache_pixels.shrink_to_fit();
+        *prev_portal_bounds = None;
+        *prev_portal_scrim = None;
+    }
+
+    /// Ensures the internal RGBA8 framebuffer is allocated and resized to `width x height`, returning `(&mut Framebuffer, resized)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable software renderer.
+    /// - `u32` - Required physical width in pixels.
+    /// - `u32` - Required physical height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `(&mut Framebuffer, bool)` - Mutable framebuffer reference and whether allocation or resize occurred.
+    pub(crate) fn ensure_framebuffer(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> (&mut Framebuffer, bool) {
+        let Self { framebuffer, .. } = self;
+        let mut resized: bool = false;
+        let fb: &mut Framebuffer = framebuffer.get_or_insert_with(|| {
+            resized = true;
+            Framebuffer::allocate(width, height)
+        });
+        if !resized {
+            resized = fb.resize(width, height);
+        }
+        (fb, resized)
+    }
+
+    /// Replaces the active native/deterministic font provider and invalidates cached positioned glyph runs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable software renderer.
+    /// - `NativeSystemFont` - Replacement font provider.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable renderer for call chaining.
+    pub fn set_font_provider(&mut self, font_provider: NativeSystemFont) -> &mut Self {
+        let Self {
+            font_provider: slot,
+            positioned_glyph_run_cache,
+            ..
+        } = self;
+        *slot = font_provider;
+        positioned_glyph_run_cache.clear();
+        self
+    }
+
+    /// Updates adaptive worker-pool hybrid spin mode (`true` = active animation/scroll ~3072 spins, `false` = immediate 0-spin park).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable software renderer.
+    /// - `bool` - Whether high-frequency animation or scrolling is currently active.
+    pub fn set_high_frequency_active(&mut self, active: bool) {
+        let Self {
+            high_frequency_active,
+            ..
+        } = self;
+        *high_frequency_active = active;
+        set_band_worker_spin_active(active);
+    }
+
+    /// Returns the current persistent horizontal scratch buffer capacity (in RGBA pixels) retained for separable `BackdropBlur`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Software renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Allocated scratch capacity in RGBA pixels.
+    #[must_use]
+    pub fn blur_scratch_capacity(&self) -> usize {
+        self.get_blur_horiz_scratch().capacity()
+    }
+
+    /// Returns cumulative `PositionedGlyphRunCache` telemetry `(hits, misses, cached_entries)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Software renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64, usize)` - Tuple `(cache_hits, cache_misses, entry_count)`.
+    #[must_use]
+    pub fn positioned_glyph_run_cache_stats(&self) -> (u64, u64, usize) {
+        self.get_positioned_glyph_run_cache().stats()
+    }
+
+    /// Records completion of a rendered frame and triggers asynchronous `BandWorkerPool` warm-up strictly after Frame 1.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable software renderer.
+    fn finish_frame_render(&mut self) {
+        let was_first_frame: bool = self.get_rendered_frames() == 0;
+        let Self {
+            rendered_frames, ..
+        } = self;
+        *rendered_frames = rendered_frames.saturating_add(1);
+        if was_first_frame {
+            warm_band_worker_pool_async();
         }
     }
 
@@ -1168,7 +2170,7 @@ impl SoftwareRenderer {
         let phys_w: u32 = ((display_list.get_viewport().get_width() * scale).round() as u32).max(1);
         let phys_h: u32 =
             ((display_list.get_viewport().get_height() * scale).round() as u32).max(1);
-        let resized: bool = self.get_mut_framebuffer().resize(phys_w, phys_h);
+        let (_, resized): (&mut Framebuffer, bool) = self.ensure_framebuffer(phys_w, phys_h);
         if resized {
             self.set_base_cache_hash(0);
             self.set_prev_base_hash(0);
@@ -1176,6 +2178,10 @@ impl SoftwareRenderer {
             self.set_base_cache_height(0);
             self.set_prev_portal_bounds(None);
             self.set_prev_portal_scrim(None);
+            let Self {
+                hash_tiles_valid, ..
+            } = self;
+            *hash_tiles_valid = false;
         }
         let effective_damage: DamageRegion = if resized {
             DamageRegion::full()
@@ -1226,8 +2232,10 @@ impl SoftwareRenderer {
                         (phys_w, phys_h, scale),
                         (false, None, 0),
                     );
+                    self.mark_hash_dirty_rect(sub_clip);
                     total_shaded = total_shaded.saturating_add(shaded);
                 }
+                self.finish_frame_render();
                 return (total_tiles, total_shaded);
             }
         }
@@ -1248,7 +2256,9 @@ impl SoftwareRenderer {
             && root_clip.get_height() >= (phys_h as f32);
         if has_portals && is_full_frame {
             let base_hash: u64 = display_list.base_layer_hash();
-            let fb_len: usize = self.get_framebuffer().get_pixels().len();
+            let fb_len: usize = self
+                .framebuffer_opt()
+                .map_or(0, |fb: &Framebuffer| fb.get_pixels().len());
             let cache_hit: bool = base_hash != 0
                 && self.get_base_cache_hash() == base_hash
                 && self.get_base_cache_width() == phys_w
@@ -1303,6 +2313,7 @@ impl SoftwareRenderer {
                     (full_arr, 1)
                 };
                 if portal_count == 0 {
+                    self.finish_frame_render();
                     return (tiles_updated, 1);
                 }
                 let mut total_portal_shaded: usize = 0;
@@ -1318,10 +2329,12 @@ impl SoftwareRenderer {
                         (phys_w, phys_h, scale),
                         (true, cur_scrim, prepped_start),
                     );
+                    self.mark_hash_dirty_rect(dirty_clip);
                     total_portal_shaded = total_portal_shaded
                         .saturating_add(scrim_shaded)
                         .saturating_add(band_shaded);
                 }
+                self.finish_frame_render();
                 return (tiles_updated, total_portal_shaded.max(1));
             }
             self.prepare_frame_range(display_list, (0, split), root_clip, (phys_w, phys_h, scale));
@@ -1342,14 +2355,16 @@ impl SoftwareRenderer {
                     base_cache_hash,
                     ..
                 } = self;
-                let src_pixels: &[u8] = framebuffer.get_pixels().as_slice();
-                if base_cache_pixels.len() != src_pixels.len() {
-                    base_cache_pixels.resize(src_pixels.len(), 0);
+                if let Some(fb) = framebuffer.as_ref() {
+                    let src_pixels: &[u8] = fb.get_pixels().as_slice();
+                    if base_cache_pixels.len() != src_pixels.len() {
+                        base_cache_pixels.resize(src_pixels.len(), 0);
+                    }
+                    base_cache_pixels.copy_from_slice(src_pixels);
+                    *base_cache_width = phys_w;
+                    *base_cache_height = phys_h;
+                    *base_cache_hash = base_hash;
                 }
-                base_cache_pixels.copy_from_slice(src_pixels);
-                *base_cache_width = phys_w;
-                *base_cache_height = phys_h;
-                *base_cache_hash = base_hash;
             }
             self.prepare_frame_range(
                 display_list,
@@ -1382,6 +2397,11 @@ impl SoftwareRenderer {
                 (phys_w, phys_h, scale),
                 (false, None, 0),
             );
+            let Self {
+                hash_tiles_valid, ..
+            } = self;
+            *hash_tiles_valid = false;
+            self.finish_frame_render();
             return (tiles_updated, base_shaded.saturating_add(portal_shaded));
         }
         if !has_portals {
@@ -1402,10 +2422,381 @@ impl SoftwareRenderer {
             (phys_w, phys_h, scale),
             (false, None, 0),
         );
+        if is_full_frame {
+            let Self {
+                hash_tiles_valid, ..
+            } = self;
+            *hash_tiles_valid = false;
+        } else {
+            self.mark_hash_dirty_rect(root_clip);
+        }
+        self.finish_frame_render();
         (tiles_updated, pixels_shaded)
     }
 
-    /// Executes prepared scratch buffers across horizontal bands with optional dirty-rect backdrop restore, small-damage single-thread fast path, and fused scrim LUT.
+    /// Executes one contiguous non-blur `PreppedCommand` slice across `BandWorkerPool` or serially, gating `Instant::now()` behind `telemetry_enabled`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Framebuffer` - Target mutable RGBA8 framebuffer.
+    /// - `(u32, u32, u32, u32, u32)` - Tuple `(phys_w, clip_x0, clip_y0, clip_x1, clip_y1)`.
+    /// - `(&[DrawCommand], &[PreppedCommand])` - Full display list commands and contiguous prepared slice.
+    /// - `BandAuxSlices<'_>` - Pre-positioned glyphs, caret rects, rounded clips, and cached quadrant masks.
+    /// - `&GlyphAtlas` - Shared read-only glyph atlas.
+    /// - `(f32, AntialiasingMode, BandRestoreSpec<'_>, bool, bool)` - Tuple `(scale, aa, restore_spec, allow_parallel, telemetry_enabled)`.
+    /// - `(&mut u64, &mut u64, &mut usize, usize, &mut u64, &mut u64)` - Dispatch counters and adaptive threshold telemetry.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total shaded pixel count across the slice.
+    fn execute_prepared_slice(
+        framebuffer: &mut Framebuffer,
+        clip_spec: (u32, u32, u32, u32, u32),
+        cmd_slices: (&[DrawCommand], &[PreppedCommand]),
+        aux: BandAuxSlices<'_>,
+        atlas_ref: &GlyphAtlas,
+        render_opts: (f32, AntialiasingMode, BandRestoreSpec<'_>, bool, bool),
+        dispatch_state: (&mut u64, &mut u64, &mut usize, usize, &mut u64, &mut u64),
+    ) -> usize {
+        let (phys_w, clip_x0, clip_y0, clip_x1, clip_y1): (u32, u32, u32, u32, u32) = clip_spec;
+        let (commands, prepped_slice): (&[DrawCommand], &[PreppedCommand]) = cmd_slices;
+        let (scale, aa, restore_spec, allow_parallel, telemetry_enabled): (
+            f32,
+            AntialiasingMode,
+            BandRestoreSpec<'_>,
+            bool,
+            bool,
+        ) = render_opts;
+        let (
+            serial_dispatches,
+            parallel_dispatches,
+            adaptive_parallel_threshold_pixels,
+            adaptive_threshold_override,
+            last_serial_us,
+            last_parallel_us,
+        ): (&mut u64, &mut u64, &mut usize, usize, &mut u64, &mut u64) = dispatch_state;
+        let restore_base_cache: bool = restore_spec.base_pixels.is_some();
+        if prepped_slice.is_empty() && !restore_base_cache {
+            return 0;
+        }
+        let clip_w: u32 = clip_x1.saturating_sub(clip_x0);
+        let clip_h: u32 = clip_y1.saturating_sub(clip_y0);
+        if clip_w == 0 || clip_h == 0 {
+            return 0;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut has_backdrop_blur: bool = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut complexity_bonus: usize = aux.rounded_clips.len().saturating_mul(16_384);
+        #[cfg(not(target_arch = "wasm32"))]
+        for item in prepped_slice.iter() {
+            let idx: usize = item.get_cmd_index();
+            if idx != usize::MAX {
+                match &commands[idx] {
+                    DrawCommand::BackdropBlur { .. } => {
+                        has_backdrop_blur = true;
+                        break;
+                    }
+                    DrawCommand::BoxShadow { .. } => {
+                        complexity_bonus = complexity_bonus.saturating_add(12_288);
+                    }
+                    DrawCommand::TextRun { .. } => {
+                        complexity_bonus = complexity_bonus.saturating_add(4_096);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let pixel_area: usize = (clip_w as usize).saturating_mul(clip_h as usize);
+        #[cfg(not(target_arch = "wasm32"))]
+        let active_min_pixels: usize = if adaptive_threshold_override > 0 {
+            adaptive_threshold_override
+        } else if *adaptive_parallel_threshold_pixels > 0 {
+            *adaptive_parallel_threshold_pixels
+        } else {
+            ADAPTIVE_PARALLEL_DEFAULT_PIXELS
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let many_cmds: bool =
+                prepped_slice.len() >= BAND_DISPATCH_MIN_CMDS || restore_base_cache;
+            let large_area: bool = pixel_area >= BAND_DISPATCH_MIN_PIXELS.saturating_mul(2);
+            let enough_work: bool = many_cmds || large_area;
+            if allow_parallel
+                && !has_backdrop_blur
+                && pixel_area >= active_min_pixels.max(SMALL_DAMAGE_SINGLE_THREAD_PIXELS)
+                && clip_h >= BAND_DISPATCH_MIN_HEIGHT
+                && enough_work
+            {
+                let effective_area: usize = pixel_area.saturating_add(complexity_bonus);
+                if effective_area >= BAND_DISPATCH_MIN_PIXELS.saturating_mul(2)
+                    && let Some(pool) = try_get_ready_band_worker_pool()
+                {
+                    let desired_threads: usize =
+                        (effective_area / BAND_DISPATCH_MIN_PIXELS).clamp(1, pool.total_threads());
+                    let strip_count: usize = (desired_threads.saturating_mul(2))
+                        .min((clip_h / 24) as usize)
+                        .max(1);
+                    if strip_count > 1 && desired_threads > 1 {
+                        *parallel_dispatches = parallel_dispatches.wrapping_add(1);
+                        let t0_opt: Option<Instant> = if telemetry_enabled {
+                            Some(Instant::now())
+                        } else {
+                            None
+                        };
+                        let shaded: usize = pool.execute(
+                            framebuffer,
+                            (
+                                clip_y0,
+                                clip_y1,
+                                strip_count,
+                                desired_threads.saturating_sub(1),
+                            ),
+                            (commands, prepped_slice),
+                            aux,
+                            atlas_ref,
+                            (scale, aa, restore_spec),
+                        );
+                        if let Some(t0) = t0_opt {
+                            let elapsed_us: u64 = t0.elapsed().as_micros() as u64;
+                            *last_parallel_us = elapsed_us;
+                            if adaptive_threshold_override == 0 && elapsed_us < 280 {
+                                let step: usize = (active_min_pixels / 2).max(16_384);
+                                *adaptive_parallel_threshold_pixels = active_min_pixels
+                                    .saturating_add(step)
+                                    .min(ADAPTIVE_PARALLEL_MAX_PIXELS);
+                            }
+                        }
+                        return shaded;
+                    }
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: bool = allow_parallel;
+            let _: bool = telemetry_enabled;
+            let _: &mut u64 = parallel_dispatches;
+            let _: &mut usize = adaptive_parallel_threshold_pixels;
+            let _: usize = adaptive_threshold_override;
+            let _: &mut u64 = last_serial_us;
+            let _: &mut u64 = last_parallel_us;
+        }
+        *serial_dispatches = serial_dispatches.wrapping_add(1);
+        #[cfg(not(target_arch = "wasm32"))]
+        let serial_t0_opt: Option<Instant> = if telemetry_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let row_stride: usize = (phys_w as usize) * 4;
+        let start_byte: usize = (clip_y0 as usize) * row_stride;
+        let end_byte: usize = (clip_y1 as usize) * row_stride;
+        let Some(slice) = framebuffer.get_mut_pixels().get_mut(start_byte..end_byte) else {
+            return 0;
+        };
+        if let Some(src_buf) = restore_spec.base_pixels
+            && let Some(src_slice) = src_buf.get(start_byte..end_byte)
+        {
+            restore_band_strip(
+                slice,
+                src_slice,
+                (
+                    row_stride,
+                    clip_h as usize,
+                    (restore_spec.x0 as usize) * 4,
+                    (restore_spec.x1.saturating_sub(restore_spec.x0) as usize) * 4,
+                ),
+                restore_spec.scrim_luts,
+            );
+        }
+        let mut band: PixelBand<'_> = PixelBand {
+            width: phys_w,
+            y_offset: clip_y0,
+            height: clip_h,
+            pixels: slice,
+        };
+        let shaded_serial: usize = Self::render_band(
+            &mut band,
+            commands,
+            prepped_slice,
+            aux,
+            atlas_ref,
+            (scale, aa),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(serial_t0) = serial_t0_opt {
+            let elapsed_us: u64 = serial_t0.elapsed().as_micros() as u64;
+            *last_serial_us = elapsed_us;
+            if adaptive_threshold_override == 0 && !has_backdrop_blur {
+                if pixel_area >= ADAPTIVE_PARALLEL_MIN_PIXELS && elapsed_us > 900 {
+                    let step: usize = (active_min_pixels / 8).max(4096);
+                    *adaptive_parallel_threshold_pixels = active_min_pixels
+                        .saturating_sub(step)
+                        .max(ADAPTIVE_PARALLEL_MIN_PIXELS);
+                } else if pixel_area >= ADAPTIVE_PARALLEL_MIN_PIXELS && elapsed_us < 220 {
+                    let step: usize = (active_min_pixels / 16).max(2048);
+                    *adaptive_parallel_threshold_pixels = active_min_pixels
+                        .saturating_add(step)
+                        .min(ADAPTIVE_PARALLEL_MAX_PIXELS);
+                }
+            }
+        }
+        shaded_serial
+    }
+
+    /// Executes an unclipped `DrawCommand::BackdropBlur` via a parallel sliding-window separable `O(W*H)` two-pass filter with persistent scratch reuse.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Framebuffer` - Target mutable RGBA8 framebuffer containing previously painted backdrop pixels.
+    /// - `&mut Vec<[u8; 4]>` - Persistent Pass-1 horizontal scratch buffer (zero steady-state allocations).
+    /// - `Rect` - Logical backdrop-blur destination rectangle.
+    /// - `CornerRadius` - Logical corner radii clipping the blurred region.
+    /// - `(f32, f32)` - Tuple `(blur_radius_logical, scale)`.
+    /// - `Rect` - Active physical scissor clip rectangle.
+    /// - `(bool, &mut u64, &mut u64)` - Tuple `(allow_parallel, serial_dispatches, parallel_dispatches)`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of destination pixels updated.
+    fn execute_backdrop_blur_separable(
+        framebuffer: &mut Framebuffer,
+        blur_horiz_scratch: &mut Vec<[u8; 4]>,
+        rect: Rect,
+        radius: CornerRadius,
+        blur_and_scale: (f32, f32),
+        clip: Rect,
+        dispatch_opts: (bool, &mut u64, &mut u64),
+    ) -> usize {
+        let (blur_radius, scale): (f32, f32) = blur_and_scale;
+        let (allow_parallel, serial_dispatches, parallel_dispatches): (bool, &mut u64, &mut u64) =
+            dispatch_opts;
+        let phys_rect: Rect = snap_physical_rect(rect, scale);
+        let phys_radius: CornerRadius = Self::scale_radius(radius, scale);
+        let phys_blur: f32 = (blur_radius * scale).clamp(0.5, 48.0);
+        let Some(vis) = phys_rect.intersect(clip) else {
+            return 0;
+        };
+        let fb_w: u32 = framebuffer.get_width();
+        let fb_h: u32 = framebuffer.get_height();
+        let x0: u32 = (vis.get_x().floor().max(0.0) as u32).min(fb_w);
+        let x1: u32 = (vis.right().ceil().max(0.0) as u32).clamp(x0, fb_w);
+        let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(fb_h);
+        let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).clamp(y0, fb_h);
+        if x0 >= x1 || y0 >= y1 {
+            return 0;
+        }
+        let rad: u32 = (phys_blur * 0.5).round().clamp(1.0, 24.0) as u32;
+        let sx0: u32 = x0.saturating_sub(rad);
+        let sx1: u32 = x1.saturating_add(rad).min(fb_w);
+        let sy0: u32 = y0.saturating_sub(rad);
+        let sy1: u32 = y1.saturating_add(rad).min(fb_h);
+        let sw: u32 = sx1.saturating_sub(sx0);
+        let sh: u32 = sy1.saturating_sub(sy0);
+        let needed: usize = (sw as usize).saturating_mul(sh as usize);
+        if needed == 0 {
+            return 0;
+        }
+        if blur_horiz_scratch.len() < needed {
+            blur_horiz_scratch.resize(needed, [0, 0, 0, 0]);
+        }
+        let fb_pixels: &mut [u8] = framebuffer.get_mut_pixels().as_mut_slice();
+        let desc: BlurPassDesc = BlurPassDesc {
+            #[cfg(not(target_arch = "wasm32"))]
+            fb_ptr: fb_pixels.as_mut_ptr() as usize,
+            #[cfg(not(target_arch = "wasm32"))]
+            fb_len: fb_pixels.len(),
+            fb_w,
+            #[cfg(not(target_arch = "wasm32"))]
+            horiz_ptr: blur_horiz_scratch.as_mut_ptr() as usize,
+            #[cfg(not(target_arch = "wasm32"))]
+            horiz_len: needed,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            x0,
+            x1,
+            y0,
+            y1,
+            rad,
+            inv_win_q24: blur_inv_window_q24(rad),
+            has_radius: phys_radius.max_radius() > 0.25,
+            rect: phys_rect,
+            radius: phys_radius,
+            #[cfg(not(target_arch = "wasm32"))]
+            strip_count: 1,
+            #[cfg(not(target_arch = "wasm32"))]
+            strip_rows: 1,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let blur_h: u32 = y1.saturating_sub(y0);
+            let blur_area: usize =
+                ((x1.saturating_sub(x0)) as usize).saturating_mul(blur_h as usize);
+            if allow_parallel
+                && blur_area >= BLUR_PARALLEL_MIN_PIXELS
+                && blur_h >= BLUR_PARALLEL_MIN_HEIGHT
+                && let Some(pool) = try_get_ready_band_worker_pool()
+            {
+                let desired_threads: usize =
+                    (blur_area / BLUR_PARALLEL_MIN_PIXELS).clamp(1, pool.total_threads());
+                if desired_threads > 1 {
+                    let mut pass_desc: BlurPassDesc = desc;
+                    let h_strips: usize = desired_threads
+                        .saturating_mul(2)
+                        .min((sh / 8).max(1) as usize)
+                        .max(1);
+                    if h_strips > 1 {
+                        pass_desc.strip_count = h_strips;
+                        pass_desc.strip_rows = sh.div_ceil(h_strips as u32).max(1);
+                        let _: usize = pool.execute_blur_pass(
+                            BandJobKind::BlurHoriz,
+                            pass_desc,
+                            desired_threads.saturating_sub(1),
+                        );
+                    } else {
+                        blur_horiz_strip(&pass_desc, 0, sh as usize);
+                    }
+                    let v_strips: usize = desired_threads
+                        .saturating_mul(2)
+                        .min((blur_h / 8).max(1) as usize)
+                        .max(1);
+                    if v_strips > 1 {
+                        pass_desc.strip_count = v_strips;
+                        pass_desc.strip_rows = blur_h.div_ceil(v_strips as u32).max(1);
+                        *parallel_dispatches = parallel_dispatches.wrapping_add(1);
+                        return pool.execute_blur_pass(
+                            BandJobKind::BlurVert,
+                            pass_desc,
+                            desired_threads.saturating_sub(1),
+                        );
+                    }
+                    *serial_dispatches = serial_dispatches.wrapping_add(1);
+                    return blur_vert_strip(&pass_desc, y0, y1);
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: bool = allow_parallel;
+            let _: &mut u64 = parallel_dispatches;
+        }
+        *serial_dispatches = serial_dispatches.wrapping_add(1);
+        let horiz_slice: &mut [[u8; 4]] = &mut blur_horiz_scratch[..needed];
+        blur_horiz_strip_slices(fb_pixels, horiz_slice, &desc, (0, sh as usize));
+        let fb_stride: usize = (fb_w as usize) * 4;
+        let strip_start: usize = (y0 as usize).saturating_mul(fb_stride);
+        let strip_end: usize = (y1 as usize).saturating_mul(fb_stride);
+        let Some(fb_strip) = fb_pixels.get_mut(strip_start..strip_end) else {
+            return 0;
+        };
+        blur_vert_strip_slices(fb_strip, horiz_slice, &desc, (y0, y1))
+    }
+
+    /// Executes prepared scratch buffers across horizontal bands with parallel separable `BackdropBlur`, optional dirty-rect backdrop restore, and fused scrim LUT.
     ///
     /// # Arguments
     ///
@@ -1440,6 +2831,7 @@ impl SoftwareRenderer {
         let Self {
             framebuffer,
             glyph_atlas,
+            blur_horiz_scratch,
             base_cache_pixels,
             prepped_scratch,
             positioned_glyphs_scratch,
@@ -1455,15 +2847,23 @@ impl SoftwareRenderer {
             adaptive_threshold_override,
             last_serial_us,
             last_parallel_us,
+            rendered_frames,
+            telemetry_enabled,
             ..
         } = self;
+        let Some(fb) = framebuffer.as_mut() else {
+            return 0;
+        };
         let aa: AntialiasingMode = *antialiasing;
+        let allow_parallel: bool = *rendered_frames > 0;
+        let record_timing: bool = *telemetry_enabled;
+        let threshold_override: usize = *adaptive_threshold_override;
         let clamped_start: usize = prepped_start.min(prepped_scratch.len());
         let prepped_slice: &[PreppedCommand] = &prepped_scratch.as_slice()[clamped_start..];
         if prepped_slice.is_empty() && !restore_base_cache {
             return 0;
         }
-        let scrim_luts_ref: Option<&RgbaLutQuad> = if let Some(scrim_c) = scrim_color {
+        let scrim_luts_ref: Option<&[[u8; 256]; 4]> = if let Some(scrim_c) = scrim_color {
             if *cached_scrim_color != Some(scrim_c) || cached_scrim_luts.is_none() {
                 *cached_scrim_color = Some(scrim_c);
                 *cached_scrim_luts = Some(Box::new(build_linear_blend_luts(scrim_c)));
@@ -1472,10 +2872,12 @@ impl SoftwareRenderer {
         } else {
             None
         };
-        let glyphs_slice: &[PositionedGlyph] = positioned_glyphs_scratch.as_slice();
-        let caret_rects_slice: &[Rect] = caret_rects_scratch.as_slice();
-        let rounded_clips_slice: &[RoundedClipMask] = rounded_clips_scratch.as_slice();
-        let corner_masks_slice: &[CachedCornerMask] = corner_mask_cache.entries();
+        let aux: BandAuxSlices<'_> = BandAuxSlices {
+            positioned_glyphs: positioned_glyphs_scratch.as_slice(),
+            caret_rects: caret_rects_scratch.as_slice(),
+            rounded_clips: rounded_clips_scratch.as_slice(),
+            corner_masks: corner_mask_cache.entries(),
+        };
         let atlas_ref: &GlyphAtlas = glyph_atlas;
         let restore_spec: BandRestoreSpec<'_> = BandRestoreSpec {
             base_pixels: if restore_base_cache {
@@ -1487,162 +2889,88 @@ impl SoftwareRenderer {
             x1: clip_x1,
             scrim_luts: scrim_luts_ref,
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut has_backdrop_blur: bool = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut complexity_bonus: usize = rounded_clips_slice.len().saturating_mul(16_384);
-        #[cfg(not(target_arch = "wasm32"))]
-        for item in prepped_slice.iter() {
-            let idx: usize = item.get_cmd_index();
-            if idx != usize::MAX {
-                match &commands[idx] {
-                    DrawCommand::BackdropBlur { .. } => {
-                        has_backdrop_blur = true;
-                        break;
-                    }
-                    DrawCommand::BoxShadow { .. } => {
-                        complexity_bonus = complexity_bonus.saturating_add(12_288);
-                    }
-                    DrawCommand::TextRun { .. } => {
-                        complexity_bonus = complexity_bonus.saturating_add(4_096);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let pixel_area: usize = (clip_w as usize).saturating_mul(clip_h as usize);
-        #[cfg(not(target_arch = "wasm32"))]
-        let active_min_pixels: usize = if *adaptive_threshold_override > 0 {
-            *adaptive_threshold_override
-        } else if *adaptive_parallel_threshold_pixels > 0 {
-            *adaptive_parallel_threshold_pixels
-        } else {
-            ADAPTIVE_PARALLEL_DEFAULT_PIXELS
+        let empty_restore: BandRestoreSpec<'_> = BandRestoreSpec {
+            base_pixels: None,
+            x0: clip_x0,
+            x1: clip_x1,
+            scrim_luts: None,
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let many_cmds: bool =
-                prepped_slice.len() >= BAND_DISPATCH_MIN_CMDS || restore_base_cache;
-            let large_area: bool = pixel_area >= BAND_DISPATCH_MIN_PIXELS.saturating_mul(2);
-            let enough_work: bool = many_cmds || large_area;
-            if !has_backdrop_blur
-                && pixel_area >= active_min_pixels.max(SMALL_DAMAGE_SINGLE_THREAD_PIXELS)
-                && clip_h >= BAND_DISPATCH_MIN_HEIGHT
-                && enough_work
+        let mut total_shaded: usize = 0;
+        let mut chunk_start: usize = 0;
+        let mut pending_restore: bool = restore_base_cache;
+        for (pos, item) in prepped_slice.iter().enumerate() {
+            let cmd_idx: usize = item.get_cmd_index();
+            if cmd_idx != usize::MAX
+                && item.get_rounded_clip_len() == 0
+                && let DrawCommand::BackdropBlur {
+                    rect,
+                    radius,
+                    blur_radius,
+                } = &commands[cmd_idx]
             {
-                let effective_area: usize = pixel_area.saturating_add(complexity_bonus);
-                if effective_area >= BAND_DISPATCH_MIN_PIXELS.saturating_mul(2) {
-                    let pool: &BandWorkerPool = global_band_worker_pool();
-                    let desired_threads: usize =
-                        (effective_area / BAND_DISPATCH_MIN_PIXELS).clamp(1, pool.total_threads());
-                    let strip_count: usize = (desired_threads.saturating_mul(2))
-                        .min((clip_h / 24) as usize)
-                        .max(1);
-                    if strip_count > 1 && desired_threads > 1 {
-                        *parallel_dispatches = parallel_dispatches.wrapping_add(1);
-                        let t0: Instant = Instant::now();
-                        let shaded: usize = pool.execute(
-                            framebuffer,
-                            (
-                                clip_y0,
-                                clip_y1,
-                                strip_count,
-                                desired_threads.saturating_sub(1),
-                            ),
-                            (commands, prepped_slice),
-                            (
-                                glyphs_slice,
-                                caret_rects_slice,
-                                rounded_clips_slice,
-                                corner_masks_slice,
-                            ),
-                            atlas_ref,
-                            (scale, aa, restore_spec),
-                        );
-                        let elapsed_us: u64 = t0.elapsed().as_micros() as u64;
-                        *last_parallel_us = elapsed_us;
-                        if *adaptive_threshold_override == 0 && elapsed_us < 280 {
-                            let step: usize = (active_min_pixels / 8).max(4096);
-                            *adaptive_parallel_threshold_pixels = active_min_pixels
-                                .saturating_add(step)
-                                .min(ADAPTIVE_PARALLEL_MAX_PIXELS);
-                        }
-                        return shaded;
-                    }
+                if chunk_start < pos || pending_restore {
+                    let spec: BandRestoreSpec<'_> = if pending_restore {
+                        restore_spec
+                    } else {
+                        empty_restore
+                    };
+                    total_shaded = total_shaded.saturating_add(Self::execute_prepared_slice(
+                        fb,
+                        (phys_w, clip_x0, clip_y0, clip_x1, clip_y1),
+                        (commands, &prepped_slice[chunk_start..pos]),
+                        aux,
+                        atlas_ref,
+                        (scale, aa, spec, allow_parallel, record_timing),
+                        (
+                            serial_dispatches,
+                            parallel_dispatches,
+                            adaptive_parallel_threshold_pixels,
+                            threshold_override,
+                            last_serial_us,
+                            last_parallel_us,
+                        ),
+                    ));
+                    pending_restore = false;
                 }
+                if let Some(blur_clip) = item.get_active_clip().intersect(root_clip) {
+                    total_shaded =
+                        total_shaded.saturating_add(Self::execute_backdrop_blur_separable(
+                            fb,
+                            blur_horiz_scratch,
+                            *rect,
+                            *radius,
+                            (*blur_radius, scale),
+                            blur_clip,
+                            (allow_parallel, serial_dispatches, parallel_dispatches),
+                        ));
+                }
+                chunk_start = pos + 1;
             }
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _: &mut u64 = parallel_dispatches;
-            let _: &mut usize = adaptive_parallel_threshold_pixels;
-            let _: &mut usize = adaptive_threshold_override;
-            let _: &mut u64 = last_serial_us;
-            let _: &mut u64 = last_parallel_us;
-        }
-        *serial_dispatches = serial_dispatches.wrapping_add(1);
-        #[cfg(not(target_arch = "wasm32"))]
-        let serial_t0: Instant = Instant::now();
-        let row_stride: usize = (phys_w as usize) * 4;
-        let start_byte: usize = (clip_y0 as usize) * row_stride;
-        let end_byte: usize = (clip_y1 as usize) * row_stride;
-        let Some(slice) = framebuffer.get_mut_pixels().get_mut(start_byte..end_byte) else {
-            return 0;
-        };
-        if let Some(src_buf) = restore_spec.base_pixels
-            && let Some(src_slice) = src_buf.get(start_byte..end_byte)
-        {
-            restore_band_strip(
-                slice,
-                src_slice,
+        if chunk_start < prepped_slice.len() || pending_restore {
+            let spec: BandRestoreSpec<'_> = if pending_restore {
+                restore_spec
+            } else {
+                empty_restore
+            };
+            total_shaded = total_shaded.saturating_add(Self::execute_prepared_slice(
+                fb,
+                (phys_w, clip_x0, clip_y0, clip_x1, clip_y1),
+                (commands, &prepped_slice[chunk_start..]),
+                aux,
+                atlas_ref,
+                (scale, aa, spec, allow_parallel, record_timing),
                 (
-                    row_stride,
-                    clip_h as usize,
-                    (restore_spec.x0 as usize) * 4,
-                    (restore_spec.x1.saturating_sub(restore_spec.x0) as usize) * 4,
+                    serial_dispatches,
+                    parallel_dispatches,
+                    adaptive_parallel_threshold_pixels,
+                    threshold_override,
+                    last_serial_us,
+                    last_parallel_us,
                 ),
-                restore_spec.scrim_luts,
-            );
+            ));
         }
-        let mut band: PixelBand<'_> = PixelBand {
-            width: phys_w,
-            y_offset: clip_y0,
-            height: clip_h,
-            pixels: slice,
-        };
-        let shaded_serial: usize = Self::render_band(
-            &mut band,
-            commands,
-            prepped_slice,
-            (
-                glyphs_slice,
-                caret_rects_slice,
-                rounded_clips_slice,
-                corner_masks_slice,
-            ),
-            atlas_ref,
-            (scale, aa),
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let elapsed_us: u64 = serial_t0.elapsed().as_micros() as u64;
-            *last_serial_us = elapsed_us;
-            if *adaptive_threshold_override == 0 && !has_backdrop_blur {
-                if pixel_area >= ADAPTIVE_PARALLEL_MIN_PIXELS && elapsed_us > 900 {
-                    let step: usize = (active_min_pixels / 8).max(4096);
-                    *adaptive_parallel_threshold_pixels = active_min_pixels
-                        .saturating_sub(step)
-                        .max(ADAPTIVE_PARALLEL_MIN_PIXELS);
-                } else if pixel_area >= ADAPTIVE_PARALLEL_MIN_PIXELS && elapsed_us < 220 {
-                    let step: usize = (active_min_pixels / 16).max(2048);
-                    *adaptive_parallel_threshold_pixels = active_min_pixels
-                        .saturating_add(step)
-                        .min(ADAPTIVE_PARALLEL_MAX_PIXELS);
-                }
-            }
-        }
-        shaded_serial
+        total_shaded
     }
 
     /// Runs a lightweight main-thread pre-pass over `commands[range.0..range.1]` into reusable scratch buffers to resolve clips, opaque shadow cutouts, cached text layouts, and pre-positioned glyphs.
@@ -1671,6 +2999,10 @@ impl SoftwareRenderer {
             font_provider,
             measurer,
             text_layout_cache,
+            positioned_glyph_run_cache,
+            cull_keep_scratch,
+            cull_compacted_scratch,
+            cull_sentinels_scratch,
             clip_stack,
             rounded_clip_stack,
             prepped_scratch: prepped,
@@ -1705,8 +3037,11 @@ impl SoftwareRenderer {
         let mut empty_clip_depth: usize = 0;
         let mut has_first_cmd: bool = false;
         glyph_atlas.evict_if_over_budget();
+        positioned_glyph_run_cache.sync_atlas_epoch(glyph_atlas);
+        positioned_glyph_run_cache.begin_frame();
         glyph_atlas.set_slots_pinned(true);
         text_layout_cache.evict_lru_if_needed();
+        positioned_glyph_run_cache.evict_lru_if_needed();
         if corner_mask_cache.len() > CORNER_MASK_CACHE_LIMIT {
             corner_mask_cache.clear();
         }
@@ -1877,13 +3212,21 @@ impl SoftwareRenderer {
                         }
                         has_first_cmd = true;
                         expand_opt_rect(prepped_bounds, active_clip);
+                        let (cut_h, cut_v): (Rect, Rect) = if rc_len == 0
+                            && cmd_index + 1 < clamped_end
+                            && clear_color.get_a() == 255
+                        {
+                            Self::resolve_opaque_clear_cutout(commands.get(cmd_index + 1), scale)
+                        } else {
+                            (Rect::default(), Rect::default())
+                        };
                         prepped.push(PreppedCommand {
                             cmd_index,
                             active_clip,
                             y0,
                             y1,
-                            opaque_cutout_h: Rect::default(),
-                            opaque_cutout_v: Rect::default(),
+                            opaque_cutout_h: cut_h,
+                            opaque_cutout_v: cut_v,
                             glyph_run_start: 0,
                             glyph_run_len: 0,
                             caret_rect_idx: u32::MAX,
@@ -1961,6 +3304,7 @@ impl SoftwareRenderer {
                 DrawCommand::LinearGradientRect { rect, .. }
                 | DrawCommand::BackdropBlur { rect, .. }
                 | DrawCommand::Image { rect, .. }
+                | DrawCommand::SharedImage { rect, .. }
                 | DrawCommand::SpriteRegion { rect, .. } => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
                     if let Some(vis) = phys.intersect(active_clip) {
@@ -2070,14 +3414,327 @@ impl SoftwareRenderer {
                     if vis_y0 >= vis_y1 {
                         continue;
                     }
-                    let max_w: f32 = rect.get_width().max(1.0);
-                    let width_key: u32 = ((max_w * 10.0).round() as u32).min(u32::MAX - 1);
                     let key_hash: u64 = hash_text_layout_key(text, *style);
-                    let layout_idx: u32 =
-                        text_layout_cache.get_or_insert_with(key_hash, width_key, || {
-                            measurer.measure(text, *style, Some(max_w))
-                        });
-                    let (glyph_run_start, glyph_run_len): (u32, u32) =
+                    let width_bits: u32 = rect.get_width().to_bits();
+                    let phys_scale_milli: u32 = (scale * 1000.0).round() as u32;
+                    let base_x_phys: f32 = (rect.get_x() * scale).round();
+                    let base_y_phys: f32 = (rect.get_y() * scale).round();
+                    let (glyph_run_start, glyph_run_len): (u32, u32) = if text.len()
+                        <= POSITIONED_RUN_MAX_TEXT_LEN
+                    {
+                        if let Some((cached_run, cached_glyphs)) = positioned_glyph_run_cache
+                            .lookup(key_hash, width_bits, phys_scale_milli)
+                        {
+                            if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
+                                Self::emit_cached_glyph_run(
+                                    cached_glyphs,
+                                    (base_x_phys as i32, base_y_phys as i32),
+                                    (active_clip, phys_w, phys_h),
+                                    positioned_glyphs,
+                                )
+                            } else {
+                                let max_w: f32 = rect.get_width().max(1.0);
+                                if let Some((line_str, line_h)) =
+                                    measurer.try_single_line(text, *style, Some(max_w))
+                                {
+                                    Self::resolve_single_line_glyphs(
+                                        (line_str, line_h),
+                                        *rect,
+                                        *style,
+                                        (active_clip, phys_w, phys_h, scale),
+                                        (glyph_atlas, font_provider),
+                                        positioned_glyphs,
+                                        line_scratch,
+                                    )
+                                } else {
+                                    let width_key: u32 =
+                                        ((max_w * 10.0).round() as u32).min(u32::MAX - 1);
+                                    let layout_idx: u32 = text_layout_cache.get_or_insert_with(
+                                        key_hash,
+                                        width_key,
+                                        || measurer.measure(text, *style, Some(max_w)),
+                                    );
+                                    if let Some(layout) = text_layout_cache.get(layout_idx) {
+                                        Self::resolve_text_run_glyphs(
+                                            layout,
+                                            *rect,
+                                            *style,
+                                            (active_clip, phys_w, phys_h, scale),
+                                            (glyph_atlas, font_provider),
+                                            positioned_glyphs,
+                                            line_scratch,
+                                        )
+                                    } else {
+                                        (0, 0)
+                                    }
+                                }
+                            }
+                        } else {
+                            let max_w: f32 = rect.get_width().max(1.0);
+                            if let Some((line_str, line_h)) =
+                                measurer.try_single_line(text, *style, Some(max_w))
+                            {
+                                if style.get_align() == TextAlign::Left
+                                    && line_str.is_ascii()
+                                    && base_x_phys >= 0.0
+                                {
+                                    let run_start: u32 = positioned_glyphs.len() as u32;
+                                    let clip_x0_i: i32 = active_clip.get_x().ceil().max(0.0) as i32;
+                                    let clip_y0_i: i32 = (active_clip.get_y().ceil().max(0.0)
+                                        as i32)
+                                        .min(phys_h as i32);
+                                    let clip_x1_i: i32 = (active_clip.right().floor().max(0.0)
+                                        as i32)
+                                        .min(phys_w as i32);
+                                    let clip_y1_i: i32 = (active_clip.bottom().floor().max(0.0)
+                                        as i32)
+                                        .min(phys_h as i32);
+                                    let bx_i: i32 = base_x_phys as i32;
+                                    let by_i: i32 = base_y_phys as i32;
+                                    let phys_font_size: f32 = style.get_font_size() * scale;
+                                    let size_tenths: u16 =
+                                        (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
+                                    let bold: bool = style.get_weight().is_bold();
+                                    let monospace: bool =
+                                        style.get_family() == FontFamily::Monospace;
+                                    let italic: bool = style.get_italic();
+                                    let key_meta: (u16, bool, bool, bool) =
+                                        (size_tenths, bold, monospace, italic);
+                                    let ascii_table_idx: usize = glyph_atlas.ascii_table_index(
+                                        size_tenths,
+                                        bold,
+                                        monospace,
+                                        italic,
+                                    );
+                                    let line_h_phys: f32 = line_h * scale;
+                                    let letter_sp: f32 = style.get_letter_spacing() * scale;
+                                    let space_step: f32 =
+                                        measure_char_advance(' ', *style) * scale + letter_sp;
+                                    let clip_ok: bool =
+                                        clip_x0_i < clip_x1_i && clip_y0_i < clip_y1_i;
+                                    if positioned_glyph_run_cache.is_streaming() {
+                                        positioned_glyph_run_cache.record_streaming_miss();
+                                        if clip_ok {
+                                            let mut pen_x: f32 = 0.0;
+                                            for &byte in line_str.as_bytes() {
+                                                if byte == b' ' {
+                                                    pen_x += space_step;
+                                                    continue;
+                                                }
+                                                let gx0: i32 = bx_i + (pen_x.round() as i32);
+                                                if gx0 >= clip_x1_i {
+                                                    break;
+                                                }
+                                                let slot: u32 = glyph_atlas
+                                                    .get_or_rasterize_ascii_slot_with(
+                                                        ascii_table_idx,
+                                                        byte,
+                                                        key_meta,
+                                                        font_provider,
+                                                    );
+                                                let glyph: &RasterizedGlyph =
+                                                    glyph_atlas.glyph_by_slot(slot);
+                                                let adv_phys: f32 = (glyph.get_advance() as f32)
+                                                    .max(1.0)
+                                                    + letter_sp;
+                                                let gw_u32: u32 = glyph.get_width();
+                                                let gh_u32: u32 = glyph.get_height();
+                                                let gw_u16: u16 =
+                                                    gw_u32.min(u16::MAX as u32) as u16;
+                                                let gh_u16: u16 =
+                                                    gh_u32.min(u16::MAX as u32) as u16;
+                                                if gx0 + (gw_u16 as i32) > clip_x0_i {
+                                                    let gy0: i32 = by_i
+                                                        + (((line_h_phys - (gh_u32 as f32)) * 0.5)
+                                                            .round()
+                                                            as i32);
+                                                    if gy0 < clip_y1_i
+                                                        && gy0 + (gh_u16 as i32) > clip_y0_i
+                                                    {
+                                                        positioned_glyphs.push(PositionedGlyph {
+                                                            glyph_idx: slot,
+                                                            x: gx0,
+                                                            y: gy0,
+                                                            width: gw_u16,
+                                                            height: gh_u16,
+                                                        });
+                                                    }
+                                                }
+                                                pen_x += adv_phys;
+                                            }
+                                        }
+                                    } else {
+                                        let (_, _): (CachedPositionedGlyphRun, &[PositionedGlyph]) =
+                                            positioned_glyph_run_cache.insert_with(
+                                                (key_hash, width_bits, phys_scale_milli),
+                                                line_str.len(),
+                                                |out_slab: &mut Vec<PositionedGlyph>| {
+                                                    let mut pen_x: f32 = 0.0;
+                                                    let mut has_frac: bool = false;
+                                                    let mut max_slot: u32 = 0;
+                                                    for &byte in line_str.as_bytes() {
+                                                        if byte == b' ' {
+                                                            pen_x += space_step;
+                                                            continue;
+                                                        }
+                                                        let slot: u32 = glyph_atlas
+                                                            .get_or_rasterize_ascii_slot_with(
+                                                                ascii_table_idx,
+                                                                byte,
+                                                                key_meta,
+                                                                font_provider,
+                                                            );
+                                                        max_slot = max_slot.max(slot);
+                                                        let glyph: &RasterizedGlyph =
+                                                            glyph_atlas.glyph_by_slot(slot);
+                                                        let adv_phys: f32 =
+                                                            (glyph.get_advance() as f32).max(1.0)
+                                                                + letter_sp;
+                                                        let pen_x_round: f32 = pen_x.round();
+                                                        if (pen_x - pen_x_round).abs() > 1e-4 {
+                                                            has_frac = true;
+                                                        }
+                                                        let gw_u32: u32 = glyph.get_width();
+                                                        let gh_u32: u32 = glyph.get_height();
+                                                        let gw_u16: u16 =
+                                                            gw_u32.min(u16::MAX as u32) as u16;
+                                                        let gh_u16: u16 =
+                                                            gh_u32.min(u16::MAX as u32) as u16;
+                                                        let rx: i32 = pen_x_round as i32;
+                                                        let ry: i32 =
+                                                            ((line_h_phys - (gh_u32 as f32)) * 0.5)
+                                                                .round()
+                                                                as i32;
+                                                        out_slab.push(PositionedGlyph {
+                                                            glyph_idx: slot,
+                                                            x: rx,
+                                                            y: ry,
+                                                            width: gw_u16,
+                                                            height: gh_u16,
+                                                        });
+                                                        if clip_ok {
+                                                            let gx0: i32 = bx_i + rx;
+                                                            let gy0: i32 = by_i + ry;
+                                                            if gx0 + (gw_u16 as i32) > clip_x0_i
+                                                                && gx0 < clip_x1_i
+                                                                && gy0 < clip_y1_i
+                                                                && gy0 + (gh_u16 as i32) > clip_y0_i
+                                                            {
+                                                                positioned_glyphs.push(
+                                                                    PositionedGlyph {
+                                                                        glyph_idx: slot,
+                                                                        x: gx0,
+                                                                        y: gy0,
+                                                                        width: gw_u16,
+                                                                        height: gh_u16,
+                                                                    },
+                                                                );
+                                                            }
+                                                        }
+                                                        pen_x += adv_phys;
+                                                    }
+                                                    (has_frac, max_slot)
+                                                },
+                                            );
+                                    }
+                                    let run_len: u32 =
+                                        (positioned_glyphs.len() as u32).saturating_sub(run_start);
+                                    (run_start, run_len)
+                                } else {
+                                    let (cached_run, cached_glyphs): (
+                                        CachedPositionedGlyphRun,
+                                        &[PositionedGlyph],
+                                    ) = positioned_glyph_run_cache.insert_with(
+                                        (key_hash, width_bits, phys_scale_milli),
+                                        line_str.len(),
+                                        |out_slab: &mut Vec<PositionedGlyph>| {
+                                            Self::append_single_line_positioned_glyph_run(
+                                                (line_str, line_h),
+                                                *rect,
+                                                *style,
+                                                scale,
+                                                (glyph_atlas, font_provider),
+                                                line_scratch,
+                                                out_slab,
+                                            )
+                                        },
+                                    );
+                                    if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
+                                        Self::emit_cached_glyph_run(
+                                            cached_glyphs,
+                                            (base_x_phys as i32, base_y_phys as i32),
+                                            (active_clip, phys_w, phys_h),
+                                            positioned_glyphs,
+                                        )
+                                    } else {
+                                        Self::resolve_single_line_glyphs(
+                                            (line_str, line_h),
+                                            *rect,
+                                            *style,
+                                            (active_clip, phys_w, phys_h, scale),
+                                            (glyph_atlas, font_provider),
+                                            positioned_glyphs,
+                                            line_scratch,
+                                        )
+                                    }
+                                }
+                            } else {
+                                let width_key: u32 =
+                                    ((max_w * 10.0).round() as u32).min(u32::MAX - 1);
+                                let layout_idx: u32 = text_layout_cache.get_or_insert_with(
+                                    key_hash,
+                                    width_key,
+                                    || measurer.measure(text, *style, Some(max_w)),
+                                );
+                                if let Some(layout) = text_layout_cache.get(layout_idx) {
+                                    let (cached_run, cached_glyphs): (
+                                        CachedPositionedGlyphRun,
+                                        &[PositionedGlyph],
+                                    ) = positioned_glyph_run_cache.insert_with(
+                                        (key_hash, width_bits, phys_scale_milli),
+                                        text.len(),
+                                        |out_slab: &mut Vec<PositionedGlyph>| {
+                                            Self::append_cached_positioned_glyph_run(
+                                                layout,
+                                                *rect,
+                                                *style,
+                                                scale,
+                                                (glyph_atlas, font_provider),
+                                                line_scratch,
+                                                out_slab,
+                                            )
+                                        },
+                                    );
+                                    if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
+                                        Self::emit_cached_glyph_run(
+                                            cached_glyphs,
+                                            (base_x_phys as i32, base_y_phys as i32),
+                                            (active_clip, phys_w, phys_h),
+                                            positioned_glyphs,
+                                        )
+                                    } else {
+                                        Self::resolve_text_run_glyphs(
+                                            layout,
+                                            *rect,
+                                            *style,
+                                            (active_clip, phys_w, phys_h, scale),
+                                            (glyph_atlas, font_provider),
+                                            positioned_glyphs,
+                                            line_scratch,
+                                        )
+                                    }
+                                } else {
+                                    (0, 0)
+                                }
+                            }
+                        }
+                    } else {
+                        let max_w: f32 = rect.get_width().max(1.0);
+                        let width_key: u32 = ((max_w * 10.0).round() as u32).min(u32::MAX - 1);
+                        let layout_idx: u32 =
+                            text_layout_cache.get_or_insert_with(key_hash, width_key, || {
+                                measurer.measure(text, *style, Some(max_w))
+                            });
                         if let Some(layout) = text_layout_cache.get(layout_idx) {
                             Self::resolve_text_run_glyphs(
                                 layout,
@@ -2090,35 +3747,53 @@ impl SoftwareRenderer {
                             )
                         } else {
                             (0, 0)
-                        };
+                        }
+                    };
                     if glyph_run_len == 0 {
                         continue;
                     }
-                    let clip_y0: u32 = (active_clip.get_y().floor().max(0.0) as u32).min(phys_h);
-                    let clip_y1: u32 = (active_clip.bottom().ceil().max(0.0) as u32).min(phys_h);
-                    let mut tight_y0: u32 = phys_h;
-                    let mut tight_y1: u32 = 0;
-                    let mut glyph_bounds: Option<Rect> = None;
+                    let clip_x0_i: i32 = active_clip.get_x().ceil().max(0.0) as i32;
+                    let clip_y0_i: i32 =
+                        (active_clip.get_y().ceil().max(0.0) as i32).min(phys_h as i32);
+                    let clip_x1_i: i32 =
+                        (active_clip.right().floor().max(0.0) as i32).min(phys_w as i32);
+                    let clip_y1_i: i32 =
+                        (active_clip.bottom().floor().max(0.0) as i32).min(phys_h as i32);
+                    let mut min_gx: i32 = i32::MAX;
+                    let mut min_gy: i32 = i32::MAX;
+                    let mut max_gx: i32 = i32::MIN;
+                    let mut max_gy: i32 = i32::MIN;
                     let g_s: usize = glyph_run_start as usize;
                     let g_e: usize = g_s.saturating_add(glyph_run_len as usize);
                     for g in positioned_glyphs[g_s..g_e].iter() {
-                        let g_rect: Rect =
-                            Rect::new(g.x as f32, g.y as f32, g.width as f32, g.height as f32);
-                        if let Some(clipped_g) = g_rect.intersect(active_clip) {
-                            expand_opt_rect(&mut glyph_bounds, clipped_g);
-                            let gy0: u32 = (g.y.max(0) as u32).min(phys_h);
-                            let gy1: u32 = ((g.y + g.height as i32).max(0) as u32).min(phys_h);
-                            tight_y0 = tight_y0.min(gy0);
-                            tight_y1 = tight_y1.max(gy1);
+                        let gx0: i32 = g.x.max(clip_x0_i);
+                        let gx1: i32 = (g.x + g.width as i32).min(clip_x1_i);
+                        let gy0: i32 = g.y.max(clip_y0_i);
+                        let gy1: i32 = (g.y + g.height as i32).min(clip_y1_i);
+                        if gx0 < gx1 && gy0 < gy1 {
+                            min_gx = min_gx.min(gx0);
+                            min_gy = min_gy.min(gy0);
+                            max_gx = max_gx.max(gx1);
+                            max_gy = max_gy.max(gy1);
                         }
                     }
-                    let (y0, y1, run_vis): (u32, u32, Rect) = if let Some(gb) = glyph_bounds {
-                        let ty0: u32 = tight_y0.max(clip_y0);
-                        let ty1: u32 = tight_y1.min(clip_y1);
+                    let (y0, y1, run_vis): (u32, u32, Rect) = if min_gx < max_gx && min_gy < max_gy
+                    {
+                        let ty0: u32 = (min_gy.max(0) as u32).min(phys_h);
+                        let ty1: u32 = (max_gy.max(0) as u32).min(phys_h);
                         if ty0 >= ty1 {
                             continue;
                         }
-                        (ty0, ty1, gb)
+                        (
+                            ty0,
+                            ty1,
+                            Rect::new(
+                                min_gx as f32,
+                                min_gy as f32,
+                                (max_gx - min_gx) as f32,
+                                (max_gy - min_gy) as f32,
+                            ),
+                        )
                     } else {
                         (vis_y0, vis_y1, vis)
                     };
@@ -2355,7 +4030,14 @@ impl SoftwareRenderer {
                 }
             }
         }
-        let culled_now: usize = Self::cull_occluded_prepped_commands(commands, prepped, scale);
+        let culled_now: usize = Self::cull_occluded_prepped_commands(
+            commands,
+            prepped,
+            (phys_w, phys_h, scale),
+            cull_keep_scratch,
+            cull_compacted_scratch,
+            cull_sentinels_scratch,
+        );
         *culled_occluded_commands = culled_occluded_commands.saturating_add(culled_now as u64);
         glyph_atlas.set_slots_pinned(false);
     }
@@ -2378,6 +4060,7 @@ impl SoftwareRenderer {
             DrawCommand::FillRoundedRect { rect, .. }
             | DrawCommand::LinearGradientRect { rect, .. }
             | DrawCommand::Image { rect, .. }
+            | DrawCommand::SharedImage { rect, .. }
             | DrawCommand::SpriteRegion { rect, .. }
             | DrawCommand::BackdropBlur { rect, .. } => snap_physical_rect(*rect, scale),
             DrawCommand::BoxShadow { rect, shadow, .. } => {
@@ -2439,13 +4122,76 @@ impl SoftwareRenderer {
         raw.intersect(active_clip)
     }
 
-    /// Removes strictly opaque-occluded earlier commands while preserving exact paint order of all translucent/blend layers and respecting backdrop-blur sampling dependencies.
+    /// Extracts the strictly opaque inner inscribed physical rectangle for sharp or rounded opaque cards and gradients.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DrawCommand` - Candidate occluder draw command.
+    /// - `PreppedCommand` - Prepared clip metadata for the candidate.
+    /// - `f32` - Active display scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Strictly opaque inscribed physical rectangle (`rect.inset(max_radius)` for rounded cards), or `None`.
+    #[must_use]
+    fn opaque_inscribed_rect(cmd: &DrawCommand, item: PreppedCommand, scale: f32) -> Option<Rect> {
+        if item.get_rounded_clip_len() != 0 {
+            return None;
+        }
+        let (rect, radius): (Rect, CornerRadius) = match cmd {
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                radius,
+                border,
+            } if color.get_a() == 255
+                && (border.get_width() <= 0.0 || border.get_color().get_a() == 255) =>
+            {
+                (*rect, *radius)
+            }
+            DrawCommand::LinearGradientRect {
+                rect,
+                gradient,
+                radius,
+            } if gradient.get_start_color().get_a() == 255
+                && gradient.get_end_color().get_a() == 255 =>
+            {
+                (*rect, *radius)
+            }
+            _ => return None,
+        };
+        let phys: Rect = snap_physical_rect(rect, scale);
+        let phys_r: CornerRadius = Self::scale_radius(radius, scale);
+        let max_r: f32 = phys_r
+            .max_radius()
+            .min(phys.get_width() * 0.5)
+            .min(phys.get_height() * 0.5);
+        let inscribed: Rect = if max_r > 0.0 {
+            phys.inset(Edges::all(max_r.ceil()))
+        } else {
+            phys
+        };
+        if inscribed.get_width() < 1.0 || inscribed.get_height() < 1.0 {
+            return None;
+        }
+        let occ: Rect = inscribed.intersect(item.get_active_clip())?;
+        if occ.get_width() >= 1.0 && occ.get_height() >= 1.0 {
+            Some(occ)
+        } else {
+            None
+        }
+    }
+
+    /// Removes strictly opaque-occluded earlier commands (including rounded cards via inner inscribed boxes and a 64-bit coarse tile mask) while preserving exact paint order and backdrop-blur sampling dependencies.
     ///
     /// # Arguments
     ///
     /// - `&[DrawCommand]` - Full display list commands.
     /// - `&mut Vec<PreppedCommand>` - Preprocessed command stream to compact in place.
-    /// - `f32` - Active display scale factor.
+    /// - `(u32, u32, f32)` - Tuple `(phys_w, phys_h, scale)`.
+    /// - `&mut Vec<bool>` - Reusable keep-flag scratch buffer.
+    /// - `&mut Vec<PreppedCommand>` - Reusable compacted command scratch buffer.
+    /// - `&mut Vec<(usize, usize)>` - Reusable open-sentinel scratch stack.
     ///
     /// # Returns
     ///
@@ -2453,16 +4199,22 @@ impl SoftwareRenderer {
     fn cull_occluded_prepped_commands(
         commands: &[DrawCommand],
         prepped: &mut Vec<PreppedCommand>,
-        scale: f32,
+        dims: (u32, u32, f32),
+        keep: &mut Vec<bool>,
+        compacted: &mut Vec<PreppedCommand>,
+        open_sentinels: &mut Vec<(usize, usize)>,
     ) -> usize {
+        let (phys_w, phys_h, scale): (u32, u32, f32) = dims;
         let len: usize = prepped.len();
         if len < 2 {
             return 0;
         }
-        let mut keep: Vec<bool> = vec![true; len];
+        keep.clear();
+        keep.resize(len, true);
         let mut occluders: [Rect; OCCLUSION_MAX_OCCLUDERS] =
             [Rect::default(); OCCLUSION_MAX_OCCLUDERS];
         let mut occluder_count: usize = 0;
+        let mut combined_tile_mask: u64 = 0;
         let mut culled: usize = 0;
         for idx in (0..len).rev() {
             let item: PreppedCommand = prepped[idx];
@@ -2472,62 +4224,56 @@ impl SoftwareRenderer {
             let cmd: &DrawCommand = &commands[item.get_cmd_index()];
             if matches!(cmd, DrawCommand::BackdropBlur { .. }) {
                 occluder_count = 0;
+                combined_tile_mask = 0;
                 continue;
             }
-            if occluder_count > 0
+            if (occluder_count > 0 || combined_tile_mask != 0)
                 && let Some(vis) = Self::command_cull_bounds(cmd, item.get_active_clip(), scale)
             {
-                let covered: bool = occluders.iter().take(occluder_count).any(|occ: &Rect| {
-                    vis.get_x() >= occ.get_x()
-                        && vis.get_y() >= occ.get_y()
-                        && vis.right() <= occ.right()
-                        && vis.bottom() <= occ.bottom()
-                });
+                let vis_mask: u64 = occlusion_tile_mask_overlapped(vis, phys_w, phys_h);
+                let mut covered: bool =
+                    vis_mask != 0 && (vis_mask & combined_tile_mask) == vis_mask;
+                if !covered {
+                    for occ in occluders.iter().take(occluder_count) {
+                        if vis.get_x() >= occ.get_x()
+                            && vis.get_y() >= occ.get_y()
+                            && vis.right() <= occ.right()
+                            && vis.bottom() <= occ.bottom()
+                        {
+                            covered = true;
+                            break;
+                        }
+                    }
+                }
                 if covered {
                     keep[idx] = false;
                     culled += 1;
                     continue;
                 }
             }
-            if item.get_rounded_clip_len() == 0
-                && let DrawCommand::FillRoundedRect {
-                    rect,
-                    color,
-                    radius,
-                    border,
-                } = cmd
-                && color.get_a() == 255
-                && radius.max_radius() <= 0.0
-                && (border.get_width() <= 0.0 || border.get_color().get_a() == 255)
-            {
-                let phys: Rect = snap_physical_rect(*rect, scale);
-                if let Some(occ) = phys.intersect(item.get_active_clip())
-                    && occ.get_width() >= 1.0
-                    && occ.get_height() >= 1.0
-                {
-                    if occluder_count < OCCLUSION_MAX_OCCLUDERS {
-                        occluders[occluder_count] = occ;
-                        occluder_count += 1;
-                    } else {
-                        let occ_area: f32 = occ.get_width() * occ.get_height();
-                        let mut min_i: usize = 0;
-                        let mut min_area: f32 =
-                            occluders[0].get_width() * occluders[0].get_height();
-                        for (slot, occ_ref) in occluders
-                            .iter()
-                            .enumerate()
-                            .take(OCCLUSION_MAX_OCCLUDERS)
-                            .skip(1)
-                        {
-                            let area: f32 = occ_ref.get_width() * occ_ref.get_height();
-                            if area < min_area {
-                                min_area = area;
-                                min_i = slot;
-                            }
+            if let Some(occ) = Self::opaque_inscribed_rect(cmd, item, scale) {
+                combined_tile_mask |= occlusion_tile_mask_contained(occ, phys_w, phys_h);
+                if occluder_count < OCCLUSION_MAX_OCCLUDERS {
+                    occluders[occluder_count] = occ;
+                    occluder_count += 1;
+                } else {
+                    let occ_area: f32 = occ.get_width() * occ.get_height();
+                    let mut min_i: usize = 0;
+                    let mut min_area: f32 = occluders[0].get_width() * occluders[0].get_height();
+                    for (slot, occ_ref) in occluders
+                        .iter()
+                        .enumerate()
+                        .take(OCCLUSION_MAX_OCCLUDERS)
+                        .skip(1)
+                    {
+                        let area: f32 = occ_ref.get_width() * occ_ref.get_height();
+                        if area < min_area {
+                            min_area = area;
+                            min_i = slot;
                         }
-                        if occ_area > min_area {
-                            occluders[min_i] = occ;
-                        }
+                    }
+                    if occ_area > min_area {
+                        occluders[min_i] = occ;
                     }
                 }
             }
@@ -2535,8 +4281,9 @@ impl SoftwareRenderer {
         if culled == 0 {
             return 0;
         }
-        let mut compacted: Vec<PreppedCommand> = Vec::with_capacity(len.saturating_sub(culled));
-        let mut open_sentinels: Vec<(usize, usize)> = Vec::new();
+        compacted.clear();
+        compacted.reserve(len.saturating_sub(culled));
+        open_sentinels.clear();
         for (old_idx, &kept) in keep.iter().enumerate() {
             while let Some(&(new_s, old_end)) = open_sentinels.last() {
                 if old_end <= old_idx {
@@ -2560,11 +4307,11 @@ impl SoftwareRenderer {
             let span: u32 = (compacted.len().saturating_sub(new_s)).max(1) as u32;
             compacted[new_s].set_skip_delta(span);
         }
-        *prepped = compacted;
+        swap(prepped, compacted);
         culled
     }
 
-    /// Applies a full-fidelity separable box-filter backdrop blur over `rect` clipped to `clip` and `radius`.
+    /// Applies a full-fidelity sliding-window `O(W*H)` separable box-filter backdrop blur over `rect` clipped to `clip` and `radius` using thread-local scratch reuse.
     ///
     /// # Arguments
     ///
@@ -2602,105 +4349,78 @@ impl SoftwareRenderer {
         let sx1: u32 = x1.saturating_add(rad).min(bw);
         let sy0: u32 = y0.saturating_sub(rad).max(band_y0);
         let sy1: u32 = y1.saturating_add(rad).min(band_y1);
-        let sw: usize = (sx1 - sx0) as usize;
-        let sh: usize = (sy1 - sy0) as usize;
-        let mut src: Vec<[u8; 4]> = Vec::with_capacity(sw.saturating_mul(sh));
-        for y in sy0..sy1 {
-            for x in sx0..sx1 {
-                src.push(band.get_pixel_rgba(x, y));
-            }
+        let sw: u32 = sx1.saturating_sub(sx0);
+        let sh: u32 = sy1.saturating_sub(sy0);
+        let needed: usize = (sw as usize).saturating_mul(sh as usize);
+        if needed == 0 {
+            return 0;
         }
-        let mut horiz: Vec<[u8; 4]> = vec![[0, 0, 0, 0]; sw.saturating_mul(sh)];
-        let r_i: isize = rad as isize;
-        let sw_i: isize = sw as isize;
-        let sh_i: isize = sh as isize;
-        for ly in 0..sh {
-            let row_off: usize = ly * sw;
-            for lx in 0..sw {
-                let mut ar: u32 = 0;
-                let mut ag: u32 = 0;
-                let mut ab: u32 = 0;
-                let mut aa: u32 = 0;
-                let mut cnt: u32 = 0;
-                let lx_i: isize = lx as isize;
-                for dx in -r_i..=r_i {
-                    let nx: usize = (lx_i + dx).clamp(0, sw_i - 1) as usize;
-                    let px: [u8; 4] = src[row_off + nx];
-                    ar += px[0] as u32;
-                    ag += px[1] as u32;
-                    ab += px[2] as u32;
-                    aa += px[3] as u32;
-                    cnt += 1;
-                }
-                horiz[row_off + lx] = [
-                    (ar / cnt) as u8,
-                    (ag / cnt) as u8,
-                    (ab / cnt) as u8,
-                    (aa / cnt) as u8,
-                ];
-            }
+        let mut horiz: Vec<[u8; 4]> = BAND_BLUR_HORIZ_SCRATCH
+            .try_with(|cell: &RefCell<Vec<[u8; 4]>>| {
+                cell.try_borrow_mut()
+                    .ok()
+                    .map(|mut guard: RefMut<'_, Vec<[u8; 4]>>| take(&mut *guard))
+            })
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if horiz.len() < needed {
+            horiz.resize(needed, [0, 0, 0, 0]);
         }
-        let has_radius: bool = radius.max_radius() > 0.25;
-        let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
-        let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
-        let hx: f32 = rect.get_width() * 0.5;
-        let hy: f32 = rect.get_height() * 0.5;
-        let mut shaded: usize = 0;
-        for y in y0..y1 {
-            let ly: isize = (y - sy0) as isize;
-            for x in x0..x1 {
-                if has_radius {
-                    let px_f: f32 = (x as f32) + 0.5 - cx;
-                    let py_f: f32 = (y as f32) + 0.5 - cy;
-                    let corner_r: f32 = if px_f < 0.0 {
-                        if py_f < 0.0 {
-                            radius.get_top_left()
-                        } else {
-                            radius.get_bottom_left()
-                        }
-                    } else if py_f < 0.0 {
-                        radius.get_top_right()
-                    } else {
-                        radius.get_bottom_right()
-                    }
-                    .min(hx)
-                    .min(hy)
-                    .max(0.0);
-                    let qx: f32 = px_f.abs() - (hx - corner_r);
-                    let qy: f32 = py_f.abs() - (hy - corner_r);
-                    let dist: f32 = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner_r;
-                    if dist > 0.5 {
-                        continue;
-                    }
+        let y0_rel: u32 = y0.saturating_sub(band_y0);
+        let y1_rel: u32 = y1.saturating_sub(band_y0);
+        let sy0_rel: u32 = sy0.saturating_sub(band_y0);
+        let shifted_rect: Rect = Rect::new(
+            rect.get_x(),
+            rect.get_y() - (band_y0 as f32),
+            rect.get_width(),
+            rect.get_height(),
+        );
+        let desc: BlurPassDesc = BlurPassDesc {
+            #[cfg(not(target_arch = "wasm32"))]
+            fb_ptr: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            fb_len: 0,
+            fb_w: bw,
+            #[cfg(not(target_arch = "wasm32"))]
+            horiz_ptr: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            horiz_len: needed,
+            sx0,
+            sy0: sy0_rel,
+            sw,
+            sh,
+            x0,
+            x1,
+            y0: y0_rel,
+            y1: y1_rel,
+            rad,
+            inv_win_q24: blur_inv_window_q24(rad),
+            has_radius: radius.max_radius() > 0.25,
+            rect: shifted_rect,
+            radius,
+            #[cfg(not(target_arch = "wasm32"))]
+            strip_count: 1,
+            #[cfg(not(target_arch = "wasm32"))]
+            strip_rows: sh.max(1),
+        };
+        let horiz_slice: &mut [[u8; 4]] = &mut horiz[..needed];
+        blur_horiz_strip_slices(band.pixels, horiz_slice, &desc, (0, sh as usize));
+        let fb_stride: usize = (bw as usize) * 4;
+        let strip_start: usize = (y0_rel as usize).saturating_mul(fb_stride);
+        let strip_end: usize = (y1_rel as usize).saturating_mul(fb_stride);
+        let shaded: usize = if let Some(fb_strip) = band.pixels.get_mut(strip_start..strip_end) {
+            blur_vert_strip_slices(fb_strip, horiz_slice, &desc, (y0_rel, y1_rel))
+        } else {
+            0
+        };
+        let _: bool = BAND_BLUR_HORIZ_SCRATCH
+            .try_with(|cell: &RefCell<Vec<[u8; 4]>>| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    *guard = horiz;
                 }
-                let lx: usize = (x - sx0) as usize;
-                let mut ar: u32 = 0;
-                let mut ag: u32 = 0;
-                let mut ab: u32 = 0;
-                let mut aa: u32 = 0;
-                let mut cnt: u32 = 0;
-                for dy in -r_i..=r_i {
-                    let ny: usize = (ly + dy).clamp(0, sh_i - 1) as usize;
-                    let px: [u8; 4] = horiz[ny * sw + lx];
-                    ar += px[0] as u32;
-                    ag += px[1] as u32;
-                    ab += px[2] as u32;
-                    aa += px[3] as u32;
-                    cnt += 1;
-                }
-                band.set_pixel_rgba(
-                    x,
-                    y,
-                    [
-                        (ar / cnt) as u8,
-                        (ag / cnt) as u8,
-                        (ab / cnt) as u8,
-                        (aa / cnt) as u8,
-                    ],
-                );
-                shaded += 1;
-            }
-        }
+            })
+            .is_ok();
         shaded
     }
 
@@ -2716,6 +4436,527 @@ impl SoftwareRenderer {
     #[must_use]
     pub fn text_layout_cache_stats(&self) -> (u64, u64, u64, usize) {
         self.get_text_layout_cache().stats()
+    }
+
+    /// Appends relative-offset `PositionedGlyph` entries for one line directly into `out_glyphs` with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&str, f32)` - Tuple `(line_str, line_off_y)` of single line slice and physical vertical offset.
+    /// - `(f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, letter_sp, space_step)`.
+    /// - `(TextAlign, usize, (u16, bool, bool, bool))` - Tuple `(align, ascii_table_idx, key_meta)`.
+    /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
+    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer for `Center`/`Right` alignment.
+    /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab receiving relative glyphs.
+    /// - `(&mut bool, &mut u32)` - Running `(has_fractional_x, max_glyph_slot)` accumulators.
+    fn append_relative_line_glyphs(
+        line_info: (&str, f32),
+        metrics: (f32, f32, f32, f32),
+        font_meta: (TextAlign, usize, (u16, bool, bool, bool)),
+        atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
+        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        out_glyphs: &mut Vec<PositionedGlyph>,
+        state: (&mut bool, &mut u32),
+    ) {
+        let (line_str, line_off_y): (&str, f32) = line_info;
+        let (line_h_phys, box_w_phys, letter_sp, space_step): (f32, f32, f32, f32) = metrics;
+        let (align, ascii_table_idx, key_meta): (TextAlign, usize, (u16, bool, bool, bool)) =
+            font_meta;
+        let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
+        let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
+        let (has_fractional_x, max_glyph_slot): (&mut bool, &mut u32) = state;
+        if align == TextAlign::Left {
+            let mut pen_x: f32 = 0.0;
+            if line_str.is_ascii() {
+                for &byte in line_str.as_bytes() {
+                    if byte == b' ' {
+                        pen_x += space_step;
+                        continue;
+                    }
+                    let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
+                        ascii_table_idx,
+                        byte,
+                        key_meta,
+                        font_provider,
+                    );
+                    *max_glyph_slot = (*max_glyph_slot).max(slot);
+                    let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+                    let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                    let pen_x_round: f32 = pen_x.round();
+                    if (pen_x - pen_x_round).abs() > 1e-4 {
+                        *has_fractional_x = true;
+                    }
+                    let gh: u32 = glyph.get_height();
+                    let glyph_v_off: f32 = ((line_h_phys - (gh as f32)) * 0.5).round();
+                    out_glyphs.push(PositionedGlyph {
+                        glyph_idx: slot,
+                        x: pen_x_round as i32,
+                        y: (line_off_y + glyph_v_off) as i32,
+                        width: glyph.get_width().min(u16::MAX as u32) as u16,
+                        height: gh.min(u16::MAX as u32) as u16,
+                    });
+                    pen_x += adv_phys;
+                }
+            } else {
+                for ch in line_str.chars() {
+                    if ch == ' ' {
+                        pen_x += space_step;
+                        continue;
+                    }
+                    let slot: u32 = if ch.is_ascii() {
+                        glyph_atlas.get_or_rasterize_ascii_slot_with(
+                            ascii_table_idx,
+                            ch as u8,
+                            key_meta,
+                            font_provider,
+                        )
+                    } else {
+                        let key: GlyphKey = GlyphKey {
+                            codepoint: ch,
+                            size_tenths,
+                            bold,
+                            monospace,
+                            italic,
+                        };
+                        glyph_atlas.get_or_rasterize_slot_with(key, font_provider)
+                    };
+                    *max_glyph_slot = (*max_glyph_slot).max(slot);
+                    let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+                    let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                    let pen_x_round: f32 = pen_x.round();
+                    if (pen_x - pen_x_round).abs() > 1e-4 {
+                        *has_fractional_x = true;
+                    }
+                    let gh: u32 = glyph.get_height();
+                    let glyph_v_off: f32 = ((line_h_phys - (gh as f32)) * 0.5).round();
+                    out_glyphs.push(PositionedGlyph {
+                        glyph_idx: slot,
+                        x: pen_x_round as i32,
+                        y: (line_off_y + glyph_v_off) as i32,
+                        width: glyph.get_width().min(u16::MAX as u32) as u16,
+                        height: gh.min(u16::MAX as u32) as u16,
+                    });
+                    pen_x += adv_phys;
+                }
+            }
+        } else {
+            line_scratch.clear();
+            let mut line_w_phys: f32 = 0.0;
+            if line_str.is_ascii() {
+                for &byte in line_str.as_bytes() {
+                    if byte == b' ' {
+                        line_w_phys += space_step;
+                        line_scratch.push((u32::MAX, space_step, 0, 0));
+                    } else {
+                        let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
+                            ascii_table_idx,
+                            byte,
+                            key_meta,
+                            font_provider,
+                        );
+                        *max_glyph_slot = (*max_glyph_slot).max(slot);
+                        let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+                        let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                        line_w_phys += adv_phys;
+                        line_scratch.push((
+                            slot,
+                            adv_phys,
+                            glyph.get_width().min(u16::MAX as u32) as u16,
+                            glyph.get_height().min(u16::MAX as u32) as u16,
+                        ));
+                    }
+                }
+            } else {
+                for ch in line_str.chars() {
+                    if ch == ' ' {
+                        line_w_phys += space_step;
+                        line_scratch.push((u32::MAX, space_step, 0, 0));
+                    } else {
+                        let slot: u32 = if ch.is_ascii() {
+                            glyph_atlas.get_or_rasterize_ascii_slot_with(
+                                ascii_table_idx,
+                                ch as u8,
+                                key_meta,
+                                font_provider,
+                            )
+                        } else {
+                            let key: GlyphKey = GlyphKey {
+                                codepoint: ch,
+                                size_tenths,
+                                bold,
+                                monospace,
+                                italic,
+                            };
+                            glyph_atlas.get_or_rasterize_slot_with(key, font_provider)
+                        };
+                        *max_glyph_slot = (*max_glyph_slot).max(slot);
+                        let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+                        let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                        line_w_phys += adv_phys;
+                        line_scratch.push((
+                            slot,
+                            adv_phys,
+                            glyph.get_width().min(u16::MAX as u32) as u16,
+                            glyph.get_height().min(u16::MAX as u32) as u16,
+                        ));
+                    }
+                }
+            }
+            let align_x: f32 = if align == TextAlign::Center {
+                ((box_w_phys - line_w_phys) * 0.5).max(0.0)
+            } else {
+                (box_w_phys - line_w_phys).max(0.0)
+            };
+            let mut pen_x: f32 = align_x.round();
+            for &(slot, adv_phys, gw_u16, gh_u16) in line_scratch.iter() {
+                if slot == u32::MAX {
+                    pen_x += adv_phys;
+                    continue;
+                }
+                let pen_x_round: f32 = pen_x.round();
+                if (pen_x - pen_x_round).abs() > 1e-4 {
+                    *has_fractional_x = true;
+                }
+                let glyph_v_off: f32 = ((line_h_phys - (gh_u16 as f32)) * 0.5).round();
+                out_glyphs.push(PositionedGlyph {
+                    glyph_idx: slot,
+                    x: pen_x_round as i32,
+                    y: (line_off_y + glyph_v_off) as i32,
+                    width: gw_u16,
+                    height: gh_u16,
+                });
+                pen_x += adv_phys;
+            }
+        }
+    }
+
+    /// Appends origin-relative glyphs for a single-line unwrapped run straight into `out_glyphs` without allocating a `TextLayoutResult`.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&str, f32)` - Tuple `(line_str, line_height_px)` of single-line text slice and logical line height.
+    /// - `Rect` - Logical text bounding box.
+    /// - `TextStyle` - Typography style.
+    /// - `f32` - Active DPI scale factor.
+    /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
+    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer.
+    /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, u32)` - Tuple `(has_fractional_x, max_glyph_slot)`.
+    fn append_single_line_positioned_glyph_run(
+        line_info: (&str, f32),
+        rect: Rect,
+        style: TextStyle,
+        scale: f32,
+        atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
+        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        out_glyphs: &mut Vec<PositionedGlyph>,
+    ) -> (bool, u32) {
+        let (line_str, line_height_px): (&str, f32) = line_info;
+        let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
+        let phys_font_size: f32 = style.get_font_size() * scale;
+        let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
+        let bold: bool = style.get_weight().is_bold();
+        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let italic: bool = style.get_italic();
+        let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
+        let ascii_table_idx: usize =
+            glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+        let line_h_phys: f32 = line_height_px * scale;
+        let box_w_phys: f32 = rect.get_width() * scale;
+        let letter_sp: f32 = style.get_letter_spacing() * scale;
+        let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+        let mut has_fractional_x: bool = false;
+        let mut max_glyph_slot: u32 = 0;
+        Self::append_relative_line_glyphs(
+            (line_str, 0.0),
+            (line_h_phys, box_w_phys, letter_sp, space_step),
+            (style.get_align(), ascii_table_idx, key_meta),
+            (glyph_atlas, font_provider),
+            line_scratch,
+            out_glyphs,
+            (&mut has_fractional_x, &mut max_glyph_slot),
+        );
+        (has_fractional_x, max_glyph_slot)
+    }
+
+    /// Appends origin-relative glyphs for a multi-line `TextLayoutResult` directly into `out_glyphs` with zero intermediate `Vec` allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&TextLayoutResult` - Cached wrapped lines for the text run.
+    /// - `Rect` - Logical text bounding box.
+    /// - `TextStyle` - Typography style.
+    /// - `f32` - Active DPI scale factor.
+    /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
+    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer.
+    /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, u32)` - Tuple `(has_fractional_x, max_glyph_slot)`.
+    fn append_cached_positioned_glyph_run(
+        layout: &TextLayoutResult,
+        rect: Rect,
+        style: TextStyle,
+        scale: f32,
+        atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
+        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        out_glyphs: &mut Vec<PositionedGlyph>,
+    ) -> (bool, u32) {
+        let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
+        let phys_font_size: f32 = style.get_font_size() * scale;
+        let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
+        let bold: bool = style.get_weight().is_bold();
+        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let italic: bool = style.get_italic();
+        let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
+        let ascii_table_idx: usize =
+            glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+        let line_h_phys: f32 = layout.get_line_height_px() * scale;
+        let box_w_phys: f32 = rect.get_width() * scale;
+        let letter_sp: f32 = style.get_letter_spacing() * scale;
+        let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+        let align: TextAlign = style.get_align();
+        let mut has_fractional_x: bool = false;
+        let mut max_glyph_slot: u32 = 0;
+        for (line_idx, line) in layout.get_lines().iter().enumerate() {
+            let line_off_y: f32 = ((line_idx as f32) * line_h_phys).round();
+            Self::append_relative_line_glyphs(
+                (line.get_text().as_str(), line_off_y),
+                (line_h_phys, box_w_phys, letter_sp, space_step),
+                (align, ascii_table_idx, key_meta),
+                (glyph_atlas, font_provider),
+                line_scratch,
+                out_glyphs,
+                (&mut has_fractional_x, &mut max_glyph_slot),
+            );
+        }
+        (has_fractional_x, max_glyph_slot)
+    }
+
+    /// Emits clipped translated `PositionedGlyph` entries from a cached flat-slab slice without touching `GlyphAtlas` or `TextLayoutCache`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[PositionedGlyph]` - Cached origin-relative glyph slice.
+    /// - `(i32, i32)` - Snapped physical origin `(base_x_phys, base_y_phys)`.
+    /// - `(Rect, u32, u32)` - Tuple `(active_clip, phys_w, phys_h)`.
+    /// - `&mut Vec<PositionedGlyph>` - Frame-wide flat output buffer for pre-positioned glyphs.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32)` - `(start_index, count)` range inside `out_glyphs`.
+    fn emit_cached_glyph_run(
+        cached_glyphs: &[PositionedGlyph],
+        origin: (i32, i32),
+        clip_dims: (Rect, u32, u32),
+        out_glyphs: &mut Vec<PositionedGlyph>,
+    ) -> (u32, u32) {
+        let (base_x, base_y): (i32, i32) = origin;
+        let (clip, phys_w, phys_h): (Rect, u32, u32) = clip_dims;
+        let clip_x0: i32 = clip.get_x().ceil().max(0.0) as i32;
+        let clip_y0: i32 = (clip.get_y().ceil().max(0.0) as i32).min(phys_h as i32);
+        let clip_x1: i32 = (clip.right().floor().max(0.0) as i32).min(phys_w as i32);
+        let clip_y1: i32 = (clip.bottom().floor().max(0.0) as i32).min(phys_h as i32);
+        if clip_x0 >= clip_x1 || clip_y0 >= clip_y1 {
+            return (0, 0);
+        }
+        let run_start: u32 = out_glyphs.len() as u32;
+        for g in cached_glyphs.iter() {
+            let gx0: i32 = base_x + g.x;
+            let gw: i32 = g.width as i32;
+            if gx0 + gw > clip_x0 && gx0 < clip_x1 {
+                let gy0: i32 = base_y + g.y;
+                let gh: i32 = g.height as i32;
+                if gy0 < clip_y1 && gy0 + gh > clip_y0 {
+                    out_glyphs.push(PositionedGlyph {
+                        glyph_idx: g.glyph_idx,
+                        x: gx0,
+                        y: gy0,
+                        width: g.width,
+                        height: g.height,
+                    });
+                }
+            }
+        }
+        let run_len: u32 = (out_glyphs.len() as u32).saturating_sub(run_start);
+        (run_start, run_len)
+    }
+
+    /// Resolves and positions one unwrapped single-line text run directly into `out_glyphs` with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&str, f32)` - Tuple `(line_str, line_height_px)` of single-line text slice and logical line height.
+    /// - `Rect` - Logical text bounding box.
+    /// - `TextStyle` - Typography style.
+    /// - `(Rect, u32, u32, f32)` - Tuple `(active_clip, phys_w, phys_h, scale)`.
+    /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
+    /// - `&mut Vec<PositionedGlyph>` - Frame-wide flat output buffer.
+    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32)` - `(start_index, count)` range inside `out_glyphs`.
+    fn resolve_single_line_glyphs(
+        line_info: (&str, f32),
+        rect: Rect,
+        style: TextStyle,
+        clip_dims: (Rect, u32, u32, f32),
+        atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
+        out_glyphs: &mut Vec<PositionedGlyph>,
+        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+    ) -> (u32, u32) {
+        let (line_str, line_height_px): (&str, f32) = line_info;
+        let (clip, phys_w, phys_h, scale): (Rect, u32, u32, f32) = clip_dims;
+        let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
+        let clip_x0: i32 = clip.get_x().ceil().max(0.0) as i32;
+        let clip_y0: i32 = (clip.get_y().ceil().max(0.0) as i32).min(phys_h as i32);
+        let clip_x1: i32 = (clip.right().floor().max(0.0) as i32).min(phys_w as i32);
+        let clip_y1: i32 = (clip.bottom().floor().max(0.0) as i32).min(phys_h as i32);
+        if clip_x0 >= clip_x1 || clip_y0 >= clip_y1 {
+            return (0, 0);
+        }
+        let line_h_phys: f32 = line_height_px * scale;
+        let base_x_phys: f32 = (rect.get_x() * scale).round();
+        let base_y_phys: f32 = (rect.get_y() * scale).round();
+        if (base_y_phys + line_h_phys) < (clip_y0 as f32) || base_y_phys > (clip_y1 as f32) {
+            return (0, 0);
+        }
+        let phys_font_size: f32 = style.get_font_size() * scale;
+        let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
+        let bold: bool = style.get_weight().is_bold();
+        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let italic: bool = style.get_italic();
+        let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
+        let ascii_table_idx: usize =
+            glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+        let box_w_phys: f32 = rect.get_width() * scale;
+        let letter_sp: f32 = style.get_letter_spacing() * scale;
+        let space_step: f32 = measure_char_advance(' ', style) * scale + letter_sp;
+        let align: TextAlign = style.get_align();
+        let run_start: u32 = out_glyphs.len() as u32;
+        let clip_x1_f: f32 = clip_x1 as f32;
+        if align == TextAlign::Left {
+            let mut pen_x: f32 = base_x_phys;
+            for ch in line_str.chars() {
+                if pen_x > clip_x1_f {
+                    break;
+                }
+                if ch == ' ' {
+                    pen_x += space_step;
+                    continue;
+                }
+                let slot: u32 = if ch.is_ascii() {
+                    glyph_atlas.get_or_rasterize_ascii_slot_with(
+                        ascii_table_idx,
+                        ch as u8,
+                        key_meta,
+                        font_provider,
+                    )
+                } else {
+                    let key: GlyphKey = GlyphKey {
+                        codepoint: ch,
+                        size_tenths,
+                        bold,
+                        monospace,
+                        italic,
+                    };
+                    glyph_atlas.get_or_rasterize_slot_with(key, font_provider)
+                };
+                let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+                let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                let gx0: i32 = pen_x.round() as i32;
+                let gw: i32 = glyph.get_width() as i32;
+                if gx0 + gw > clip_x0 && gx0 < clip_x1 {
+                    let gh: u32 = glyph.get_height();
+                    let gy0: i32 =
+                        (base_y_phys + ((line_h_phys - (gh as f32)) * 0.5).round()) as i32;
+                    if gy0 < clip_y1 && gy0 + (gh as i32) > clip_y0 {
+                        out_glyphs.push(PositionedGlyph {
+                            glyph_idx: slot,
+                            x: gx0,
+                            y: gy0,
+                            width: glyph.get_width().min(u16::MAX as u32) as u16,
+                            height: gh.min(u16::MAX as u32) as u16,
+                        });
+                    }
+                }
+                pen_x += adv_phys;
+            }
+        } else {
+            line_scratch.clear();
+            let mut line_w_phys: f32 = 0.0;
+            for ch in line_str.chars() {
+                if ch == ' ' {
+                    line_w_phys += space_step;
+                    line_scratch.push((u32::MAX, space_step, 0, 0));
+                } else {
+                    let slot: u32 = if ch.is_ascii() {
+                        glyph_atlas.get_or_rasterize_ascii_slot_with(
+                            ascii_table_idx,
+                            ch as u8,
+                            key_meta,
+                            font_provider,
+                        )
+                    } else {
+                        let key: GlyphKey = GlyphKey {
+                            codepoint: ch,
+                            size_tenths,
+                            bold,
+                            monospace,
+                            italic,
+                        };
+                        glyph_atlas.get_or_rasterize_slot_with(key, font_provider)
+                    };
+                    let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+                    let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                    line_w_phys += adv_phys;
+                    line_scratch.push((
+                        slot,
+                        adv_phys,
+                        glyph.get_width().min(u16::MAX as u32) as u16,
+                        glyph.get_height().min(u16::MAX as u32) as u16,
+                    ));
+                }
+            }
+            let align_x: f32 = if align == TextAlign::Center {
+                ((box_w_phys - line_w_phys) * 0.5).max(0.0)
+            } else {
+                (box_w_phys - line_w_phys).max(0.0)
+            };
+            let mut pen_x: f32 = base_x_phys + align_x.round();
+            for &(slot, adv_phys, gw_u16, gh_u16) in line_scratch.iter() {
+                if pen_x > clip_x1_f {
+                    break;
+                }
+                if slot == u32::MAX {
+                    pen_x += adv_phys;
+                    continue;
+                }
+                let gx0: i32 = pen_x.round() as i32;
+                let gw: i32 = gw_u16 as i32;
+                if gx0 + gw > clip_x0 && gx0 < clip_x1 {
+                    let gy0: i32 =
+                        (base_y_phys + ((line_h_phys - (gh_u16 as f32)) * 0.5).round()) as i32;
+                    if gy0 < clip_y1 && gy0 + (gh_u16 as i32) > clip_y0 {
+                        out_glyphs.push(PositionedGlyph {
+                            glyph_idx: slot,
+                            x: gx0,
+                            y: gy0,
+                            width: gw_u16,
+                            height: gh_u16,
+                        });
+                    }
+                }
+                pen_x += adv_phys;
+            }
+        }
+        let run_len: u32 = (out_glyphs.len() as u32).saturating_sub(run_start);
+        (run_start, run_len)
     }
 
     /// Resolves and positions every visible glyph of a `TextRun` once on the main thread using direct ASCII slot tables.
@@ -3094,6 +5335,58 @@ impl SoftwareRenderer {
         (start, len)
     }
 
+    /// Computes two strictly-interior opaque cutout rectangles `(horizontal_bar, vertical_bar)` if the next command is an opaque `FillRoundedRect` with an opaque (or absent) border so `Clear` skips occluded interior spans bit-exactly.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&DrawCommand>` - Immediately following command in the display list.
+    /// - `f32` - Active DPI scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `(Rect, Rect)` - Opaque inner rectangles safely skipped by `Clear` with zero visual change.
+    #[must_use]
+    fn resolve_opaque_clear_cutout(next_cmd: Option<&DrawCommand>, scale: f32) -> (Rect, Rect) {
+        let Some(DrawCommand::FillRoundedRect {
+            rect,
+            color,
+            radius,
+            border,
+        }) = next_cmd
+        else {
+            return (Rect::default(), Rect::default());
+        };
+        if color.get_a() != 255 {
+            return (Rect::default(), Rect::default());
+        }
+        let bw: f32 = if border.get_width() > 0.0 && border.get_color().get_a() < 255 {
+            (border.get_width() * scale).max(1.0)
+        } else {
+            0.0
+        };
+        let phys: Rect = snap_physical_rect(*rect, scale);
+        let r_max: f32 = Self::scale_radius(*radius, scale)
+            .max_radius()
+            .min(phys.get_width() * 0.5)
+            .min(phys.get_height() * 0.5);
+        let pad: f32 = 1.5 + bw;
+        let h_w: f32 = (phys.get_width() - pad * 2.0).max(0.0);
+        let h_h: f32 = (phys.get_height() - (r_max + pad) * 2.0).max(0.0);
+        let cut_h: Rect = if h_w > 0.0 && h_h > 0.0 {
+            Rect::new(phys.get_x() + pad, phys.get_y() + r_max + pad, h_w, h_h)
+        } else {
+            Rect::default()
+        };
+        let v_w: f32 = (phys.get_width() - (r_max + pad) * 2.0).max(0.0);
+        let v_h: f32 = (phys.get_height() - pad * 2.0).max(0.0);
+        let cut_v: Rect = if v_w > 0.0 && v_h > 0.0 {
+            Rect::new(phys.get_x() + r_max + pad, phys.get_y() + pad, v_w, v_h)
+        } else {
+            Rect::default()
+        };
+        (cut_h, cut_v)
+    }
+
     /// Computes two strictly-interior opaque cutout rectangles `(horizontal_bar, vertical_bar)` if the next command is an opaque `FillRoundedRect`.
     ///
     /// # Arguments
@@ -3329,12 +5622,12 @@ impl SoftwareRenderer {
         glyph_atlas: &GlyphAtlas,
         render_opts: (f32, AntialiasingMode),
     ) -> usize {
-        let (positioned_glyphs, caret_rects, rounded_clips, corner_masks): (
-            &[PositionedGlyph],
-            &[Rect],
-            &[RoundedClipMask],
-            &[CachedCornerMask],
-        ) = aux;
+        let BandAuxSlices {
+            positioned_glyphs,
+            caret_rects,
+            rounded_clips,
+            corner_masks,
+        } = aux;
         let (scale, aa): (f32, AntialiasingMode) = render_opts;
         let band_y0: u32 = band.y_offset();
         let band_y1: u32 = band.y_end();
@@ -3462,7 +5755,55 @@ impl SoftwareRenderer {
             let cmd: &DrawCommand = &commands[item.get_cmd_index()];
             shaded += match cmd {
                 DrawCommand::Clear(color) => {
-                    if active_clip.get_x() <= 0.0
+                    let cutouts: (Rect, Rect) =
+                        (item.get_opaque_cutout_h(), item.get_opaque_cutout_v());
+                    if cutouts.0.get_width() > 0.0 || cutouts.1.get_width() > 0.0 {
+                        let cx0: u32 = (active_clip.get_x().floor().max(0.0) as u32).min(fb_w);
+                        let cx1: u32 = (active_clip.right().ceil().max(0.0) as u32).min(fb_w);
+                        let cy0: u32 = (active_clip.get_y().floor().max(0.0) as u32)
+                            .max(band_y0)
+                            .min(band_y1);
+                        let cy1: u32 = (active_clip.bottom().ceil().max(0.0) as u32)
+                            .max(band_y0)
+                            .min(band_y1);
+                        let rgba: [u8; 4] =
+                            [color.get_r(), color.get_g(), color.get_b(), color.get_a()];
+                        let mut count: usize = 0;
+                        if cx0 < cx1 && cy0 < cy1 {
+                            for y in cy0..cy1 {
+                                let (cut0, cut1): (u32, u32) =
+                                    Self::shadow_row_cutout(y, cutouts, cx0, cx1);
+                                if cut0 <= cx0 && cut1 >= cx1 {
+                                    continue;
+                                }
+                                if let Some(row) = band.row_slice_mut(y) {
+                                    if cut0 < cut1 {
+                                        if cx0 < cut0 {
+                                            fill_rgba_span_32(
+                                                &mut row[(cx0 as usize) * 4..(cut0 as usize) * 4],
+                                                rgba,
+                                            );
+                                            count += (cut0 - cx0) as usize;
+                                        }
+                                        if cut1 < cx1 {
+                                            fill_rgba_span_32(
+                                                &mut row[(cut1 as usize) * 4..(cx1 as usize) * 4],
+                                                rgba,
+                                            );
+                                            count += (cx1 - cut1) as usize;
+                                        }
+                                    } else {
+                                        fill_rgba_span_32(
+                                            &mut row[(cx0 as usize) * 4..(cx1 as usize) * 4],
+                                            rgba,
+                                        );
+                                        count += (cx1 - cx0) as usize;
+                                    }
+                                }
+                            }
+                        }
+                        count
+                    } else if active_clip.get_x() <= 0.0
                         && active_clip.get_width() >= (band.width() as f32)
                         && active_clip.get_y() <= (band_y0 as f32)
                         && active_clip.bottom() >= (band_y1 as f32)
@@ -3599,7 +5940,32 @@ impl SoftwareRenderer {
                 } => {
                     let phys_rect: Rect = snap_physical_rect(*rect, scale);
                     let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
-                    Self::raster_image(band, phys_rect, buffer, phys_radius, active_clip, aa)
+                    Self::raster_rgba_bytes(
+                        band,
+                        phys_rect,
+                        (buffer.get_width(), buffer.get_height(), buffer.get_pixels()),
+                        phys_radius,
+                        active_clip,
+                        aa,
+                    )
+                }
+                DrawCommand::SharedImage {
+                    rect,
+                    width,
+                    height,
+                    pixels,
+                    radius,
+                } => {
+                    let phys_rect: Rect = snap_physical_rect(*rect, scale);
+                    let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
+                    Self::raster_rgba_bytes(
+                        band,
+                        phys_rect,
+                        (*width, *height, pixels.as_slice()),
+                        phys_radius,
+                        active_clip,
+                        aa,
+                    )
                 }
                 DrawCommand::Line {
                     from,
@@ -3799,8 +6165,7 @@ impl SoftwareRenderer {
             let bx0: usize = (x0 as usize) * 4;
             let bx1: usize = (x1 as usize) * 4;
             if span_len.saturating_mul(rows) >= 512 {
-                let luts: ([u8; 256], [u8; 256], [u8; 256], [u8; 256]) =
-                    build_linear_blend_luts(color);
+                let luts: [[u8; 256]; 4] = build_linear_blend_luts(color);
                 for row in rows_buf.chunks_exact_mut(row_stride) {
                     fill_span_linear_luts_slice(&mut row[bx0..bx1], &luts);
                 }
@@ -3996,6 +6361,70 @@ impl SoftwareRenderer {
         if radius.max_radius() <= 0.0 && !has_border {
             return Self::fill_rect_clipped(band, rect, color, clip);
         }
+        if radius.max_radius() <= 0.0 && has_border && aa != AntialiasingMode::Msaa4x {
+            let bw: f32 = border.get_width();
+            let bw_r: f32 = bw.round();
+            let rx: f32 = rect.get_x();
+            let ry: f32 = rect.get_y();
+            let rw: f32 = rect.get_width();
+            let rh: f32 = rect.get_height();
+            let int_aligned: bool = bw_r >= 1.0
+                && (bw - bw_r).abs() < 1e-4
+                && (rx - rx.round()).abs() < 1e-4
+                && (ry - ry.round()).abs() < 1e-4
+                && (rw - rw.round()).abs() < 1e-4
+                && (rh - rh.round()).abs() < 1e-4
+                && rw >= bw_r * 2.0
+                && rh >= bw_r * 2.0;
+            if int_aligned {
+                let bc: Color = border.get_color();
+                let exact_border: Color = if bw_r < 2.0 {
+                    let b_lin: [f32; 4] = [
+                        SRGB_TO_LIN_LUT[bc.get_r() as usize],
+                        SRGB_TO_LIN_LUT[bc.get_g() as usize],
+                        SRGB_TO_LIN_LUT[bc.get_b() as usize],
+                        (bc.get_a() as f32) / 255.0,
+                    ];
+                    composite_fill_and_border_precomputed([0.0; 4], b_lin, 1.0, 0.0)
+                } else {
+                    bc
+                };
+                let mut shaded_fast: usize = 0;
+                shaded_fast +=
+                    Self::fill_rect_clipped(band, Rect::new(rx, ry, rw, bw_r), exact_border, clip);
+                shaded_fast += Self::fill_rect_clipped(
+                    band,
+                    Rect::new(rx, ry + rh - bw_r, rw, bw_r),
+                    exact_border,
+                    clip,
+                );
+                let mid_h: f32 = rh - bw_r * 2.0;
+                if mid_h > 0.0 {
+                    shaded_fast += Self::fill_rect_clipped(
+                        band,
+                        Rect::new(rx, ry + bw_r, bw_r, mid_h),
+                        exact_border,
+                        clip,
+                    );
+                    shaded_fast += Self::fill_rect_clipped(
+                        band,
+                        Rect::new(rx + rw - bw_r, ry + bw_r, bw_r, mid_h),
+                        exact_border,
+                        clip,
+                    );
+                    let mid_w: f32 = rw - bw_r * 2.0;
+                    if mid_w > 0.0 && color.get_a() > 0 {
+                        shaded_fast += Self::fill_rect_clipped(
+                            band,
+                            Rect::new(rx + bw_r, ry + bw_r, mid_w, mid_h),
+                            color,
+                            clip,
+                        );
+                    }
+                }
+                return shaded_fast;
+            }
+        }
         let half_w: f32 = rect.get_width() * 0.5;
         let half_h: f32 = rect.get_height() * 0.5;
         let cx: f32 = rect.get_x() + half_w;
@@ -4035,7 +6464,7 @@ impl SoftwareRenderer {
             SRGB_TO_LIN_LUT[bc.get_b() as usize],
             (bc.get_a() as f32) / 255.0,
         ];
-        let interior_luts: Option<RgbaLutQuad> = if has_interior
+        let interior_luts: Option<[[u8; 256]; 4]> = if has_interior
             && color.get_a() > 0
             && color.get_a() < 255
             && ((ix1 - ix0) as usize).saturating_mul((iy1 - iy0) as usize) >= 512
@@ -4247,7 +6676,7 @@ impl SoftwareRenderer {
     /// - `(f32, f32, f32, f32)` - Box geometry `(cx, py, half_w, half_h)`.
     /// - `CornerRadius` - Physical corner radii.
     /// - `(Color, Border, [f32; 4], [f32; 4])` - Fill color, border spec, and precomputed linear fill/border tuples.
-    /// - `(Option<&RgbaLutQuad>, AntialiasingMode)` - Optional prebuilt linear-light LUT and active AA policy.
+    /// - `(Option<&[[u8; 256]; 4]>, AntialiasingMode)` - Optional prebuilt linear-light LUT and active AA policy.
     ///
     /// # Returns
     ///
@@ -4260,9 +6689,9 @@ impl SoftwareRenderer {
         geom: (f32, f32, f32, f32),
         radius: CornerRadius,
         style_colors: (Color, Border, [f32; 4], [f32; 4]),
-        opts: (Option<&RgbaLutQuad>, AntialiasingMode),
+        opts: (Option<&[[u8; 256]; 4]>, AntialiasingMode),
     ) -> usize {
-        let (interior_luts, aa): (Option<&RgbaLutQuad>, AntialiasingMode) = opts;
+        let (interior_luts, aa): (Option<&[[u8; 256]; 4]>, AntialiasingMode) = opts;
         let Some(row) = band.row_slice_mut(y) else {
             return 0;
         };
@@ -6398,13 +8827,13 @@ impl SoftwareRenderer {
         shaded
     }
 
-    /// Blits a decoded `ImageBuffer` into `band` with 1:1 scanline fast paths, reusable `x_lut` bilinear filtering, and corner-only SDF clipping.
+    /// Blits a decoded RGBA8 pixel slice into `band` with 1:1 scanline fast paths, reusable `x_lut` bilinear filtering, and corner-only SDF clipping.
     ///
     /// # Arguments
     ///
     /// - `&mut PixelBand<'_>` - Target pixel band.
     /// - `Rect` - Physical destination bounds.
-    /// - `&ImageBuffer` - Source RGBA8 image.
+    /// - `(u32, u32, &[u8])` - Source `(width, height, rgba_bytes)` tuple.
     /// - `CornerRadius` - Physical corner radii.
     /// - `Rect` - Active clip bounds.
     /// - `AntialiasingMode` - Active AA policy.
@@ -6412,15 +8841,16 @@ impl SoftwareRenderer {
     /// # Returns
     ///
     /// - `usize` - Shaded pixel count.
-    fn raster_image(
+    fn raster_rgba_bytes(
         band: &mut PixelBand<'_>,
         rect: Rect,
-        buffer: &ImageBuffer,
+        source: (u32, u32, &[u8]),
         radius: CornerRadius,
         clip: Rect,
         aa: AntialiasingMode,
     ) -> usize {
-        if buffer.get_width() == 0 || buffer.get_height() == 0 {
+        let (src_w, src_h, src_bytes): (u32, u32, &[u8]) = source;
+        if src_w == 0 || src_h == 0 {
             return 0;
         }
         let Some(vis) = rect.intersect(clip) else {
@@ -6440,9 +8870,6 @@ impl SoftwareRenderer {
         let half_h: f32 = rect.get_height() * 0.5;
         let cx: f32 = rect.get_x() + half_w;
         let cy: f32 = rect.get_y() + half_h;
-        let src_w: u32 = buffer.get_width();
-        let src_h: u32 = buffer.get_height();
-        let src_bytes: &[u8] = buffer.get_pixels().as_slice();
         let inv_dst_w: f32 = 1.0 / rect.get_width().max(1.0);
         let inv_dst_h: f32 = 1.0 / rect.get_height().max(1.0);
         let use_bilinear: bool = aa != AntialiasingMode::None
@@ -6813,7 +9240,7 @@ impl SoftwareRenderer {
             SRGB_TO_LIN_LUT[color.get_g() as usize],
             SRGB_TO_LIN_LUT[color.get_b() as usize],
         ];
-        let interior_luts: Option<RgbaLutQuad> = if color.get_a() < 255 && radius >= 12.0 {
+        let interior_luts: Option<[[u8; 256]; 4]> = if color.get_a() < 255 && radius >= 12.0 {
             Some(build_linear_blend_luts(color))
         } else {
             None
@@ -7038,7 +9465,7 @@ impl SoftwareRenderer {
             SRGB_TO_LIN_LUT[color.get_g() as usize],
             SRGB_TO_LIN_LUT[color.get_b() as usize],
         ];
-        let interior_luts: Option<RgbaLutQuad> =
+        let interior_luts: Option<[[u8; 256]; 4]> =
             if color.get_a() < 255 && (area.abs() * 0.5) >= 256.0 {
                 Some(build_linear_blend_luts(color))
             } else {
@@ -7446,7 +9873,7 @@ impl SoftwareRenderer {
         }
         let buf_w: u32 = buffer.get_width();
         let buf_h: u32 = buffer.get_height();
-        let src_bytes: &[u8] = buffer.get_pixels().as_slice();
+        let src_bytes: &[u8] = buffer.get_pixels();
         let use_bilinear: bool = aa != AntialiasingMode::None
             && ((rect.get_width() - src_rect.get_width()).abs() > 0.5
                 || (rect.get_height() - src_rect.get_height()).abs() > 0.5);

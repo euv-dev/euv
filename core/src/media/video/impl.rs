@@ -504,13 +504,18 @@ impl Mp4Demuxer {
     ///
     /// # Arguments
     ///
-    /// - `Vec<u8>` - Complete MP4 container bytes.
+    /// - `B` - Complete MP4 container bytes convertible into shared `Arc<[u8]>`.
     ///
     /// # Returns
     ///
     /// - `Result<Self, String>` - Parsed demuxer with indexed video/audio sample tables or descriptive error.
-    pub fn parse(bytes: Vec<u8>) -> Result<Self, String> {
-        if bytes.is_empty() {
+    pub fn parse<B>(bytes: B) -> Result<Self, String>
+    where
+        B: Into<Arc<[u8]>>,
+    {
+        let shared_bytes: Arc<[u8]> = bytes.into();
+        let raw: &[u8] = shared_bytes.as_ref();
+        if raw.is_empty() {
             return Err(VIDEO_ERR_MP4_EMPTY.to_string());
         }
         let mut major_brand: String = VIDEO_DEFAULT_BRAND_STR.to_string();
@@ -521,19 +526,19 @@ impl Mp4Demuxer {
         let mut audio_track: Option<Mp4TrackInfo> = None;
         let mut found_moov: bool = false;
         let mut cursor: usize = 0;
-        while cursor < bytes.len() {
+        while cursor < raw.len() {
             let (box_type, payload_start, box_end): ([u8; 4], usize, usize) =
-                Self::read_box_header(&bytes, cursor, bytes.len())?;
+                Self::read_box_header(raw, cursor, raw.len())?;
             if box_type == MP4_BOX_FTYP {
                 Self::parse_ftyp(
-                    &bytes[payload_start..box_end],
+                    &raw[payload_start..box_end],
                     &mut major_brand,
                     &mut compatible_brands,
                 );
             } else if box_type == MP4_BOX_MOOV {
                 found_moov = true;
                 Self::parse_moov(
-                    &bytes,
+                    raw,
                     payload_start,
                     box_end,
                     &mut movie_timescale,
@@ -553,7 +558,7 @@ impl Mp4Demuxer {
             let end_offset: u64 = sample
                 .get_byte_offset()
                 .saturating_add(sample.get_byte_size() as u64);
-            if end_offset > (bytes.len() as u64) {
+            if end_offset > (raw.len() as u64) {
                 return Err(VIDEO_ERR_MP4_SAMPLE_BOUNDS.to_string());
             }
         }
@@ -561,7 +566,7 @@ impl Mp4Demuxer {
             movie_duration_us = resolved_video.get_duration_us();
         }
         Ok(Self {
-            bytes,
+            bytes: shared_bytes,
             major_brand,
             compatible_brands,
             movie_timescale,
@@ -569,6 +574,35 @@ impl Mp4Demuxer {
             video_track: resolved_video,
             audio_track,
         })
+    }
+
+    /// Returns a borrowed slice over the backing MP4 container bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Demuxer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Backing MP4 byte slice.
+    #[must_use]
+    pub fn get_bytes(&self) -> &[u8] {
+        self.bytes.as_ref()
+    }
+
+    /// Returns a borrowed reference to the shared `Arc<[u8]>` backing MP4 container bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Demuxer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Arc<[u8]>` - Shared atomic container byte storage.
+    #[must_use]
+    pub fn bytes_arc(&self) -> &Arc<[u8]> {
+        let Self { bytes, .. } = self;
+        bytes
     }
 
     /// Returns the optional parsed audio track descriptor.
@@ -620,7 +654,27 @@ impl Mp4Demuxer {
         )
     }
 
-    /// Reads an `EncodedVideoPacket` for `sample_index` tagged with `generation`.
+    /// Borrows the sample metadata and zero-copy encoded byte slice for `sample_index`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Demuxer reference.
+    /// - `usize` - Zero-based decode-order video sample index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(&Mp4Sample, &[u8])>` - Sample metadata and borrowed byte slice if in bounds.
+    #[must_use]
+    pub fn read_video_sample_slice(&self, sample_index: usize) -> Option<(&Mp4Sample, &[u8])> {
+        let sample: &Mp4Sample = self.get_video_track().get_samples().get(sample_index)?;
+        let start: usize = usize::try_from(sample.get_byte_offset()).ok()?;
+        let len: usize = sample.get_byte_size() as usize;
+        let end: usize = start.checked_add(len)?;
+        let slice: &[u8] = self.get_bytes().get(start..end)?;
+        Some((sample, slice))
+    }
+
+    /// Reads a zero-copy `EncodedVideoPacket` referencing `sample_index`'s byte range inside the shared MP4 buffer.
     ///
     /// # Arguments
     ///
@@ -630,7 +684,7 @@ impl Mp4Demuxer {
     ///
     /// # Returns
     ///
-    /// - `Option<EncodedVideoPacket>` - Extracted packet or `None` if `sample_index` is out of range.
+    /// - `Option<EncodedVideoPacket>` - Zero-copy packet view or `None` if `sample_index` is out of range.
     #[must_use]
     pub fn read_video_packet(
         &self,
@@ -641,16 +695,16 @@ impl Mp4Demuxer {
         let start: usize = usize::try_from(sample.get_byte_offset()).ok()?;
         let len: usize = sample.get_byte_size() as usize;
         let end: usize = start.checked_add(len)?;
-        let slice: &[u8] = self.get_bytes().get(start..end)?;
-        Some(EncodedVideoPacket {
-            sample_index,
+        if end > self.get_bytes().len() {
+            return None;
+        }
+        Some(EncodedVideoPacket::from_shared_range(
+            sample,
             generation,
-            dts_us: sample.get_dts_us(),
-            pts_us: sample.get_pts_us(),
-            duration_us: sample.get_duration_us(),
-            is_keyframe: sample.get_is_keyframe(),
-            data: slice.to_vec(),
-        })
+            Arc::clone(self.bytes_arc()),
+            start,
+            end,
+        ))
     }
 
     /// Finds the decode-order index of the closest preceding keyframe whose `pts_us <= target_pts_us`.
@@ -1854,6 +1908,156 @@ impl Mp4ContainerBuilder {
     }
 }
 
+/// Content-based equality for `EncodedVideoPacket` comparing metadata and active byte slice.
+impl PartialEq for EncodedVideoPacket {
+    /// Compares packet timing, index, generation, keyframe flag, and active encoded payload slice.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Left-hand packet.
+    /// - `&Self` - Right-hand packet.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when metadata and encoded payload bytes match.
+    fn eq(&self, other: &Self) -> bool {
+        self.get_sample_index() == other.get_sample_index()
+            && self.get_generation() == other.get_generation()
+            && self.get_dts_us() == other.get_dts_us()
+            && self.get_pts_us() == other.get_pts_us()
+            && self.get_duration_us() == other.get_duration_us()
+            && self.get_is_keyframe() == other.get_is_keyframe()
+            && self.data_slice() == other.data_slice()
+    }
+}
+
+/// Reflexive equality marker for `EncodedVideoPacket`.
+impl Eq for EncodedVideoPacket {}
+
+/// Zero-copy range constructors and slice accessors for `EncodedVideoPacket`.
+impl EncodedVideoPacket {
+    /// Creates a zero-copy packet referencing `byte_start..byte_end` inside shared `source` bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Mp4Sample` - Sample metadata supplying index, timestamps, duration, and keyframe flag.
+    /// - `u64` - Active seek generation tag.
+    /// - `Arc<[u8]>` - Shared backing container byte buffer.
+    /// - `usize` - Inclusive start byte offset inside `source`.
+    /// - `usize` - Exclusive end byte offset inside `source`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Zero-copy packet view.
+    #[must_use]
+    pub fn from_shared_range(
+        sample: &Mp4Sample,
+        generation: u64,
+        source: Arc<[u8]>,
+        byte_start: usize,
+        byte_end: usize,
+    ) -> Self {
+        let clamped_end: usize = byte_end.min(source.len());
+        let clamped_start: usize = byte_start.min(clamped_end);
+        Self {
+            sample_index: sample.get_index(),
+            generation,
+            dts_us: sample.get_dts_us(),
+            pts_us: sample.get_pts_us(),
+            duration_us: sample.get_duration_us(),
+            is_keyframe: sample.get_is_keyframe(),
+            source,
+            byte_start: clamped_start,
+            byte_end: clamped_end,
+        }
+    }
+
+    /// Creates a standalone packet wrapping `data` convertible into `Arc<[u8]>`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based sample index.
+    /// - `u64` - Seek/pipeline generation tag.
+    /// - `(i64, i64, u64)` - Timing tuple `(dts_us, pts_us, duration_us)`.
+    /// - `bool` - Whether this packet is an intra keyframe.
+    /// - `B` - Encoded payload bytes convertible into `Arc<[u8]>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized `EncodedVideoPacket`.
+    #[must_use]
+    pub fn from_bytes<B>(
+        sample_index: usize,
+        generation: u64,
+        timing: (i64, i64, u64),
+        is_keyframe: bool,
+        data: B,
+    ) -> Self
+    where
+        B: Into<Arc<[u8]>>,
+    {
+        let (dts_us, pts_us, duration_us): (i64, i64, u64) = timing;
+        let shared: Arc<[u8]> = data.into();
+        let len: usize = shared.len();
+        Self {
+            sample_index,
+            generation,
+            dts_us,
+            pts_us,
+            duration_us,
+            is_keyframe,
+            source: shared,
+            byte_start: 0,
+            byte_end: len,
+        }
+    }
+
+    /// Returns a zero-copy borrowed slice over this packet's encoded bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Packet reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Encoded packet payload slice.
+    #[must_use]
+    pub fn get_data(&self) -> &[u8] {
+        let start: usize = self.get_byte_start();
+        let end: usize = self.get_byte_end();
+        self.source.get(start..end).unwrap_or(&[])
+    }
+
+    /// Returns a zero-copy borrowed slice over this packet's encoded bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Packet reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Encoded packet payload slice.
+    #[must_use]
+    pub fn data_slice(&self) -> &[u8] {
+        self.get_data()
+    }
+
+    /// Returns a reference to the shared backing `Arc<[u8]>` buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Packet reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Arc<[u8]>` - Shared container or standalone byte storage.
+    #[must_use]
+    pub fn source_arc(&self) -> &Arc<[u8]> {
+        let Self { source, .. } = self;
+        source
+    }
+}
+
 /// Convenience accessors for inspecting `DecodedVideoFrame` GPU handles or CPU pixel buffers.
 impl DecodedVideoFrame {
     /// Returns the zero-copy GPU surface handle when this frame is GPU-backed.
@@ -1905,7 +2109,7 @@ impl DecodedVideoFrame {
         Some(ImageBuffer::new(
             self.get_width(),
             self.get_height(),
-            pixels.to_vec(),
+            pixels,
         ))
     }
 }
@@ -1998,7 +2202,59 @@ impl SoftwareVideoDecoder {
         out
     }
 
-    /// Converts tri-planar 8-bit YUV420P samples into packed RGBA8 honoring `VideoColorInfo` matrix coefficients and quantization range.
+    /// Resolves Q16 fixed-point `[cy, c_rv, c_gu, c_gv, c_bu]` conversion coefficients for `color_info`.
+    ///
+    /// # Arguments
+    ///
+    /// - `VideoColorInfo` - Color matrix and quantization range metadata.
+    ///
+    /// # Returns
+    ///
+    /// - `[i32; 5]` - Fixed-point Q16 conversion coefficients.
+    #[must_use]
+    const fn yuv_q16_coeffs(color_info: VideoColorInfo) -> [i32; 5] {
+        let VideoColorInfo { matrix, range, .. } = color_info;
+        let full_range: bool = matches!(range, ColorRange::Full);
+        match (matrix, full_range) {
+            (MatrixCoefficients::Bt601, false) => YUV_COEFFS_BT601_LIMITED,
+            (MatrixCoefficients::Bt601, true) => YUV_COEFFS_BT601_FULL,
+            (MatrixCoefficients::Bt2020Ncl, false) => YUV_COEFFS_BT2020_LIMITED,
+            (MatrixCoefficients::Bt2020Ncl, true) => YUV_COEFFS_BT2020_FULL,
+            (
+                MatrixCoefficients::Bt709
+                | MatrixCoefficients::Identity
+                | MatrixCoefficients::Unknown(_),
+                false,
+            ) => YUV_COEFFS_BT709_LIMITED,
+            (
+                MatrixCoefficients::Bt709
+                | MatrixCoefficients::Identity
+                | MatrixCoefficients::Unknown(_),
+                true,
+            ) => YUV_COEFFS_BT709_FULL,
+        }
+    }
+
+    /// Writes a single Q16 fixed-point YUV pixel into a 4-byte RGBA8 destination slice.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Pre-scaled Q16 luma term from the luma lookup table.
+    /// - `(i32, i32, i32)` - Precomputed chroma terms `(r_uv, g_uv, b_uv)` including rounding bias.
+    /// - `&mut [u8]` - 4-byte destination pixel slice.
+    #[inline(always)]
+    fn write_yuv_q16_pixel(y_scaled: i32, chroma_rgb: (i32, i32, i32), dst: &mut [u8]) {
+        let (r_uv, g_uv, b_uv): (i32, i32, i32) = chroma_rgb;
+        let r: u8 = ((y_scaled + r_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
+        let g: u8 = ((y_scaled + g_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
+        let b: u8 = ((y_scaled + b_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
+        dst[0] = r;
+        dst[1] = g;
+        dst[2] = b;
+        dst[3] = 255;
+    }
+
+    /// Converts tri-planar 8-bit YUV420P samples into packed RGBA8 using Q16 fixed-point integer math honoring `VideoColorInfo`.
     ///
     /// # Arguments
     ///
@@ -2016,6 +2272,9 @@ impl SoftwareVideoDecoder {
     ) {
         let w: usize = width as usize;
         let h: usize = height as usize;
+        if w == 0 || h == 0 {
+            return;
+        }
         let cw: usize = w.div_ceil(2);
         let ch: usize = h.div_ceil(2);
         let y_len: usize = w * h;
@@ -2023,45 +2282,135 @@ impl SoftwareVideoDecoder {
         let y_plane: &[u8] = &yuv[0..y_len];
         let u_plane: &[u8] = &yuv[y_len..(y_len + uv_len)];
         let v_plane: &[u8] = &yuv[(y_len + uv_len)..(y_len + uv_len * 2)];
-        let (kr, kb): (f32, f32) = match color_info.get_matrix() {
-            MatrixCoefficients::Bt601 => (0.299, 0.114),
-            MatrixCoefficients::Bt2020Ncl => (0.2627, 0.0593),
-            MatrixCoefficients::Bt709
-            | MatrixCoefficients::Identity
-            | MatrixCoefficients::Unknown(_) => (0.2126, 0.0722),
-        };
-        let kg: f32 = 1.0 - kr - kb;
+        let coeffs: [i32; 5] = Self::yuv_q16_coeffs(color_info);
+        let cy: i32 = coeffs[0];
+        let c_rv: i32 = coeffs[1];
+        let c_gu: i32 = coeffs[2];
+        let c_gv: i32 = coeffs[3];
+        let c_bu: i32 = coeffs[4];
         let full_range: bool = color_info.get_range() == ColorRange::Full;
-        for row in 0..h {
-            let crow: usize = row / 2;
-            for col in 0..w {
-                let y_raw: f32 = y_plane[row * w + col] as f32;
-                let uv_idx: usize = crow * cw + (col / 2);
-                let cb_raw: f32 = u_plane[uv_idx] as f32;
-                let cr_raw: f32 = v_plane[uv_idx] as f32;
-                let (y_norm, cb_norm, cr_norm): (f32, f32, f32) = if full_range {
-                    (
-                        y_raw / 255.0,
-                        (cb_raw - 128.0) / 255.0,
-                        (cr_raw - 128.0) / 255.0,
-                    )
-                } else {
-                    (
-                        ((y_raw - 16.0) / 219.0).clamp(0.0, 1.0),
-                        (cb_raw - 128.0) / 224.0,
-                        (cr_raw - 128.0) / 224.0,
-                    )
-                };
-                let r: f32 = y_norm + 2.0 * (1.0 - kr) * cr_norm;
-                let b: f32 = y_norm + 2.0 * (1.0 - kb) * cb_norm;
-                let g: f32 = y_norm
-                    - (2.0 * kb * (1.0 - kb) / kg) * cb_norm
-                    - (2.0 * kr * (1.0 - kr) / kg) * cr_norm;
-                let dst: usize = (row * w + col) * 4;
-                dst_rgba[dst] = (r.clamp(0.0, 1.0) * 255.0).round() as u8;
-                dst_rgba[dst + 1] = (g.clamp(0.0, 1.0) * 255.0).round() as u8;
-                dst_rgba[dst + 2] = (b.clamp(0.0, 1.0) * 255.0).round() as u8;
-                dst_rgba[dst + 3] = 255;
+        let mut y_lut: [i32; 256] = [0; 256];
+        for (idx, slot) in y_lut.iter_mut().enumerate() {
+            let y_val: i32 = idx as i32;
+            let y_eff: i32 = if full_range {
+                y_val
+            } else {
+                y_val.clamp(YUV_LIMITED_Y_MIN, YUV_LIMITED_Y_MAX) - YUV_LIMITED_Y_MIN
+            };
+            *slot = y_eff * cy;
+        }
+        let pairs_x: usize = w / 2;
+        let pairs_y: usize = h / 2;
+        let has_odd_x: bool = (w & 1) != 0;
+        let row_rgba_bytes: usize = w * 4;
+        for py in 0..pairs_y {
+            let row0: usize = py * 2;
+            let row1: usize = row0 + 1;
+            let y_row0: &[u8] = &y_plane[(row0 * w)..((row0 + 1) * w)];
+            let y_row1: &[u8] = &y_plane[(row1 * w)..((row1 + 1) * w)];
+            let u_row: &[u8] = &u_plane[(py * cw)..((py + 1) * cw)];
+            let v_row: &[u8] = &v_plane[(py * cw)..((py + 1) * cw)];
+            let dst_pair: &mut [u8] =
+                &mut dst_rgba[(row0 * row_rgba_bytes)..((row1 + 1) * row_rgba_bytes)];
+            let (dst_row0, dst_row1): (&mut [u8], &mut [u8]) =
+                dst_pair.split_at_mut(row_rgba_bytes);
+            for px in 0..pairs_x {
+                let du: i32 = (u_row[px] as i32) - YUV_CHROMA_BIAS;
+                let dv: i32 = (v_row[px] as i32) - YUV_CHROMA_BIAS;
+                let chroma: (i32, i32, i32) = (
+                    c_rv * dv + YUV_Q16_HALF,
+                    c_gu * du + c_gv * dv + YUV_Q16_HALF,
+                    c_bu * du + YUV_Q16_HALF,
+                );
+                let col0: usize = px * 2;
+                let dst0: usize = col0 * 4;
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row0[col0] as usize],
+                    chroma,
+                    &mut dst_row0[dst0..(dst0 + 4)],
+                );
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row0[col0 + 1] as usize],
+                    chroma,
+                    &mut dst_row0[(dst0 + 4)..(dst0 + 8)],
+                );
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row1[col0] as usize],
+                    chroma,
+                    &mut dst_row1[dst0..(dst0 + 4)],
+                );
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row1[col0 + 1] as usize],
+                    chroma,
+                    &mut dst_row1[(dst0 + 4)..(dst0 + 8)],
+                );
+            }
+            if has_odd_x {
+                let last_col: usize = w - 1;
+                let du: i32 = (u_row[pairs_x] as i32) - YUV_CHROMA_BIAS;
+                let dv: i32 = (v_row[pairs_x] as i32) - YUV_CHROMA_BIAS;
+                let chroma: (i32, i32, i32) = (
+                    c_rv * dv + YUV_Q16_HALF,
+                    c_gu * du + c_gv * dv + YUV_Q16_HALF,
+                    c_bu * du + YUV_Q16_HALF,
+                );
+                let dst_last: usize = last_col * 4;
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row0[last_col] as usize],
+                    chroma,
+                    &mut dst_row0[dst_last..(dst_last + 4)],
+                );
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row1[last_col] as usize],
+                    chroma,
+                    &mut dst_row1[dst_last..(dst_last + 4)],
+                );
+            }
+        }
+        if (h & 1) != 0 {
+            let last_row: usize = h - 1;
+            let crow: usize = pairs_y;
+            let y_row: &[u8] = &y_plane[(last_row * w)..((last_row + 1) * w)];
+            let u_row: &[u8] = &u_plane[(crow * cw)..((crow + 1) * cw)];
+            let v_row: &[u8] = &v_plane[(crow * cw)..((crow + 1) * cw)];
+            let dst_row: &mut [u8] =
+                &mut dst_rgba[(last_row * row_rgba_bytes)..((last_row + 1) * row_rgba_bytes)];
+            for px in 0..pairs_x {
+                let du: i32 = (u_row[px] as i32) - YUV_CHROMA_BIAS;
+                let dv: i32 = (v_row[px] as i32) - YUV_CHROMA_BIAS;
+                let chroma: (i32, i32, i32) = (
+                    c_rv * dv + YUV_Q16_HALF,
+                    c_gu * du + c_gv * dv + YUV_Q16_HALF,
+                    c_bu * du + YUV_Q16_HALF,
+                );
+                let col0: usize = px * 2;
+                let dst0: usize = col0 * 4;
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row[col0] as usize],
+                    chroma,
+                    &mut dst_row[dst0..(dst0 + 4)],
+                );
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row[col0 + 1] as usize],
+                    chroma,
+                    &mut dst_row[(dst0 + 4)..(dst0 + 8)],
+                );
+            }
+            if has_odd_x {
+                let last_col: usize = w - 1;
+                let du: i32 = (u_row[pairs_x] as i32) - YUV_CHROMA_BIAS;
+                let dv: i32 = (v_row[pairs_x] as i32) - YUV_CHROMA_BIAS;
+                let chroma: (i32, i32, i32) = (
+                    c_rv * dv + YUV_Q16_HALF,
+                    c_gu * du + c_gv * dv + YUV_Q16_HALF,
+                    c_bu * du + YUV_Q16_HALF,
+                );
+                let dst_last: usize = last_col * 4;
+                Self::write_yuv_q16_pixel(
+                    y_lut[y_row[last_col] as usize],
+                    chroma,
+                    &mut dst_row[dst_last..(dst_last + 4)],
+                );
             }
         }
     }
@@ -2130,7 +2479,7 @@ impl VideoDecoderBackend for SoftwareVideoDecoder {
         packet: &EncodedVideoPacket,
         pool: &VideoFramePool,
     ) -> Result<Option<DecodedVideoFrame>, String> {
-        let data: &[u8] = packet.get_data().as_slice();
+        let data: &[u8] = packet.data_slice();
         let config: VideoDecoderConfig = self.get_config();
         let (width, height, kind, payload): (u32, u32, u8, &[u8]) =
             if data.len() >= 13 && &data[0..4] == VIDEO_SW_FRAME_MAGIC {
@@ -2385,7 +2734,7 @@ impl PtsFrameQueue {
         let cap: usize = capacity.max(1);
         Self {
             capacity: cap,
-            frames: Vec::with_capacity(cap),
+            frames: VecDeque::with_capacity(cap),
             stale_generation_drops: 0,
         }
     }
@@ -2447,10 +2796,25 @@ impl PtsFrameQueue {
             return Some(frame);
         }
         let target_pts: i64 = frame.get_pts_us();
-        let insert_pos: usize = self
-            .get_frames()
-            .partition_point(|existing: &DecodedVideoFrame| existing.get_pts_us() <= target_pts);
-        self.get_mut_frames().insert(insert_pos, frame);
+        let frames: &mut VecDeque<DecodedVideoFrame> = self.get_mut_frames();
+        if frames
+            .back()
+            .is_none_or(|last: &DecodedVideoFrame| last.get_pts_us() <= target_pts)
+        {
+            frames.push_back(frame);
+            return None;
+        }
+        let mut lo: usize = 0;
+        let mut hi: usize = frames.len();
+        while lo < hi {
+            let mid: usize = lo + ((hi - lo) >> 1);
+            if frames[mid].get_pts_us() <= target_pts {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        frames.insert(lo, frame);
         None
     }
 
@@ -2466,11 +2830,28 @@ impl PtsFrameQueue {
     #[must_use]
     pub fn peek_front_pts_us(&self) -> Option<i64> {
         self.get_frames()
-            .first()
+            .front()
             .map(|f: &DecodedVideoFrame| f.get_pts_us())
     }
 
-    /// Removes and recycles every queued frame whose `generation != active_generation`.
+    /// Returns `true` when at least one buffered frame has a generation different from `active_generation`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Queue reference.
+    /// - `u64` - Active seek generation.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when stale-generation frames are present.
+    #[must_use]
+    pub fn has_stale_generation(&self, active_generation: u64) -> bool {
+        self.get_frames()
+            .iter()
+            .any(|frame: &DecodedVideoFrame| frame.get_generation() != active_generation)
+    }
+
+    /// Removes and recycles every queued frame whose `generation != active_generation` in place with zero heap allocations.
     ///
     /// # Arguments
     ///
@@ -2486,18 +2867,23 @@ impl PtsFrameQueue {
         active_generation: u64,
         pool: &VideoFramePool,
     ) -> usize {
-        let mut drained: usize = 0;
-        let existing: Vec<DecodedVideoFrame> = take(self.get_mut_frames());
-        let mut kept: Vec<DecodedVideoFrame> = Vec::with_capacity(existing.len());
-        for frame in existing.into_iter() {
-            if frame.get_generation() == active_generation {
-                kept.push(frame);
-            } else {
-                pool.recycle_decoded_frame(frame);
-                drained += 1;
-            }
+        if !self.has_stale_generation(active_generation) {
+            return 0;
         }
-        *self.get_mut_frames() = kept;
+        let mut drained: usize = 0;
+        self.get_mut_frames()
+            .retain_mut(|frame: &mut DecodedVideoFrame| {
+                if frame.get_generation() == active_generation {
+                    return true;
+                }
+                let DecodedVideoFrame { backing, .. } = frame;
+                if let VideoFrameBacking::CpuPooled(pooled) = backing {
+                    let recycled: PooledVideoFrame = take(pooled);
+                    pool.recycle(recycled);
+                }
+                drained += 1;
+                false
+            });
         let next_drops: u64 = self
             .get_stale_generation_drops()
             .saturating_add(drained as u64);
@@ -2505,15 +2891,15 @@ impl PtsFrameQueue {
         drained
     }
 
-    /// Drains all queued frames and recycles any CPU-pooled buffers back into `pool`.
+    /// Drains all queued frames and recycles any CPU-pooled buffers back into `pool` while preserving queue capacity.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable PTS queue.
     /// - `&VideoFramePool` - Pool receiving recycled CPU buffers.
     pub fn clear_and_recycle(&mut self, pool: &VideoFramePool) {
-        let existing: Vec<DecodedVideoFrame> = take(self.get_mut_frames());
-        for frame in existing.into_iter() {
+        let frames: &mut VecDeque<DecodedVideoFrame> = self.get_mut_frames();
+        while let Some(frame) = frames.pop_front() {
             pool.recycle_decoded_frame(frame);
         }
     }
@@ -2647,7 +3033,9 @@ impl AvSyncScheduler {
         let mut chosen: Option<DecodedVideoFrame> = None;
         let mut dropped: u64 = 0;
         for idx in 0..due_count {
-            let frame: DecodedVideoFrame = queue.get_mut_frames().remove(0);
+            let Some(frame) = queue.get_mut_frames().pop_front() else {
+                break;
+            };
             let is_last_due: bool = idx + 1 == due_count;
             let lateness: i64 = clock_us.saturating_sub(frame.get_pts_us());
             if !is_last_due {
@@ -2686,12 +3074,15 @@ impl VideoPlaybackPipeline {
     ///
     /// # Arguments
     ///
-    /// - `Vec<u8>` - Complete MP4 container bytes.
+    /// - `B` - Complete MP4 container bytes convertible into `Arc<[u8]>`.
     ///
     /// # Returns
     ///
     /// - `Result<Self, String>` - Initialized video playback pipeline or parse/config error.
-    pub fn from_mp4_bytes(bytes: Vec<u8>) -> Result<Self, String> {
+    pub fn from_mp4_bytes<B>(bytes: B) -> Result<Self, String>
+    where
+        B: Into<Arc<[u8]>>,
+    {
         Self::from_mp4_with_backend(
             bytes,
             Box::new(SoftwareVideoDecoder::default()),
@@ -2704,7 +3095,7 @@ impl VideoPlaybackPipeline {
     ///
     /// # Arguments
     ///
-    /// - `Vec<u8>` - Complete MP4 container bytes.
+    /// - `B` - Complete MP4 container bytes convertible into `Arc<[u8]>`.
     /// - `Box<dyn VideoDecoderBackend>` - Hardware zero-copy or software decoder backend.
     /// - `usize` - Bounded PTS frame queue capacity.
     /// - `usize` - Bounded CPU RGBA8 frame pool capacity.
@@ -2712,13 +3103,16 @@ impl VideoPlaybackPipeline {
     /// # Returns
     ///
     /// - `Result<Self, String>` - Initialized video playback pipeline or error.
-    pub fn from_mp4_with_backend(
-        bytes: Vec<u8>,
+    pub fn from_mp4_with_backend<B>(
+        bytes: B,
         mut decoder: Box<dyn VideoDecoderBackend>,
         queue_capacity: usize,
         pool_capacity: usize,
-    ) -> Result<Self, String> {
-        let demuxer: Mp4Demuxer = Mp4Demuxer::parse(bytes)?;
+    ) -> Result<Self, String>
+    where
+        B: Into<Arc<[u8]>>,
+    {
+        let demuxer: Arc<Mp4Demuxer> = Arc::new(Mp4Demuxer::parse(bytes)?);
         let config: VideoDecoderConfig = demuxer.video_decoder_config();
         decoder.configure(&config)?;
         let backend_kind: HardwareDecoderKind = decoder.backend_kind();
@@ -2727,6 +3121,7 @@ impl VideoPlaybackPipeline {
         let scheduler: AvSyncScheduler = AvSyncScheduler::new_default();
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let initial_eos: bool = demuxer.video_sample_count() == 0;
             let shared_state: VideoWorkerShared = VideoWorkerShared {
                 queue: PtsFrameQueue::with_capacity(queue_capacity),
                 active_generation: 1,
@@ -2734,17 +3129,25 @@ impl VideoPlaybackPipeline {
                 seek_preroll_target_us: 0,
                 pending_seek: None,
                 playing: true,
-                reached_eos: demuxer.video_sample_count() == 0,
+                reached_eos: initial_eos,
                 shutdown: false,
                 packets_decoded: 0,
                 seek_preroll_frames_discarded: 0,
                 last_error: None,
             };
-            let worker_shared: Arc<(Mutex<VideoWorkerShared>, Condvar)> =
-                Arc::new((Mutex::new(shared_state), Condvar::new()));
-            let worker_shared_clone: Arc<(Mutex<VideoWorkerShared>, Condvar)> =
+            let initial_hint: u64 = if initial_eos {
+                VIDEO_FAST_HOLD_NONE
+            } else {
+                VIDEO_FAST_HOLD_COVERED
+            };
+            let worker_shared: Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)> = Arc::new((
+                Mutex::new(shared_state),
+                Condvar::new(),
+                AtomicU64::new(initial_hint),
+            ));
+            let worker_shared_clone: Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)> =
                 Arc::clone(&worker_shared);
-            let worker_demuxer: Mp4Demuxer = demuxer.clone();
+            let worker_demuxer: Arc<Mp4Demuxer> = Arc::clone(&demuxer);
             let worker_pool: VideoFramePool = pool.clone();
             let handle_opt: Option<JoinHandle<()>> = Builder::new()
                 .name(VIDEO_WORKER_THREAD_NAME.to_string())
@@ -2789,20 +3192,47 @@ impl VideoPlaybackPipeline {
         }
     }
 
+    /// Publishes an atomic fast-hold hint summarizing the queue's front PTS, pending seek state, and EOS status.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VideoWorkerShared` - Locked worker coordination state.
+    /// - `&AtomicU64` - Atomic fast-hold hint updated with `Release` ordering.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_fast_hold_hint(guard: &VideoWorkerShared, hint: &AtomicU64) {
+        let VideoWorkerShared { pending_seek, .. } = guard;
+        let active_gen: u64 = guard.get_active_generation();
+        let queue: &PtsFrameQueue = guard.get_queue();
+        let next_hint: u64 = if pending_seek.is_some() || queue.has_stale_generation(active_gen) {
+            VIDEO_FAST_HOLD_NONE
+        } else if let Some(front_pts) = queue.peek_front_pts_us() {
+            if front_pts >= 0 && (front_pts as u64) < VIDEO_FAST_HOLD_COVERED {
+                front_pts as u64
+            } else {
+                VIDEO_FAST_HOLD_NONE
+            }
+        } else if guard.get_reached_eos() {
+            VIDEO_FAST_HOLD_NONE
+        } else {
+            VIDEO_FAST_HOLD_COVERED
+        };
+        hint.store(next_hint, Ordering::Release);
+    }
+
     /// Background decode thread loop draining MP4 packets into the bounded PTS-ordered queue.
     ///
     /// # Arguments
     ///
-    /// - `Mp4Demuxer` - Owned container demuxer.
+    /// - `Arc<Mp4Demuxer>` - Shared zero-copy container demuxer.
     /// - `Box<dyn VideoDecoderBackend>` - Owned hardware or software decoder.
     /// - `VideoFramePool` - Shared bounded CPU frame pool.
-    /// - `Arc<(Mutex<VideoWorkerShared>, Condvar)>` - Shared queue and wakeup condvar.
+    /// - `Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)>` - Shared queue, condvar, and fast-hold hint.
     #[cfg(not(target_arch = "wasm32"))]
     fn worker_loop(
-        demuxer: Mp4Demuxer,
+        demuxer: Arc<Mp4Demuxer>,
         mut decoder: Box<dyn VideoDecoderBackend>,
         pool: VideoFramePool,
-        shared: Arc<(Mutex<VideoWorkerShared>, Condvar)>,
+        shared: Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)>,
     ) {
         let total_samples: usize = demuxer.video_sample_count();
         loop {
@@ -2829,6 +3259,7 @@ impl VideoPlaybackPipeline {
                         guard.set_reached_eos(kf_idx >= total_samples);
                         let VideoWorkerShared { last_error, .. } = &mut *guard;
                         *last_error = None;
+                        Self::sync_fast_hold_hint(&guard, &shared.2);
                     }
                     let can_decode: bool = guard.get_playing()
                         && !guard.get_reached_eos()
@@ -2855,6 +3286,7 @@ impl VideoPlaybackPipeline {
                 );
                 if guard.get_active_generation() == packet_gen {
                     guard.set_reached_eos(true);
+                    Self::sync_fast_hold_hint(&guard, &shared.2);
                 }
                 shared.1.notify_all();
                 continue;
@@ -2868,6 +3300,7 @@ impl VideoPlaybackPipeline {
                 if let Ok(Some(stale)) = decode_res {
                     pool.recycle_decoded_frame(stale);
                 }
+                Self::sync_fast_hold_hint(&guard, &shared.2);
                 shared.1.notify_all();
                 continue;
             }
@@ -2894,6 +3327,7 @@ impl VideoPlaybackPipeline {
             if sample_idx + 1 >= total_samples {
                 guard.set_reached_eos(true);
             }
+            Self::sync_fast_hold_hint(&guard, &shared.2);
             shared.1.notify_all();
         }
     }
@@ -2910,7 +3344,7 @@ impl VideoPlaybackPipeline {
     #[must_use]
     pub fn demuxer(&self) -> &Mp4Demuxer {
         let Self { demuxer, .. } = self;
-        demuxer
+        demuxer.as_ref()
     }
 
     /// Returns a reference to the bounded CPU video frame pool.
@@ -3124,6 +3558,7 @@ impl VideoPlaybackPipeline {
             guard.set_reached_eos(false);
             let VideoWorkerShared { pending_seek, .. } = &mut *guard;
             *pending_seek = Some((next_gen, keyframe_idx, clamped_target));
+            Self::sync_fast_hold_hint(&guard, &worker_shared.2);
             worker_shared.1.notify_all();
         }
         #[cfg(target_arch = "wasm32")]
@@ -3298,6 +3733,54 @@ impl VideoPlaybackPipeline {
         } else {
             self.scheduler_mut().advance_monotonic_us(vsync_dt_us);
         }
+        let active_gen: u64 = self.active_generation();
+        let due_deadline: i64 = self
+            .scheduler()
+            .get_clock_pts_us()
+            .saturating_add(VIDEO_PRESENT_TOLERANCE_US);
+        let fast_hold: bool = if let Some(cur) = self.current_frame()
+            && cur.get_generation() == active_gen
+        {
+            let cur_dur: u64 = cur.get_duration_us();
+            let cur_end_us: i64 = cur
+                .get_pts_us()
+                .saturating_add(i64::try_from(cur_dur).unwrap_or(i64::MAX));
+            let covered_by_active: bool = cur_dur == 0 || due_deadline < cur_end_us;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Self { worker_shared, .. } = self;
+                let hint: u64 = worker_shared.2.load(Ordering::Acquire);
+                if hint == VIDEO_FAST_HOLD_NONE {
+                    false
+                } else if hint == VIDEO_FAST_HOLD_COVERED {
+                    cur_dur > 0 && due_deadline < cur_end_us
+                } else {
+                    covered_by_active && due_deadline < (hint as i64)
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let Self {
+                    wasm_queue,
+                    wasm_eos,
+                    ..
+                } = self;
+                if wasm_queue.has_stale_generation(active_gen) {
+                    false
+                } else if let Some(front_pts) = wasm_queue.peek_front_pts_us() {
+                    covered_by_active && due_deadline < front_pts
+                } else {
+                    !*wasm_eos && cur_dur > 0 && due_deadline < cur_end_us
+                }
+            }
+        } else {
+            false
+        };
+        if fast_hold {
+            let next_held: u64 = self.scheduler().get_frames_held_vsync().saturating_add(1);
+            self.scheduler_mut().set_frames_held_vsync(next_held);
+            return VideoPresentOutcome::HoldCurrentFrame;
+        }
         let has_displayed: bool = self.current_frame().is_some();
         #[cfg(not(target_arch = "wasm32"))]
         let decision: VideoPresentDecision = {
@@ -3305,25 +3788,35 @@ impl VideoPlaybackPipeline {
                 worker_shared,
                 scheduler,
                 pool,
-                active_generation,
                 ..
             } = self;
-            let active_gen: u64 = *active_generation;
-            let mut guard: MutexGuard<'_, VideoWorkerShared> =
-                worker_shared.0.lock().unwrap_or_else(
-                    |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
+            let (res, freed_slot): (VideoPresentDecision, bool) = {
+                let mut guard: MutexGuard<'_, VideoWorkerShared> =
+                    worker_shared.0.lock().unwrap_or_else(
+                        |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
+                    );
+                let before_len: usize = guard.get_queue().len();
+                let _: usize = guard
+                    .get_mut_queue()
+                    .drain_stale_generations(active_gen, pool);
+                let pending_seek_active: bool = {
+                    let VideoWorkerShared { pending_seek, .. } = &*guard;
+                    pending_seek.is_some()
+                };
+                let eos: bool = !pending_seek_active && guard.get_reached_eos();
+                let picked: VideoPresentDecision = scheduler.select_frame_for_vsync(
+                    guard.get_mut_queue(),
+                    pool,
+                    eos,
+                    has_displayed,
                 );
-            let _: usize = guard
-                .get_mut_queue()
-                .drain_stale_generations(active_gen, pool);
-            let pending_seek_active: bool = {
-                let VideoWorkerShared { pending_seek, .. } = &*guard;
-                pending_seek.is_some()
+                Self::sync_fast_hold_hint(&guard, &worker_shared.2);
+                let slot_freed: bool = guard.get_queue().len() < before_len;
+                (picked, slot_freed)
             };
-            let eos: bool = !pending_seek_active && guard.get_reached_eos();
-            let res: VideoPresentDecision =
-                scheduler.select_frame_for_vsync(guard.get_mut_queue(), pool, eos, has_displayed);
-            worker_shared.1.notify_all();
+            if freed_slot {
+                worker_shared.1.notify_one();
+            }
             res
         };
         #[cfg(target_arch = "wasm32")]
@@ -3333,10 +3826,9 @@ impl VideoPlaybackPipeline {
                 wasm_eos,
                 scheduler,
                 pool,
-                active_generation,
                 ..
             } = self;
-            let _: usize = wasm_queue.drain_stale_generations(*active_generation, pool);
+            let _: usize = wasm_queue.drain_stale_generations(active_gen, pool);
             scheduler.select_frame_for_vsync(wasm_queue, pool, *wasm_eos, has_displayed)
         };
         match decision {
@@ -3534,6 +4026,9 @@ impl Drop for VideoPlaybackPipeline {
                     );
                 guard.set_shutdown(true);
                 guard.get_mut_queue().clear_and_recycle(pool);
+                worker_shared
+                    .2
+                    .store(VIDEO_FAST_HOLD_NONE, Ordering::Release);
                 worker_shared.1.notify_all();
             }
             if let Some(handle) = worker_handle.take() {

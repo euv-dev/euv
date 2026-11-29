@@ -1,5 +1,237 @@
 use super::*;
 
+/// Encodes a signal arena index as a packed source edge tag (`bit 31 = 0`).
+///
+/// # Arguments
+///
+/// - `u32` - Zero-based signal slot index.
+///
+/// # Returns
+///
+/// - `u32` - Packed source tag identifying the signal.
+#[must_use]
+#[inline(always)]
+pub(crate) const fn encode_signal_source_tag(index: u32) -> u32 {
+    index & EDGE_INDEX_MASK
+}
+
+/// Encodes a memo arena index as a packed source edge tag (`bit 31 = 1`).
+///
+/// # Arguments
+///
+/// - `u32` - Zero-based memo slot index.
+///
+/// # Returns
+///
+/// - `u32` - Packed source tag identifying the memo.
+#[must_use]
+#[inline(always)]
+pub(crate) const fn encode_memo_source_tag(index: u32) -> u32 {
+    (index & EDGE_INDEX_MASK) | EDGE_KIND_BIT
+}
+
+/// Returns `true` when a packed source edge tag refers to a memo rather than a signal.
+///
+/// # Arguments
+///
+/// - `u32` - Packed source edge tag.
+///
+/// # Returns
+///
+/// - `bool` - `true` for memo sources, `false` for signal sources.
+#[must_use]
+#[inline(always)]
+pub(crate) const fn is_memo_source_tag(tag: u32) -> bool {
+    (tag & EDGE_KIND_BIT) != 0
+}
+
+/// Encodes a memo arena index as a packed subscriber edge tag (`bit 31 = 0`).
+///
+/// # Arguments
+///
+/// - `u32` - Zero-based memo slot index.
+///
+/// # Returns
+///
+/// - `u32` - Packed subscriber tag identifying the memo.
+#[must_use]
+#[inline(always)]
+pub(crate) const fn encode_memo_sub_tag(index: u32) -> u32 {
+    index & EDGE_INDEX_MASK
+}
+
+/// Encodes an effect arena index as a packed subscriber edge tag (`bit 31 = 1`).
+///
+/// # Arguments
+///
+/// - `u32` - Zero-based effect slot index.
+///
+/// # Returns
+///
+/// - `u32` - Packed subscriber tag identifying the effect.
+#[must_use]
+#[inline(always)]
+pub(crate) const fn encode_effect_sub_tag(index: u32) -> u32 {
+    (index & EDGE_INDEX_MASK) | EDGE_KIND_BIT
+}
+
+/// Returns `true` when a packed subscriber edge tag refers to an effect rather than a memo.
+///
+/// # Arguments
+///
+/// - `u32` - Packed subscriber edge tag.
+///
+/// # Returns
+///
+/// - `bool` - `true` for effect subscribers, `false` for memo subscribers.
+#[must_use]
+#[inline(always)]
+pub(crate) const fn is_effect_sub_tag(tag: u32) -> bool {
+    (tag & EDGE_KIND_BIT) != 0
+}
+
+/// Extracts the zero-based arena slot index from a packed source or subscriber tag.
+///
+/// # Arguments
+///
+/// - `u32` - Packed source or subscriber tag.
+///
+/// # Returns
+///
+/// - `usize` - Zero-based arena slot index.
+#[must_use]
+#[inline(always)]
+pub(crate) const fn decode_edge_tag_index(tag: u32) -> usize {
+    (tag & EDGE_INDEX_MASK) as usize
+}
+
+/// Combines `(source_tag, sub_tag)` into a compact 64-bit key for `ReactiveRuntime::edge_index`.
+///
+/// # Arguments
+///
+/// - `u32` - Packed source tag.
+/// - `u32` - Packed subscriber tag.
+///
+/// # Returns
+///
+/// - `u64` - Unique composite lookup key.
+#[must_use]
+#[inline(always)]
+pub(crate) const fn edge_index_key(source_tag: u32, sub_tag: u32) -> u64 {
+    ((source_tag as u64) << 32) | (sub_tag as u64)
+}
+
+/// Returns whether the thread-local reactive runtime currently has an active tracking observer frame.
+///
+/// # Returns
+///
+/// - `bool` - `true` when reactive reads should record dependencies.
+#[must_use]
+#[inline(always)]
+pub(crate) fn is_tracking_active() -> bool {
+    TRACKING_ACTIVE
+        .try_with(|flag: &Cell<bool>| flag.get())
+        .unwrap_or(false)
+}
+
+/// Updates the fast-path `TRACKING_ACTIVE` thread-local flag and returns its previous value.
+///
+/// # Arguments
+///
+/// - `bool` - New active tracking state.
+///
+/// # Returns
+///
+/// - `bool` - Previous active tracking state.
+#[inline(always)]
+pub(crate) fn set_tracking_active(active: bool) -> bool {
+    TRACKING_ACTIVE
+        .try_with(|flag: &Cell<bool>| flag.replace(active))
+        .unwrap_or(false)
+}
+
+/// Returns the current nesting depth of active shared `RefCell::try_borrow()` signal reads.
+///
+/// # Returns
+///
+/// - `u32` - Current shared borrow nesting depth (`0` when no `with_ref` borrow is active).
+#[must_use]
+#[inline(always)]
+pub(crate) fn ref_borrow_depth() -> u32 {
+    REF_BORROW_DEPTH
+        .try_with(|depth: &Cell<u32>| depth.get())
+        .unwrap_or(0)
+}
+
+/// Records `dependency` immediately when unborrowed, or queues it in `PENDING_REF_TRACKS` while inside a nested `with_ref` borrow.
+///
+/// # Arguments
+///
+/// - `DependencyId` - Reactive source read by the active observer.
+#[inline]
+pub(crate) fn track_or_defer_dependency(dependency: DependencyId) {
+    if !is_tracking_active() {
+        return;
+    }
+    if ref_borrow_depth() == 0 {
+        with_runtime(
+            |rt: &mut ReactiveRuntime| {
+                rt.track_dependency(dependency);
+            },
+            (),
+        );
+        return;
+    }
+    let _: Result<(), _> = PENDING_REF_TRACKS.try_with(|cell: &RefCell<Vec<DependencyId>>| {
+        if let Ok(mut pending) = cell.try_borrow_mut() {
+            pending.push(dependency);
+        }
+    });
+}
+
+/// Flushes any deferred dependency reads recorded during nested `with_ref` calls once the outermost shared borrow releases.
+#[inline]
+pub(crate) fn flush_pending_ref_tracks() {
+    let mut staged: Vec<DependencyId> = PENDING_REF_TRACKS
+        .try_with(|cell: &RefCell<Vec<DependencyId>>| {
+            let is_empty: bool = cell
+                .try_borrow()
+                .map(|guard: Ref<'_, Vec<DependencyId>>| guard.is_empty())
+                .unwrap_or(true);
+            if is_empty {
+                return Vec::new();
+            }
+            match cell.try_borrow_mut() {
+                Ok(mut guard) => take(&mut *guard),
+                Err(_) => Vec::new(),
+            }
+        })
+        .unwrap_or_default();
+    if staged.is_empty() {
+        return;
+    }
+    if is_tracking_active() {
+        with_runtime(
+            |rt: &mut ReactiveRuntime| {
+                for dep in staged.drain(..) {
+                    rt.track_dependency(dep);
+                }
+            },
+            (),
+        );
+    } else {
+        staged.clear();
+    }
+    let _: Result<(), _> = PENDING_REF_TRACKS.try_with(|cell: &RefCell<Vec<DependencyId>>| {
+        if let Ok(mut guard) = cell.try_borrow_mut()
+            && guard.is_empty()
+            && staged.capacity() > guard.capacity()
+        {
+            *guard = staged;
+        }
+    });
+}
+
 /// Executes a closure with mutable access to the thread-local reactive runtime.
 ///
 /// # Arguments
@@ -27,6 +259,119 @@ where
         .unwrap_or(fallback)
 }
 
+/// Executes a read-only closure with shared `RefCell::try_borrow()` access to the thread-local reactive runtime.
+///
+/// # Arguments
+///
+/// - `F` - Read-only closure receiving `&ReactiveRuntime`.
+/// - `R` - Fallback return value used if the runtime is mutably borrowed.
+///
+/// # Returns
+///
+/// - `R` - Closure result or fallback value.
+#[inline(always)]
+pub(crate) fn with_runtime_ref<F, R>(operation: F, fallback: R) -> R
+where
+    F: FnOnce(&ReactiveRuntime) -> R,
+{
+    REACTIVE_RUNTIME
+        .try_with(|cell: &RefCell<ReactiveRuntime>| match cell.try_borrow() {
+            Ok(guard) => Some(operation(&guard)),
+            Err(_) => None,
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(fallback)
+}
+
+/// Borrows a signal's stored `&T` directly via shared `RefCell::try_borrow()` without cloning, supporting nested read-only borrows.
+///
+/// # Arguments
+///
+/// - `SignalId` - Signal identifier to borrow.
+/// - `bool` - Whether to record dependency tracking on the active observer.
+/// - `F` - Read-only closure invoked with `&T`.
+///
+/// # Returns
+///
+/// - `Option<R>` - Closure result when the signal is alive, matches `T`, and the runtime is not mutably borrowed.
+#[inline]
+pub(crate) fn read_signal_with_ref<T, F, R>(id: SignalId, tracked: bool, reader: F) -> Option<R>
+where
+    T: 'static,
+    F: FnOnce(&T) -> R,
+{
+    if tracked {
+        track_or_defer_dependency(DependencyId::Signal(id));
+    }
+    let _ref_guard: RefBorrowGuard = RefBorrowGuard::enter();
+    let slot: SlotId = id.slot();
+    REACTIVE_RUNTIME
+        .try_with(|cell: &RefCell<ReactiveRuntime>| {
+            let guard: Ref<'_, ReactiveRuntime> = cell.try_borrow().ok()?;
+            let entry: &SignalEntry = guard.get_signals().get(slot.as_usize())?;
+            if entry.get_generation() != slot.get_generation() {
+                return None;
+            }
+            let value: &T = entry.get_value().downcast_ref::<T>()?;
+            Some(reader(value))
+        })
+        .ok()
+        .flatten()
+}
+
+/// Borrows a memo's cached `&T` directly via shared `RefCell::try_borrow()` without cloning, evaluating lazily first when unborrowed.
+///
+/// # Arguments
+///
+/// - `MemoId` - Memo identifier to borrow.
+/// - `impl FnOnce(&T) -> R` - Read-only closure invoked with `&T`.
+///
+/// # Returns
+///
+/// - `Option<R>` - Closure result when the memo is alive, clean, and matches `T`.
+#[inline]
+pub(crate) fn read_memo_with_ref<T, R>(id: MemoId, reader: impl FnOnce(&T) -> R) -> Option<R>
+where
+    T: 'static,
+{
+    if ref_borrow_depth() == 0 {
+        let needs_eval: bool = with_runtime_ref(
+            |rt: &ReactiveRuntime| {
+                let slot: SlotId = id.slot();
+                rt.get_memos()
+                    .get(slot.as_usize())
+                    .is_some_and(|entry: &MemoEntry| {
+                        entry.get_generation() == slot.get_generation()
+                            && entry.compute.is_some()
+                            && entry.get_state() != NodeState::Clean
+                    })
+            },
+            false,
+        );
+        if needs_eval {
+            let _: bool = evaluate_memo(id);
+        }
+    }
+    track_or_defer_dependency(DependencyId::Memo(id));
+    let _ref_guard: RefBorrowGuard = RefBorrowGuard::enter();
+    let slot: SlotId = id.slot();
+    REACTIVE_RUNTIME
+        .try_with(|cell: &RefCell<ReactiveRuntime>| {
+            let guard: Ref<'_, ReactiveRuntime> = cell.try_borrow().ok()?;
+            let entry: &MemoEntry = guard.get_memos().get(slot.as_usize())?;
+            if entry.get_generation() != slot.get_generation()
+                || entry.get_state() != NodeState::Clean
+            {
+                return None;
+            }
+            let value: &T = entry.get_value().downcast_ref::<T>()?;
+            Some(reader(value))
+        })
+        .ok()
+        .flatten()
+}
+
 /// Pull-verifies upstream `MemoId` dependencies for a `NodeState::Check` memo, short-circuiting on the first change.
 ///
 /// # Arguments
@@ -51,8 +396,8 @@ fn verify_check_memos(deps: MemoCheckDeps) -> bool {
             let mut changed: bool = false;
             let mut cursor: usize = start;
             while cursor < end {
-                let parent_opt: Option<MemoId> = with_runtime(
-                    |rt: &mut ReactiveRuntime| rt.get_check_scratch().get(cursor).copied(),
+                let parent_opt: Option<MemoId> = with_runtime_ref(
+                    |rt: &ReactiveRuntime| rt.get_check_scratch().get(cursor).copied(),
                     None,
                 );
                 if let Some(parent_memo) = parent_opt
@@ -88,6 +433,9 @@ pub(crate) fn read_memo_fused<T>(id: MemoId) -> Option<T>
 where
     T: Clone + 'static,
 {
+    if ref_borrow_depth() > 0 {
+        return read_memo_with_ref::<T, T>(id, |val: &T| val.clone());
+    }
     let slot: SlotId = id.slot();
     let idx: usize = slot.as_usize();
     let prep: MemoReadPrep<T> = with_runtime(
@@ -103,26 +451,25 @@ where
             };
             match state {
                 NodeState::Clean => {
-                    let val: Option<T> = rt.get_memos()[idx]
-                        .value
-                        .as_ref()
-                        .and_then(|boxed: &Box<dyn Any>| boxed.downcast_ref::<T>())
-                        .cloned();
+                    let val: Option<T> =
+                        rt.get_memos()[idx].get_value().downcast_ref::<T>().cloned();
                     rt.track_dependency(DependencyId::Memo(id));
                     MemoReadPrep::Ready(val)
                 }
                 NodeState::Dirty => {
-                    let (compute, prev_value): StagedMemo = {
+                    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
                         let entry: &mut MemoEntry = &mut rt.get_mut_memos()[idx];
                         let Some(compute) = entry.compute.clone() else {
                             return MemoReadPrep::Dead;
                         };
-                        let prev_value: Option<Box<dyn Any>> = entry.value.take();
+                        let prev_value: SignalSlot = entry.get_mut_value().take();
                         (compute, prev_value)
                     };
-                    rt.get_mut_observer_stack()
-                        .push(Some((SubscriberId::Memo(id), 0)));
-                    MemoReadPrep::Compute((compute, prev_value))
+                    if !rt.begin_tracking(SubscriberId::Memo(id)) {
+                        rt.get_mut_memos()[idx].set_value(prev_value);
+                        return MemoReadPrep::Dead;
+                    }
+                    MemoReadPrep::Compute(compute, prev_value)
                 }
                 NodeState::Check => {
                     if rt.get_memos()[idx].compute.is_none() {
@@ -133,11 +480,7 @@ where
                     } else {
                         let entry: &mut MemoEntry = &mut rt.get_mut_memos()[idx];
                         entry.set_state(NodeState::Clean);
-                        let val: Option<T> = entry
-                            .value
-                            .as_ref()
-                            .and_then(|boxed: &Box<dyn Any>| boxed.downcast_ref::<T>())
-                            .cloned();
+                        let val: Option<T> = entry.get_value().downcast_ref::<T>().cloned();
                         rt.track_dependency(DependencyId::Memo(id));
                         MemoReadPrep::Ready(val)
                     }
@@ -146,10 +489,10 @@ where
         },
         MemoReadPrep::Dead,
     );
-    let staged: StagedMemo = match prep {
+    let (compute, mut value_slot): (MemoComputeFn, SignalSlot) = match prep {
         MemoReadPrep::Dead => return None,
         MemoReadPrep::Ready(val) => return val,
-        MemoReadPrep::Compute(staged_memo) => staged_memo,
+        MemoReadPrep::Compute(compute, prev_value) => (compute, prev_value),
         MemoReadPrep::Check(deps) => {
             if !verify_check_memos(deps) {
                 return with_runtime(
@@ -159,35 +502,36 @@ where
                             return None;
                         }
                         entry.set_state(NodeState::Clean);
-                        let val: Option<T> = entry
-                            .value
-                            .as_ref()
-                            .and_then(|boxed: &Box<dyn Any>| boxed.downcast_ref::<T>())
-                            .cloned();
+                        let val: Option<T> = entry.get_value().downcast_ref::<T>().cloned();
                         rt.track_dependency(DependencyId::Memo(id));
                         val
                     },
                     None,
                 );
             }
-            let staged_memo: StagedMemo = with_runtime(
+            with_runtime(
                 |rt: &mut ReactiveRuntime| {
-                    let entry: &mut MemoEntry = rt.get_mut_memos().get_mut(idx)?;
-                    if entry.get_generation() != slot.get_generation() {
+                    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
+                        let entry: &mut MemoEntry = rt.get_mut_memos().get_mut(idx)?;
+                        if entry.get_generation() != slot.get_generation() {
+                            return None;
+                        }
+                        let compute: MemoComputeFn = entry.compute.clone()?;
+                        let prev_value: SignalSlot = entry.get_mut_value().take();
+                        (compute, prev_value)
+                    };
+                    if !rt.begin_tracking(SubscriberId::Memo(id)) {
+                        if let Some(entry) = rt.get_mut_memos().get_mut(idx) {
+                            entry.set_value(prev_value);
+                        }
                         return None;
                     }
-                    let compute: MemoComputeFn = entry.compute.clone()?;
-                    let prev_value: Option<Box<dyn Any>> = entry.value.take();
-                    rt.get_mut_observer_stack()
-                        .push(Some((SubscriberId::Memo(id), 0)));
                     Some((compute, prev_value))
                 },
                 None,
-            )?;
-            staged_memo
+            )?
         }
     };
-    let (compute, mut value_slot): StagedMemo = staged;
     let mut guard: TrackingGuard = TrackingGuard::new();
     let eval_result: Option<bool> = match compute.try_borrow_mut() {
         Ok(mut func) => Some(func(&mut value_slot)),
@@ -198,10 +542,7 @@ where
         Some(changed) => with_runtime(
             |rt: &mut ReactiveRuntime| {
                 rt.finish_tracking();
-                let out_val: Option<T> = value_slot
-                    .as_ref()
-                    .and_then(|boxed: &Box<dyn Any>| boxed.downcast_ref::<T>())
-                    .cloned();
+                let out_val: Option<T> = value_slot.downcast_ref::<T>().cloned();
                 let (alive, target): (bool, DirtyTarget) =
                     if let Some(entry) = rt.get_mut_memos().get_mut(idx) {
                         if entry.get_generation() != slot.get_generation() {
@@ -212,7 +553,8 @@ where
                             if changed {
                                 let next_ver: u64 = entry.get_version().wrapping_add(1);
                                 entry.set_version(next_ver);
-                                (true, entry.get_subscribers().dirty_target())
+                                let sub_head: u32 = entry.get_sub_head();
+                                (true, rt.dirty_target_from_head(sub_head))
                             } else {
                                 (true, DirtyTarget::Empty)
                             }
@@ -233,11 +575,8 @@ where
         ),
         None => with_runtime(
             |rt: &mut ReactiveRuntime| {
-                let _: Option<Option<(SubscriberId, usize)>> = rt.get_mut_observer_stack().pop();
-                let out_val: Option<T> = value_slot
-                    .as_ref()
-                    .and_then(|boxed: &Box<dyn Any>| boxed.downcast_ref::<T>())
-                    .cloned();
+                rt.abort_tracking();
+                let out_val: Option<T> = value_slot.downcast_ref::<T>().cloned();
                 let alive: bool = if let Some(entry) = rt.get_mut_memos().get_mut(idx)
                     && entry.get_generation() == slot.get_generation()
                 {
@@ -257,7 +596,7 @@ where
     }
 }
 
-/// Evaluates a memo if dirty or check-marked, updating its cached value outside any `RefCell` borrow.
+/// Evaluates a memo if dirty or check-marked, updating its cached SBO slot outside any `RefCell` borrow.
 ///
 /// # Arguments
 ///
@@ -283,17 +622,19 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
             match state {
                 NodeState::Clean => MemoEvalPrep::Clean,
                 NodeState::Dirty => {
-                    let (compute, prev_value): StagedMemo = {
+                    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
                         let entry: &mut MemoEntry = &mut rt.get_mut_memos()[idx];
                         let Some(compute) = entry.compute.clone() else {
                             return MemoEvalPrep::Clean;
                         };
-                        let prev_value: Option<Box<dyn Any>> = entry.value.take();
+                        let prev_value: SignalSlot = entry.get_mut_value().take();
                         (compute, prev_value)
                     };
-                    rt.get_mut_observer_stack()
-                        .push(Some((SubscriberId::Memo(id), 0)));
-                    MemoEvalPrep::Compute((compute, prev_value))
+                    if !rt.begin_tracking(SubscriberId::Memo(id)) {
+                        rt.get_mut_memos()[idx].set_value(prev_value);
+                        return MemoEvalPrep::Clean;
+                    }
+                    MemoEvalPrep::Compute(compute, prev_value)
                 }
                 NodeState::Check => {
                     if let Some(check_deps) = rt.collect_check_memos(idx) {
@@ -307,9 +648,9 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
         },
         MemoEvalPrep::Clean,
     );
-    let staged: StagedMemo = match prep {
+    let (compute, mut value_slot): (MemoComputeFn, SignalSlot) = match prep {
         MemoEvalPrep::Clean => return false,
-        MemoEvalPrep::Compute(staged_memo) => staged_memo,
+        MemoEvalPrep::Compute(compute, prev_value) => (compute, prev_value),
         MemoEvalPrep::Check(deps) => {
             if !verify_check_memos(deps) {
                 with_runtime(
@@ -326,14 +667,21 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
             }
             let Some(staged_memo) = with_runtime(
                 |rt: &mut ReactiveRuntime| {
-                    let entry: &mut MemoEntry = rt.get_mut_memos().get_mut(idx)?;
-                    if entry.get_generation() != slot.get_generation() {
+                    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
+                        let entry: &mut MemoEntry = rt.get_mut_memos().get_mut(idx)?;
+                        if entry.get_generation() != slot.get_generation() {
+                            return None;
+                        }
+                        let compute: MemoComputeFn = entry.compute.clone()?;
+                        let prev_value: SignalSlot = entry.get_mut_value().take();
+                        (compute, prev_value)
+                    };
+                    if !rt.begin_tracking(SubscriberId::Memo(id)) {
+                        if let Some(entry) = rt.get_mut_memos().get_mut(idx) {
+                            entry.set_value(prev_value);
+                        }
                         return None;
                     }
-                    let compute: MemoComputeFn = entry.compute.clone()?;
-                    let prev_value: Option<Box<dyn Any>> = entry.value.take();
-                    rt.get_mut_observer_stack()
-                        .push(Some((SubscriberId::Memo(id), 0)));
                     Some((compute, prev_value))
                 },
                 None,
@@ -343,7 +691,6 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
             staged_memo
         }
     };
-    let (compute, mut value_slot): StagedMemo = staged;
     let mut guard: TrackingGuard = TrackingGuard::new();
     let changed: bool = match compute.try_borrow_mut() {
         Ok(mut func) => func(&mut value_slot),
@@ -351,8 +698,7 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
             guard.disarm();
             with_runtime(
                 |rt: &mut ReactiveRuntime| {
-                    let _: Option<Option<(SubscriberId, usize)>> =
-                        rt.get_mut_observer_stack().pop();
+                    rt.abort_tracking();
                     if let Some(entry) = rt.get_mut_memos().get_mut(idx)
                         && entry.get_generation() == slot.get_generation()
                     {
@@ -377,7 +723,8 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
                 if changed {
                     let next_ver: u64 = entry.get_version().wrapping_add(1);
                     entry.set_version(next_ver);
-                    entry.get_subscribers().dirty_target()
+                    let sub_head: u32 = entry.get_sub_head();
+                    rt.dirty_target_from_head(sub_head)
                 } else {
                     DirtyTarget::Empty
                 }
@@ -393,7 +740,7 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
     changed
 }
 
-/// Runs a single effect outside any `RefCell` borrow while tracking its dependencies.
+/// Runs a single effect outside any `RefCell` borrow while tracking its dependencies via epoch mark-and-sweep.
 ///
 /// # Arguments
 ///
@@ -402,14 +749,17 @@ pub(crate) fn run_effect(id: EffectId) {
     let slot: SlotId = id.slot();
     let callback_opt: Option<Rc<RefCell<dyn FnMut()>>> = with_runtime(
         |rt: &mut ReactiveRuntime| {
-            let entry: &mut EffectEntry = rt.get_mut_effects().get_mut(slot.as_usize())?;
-            if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
+            let cb: Rc<RefCell<dyn FnMut()>> = {
+                let entry: &mut EffectEntry = rt.get_mut_effects().get_mut(slot.as_usize())?;
+                if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
+                    return None;
+                }
+                entry.set_scheduled(false);
+                entry.callback.clone()?
+            };
+            if !rt.begin_tracking(SubscriberId::Effect(id)) {
                 return None;
             }
-            entry.set_scheduled(false);
-            let cb: Rc<RefCell<dyn FnMut()>> = entry.callback.clone()?;
-            rt.get_mut_observer_stack()
-                .push(Some((SubscriberId::Effect(id), 0)));
             Some(cb)
         },
         None,
@@ -430,7 +780,7 @@ pub(crate) fn run_effect(id: EffectId) {
             if ran {
                 rt.finish_tracking();
             } else {
-                rt.get_mut_observer_stack().pop();
+                rt.abort_tracking();
             }
         },
         (),
@@ -439,6 +789,10 @@ pub(crate) fn run_effect(id: EffectId) {
 
 /// Flushes all pending reactive effects in topological depth order when not inside a batch.
 pub fn flush_effects() {
+    if is_scene_borrowed() {
+        defer_effect_flush_while_borrowed();
+        return;
+    }
     let mut step: FlushStep = with_runtime(
         |rt: &mut ReactiveRuntime| {
             if rt.get_batch_depth() > 0 || rt.get_flushing() || rt.get_pending_effects().is_empty()
@@ -527,7 +881,7 @@ where
     result
 }
 
-/// Executes `operation` without tracking any reactive signal or memo reads.
+/// Executes `operation` without tracking any reactive signal or memo reads (panic-safe and nested-`with_ref` safe).
 ///
 /// # Arguments
 ///
@@ -540,20 +894,8 @@ pub fn untracked<F, R>(operation: F) -> R
 where
     F: FnOnce() -> R,
 {
-    with_runtime(
-        |rt: &mut ReactiveRuntime| {
-            rt.get_mut_observer_stack().push(None);
-        },
-        (),
-    );
-    let result: R = operation();
-    with_runtime(
-        |rt: &mut ReactiveRuntime| {
-            rt.get_mut_observer_stack().pop();
-        },
-        (),
-    );
-    result
+    let _guard: UntrackedGuard = UntrackedGuard::enter();
+    operation()
 }
 
 /// Registers a cleanup callback on the currently active reactive scope.
@@ -580,15 +922,50 @@ where
 /// - `ReactiveStats` - Snapshot of live signals, memos, effects, scopes, and clock.
 #[must_use]
 pub fn reactive_stats() -> ReactiveStats {
-    with_runtime(
-        |rt: &mut ReactiveRuntime| rt.stats(),
-        ReactiveStats::default(),
+    with_runtime_ref(|rt: &ReactiveRuntime| rt.stats(), ReactiveStats::default())
+}
+
+/// Returns edge slab and arena capacity metrics for the current thread's reactive runtime.
+///
+/// # Returns
+///
+/// - `ReactiveGraphMetrics` - Snapshot of live edge count, total edge allocations, and arena capacities.
+#[must_use]
+pub fn reactive_graph_metrics() -> ReactiveGraphMetrics {
+    with_runtime_ref(
+        |rt: &ReactiveRuntime| rt.graph_metrics(),
+        ReactiveGraphMetrics::default(),
     )
 }
 
-/// Resets the current thread's reactive runtime to an empty state.
+/// Returns the active per-thread reactive runtime epoch incremented on every `reset_reactive_runtime`.
+///
+/// # Returns
+///
+/// - `u64` - Active monotonic runtime epoch (`0` if thread-local storage is tearing down).
+#[inline]
+#[must_use]
+pub(crate) fn current_runtime_epoch() -> u64 {
+    RUNTIME_EPOCH.try_with(Cell::get).unwrap_or(0)
+}
+
+/// Resets the current thread's reactive runtime to an empty slim cold-start state.
 pub fn reset_reactive_runtime() {
+    let _: Result<(), _> = RUNTIME_EPOCH.try_with(|epoch: &Cell<u64>| {
+        let next: u64 = epoch.get().wrapping_add(1).max(1);
+        epoch.set(next);
+    });
     reset_system_event_hub();
+    reset_scene_borrow_state();
+    let _: bool = set_tracking_active(false);
+    let _: Result<(), _> = REF_BORROW_DEPTH.try_with(|depth: &Cell<u32>| {
+        depth.set(0);
+    });
+    let _: Result<(), _> = PENDING_REF_TRACKS.try_with(|cell: &RefCell<Vec<DependencyId>>| {
+        if let Ok(mut pending) = cell.try_borrow_mut() {
+            pending.clear();
+        }
+    });
     with_runtime(
         |rt: &mut ReactiveRuntime| {
             *rt = ReactiveRuntime::default();

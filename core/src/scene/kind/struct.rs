@@ -1,16 +1,20 @@
 use super::*;
 
 /// Decoded RGBA8 image buffer rendered uniformly by software and hardware backends.
-#[derive(Clone, Debug, Default, Eq, Getter, New, PartialEq)]
+#[derive(Clone, Debug, Default, Getter)]
 pub struct ImageBuffer {
+    /// Monotonic unique identifier assigned on construction for O(1) texture caching.
+    #[get(type(copy))]
+    pub(crate) id: u64,
     /// Image width in pixels.
     #[get(type(copy))]
     pub(crate) width: u32,
     /// Image height in pixels.
     #[get(type(copy))]
     pub(crate) height: u32,
-    /// Packed RGBA8 pixel bytes (`width * height * 4`).
-    pub(crate) pixels: Vec<u8>,
+    /// Shared zero-copy packed RGBA8 pixel bytes (`width * height * 4`).
+    #[get(skip)]
+    pub(crate) pixels: Arc<[u8]>,
 }
 
 /// Interactive text input state stored on `NodeKind::Input`.

@@ -1,3 +1,9 @@
-mod r#fn;
+mod components;
+mod content;
+mod e2e;
+mod platform;
+mod redesign;
+mod support;
+mod water;
 
-use super::*;
+use {super::*, support::r#fn::*};

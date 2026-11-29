@@ -18,14 +18,23 @@ pub const SPACE_XL: f32 = 20.0;
 /// Double extra-large spacing step (`2xl`).
 pub const SPACE_2XL: f32 = 24.0;
 
+/// Canonical full-pill / perfect-circle corner radius; every renderer clamps it to half the shortest side.
+///
+/// Circles and pills (switch track & thumb, radio ring & dot, slider thumb, avatars, status dots, grabbers, pill
+/// badges, spinners, scrollbar thumbs) MUST use this constant instead of magic half-height literals.
+pub const RADIUS_PILL: f32 = 999.0;
+
+/// Uniform inset shared by segmented tracks, tab lists, docks, and menus so outer padding equals inter-item gaps.
+pub const CONTROL_INSET: f32 = 4.0;
+
 /// Desktop navigation sidebar width in logical pixels.
 pub const NAV_SIDEBAR_WIDTH: f32 = 240.0;
 
 /// Maximum readable content container width in logical pixels.
 pub const CONTENT_MAX_WIDTH: f32 = 960.0;
 
-/// Mobile top header bar height in logical pixels.
-pub const MOBILE_HEADER_HEIGHT: f32 = 52.0;
+/// Mobile top header bar height in logical pixels when `top_inset == 0.0`.
+pub const MOBILE_HEADER_HEIGHT: f32 = 44.0;
 
 /// Z-index layer for normal content.
 pub const Z_INDEX_CONTENT: i32 = 1;
@@ -54,9 +63,15 @@ pub const Z_INDEX_TOAST: i32 = 1100;
 /// Z-index layer for true edge-to-edge fullscreen portals above shell chrome, modals, and toasts.
 pub const Z_INDEX_FULLSCREEN: i32 = 1200;
 
+/// Canonical default UI geometry `[radius_sm, radius_md, radius_lg, radius_xl, control_sm, control_md, control_lg]`
+/// shared by every `DesignScheme`: schemes differ only in color palettes, so theme switches never touch layout or radii.
+pub const THEME_CANONICAL_GEOMETRY_METRICS: [f32; 7] = [4.0, 6.0, 8.0, 12.0, 30.0, 36.0, 44.0];
+
+/// Minimum WCAG 2.1 contrast ratio for normal body / label text.
+pub const CONTRAST_MIN_TEXT: f32 = 4.5;
+
+/// Minimum WCAG 2.1 contrast ratio for muted, large, or non-text UI elements.
+pub const CONTRAST_MIN_MUTED: f32 = 3.0;
+
 /// Compile-time lookup table of all 17 schemes x 2 modes (`(scheme_idx << 1) | dark_idx`) semantic palettes.
 pub(crate) const THEME_PALETTE_LUT: [ThemePalette; 34] = ThemeTokens::build_palette_lut();
-
-/// Compile-time lookup table of precomputed `[radius_sm, radius_md, radius_lg, radius_xl, control_sm, control_md, control_lg]` per design scheme.
-pub(crate) const THEME_GEOMETRY_METRICS_LUT: [[f32; 7]; 17] =
-    ThemeTokens::build_geometry_metrics_lut();

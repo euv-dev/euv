@@ -1,5 +1,103 @@
 use super::*;
 
+/// Cached `libX11.so.6` function pointer table resolved once per process.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LinuxX11Syms {
+    /// Handle returned by `dlopen("libX11.so.6")`.
+    pub(crate) lib: usize,
+    /// `XOpenDisplay` symbol address.
+    pub(crate) open_display: usize,
+    /// `XDefaultScreen` symbol address.
+    pub(crate) default_screen: usize,
+    /// `XRootWindow` symbol address.
+    pub(crate) root_window: usize,
+    /// `XCreateSimpleWindow` symbol address.
+    pub(crate) create_simple_window: usize,
+    /// `XStoreName` symbol address.
+    pub(crate) store_name: usize,
+    /// `XMapWindow` symbol address.
+    pub(crate) map_window: usize,
+    /// `XResizeWindow` symbol address.
+    pub(crate) resize_window: usize,
+    /// `XDestroyWindow` symbol address.
+    pub(crate) destroy_window: usize,
+    /// `XFlush` symbol address.
+    pub(crate) flush: usize,
+    /// `XDefaultGC` symbol address.
+    pub(crate) default_gc: usize,
+    /// `XDefaultVisual` symbol address.
+    pub(crate) default_visual: usize,
+    /// `XDefaultDepth` symbol address.
+    pub(crate) default_depth: usize,
+    /// `XCreateImage` symbol address.
+    pub(crate) create_image: usize,
+    /// `XPutImage` symbol address.
+    pub(crate) put_image: usize,
+    /// `XFree` symbol address.
+    pub(crate) free: usize,
+    /// `XSelectInput` symbol address.
+    pub(crate) select_input: usize,
+    /// `XInternAtom` symbol address.
+    pub(crate) intern_atom: usize,
+    /// `XSetWMProtocols` symbol address.
+    pub(crate) set_wm_protocols: usize,
+    /// `XPending` symbol address.
+    pub(crate) pending: usize,
+    /// `XNextEvent` symbol address.
+    pub(crate) next_event: usize,
+    /// `XLookupString` symbol address.
+    pub(crate) lookup_string: usize,
+    /// `XResourceManagerString` symbol address.
+    pub(crate) resource_manager_string: usize,
+}
+
+/// Cached `libXrandr.so.2` function pointer table resolved once per process.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LinuxXRandrSyms {
+    /// `XRRGetScreenInfo` symbol address.
+    pub(crate) get_screen_info: usize,
+    /// `XRRConfigCurrentRate` symbol address.
+    pub(crate) config_current_rate: usize,
+    /// `XRRFreeScreenConfigInfo` symbol address.
+    pub(crate) free_screen_config_info: usize,
+}
+
+/// Cached `libXext.so.6` MIT-SHM function pointer table resolved once per process.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LinuxXShmSyms {
+    /// `XShmQueryExtension` symbol address.
+    pub(crate) query_extension: usize,
+    /// `XShmCreateImage` symbol address.
+    pub(crate) create_image: usize,
+    /// `XShmAttach` symbol address.
+    pub(crate) attach: usize,
+    /// `XShmDetach` symbol address.
+    pub(crate) detach: usize,
+    /// `XShmPutImage` symbol address.
+    pub(crate) put_image: usize,
+}
+
+/// Cached `libwayland-client.so.0` + Vulkan WSI symbol table resolved once per process.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LinuxWaylandSyms {
+    /// Handle returned by `dlopen("libwayland-client.so.0")`.
+    pub(crate) lib: usize,
+    /// `wl_display_connect` symbol address.
+    pub(crate) display_connect: usize,
+    /// `wl_display_disconnect` symbol address.
+    pub(crate) display_disconnect: usize,
+    /// `wl_display_dispatch_pending` symbol address.
+    pub(crate) display_dispatch_pending: usize,
+    /// `wl_display_dispatch` symbol address.
+    pub(crate) display_dispatch: usize,
+    /// `wl_display_flush` symbol address.
+    pub(crate) display_flush: usize,
+    /// `wl_display_roundtrip` symbol address.
+    pub(crate) display_roundtrip: usize,
+    /// True when `vkCreateWaylandSurfaceKHR` is available in `libvulkan.so.1`.
+    pub(crate) vulkan_wsi_available: bool,
+}
+
 /// Raw 192-byte X11 `XEvent` union storage aligned for 64-bit Linux LP64 ABI.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -158,6 +256,12 @@ pub(crate) struct LinuxNativeWindowHandle {
     /// Probed display DPI scale factor (`1.0..=4.0`).
     #[get(type(copy))]
     pub(crate) scale_factor: f32,
+    /// True when X11 MIT-SHM (`XShmQueryExtension`) is supported on this display.
+    #[get(type(copy))]
+    pub(crate) mit_shm_available: bool,
+    /// True when Wayland Vulkan WSI (`VK_KHR_wayland_surface`) is available.
+    #[get(type(copy))]
+    pub(crate) wayland_vulkan_wsi: bool,
 }
 
 /// Native Linux X11 / Wayland window record.
@@ -189,6 +293,24 @@ pub struct LinuxWindowRecord {
     /// Interned `WM_DELETE_WINDOW` protocol atom.
     #[get(type(copy))]
     pub(crate) wm_delete_atom: u64,
+    /// Whether `XMapWindow` has been issued after Frame 1 presentation (eliminates unmapped flash).
+    #[get(type(copy))]
+    pub(crate) revealed: bool,
+    /// Whether X11 MIT-SHM shared-memory image transport is supported by the X server.
+    #[get(type(copy))]
+    pub(crate) mit_shm_available: bool,
+    /// Whether Wayland Vulkan WSI (`VK_KHR_wayland_surface`) is ready on this display.
+    #[get(type(copy))]
+    pub(crate) wayland_vulkan_wsi: bool,
+    /// Reported `wl_output.mode` refresh rate in millihertz (e.g. `240000` for `240Hz`, `0` if unset).
+    #[get(type(copy))]
+    pub(crate) wayland_output_refresh_milli_hz: u32,
+    /// Latest `wp_presentation` feedback timestamp in nanoseconds (`0` before first presentation).
+    #[get(type(copy))]
+    pub(crate) wayland_presentation_time_ns: u64,
+    /// Whether a `wl_surface::frame` callback is currently armed awaiting compositor VSync.
+    #[get(type(copy))]
+    pub(crate) wayland_frame_callback_pending: bool,
 }
 
 /// Direct Linux X11 / Wayland (`dlopen`-loaded) + Vulkan platform backend.

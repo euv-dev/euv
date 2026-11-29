@@ -97,7 +97,7 @@ pub(crate) fn expand_emit(expr: Expr) -> proc_macro2::TokenStream {
     }
 }
 
-/// Expands `on_event!(EventType => handler)` into `::euv::EventBus::on::<EventType, _>(handler)`.
+/// Expands `on!(EventType => handler)` into `::euv::EventBus::on::<EventType, _>(handler)`.
 ///
 /// # Arguments
 ///
@@ -106,7 +106,7 @@ pub(crate) fn expand_emit(expr: Expr) -> proc_macro2::TokenStream {
 /// # Returns
 ///
 /// - `proc_macro2::TokenStream` - Expanded scoped event subscription returning `::euv::Effect`.
-pub(crate) fn expand_on_event(input: OnEventInput) -> proc_macro2::TokenStream {
+pub(crate) fn expand_on(input: OnEventInput) -> proc_macro2::TokenStream {
     let ty: Type = input.event_type;
     let handler: Expr = input.handler;
     let span: Span = handler.span();

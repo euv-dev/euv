@@ -188,24 +188,17 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
         3200,
         RenderConfig::software(),
     );
-    assert_eq!(renderer.get_software().get_framebuffer().get_width(), 1440);
-    assert_eq!(renderer.get_software().get_framebuffer().get_height(), 3200);
     assert_eq!(
-        renderer
-            .get_hybrid()
-            .get_software()
-            .get_framebuffer()
-            .get_width(),
-        1
+        renderer.software().unwrap().get_framebuffer().get_width(),
+        1440
     );
     assert_eq!(
-        renderer
-            .get_hybrid()
-            .get_software()
-            .get_framebuffer()
-            .get_height(),
-        1
+        renderer.software().unwrap().get_framebuffer().get_height(),
+        3200
     );
+    assert!(renderer.hybrid().is_none());
+    assert!(renderer.hardware().is_none());
+    assert!(!renderer.has_fallback_software());
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let child: NodeId = tree.create_node(
@@ -219,6 +212,8 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
     let mut engine: LayoutEngine = LayoutEngine::default();
     let lstats: LayoutStats = engine.compute(&mut tree, Size::new(360.0, 640.0));
     renderer.switch_mode(PlatformKind::Android, caps, RenderMode::Hybrid);
+    assert!(renderer.hybrid().is_some());
+    assert!(renderer.hardware().is_none());
     let stats: FrameStats = renderer
         .render_frame(
             &tree,
@@ -232,7 +227,8 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
     assert!(stats.get_pixels_shaded() > 0);
     assert_eq!(
         renderer
-            .get_hybrid()
+            .hybrid()
+            .unwrap()
             .get_software()
             .get_framebuffer()
             .get_width(),
@@ -240,7 +236,8 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
     );
     assert_eq!(
         renderer
-            .get_hybrid()
+            .hybrid()
+            .unwrap()
             .get_software()
             .get_framebuffer()
             .get_height(),
@@ -373,5 +370,132 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
         drop(app);
     }
     assert_eq!(total_clicks, 50);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceiling() {
+    let current: DisplayModeInfo = DisplayModeInfo::new(1, 2560, 1440, 60.0);
+    let supported: [DisplayModeInfo; 5] = [
+        DisplayModeInfo::new(1, 2560, 1440, 60.0),
+        DisplayModeInfo::new(2, 2560, 1440, 144.0),
+        DisplayModeInfo::new(3, 2560, 1440, 240.0),
+        DisplayModeInfo::new(4, 2560, 1440, 360.0),
+        DisplayModeInfo::new(5, 2560, 1440, 480.0),
+    ];
+    let best: DisplayModeInfo = select_highest_refresh_mode(current, &supported);
+    assert_eq!(best.mode_id(), 5);
+    assert!((best.refresh_rate_hz() - 480.0).abs() < 0.01);
+    for &(hz, expected_ns) in &[
+        (240.0_f32, 4_166_667_u64),
+        (360.0_f32, 2_777_778_u64),
+        (480.0_f32, 2_083_333_u64),
+        (540.0_f32, 1_851_852_u64),
+    ] {
+        let pacing: FramePacingConfig = compute_frame_pacing(hz);
+        assert!((pacing.preferred_hz() - hz).abs() < 0.01);
+        assert!((pacing.max_hz() - hz).abs() < 0.01);
+        assert_eq!(pacing.frame_interval_nanos(), expected_ns);
+        let mut ctrl: FramePacingController = FramePacingController::new(hz, true, None, 2);
+        let decision: PacingDecision = ctrl.evaluate(FramePacingTrigger::Vsync, expected_ns);
+        assert_eq!(decision.get_action(), PacingAction::StepAndRender);
+        assert!(ctrl.should_bypass_software_gate());
+        assert!((ctrl.display_period_ns() as i64 - expected_ns as i64).abs() <= 2);
+    }
+    let mut capped_ctrl: FramePacingController =
+        FramePacingController::new(240.0, true, Some(60), 2);
+    let period_240: u64 = capped_ctrl.display_period_ns();
+    let mut now_ns: u64 = period_240;
+    let first_go: PacingDecision = capped_ctrl.evaluate(FramePacingTrigger::Vsync, now_ns);
+    assert_eq!(first_go.get_action(), PacingAction::StepAndRender);
+    capped_ctrl.notify_present_completed();
+    for _ in 0..3 {
+        now_ns += period_240;
+        let skip: PacingDecision = capped_ctrl.evaluate(FramePacingTrigger::Vsync, now_ns);
+        assert_eq!(skip.get_action(), PacingAction::SkipUserCap);
+    }
+    now_ns += period_240;
+    let second_go: PacingDecision = capped_ctrl.evaluate(FramePacingTrigger::Vsync, now_ns);
+    assert_eq!(second_go.get_action(), PacingAction::StepAndRender);
+    assert!((second_go.get_sim_dt_secs() - (1.0 / 60.0)).abs() < 0.001);
+    assert_eq!(capped_ctrl.get_stats().get_missed_vsync_intervals(), 0);
+    let baseline: RenderSemanticsContract = RenderSemanticsContract::default();
+    let mut policy: FallbackPolicyEngine = FallbackPolicyEngine::with_display_hz(360.0, baseline);
+    assert!((policy.get_active_cadence_hz() - 360.0).abs() < 0.01);
+    let mut stepped_hz: Option<f32> = None;
+    for i in 0..u64::from(FALLBACK_DEFAULT_OVERRUN_STREAK) + 2 {
+        if let FallbackAction::AdjustPresentCadence { target_hz } =
+            policy.record_frame_duration_ms(4.5, 100 + i * 5)
+        {
+            stepped_hz = Some(target_hz);
+        }
+    }
+    assert_eq!(stepped_hz, Some(240.0));
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(360.0),
+    );
+    let mut app: App = App::with_platform(cfg, backend).unwrap();
+    assert!((app.display_refresh_rate_hz() - 360.0).abs() < 0.1);
+    assert!((app.target_hz() - 360.0).abs() < 0.1);
+    let mut scroll_id: NodeId = NodeId::default();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let sc: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(320.0))
+                .overflow(Overflow::Scroll),
+        );
+        scroll_id = sc;
+        for idx in 0..40usize {
+            let row: NodeId = ctx.view(
+                Style::default()
+                    .width(Length::Px(400.0))
+                    .height(Length::Px(48.0))
+                    .background(if idx % 2 == 0 {
+                        Color::rgb(245, 247, 250)
+                    } else {
+                        Color::rgb(255, 255, 255)
+                    }),
+            );
+            ctx.append(sc, row);
+        }
+        sc
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(200.0, 160.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 180.0)));
+    let mut prev_y: f32 = 0.0;
+    let mut distinct_substeps: usize = 0;
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 360.0).unwrap();
+        let cur_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(scroll_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_y()
+            },
+            0.0,
+        );
+        if cur_y > prev_y + 0.05 {
+            distinct_substeps += 1;
+        }
+        prev_y = cur_y;
+    }
+    assert!(distinct_substeps >= 16);
+    assert!(prev_y > 60.0);
     reset_reactive_runtime();
 }

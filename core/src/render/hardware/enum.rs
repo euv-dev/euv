@@ -1,3 +1,39 @@
+/// Unified 8-variant primitive kind encoded in `GpuPrimitiveInstance::kind_flags` bits `[0..4]`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum PrimKind {
+    /// Solid or bordered rounded rectangle with analytic per-corner SDF anti-aliasing.
+    #[default]
+    RoundedRect = 0,
+    /// Two-stop linear gradient quad with arbitrary angle and rounded corner clip.
+    LinearGradientRect = 1,
+    /// Analytic Erf/Gaussian rounded-rect shadow SDF with interleaved gradient noise dither.
+    Shadow = 2,
+    /// Monochrome R8 coverage glyph atlas quad with premultiplied text tint.
+    GlyphAlpha8 = 3,
+    /// Full-color RGBA8 emoji or color-font glyph atlas quad.
+    GlyphColorRgba8 = 4,
+    /// Direct GPU image or sprite-sheet region texture quad with optional rounded corners.
+    ImageTexture = 5,
+    /// Analytic SDF anti-aliased vector shape (`Circle`, `Line`, or `Triangle`).
+    VectorShape = 6,
+    /// Shared-device external GPU surface (3D game render target or hardware video texture).
+    ExternalGpuSurface = 7,
+}
+
+/// Analytic vector shape sub-kind encoded in `GpuPrimitiveInstance::kind_flags` bits `[4..6]` for `PrimKind::VectorShape`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum VectorSubKind {
+    /// Analytic SDF anti-aliased filled circle.
+    #[default]
+    Circle = 0,
+    /// Analytic SDF anti-aliased capsule line segment.
+    Line = 1,
+    /// Analytic SDF anti-aliased filled triangle.
+    Triangle = 2,
+}
+
 /// Primitive kind discriminant encoded inside each `GpuQuadInstance`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum GpuPrimitiveKind {

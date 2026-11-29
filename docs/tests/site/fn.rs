@@ -154,3 +154,215 @@ fn docs_loader_viewer_and_static_generator_work_end_to_end() {
     }
     drop(fs::remove_dir_all(&out_dir));
 }
+
+#[test]
+fn docs_showcase_viewer_supports_reactive_routes_search_toc_pager_and_theme() {
+    reset_reactive_runtime();
+    let home_md: &str = "---\nhome: true\ntitle: DevHub Docs\ntagline: Native Rust cross-platform documentation\nhero_text: DevHub\nactions:\n  - text: Get Started\n    link: /guide/start\n    primary: true\nstats:\n  - value: 13\n    label: Platform Targets\nfeatures:\n  - title: Zero WebView\n    details: Direct vector rendering.\n---\n\n# DevHub Docs\n\nWelcome to the native showcase documentation.\n";
+    let start_md: &str = "---\ntitle: Getting Started\norder: 1\nupdated: 2026-11-28\n---\n\n# Getting Started\n\n## Install\n\nInstall `euv-docs`.\n\n## Run\n\nRun the live viewer.\n";
+    let api_md: &str = "---\ntitle: Signals API\norder: 2\n---\n\n# Signals API\n\n## Reactive Core\n\nFine-grained signals.\n";
+    let mut site: DocSite = DocSite::new(
+        "euv".to_string(),
+        "Native UI Docs".to_string(),
+        vec![
+            parse_markdown_page("/", "Home", home_md),
+            parse_markdown_page("/guide/start", "Guide", start_md),
+            parse_markdown_page("/api/signals", "API", api_md),
+        ],
+    );
+    site.lang = "en-US".to_string();
+    site.footer_items = vec![DocFooterItem::new(
+        "MIT Licensed".to_string(),
+        String::new(),
+        String::new(),
+        String::new(),
+    )];
+    let active_route: Signal<String> = Signal::new("/".to_string());
+    let search_query: Signal<String> = Signal::new(String::new());
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
+    let (all_count, all_groups): (usize, Vec<EuvDocSectionGroup>) =
+        state.filtered_section_groups("");
+    assert_eq!(all_count, 3);
+    assert_eq!(all_groups.len(), 3);
+    let (hit_count, _): (usize, Vec<EuvDocSectionGroup>) = state.filtered_section_groups("Signals");
+    assert_eq!(hit_count, 1);
+    let (miss_count, _): (usize, Vec<EuvDocSectionGroup>) =
+        state.filtered_section_groups("zz_nonexistent_token_zz");
+    assert_eq!(miss_count, 0);
+    let (prev_opt, next_opt): (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) =
+        state.pager_links_for_route("/guide/start");
+    assert_eq!(
+        prev_opt
+            .as_ref()
+            .map(|p: &EuvDocPagerLink| p.get_route().as_str()),
+        Some("/")
+    );
+    assert_eq!(
+        next_opt
+            .as_ref()
+            .map(|p: &EuvDocPagerLink| p.get_route().as_str()),
+        Some("/api/signals")
+    );
+    assert!(!state.bottom_nav_items().is_empty());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let mount_state: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
+    let frame_home: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_home.get_frame_hash(), 0);
+    let _: bool = active_route.set_if_changed("/guide/start".to_string());
+    let _: bool = state
+        .get_active_toc_slug()
+        .set_if_changed("run".to_string());
+    let frame_article: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_article.get_frame_hash(), 0);
+    assert_ne!(frame_home.get_frame_hash(), frame_article.get_frame_hash());
+    let _: bool = search_query.set_if_changed("zz_no_match_zz".to_string());
+    let frame_empty: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_empty.get_frame_hash(), 0);
+    state.toggle_theme_mode();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    let before_scheme: DesignScheme = state.get_theme().get_scheme().get_untracked();
+    state.next_scheme();
+    assert_ne!(
+        state.get_theme().get_scheme().get_untracked(),
+        before_scheme
+    );
+    let frame_dark: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_dark.get_frame_hash(), 0);
+    let valid_json: &str = "{\"count\":1,\"items\":[{\"name\":\"org/euv-site\",\"fileCount\":12,\"totalBytes\":2097152,\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"updatedAt\":1735689600}]}";
+    let items: Vec<DocsCatalogArtifact> = parse_catalog_artifacts_json(valid_json).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].get_name(), "org/euv-site");
+    let bad_traversal: &str = "{\"items\":[{\"name\":\"../escape\",\"fileCount\":1,\"totalBytes\":10,\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"updatedAt\":1735689600}]}";
+    assert!(parse_catalog_artifacts_json(bad_traversal).is_err());
+    assert!(format_catalog_bytes(2_097_152).contains("2.00 MB"));
+    assert!(format_catalog_bytes(2048).contains("2.0 KB"));
+    assert_eq!(format_catalog_bytes(512), "512 B");
+    assert_eq!(format_catalog_utc(1_735_689_600), "2025-01-01 00:00:00 UTC");
+}
+
+#[test]
+fn docs_static_generator_renders_all_eleven_mermaid_svgs_echart_and_code_highlights() {
+    let base: PathBuf = env::temp_dir().join("euv_docs_eleven_mermaid_test");
+    drop(fs::remove_dir_all(&base));
+    let src: PathBuf = base.join("src");
+    let out: PathBuf = base.join("out");
+    fs::create_dir_all(&src).unwrap();
+    let doc_md: &str = "---\nsite:\n  title: euv\n---\n\n# Diagram & Syntax Matrix\n\n```rust title=\"main.rs\" {1,3}\nfn one() {}\nfn two() {}\nfn three() {}\n```\n\n```echart\ntype: bar\ntitle: FPS Comparison\nlabels: [Web, Native]\nseries: FPS = [120, 240]\n```\n\n```mermaid\nflowchart TD\nsubgraph sg1 [Core]\n  A[Start] --> B([Middle]) -.-> C{Check}\n  C ==> D[(Store)]\nend\nclassDef hot fill:#ff6d12,stroke:#7c4dff,color:#ffffff\nclass A hot\n```\n\n```mermaid\nsequenceDiagram\nautonumber\nactor U as User\nparticipant S as Server\nU->>+S: Req\nalt ok\n  S-->>-U: 200\nend\n```\n\n```mermaid\nstateDiagram-v2\n[*] --> Live\nstate Live {\n  [*] --> Active\n}\nLive --> [*]\n```\n\n```mermaid\nclassDiagram\nclass Engine {\n  <<interface>>\n  +tick()\n}\nEngine <|.. NativeEngine : impl\n```\n\n```mermaid\nerDiagram\nUSER ||--o{ ORDER : places\n```\n\n```mermaid\npie title Share\n\"Rust\" : 80\n\"WASM\" : 20\n```\n\n```mermaid\ngantt\ntitle Plan\nsection Build\nShip :milestone, m1, 2, 1d\n```\n\n```mermaid\ntimeline\ntitle History\n2026 : v0.46\n```\n\n```mermaid\nmindmap\n  root((euv))\n    UI\n    Docs\n```\n\n```mermaid\nxychart-beta\ntitle Latency\nx-axis [P50, P99]\ny-axis \"ms\" 0 --> 10\nbar [2, 6]\nline [1, 5]\n```\n\n```mermaid\ngitGraph\ncommit id: \"c1\"\nbranch dev\ncheckout dev\ncommit id: \"c2\" tag: \"rc1\"\ncheckout main\nmerge dev\n```\n";
+    fs::write(src.join("README.md"), doc_md).unwrap();
+    let report: GeneratedSiteReport =
+        build_docs_bundle(&src, &out, &DocsBuildOptions::default()).unwrap();
+    assert_eq!(report.get_page_count(), 1);
+    let html: String = fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(html.contains("devhub.vip/pages/docs/img/euv.png"));
+    assert!(html.contains("brand-logo"));
+    assert!(html.contains("main.rs"));
+    assert!(html.contains("code-line hl"));
+    assert!(html.contains("FPS Comparison"));
+    assert!(html.contains("#ff6d12"));
+    assert!(html.contains("Flowchart"));
+    assert!(html.contains("Sequence"));
+    assert!(html.contains("State"));
+    assert!(html.contains("Class"));
+    assert!(html.contains("ER"));
+    assert!(html.contains("Pie"));
+    assert!(html.contains("Gantt"));
+    assert!(html.contains("Timeline"));
+    assert!(html.contains("Mindmap"));
+    assert!(html.contains("XYChart"));
+    assert!(html.contains("GitGraph"));
+    for entry_res in fs::read_dir(&out).unwrap() {
+        let entry: DirEntry = entry_res.unwrap();
+        let name: String = entry.file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".js"));
+    }
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn docs_multilocale_config_and_inline_glue_helpers_preserve_zero_js_contract() {
+    let base: PathBuf = env::temp_dir().join("euv_docs_multilocale_test");
+    drop(fs::remove_dir_all(&base));
+    let docs_dir: PathBuf = base.join("docs");
+    fs::create_dir_all(docs_dir.join("zh/guide")).unwrap();
+    fs::create_dir_all(docs_dir.join("en")).unwrap();
+    let root_readme: &str = "---\nsite:\n  title: DevHub\n  description: Unified Portal\n  footer_items:\n    - text: ICP-TEST-001\n      link: https://beian.miit.gov.cn/\nlocales:\n  - prefix: /\n    dir: zh\n    lang: zh-CN\n    label: 简体中文\n    title: 开发者中心\n    description: 中文门户\n  - prefix: /zh/\n    dir: zh\n    lang: zh-CN\n    label: 简体中文\n    title: 开发者中心\n    description: 中文门户\n  - prefix: /en/\n    dir: en\n    lang: en-US\n    label: English\n    title: DevHub\n    description: English Portal\n---\n";
+    fs::write(base.join("README.md"), root_readme).unwrap();
+    fs::write(
+        docs_dir.join("zh/README.md"),
+        "---\nhome: true\nsidebar: false\ntitle: 开发者中心\n---\n\n# 开发者中心\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_dir.join("zh/guide/README.md"),
+        "---\ntitle: Guide\nsidebar_order:\n  - second\n  - first\n---\n\n# Guide\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_dir.join("zh/guide/first.md"),
+        "# First Guide\n\nContent one.\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_dir.join("zh/guide/second.md"),
+        "# Second Guide\n\nContent two.\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_dir.join("en/README.md"),
+        "---\nhome: true\ntitle: DevHub\n---\n\n# DevHub\n",
+    )
+    .unwrap();
+    let cfg: DocSiteConfig = load_site_config(&docs_dir).unwrap();
+    assert_eq!(cfg.get_locales().len(), 3);
+    let uniq: Vec<DocLocaleConfig> = unique_locales(cfg.get_locales());
+    assert_eq!(uniq.len(), 2);
+    assert_eq!(uniq[0].get_dir(), "zh");
+    assert_eq!(uniq[1].get_dir(), "en");
+    let zh_site: DocSite = load_locale_site(&docs_dir, &cfg, &uniq[0], None).unwrap();
+    assert_eq!(zh_site.get_lang(), "zh-CN");
+    assert_eq!(zh_site.get_footer_items().len(), 1);
+    assert_eq!(zh_site.get_footer_items()[0].get_text(), "ICP-TEST-001");
+    let home_page: &DocPage = zh_site.find_by_route("/").unwrap();
+    assert!(home_page.get_is_home());
+    assert!(home_page.get_hide_sidebar());
+    let routes: Vec<&str> = zh_site
+        .get_pages()
+        .iter()
+        .map(|p: &DocPage| p.get_route().as_str())
+        .collect();
+    let pos_second: usize = routes
+        .iter()
+        .position(|r: &&str| *r == "/guide/second")
+        .unwrap();
+    let pos_first: usize = routes
+        .iter()
+        .position(|r: &&str| *r == "/guide/first")
+        .unwrap();
+    assert!(pos_second < pos_first);
+    let sample_glue: &str = "export function boot() {}\nasync function __wbg_init(module_or_path) {\n    if (typeof module_or_path === 'undefined') {\n        module_or_path = new URL('euv_docs_zh_bg.wasm', import.meta.url);\n    }\n}\nexport { boot };\nexport default __wbg_init;\n";
+    let inlined: String = transform_wasm_glue_inline(sample_glue, "euv_docs_zh_bg.wasm");
+    assert!(!inlined.contains("export "));
+    assert!(inlined.contains("'./pkg/euv_docs_zh_bg.wasm'"));
+    let shell: String = render_wasm_locale_shell_html(
+        "zh-CN",
+        "开发者中心",
+        "中文门户",
+        &inlined,
+        "euv_docs_zh_bg.wasm",
+    );
+    assert!(shell.contains("<html lang=\"zh-CN\">"));
+    assert!(shell.contains("./pkg/euv_docs_zh_bg.wasm"));
+    assert!(!shell.contains("/__euv_reload"));
+    assert!(!shell.contains("data-docs-home-assets"));
+    assert!(!shell.contains(".css\""));
+    drop(fs::remove_dir_all(&base));
+}

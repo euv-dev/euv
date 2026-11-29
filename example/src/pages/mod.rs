@@ -1,10 +1,34 @@
-mod r#const;
-mod r#fn;
-mod r#impl;
-mod r#struct;
+mod automation;
+mod charts;
+mod common;
+mod controls;
+mod data;
+mod display;
+mod dynamic;
+mod forms;
+mod game;
+mod game3d;
+mod lab;
+mod markdown;
+mod media;
+mod mermaid;
+mod overlays;
+mod overview;
+mod reactive;
+mod render;
+mod shell;
+mod stress;
+mod system;
+mod themes;
+mod water;
+mod window;
 
-pub use {r#fn::*, r#struct::*};
+pub use {
+    automation::*, charts::*, controls::*, data::*, display::*, dynamic::*, forms::*, game::*,
+    game3d::*, lab::*, markdown::*, media::*, mermaid::*, overlays::*, overview::*, reactive::*,
+    render::*, shell::*, stress::*, system::*, themes::*, water::*, window::*,
+};
 
-pub(crate) use r#const::*;
+pub(crate) use common::*;
 
 use super::*;
