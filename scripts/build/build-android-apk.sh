@@ -246,6 +246,7 @@ pub struct EglPresenter {
     program: u32,
     texture: u32,
     vao: u32,
+    view_loc: i32,
     tex_w: u32,
     tex_h: u32,
     surface_w: u32,
@@ -381,6 +382,7 @@ unsafe extern "C" {
     fn glUseProgram(program: u32);
     fn glGetUniformLocation(program: u32, name: *const c_char) -> i32;
     fn glUniform1i(location: i32, v0: i32);
+    fn glUniform2f(location: i32, v0: f32, v1: f32);
     fn glGenVertexArrays(n: i32, arrays: *mut u32);
     fn glBindVertexArray(array: u32);
     fn glDeleteVertexArrays(n: i32, arrays: *const u32);
@@ -491,8 +493,8 @@ impl EglPresenter {
                 return None;
             }
             let _ = eglSwapInterval(display, 0);
-            let vs_src = c"#version 300 es\nout vec2 v_uv;\nvoid main() {\n    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n    v_uv = vec2((pos.x + 1.0) * 0.5, 1.0 - (pos.y + 1.0) * 0.5);\n    gl_Position = vec4(pos, 0.0, 1.0);\n}\n";
-            let fs_src = c"#version 300 es\nprecision mediump float;\nin vec2 v_uv;\nuniform sampler2D u_tex;\nout vec4 frag_color;\nvoid main() {\n    frag_color = texture(u_tex, v_uv);\n}\n";
+            let vs_src = c"#version 300 es\nprecision highp float;\nprecision highp int;\nvoid main() {\n    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n    gl_Position = vec4(pos, 0.0, 1.0);\n}\n";
+            let fs_src = c"#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nuniform highp sampler2D u_tex;\nuniform highp vec2 u_view;\nout highp vec4 frag_color;\nvoid main() {\n    ivec2 tex_size = textureSize(u_tex, 0);\n    highp vec2 view = max(u_view, vec2(1.0));\n    ivec2 view_size = ivec2(view + vec2(0.5));\n    if (tex_size == view_size) {\n        ivec2 texel = ivec2(int(gl_FragCoord.x), tex_size.y - 1 - int(gl_FragCoord.y));\n        frag_color = texelFetch(u_tex, clamp(texel, ivec2(0), tex_size - ivec2(1)), 0);\n    } else {\n        highp vec2 uv = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) / view;\n        frag_color = texture(u_tex, uv);\n    }\n}\n";
             let Some(vs) = Self::compile_shader(GL_VERTEX_SHADER, vs_src) else {
                 eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
                 eglDestroySurface(display, surface);
@@ -536,6 +538,7 @@ impl EglPresenter {
             if loc >= 0 {
                 glUniform1i(loc, 0);
             }
+            let view_loc: i32 = glGetUniformLocation(program, c"u_view".as_ptr());
             let create_sync_ptr: *const c_void = eglGetProcAddress(c"eglCreateSyncKHR".as_ptr());
             let wait_sync_ptr: *const c_void = eglGetProcAddress(c"eglClientWaitSyncKHR".as_ptr());
             let destroy_sync_ptr: *const c_void = eglGetProcAddress(c"eglDestroySyncKHR".as_ptr());
@@ -550,6 +553,7 @@ impl EglPresenter {
                 program,
                 texture,
                 vao,
+                view_loc,
                 tex_w: 0,
                 tex_h: 0,
                 surface_w,
@@ -683,6 +687,9 @@ impl EglPresenter {
             }
             glViewport(0, 0, self.surface_w as i32, self.surface_h as i32);
             glUseProgram(self.program);
+            if self.view_loc >= 0 {
+                glUniform2f(self.view_loc, self.surface_w as f32, self.surface_h as f32);
+            }
             glBindVertexArray(self.vao);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             if let Some(create_fn) = self.egl_create_sync_khr {
@@ -1993,7 +2000,9 @@ import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -2165,6 +2174,14 @@ public final class EuvNativeBridge {
                                     ctrl.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
                                 }
                             }
+                        }
+                        break;
+                    }
+                    case "open_url": {
+                        if (a1.startsWith("https://") || a1.startsWith("http://")) {
+                            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(a1));
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            act.startActivity(intent);
                         }
                         break;
                     }

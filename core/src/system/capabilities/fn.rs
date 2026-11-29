@@ -56,3 +56,109 @@ pub fn write_system_clipboard(text: &str) -> bool {
         bridge_ok
     }
 }
+
+/// Validates that `url` is a safe external `http://` or `https://` URL without whitespace or control characters.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate external URL string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `url` has a valid `http://` or `https://` prefix, a non-empty host authority, and no control or whitespace characters.
+#[must_use]
+pub fn is_valid_external_url(url: &str) -> bool {
+    let trimmed: &str = url.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let rest: &str = if let Some(after_https) = trimmed.strip_prefix(URL_SCHEME_HTTPS) {
+        after_https
+    } else if let Some(after_http) = trimmed.strip_prefix(URL_SCHEME_HTTP) {
+        after_http
+    } else {
+        return false;
+    };
+    if rest.is_empty() || rest.starts_with('/') {
+        return false;
+    }
+    !trimmed
+        .chars()
+        .any(|ch: char| ch.is_control() || ch.is_whitespace())
+}
+
+/// Spawns the host desktop OS browser launcher for a validated URL outside test and headless runs.
+///
+/// # Arguments
+///
+/// - `&str` - Validated external URL string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the desktop launcher process spawned successfully.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_external_url_desktop(target: &str) -> bool {
+    if cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some() {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new(OS_CMD_OPEN)
+            .arg(target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new(OS_CMD_XDG_OPEN)
+            .arg(target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new(OS_CMD_WIN_SHELL)
+            .args([OS_CMD_WIN_EXEC, OS_CMD_WIN_START, "", target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _: &str = target;
+        false
+    }
+}
+
+/// Opens a validated `http://` or `https://` URL externally via the registered host bridge, browser `window.open`, or native desktop launcher.
+///
+/// # Arguments
+///
+/// - `&str` - External URL to open (`https://...` or `http://...`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when the URL passed validation and was accepted by a host bridge or OS/browser launcher.
+pub fn open_external_url(url: &str) -> bool {
+    if !is_valid_external_url(url) {
+        return false;
+    }
+    let target: &str = url.trim();
+    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_OPEN_URL, target, "");
+    #[cfg(target_arch = "wasm32")]
+    {
+        bridge_ok || web_open_external_url(target)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        bridge_ok || open_external_url_desktop(target)
+    }
+}

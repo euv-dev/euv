@@ -431,15 +431,10 @@ impl GestureArena {
                 break;
             };
             let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-            if metrics.get_is_scroll_box() {
-                if axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), scroll_dy) {
-                    return Some(aid);
-                }
-                if node.style_ref().paint_ref().get_stop_scroll_propagation()
-                    && metrics.get_max_y() > SCROLL_OVERFLOW_EPS
-                {
-                    return Some(aid);
-                }
+            if metrics.get_is_scroll_box()
+                && axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), scroll_dy)
+            {
+                return Some(aid);
             }
             if is_overlay_scroll_barrier(node)
                 || (node.style_ref().paint_ref().get_stop_scroll_propagation()
@@ -507,15 +502,10 @@ impl GestureArena {
                 break;
             };
             let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-            if metrics.get_is_scroll_box() {
-                if axis_can_scroll(metrics.get_cur_x(), metrics.get_max_x(), scroll_dx) {
-                    return Some(aid);
-                }
-                if node.style_ref().paint_ref().get_stop_scroll_propagation()
-                    && metrics.get_max_x() > SCROLL_OVERFLOW_EPS
-                {
-                    return Some(aid);
-                }
+            if metrics.get_is_scroll_box()
+                && axis_can_scroll(metrics.get_cur_x(), metrics.get_max_x(), scroll_dx)
+            {
+                return Some(aid);
             }
             if is_overlay_scroll_barrier(node)
                 || (node.style_ref().paint_ref().get_stop_scroll_propagation()

@@ -658,6 +658,12 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
                 gEuvActiveCanvasView.immersiveFullscreen = enableFs;
                 [gEuvActiveCanvasView syncSafeArea];
             }
+        } else if ([k isEqualToString:@"open_url"]) {
+            NSURL *targetUrl = [NSURL URLWithString:a1];
+            NSString *scheme = targetUrl.scheme.lowercaseString;
+            if (targetUrl && ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
+                [[UIApplication sharedApplication] openURL:targetUrl options:@{} completionHandler:nil];
+            }
         } else if ([k isEqualToString:@"clipboard"]) {
             if (a2.length > 0) {
                 [UIPasteboard generalPasteboard].string = a2;

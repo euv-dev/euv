@@ -193,9 +193,18 @@ pub(crate) const WEB_MEDIA_PREFERS_DARK: &str = "(prefers-color-scheme: dark)";
 /// DOM window property exposing the mobile soft-keyboard `VisualViewport`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_VISUAL_VIEWPORT: &str = "visualViewport";
+/// DOM `VisualViewport.width` property key.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_WIDTH: &str = "width";
 /// DOM `VisualViewport.height` property key.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_HEIGHT: &str = "height";
+/// `window.open` target opening external URLs in a new tab.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OPEN_TARGET_BLANK: &str = "_blank";
+/// `window.open` security feature string preventing reverse tabnabbing.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OPEN_FEATURES_SAFE: &str = "noopener,noreferrer";
 /// Minimum logical pixel viewport contraction treated as an active browser soft keyboard.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEYBOARD_MIN_DELTA_PX: f32 = 80.0;
