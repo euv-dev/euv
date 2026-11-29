@@ -572,10 +572,9 @@ impl EuvButtonGroup {
                                         NodeKind::Text(t) => t.chars().count(),
                                         _ => 0,
                                     };
-                                    let child_max: usize = n
-                                        .get_children()
-                                        .iter()
-                                        .filter_map(|sub: &NodeId| tree.get_node(*sub))
+                                    let child_max: usize = tree
+                                        .children_iter(cid)
+                                        .filter_map(|sub: NodeId| tree.get_node(sub))
                                         .map(|sub_n: &SceneNode| match sub_n.get_kind() {
                                             NodeKind::Text(t) => t.chars().count(),
                                             _ => 0,

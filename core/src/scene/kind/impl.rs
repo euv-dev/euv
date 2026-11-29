@@ -2,7 +2,7 @@ use super::*;
 
 /// Value equality for `ImageBuffer` with O(1) identity and shared-storage fast paths.
 impl PartialEq for ImageBuffer {
-    /// Compares two image buffers by dimensions and RGBA8 pixel content, short-circuiting on matching `ImageId` or shared `Arc` storage.
+    /// Compares two image buffers by dimensions and RGBA8 pixel content, short-circuiting on matching image ID or shared `Arc` storage.
     ///
     /// # Arguments
     ///
@@ -29,7 +29,7 @@ impl Eq for ImageBuffer {}
 
 /// Helper operations for `ImageBuffer` and `InputNodeState`.
 impl ImageBuffer {
-    /// Constructs a zero-copy shared RGBA8 `ImageBuffer` and assigns a unique monotonic `ImageId`.
+    /// Constructs a zero-copy shared RGBA8 `ImageBuffer` and assigns a unique monotonic identifier.
     ///
     /// # Arguments
     ///
@@ -45,7 +45,7 @@ impl ImageBuffer {
     where
         P: Into<Arc<[u8]>>,
     {
-        let id: ImageId = NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed);
+        let id: u64 = NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed);
         let shared: Arc<[u8]> = pixels.into();
         Self {
             id,

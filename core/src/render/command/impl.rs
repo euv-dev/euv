@@ -687,9 +687,9 @@ impl PaintPass {
         active_hover_target: Option<NodeId>,
         selection_node: Option<NodeId>,
     ) -> Option<(u64, u64)> {
-        let children: &[NodeId] = node.get_children().as_slice();
-        if children.is_empty()
-            || children.len() > PAINT_FRAGMENT_MAX_CHILDREN
+        let child_count: usize = tree.child_count(node_id);
+        if child_count == 0
+            || child_count > PAINT_FRAGMENT_MAX_CHILDREN
             || tree.backdrop_blur_radius(node_id) > 0.0
         {
             return None;
@@ -697,7 +697,7 @@ impl PaintPass {
         let style: &Style = node.style_ref();
         let transform: Transform2D = style.paint.get_transform();
         let scroll: Point = node.layout_box.get_scroll_offset();
-        let mut geom_h: u64 = children.len() as u64;
+        let mut geom_h: u64 = child_count as u64;
         Self::fx_fold_rect(&mut geom_h, node.layout_box.get_bounds());
         Self::fx_fold(
             &mut geom_h,
@@ -716,7 +716,7 @@ impl PaintPass {
         let mut style_h: u64 =
             ((node_id.get_index() as u64) << 32) | (node_id.get_generation() as u64);
         Self::fx_fold_paint(&mut style_h, &style.paint);
-        for &cid in children.iter() {
+        for cid in tree.children_iter(node_id) {
             if active_hover_target == Some(cid)
                 || selection_node == Some(cid)
                 || tree.backdrop_blur_radius(cid) > 0.0
@@ -724,7 +724,7 @@ impl PaintPass {
                 return None;
             }
             let child: &SceneNode = tree.get_node(cid)?;
-            if !child.get_children().is_empty() {
+            if tree.has_children(cid) {
                 return None;
             }
             let c_inter: InteractionState = child.get_interaction();
@@ -751,7 +751,17 @@ impl PaintPass {
                     Self::fx_fold(&mut style_h, buf.get_pixels().as_ptr() as usize as u64);
                     3
                 }
-                NodeKind::Portal | NodeKind::Canvas | NodeKind::Input(_) | NodeKind::ScrollView => {
+                NodeKind::Canvas(CanvasCaching::RetainedStatic) => {
+                    if let Some(cb) = child.canvas_callback() {
+                        let cb_addr: u64 = (Rc::as_ptr(&cb) as *const ()) as usize as u64;
+                        Self::fx_fold(&mut style_h, cb_addr);
+                    }
+                    4
+                }
+                NodeKind::Portal
+                | NodeKind::Canvas(CanvasCaching::DynamicPerFrame)
+                | NodeKind::Input(_)
+                | NodeKind::ScrollView => {
                     return None;
                 }
             };
@@ -1279,26 +1289,21 @@ impl PaintPass {
         parent_opacity: f32,
         scratch: &mut PaintScratch<'_>,
     ) {
-        let Some(node) = tree.get_node(node_id) else {
-            return;
-        };
-        let raw_children: &[NodeId] = node.get_children().as_slice();
-        if raw_children.is_empty() {
+        if tree.get_node(node_id).is_none() {
             return;
         }
-        let needs_z_sort: bool = raw_children.len() > 1
-            && raw_children.iter().copied().any(|cid: NodeId| {
-                tree.get_node(cid)
-                    .map(|c: &SceneNode| c.style_ref().layout.get_z_index() != 0)
-                    .unwrap_or(false)
-            });
+        let child_count: usize = tree.child_count(node_id);
+        if child_count == 0 {
+            return;
+        }
+        let needs_z_sort: bool = child_count > 1 && tree.has_nonzero_z_child(node_id);
         if !needs_z_sort {
-            for child_id in raw_children.iter().copied() {
+            for child_id in tree.children_iter(node_id) {
                 Self::visit_culled_portal_child(tree, child_id, parent_opacity, scratch);
             }
         } else {
             let sort_start: usize = scratch.z_sort.len();
-            for (idx, cid) in raw_children.iter().copied().enumerate() {
+            for (idx, cid) in tree.children_iter(node_id).enumerate() {
                 if let Some(c) = tree.get_node(cid) {
                     scratch
                         .z_sort
@@ -1421,8 +1426,8 @@ impl PaintPass {
             let paint: &PaintStyle = &style.paint;
             let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
                 || style.layout.get_position() == Position::Fixed;
-            let is_transparent_canvas: bool =
-                matches!(node.get_kind(), NodeKind::Canvas) && paint.background_color().is_none();
+            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
+                && paint.background_color().is_none();
             if !is_scrim && !is_transparent_canvas {
                 let is_interactive: bool = paint.get_cursor() == CursorIcon::Pointer
                     || node
@@ -1604,8 +1609,8 @@ impl PaintPass {
             }
             return;
         }
-        let raw_children: &[NodeId] = node.get_children().as_slice();
-        if !self_visible && raw_children.is_empty() {
+        let child_count: usize = tree.child_count(node_id);
+        if !self_visible && child_count == 0 {
             return;
         }
         let next_cull: Rect = clipped_cull.unwrap_or(cull_rect);
@@ -1618,7 +1623,7 @@ impl PaintPass {
             let base_paint: &PaintStyle = &style.paint;
             let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
                 || layout.get_position() == Position::Fixed;
-            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas)
+            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
                 && base_paint.background_color().is_none();
             if !is_scrim && !is_transparent_canvas {
                 let is_interactive: bool = base_paint.get_cursor() == CursorIcon::Pointer
@@ -1895,8 +1900,10 @@ impl PaintPass {
                         radius: paint.get_radius(),
                     });
                 }
-                NodeKind::Canvas => {
-                    *scratch.saw_canvas = true;
+                NodeKind::Canvas(caching) => {
+                    if *caching == CanvasCaching::DynamicPerFrame {
+                        *scratch.saw_canvas = true;
+                    }
                     if let Some(callback) = node.canvas_callback()
                         && let Ok(mut func) = callback.try_borrow_mut()
                     {
@@ -1942,7 +1949,7 @@ impl PaintPass {
         let wants_scrollbar: bool = show_scrollbar
             && layout.get_overflow() == Overflow::Scroll
             && bounds.get_height() > 24.0;
-        let emit_clip: bool = clipped && (!raw_children.is_empty() || wants_scrollbar);
+        let emit_clip: bool = clipped && (child_count > 0 || wants_scrollbar);
         let clip_push_idx: usize = display_list.len();
         if emit_clip {
             let bw: f32 = paint.get_border().get_width();
@@ -1975,20 +1982,15 @@ impl PaintPass {
                 display_list.push(DrawCommand::PushClip(clip_rect));
             }
         }
-        if !raw_children.is_empty() {
+        if child_count > 0 {
             let raw_node_scroll: Point = node.layout_box.get_scroll_offset();
             let scroll_x_phys: f32 = (raw_node_scroll.get_x() * scale).round();
             let scroll_y_phys: f32 = (raw_node_scroll.get_y() * scale).round();
             let child_offset_phys: Point =
                 Point::new(total_off_x - scroll_x_phys, total_off_y - scroll_y_phys);
-            let needs_z_sort: bool = raw_children.len() > 1
-                && raw_children.iter().copied().any(|cid: NodeId| {
-                    tree.get_node(cid)
-                        .map(|c: &SceneNode| c.style_ref().layout.get_z_index() != 0)
-                        .unwrap_or(false)
-                });
+            let needs_z_sort: bool = child_count > 1 && tree.has_nonzero_z_child(node_id);
             if !needs_z_sort {
-                for child_id in raw_children.iter().copied() {
+                for child_id in tree.children_iter(node_id) {
                     Self::emit_node(
                         tree,
                         child_id,
@@ -2001,7 +2003,7 @@ impl PaintPass {
                 }
             } else {
                 let sort_start: usize = scratch.z_sort.len();
-                for (idx, cid) in raw_children.iter().copied().enumerate() {
+                for (idx, cid) in tree.children_iter(node_id).enumerate() {
                     if let Some(c) = tree.get_node(cid) {
                         scratch
                             .z_sort

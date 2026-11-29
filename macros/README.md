@@ -30,8 +30,8 @@ Zero-overhead procedural macros for `euv`, compiling declarative UI (`view!`), n
 - `style! { ... }` — Compile-time newline-separated `Style` builder (one rule per line, no `;`) with IDE Go-to-Definition via `euv::StyleProps`
 - `#[component(retention = Freeze)]` — Splits `impl MyComp` into `Lifecycle` + `Component` with configurable retention (`Freeze`, `Destroy`, `Alive`)
 - `#[event]` / `emit!` / `on_event!` — Typed cross-component `EventBus` declarations, dispatching, and scope-owned subscriptions
-- `#[state_store]` / `state!` — Unified scoped local state (`state!(init)`) and typed app-wide global state (`state!(global Type)` / `state!(global Type = init)`)
-- `watch!` / `computed!` / `design_tokens!` / `#[euv]` — Concise reactive effects, memos, typed design tokens, and unified cross-platform entry points (incl. `euv_web_start`, `euv_miniapp_entry`, `euv_blueos_entry`, `euv_android_entry`, `euv_ios_entry`, `euv_harmony_entry`, `euv_wearable_entry`)
+- `#[store]` / `state!` — Unified scoped local state (`state!(init)`) and typed app-wide global state (`state!(global Type)` / `state!(global Type = init)`)
+- `watch!` / `computed!` / `var!` / `#[euv]` — Concise reactive effects, memos, typed design token constants, and unified cross-platform entry points (incl. `euv_web_start`, `euv_miniapp_entry`, `euv_blueos_entry`, `euv_android_entry`, `euv_ios_entry`, `euv_harmony_entry`, `euv_wearable_entry`)
 
 ## Installation & Usage
 

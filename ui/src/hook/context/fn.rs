@@ -471,11 +471,10 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
         if excluded.contains(&nid) {
             continue;
         }
-        let children: Vec<NodeId> = match tree.get_node(nid) {
-            Some(node) if node.get_alive() => node.get_children().clone(),
-            _ => continue,
-        };
-        stack.extend(children);
+        if !tree.get_node(nid).is_some_and(SceneNode::get_alive) {
+            continue;
+        }
+        stack.extend(tree.children_iter(nid));
         let mut paint_dirty: bool = false;
         if let Some(node) = tree.get_node_mut(nid) {
             let mut st: Style = node.get_style();
@@ -521,7 +520,7 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
                 st.get_mut_text().set_color(next_tc);
                 changed = true;
             }
-            if matches!(node.get_kind(), NodeKind::Canvas) {
+            if matches!(node.get_kind(), NodeKind::Canvas(_)) {
                 paint_dirty = true;
             }
             if changed {

@@ -1,6 +1,6 @@
 use super::*;
 
-/// Expands `#[state_store]` on a struct, generating ergonomic global singleton registration, read, write, and watch helpers.
+/// Expands `#[store]` on a struct, generating ergonomic global singleton registration, read, write, and watch helpers.
 ///
 /// # Arguments
 ///
@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `proc_macro2::TokenStream` - Original struct plus global state methods.
-pub(crate) fn expand_state_store_attr(item: ItemStruct) -> proc_macro2::TokenStream {
+pub(crate) fn expand_store_attr(item: ItemStruct) -> proc_macro2::TokenStream {
     let ident: &Ident = &item.ident;
     let (impl_generics, ty_generics, where_clause): (
         ImplGenerics<'_>,

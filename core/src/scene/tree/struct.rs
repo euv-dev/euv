@@ -1,10 +1,30 @@
 use super::*;
 
-/// Flat generation-indexed arena holding the entire retained UI scene graph.
+/// Flat generation-indexed arena holding the entire retained UI scene graph with dense SoA metadata and intrusive child topology.
 #[derive(CustomDebug, Data)]
 pub struct SceneTree {
     /// Contiguous node storage vector.
     pub(crate) nodes: Vec<SceneNode>,
+    /// Dense 8-byte SoA metadata parallel to `nodes` (generation, structural flags, dirty mask).
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) meta: Vec<NodeMeta>,
+    /// Dense 24-byte SoA intrusive doubly-linked tree topology parallel to `nodes` (0 `Vec<NodeId>` heap allocations).
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) topology: Vec<NodeTopology>,
+    /// Dense 32-byte SoA compact paint style array parallel to `nodes`.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) compact_paints: Vec<CompactPaintStyle>,
+    /// Sparse slot-recycled table of rare paint effects (`Shadow`, `LinearGradient`, `Transform2D`, `focus_ring`, `backdrop_blur`).
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) effect_table: EffectTable,
     /// Recycled slot indices for O(1) node allocation.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
@@ -15,6 +35,11 @@ pub struct SceneTree {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) live_count: usize,
+    /// Incrementally maintained count of attached `Lifecycle` observers for O(1) zero-lifecycle traversal skipping.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) live_lifecycle_count: usize,
     /// Root scene node handle.
     #[get(type(copy))]
     pub(crate) root: NodeId,
@@ -34,6 +59,11 @@ pub struct SceneTree {
     #[get_mut(pub(crate))]
     #[set(skip)]
     pub(crate) portal_nodes: Vec<NodeId>,
+    /// Incrementally maintained registry of live `Overflow::Scroll` container nodes.
+    #[get(skip)]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) scroll_nodes: Vec<NodeId>,
     /// Bounded list of nodes marked paint/scroll dirty since the last `collect_paint_damage` pass.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
@@ -84,6 +114,21 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(pub(crate))]
     pub(crate) last_collect_composite_only: bool,
+}
+
+/// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.
+#[derive(Clone, Debug)]
+pub struct SceneChildIter<'a> {
+    /// Shared slice of scene metadata carrying slot generations.
+    pub(crate) meta: &'a [NodeMeta],
+    /// Shared slice of intrusive sibling links.
+    pub(crate) topology: &'a [NodeTopology],
+    /// Current forward cursor slot index (`NODE_INDEX_NONE` when exhausted).
+    pub(crate) head: u32,
+    /// Current backward cursor slot index (`NODE_INDEX_NONE` when exhausted).
+    pub(crate) tail: u32,
+    /// Remaining unyielded direct children count.
+    pub(crate) remaining: usize,
 }
 
 /// Shared handle wrapping a `SceneTree` so reactive `Effect` closures can patch nodes directly.

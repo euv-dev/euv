@@ -1206,7 +1206,7 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
         |tree: &SceneTree| {
             let mut found: Option<(NodeId, Point)> = None;
             for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() || !matches!(n.get_kind(), NodeKind::Canvas) {
+                if !n.get_alive() || !matches!(n.get_kind(), NodeKind::Canvas(_)) {
                     continue;
                 }
                 let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
@@ -1317,14 +1317,14 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
                         if matches!(node.get_kind(), NodeKind::ScrollView) && sc_opt.is_none() {
                             sc_opt = Some(cur);
                         }
-                        if matches!(node.get_kind(), NodeKind::Canvas)
+                        if matches!(node.get_kind(), NodeKind::Canvas(_))
                             && let Some(b) = tree.node_screen_bounds(cur)
                             && b.get_width() >= 200.0
                             && b.get_height() >= 200.0
                         {
                             cv_opt = Some(cur);
                         }
-                        for &ch in node.get_children().iter() {
+                        for ch in tree.children_iter(cur) {
                             stack.push(ch);
                         }
                     }

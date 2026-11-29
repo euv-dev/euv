@@ -24,7 +24,7 @@ pub(crate) struct DesignTokenEntry {
     pub(crate) value: Expr,
 }
 
-/// Collection of `DesignTokenEntry` definitions inside `design_tokens! { ... }`.
+/// Collection of `DesignTokenEntry` definitions inside `var! { ... }`.
 pub(crate) struct DesignTokenBlockInput {
     /// Parsed design token entries.
     pub(crate) entries: Vec<DesignTokenEntry>,

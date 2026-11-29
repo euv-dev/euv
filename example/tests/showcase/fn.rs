@@ -592,7 +592,7 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
         |tree: &SceneTree| {
             for (idx, n) in tree.get_nodes().iter().enumerate() {
                 if n.get_alive()
-                    && matches!(n.get_kind(), NodeKind::Canvas)
+                    && matches!(n.get_kind(), NodeKind::Canvas(_))
                     && n.get_handlers()
                         .handler_for(&UiEventKind::PointerMove(Point::default()))
                         .is_some()
@@ -1555,7 +1555,7 @@ fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
                 let mut max_y: f32 = 0.0;
                 for n in tree.get_nodes().iter() {
                     if n.get_alive()
-                        && matches!(n.get_kind(), NodeKind::Canvas)
+                        && matches!(n.get_kind(), NodeKind::Canvas(_))
                         && n.get_layout_box().get_bounds().get_height() >= 120.0
                     {
                         cnt += 1;
@@ -1998,7 +1998,7 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
                     let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
                     n.get_alive()
                         && tree.is_node_visible(nid)
-                        && matches!(n.get_kind(), NodeKind::Canvas)
+                        && matches!(n.get_kind(), NodeKind::Canvas(_))
                         && n.get_layout_box().get_bounds().get_height() >= 240.0
                 })
                 .count()
@@ -2030,7 +2030,7 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
                         let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
                         n.get_alive()
                             && tree.is_node_visible(nid)
-                            && matches!(n.get_kind(), NodeKind::Canvas)
+                            && matches!(n.get_kind(), NodeKind::Canvas(_))
                             && n.get_layout_box().get_bounds().get_height() >= 240.0
                     })
                     .count()
@@ -2060,7 +2060,7 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
         |tree: &SceneTree| {
             for (idx, n) in tree.get_nodes().iter().enumerate() {
                 if n.get_alive()
-                    && matches!(n.get_kind(), NodeKind::Canvas)
+                    && matches!(n.get_kind(), NodeKind::Canvas(_))
                     && n.style_ref().get_paint().get_stop_scroll_propagation()
                     && n.get_layout_box().get_bounds().get_height() >= 240.0
                 {

@@ -559,14 +559,11 @@ impl EuvVirtualList {
                 }
                 next_children.clear();
                 next_children.reserve(new_end.saturating_sub(new_start));
-                let mut newly_attached: Vec<NodeId> = Vec::with_capacity(prefix_len + suffix_len);
                 if let Ok(mut guard) = window_effect.try_borrow_mut() {
                     for entry in built_prefix.drain(..).rev() {
-                        newly_attached.push(entry.2);
                         guard.push_front(entry);
                     }
                     for entry in built_suffix.drain(..) {
-                        newly_attached.push(entry.2);
                         guard.push_back(entry);
                     }
                     for &(_, _, node_id) in guard.iter() {
@@ -580,16 +577,8 @@ impl EuvVirtualList {
                         for old_node in retired_nodes.drain(..) {
                             tree.dispose_subtree(old_node);
                         }
-                        for new_node in newly_attached.iter().copied() {
-                            if let Some(child_node) = tree.get_node_mut(new_node) {
-                                child_node.set_parent(Some(rows_host));
-                            }
-                        }
-                        if let Some(host_node) = tree.get_node_mut(rows_host) {
-                            let kids: &mut Vec<NodeId> = host_node.get_mut_children();
-                            kids.clear();
-                            kids.extend_from_slice(next_children.as_slice());
-                        }
+                        let _: bool =
+                            tree.set_children_detached(rows_host, next_children.as_slice());
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
                         tree.mark_dirty(rows_host, dirty_l | dirty_c);
@@ -775,15 +764,7 @@ impl EuvVirtualListHandle {
         let host_id: NodeId = *rows_host;
         scene.with_write(
             |tree: &mut SceneTree| {
-                if let Some(child_node) = tree.get_node_mut(new_node) {
-                    child_node.set_parent(Some(host_id));
-                }
-                if let Some(host_node) = tree.get_node_mut(host_id) {
-                    let kids: &mut Vec<NodeId> = host_node.get_mut_children();
-                    if let Some(slot_ref) = kids.get_mut(slot) {
-                        *slot_ref = new_node;
-                    }
-                }
+                let _: bool = tree.replace_child(host_id, old_node, new_node);
                 tree.dispose_subtree(old_node);
                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                 let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;

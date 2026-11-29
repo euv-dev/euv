@@ -25,4 +25,16 @@ pub trait TextNodeContent {
     ///
     /// - `NodeId` - Mounted text scene node handle.
     fn mount_text_content(self, ctx: &mut Context, style: Style) -> NodeId;
+
+    /// Mounts this static or reactive text payload into the ambient `Context` without cloning `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Text value or reactive producer closure.
+    /// - `Style` - Resolved text style.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted text scene node handle.
+    fn mount_text_current(self, style: Style) -> NodeId;
 }

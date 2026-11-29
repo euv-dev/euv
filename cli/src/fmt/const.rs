@@ -1,13 +1,6 @@
 /// Supported euv procedural macro names formatted inside `{ ... }` blocks by `euv fmt`.
 pub(crate) const EUV_FMT_MACRO_NAMES: &[&str] = &[
-    "view",
-    "style",
-    "design_tokens",
-    "watch",
-    "computed",
-    "on_event",
-    "emit",
-    "state",
+    "view", "style", "var", "watch", "computed", "on_event", "emit", "state",
 ];
 /// Directory names skipped during recursive workspace `.rs` macro formatting.
 pub(crate) const EUV_FMT_SKIP_DIRS: &[&str] = &[
@@ -24,9 +17,9 @@ pub(crate) const EUV_FMT_RS_EXT: &str = "rs";
 /// Indentation width in spaces per nesting level inside formatted euv macro blocks.
 pub(crate) const EUV_FMT_INDENT_SPACES: usize = 4;
 /// Minimum identifier length among supported `euv` procedural macro names.
-pub(crate) const EUV_FMT_MACRO_MIN_LEN: usize = 4;
+pub(crate) const EUV_FMT_MACRO_MIN_LEN: usize = 3;
 /// Maximum identifier length among supported `euv` procedural macro names.
-pub(crate) const EUV_FMT_MACRO_MAX_LEN: usize = 13;
+pub(crate) const EUV_FMT_MACRO_MAX_LEN: usize = 8;
 /// Precomputed 128-space indentation buffer for zero-loop bulk indentation slicing.
 pub(crate) const INDENT_SPACES_128: &str = "                                                                                                                                ";
 /// Minimum `.rs` file count before `format_workspace_macros` fans out across worker threads.

@@ -4324,7 +4324,7 @@ impl App {
                                     let hit_id: NodeId = origin_hit?;
                                     let node: &SceneNode = tree.get_node(hit_id)?;
                                     let is_passive_canvas: bool =
-                                        matches!(node.get_kind(), NodeKind::Canvas)
+                                        matches!(node.get_kind(), NodeKind::Canvas(_))
                                             && (pressed_opt.is_none()
                                                 || pressed_opt == Some(hit_id));
                                     let is_overlay_bg: bool = in_overlay
@@ -4880,7 +4880,7 @@ impl App {
                     if let Some(node) = tree.get_node(aid) {
                         let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
                             || node.get_style().get_layout().get_position() == Position::Fixed;
-                        let is_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas);
+                        let is_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_));
                         let has_ptr_down: bool = node
                             .get_handlers()
                             .handler_for(&UiEventKind::PointerDown(pos))
@@ -5073,7 +5073,7 @@ impl App {
                 let is_canvas: bool = self.get_scene().with_read(
                     |tree: &SceneTree| {
                         tree.get_node(drag_id)
-                            .map(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Canvas))
+                            .map(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Canvas(_)))
                             .unwrap_or(false)
                     },
                     false,
@@ -5715,7 +5715,7 @@ impl App {
         if node.get_interaction().get_focusable() && !is_scrim {
             out.push(node_id);
         }
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_focusable_nodes(tree, child_id, out);
         }
     }

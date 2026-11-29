@@ -408,8 +408,8 @@ fn compare_root_paths(
     let lca: NodeId = path_a[diff_idx - 1];
     let branch_a: NodeId = path_a[diff_idx];
     let branch_b: NodeId = path_b[diff_idx];
-    if let Some(lca_node) = tree.get_node(lca) {
-        for child_id in lca_node.get_children().iter().copied() {
+    if tree.get_node(lca).is_some() {
+        for child_id in tree.children_iter(lca) {
             if child_id == branch_a {
                 return (0, 1);
             }
@@ -527,8 +527,8 @@ fn hit_test_resolved(
     let shifted_bounds: Rect =
         shifted_node_bounds(node.get_layout_box().get_bounds(), scroll_offset, transform);
     let is_clipped: bool = matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll);
-    let children: &[NodeId] = node.get_children().as_slice();
-    if children.is_empty() {
+    let child_count: usize = query.tree.child_count(node_id);
+    if child_count == 0 {
         return if shifted_bounds.contains(query.point) {
             Some(node_id)
         } else {
@@ -570,10 +570,11 @@ fn hit_test_resolved(
         scroll_offset.get_x() + node_scroll.get_x() - transform.get_translate_x(),
         scroll_offset.get_y() + node_scroll.get_y() - transform.get_translate_y(),
     );
-    if children.len() == 1 {
-        let single_id: NodeId = children[0];
-        if let Some(single_node) = query.tree.get_node(single_id) {
-            if single_node.get_children().is_empty() {
+    if child_count == 1 {
+        if let Some(single_id) = query.tree.first_child(node_id)
+            && let Some(single_node) = query.tree.get_node(single_id)
+        {
+            if !query.tree.has_children(single_id) {
                 *visited = visited.saturating_add(1);
                 let Style {
                     layout: c_layout,
@@ -615,7 +616,7 @@ fn hit_test_resolved(
     hit_test_multi_children(
         query,
         node_id,
-        children,
+        child_count,
         shifted_bounds,
         child_scroll,
         effective_clip,
@@ -623,13 +624,13 @@ fn hit_test_resolved(
     )
 }
 
-/// Hit-tests a container with two or more children using zero-allocation reverse fast paths and stack/scratch z-sorting.
+/// Hit-tests a container with two or more children using O(1) `HAS_NONZERO_Z_CHILD` reverse fast paths and stack/scratch z-sorting.
 ///
 /// # Arguments
 ///
 /// - `HitTestQuery<'_>` - Immutable hit-test query context.
 /// - `NodeId` - Parent container handle.
-/// - `&[NodeId]` - Child node handles in paint order.
+/// - `usize` - Number of direct children under `node_id`.
 /// - `Rect` - Parent shifted bounds for self-hit fallback.
 /// - `Point` - Accumulated child scroll offset.
 /// - `Option<Rect>` - Effective clip rectangle already containing `point`.
@@ -641,19 +642,19 @@ fn hit_test_resolved(
 fn hit_test_multi_children(
     query: HitTestQuery<'_>,
     node_id: NodeId,
-    children: &[NodeId],
+    child_count: usize,
     shifted_bounds: Rect,
     child_scroll: Point,
     effective_clip: Option<Rect>,
     visited: &mut usize,
 ) -> Option<NodeId> {
-    let known_all_zero_z: bool = query
-        .active_cache
-        .and_then(|c: &SplitLayoutCache| c.has_nonzero_z_child(node_id))
-        == Some(false);
-    if known_all_zero_z {
-        for rev_idx in (0..children.len()).rev() {
-            let child_id: NodeId = children[rev_idx];
+    let all_zero_z: bool = !query.tree.has_nonzero_z_child(node_id)
+        || query
+            .active_cache
+            .and_then(|c: &SplitLayoutCache| c.has_nonzero_z_child(node_id))
+            == Some(false);
+    if all_zero_z {
+        for child_id in query.tree.children_iter(node_id).rev() {
             if let Some(child_node) = query.tree.get_node(child_id)
                 && let Some(hit) = hit_test_resolved(
                     query,
@@ -673,40 +674,14 @@ fn hit_test_multi_children(
             None
         };
     }
-    let mut needs_full_z_sort: bool = false;
-    for rev_idx in (0..children.len()).rev() {
-        let child_id: NodeId = children[rev_idx];
-        let Some(child_node) = query.tree.get_node(child_id) else {
-            continue;
-        };
-        if child_node.style_ref().get_layout().get_z_index() != 0 {
-            needs_full_z_sort = true;
-            break;
-        }
-        if let Some(hit) = hit_test_resolved(
-            query,
-            child_id,
-            child_node,
-            child_scroll,
-            effective_clip,
-            visited,
-        ) {
-            if let Some(z_hit) = hit_test_positive_z_prefix(
-                query,
-                &children[..rev_idx],
-                child_scroll,
-                effective_clip,
-                visited,
-            ) {
-                return Some(z_hit);
-            }
-            return Some(hit);
-        }
-    }
-    if needs_full_z_sort
-        && let Some(hit) =
-            hit_test_z_sorted_children(query, children, child_scroll, effective_clip, visited)
-    {
+    if let Some(hit) = hit_test_z_sorted_children(
+        query,
+        node_id,
+        child_count,
+        child_scroll,
+        effective_clip,
+        visited,
+    ) {
         return Some(hit);
     }
     if shifted_bounds.contains(query.point) {
@@ -716,76 +691,13 @@ fn hit_test_multi_children(
     }
 }
 
-/// Checks earlier siblings with `z_index > 0` after a `z_index == 0` hit using stack storage up to `HIT_TEST_STACK_Z_CAP`.
-///
-/// # Arguments
-///
-/// - `HitTestQuery<'_>` - Immutable hit-test query context.
-/// - `&[NodeId]` - Prefix slice of earlier siblings before the hit child.
-/// - `Point` - Accumulated child scroll offset.
-/// - `Option<Rect>` - Effective clip rectangle.
-/// - `&mut usize` - Visited node counter.
-///
-/// # Returns
-///
-/// - `Option<NodeId>` - Topmost positive-z sibling hit, if any.
-fn hit_test_positive_z_prefix(
-    query: HitTestQuery<'_>,
-    prefix: &[NodeId],
-    child_scroll: Point,
-    effective_clip: Option<Rect>,
-    visited: &mut usize,
-) -> Option<NodeId> {
-    let mut stack_items: [ZItem; HIT_TEST_STACK_Z_CAP] = [ZItem::default(); HIT_TEST_STACK_Z_CAP];
-    let mut stack_len: usize = 0;
-    let mut overflowed: bool = false;
-    for (prev_idx, prev_id) in prefix.iter().copied().enumerate() {
-        if let Some(prev_node) = query.tree.get_node(prev_id) {
-            let prev_z: i32 = prev_node.style_ref().get_layout().get_z_index();
-            if prev_z > 0 {
-                if stack_len < HIT_TEST_STACK_Z_CAP {
-                    stack_items[stack_len] = ZItem {
-                        z_index: prev_z,
-                        order: prev_idx,
-                        node_id: prev_id,
-                    };
-                    stack_len += 1;
-                } else {
-                    overflowed = true;
-                    break;
-                }
-            }
-        }
-    }
-    if !overflowed {
-        if stack_len == 0 {
-            return None;
-        }
-        if stack_len > 1 {
-            stack_items[..stack_len].sort_unstable_by(|a: &ZItem, b: &ZItem| {
-                b.z_index
-                    .cmp(&a.z_index)
-                    .then_with(|| b.order.cmp(&a.order))
-            });
-        }
-        for item in stack_items[..stack_len].iter().copied() {
-            if let Some(z_hit) =
-                hit_test_subtree(query, item.node_id, child_scroll, effective_clip, visited)
-            {
-                return Some(z_hit);
-            }
-        }
-        return None;
-    }
-    hit_test_z_sorted_scratch(query, prefix, true, child_scroll, effective_clip, visited)
-}
-
 /// Sorts all children by descending `(z_index, order)` using stack storage up to `HIT_TEST_STACK_Z_CAP` and reusable scratch beyond.
 ///
 /// # Arguments
 ///
 /// - `HitTestQuery<'_>` - Immutable hit-test query context.
-/// - `&[NodeId]` - Child node handles in paint order.
+/// - `NodeId` - Parent container handle.
+/// - `usize` - Number of direct children under `node_id`.
 /// - `Point` - Accumulated child scroll offset.
 /// - `Option<Rect>` - Effective clip rectangle.
 /// - `&mut usize` - Visited node counter.
@@ -795,16 +707,17 @@ fn hit_test_positive_z_prefix(
 /// - `Option<NodeId>` - Topmost child hit, if any.
 fn hit_test_z_sorted_children(
     query: HitTestQuery<'_>,
-    children: &[NodeId],
+    node_id: NodeId,
+    child_count: usize,
     child_scroll: Point,
     effective_clip: Option<Rect>,
     visited: &mut usize,
 ) -> Option<NodeId> {
-    if children.len() <= HIT_TEST_STACK_Z_CAP {
+    if child_count <= HIT_TEST_STACK_Z_CAP {
         let mut stack_items: [ZItem; HIT_TEST_STACK_Z_CAP] =
             [ZItem::default(); HIT_TEST_STACK_Z_CAP];
         let mut stack_len: usize = 0;
-        for (order, cid) in children.iter().copied().enumerate() {
+        for (order, cid) in query.tree.children_iter(node_id).enumerate() {
             if let Some(child_node) = query.tree.get_node(cid) {
                 stack_items[stack_len] = ZItem {
                     z_index: child_node.style_ref().get_layout().get_z_index(),
@@ -828,14 +741,7 @@ fn hit_test_z_sorted_children(
         }
         return None;
     }
-    hit_test_z_sorted_scratch(
-        query,
-        children,
-        false,
-        child_scroll,
-        effective_clip,
-        visited,
-    )
+    hit_test_z_sorted_scratch(query, node_id, child_scroll, effective_clip, visited)
 }
 
 /// Recursion-safe overflow z-sorting via the thread-local reusable flat stack `HIT_TEST_SCRATCH::z_items`.
@@ -843,8 +749,7 @@ fn hit_test_z_sorted_children(
 /// # Arguments
 ///
 /// - `HitTestQuery<'_>` - Immutable hit-test query context.
-/// - `&[NodeId]` - Child handles to sort.
-/// - `bool` - When `true`, include only children with `z_index > 0`.
+/// - `NodeId` - Parent container handle whose children will be sorted.
 /// - `Point` - Accumulated child scroll offset.
 /// - `Option<Rect>` - Effective clip rectangle.
 /// - `&mut usize` - Visited node counter.
@@ -854,8 +759,7 @@ fn hit_test_z_sorted_children(
 /// - `Option<NodeId>` - Topmost child hit, if any.
 fn hit_test_z_sorted_scratch(
     query: HitTestQuery<'_>,
-    children: &[NodeId],
-    positive_only: bool,
+    node_id: NodeId,
     child_scroll: Point,
     effective_clip: Option<Rect>,
     visited: &mut usize,
@@ -866,16 +770,14 @@ fn hit_test_z_sorted_scratch(
                 return None;
             };
             let base: usize = scratch.z_items.len();
-            for (order, cid) in children.iter().copied().enumerate() {
+            for (order, cid) in query.tree.children_iter(node_id).enumerate() {
                 if let Some(child_node) = query.tree.get_node(cid) {
                     let z: i32 = child_node.style_ref().get_layout().get_z_index();
-                    if !positive_only || z > 0 {
-                        scratch.z_items.push(ZItem {
-                            z_index: z,
-                            order,
-                            node_id: cid,
-                        });
-                    }
+                    scratch.z_items.push(ZItem {
+                        z_index: z,
+                        order,
+                        node_id: cid,
+                    });
                 }
             }
             let end: usize = scratch.z_items.len();
