@@ -417,6 +417,7 @@ impl Mesh3D {
             bounds,
             material,
             meshlets,
+            is_closed: false,
         }
     }
 
@@ -513,7 +514,9 @@ impl Mesh3D {
             indices.push([base, base + 1, base + 2]);
             indices.push([base, base + 2, base + 3]);
         }
-        Self::from_parts(name.to_string(), vertices, indices, material)
+        let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, material);
+        mesh.set_is_closed(true);
+        mesh
     }
 
     /// Generates a horizontal ground/road quad plane at `y = 0` subdivided for crisp specular/shadow falloff.
@@ -624,7 +627,9 @@ impl Mesh3D {
                 indices.push([tri[0] + base, tri[1] + base, tri[2] + base]);
             }
         }
-        Self::from_parts(name.to_string(), vertices, indices, material)
+        let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, material);
+        mesh.set_is_closed(true);
+        mesh
     }
 
     /// Builds a box mesh from a fluent `BoxMeshDesc`.

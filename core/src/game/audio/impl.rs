@@ -46,7 +46,7 @@ impl AudioBus {
         self.set_total_played(next_total);
     }
 
-    /// Drains all queued audio commands for platform audio playback.
+    /// Drains all queued audio commands for platform audio playback while preserving backing queue capacity.
     ///
     /// # Arguments
     ///
@@ -56,7 +56,35 @@ impl AudioBus {
     ///
     /// - `Vec<AudioCommand>` - Ordered commands emitted since the previous drain.
     pub fn drain(&mut self) -> Vec<AudioCommand> {
-        take(self.get_mut_queue())
+        let q: &mut Vec<AudioCommand> = self.get_mut_queue();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let out: Vec<AudioCommand> = q.clone();
+        q.clear();
+        out
+    }
+
+    /// Drains all queued audio commands into caller-provided `out` preserving capacity on both buffers (zero steady-state allocations).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable audio bus.
+    /// - `&mut Vec<AudioCommand>` - Reusable destination buffer cleared and populated in place.
+    pub fn drain_into(&mut self, out: &mut Vec<AudioCommand>) {
+        out.clear();
+        let q: &mut Vec<AudioCommand> = self.get_mut_queue();
+        out.extend_from_slice(q.as_slice());
+        q.clear();
+    }
+
+    /// Clears all queued audio commands in place while preserving allocated capacity.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable audio bus.
+    pub fn clear_queue(&mut self) {
+        self.get_mut_queue().clear();
     }
 
     /// Spatializes a 3D sound emitter relative to `listener` with inverse-distance attenuation, stereo ear panning, and Doppler shift.

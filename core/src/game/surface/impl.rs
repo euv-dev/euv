@@ -499,8 +499,77 @@ impl PooledRenderBufferSlot {
     }
 }
 
+/// Zero-copy pixel accessors for `PooledFrameRef`.
+impl PooledFrameRef {
+    /// Returns a read-only slice of the shared RGBA8 pixel buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared frame reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Shared RGBA8 byte slice.
+    #[must_use]
+    pub fn as_slice(&self) -> &[u8] {
+        let Self { pixels, .. } = self;
+        pixels.as_slice()
+    }
+
+    /// Clones an O(1) reference-counted handle to the underlying RGBA8 pixel vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared frame reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Arc<Vec<u8>>` - Reference-counted RGBA8 pixel buffer.
+    #[must_use]
+    pub fn shared_pixels(&self) -> Arc<Vec<u8>> {
+        let Self { pixels, .. } = self;
+        Arc::clone(pixels)
+    }
+
+    /// Checks whether two `PooledFrameRef` handles share the exact same heap pixel allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Left frame reference.
+    /// - `&Self` - Right frame reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when both references point to the same underlying allocation.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        let Self { pixels: a, .. } = self;
+        let Self { pixels: b, .. } = other;
+        Arc::ptr_eq(a, b)
+    }
+}
+
 /// Buffer access, fence-gated submission, and explicit release for `PooledFrameLease`.
 impl PooledFrameLease {
+    /// Creates an O(1) zero-copy `PooledFrameRef` sharing this lease's RGBA8 pixel allocation without memcpy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Frame lease reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PooledFrameRef` - Zero-copy shared frame reference.
+    #[must_use]
+    pub fn to_frame_ref(&self) -> PooledFrameRef {
+        PooledFrameRef {
+            width: self.get_width(),
+            height: self.get_height(),
+            fence_id: self.get_fence_id(),
+            generation: self.get_generation(),
+            pixels: self.shared_pixels(),
+        }
+    }
     /// Returns a read-only reference to the leased RGBA8 pixel vector.
     ///
     /// # Arguments

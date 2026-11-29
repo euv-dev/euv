@@ -272,6 +272,163 @@ impl Vec3 {
             255,
         ]
     }
+
+    /// Maps four HDR scalar values through the ACES filmic tone curve into 10-bit LUT indices `[0..=1024]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Four linear HDR channel scalars.
+    ///
+    /// # Returns
+    ///
+    /// - `[u32; 4]` - Clamped LUT indices into `LINEAR_TO_SRGB_LUT`.
+    #[inline(always)]
+    #[must_use]
+    fn aces_indices_4x(vals: [f32; 4]) -> [u32; 4] {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let mut out: [u32; 4] = [0; 4];
+            // SAFETY: `vals` and `out` are valid 16-byte stack arrays; NEON is mandatory on `aarch64`.
+            unsafe {
+                let zero: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.0);
+                let one: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1.0);
+                let x: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                    core::arch::aarch64::vld1q_f32(vals.as_ptr()),
+                    zero,
+                );
+                let num: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                    x,
+                    core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(0.03),
+                        x,
+                        core::arch::aarch64::vdupq_n_f32(2.51),
+                    ),
+                );
+                let den_inner: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(0.59),
+                    x,
+                    core::arch::aarch64::vdupq_n_f32(2.43),
+                );
+                let den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(0.14),
+                    x,
+                    den_inner,
+                );
+                let mapped: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                    core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(num, den), zero),
+                    one,
+                );
+                let scaled: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        mapped,
+                        core::arch::aarch64::vdupq_n_f32(1024.0),
+                    ),
+                    core::arch::aarch64::vdupq_n_f32(0.5),
+                );
+                let idx_u32: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vcvtq_u32_f32(scaled);
+                core::arch::aarch64::vst1q_u32(out.as_mut_ptr(), idx_u32);
+            }
+            [
+                out[0].min(1024),
+                out[1].min(1024),
+                out[2].min(1024),
+                out[3].min(1024),
+            ]
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut out: [i32; 4] = [0; 4];
+            // SAFETY: `vals` and `out` are valid 16-byte stack arrays; SSE2 is mandatory on `x86_64`.
+            unsafe {
+                let zero: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(0.0);
+                let one: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(1.0);
+                let x: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
+                    core::arch::x86_64::_mm_loadu_ps(vals.as_ptr()),
+                    zero,
+                );
+                let num: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_mul_ps(
+                    x,
+                    core::arch::x86_64::_mm_add_ps(
+                        core::arch::x86_64::_mm_mul_ps(x, core::arch::x86_64::_mm_set1_ps(2.51)),
+                        core::arch::x86_64::_mm_set1_ps(0.03),
+                    ),
+                );
+                let den: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_mul_ps(
+                        x,
+                        core::arch::x86_64::_mm_add_ps(
+                            core::arch::x86_64::_mm_mul_ps(
+                                x,
+                                core::arch::x86_64::_mm_set1_ps(2.43),
+                            ),
+                            core::arch::x86_64::_mm_set1_ps(0.59),
+                        ),
+                    ),
+                    core::arch::x86_64::_mm_set1_ps(0.14),
+                );
+                let mapped: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_min_ps(
+                    core::arch::x86_64::_mm_max_ps(core::arch::x86_64::_mm_div_ps(num, den), zero),
+                    one,
+                );
+                let scaled: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_mul_ps(mapped, core::arch::x86_64::_mm_set1_ps(1024.0)),
+                    core::arch::x86_64::_mm_set1_ps(0.5),
+                );
+                core::arch::x86_64::_mm_storeu_si128(
+                    out.as_mut_ptr().cast::<core::arch::x86_64::__m128i>(),
+                    core::arch::x86_64::_mm_cvttps_epi32(scaled),
+                );
+            }
+            [
+                (out[0].clamp(0, 1024)) as u32,
+                (out[1].clamp(0, 1024)) as u32,
+                (out[2].clamp(0, 1024)) as u32,
+                (out[3].clamp(0, 1024)) as u32,
+            ]
+        }
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        {
+            let mut out: [u32; 4] = [0; 4];
+            for i in 0..4 {
+                let x: f32 = vals[i].max(0.0);
+                let num: f32 = x * x.mul_add(2.51, 0.03);
+                let den: f32 = x.mul_add(x.mul_add(2.43, 0.59), 0.14);
+                let idx: u32 = ((num / den).clamp(0.0, 1.0).mul_add(1024.0, 0.5)) as u32;
+                out[i] = idx.min(1024);
+            }
+            out
+        }
+    }
+
+    /// Vectorized 4-pixel ACES filmic tone mapper returning RGBA8 pixels and Rec.601 luma bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Four linear HDR red channel values.
+    /// - `[f32; 4]` - Four linear HDR green channel values.
+    /// - `[f32; 4]` - Four linear HDR blue channel values.
+    ///
+    /// # Returns
+    ///
+    /// - `([[u8; 4]; 4], [u8; 4])` - Tone-mapped RGBA8 pixels and corresponding Rec.601 luma values.
+    #[inline(always)]
+    #[must_use]
+    pub fn aces_rgba8_luma_4x(r: [f32; 4], g: [f32; 4], b: [f32; 4]) -> ([[u8; 4]; 4], [u8; 4]) {
+        let ir: [u32; 4] = Self::aces_indices_4x(r);
+        let ig: [u32; 4] = Self::aces_indices_4x(g);
+        let ib: [u32; 4] = Self::aces_indices_4x(b);
+        let mut rgba: [[u8; 4]; 4] = [[0, 0, 0, 255]; 4];
+        let mut luma: [u8; 4] = [0; 4];
+        for i in 0..4 {
+            let rv: u8 = LINEAR_TO_SRGB_LUT[ir[i] as usize];
+            let gv: u8 = LINEAR_TO_SRGB_LUT[ig[i] as usize];
+            let bv: u8 = LINEAR_TO_SRGB_LUT[ib[i] as usize];
+            rgba[i] = [rv, gv, bv, 255];
+            luma[i] = (((rv as u32) * 77 + (gv as u32) * 150 + (bv as u32) * 29) >> 8) as u8;
+        }
+        (rgba, luma)
+    }
 }
 
 /// Component-wise vector addition for `Vec3`.
@@ -576,15 +733,299 @@ impl Mat4 {
     /// # Returns
     ///
     /// - `[f32; 4]` - Homogeneous clip-space coordinates.
+    #[inline(always)]
     #[must_use]
     pub fn mul_point4(&self, p: Vec3) -> [f32; 4] {
         let m: [f32; 16] = self.get_m();
+        let px: f32 = p.get_x();
+        let py: f32 = p.get_y();
+        let pz: f32 = p.get_z();
         [
-            m[0] * p.get_x() + m[4] * p.get_y() + m[8] * p.get_z() + m[12],
-            m[1] * p.get_x() + m[5] * p.get_y() + m[9] * p.get_z() + m[13],
-            m[2] * p.get_x() + m[6] * p.get_y() + m[10] * p.get_z() + m[14],
-            m[3] * p.get_x() + m[7] * p.get_y() + m[11] * p.get_z() + m[15],
+            px.mul_add(m[0], py.mul_add(m[4], pz.mul_add(m[8], m[12]))),
+            px.mul_add(m[1], py.mul_add(m[5], pz.mul_add(m[9], m[13]))),
+            px.mul_add(m[2], py.mul_add(m[6], pz.mul_add(m[10], m[14]))),
+            px.mul_add(m[3], py.mul_add(m[7], pz.mul_add(m[11], m[15]))),
         ]
+    }
+
+    /// Transforms a 3D point by the upper 3x4 affine portion of `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Affine transformation matrix.
+    /// - `Vec3` - Input 3D position.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Transformed 3D position.
+    #[inline(always)]
+    #[must_use]
+    pub fn mul_point3(&self, p: Vec3) -> Vec3 {
+        let m: [f32; 16] = self.get_m();
+        let px: f32 = p.get_x();
+        let py: f32 = p.get_y();
+        let pz: f32 = p.get_z();
+        Vec3::new(
+            px.mul_add(m[0], py.mul_add(m[4], pz.mul_add(m[8], m[12]))),
+            px.mul_add(m[1], py.mul_add(m[5], pz.mul_add(m[9], m[13]))),
+            px.mul_add(m[2], py.mul_add(m[6], pz.mul_add(m[10], m[14]))),
+        )
+    }
+
+    /// Transforms a 3D direction vector by the upper-left 3x3 linear portion of `self` (no translation).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Transformation matrix.
+    /// - `Vec3` - Input 3D vector.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Linearly transformed 3D vector.
+    #[inline(always)]
+    #[must_use]
+    pub fn mul_vec3(&self, v: Vec3) -> Vec3 {
+        let m: [f32; 16] = self.get_m();
+        let vx: f32 = v.get_x();
+        let vy: f32 = v.get_y();
+        let vz: f32 = v.get_z();
+        Vec3::new(
+            vx.mul_add(m[0], vy.mul_add(m[4], vz * m[8])),
+            vx.mul_add(m[1], vy.mul_add(m[5], vz * m[9])),
+            vx.mul_add(m[2], vy.mul_add(m[6], vz * m[10])),
+        )
+    }
+
+    /// Transforms a local `Aabb3D` into an enclosing world-space `Aabb3D` via Arvo's 18-multiply method (zero corner loop, zero trigonometry).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Affine model transformation matrix.
+    /// - `Aabb3D` - Local-space bounding box.
+    ///
+    /// # Returns
+    ///
+    /// - `Aabb3D` - Tight world-space enclosing AABB.
+    #[inline(always)]
+    #[must_use]
+    pub fn transform_aabb(&self, local: Aabb3D) -> Aabb3D {
+        let m: [f32; 16] = self.get_m();
+        let lmin: Vec3 = local.get_min();
+        let lmax: Vec3 = local.get_max();
+        let lx0: f32 = lmin.get_x();
+        let ly0: f32 = lmin.get_y();
+        let lz0: f32 = lmin.get_z();
+        let lx1: f32 = lmax.get_x();
+        let ly1: f32 = lmax.get_y();
+        let lz1: f32 = lmax.get_z();
+        let ax0: f32 = m[0] * lx0;
+        let ax1: f32 = m[0] * lx1;
+        let ay0: f32 = m[4] * ly0;
+        let ay1: f32 = m[4] * ly1;
+        let az0: f32 = m[8] * lz0;
+        let az1: f32 = m[8] * lz1;
+        let out_min_x: f32 = m[12] + ax0.min(ax1) + ay0.min(ay1) + az0.min(az1);
+        let out_max_x: f32 = m[12] + ax0.max(ax1) + ay0.max(ay1) + az0.max(az1);
+        let bx0: f32 = m[1] * lx0;
+        let bx1: f32 = m[1] * lx1;
+        let by0: f32 = m[5] * ly0;
+        let by1: f32 = m[5] * ly1;
+        let bz0: f32 = m[9] * lz0;
+        let bz1: f32 = m[9] * lz1;
+        let out_min_y: f32 = m[13] + bx0.min(bx1) + by0.min(by1) + bz0.min(bz1);
+        let out_max_y: f32 = m[13] + bx0.max(bx1) + by0.max(by1) + bz0.max(bz1);
+        let cx0: f32 = m[2] * lx0;
+        let cx1: f32 = m[2] * lx1;
+        let cy0: f32 = m[6] * ly0;
+        let cy1: f32 = m[6] * ly1;
+        let cz0: f32 = m[10] * lz0;
+        let cz1: f32 = m[10] * lz1;
+        let out_min_z: f32 = m[14] + cx0.min(cx1) + cy0.min(cy1) + cz0.min(cz1);
+        let out_max_z: f32 = m[14] + cx0.max(cx1) + cy0.max(cy1) + cz0.max(cz1);
+        Aabb3D::new(
+            Vec3::new(out_min_x, out_min_y, out_min_z),
+            Vec3::new(out_max_x, out_max_y, out_max_z),
+        )
+    }
+
+    /// Computes the exact analytical inverse of a TRS Euler matrix (`S^-1 * R^T * T^-1`) for object-space raytracing.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World translation.
+    /// - `f32` - Y-axis yaw rotation in radians.
+    /// - `f32` - X-axis pitch rotation in radians.
+    /// - `f32` - Z-axis roll rotation in radians.
+    /// - `Vec3` - Non-uniform scale.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Exact inverse model matrix mapping world space back to local object space.
+    #[must_use]
+    pub fn inverse_trs_euler(
+        position: Vec3,
+        yaw_rad: f32,
+        pitch_rad: f32,
+        roll_rad: f32,
+        scale: Vec3,
+    ) -> Self {
+        let isx: f32 = if scale.get_x().abs() > 1e-6 {
+            1.0 / scale.get_x()
+        } else {
+            1.0
+        };
+        let isy: f32 = if scale.get_y().abs() > 1e-6 {
+            1.0 / scale.get_y()
+        } else {
+            1.0
+        };
+        let isz: f32 = if scale.get_z().abs() > 1e-6 {
+            1.0 / scale.get_z()
+        } else {
+            1.0
+        };
+        let (r00, r10, r20, r01, r11, r21, r02, r12, r22): (
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = if pitch_rad.abs() < 1e-6 && roll_rad.abs() < 1e-6 {
+            let (cy, sy): (f32, f32) = (yaw_rad.cos(), yaw_rad.sin());
+            (cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy)
+        } else {
+            let (cy, sy): (f32, f32) = (yaw_rad.cos(), yaw_rad.sin());
+            let (cp, sp): (f32, f32) = (pitch_rad.cos(), pitch_rad.sin());
+            let (cr, sr): (f32, f32) = (roll_rad.cos(), roll_rad.sin());
+            (
+                cy * cr + sy * sp * sr,
+                cp * sr,
+                -sy * cr + cy * sp * sr,
+                -cy * sr + sy * sp * cr,
+                cp * cr,
+                sy * sr + cy * sp * cr,
+                sy * cp,
+                -sp,
+                cy * cp,
+            )
+        };
+        let m00: f32 = r00 * isx;
+        let m01: f32 = r10 * isx;
+        let m02: f32 = r20 * isx;
+        let m10: f32 = r01 * isy;
+        let m11: f32 = r11 * isy;
+        let m12: f32 = r21 * isy;
+        let m20: f32 = r02 * isz;
+        let m21: f32 = r12 * isz;
+        let m22: f32 = r22 * isz;
+        let px: f32 = position.get_x();
+        let py: f32 = position.get_y();
+        let pz: f32 = position.get_z();
+        let tx: f32 = -(m00 * px + m01 * py + m02 * pz);
+        let ty: f32 = -(m10 * px + m11 * py + m12 * pz);
+        let tz: f32 = -(m20 * px + m21 * py + m22 * pz);
+        Self {
+            m: [
+                m00, m10, m20, 0.0, m01, m11, m21, 0.0, m02, m12, m22, 0.0, tx, ty, tz, 1.0,
+            ],
+        }
+    }
+
+    /// Computes the inverse-transpose 3x3 normal transformation basis `[col_x, col_y, col_z]` (`R * S^-1`) once per object.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Y-axis yaw rotation in radians.
+    /// - `f32` - X-axis pitch rotation in radians.
+    /// - `f32` - Z-axis roll rotation in radians.
+    /// - `Vec3` - Non-uniform scale.
+    ///
+    /// # Returns
+    ///
+    /// - `[Vec3; 3]` - Three column vectors transforming local normals into world space.
+    #[must_use]
+    pub fn normal_basis_from_euler_scale(
+        yaw_rad: f32,
+        pitch_rad: f32,
+        roll_rad: f32,
+        scale: Vec3,
+    ) -> [Vec3; 3] {
+        let isx: f32 = if scale.get_x().abs() > 1e-6 {
+            1.0 / scale.get_x()
+        } else {
+            1.0
+        };
+        let isy: f32 = if scale.get_y().abs() > 1e-6 {
+            1.0 / scale.get_y()
+        } else {
+            1.0
+        };
+        let isz: f32 = if scale.get_z().abs() > 1e-6 {
+            1.0 / scale.get_z()
+        } else {
+            1.0
+        };
+        if pitch_rad.abs() < 1e-6 && roll_rad.abs() < 1e-6 {
+            let (cy, sy): (f32, f32) = (yaw_rad.cos(), yaw_rad.sin());
+            return [
+                Vec3::new(cy * isx, 0.0, -sy * isx),
+                Vec3::new(0.0, isy, 0.0),
+                Vec3::new(sy * isz, 0.0, cy * isz),
+            ];
+        }
+        let (cy, sy): (f32, f32) = (yaw_rad.cos(), yaw_rad.sin());
+        let (cp, sp): (f32, f32) = (pitch_rad.cos(), pitch_rad.sin());
+        let (cr, sr): (f32, f32) = (roll_rad.cos(), roll_rad.sin());
+        [
+            Vec3::new(
+                (cy * cr + sy * sp * sr) * isx,
+                (cp * sr) * isx,
+                (-sy * cr + cy * sp * sr) * isx,
+            ),
+            Vec3::new(
+                (-cy * sr + sy * sp * cr) * isy,
+                (cp * cr) * isy,
+                (sy * sr + cy * sp * cr) * isy,
+            ),
+            Vec3::new((sy * cp) * isz, (-sp) * isz, (cy * cp) * isz),
+        ]
+    }
+
+    /// Transforms a local surface normal using a precomputed 3x3 `normal_basis` without trigonometry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Local-space normal vector.
+    /// - `[Vec3; 3]` - Precomputed inverse-transpose 3x3 normal basis `[col_x, col_y, col_z]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Normalized world-space surface normal.
+    #[inline(always)]
+    #[must_use]
+    pub fn transform_normal_with_basis(n: Vec3, basis: [Vec3; 3]) -> Vec3 {
+        let nx: f32 = n.get_x();
+        let ny: f32 = n.get_y();
+        let nz: f32 = n.get_z();
+        Vec3::new(
+            nx.mul_add(
+                basis[0].get_x(),
+                ny.mul_add(basis[1].get_x(), nz * basis[2].get_x()),
+            ),
+            nx.mul_add(
+                basis[0].get_y(),
+                ny.mul_add(basis[1].get_y(), nz * basis[2].get_y()),
+            ),
+            nx.mul_add(
+                basis[0].get_z(),
+                ny.mul_add(basis[1].get_z(), nz * basis[2].get_z()),
+            ),
+        )
+        .normalize()
     }
 }
 
@@ -1017,7 +1458,8 @@ impl Camera3D {
     #[must_use]
     pub fn lerp(self, other: Self, alpha: f32) -> Self {
         let k: f32 = alpha.clamp(0.0, 1.0);
-        let raw_yaw_delta: f32 = (other.get_yaw() - self.get_yaw()).rem_euclid(TAU);
+        let diff: f32 = other.get_yaw() - self.get_yaw();
+        let raw_yaw_delta: f32 = diff - (diff / TAU).floor() * TAU;
         let shortest_yaw: f32 = if raw_yaw_delta > PI {
             raw_yaw_delta - TAU
         } else {

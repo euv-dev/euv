@@ -184,6 +184,51 @@ pub struct PhysicsWorld2D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) sparse_bucket_scratch: Vec<u32>,
+    /// Persistent collision event output buffer reused across steps (zero allocation per fixed tick).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) events_scratch: Vec<CollisionEvent>,
+    /// Indices of dense grid cells written during the previous step so only touched cells are cleared (no full-grid memset).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) touched_dense_cells: Vec<usize>,
+    /// Indices of sparse hash table slots written during the previous step so only touched slots are cleared.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) touched_sparse_slots: Vec<usize>,
+    /// Minimum X cell coordinate of the persistent dense spatial grid for DDA raycasting.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) grid_min_cx: i32,
+    /// Minimum Y cell coordinate of the persistent dense spatial grid for DDA raycasting.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) grid_min_cy: i32,
+    /// Width in cells of the persistent dense spatial grid for DDA raycasting.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) grid_w: usize,
+    /// Height in cells of the persistent dense spatial grid for DDA raycasting.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) grid_h: usize,
+    /// Cell edge size in world units of the persistent dense spatial grid.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) grid_cell_size: f32,
+    /// Whether the dense spatial grid holds fresh broad-phase cell lists suitable for DDA raycasting.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) grid_dense_valid: bool,
     /// Most recent step telemetry.
     #[get(type(copy))]
     pub(crate) last_stats: PhysicsStepStats,

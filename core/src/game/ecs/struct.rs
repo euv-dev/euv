@@ -149,11 +149,49 @@ pub struct EntityRecord {
     pub(crate) spawn_tick: u64,
 }
 
-/// High-performance generational ECS arena managing game entities with O(1) spawn, despawn, and cache-friendly iteration.
+/// Cold entity lifecycle and gameplay metadata split out of hot transform/velocity SoA streams.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct EntityColdMeta {
+    /// Generational handle matching this slot.
+    #[get(type(copy))]
+    pub(crate) id: EntityId,
+    /// Whether the entity slot is currently active.
+    #[get(type(copy))]
+    pub(crate) alive: bool,
+    /// Gameplay tag category.
+    #[get(type(copy))]
+    pub(crate) tag: EntityTag,
+    /// Current hit points for combat/destructible entities.
+    #[get(type(copy))]
+    pub(crate) health: f32,
+    /// Maximum hit points.
+    #[get(type(copy))]
+    pub(crate) max_health: f32,
+    /// Remaining lifetime in seconds (`None` means immortal).
+    #[get(skip)]
+    pub(crate) ttl_secs: Option<f32>,
+    /// Optional user-defined state payload integer (e.g., AI phase or score value).
+    #[get(type(copy))]
+    pub(crate) user_data: u64,
+    /// Discontinuity epoch incremented on teleports so snapshot interpolation snaps instead of sweeping.
+    #[get(type(copy))]
+    pub(crate) teleport_epoch: u32,
+    /// Simulation tick on which this entity was spawned so fresh spawns are never interpolated.
+    #[get(type(copy))]
+    pub(crate) spawn_tick: u64,
+}
+
+/// High-performance generational ECS arena managing game entities with O(1) spawn, despawn, and Structure-of-Arrays hot streams.
 #[derive(Clone, Data, Debug, Default)]
 pub struct GameWorld {
-    /// Contiguous slot array of entity records.
+    /// Contiguous slot array of entity records kept synchronized with SoA hot arrays.
     pub(crate) entities: Vec<EntityRecord>,
+    /// Structure-of-Arrays dense hot transform stream indexed identically to `entities`.
+    pub(crate) transforms: Vec<EntityTransform>,
+    /// Structure-of-Arrays dense hot velocity stream indexed identically to `entities`.
+    pub(crate) velocities: Vec<Velocity2D>,
+    /// Structure-of-Arrays dense cold lifecycle/tag metadata stream indexed identically to `entities`.
+    pub(crate) cold_meta: Vec<EntityColdMeta>,
     /// Free slot index stack for O(1) reuse without reallocation.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

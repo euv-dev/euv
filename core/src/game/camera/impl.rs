@@ -111,6 +111,54 @@ impl Camera2D {
         Point::new((phase * 1.7).sin() * mag, (phase * 2.3).cos() * mag)
     }
 
+    /// Precomputes hoisted camera screen-projection parameters `(effective_cam_x, effective_cam_y, zoom, half_vp_w, half_vp_h)` once per frame so tile/entity/particle loops avoid redundant per-item `sin`/`cos` shake math.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Camera reference.
+    /// - `Size` - Viewport logical size.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32, f32, f32, f32)` - Hoisted `(cam_x_plus_shake, cam_y_plus_shake, zoom, half_vp_w, half_vp_h)` tuple.
+    #[inline(always)]
+    #[must_use]
+    pub fn projection_params(&self, viewport: Size) -> (f32, f32, f32, f32, f32) {
+        let zoom: f32 = self.get_zoom().max(0.25);
+        let shake: Point = self.shake_offset();
+        let cam: Point = self.get_position();
+        (
+            cam.get_x() + shake.get_x(),
+            cam.get_y() + shake.get_y(),
+            zoom,
+            viewport.get_width() * 0.5,
+            viewport.get_height() * 0.5,
+        )
+    }
+
+    /// Projects a world-space point into viewport-local screen coordinates using a pre-hoisted `shake` offset.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Camera reference.
+    /// - `Point` - World-space point.
+    /// - `Size` - Viewport logical size.
+    /// - `Point` - Precomputed per-frame `shake_offset()` value.
+    ///
+    /// # Returns
+    ///
+    /// - `Point` - Viewport-local logical pixel coordinates.
+    #[inline(always)]
+    #[must_use]
+    pub fn world_to_screen_with_shake(&self, world: Point, viewport: Size, shake: Point) -> Point {
+        let zoom: f32 = self.get_zoom().max(0.25);
+        let cam: Point = self.get_position();
+        Point::new(
+            (world.get_x() - (cam.get_x() + shake.get_x())) * zoom + viewport.get_width() * 0.5,
+            (world.get_y() - (cam.get_y() + shake.get_y())) * zoom + viewport.get_height() * 0.5,
+        )
+    }
+
     /// Projects a world-space point into viewport-local screen coordinates.
     ///
     /// # Arguments
@@ -124,13 +172,8 @@ impl Camera2D {
     /// - `Point` - Viewport-local logical pixel coordinates.
     #[must_use]
     pub fn world_to_screen(&self, world: Point, viewport: Size) -> Point {
-        let zoom: f32 = self.get_zoom().max(0.25);
         let shake: Point = self.shake_offset();
-        let cam: Point = self.get_position();
-        Point::new(
-            (world.get_x() - (cam.get_x() + shake.get_x())) * zoom + viewport.get_width() * 0.5,
-            (world.get_y() - (cam.get_y() + shake.get_y())) * zoom + viewport.get_height() * 0.5,
-        )
+        self.world_to_screen_with_shake(world, viewport, shake)
     }
 
     /// Unprojects a viewport-local screen point back into world coordinates.

@@ -65,6 +65,21 @@ impl<'a> GameRenderContext<'a> {
         *gpu_composite
     }
 
+    /// Consumes and returns the bound GPU composite descriptor emitted during this frame for direct single-pass UI+3D compositing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GpuCompositeDescriptor>` - Bound GPU composite target descriptor if one was attached.
+    #[must_use]
+    pub fn take_gpu_composite_target(&mut self) -> Option<GpuCompositeDescriptor> {
+        let Self { gpu_composite, .. } = self;
+        gpu_composite.take()
+    }
+
     /// Blits a pooled CPU fallback frame lease into `rect` inside this game viewport with zero per-frame pixel copy.
     ///
     /// # Arguments
@@ -73,6 +88,18 @@ impl<'a> GameRenderContext<'a> {
     /// - `Rect` - Local destination rectangle.
     /// - `&PooledFrameLease` - Rendered pooled RGBA8 frame lease.
     pub fn blit_pooled_frame(&mut self, rect: Rect, lease: &PooledFrameLease) {
+        let frame_ref: PooledFrameRef = lease.to_frame_ref();
+        self.blit_pooled_frame_ref(rect, &frame_ref);
+    }
+
+    /// Blits a zero-copy `PooledFrameRef` handle into `rect` inside this game viewport via `Arc` sharing without pixel copy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Rect` - Local destination rectangle.
+    /// - `&PooledFrameRef` - Shared pooled RGBA8 frame reference.
+    pub fn blit_pooled_frame_ref(&mut self, rect: Rect, frame: &PooledFrameRef) {
         let Self {
             bounds,
             display_list,
@@ -86,9 +113,9 @@ impl<'a> GameRenderContext<'a> {
         );
         display_list.push(DrawCommand::SharedImage {
             rect: world,
-            width: lease.get_width(),
-            height: lease.get_height(),
-            pixels: lease.shared_pixels(),
+            width: frame.get_width(),
+            height: frame.get_height(),
+            pixels: frame.shared_pixels(),
             radius: CornerRadius::default(),
         });
     }
@@ -385,7 +412,7 @@ impl<'a> GameRenderContext<'a> {
         });
     }
 
-    /// Renders all visible tiles of `tilemap` through `camera` using O(visible) frustum culling.
+    /// Renders all visible tiles of `tilemap` through `camera` using hoisted camera shake, cached static chunk batches, and horizontal run merging.
     ///
     /// # Arguments
     ///
@@ -396,35 +423,78 @@ impl<'a> GameRenderContext<'a> {
         let vp: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(vp);
         let ts: f32 = tilemap.get_tile_size();
-        let zoom: f32 = camera.get_zoom().max(0.25);
+        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
+            camera.projection_params(vp);
         let min_c: usize = (vis.get_x() / ts).floor().max(0.0) as usize;
         let max_c: usize = ((vis.right() / ts).ceil().max(0.0) as usize).min(tilemap.get_columns());
         let min_r: usize = (vis.get_y() / ts).floor().max(0.0) as usize;
         let max_r: usize = ((vis.bottom() / ts).ceil().max(0.0) as usize).min(tilemap.get_rows());
         let tile_px: f32 = (ts * zoom).max(1.0);
-        for row in min_r..max_r {
-            for col in min_c..max_c {
-                let tid: u16 = tilemap.tile_at(col, row);
-                if tid == 0 {
+        if tilemap.has_fresh_chunk_cache() {
+            for chunk in tilemap.cached_chunks().iter() {
+                if chunk.get_max_col() <= min_c
+                    || chunk.get_min_col() >= max_c
+                    || chunk.get_max_row() <= min_r
+                    || chunk.get_min_row() >= max_r
+                {
                     continue;
                 }
-                let Some(entry) = tilemap.get_palette().get(tid as usize) else {
+                for run in chunk.get_runs().iter() {
+                    let r: usize = run.get_row();
+                    if r < min_r || r >= max_r {
+                        continue;
+                    }
+                    let c0: usize = run.get_col().max(min_c);
+                    let c1: usize = (run.get_col() + run.get_span_cols()).min(max_c);
+                    if c0 >= c1 {
+                        continue;
+                    }
+                    let sx: f32 = ((c0 as f32) * ts - cam_x) * zoom + half_w;
+                    let sy: f32 = ((r as f32) * ts - cam_y) * zoom + half_h;
+                    let run_w: f32 = ((c1 - c0) as f32) * tile_px + 0.5;
+                    self.fill_rect(Rect::new(sx, sy, run_w, tile_px + 0.5), run.get_color());
+                }
+            }
+            return;
+        }
+        let palette: &[TilePaletteEntry] = tilemap.get_palette().as_slice();
+        for row in min_r..max_r {
+            let sy: f32 = ((row as f32) * ts - cam_y) * zoom + half_h;
+            let mut col: usize = min_c;
+            while col < max_c {
+                let tid: u16 = tilemap.tile_at(col, row);
+                if tid == 0 {
+                    col += 1;
+                    continue;
+                }
+                let Some(entry) = palette.get(tid as usize) else {
+                    col += 1;
                     continue;
                 };
-                let world_pt: Point = Point::new((col as f32) * ts, (row as f32) * ts);
-                let screen_pt: Point = camera.world_to_screen(world_pt, vp);
-                let tile_rect: Rect = Rect::new(
-                    screen_pt.get_x(),
-                    screen_pt.get_y(),
-                    tile_px + 0.5,
-                    tile_px + 0.5,
-                );
-                self.fill_rect(tile_rect, entry.get_color());
+                let color: Color = entry.get_color();
+                let start_col: usize = col;
+                col += 1;
+                while col < max_c {
+                    let next_tid: u16 = tilemap.tile_at(col, row);
+                    if next_tid == 0 {
+                        break;
+                    }
+                    let same_color: bool = palette
+                        .get(next_tid as usize)
+                        .is_some_and(|e: &TilePaletteEntry| e.get_color() == color);
+                    if !same_color {
+                        break;
+                    }
+                    col += 1;
+                }
+                let sx: f32 = ((start_col as f32) * ts - cam_x) * zoom + half_w;
+                let run_w: f32 = ((col - start_col) as f32) * tile_px + 0.5;
+                self.fill_rect(Rect::new(sx, sy, run_w, tile_px + 0.5), color);
             }
         }
     }
 
-    /// Renders all visible sprite entities in `world` through `camera`, sorted by `z_order` with frustum culling.
+    /// Renders all visible sprite entities in `world` through `camera`, sorted by `z_order` with frustum culling and hoisted camera shake.
     ///
     /// # Arguments
     ///
@@ -438,7 +508,8 @@ impl<'a> GameRenderContext<'a> {
     pub fn render_world(&mut self, world: &GameWorld, camera: &Camera2D) -> usize {
         let vp: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(vp);
-        let zoom: f32 = camera.get_zoom().max(0.25);
+        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
+            camera.projection_params(vp);
         let mut draw_order: Vec<(i32, usize)> = Vec::with_capacity(world.get_live_count());
         for (idx, ent) in world.get_entities().iter().enumerate() {
             if !ent.get_alive() {
@@ -465,7 +536,11 @@ impl<'a> GameRenderContext<'a> {
                 continue;
             };
             let tr: EntityTransform = ent.get_transform();
-            let center: Point = camera.world_to_screen(tr.get_position(), vp);
+            let pos: Point = tr.get_position();
+            let center: Point = Point::new(
+                (pos.get_x() - cam_x) * zoom + half_w,
+                (pos.get_y() - cam_y) * zoom + half_h,
+            );
             let w: f32 = sp.get_size().get_width() * tr.get_scale().get_width() * zoom;
             let h: f32 = sp.get_size().get_height() * tr.get_scale().get_height() * zoom;
             match sp.get_shape() {
@@ -542,7 +617,8 @@ impl<'a> GameRenderContext<'a> {
         let camera: Camera2D = snapshot.get_camera();
         let vp: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(vp);
-        let zoom: f32 = camera.get_zoom().max(0.25);
+        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
+            camera.projection_params(vp);
         let poses: &[EntityPose2D] = snapshot.get_entities().as_slice();
         let records: &[EntityRecord] = world.get_entities().as_slice();
         let mut stack_order: [(i32, usize); 128] = [(0, 0); 128];
@@ -599,7 +675,11 @@ impl<'a> GameRenderContext<'a> {
                 continue;
             };
             let tr: EntityTransform = poses[idx].get_transform();
-            let center: Point = camera.world_to_screen(tr.get_position(), vp);
+            let pos: Point = tr.get_position();
+            let center: Point = Point::new(
+                (pos.get_x() - cam_x) * zoom + half_w,
+                (pos.get_y() - cam_y) * zoom + half_h,
+            );
             let w: f32 = sp.get_size().get_width() * tr.get_scale().get_width() * zoom;
             let h: f32 = sp.get_size().get_height() * tr.get_scale().get_height() * zoom;
             match sp.get_shape() {
@@ -695,7 +775,8 @@ impl<'a> GameRenderContext<'a> {
     pub fn render_particles(&mut self, particles: &ParticleSystem, camera: &Camera2D) -> usize {
         let vp: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(vp);
-        let zoom: f32 = camera.get_zoom().max(0.25);
+        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
+            camera.projection_params(vp);
         let n: usize = particles.get_active_count();
         let mut count: usize = 0;
         for i in 0..n {
@@ -711,7 +792,10 @@ impl<'a> GameRenderContext<'a> {
             if col.get_a() == 0 {
                 continue;
             }
-            let screen: Point = camera.world_to_screen(pos, vp);
+            let screen: Point = Point::new(
+                (pos.get_x() - cam_x) * zoom + half_w,
+                (pos.get_y() - cam_y) * zoom + half_h,
+            );
             self.fill_circle(screen, r, col);
             count += 1;
         }
@@ -728,7 +812,8 @@ impl<'a> GameRenderContext<'a> {
     pub fn draw_debug_colliders(&mut self, world: &GameWorld, camera: &Camera2D) {
         let vp: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(vp);
-        let zoom: f32 = camera.get_zoom().max(0.25);
+        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
+            camera.projection_params(vp);
         for ent in world.get_entities().iter() {
             if !ent.get_alive() {
                 continue;
@@ -740,7 +825,8 @@ impl<'a> GameRenderContext<'a> {
             if aabb.intersect(vis).is_none() {
                 continue;
             }
-            let tl: Point = camera.world_to_screen(Point::new(aabb.get_x(), aabb.get_y()), vp);
+            let tl_x: f32 = (aabb.get_x() - cam_x) * zoom + half_w;
+            let tl_y: f32 = (aabb.get_y() - cam_y) * zoom + half_h;
             let color: Color = if col.get_is_trigger() {
                 Color::rgba(250, 204, 21, 180)
             } else {
@@ -748,8 +834,8 @@ impl<'a> GameRenderContext<'a> {
             };
             self.stroke_rect(
                 Rect::new(
-                    tl.get_x(),
-                    tl.get_y(),
+                    tl_x,
+                    tl_y,
                     aabb.get_width() * zoom,
                     aabb.get_height() * zoom,
                 ),
@@ -782,8 +868,43 @@ impl GameEngineHost {
             input: Rc::new(RefCell::new(InputState::new())),
             scene: Rc::new(RefCell::new(scene)),
             viewport_nodes: Rc::new(RefCell::new(Vec::new())),
+            last_gpu_composite: Rc::new(RefCell::new(None)),
             paused: Rc::new(Cell::new(false)),
         }
+    }
+
+    /// Returns the most recent `GpuCompositeDescriptor` submitted by `GameScene::render` during `mount_viewport` painting, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GpuCompositeDescriptor>` - Bound same-device GPU composite descriptor.
+    #[must_use]
+    pub fn last_gpu_composite(&self) -> Option<GpuCompositeDescriptor> {
+        self.get_last_gpu_composite()
+            .try_borrow()
+            .ok()
+            .and_then(|g: Ref<'_, Option<GpuCompositeDescriptor>>| *g)
+    }
+
+    /// Takes and clears the most recent `GpuCompositeDescriptor` submitted during `mount_viewport` painting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GpuCompositeDescriptor>` - Bound same-device GPU composite descriptor.
+    #[must_use]
+    pub fn take_last_gpu_composite(&self) -> Option<GpuCompositeDescriptor> {
+        self.get_last_gpu_composite()
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut g: RefMut<'_, Option<GpuCompositeDescriptor>>| g.take())
     }
 
     /// Pauses or resumes simulation stepping for this game engine host (driven by `Lifecycle::on_freeze`/`on_resume`).
@@ -853,6 +974,32 @@ impl GameEngineHost {
         }
     }
 
+    /// Advances the hosted game scene by `dt_ns` nanoseconds using integer-nanosecond fixed-timestep accumulation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    /// - `u64` - Elapsed wall nanoseconds since the previous tick.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Number of fixed physics steps executed.
+    pub fn step_ns(&self, dt_ns: u64) -> u32 {
+        if self.is_paused() {
+            return 0;
+        }
+        let (steps, fixed_dt, dt_secs): (u32, f32, f32) = match self.get_clock().try_borrow_mut() {
+            Ok(mut clock) => {
+                let s: u32 = clock.tick_ns(dt_ns);
+                (s, clock.get_fixed_dt(), clock.get_delta_secs())
+            }
+            Err(_) => (0, 1.0 / 60.0, ((dt_ns as f64) / 1_000_000_000.0) as f32),
+        };
+        self.dispatch_step_with_counts(steps, fixed_dt, dt_secs);
+        self.mark_viewports_dirty();
+        steps
+    }
+
     /// Advances the hosted game scene by `dt_secs` using fixed-timestep accumulation.
     ///
     /// # Arguments
@@ -871,61 +1018,65 @@ impl GameEngineHost {
             Ok(mut clock) => (clock.tick(dt_secs), clock.get_fixed_dt()),
             Err(_) => (0, 1.0 / 60.0),
         };
+        self.dispatch_step_with_counts(steps, fixed_dt, dt_secs);
+        self.mark_viewports_dirty();
+        steps
+    }
+
+    /// Executes `steps` fixed updates and one variable update while skipping edge clearing when `steps == 0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    /// - `u32` - Number of fixed steps to execute.
+    /// - `f32` - Fixed timestep duration in seconds.
+    /// - `f32` - Variable frame delta in seconds.
+    fn dispatch_step_with_counts(&self, steps: u32, fixed_dt: f32, dt_secs: f32) {
         let Self { scene, .. } = self;
         if let Ok(mut game) = scene.try_borrow_mut() {
+            let input_copy: InputState = self
+                .get_input()
+                .try_borrow()
+                .map(|r: Ref<'_, InputState>| *r)
+                .unwrap_or_default();
             if steps == 0 {
-                if let Ok(input_ref) = self.get_input().try_borrow() {
-                    game.update(dt_secs, &input_ref);
-                } else {
-                    let fallback: InputState = InputState::default();
-                    game.update(dt_secs, &fallback);
-                }
+                game.update(dt_secs, &input_copy);
             } else {
-                if let Ok(input_ref) = self.get_input().try_borrow() {
-                    game.fixed_update(fixed_dt, &input_ref);
-                } else {
-                    let fallback: InputState = InputState::default();
-                    game.fixed_update(fixed_dt, &fallback);
-                }
+                game.fixed_update(fixed_dt, &input_copy);
                 if let Ok(mut input_mut) = self.get_input().try_borrow_mut() {
                     input_mut.begin_frame();
                 }
-                if let Ok(input_ref) = self.get_input().try_borrow() {
-                    for _ in 1..steps {
-                        game.fixed_update(fixed_dt, &input_ref);
-                    }
-                    game.update(dt_secs, &input_ref);
-                } else {
-                    let fallback: InputState = InputState::default();
-                    for _ in 1..steps {
-                        game.fixed_update(fixed_dt, &fallback);
-                    }
-                    game.update(dt_secs, &fallback);
+                let cleared: InputState = input_copy.without_edges();
+                for _ in 1..steps {
+                    game.fixed_update(fixed_dt, &cleared);
                 }
+                game.update(dt_secs, &cleared);
             }
         } else if steps > 0
             && let Ok(mut input) = self.get_input().try_borrow_mut()
         {
             input.begin_frame();
         }
-        self.mark_viewports_dirty();
-        steps
     }
 
-    /// Marks all mounted game viewport nodes paint-dirty without advancing simulation clocks (e.g. for lifecycle first frames or HUD-independent refreshes).
+    /// Marks all mounted live game viewport nodes paint-dirty and prunes disposed `NodeId`s automatically.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Engine host reference.
     pub fn mark_viewports_dirty(&self) {
-        if let Ok(nodes) = self.get_viewport_nodes().try_borrow() {
-            for (scene_handle, node_id) in nodes.iter() {
-                scene_handle.mark_dirty(*node_id, DIRTY_PAINT);
-            }
+        if let Ok(mut nodes) = self.get_viewport_nodes().try_borrow_mut() {
+            nodes.retain(|(scene_handle, node_id): &(SceneHandle, NodeId)| {
+                let alive: bool = scene_handle.node_screen_bounds(*node_id).is_some();
+                if alive {
+                    scene_handle.mark_dirty(*node_id, DIRTY_PAINT);
+                }
+                alive
+            });
         }
     }
 
-    /// Executes a `PacingDecision` from `FramePacingController`, advancing simulation strictly on VSync decisions and never on deferred non-VSync triggers.
+    /// Executes a `PacingDecision` from `FramePacingController`, advancing simulation strictly on VSync decisions using integer nanoseconds and never on deferred non-VSync triggers.
     ///
     /// # Arguments
     ///
@@ -937,7 +1088,7 @@ impl GameEngineHost {
     /// - `u32` - Number of fixed simulation steps executed (`0` when deferred, capped, or lifecycle-first-frame).
     pub fn step_paced(&self, decision: &PacingDecision) -> u32 {
         match decision.get_action() {
-            PacingAction::StepAndRender => self.step(decision.get_sim_dt_secs()),
+            PacingAction::StepAndRender => self.step_ns(decision.get_sim_dt_ns()),
             PacingAction::RenderWithoutSimAdvance => {
                 self.mark_viewports_dirty();
                 0
@@ -1002,9 +1153,15 @@ impl GameEngineHost {
     /// - `NodeId` - Mounted game viewport scene node.
     #[must_use]
     pub fn mount_viewport(&self, style: Style) -> NodeId {
-        let Self { clock, scene, .. } = self;
+        let Self {
+            clock,
+            scene,
+            last_gpu_composite,
+            ..
+        } = self;
         let clock_c: Rc<RefCell<FrameClock>> = clock.clone();
         let scene_c: Rc<RefCell<dyn GameScene>> = scene.clone();
+        let gpu_out_c: Rc<RefCell<Option<GpuCompositeDescriptor>>> = last_gpu_composite.clone();
         let mut ctx: Context = current_context();
         let node: NodeId = ctx.canvas(
             style,
@@ -1017,10 +1174,16 @@ impl GameEngineHost {
                     let mut render_ctx: GameRenderContext<'_> =
                         GameRenderContext::new(bounds, display_list);
                     game.render(alpha, &mut render_ctx);
+                    let gpu_target: Option<GpuCompositeDescriptor> =
+                        render_ctx.take_gpu_composite_target();
+                    if let Ok(mut slot) = gpu_out_c.try_borrow_mut() {
+                        *slot = gpu_target;
+                    }
                 }
             },
         );
         if let Ok(mut nodes) = self.get_viewport_nodes().try_borrow_mut() {
+            nodes.retain(|(sh, nid): &(SceneHandle, NodeId)| sh.node_screen_bounds(*nid).is_some());
             nodes.push((ctx.get_scene().clone(), node));
         }
         let drag_origin: Rc<RefCell<Option<Point>>> = Rc::new(RefCell::new(None));

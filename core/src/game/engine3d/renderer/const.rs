@@ -4,15 +4,18 @@ pub(crate) const ENGINE3D_WORKER_PREFIX: &str = "euv-3d";
 
 /// Maximum total 3D renderer threads (caller plus background workers) in `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENGINE3D_WORKER_MAX_THREADS: usize = 16;
+pub(crate) const ENGINE3D_WORKER_MAX_THREADS: usize = 24;
 
-/// Short spin-loop iterations performed by idle 3D workers before parking on the condition variable.
+/// Extended spin-loop iterations performed by idle 3D workers before parking, eliminating mid-frame futex wakeups.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENGINE3D_WORKER_SPIN_LIMIT: u32 = 256;
+pub(crate) const ENGINE3D_WORKER_SPIN_LIMIT: u32 = 3072;
 
-/// Short spin-loop iterations performed by the calling thread before parking on `wake_caller`.
+/// Extended spin-loop iterations performed by the calling thread before parking on `wake_caller`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENGINE3D_CALLER_SPIN_LIMIT: u32 = 128;
+pub(crate) const ENGINE3D_CALLER_SPIN_LIMIT: u32 = 2048;
+
+/// Maximum pixel dimension for L1-resident stack tile rasterization buffers (`64x64`).
+pub(crate) const ENGINE3D_TILE_MAX_PX: usize = 64;
 
 /// Maximum tangent edge-walk radius in pixels for morphological silhouette anti-aliasing.
 pub(crate) const MLAA_MAX_WALK_STEPS: usize = 8;

@@ -1,26 +1,48 @@
 use super::*;
 
-/// Real-time polled keyboard, pointer, and scroll input state for games and interactive viewports.
-#[derive(Clone, Data, Debug, Default, New)]
+/// Fixed-size 256-bit zero-allocation keyboard state bitset supporting `Copy` snapshots without heap sets.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, PartialEq)]
+pub struct KeyBitset {
+    /// Four 64-bit words storing bits `0..256` mapped from `KeyCode`.
+    #[get(type(copy))]
+    pub(crate) words: [u64; 4],
+}
+
+/// Fixed-size 16-bit zero-allocation pointer button bitset supporting `Copy` snapshots without heap sets.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, PartialEq)]
+pub struct ButtonBitset {
+    /// Compact 16-bit mask storing pressed `PointerButton` states.
+    #[get(type(copy))]
+    pub(crate) mask: u16,
+}
+
+/// Zero-allocation `Copy` polled keyboard, pointer, and scroll input state for games and interactive viewports.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
 pub struct InputState {
-    /// Set of keys currently held down.
+    /// Bitset of keys currently held down.
     #[new(skip)]
-    pub(crate) keys_down: HashSet<KeyCode>,
-    /// Set of keys pressed during the current frame.
+    #[get(type(copy))]
+    pub(crate) keys_down: KeyBitset,
+    /// Bitset of keys pressed during the current frame.
     #[new(skip)]
-    pub(crate) keys_just_pressed: HashSet<KeyCode>,
-    /// Set of keys released during the current frame.
+    #[get(type(copy))]
+    pub(crate) keys_just_pressed: KeyBitset,
+    /// Bitset of keys released during the current frame.
     #[new(skip)]
-    pub(crate) keys_just_released: HashSet<KeyCode>,
-    /// Set of pointer buttons currently held down.
+    #[get(type(copy))]
+    pub(crate) keys_just_released: KeyBitset,
+    /// Bitset of pointer buttons currently held down.
     #[new(skip)]
-    pub(crate) buttons_down: HashSet<PointerButton>,
-    /// Set of pointer buttons pressed during the current frame.
+    #[get(type(copy))]
+    pub(crate) buttons_down: ButtonBitset,
+    /// Bitset of pointer buttons pressed during the current frame.
     #[new(skip)]
-    pub(crate) buttons_just_pressed: HashSet<PointerButton>,
-    /// Set of pointer buttons released during the current frame.
+    #[get(type(copy))]
+    pub(crate) buttons_just_pressed: ButtonBitset,
+    /// Bitset of pointer buttons released during the current frame.
     #[new(skip)]
-    pub(crate) buttons_just_released: HashSet<PointerButton>,
+    #[get(type(copy))]
+    pub(crate) buttons_just_released: ButtonBitset,
     /// Latest logical pointer coordinates.
     #[new(skip)]
     #[get(type(copy))]

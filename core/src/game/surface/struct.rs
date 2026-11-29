@@ -162,6 +162,28 @@ pub struct RenderBufferPool {
     pub(crate) state: Rc<RefCell<RenderBufferPoolState>>,
 }
 
+/// Zero-copy shared reference handle to a rendered RGBA8 frame buffer backed by `Arc<Vec<u8>>` for direct display-list submission.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct PooledFrameRef {
+    /// Rendered frame width in pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Rendered frame height in pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Assigned submission fence value.
+    #[get(type(copy))]
+    pub(crate) fence_id: u64,
+    /// Slot acquisition generation.
+    #[get(type(copy))]
+    pub(crate) generation: u64,
+    /// Reference-counted shared RGBA8 pixel bytes (`0` byte copy on clone or blit).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pixels: Arc<Vec<u8>>,
+}
+
 /// RAII lease holding exclusive mutable access to a pooled RGBA8 buffer slot, returning it on drop or fence commit.
 #[derive(CustomDebug, Data)]
 pub struct PooledFrameLease {
