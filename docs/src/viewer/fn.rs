@@ -3055,7 +3055,7 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
     })
 }
 
-/// Resizes the WebAssembly documentation viewer canvas and logical viewport immediately, synchronizing real browser safe-area insets.
+/// Resizes the WebAssembly documentation viewer canvas and logical viewport immediately from CSS pixels and `dpr`, delegating to exact physical pixel synchronization.
 ///
 /// # Arguments
 ///
@@ -3068,6 +3068,31 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
+    let w: u32 = width.max(64);
+    let h: u32 = height.max(64);
+    let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
+        dpr.clamp(0.5, 6.0)
+    } else {
+        1.0
+    };
+    let phys_w: u32 = ((w as f64) * (scale as f64)).round().clamp(64.0, 8192.0) as u32;
+    let phys_h: u32 = ((h as f64) * (scale as f64)).round().clamp(64.0, 8192.0) as u32;
+    wasm_docs_resize_physical(phys_w, phys_h, scale)
+}
+
+/// Resizes the active WebAssembly documentation canvas and `App` to exact compositor physical pixels `(phys_w, phys_h)` at `dpr` and re-renders.
+///
+/// # Arguments
+///
+/// - `u32` - Exact physical surface width in device pixels.
+/// - `u32` - Exact physical surface height in device pixels.
+/// - `f32` - Active browser `window.devicePixelRatio`.
+///
+/// # Returns
+///
+/// - `u64` - Rendered frame hash.
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_docs_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
     let measured_safe: SafeAreaInsets = web_query_safe_area_insets();
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
@@ -3077,28 +3102,26 @@ pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
         let Some((app, _)) = borrow.as_mut() else {
             return 0;
         };
-        let w: u32 = width.max(320);
-        let h: u32 = height.max(320);
         let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
-            dpr.clamp(0.5, 4.5)
+            dpr.clamp(0.5, 6.0)
         } else {
             1.0
         };
-        let phys_w: u32 = ((w as f64) * (scale as f64)).round().max(1.0) as u32;
-        let phys_h: u32 = ((h as f64) * (scale as f64)).round().max(1.0) as u32;
+        let pw: u32 = phys_w.clamp(64, 8192);
+        let ph: u32 = phys_h.clamp(64, 8192);
         if let Some(win) = window()
             && let Some(doc) = win.document()
             && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
             && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
         {
-            if canvas.width() != phys_w {
-                canvas.set_width(phys_w);
+            if canvas.width() != pw {
+                canvas.set_width(pw);
             }
-            if canvas.height() != phys_h {
-                canvas.set_height(phys_h);
+            if canvas.height() != ph {
+                canvas.set_height(ph);
             }
         }
-        app.set_exact_physical_viewport(phys_w, phys_h, scale);
+        app.set_exact_physical_viewport(pw, ph, scale);
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.get_root();

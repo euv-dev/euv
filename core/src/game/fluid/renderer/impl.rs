@@ -55,9 +55,10 @@ impl LiquidOpticalRenderer {
         let vw: f32 = (viewport_w.max(FLUID_RENDER_MIN_DIM)) as f32;
         let vh: f32 = (viewport_h.max(FLUID_RENDER_MIN_DIM)) as f32;
         let max_dim: f32 = FLUID_RENDER_MAX_DIM as f32;
-        let max_pixels: f32 = (FLUID_RENDER_MAX_DIM as f32) * 420.0;
         let dim_scale: f32 = (max_dim / vw.max(vh)).min(1.0);
-        let area_scale: f32 = (max_pixels / (vw * vh).max(1.0)).sqrt().min(1.0);
+        let area_scale: f32 = (FLUID_RENDER_MAX_PIXELS / (vw * vh).max(1.0))
+            .sqrt()
+            .min(1.0);
         let scale: f32 = dim_scale.min(area_scale);
         let rw: u32 =
             ((vw * scale).round() as u32).clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);

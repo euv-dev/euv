@@ -486,7 +486,7 @@ impl SystemEventNormalizer {
                 let w: f32 = width.max(1.0);
                 let h: f32 = height.max(1.0);
                 let s: f32 = if scale_factor.is_finite() {
-                    scale_factor.clamp(0.5, 4.5)
+                    scale_factor.clamp(0.5, 6.0)
                 } else {
                     1.0
                 };

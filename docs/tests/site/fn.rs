@@ -501,3 +501,21 @@ fn docs_viewer_back_forward_sync_repaints_and_clears_overlays() {
     );
     reset_reactive_runtime();
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn docs_wasm_boot_shim_watches_dpr_and_guards_pinch_zoom() {
+    assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_resize_physical"));
+    assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_key_down_mods"));
+    assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_copy_selected"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("euv_docs_resize_physical"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("euv_docs_key_down_mods"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("euv_docs_copy_selected"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("document.addEventListener('copy'"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("device-pixel-content-box"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("devicePixelContentBoxSize"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("__euvDocsRo"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("__euvDocsDprMql"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("vvScale<=1.01"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("Math.abs(curDpr-lastDpr)"));
+}

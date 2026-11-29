@@ -468,7 +468,12 @@ impl WebPlatform {
             }
             WebPresentationMode::Software => {
                 if let (Some(ctx2d), Some(fb)) = (standby.ctx2d.as_ref(), framebuffer) {
-                    let _: u64 = web_present_image_data_region(ctx2d, fb, DamageRegion::full())?;
+                    let _: u64 = web_present_image_data_region(
+                        Some(&standby.canvas),
+                        ctx2d,
+                        fb,
+                        DamageRegion::full(),
+                    )?;
                     Ok(())
                 } else {
                     Err(PlatformError::SurfaceError(
@@ -693,12 +698,16 @@ impl WindowController for WebPlatform {
                     .map(|bw: Window| {
                         let raw: f64 = bw.device_pixel_ratio();
                         if raw.is_finite() && raw > 0.0 {
-                            (raw as f32).clamp(1.0, 4.5)
+                            (raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
                         } else {
                             1.0
                         }
                     })
-                    .unwrap_or_else(|| rec.get_state().get_scale_factor().clamp(1.0, 4.5));
+                    .unwrap_or_else(|| {
+                        rec.get_state()
+                            .get_scale_factor()
+                            .clamp(WEB_DPR_MIN, WEB_DPR_MAX)
+                    });
                 rec.get_mut_state().set_scale_factor(live_dpr);
                 let dpr_f64: f64 = live_dpr as f64;
                 let (css_w, css_h): (f64, f64) = {
@@ -718,8 +727,12 @@ impl WindowController for WebPlatform {
                         (w as f64, h as f64)
                     }
                 };
-                let phys_w: u32 = (css_w * dpr_f64).round().max(1.0) as u32;
-                let phys_h: u32 = (css_h * dpr_f64).round().max(1.0) as u32;
+                let phys_w: u32 = (css_w * dpr_f64)
+                    .round()
+                    .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+                let phys_h: u32 = (css_h * dpr_f64)
+                    .round()
+                    .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
                 let WebWindowRecord { canvas, .. } = rec;
                 if let Some(el) = canvas.as_ref() {
                     if el.width() != phys_w {
@@ -1122,9 +1135,14 @@ impl PlatformBackend for WebPlatform {
             return Ok(());
         }
         let uploaded_2d: Option<u64> = {
-            let WebWindowRecord { ctx2d, .. } = rec;
+            let WebWindowRecord { canvas, ctx2d, .. } = rec;
             if let Some(ctx) = ctx2d.as_ref() {
-                Some(web_present_image_data_region(ctx, framebuffer, damage)?)
+                Some(web_present_image_data_region(
+                    canvas.as_ref(),
+                    ctx,
+                    framebuffer,
+                    damage,
+                )?)
             } else {
                 None
             }

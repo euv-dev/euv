@@ -1,10 +1,18 @@
 use super::*;
 
-/// Maximum internal optical framebuffer dimension (pixels) keeping 240/360/480Hz+ render time under 1.5 ms while scaling crisply to fullscreen.
-pub const FLUID_RENDER_MAX_DIM: u32 = 640;
+/// Maximum internal optical framebuffer dimension (pixels) delivering crisp HiDPI rendering while keeping frame time bounded.
+pub const FLUID_RENDER_MAX_DIM: u32 = 960;
 
 /// Minimum internal optical framebuffer dimension in pixels.
 pub const FLUID_RENDER_MIN_DIM: u32 = 160;
+
+/// Maximum internal optical pixel budget on native multi-threaded targets (`960 x 540`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const FLUID_RENDER_MAX_PIXELS: f32 = 960.0 * 540.0;
+
+/// Maximum internal optical pixel budget on single-threaded WebAssembly (`800 x 480`).
+#[cfg(target_arch = "wasm32")]
+pub(crate) const FLUID_RENDER_MAX_PIXELS: f32 = 800.0 * 480.0;
 
 /// Maximum internal scalar field grid width for metaball smoothing.
 pub(crate) const FLUID_FIELD_MAX_W: usize = 216;

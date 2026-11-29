@@ -89,7 +89,7 @@ pub fn create_showcase_app_with_viewport(
     let init_w: u32 = logical_width.max(320);
     let init_h: u32 = logical_height.max(320);
     let init_scale: f32 = if initial_scale.is_finite() && initial_scale > 0.0 {
-        initial_scale.clamp(0.5, 4.5)
+        initial_scale.clamp(0.5, 6.0)
     } else {
         1.0
     };
@@ -749,6 +749,18 @@ pub fn euv_web_boot() {
     }) as Box<dyn FnMut(Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
     on_paste.forget();
+    let on_copy: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
+        if web_is_copy_proxy_event(&ev) {
+            return;
+        }
+        if let Some(selected) = web_selected_text_snapshot()
+            && web_write_copy_event_text(&ev, &selected)
+        {
+            ev.prevent_default();
+        }
+    }) as Box<dyn FnMut(Event)>);
+    drop(doc.add_event_listener_with_callback(WEB_EVENT_COPY, on_copy.as_ref().unchecked_ref()));
+    on_copy.forget();
     let win_resize: Window = win.clone();
     let canvas_resize: HtmlCanvasElement = canvas.clone();
     let on_resize: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
@@ -768,9 +780,15 @@ pub fn euv_web_boot() {
     on_resize.forget();
     let win_ro: Window = win.clone();
     let canvas_ro: HtmlCanvasElement = canvas.clone();
-    let on_ro: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
+    let on_ro: Closure<dyn FnMut(f64, f64)> = Closure::wrap(Box::new(move |pw: f64, ph: f64| {
+        let valid_dims: bool = pw.is_finite() && ph.is_finite();
+        if valid_dims && pw >= 64.0 && ph >= 64.0 {
+            let obs_w: u32 = pw.round().clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+            let obs_h: u32 = ph.round().clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+            WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((obs_w, obs_h)));
+        }
         web_apply_viewport_resize_immediate(&win_ro, &canvas_ro);
-    }) as Box<dyn FnMut()>);
+    }) as Box<dyn FnMut(f64, f64)>);
     let attach_ro_fn: Function =
         Function::new_with_args(WEB_JS_ATTACH_RESIZE_ARGS, WEB_JS_ATTACH_RESIZE_OBSERVER);
     drop(attach_ro_fn.call2(
@@ -823,6 +841,16 @@ pub fn euv_web_boot() {
                         WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(next_secs));
                         WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(next_frames));
                     }
+                }
+                let live_dpr_raw: f64 = win_raf.device_pixel_ratio();
+                let live_dpr: f32 = if live_dpr_raw.is_finite() && live_dpr_raw > 0.0 {
+                    (live_dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
+                } else {
+                    1.0
+                };
+                let cached_dpr: f32 = WEB_CACHED_VIEWPORT.with(Cell::get).4;
+                if (live_dpr - cached_dpr).abs() > 0.005 {
+                    let _: bool = web_refresh_cached_viewport(&win_raf, &canvas_raf);
                 }
                 let resized_or_scaled: bool =
                     if WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.replace(false)) {
@@ -1069,6 +1097,77 @@ fn web_extract_paste_text(ev: &Event) -> Option<String> {
         .call1(&data, &JsValue::from_str(WEB_MIME_TEXT_PLAIN))
         .ok()?;
     result.as_string().filter(|s: &String| !s.is_empty())
+}
+
+/// Checks whether a DOM `copy` event originated from `euv-core`'s offscreen copy proxy `<textarea>`.
+///
+/// # Arguments
+///
+/// - `&Event` - Browser DOM `copy` event.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the event target carries `data-euv-copy-proxy="1"`.
+#[cfg(target_arch = "wasm32")]
+fn web_is_copy_proxy_event(ev: &Event) -> bool {
+    let Some(target) = ev.target() else {
+        return false;
+    };
+    let Ok(el) = target.dyn_into::<Element>() else {
+        return false;
+    };
+    el.get_attribute(WEB_ATTR_COPY_PROXY).as_deref() == Some(WEB_COPY_PROXY_FLAG)
+}
+
+/// Reads the currently selected text from the active WebAssembly showcase scene, if any.
+///
+/// # Returns
+///
+/// - `Option<String>` - Non-empty selected text string, or `None` when nothing is selected.
+#[cfg(target_arch = "wasm32")]
+fn web_selected_text_snapshot() -> Option<String> {
+    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        let Ok(guard) = slot.try_borrow() else {
+            return None;
+        };
+        let (app, _): &(App, ShowcaseState) = guard.as_ref()?;
+        app.get_scene()
+            .get_selected_text()
+            .filter(|s: &String| !s.is_empty())
+    })
+}
+
+/// Writes `text` into a DOM `copy` event's `clipboardData.setData("text/plain", text)`.
+///
+/// # Arguments
+///
+/// - `&Event` - Browser DOM `copy` event.
+/// - `&str` - Plain UTF-8 text to place on the OS clipboard.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `clipboardData.setData` succeeded.
+#[cfg(target_arch = "wasm32")]
+fn web_write_copy_event_text(ev: &Event, text: &str) -> bool {
+    let Ok(data) = Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA)) else {
+        return false;
+    };
+    if data.is_null() || data.is_undefined() {
+        return false;
+    }
+    let Ok(set_fn_val) = Reflect::get(&data, &JsValue::from_str(WEB_PROP_SET_DATA)) else {
+        return false;
+    };
+    let Ok(set_fn) = set_fn_val.dyn_into::<Function>() else {
+        return false;
+    };
+    set_fn
+        .call2(
+            &data,
+            &JsValue::from_str(WEB_MIME_TEXT_PLAIN),
+            &JsValue::from_str(text),
+        )
+        .is_ok()
 }
 
 /// Synchronizes showcase route state from browser `popstate` or `hashchange` without mutating the browser forward stack.
@@ -1972,7 +2071,7 @@ fn web_queue_key_up(key: &str, code_str: &str, mods: Modifiers) {
     });
 }
 
-/// Reads the browser's live CSS viewport `(width, height)` preferring `visualViewport` and `documentElement.clientWidth/Height` before `innerWidth/Height`.
+/// Reads the browser's live CSS viewport `(width, height)` preferring `visualViewport` (when not pinch-zoomed) and `documentElement.clientWidth/Height` before `innerWidth/Height`.
 ///
 /// # Arguments
 ///
@@ -1987,16 +2086,23 @@ fn web_read_window_css_viewport(win: &Window) -> (f64, f64) {
         && !vv.is_null()
         && !vv.is_undefined()
     {
-        let vw: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_WIDTH))
+        let vv_scale: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_SCALE))
             .ok()
             .and_then(|v: JsValue| v.as_f64())
-            .filter(|v: &f64| v.is_finite() && *v >= 64.0);
-        let vh: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_HEIGHT))
-            .ok()
-            .and_then(|v: JsValue| v.as_f64())
-            .filter(|v: &f64| v.is_finite() && *v >= 64.0);
-        if let (Some(w), Some(h)) = (vw, vh) {
-            return (w, h);
+            .filter(|v: &f64| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0);
+        if vv_scale <= WEB_PINCH_ZOOM_THRESHOLD {
+            let vw: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_WIDTH))
+                .ok()
+                .and_then(|v: JsValue| v.as_f64())
+                .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+            let vh: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_HEIGHT))
+                .ok()
+                .and_then(|v: JsValue| v.as_f64())
+                .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+            if let (Some(w), Some(h)) = (vw, vh) {
+                return (w, h);
+            }
         }
     }
     if let Some(root) = win
@@ -2042,7 +2148,7 @@ fn web_query_initial_viewport() -> (f64, f64, f64, f64, f32) {
     };
     let dpr_raw: f64 = win.device_pixel_ratio();
     let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
-        dpr_raw.clamp(1.0, 4.5) as f32
+        (dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
     } else {
         1.0
     };
@@ -2098,7 +2204,7 @@ fn web_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool
     };
     let dpr_raw: f64 = win.device_pixel_ratio();
     let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
-        dpr_raw.clamp(1.0, 4.5) as f32
+        (dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
     } else {
         1.0
     };
@@ -2130,8 +2236,20 @@ fn web_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool
 fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
     let (_, _, css_w, css_h, dpr): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
     let dpr_f64: f64 = f64::from(dpr);
-    let phys_w: u32 = (css_w * dpr_f64).round().max(1.0) as u32;
-    let phys_h: u32 = (css_h * dpr_f64).round().max(1.0) as u32;
+    let est_w: u32 = (css_w * dpr_f64)
+        .round()
+        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+    let est_h: u32 = (css_h * dpr_f64)
+        .round()
+        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+    let (obs_w, obs_h): (u32, u32) = WEB_OBSERVED_PHYS_SIZE.with(Cell::get);
+    let has_obs: bool = obs_w >= 64 && obs_h >= 64;
+    let matches_obs: bool = has_obs && obs_w.abs_diff(est_w) <= 2 && obs_h.abs_diff(est_h) <= 2;
+    let (phys_w, phys_h): (u32, u32) = if matches_obs {
+        (obs_w, obs_h)
+    } else {
+        (est_w, est_h)
+    };
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let Ok(mut borrow) = slot.try_borrow_mut() else {
             return false;
@@ -2263,8 +2381,12 @@ pub fn euv_example_web_start() -> u64 {
     WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
     let logical_w: u32 = css_w.round().max(64.0) as u32;
     let logical_h: u32 = css_h.round().max(64.0) as u32;
-    let phys_w: u32 = (css_w * f64::from(dpr)).round().max(1.0) as u32;
-    let phys_h: u32 = (css_h * f64::from(dpr)).round().max(1.0) as u32;
+    let phys_w: u32 = (css_w * f64::from(dpr))
+        .round()
+        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+    let phys_h: u32 = (css_h * f64::from(dpr))
+        .round()
+        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
     if let Some(win) = window()
         && let Some(doc) = win.document()
         && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
@@ -2594,12 +2716,17 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
         let w: u32 = width.max(64);
         let h: u32 = height.max(64);
         let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
-            dpr.clamp(1.0, 4.5)
+            dpr.clamp(WEB_DPR_MIN, WEB_DPR_MAX)
         } else {
             1.0
         };
-        let phys_w: u32 = ((w as f64) * (scale as f64)).round().max(1.0) as u32;
-        let phys_h: u32 = ((h as f64) * (scale as f64)).round().max(1.0) as u32;
+        let phys_w: u32 = ((w as f64) * (scale as f64))
+            .round()
+            .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+        let phys_h: u32 = ((h as f64) * (scale as f64))
+            .round()
+            .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+        WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
         let (prev_l, prev_t, _, _, _): (f64, f64, f64, f64, f32) =
             WEB_CACHED_VIEWPORT.with(Cell::get);
         WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {

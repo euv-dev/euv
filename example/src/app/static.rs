@@ -25,6 +25,8 @@ thread_local! {
     pub(crate) static WEB_RAF_CALIBRATED: Cell<bool> = const { Cell::new(false) };
     /// Cached canvas geometry `(left, top, css_w, css_h, dpr)` maintained by `ResizeObserver` and DPR listeners to avoid per-rAF layout reflows.
     pub(crate) static WEB_CACHED_VIEWPORT: Cell<(f64, f64, f64, f64, f32)> = const { Cell::new((0.0, 0.0, 1200.0, 800.0, 1.0)) };
+    /// Exact integer physical canvas size `(phys_w, phys_h)` reported by `ResizeObserver` `devicePixelContentBoxSize` (`(0, 0)` when unavailable).
+    pub(crate) static WEB_OBSERVED_PHYS_SIZE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
     /// Dirty flag raised by `ResizeObserver`, `resize`, or DPR listeners when `WEB_CACHED_VIEWPORT` must be applied to `App`.
     pub(crate) static WEB_VIEWPORT_DIRTY: Cell<bool> = const { Cell::new(false) };
     /// Lock-free mirror of `App::should_pump_frames()` readable without borrowing `WEB_SHOWCASE_RUNTIME` during re-entrant wakeups.

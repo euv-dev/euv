@@ -4415,13 +4415,15 @@ impl GameScene for DemoOpenWorld3DScene {
         }
         let signals: Engine3dSignals = self.active_signals();
         let quality: RenderQualityConfig = signals.get_engine3d_quality().get_untracked();
-        let dpi_boost: f32 = match quality.get_preset() {
+        let dpr: f32 = ctx.scale_factor().clamp(1.0, 2.5);
+        let preset_boost: f32 = match quality.get_preset() {
             QualityPreset::Low => 1.05,
             QualityPreset::Medium => 1.25,
             QualityPreset::High => 1.38,
             QualityPreset::Ultra => 1.45,
             QualityPreset::Cinematic => 1.52,
         };
+        let dpi_boost: f32 = preset_boost.max(dpr.min(2.0));
         let raw_w: f32 = (size.get_width().max(64.0) * dpi_boost).max(160.0);
         let raw_h: f32 = (size.get_height().max(64.0) * dpi_boost).max(160.0);
         let max_dim: f32 = 960.0;

@@ -102,7 +102,7 @@ use {
     js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
-        CanvasRenderingContext2d, Clipboard, Document, DomRect, Element, Event, HtmlCanvasElement,
+        CanvasRenderingContext2d, Document, DomRect, Element, Event, HtmlCanvasElement,
         HtmlElement, ImageData, MediaQueryList, Navigator, Performance, TextMetrics,
         WebGl2RenderingContext, WebGlProgram, WebGlShader, WebGlUniformLocation, Window, window,
     },

@@ -23,18 +23,18 @@ pub fn web_system_theme() -> ThemeMode {
     }
 }
 
-/// Queries the browser's `window.devicePixelRatio`, clamped to `[1.0, 4.5]` so mobile/web canvases never downscale below 1x physical pixels.
+/// Queries the browser's `window.devicePixelRatio`, clamped to `[WEB_DPR_MIN, WEB_DPR_MAX]` so mobile/web canvases never downscale below 1x physical pixels.
 ///
 /// # Returns
 ///
-/// - `f32` - Device pixel ratio clamped to `[1.0, 4.5]`.
+/// - `f32` - Device pixel ratio clamped to `[WEB_DPR_MIN, WEB_DPR_MAX]`.
 #[must_use]
 pub fn web_device_pixel_ratio() -> f32 {
     window()
         .map(|w: Window| {
             let raw: f64 = w.device_pixel_ratio();
             if raw.is_finite() && raw > 0.0 {
-                (raw as f32).clamp(1.0, 4.5)
+                (raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
             } else {
                 1.0
             }
@@ -60,7 +60,7 @@ pub(crate) fn web_open_external_url(url: &str) -> bool {
         .is_ok()
 }
 
-/// Queries the browser's live CSS viewport `(width, height)` preferring `visualViewport` and `documentElement.clientWidth/Height` before `innerWidth/Height`.
+/// Queries the browser's live CSS viewport `(width, height)` preferring `visualViewport` (when not pinch-zoomed) and `documentElement.clientWidth/Height` before `innerWidth/Height`.
 ///
 /// # Arguments
 ///
@@ -83,16 +83,23 @@ fn web_query_viewport_css_size(
         && !vv.is_null()
         && !vv.is_undefined()
     {
-        let vw: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_WIDTH))
+        let vv_scale: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_SCALE))
             .ok()
             .and_then(|v: JsValue| v.as_f64())
-            .filter(|v: &f64| v.is_finite() && *v >= 64.0);
-        let vh: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_HEIGHT))
-            .ok()
-            .and_then(|v: JsValue| v.as_f64())
-            .filter(|v: &f64| v.is_finite() && *v >= 64.0);
-        if let (Some(w), Some(h)) = (vw, vh) {
-            return (w, h);
+            .filter(|v: &f64| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0);
+        if vv_scale <= WEB_PINCH_ZOOM_THRESHOLD {
+            let vw: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_WIDTH))
+                .ok()
+                .and_then(|v: JsValue| v.as_f64())
+                .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+            let vh: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_HEIGHT))
+                .ok()
+                .and_then(|v: JsValue| v.as_f64())
+                .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+            if let (Some(w), Some(h)) = (vw, vh) {
+                return (w, h);
+            }
         }
     }
     if let Some(root) = doc.document_element() {
@@ -117,7 +124,71 @@ fn web_query_viewport_css_size(
     (w, h)
 }
 
-/// Writes `text` to the browser's `navigator.clipboard` API when available.
+/// Attempts a synchronous clipboard write using a temporary offscreen `<textarea>` and `document.execCommand("copy")`, restoring prior element focus afterward.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser document.
+/// - `&str` - UTF-8 text string to copy.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `document.execCommand("copy")` reported success.
+fn web_write_clipboard_exec_command(doc: &Document, text: &str) -> bool {
+    let Some(body) = doc.body() else {
+        return false;
+    };
+    let prev_active: Option<HtmlElement> = doc
+        .active_element()
+        .and_then(|el: Element| el.dyn_into::<HtmlElement>().ok());
+    let Ok(ta_el) = doc.create_element(WEB_TAG_TEXTAREA) else {
+        return false;
+    };
+    drop(ta_el.set_attribute(WEB_ATTR_READONLY, ""));
+    drop(ta_el.set_attribute(WEB_ATTR_COPY_PROXY, WEB_COPY_PROXY_FLAG));
+    drop(ta_el.set_attribute(WEB_ATTR_STYLE, WEB_COPY_PROXY_STYLE));
+    let _: Result<bool, JsValue> = Reflect::set(
+        ta_el.as_ref(),
+        &JsValue::from_str(WEB_PROP_VALUE),
+        &JsValue::from_str(text),
+    );
+    if body.append_child(&ta_el).is_err() {
+        return false;
+    }
+    if let Ok(ta_html) = ta_el.clone().dyn_into::<HtmlElement>() {
+        drop(ta_html.focus());
+    }
+    if let Ok(sel_val) = Reflect::get(ta_el.as_ref(), &JsValue::from_str(WEB_METHOD_SELECT))
+        && let Ok(sel_fn) = sel_val.dyn_into::<Function>()
+    {
+        drop(sel_fn.call0(ta_el.as_ref()));
+    }
+    if let Ok(rng_val) = Reflect::get(
+        ta_el.as_ref(),
+        &JsValue::from_str(WEB_METHOD_SET_SELECTION_RANGE),
+    ) && let Ok(rng_fn) = rng_val.dyn_into::<Function>()
+    {
+        let utf16_len: f64 = text.encode_utf16().count() as f64;
+        drop(rng_fn.call2(
+            ta_el.as_ref(),
+            &JsValue::from_f64(0.0),
+            &JsValue::from_f64(utf16_len),
+        ));
+    }
+    let copied: bool = Reflect::get(doc.as_ref(), &JsValue::from_str(WEB_METHOD_EXEC_COMMAND))
+        .ok()
+        .and_then(|v: JsValue| v.dyn_into::<Function>().ok())
+        .and_then(|f: Function| f.call1(doc.as_ref(), &JsValue::from_str(WEB_CMD_COPY)).ok())
+        .and_then(|res: JsValue| res.as_bool())
+        .unwrap_or(false);
+    drop(body.remove_child(&ta_el));
+    if let Some(prev) = prev_active {
+        drop(prev.focus());
+    }
+    copied
+}
+
+/// Writes `text` to the browser clipboard using both synchronous offscreen `<textarea>` `execCommand("copy")` and async `navigator.clipboard.writeText` so copy works reliably across HTTPS, HTTP, Safari, Firefox, and Chrome.
 ///
 /// # Arguments
 ///
@@ -125,15 +196,33 @@ fn web_query_viewport_css_size(
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when `navigator.clipboard.writeText` was dispatched.
+/// - `bool` - `true` when either synchronous or async clipboard copy succeeded/dispatched.
 pub(crate) fn web_write_clipboard(text: &str) -> bool {
     let Some(win) = window() else {
         return false;
     };
+    let exec_ok: bool = win
+        .document()
+        .map(|doc: Document| web_write_clipboard_exec_command(&doc, text))
+        .unwrap_or(false);
     let nav: Navigator = win.navigator();
-    let clip: Clipboard = nav.clipboard();
-    let _: Promise = clip.write_text(text);
-    true
+    let mut async_ok: bool = false;
+    if let Ok(clip) = Reflect::get(nav.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD))
+        && !clip.is_null()
+        && !clip.is_undefined()
+        && let Ok(write_val) = Reflect::get(&clip, &JsValue::from_str(WEB_METHOD_WRITE_TEXT))
+        && let Ok(write_fn) = write_val.dyn_into::<Function>()
+        && let Ok(promise_val) = write_fn.call1(&clip, &JsValue::from_str(text))
+    {
+        async_ok = true;
+        if let Ok(catch_val) = Reflect::get(&promise_val, &JsValue::from_str(WEB_METHOD_CATCH))
+            && let Ok(catch_fn) = catch_val.dyn_into::<Function>()
+        {
+            let noop: Function = Function::new_no_args(WEB_JS_NOOP_BODY);
+            drop(catch_fn.call1(&promise_val, &noop));
+        }
+    }
+    exec_ok || async_ok
 }
 
 /// Queries whether the active browser tab is currently hidden (`document.hidden`).
@@ -659,9 +748,13 @@ pub(crate) fn web_create_canvas(
         config.get_width() as f64,
         config.get_height() as f64,
     );
-    let safe_dpr: f64 = f64::from(dpr.clamp(1.0, 4.5));
-    let phys_w: u32 = (win_w * safe_dpr).round().max(1.0) as u32;
-    let phys_h: u32 = (win_h * safe_dpr).round().max(1.0) as u32;
+    let safe_dpr: f64 = f64::from(dpr.clamp(WEB_DPR_MIN, WEB_DPR_MAX));
+    let phys_w: u32 = (win_w * safe_dpr)
+        .round()
+        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+    let phys_h: u32 = (win_h * safe_dpr)
+        .round()
+        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
     canvas.set_width(phys_w);
     canvas.set_height(phys_h);
     let css_style: String =
@@ -1166,10 +1259,11 @@ pub(crate) fn web_present_gl2_region(
     Ok(Some(upload_bytes))
 }
 
-/// Blits only the damaged physical rectangle of an RGBA8 `Framebuffer` onto a browser `CanvasRenderingContext2d` (`Software`, `cpu_mirror_active = true`) and returns exact uploaded bytes.
+/// Blits only the damaged physical rectangle of an RGBA8 `Framebuffer` onto a browser `CanvasRenderingContext2d` (`Software`, `cpu_mirror_active = true`), auto-syncing `<canvas>` backing-store dimensions when resized, and returns exact uploaded bytes.
 ///
 /// # Arguments
 ///
+/// - `Option<&HtmlCanvasElement>` - Backing `<canvas>` element synchronized to `(fb_w, fb_h)` before blitting.
 /// - `&CanvasRenderingContext2d` - Browser 2D rendering context.
 /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
 /// - `DamageRegion` - Damaged pixel region to copy into the canvas.
@@ -1178,16 +1272,33 @@ pub(crate) fn web_present_gl2_region(
 ///
 /// - `Result<u64, PlatformError>` - Exact pixel bytes copied via `putImageData`.
 pub(crate) fn web_present_image_data_region(
+    canvas: Option<&HtmlCanvasElement>,
     ctx2d: &CanvasRenderingContext2d,
     framebuffer: &Framebuffer,
     damage: DamageRegion,
 ) -> Result<u64, PlatformError> {
     let fb_w: u32 = framebuffer.get_width();
     let fb_h: u32 = framebuffer.get_height();
-    let Some(rect) = damage.resolve(fb_w, fb_h) else {
+    let mut backing_resized: bool = false;
+    if let Some(el) = canvas {
+        if el.width() != fb_w {
+            el.set_width(fb_w);
+            backing_resized = true;
+        }
+        if el.height() != fb_h {
+            el.set_height(fb_h);
+            backing_resized = true;
+        }
+    }
+    let effective_damage: DamageRegion = if backing_resized {
+        DamageRegion::full()
+    } else {
+        damage
+    };
+    let Some(rect) = effective_damage.resolve(fb_w, fb_h) else {
         return Ok(0);
     };
-    if damage.get_full_damage() {
+    if effective_damage.get_full_damage() {
         let pixels: &[u8] = framebuffer.get_pixels().as_slice();
         let clamped: Clamped<&[u8]> = Clamped(pixels);
         let img: ImageData = ImageData::new_with_u8_clamped_array_and_sh(clamped, fb_w, fb_h)
@@ -1570,17 +1681,18 @@ pub(crate) fn web_request_motion_permission_impl() -> bool {
     web_attach_device_motion_listeners()
 }
 
-/// Rasterizes a loaded DOM `<img>` element onto an offscreen 2D canvas and extracts its RGBA8 pixel buffer.
+/// Rasterizes a loaded DOM `<img>` element onto an offscreen 2D canvas and extracts its RGBA8 pixel buffer, upscaling vector SVGs to the active HiDPI `devicePixelRatio` for crisp Retina rendering.
 ///
 /// # Arguments
 ///
 /// - `&Document` - Active browser `Document`.
 /// - `&Element` - Loaded `<img>` DOM element.
+/// - `&str` - Source URL or data URI used to identify vector SVG assets.
 ///
 /// # Returns
 ///
 /// - `Option<ImageBuffer>` - Decoded RGBA8 `ImageBuffer`, or `None` if decoding or canvas readback fails.
-fn web_rasterize_loaded_img(doc: &Document, img: &Element) -> Option<ImageBuffer> {
+fn web_rasterize_loaded_img(doc: &Document, img: &Element, url: &str) -> Option<ImageBuffer> {
     let raw_w: u32 = Reflect::get(img.as_ref(), &JsValue::from_str(WEB_PROP_NATURAL_WIDTH))
         .ok()
         .and_then(|v: JsValue| v.as_f64())
@@ -1591,10 +1703,24 @@ fn web_rasterize_loaded_img(doc: &Document, img: &Element) -> Option<ImageBuffer
         .and_then(|v: JsValue| v.as_f64())
         .map(|n: f64| n.round().max(0.0) as u32)
         .unwrap_or(0);
-    let (src_w, src_h): (u32, u32) = if raw_w > 0 && raw_h > 0 {
+    let lower_url: String = url.to_ascii_lowercase();
+    let is_svg_url: bool =
+        lower_url.contains(WEB_EXT_SVG) || lower_url.starts_with(WEB_DATA_SVG_PREFIX);
+    let missing_intrinsic: bool = raw_w == 0 || raw_h == 0;
+    let is_vector_svg: bool = is_svg_url || missing_intrinsic;
+    let (base_w, base_h): (u32, u32) = if !missing_intrinsic {
         (raw_w, raw_h)
     } else {
         (WEB_SVG_FALLBACK_WIDTH, WEB_SVG_FALLBACK_HEIGHT)
+    };
+    let (src_w, src_h): (u32, u32) = if is_vector_svg {
+        let svg_scale: f64 = f64::from(web_device_pixel_ratio().clamp(1.0, WEB_SVG_RASTER_MAX_DPR));
+        (
+            (f64::from(base_w) * svg_scale).round().max(1.0) as u32,
+            (f64::from(base_h) * svg_scale).round().max(1.0) as u32,
+        )
+    } else {
+        (base_w, base_h)
     };
     let max_side: u32 = src_w.max(src_h);
     let (out_w, out_h): (u32, u32) = if max_side > WEB_IMAGE_MAX_DIM {
@@ -1612,6 +1738,11 @@ fn web_rasterize_loaded_img(doc: &Document, img: &Element) -> Option<ImageBuffer
     canvas.set_height(out_h);
     let ctx_obj: Object = canvas.get_context(WEB_CONTEXT_2D).ok()??;
     let ctx2d: CanvasRenderingContext2d = ctx_obj.dyn_into::<CanvasRenderingContext2d>().ok()?;
+    let _: Result<bool, JsValue> = Reflect::set(
+        ctx2d.as_ref(),
+        &JsValue::from_str(WEB_PROP_IMAGE_SMOOTHING_QUALITY),
+        &JsValue::from_str(WEB_IMG_SMOOTHING_HIGH),
+    );
     ctx2d.clear_rect(0.0, 0.0, f64::from(out_w), f64::from(out_h));
     let draw_val: JsValue =
         Reflect::get(ctx2d.as_ref(), &JsValue::from_str(WEB_METHOD_DRAW_IMAGE)).ok()?;
@@ -1657,7 +1788,8 @@ pub(crate) fn web_load_network_image(url: &str) {
     let img_load: Element = img.clone();
     let doc_load: Document = doc.clone();
     let on_load: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        let decoded: Option<ImageBuffer> = web_rasterize_loaded_img(&doc_load, &img_load);
+        let decoded: Option<ImageBuffer> =
+            web_rasterize_loaded_img(&doc_load, &img_load, &url_load);
         complete_network_image_load(&url_load, decoded);
     }) as Box<dyn FnMut(Event)>);
     let url_err: String = url.to_string();

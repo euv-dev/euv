@@ -1198,6 +1198,8 @@ fn cached_metal_selectors() -> &'static MetalSelectors {
         gpu_start_time: mtl_sel_cstr(MTL_SEL_GPU_START_TIME) as usize,
         gpu_end_time: mtl_sel_cstr(MTL_SEL_GPU_END_TIME) as usize,
         next_drawable: mtl_sel_cstr(MTL_SEL_NEXT_DRAWABLE) as usize,
+        drawable_size: mtl_sel_cstr(MTL_SEL_DRAWABLE_SIZE) as usize,
+        set_drawable_size: mtl_sel_cstr(MTL_SEL_SET_DRAWABLE_SIZE) as usize,
         texture: mtl_sel_cstr(MTL_SEL_TEXTURE) as usize,
         width: mtl_sel_cstr(MTL_SEL_WIDTH) as usize,
         height: mtl_sel_cstr(MTL_SEL_HEIGHT) as usize,
@@ -1482,6 +1484,43 @@ fn metal_submit_ring_frame(
             mtl_send_void_ptr1(cmd_buf, sel_completed, metal_completed_block_ptr());
         }
         if !layer_ptr.is_null() && !pipeline.is_null() {
+            if width > 0
+                && height > 0
+                && mtl_responds_to_sel(layer_ptr, sel.set_drawable_size as *mut c_void)
+            {
+                let target_w: f64 = f64::from(width);
+                let target_h: f64 = f64::from(height);
+                let needs_resize: bool =
+                    if mtl_responds_to_sel(layer_ptr, sel.drawable_size as *mut c_void) {
+                        // SAFETY: `-[CAMetalLayer drawableSize]` returns a 16-byte `CGSize` in FP registers on 64-bit Apple targets.
+                        let cur: MtlCgSize = unsafe {
+                            let get_size: unsafe extern "C" fn(
+                                *mut c_void,
+                                *mut c_void,
+                            )
+                                -> MtlCgSize = transmute(objc_msgSend as *const c_void);
+                            get_size(layer_ptr, sel.drawable_size as *mut c_void)
+                        };
+                        (cur.width - target_w).abs() > 0.5 || (cur.height - target_h).abs() > 0.5
+                    } else {
+                        true
+                    };
+                if needs_resize {
+                    // SAFETY: `-[CAMetalLayer setDrawableSize:]` takes a single `CGSize` (`{ f64, f64 }`) value.
+                    unsafe {
+                        let set_size: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlCgSize) =
+                            transmute(objc_msgSend as *const c_void);
+                        set_size(
+                            layer_ptr,
+                            sel.set_drawable_size as *mut c_void,
+                            MtlCgSize {
+                                width: target_w,
+                                height: target_h,
+                            },
+                        );
+                    }
+                }
+            }
             let drawable: *mut c_void = mtl_send_ptr0(layer_ptr, sel.next_drawable as *mut c_void);
             if !drawable.is_null() {
                 let drawable_tex: *mut c_void = mtl_send_ptr0(drawable, sel.texture as *mut c_void);

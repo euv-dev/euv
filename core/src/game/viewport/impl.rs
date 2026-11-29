@@ -154,6 +154,26 @@ impl<'a> GameRenderContext<'a> {
         Size::new(bounds.get_width(), bounds.get_height())
     }
 
+    /// Returns the active display DPI scale factor of the target `DisplayList` (`>= 0.5`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Render context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active display DPI scale factor.
+    #[must_use]
+    pub fn scale_factor(&self) -> f32 {
+        let Self { display_list, .. } = self;
+        let raw: f32 = display_list.get_scale_factor();
+        if raw.is_finite() && raw > 0.0 {
+            raw.clamp(0.5, 6.0)
+        } else {
+            1.0
+        }
+    }
+
     /// Fills the entire game viewport with `color`.
     ///
     /// # Arguments

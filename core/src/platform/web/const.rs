@@ -81,6 +81,21 @@ pub(crate) const WEB_PROP_WIDTH: &str = "width";
 /// `VisualViewport.height` property name.
 pub(crate) const WEB_PROP_HEIGHT: &str = "height";
 
+/// `VisualViewport.scale` property name guarding pinch-zoom from shrinking the layout canvas backing store.
+pub(crate) const WEB_PROP_SCALE: &str = "scale";
+
+/// Minimum supported Web `devicePixelRatio` multiplier.
+pub(crate) const WEB_DPR_MIN: f32 = 1.0;
+
+/// Maximum supported Web `devicePixelRatio` multiplier covering 3x Retina displays at up to 200% browser zoom.
+pub(crate) const WEB_DPR_MAX: f32 = 6.0;
+
+/// Maximum safe physical Web `<canvas>` dimension per axis preventing GPU allocation failures at extreme zoom.
+pub(crate) const WEB_CANVAS_MAX_PHYS_DIM: f64 = 8192.0;
+
+/// Threshold above `1.0` indicating browser pinch-zoom is active on `window.visualViewport`.
+pub(crate) const WEB_PINCH_ZOOM_THRESHOLD: f64 = 1.01;
+
 /// `window.open` target name opening external links in a new browser tab.
 pub(crate) const WEB_OPEN_TARGET_BLANK: &str = "_blank";
 
@@ -360,10 +375,68 @@ pub(crate) const WEB_SCHEME_HTTP: &str = "http://";
 pub(crate) const WEB_SCHEME_HTTPS: &str = "https://";
 
 /// Maximum rasterized image dimension in pixels when decoding network images onto a 2D canvas.
-pub(crate) const WEB_IMAGE_MAX_DIM: u32 = 1024;
+pub(crate) const WEB_IMAGE_MAX_DIM: u32 = 2048;
 
-/// Default fallback width in pixels for vector SVG images reporting zero intrinsic width.
-pub(crate) const WEB_SVG_FALLBACK_WIDTH: u32 = 120;
+/// Default fallback width in CSS pixels for vector SVG images reporting zero intrinsic width.
+pub(crate) const WEB_SVG_FALLBACK_WIDTH: u32 = 240;
 
-/// Default fallback height in pixels for vector SVG images reporting zero intrinsic height.
-pub(crate) const WEB_SVG_FALLBACK_HEIGHT: u32 = 24;
+/// Default fallback height in CSS pixels for vector SVG images reporting zero intrinsic height.
+pub(crate) const WEB_SVG_FALLBACK_HEIGHT: u32 = 48;
+
+/// Maximum DPR multiplier applied when rasterizing vector SVG sources onto an offscreen 2D canvas.
+pub(crate) const WEB_SVG_RASTER_MAX_DPR: f32 = 4.0;
+
+/// `CanvasRenderingContext2D.imageSmoothingQuality` property name for crisp HiDPI image decoding.
+pub(crate) const WEB_PROP_IMAGE_SMOOTHING_QUALITY: &str = "imageSmoothingQuality";
+
+/// High-quality resampling mode for browser offscreen 2D canvas image rasterization.
+pub(crate) const WEB_IMG_SMOOTHING_HIGH: &str = "high";
+
+/// File extension marker identifying vector SVG image URLs.
+pub(crate) const WEB_EXT_SVG: &str = ".svg";
+
+/// Data URI prefix identifying inline vector SVG images.
+pub(crate) const WEB_DATA_SVG_PREFIX: &str = "data:image/svg+xml";
+
+/// HTML `<textarea>` tag name used for synchronous clipboard copy fallback.
+pub(crate) const WEB_TAG_TEXTAREA: &str = "textarea";
+
+/// HTML attribute tagging the temporary offscreen clipboard copy `<textarea>` so document `copy` listeners pass it through.
+pub(crate) const WEB_ATTR_COPY_PROXY: &str = "data-euv-copy-proxy";
+
+/// Attribute value identifying the temporary offscreen clipboard copy proxy.
+pub(crate) const WEB_COPY_PROXY_FLAG: &str = "1";
+
+/// HTML `readonly` attribute preventing mobile soft keyboards from flashing during offscreen clipboard copy.
+pub(crate) const WEB_ATTR_READONLY: &str = "readonly";
+
+/// Inline style positioning the offscreen clipboard copy proxy outside the viewport without shifting scroll.
+pub(crate) const WEB_COPY_PROXY_STYLE: &str =
+    "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
+
+/// `navigator.clipboard` property name.
+pub(crate) const WEB_PROP_CLIPBOARD: &str = "clipboard";
+
+/// `Clipboard.writeText` method name.
+pub(crate) const WEB_METHOD_WRITE_TEXT: &str = "writeText";
+
+/// `HTMLTextAreaElement.value` property name.
+pub(crate) const WEB_PROP_VALUE: &str = "value";
+
+/// `HTMLTextAreaElement.select` method name.
+pub(crate) const WEB_METHOD_SELECT: &str = "select";
+
+/// `HTMLTextAreaElement.setSelectionRange` method name.
+pub(crate) const WEB_METHOD_SET_SELECTION_RANGE: &str = "setSelectionRange";
+
+/// `Document.execCommand` method name for synchronous clipboard copy fallback.
+pub(crate) const WEB_METHOD_EXEC_COMMAND: &str = "execCommand";
+
+/// `Document.execCommand` copy command name.
+pub(crate) const WEB_CMD_COPY: &str = "copy";
+
+/// `Promise.catch` method name suppressing unhandled clipboard permission rejection logs.
+pub(crate) const WEB_METHOD_CATCH: &str = "catch";
+
+/// Empty JS no-op function body used as a `Promise.catch` handler.
+pub(crate) const WEB_JS_NOOP_BODY: &str = "";
