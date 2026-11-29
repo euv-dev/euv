@@ -241,7 +241,7 @@ impl LabSignals {
             lab_native_select_idx: Signal::new(0),
             lab_nav_menu_active: Signal::new(None),
             lab_split_ratio: Signal::new(0.45),
-            lab_block_scroll_chain: Signal::new(true),
+            lab_block_scroll_chain: Signal::new(false),
             lab_stop_click_bubble: Signal::new(true),
             lab_parent_clicks: Signal::new(0),
             lab_child_clicks: Signal::new(0),

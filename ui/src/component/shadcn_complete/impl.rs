@@ -2004,7 +2004,8 @@ impl EuvResizable {
             row {
                 style: {
                     width: Length::Percent(100.0)
-                    height: Length::Px(132.0)
+                    min_height: Length::Px(132.0)
+                    align: AlignItems::Stretch
                     background: p.get_card()
                     border: (g.get_border_width(), p.get_border())
                     radius: g.get_radius_md()
@@ -2015,7 +2016,6 @@ impl EuvResizable {
                     style: {
                         width: Length::Percent(init_pct)
                         min_width: Length::Px(0.0)
-                        height: Length::Percent(100.0)
                         padding: Edges::all(SPACE_MD)
                         overflow: Overflow::Hidden
                     }
@@ -2025,7 +2025,6 @@ impl EuvResizable {
                     node_ref: grip
                     style: {
                         width: Length::Px(10.0)
-                        height: Length::Percent(100.0)
                         flex_shrink: 0.0
                         justify: JustifyContent::Center
                         align: AlignItems::Center
@@ -2049,7 +2048,6 @@ impl EuvResizable {
                         flex_grow: 1.0
                         flex_shrink: 1.0
                         min_width: Length::Px(0.0)
-                        height: Length::Percent(100.0)
                         padding: Edges::all(SPACE_MD)
                         overflow: Overflow::Hidden
                     }

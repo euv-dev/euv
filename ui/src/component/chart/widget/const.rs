@@ -55,9 +55,6 @@ pub(crate) const ECHART_MODAL_MIN_WIDTH: f32 = 640.0;
 /// Minimum logical inspection height in pixels for the fullscreen chart canvas.
 pub(crate) const ECHART_MODAL_MIN_HEIGHT: f32 = 460.0;
 
-/// Standard fullscreen modal open/close transition duration in seconds.
-pub(crate) const ECHART_MODAL_FADE_SECS: f32 = 0.30;
-
 /// Maximum logical height in pixels for the inline scrollable DataView table container.
 pub(crate) const ECHART_DATA_VIEW_MAX_HEIGHT: f32 = 260.0;
 

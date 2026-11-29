@@ -313,6 +313,7 @@ pub(crate) fn mount_native_app_shell(
     let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(SPACE_LG));
     let router_sync_in: EuvRouter = router.clone();
     let router_path_sig: Signal<String> = router.get_current_path();
+    let reduced_motion_sig: Signal<bool> = state_shell.get_reduced_motion();
     let sctx: Context = current_context();
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
@@ -322,6 +323,9 @@ pub(crate) fn mount_native_app_shell(
             }
             let _: bool =
                 breadcrumb_sig.set_if_changed(ShowcaseState::breadcrumb_for_route(&target));
+        });
+        let _: Effect = Effect::new(move || {
+            set_reduced_motion(reduced_motion_sig.get());
         });
         Effect::new(move || {
             let rp: String = router_path_sig.get();
@@ -348,11 +352,6 @@ pub(crate) fn mount_native_app_shell(
     );
     let top_actions: NodeId = mount_topbar_actions(state_shell, tokens);
     let mobile_actions: NodeId = mount_topbar_actions(state_shell, tokens);
-    // Ready helper bindings for upcoming EuvAppShell reactive props (.auto_hide_chrome_signal, .show_fps_signal, .swipe_routes_enabled)
-    // currently being added in parallel; top-left brand opens left sidebar drawer, and GitHub link lives in /settings.
-    let _auto_hide_chrome_sig: Signal<bool> = state_shell.get_auto_hide_chrome();
-    let _show_fps_hud_sig: Signal<bool> = state_shell.get_show_fps_hud();
-    let _swipe_routing_sig: Signal<bool> = state_shell.get_swipe_routing();
     view! {
         EuvAppShell {
             brand: SHOWCASE_BRAND.to_string()
@@ -367,8 +366,11 @@ pub(crate) fn mount_native_app_shell(
             mobile_header_actions: mobile_actions
             bottom_nav: bottom_nav
             swipe_routes: swipe_order
+            swipe_routes_enabled: state_shell.get_swipe_routing()
             show_fps: true
+            show_fps_signal: state_shell.get_show_fps_hud()
             auto_hide_chrome_on_scroll: true
+            auto_hide_chrome_signal: state_shell.get_auto_hide_chrome()
         }
     }
 }

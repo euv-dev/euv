@@ -577,7 +577,7 @@ pub(crate) fn mount_settings_runtime_card(
     };
     let action_log_text = move || -> String { action_log.get() };
     let on_open_github = move |_: &UiEvent| {
-        let _: bool = dispatch_native_action(ACTION_OPEN_URL, PROJECT_GITHUB_URL, "");
+        let _: bool = open_external_url(PROJECT_GITHUB_URL);
         let _: bool = action_log.set(SETTINGS_ACTION_LOG_GITHUB.to_string());
     };
     let on_reset_defaults = move |_: &UiEvent| {

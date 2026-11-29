@@ -61,7 +61,6 @@ pub(crate) const SETTINGS_ACTION_LOG_READY: &str =
 pub(crate) const SETTINGS_ACTION_LOG_RESET: &str = "Reset all preferences to showcase defaults.";
 pub(crate) const SETTINGS_ACTION_LOG_GITHUB: &str =
     "Opening https://github.com/euv-dev/euv in browser...";
-pub(crate) const ACTION_OPEN_URL: &str = "open_url";
 pub(crate) const MODE_LIGHT_STR: &str = "Light";
 pub(crate) const MODE_DARK_STR: &str = "Dark";
 pub(crate) const MODE_SYSTEM_STR: &str = "System";

@@ -243,13 +243,8 @@ pub(crate) fn mount_render_blur_card(
         let lp: ThemePalette = live.get_palette();
         let lg: ThemeGeometry = live.get_geometry();
         Style::default()
-            .position(Position::Absolute)
-            .inset(
-                Some(SPACE_LG),
-                Some(SPACE_LG),
-                Some(SPACE_LG),
-                Some(SPACE_LG),
-            )
+            .width(Length::Percent(100.0))
+            .flex_grow(1.0)
             .column()
             .justify(JustifyContent::Center)
             .gap(SPACE_XS)
@@ -288,6 +283,8 @@ pub(crate) fn mount_render_blur_card(
                 style: {
                     width: Length::Percent(100.0)
                     height: Length::Px(RENDER_EFFECT_STAGE_HEIGHT)
+                    padding: Edges::all(SPACE_LG)
+                    justify: JustifyContent::Center
                     background: p.get_muted()
                     border: (g.get_border_width(), p.get_border())
                     radius: g.get_radius_md()
@@ -295,6 +292,8 @@ pub(crate) fn mount_render_blur_card(
                 }
                 canvas {
                     style: {
+                        position: Position::Absolute
+                        inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                         width: Length::Percent(100.0)
                         height: Length::Percent(100.0)
                     }

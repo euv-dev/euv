@@ -494,6 +494,7 @@ impl EuvCodeBlock {
                         }
                         text {
                             style: {
+                                flex_grow: 1.0
                                 flex_shrink: 1.0
                                 min_width: Length::Px(0.0)
                                 overflow: Overflow::Hidden
@@ -834,6 +835,7 @@ impl EuvCodeBlock {
         let mut title_st: Style = Style::default();
         title_st
             .get_mut_layout()
+            .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
             .set_min_width(Length::Px(0.0))
             .set_overflow(Overflow::Hidden);

@@ -1225,13 +1225,16 @@ impl EuvEChart {
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::fade(
-                                fs_portal,
-                                from_op,
-                                1.0,
-                                ECHART_MODAL_FADE_SECS,
-                                false,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    fs_portal,
+                                    from_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
                         },
                         (),
                     );
@@ -1252,13 +1255,16 @@ impl EuvEChart {
                                     .set_pointer_events(PointerEvents::None);
                             }
                             tree.mark_dirty(fs_portal, DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::fade(
-                                fs_portal,
-                                cur_op,
-                                0.0,
-                                ECHART_MODAL_FADE_SECS,
-                                true,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    fs_portal,
+                                    cur_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
                         },
                         (),
                     );

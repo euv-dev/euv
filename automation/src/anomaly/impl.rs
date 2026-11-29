@@ -1020,6 +1020,7 @@ impl UiAnomalyAuditor {
         };
         let init_state: AuditWalkState = AuditWalkState {
             scroll_offset: Point::new(0.0, 0.0),
+            ancestor_max_scroll_y: 0.0,
             ancestor_displayed: true,
             ancestor_opacity: 1.0,
             ancestor_disabled: false,
@@ -1087,6 +1088,11 @@ impl UiAnomalyAuditor {
         } else {
             state.scroll_offset
         };
+        let eff_ancestor_max_scroll_y: f32 = if is_top_layer {
+            0.0
+        } else {
+            state.ancestor_max_scroll_y
+        };
         let eff_non_scroll_clip: Option<AncestorClipContext> = if is_top_layer {
             None
         } else {
@@ -1149,7 +1155,7 @@ impl UiAnomalyAuditor {
                         tree,
                         node_id,
                         node,
-                        (screen, eff_scroll),
+                        (screen, eff_scroll, eff_ancestor_max_scroll_y),
                         (viewport.get_height(), safe_area.get_bottom()),
                         config,
                         findings,
@@ -1249,8 +1255,34 @@ impl UiAnomalyAuditor {
             } else {
                 eff_visible_clip
             };
+        let child_max_scroll_y: f32 = if is_scroll_view {
+            eff_ancestor_max_scroll_y + Self::node_max_scroll_y(node)
+        } else {
+            eff_ancestor_max_scroll_y
+        };
+        let mut positioned_backdrops: Vec<(NodeId, i32, Rect, Color)> = Vec::new();
+        for cid in tree.children_iter(node_id) {
+            let Some(cn) = tree.get_node(cid) else {
+                continue;
+            };
+            let c_lay: LayoutStyle = cn.style_ref().get_layout();
+            let c_paint: PaintStyle = cn.style_ref().get_paint();
+            if c_lay.get_display() == Display::None
+                || c_lay.get_position() != Position::Absolute
+                || c_paint.get_opacity() <= 0.0
+            {
+                continue;
+            }
+            Self::collect_positioned_backdrops(
+                tree,
+                (cid, cid, c_lay.get_z_index()),
+                (child_scroll, node_opacity, node_eff_bg),
+                &mut positioned_backdrops,
+            );
+        }
         let next_state: AuditWalkState = AuditWalkState {
             scroll_offset: child_scroll,
+            ancestor_max_scroll_y: child_max_scroll_y,
             ancestor_displayed: true,
             ancestor_opacity: node_opacity,
             ancestor_disabled: node_disabled,
@@ -1261,14 +1293,90 @@ impl UiAnomalyAuditor {
             visible_clip: child_visible_clip,
         };
         for child_id in tree.children_iter(node_id) {
+            let mut child_state: AuditWalkState = next_state;
+            if !positioned_backdrops.is_empty()
+                && let Some(cn) = tree.get_node(child_id)
+            {
+                let c_lay: LayoutStyle = cn.style_ref().get_layout();
+                let c_z: i32 = c_lay.get_z_index();
+                let cb: Rect = cn.get_layout_box().get_bounds();
+                let cx: f32 = cb.get_x() - child_scroll.get_x() + cb.get_width() * 0.5;
+                let cy: f32 = cb.get_y() - child_scroll.get_y() + cb.get_height() * 0.5;
+                for &(bd_id, bd_z, bd_rect, bd_bg) in positioned_backdrops.iter() {
+                    if bd_id != child_id
+                        && bd_z < c_z
+                        && cx >= bd_rect.get_x()
+                        && cx <= bd_rect.right()
+                        && cy >= bd_rect.get_y()
+                        && cy <= bd_rect.bottom()
+                    {
+                        child_state.effective_bg = bd_bg;
+                    }
+                }
+            }
             Self::walk_node(
                 tree,
                 child_id,
                 viewport,
                 safe_area,
                 config,
-                next_state,
+                child_state,
                 (nodes_scanned, findings),
+            );
+        }
+    }
+
+    /// Recursively collects painted background rectangles inside a `Position::Absolute` sibling subtree (such as sliding active-pill indicators) so higher-`z_index` siblings composite contrast against the actual visible pill behind them.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `(NodeId, NodeId, i32)` - `(owner_sibling_id, current_node_id, owner_z_index)`.
+    /// - `(Point, f32, Color)` - `(scroll_offset, parent_opacity, parent_bg)`.
+    /// - `&mut Vec<(NodeId, i32, Rect, Color)>` - Collected positioned backdrop rectangles.
+    fn collect_positioned_backdrops(
+        tree: &SceneTree,
+        ids: (NodeId, NodeId, i32),
+        ctx: (Point, f32, Color),
+        out: &mut Vec<(NodeId, i32, Rect, Color)>,
+    ) {
+        let (owner_id, cur_id, owner_z): (NodeId, NodeId, i32) = ids;
+        let (scroll, parent_opacity, parent_bg): (Point, f32, Color) = ctx;
+        let Some(node) = tree.get_node(cur_id) else {
+            return;
+        };
+        let lay: LayoutStyle = node.style_ref().get_layout();
+        let paint: PaintStyle = node.style_ref().get_paint();
+        if lay.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+            return;
+        }
+        let eff_opacity: f32 = parent_opacity * paint.get_opacity().clamp(0.0, 1.0);
+        let eff_bg: Color = Self::composite_node_background(&paint, eff_opacity, parent_bg);
+        let tr: Transform2D = paint.get_transform();
+        let child_scroll: Point = Point::new(
+            scroll.get_x() - tr.get_translate_x(),
+            scroll.get_y() - tr.get_translate_y(),
+        );
+        if let Some(bg) = paint.background_color()
+            && bg.get_a() > 0
+        {
+            let cb: Rect = node.get_layout_box().get_bounds();
+            let screen: Rect = Rect::new(
+                cb.get_x() - child_scroll.get_x(),
+                cb.get_y() - child_scroll.get_y(),
+                cb.get_width(),
+                cb.get_height(),
+            );
+            if screen.get_width() > 0.0 && screen.get_height() > 0.0 {
+                out.push((owner_id, owner_z, screen, eff_bg));
+            }
+        }
+        for next_id in tree.children_iter(cur_id) {
+            Self::collect_positioned_backdrops(
+                tree,
+                (owner_id, next_id, owner_z),
+                (child_scroll, eff_opacity, eff_bg),
+                out,
             );
         }
     }
@@ -1464,7 +1572,7 @@ impl UiAnomalyAuditor {
     /// - `&SceneTree` - Retained scene tree.
     /// - `NodeId` - `ScrollView` node handle.
     /// - `&SceneNode` - `ScrollView` node.
-    /// - `(Rect, Point)` - `(scroll_screen_rect, ancestor_scroll_offset_excluding_self)`.
+    /// - `(Rect, Point, f32)` - `(scroll_screen_rect, ancestor_scroll_offset_excluding_self, ancestor_max_scroll_y)`.
     /// - `(f32, f32)` - `(viewport_height, safe_area_bottom)`.
     /// - `&UiAnomalyAuditConfig` - Audit configuration.
     /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
@@ -1472,12 +1580,12 @@ impl UiAnomalyAuditor {
         tree: &SceneTree,
         scroll_id: NodeId,
         scroll_node: &SceneNode,
-        geom: (Rect, Point),
+        geom: (Rect, Point, f32),
         vp_metrics: (f32, f32),
         config: &UiAnomalyAuditConfig,
         findings: &mut Vec<UiAnomalyFinding>,
     ) {
-        let (scroll_screen, ancestor_scroll): (Rect, Point) = geom;
+        let (scroll_screen, ancestor_scroll, ancestor_max_scroll_y): (Rect, Point, f32) = geom;
         let (vp_h, safe_bottom): (f32, f32) = vp_metrics;
         let safe_limit_y: f32 = vp_h - safe_bottom;
         let tol: f32 = config.get_safe_area_tolerance();
@@ -1485,16 +1593,18 @@ impl UiAnomalyAuditor {
             return;
         }
         let max_scroll_y: f32 = Self::node_max_scroll_y(scroll_node);
+        let total_max_scroll_y: f32 = ancestor_max_scroll_y + max_scroll_y;
         let mut deepest: Option<(u32, f32, Rect)> = None;
         for child_id in tree.children_iter(scroll_id) {
             Self::find_deepest_content_raw_bottom(tree, child_id, &mut deepest);
         }
         if let Some((deep_idx, raw_bottom, raw_rect)) = deepest {
-            let min_reachable_bottom: f32 = raw_bottom - ancestor_scroll.get_y() - max_scroll_y;
+            let min_reachable_bottom: f32 =
+                raw_bottom - ancestor_scroll.get_y() - total_max_scroll_y;
             if min_reachable_bottom > safe_limit_y + tol {
                 let reachable_rect: Rect = Rect::new(
                     raw_rect.get_x() - ancestor_scroll.get_x(),
-                    raw_rect.get_y() - ancestor_scroll.get_y() - max_scroll_y,
+                    raw_rect.get_y() - ancestor_scroll.get_y() - total_max_scroll_y,
                     raw_rect.get_width(),
                     raw_rect.get_height(),
                 );

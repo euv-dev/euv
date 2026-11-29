@@ -23,6 +23,8 @@ pub(crate) struct AncestorClipContext {
 pub(crate) struct AuditWalkState {
     /// Accumulated scroll offset from non-top-layer ancestor scroll containers.
     pub(crate) scroll_offset: Point,
+    /// Accumulated remaining vertical scroll capacity across enclosing non-top-layer `ScrollView` ancestors.
+    pub(crate) ancestor_max_scroll_y: f32,
     /// Whether all ancestors are displayed (`Display != None` and `opacity > 0`).
     pub(crate) ancestor_displayed: bool,
     /// Accumulated ancestor opacity multiplier in `[0.0, 1.0]`.
