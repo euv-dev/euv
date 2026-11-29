@@ -415,6 +415,69 @@ impl SceneTree {
         }
         total_added
     }
+
+    /// Computes surgical effect-dependency damage across visible backdrop-blur nodes and `extra_portals`, expanding ONLY intersecting or dirty regions by `ceil(2.0 * blur_radius)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `&mut DirtyRectSet` - Active multi-rect dirty set in physical pixels.
+    /// - `&[PortalBackdropRegion]` - Visible top-layer portal descriptors in logical coordinates.
+    /// - `u32` - Physical viewport width in pixels.
+    /// - `u32` - Physical viewport height in pixels.
+    /// - `f32` - Active display scale factor.
+    /// - `f32` - Area coverage threshold in `(0.1..=1.0]` promoting to `FullFrame`.
+    ///
+    /// # Returns
+    ///
+    /// - `EffectDamageReport` - Counts of expanded/skipped regions and whether full-frame escalation occurred.
+    pub fn effect_dependency_damage(
+        &self,
+        dirty_set: &mut DirtyRectSet,
+        extra_portals: &[PortalBackdropRegion],
+        viewport_w: u32,
+        viewport_h: u32,
+        scale: f32,
+        full_ratio_threshold: f32,
+    ) -> EffectDamageReport {
+        if dirty_set.get_full_frame() {
+            return EffectDamageReport::new(
+                0,
+                extra_portals.len() + self.get_backdrop_blur_nodes().len(),
+                true,
+            );
+        }
+        let mut combined: Vec<PortalBackdropRegion> =
+            Vec::with_capacity(extra_portals.len() + self.get_backdrop_blur_nodes().len());
+        combined.extend_from_slice(extra_portals);
+        for &(nid, blur_radius) in self.get_backdrop_blur_nodes().iter() {
+            if blur_radius <= 0.0 || !self.is_node_visible(nid) {
+                continue;
+            }
+            if let Some(screen_rect) = self.node_screen_bounds(nid)
+                && screen_rect.get_width() > 0.0
+                && screen_rect.get_height() > 0.0
+            {
+                let is_dirty: bool = self
+                    .get_node(nid)
+                    .map(|n: &SceneNode| n.get_dirty().get_bits() != DIRTY_NONE)
+                    .unwrap_or(false);
+                combined.push(PortalBackdropRegion::new(
+                    screen_rect,
+                    blur_radius,
+                    is_dirty,
+                ));
+            }
+        }
+        dirty_set.apply_effect_dependency_damage(
+            &combined,
+            viewport_w,
+            viewport_h,
+            scale,
+            full_ratio_threshold,
+        )
+    }
+
     /// Returns the incrementally maintained slice of live `NodeKind::Portal` and `Position::Fixed` nodes.
     ///
     /// # Arguments
@@ -1902,6 +1965,36 @@ impl SceneTree {
         }
     }
 
+    /// Replaces the RGBA8 pixel buffer of an `Image` node (or converts a placeholder node to `NodeKind::Image`) and dirties layout and paint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target scene node handle.
+    /// - `ImageBuffer` - Decoded RGBA8 image buffer.
+    pub fn set_image(&mut self, id: NodeId, buffer: ImageBuffer) {
+        let changed: bool = match self.get_node_mut(id) {
+            Some(node) => {
+                let same: bool = match node.get_mut_kind() {
+                    NodeKind::Image(existing) => *existing == buffer,
+                    _ => false,
+                };
+                if same {
+                    false
+                } else {
+                    *node.get_mut_kind() = NodeKind::Image(buffer);
+                    true
+                }
+            }
+            None => false,
+        };
+        if changed {
+            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            self.mark_dirty(id, dirty_l | DIRTY_PAINT);
+            notify_frame_needed();
+        }
+    }
+
     /// Replaces the UTF-8 contents of a `NodeKind::Text` node in place from a borrowed `&str`, reusing existing `String` capacity with zero allocation.
     ///
     /// # Arguments
@@ -2773,6 +2866,20 @@ impl SceneTree {
         }
         self.get_mut_transitions()
             .retain(|tr: &NodeTransition| !ids.contains(&tr.get_node()));
+    }
+
+    /// Cancels only active transitions targeting the single node `node_id` without disturbing descendant animation timelines.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    pub fn cancel_node_transitions(&mut self, node_id: NodeId) {
+        if self.get_transitions().is_empty() {
+            return;
+        }
+        self.get_mut_transitions()
+            .retain(|tr: &NodeTransition| tr.get_node() != node_id);
     }
 
     /// Attaches a reactive `Scope` to `id` so it automatically disposes when the node unmounts.

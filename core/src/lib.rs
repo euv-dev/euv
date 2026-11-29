@@ -90,17 +90,20 @@ use std::{net::TcpListener, thread::spawn};
 
 use {
     lombok_macros::{CustomDebug, Data, Getter, New},
-    serde::{Deserialize, Serialize},
+    serde::{
+        Deserialize, Serialize,
+        ser::{SerializeStruct, Serializer},
+    },
     serde_json::{Value, from_str, to_string, to_string_pretty},
 };
 
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Function, Object, Promise, Reflect, Uint8Array},
+    js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         CanvasRenderingContext2d, Clipboard, Document, DomRect, Element, Event, HtmlCanvasElement,
-        ImageData, MediaQueryList, Navigator, Performance, TextMetrics, WebGl2RenderingContext,
-        WebGlProgram, WebGlShader, WebGlUniformLocation, Window, window,
+        HtmlElement, ImageData, MediaQueryList, Navigator, Performance, TextMetrics,
+        WebGl2RenderingContext, WebGlProgram, WebGlShader, WebGlUniformLocation, Window, window,
     },
 };

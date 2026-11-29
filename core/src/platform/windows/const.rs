@@ -198,3 +198,11 @@ pub(crate) const CW_USEDEFAULT: i32 = -2_147_483_648;
 
 /// Error message when `CreateWindowExW` returns a null `HWND`.
 pub(crate) const ERR_WIN32_CREATE_WINDOW: &str = "CreateWindowExW returned null HWND";
+
+/// Error message when native DXGI/D3D11 direct GPU swapchain presentation is requested without DXGI availability.
+pub(crate) const ERR_WIN32_DXGI_UNAVAILABLE: &str =
+    "Windows direct GPU presentation requires DXGI swapchain availability and live HWND";
+
+/// Error message when GDI software presentation lacks a valid `HWND` or device context (`HDC`).
+pub(crate) const ERR_WIN32_GDI_SURFACE_MISSING: &str =
+    "Windows GDI software presentation requires a live HWND and device context";

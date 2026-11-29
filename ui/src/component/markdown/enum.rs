@@ -100,6 +100,21 @@ pub enum EuvMarkdownAlign {
     Right,
 }
 
+/// Inline emphasis wrapper mode applied when recursively flattening nested Markdown inline spans.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InlineWrapStyle {
+    /// Wrap inner text spans as bold.
+    Bold,
+    /// Wrap inner text spans as italic.
+    Italic,
+    /// Wrap inner text spans as combined bold and italic.
+    BoldItalic,
+    /// Wrap inner text spans with strikethrough.
+    Strike,
+    /// Wrap inner text spans as highlighted text.
+    Highlight,
+}
+
 /// Parsed inline Markdown segment rendered inside `EuvMarkdownParagraph` and list items.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EuvMarkdownInline {
@@ -125,12 +140,21 @@ pub enum EuvMarkdownInline {
     Math(String),
     /// Inline footnote reference badge (`[^id]`).
     FootnoteRef(String),
-    /// Inline image chip (`![alt](url)`).
+    /// Inline image (`![alt](url)` or `<img src="..." alt="...">`).
     Image {
         /// Accessible alt caption.
         alt: String,
         /// Image source URI.
         url: String,
+    },
+    /// Clickable linked image or badge (`[![alt](image_url)](link_url)`).
+    LinkedImage {
+        /// Accessible alt caption.
+        alt: String,
+        /// Image source URI.
+        image_url: String,
+        /// Destination hyperlink URL.
+        link_url: String,
     },
     /// Clickable hyperlink (`[label](url)`, `[label][ref]`, or `<https://...>`).
     Link {

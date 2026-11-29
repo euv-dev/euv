@@ -45,6 +45,30 @@ fn cold_start_and_atomic_island_safe_area_never_regresses_to_zero() {
 }
 
 #[test]
+fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present() {
+    assert_eq!(parse_css_safe_area_px(""), 0.0);
+    assert_eq!(parse_css_safe_area_px("0"), 0.0);
+    assert_eq!(parse_css_safe_area_px("0px"), 0.0);
+    assert_eq!(parse_css_safe_area_px("  0.0px  "), 0.0);
+    assert_eq!(parse_css_safe_area_px("-12px"), 0.0);
+    assert_eq!(parse_css_safe_area_px("env(safe-area-inset-top, 0px)"), 0.0);
+    assert_eq!(parse_css_safe_area_px("var(--euv-safe-top)"), 0.0);
+    assert_eq!(parse_css_safe_area_px("calc(0px + 10px)"), 0.0);
+    assert_eq!(parse_css_safe_area_px("NaN"), 0.0);
+    assert_eq!(parse_css_safe_area_px("999px"), 0.0);
+    assert!((parse_css_safe_area_px("47px") - 47.0).abs() < 0.01);
+    assert!((parse_css_safe_area_px("59.5px") - 59.5).abs() < 0.01);
+    let zero_browser: SafeAreaInsets = parse_web_safe_area_css("0px", "0px", "0px", "0px");
+    assert_eq!(zero_browser, SafeAreaInsets::default());
+    assert_eq!(zero_browser.get_top(), 0.0);
+    let notched_browser: SafeAreaInsets = parse_web_safe_area_css("59px", "0px", "34px", "0px");
+    assert!((notched_browser.get_top() - 59.0).abs() < 0.01);
+    assert!((notched_browser.get_bottom() - 34.0).abs() < 0.01);
+    assert_eq!(notched_browser.get_left(), 0.0);
+    assert_eq!(notched_browser.get_right(), 0.0);
+}
+
+#[test]
 fn high_refresh_display_mode_selection_and_frame_pacing_have_no_60hz_cap() {
     let current: DisplayModeInfo = DisplayModeInfo::new(1, 1440, 3200, 60.0);
     let supported: [DisplayModeInfo; 5] = [
@@ -575,4 +599,339 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
     ));
     assert_eq!(app.read_clipboard().as_deref(), Some("Copyable Euv Text"));
     reset_reactive_runtime();
+}
+
+#[test]
+fn harmony_wearable_miniapp_quickapp_single_channel_and_simulated_profile_honesty() {
+    let harmony_phone: HarmonyPlatform = HarmonyPlatform::for_device_type(HarmonyDeviceType::Phone);
+    let harmony_caps: HostChannelCapabilities = harmony_phone.host_channel_capabilities();
+    assert!(harmony_caps.get_simulated_profile());
+    assert!(!harmony_caps.get_direct_gpu_verified_on_device());
+    let harmony_sel: HostChannelSelection =
+        harmony_phone.select_render_channel(Some(HostRenderChannel::GpuDirect));
+    assert!(harmony_sel.get_simulated_profile());
+    assert!(!harmony_sel.get_direct_gpu_verified_on_device());
+
+    let sw_profile: HarmonyDeviceProfile = HarmonyDeviceProfile::new(
+        HarmonyDeviceType::Watch,
+        466,
+        466,
+        2.0,
+        60.0,
+        HarmonyGraphicsApi::SoftwareBuffer,
+    );
+    let mut harmony_sw: HarmonyPlatform =
+        HarmonyPlatform::for_device_type(HarmonyDeviceType::Watch);
+    harmony_sw.set_profile(sw_profile);
+    let harmony_sw_caps: HostChannelCapabilities = harmony_sw.host_channel_capabilities();
+    assert!(harmony_sw_caps.is_single_channel());
+    assert_eq!(harmony_sw_caps.get_supported_channels().len(), 1);
+    assert!(!harmony_sw_caps.can_probe_alternate_channels());
+    assert!(harmony_sw_caps.probe_candidates().is_empty());
+    let harmony_sw_sel: HostChannelSelection =
+        harmony_sw.select_render_channel(Some(HostRenderChannel::GpuDirect));
+    assert_eq!(
+        harmony_sw_sel.get_selected(),
+        HostRenderChannel::SoftwareBuffer
+    );
+    assert!(harmony_sw_sel.get_single_channel_locked());
+    assert!(harmony_sw_sel.get_probing_disabled());
+
+    for vendor in [
+        WearableVendor::GarminConnectIq,
+        WearableVendor::AmazfitZeppOs,
+        WearableVendor::HyperOsVela,
+        WearableVendor::VivoBlueOsWatch,
+        WearableVendor::GenericWearable,
+    ] {
+        let watch: WearablePlatform = WearablePlatform::for_vendor(vendor);
+        let caps: HostChannelCapabilities = watch.host_channel_capabilities();
+        assert!(caps.is_single_channel());
+        assert!(!caps.can_probe_alternate_channels());
+        assert!(caps.probe_candidates().is_empty());
+        assert!(caps.get_simulated_profile());
+        assert!(!caps.get_direct_gpu_verified_on_device());
+        let sel: HostChannelSelection =
+            watch.select_render_channel(Some(HostRenderChannel::GpuDirect));
+        assert_eq!(sel.get_selected(), HostRenderChannel::SoftwareBuffer);
+        assert!(sel.get_single_channel_locked());
+        assert!(sel.get_probing_disabled());
+    }
+
+    let wear_os: WearablePlatform = WearablePlatform::for_vendor(WearableVendor::WearOs);
+    let wear_os_caps: HostChannelCapabilities = wear_os.host_channel_capabilities();
+    assert!(wear_os_caps.get_simulated_profile());
+    assert!(!wear_os_caps.get_direct_gpu_verified_on_device());
+
+    let wechat: MiniAppPlatform = MiniAppPlatform::for_vendor(MiniAppVendor::WeChat);
+    let wechat_caps: HostChannelCapabilities = wechat.host_channel_capabilities();
+    assert!(wechat_caps.is_single_channel());
+    assert!(!wechat_caps.can_probe_alternate_channels());
+    assert!(wechat_caps.probe_candidates().is_empty());
+    assert!(wechat_caps.get_simulated_profile());
+    assert!(!wechat_caps.get_direct_gpu_verified_on_device());
+    let wechat_sel: HostChannelSelection =
+        wechat.select_render_channel(Some(HostRenderChannel::WebGl2));
+    assert_eq!(wechat_sel.get_selected(), HostRenderChannel::Canvas2d);
+    assert!(wechat_sel.get_single_channel_locked());
+    assert!(wechat_sel.get_probing_disabled());
+
+    let quickapp: QuickAppPlatform = QuickAppPlatform::for_vendor(QuickAppVendor::Alliance);
+    let quickapp_caps: HostChannelCapabilities = quickapp.host_channel_capabilities();
+    assert!(quickapp_caps.is_single_channel());
+    assert!(!quickapp_caps.can_probe_alternate_channels());
+    assert!(quickapp_caps.probe_candidates().is_empty());
+    assert!(quickapp_caps.get_simulated_profile());
+    assert!(!quickapp_caps.get_direct_gpu_verified_on_device());
+
+    let forged_sim: HostChannelCapabilities = HostChannelCapabilities::from_host_declaration(
+        "mock-host",
+        vec![
+            HostRenderChannel::GpuDirect,
+            HostRenderChannel::SoftwareBuffer,
+        ],
+        HostRenderChannel::GpuDirect,
+        HostVisualEquivalenceGate::default(),
+        true,
+        true,
+    );
+    assert!(forged_sim.get_simulated_profile());
+    assert!(!forged_sim.get_direct_gpu_verified_on_device());
+    assert!(
+        !forged_sim
+            .select_channel(None)
+            .get_direct_gpu_verified_on_device()
+    );
+
+    let mut broken_blur_gate: HostVisualEquivalenceGate = HostVisualEquivalenceGate::default();
+    broken_blur_gate.set_blur_equivalent(false);
+    assert!(!broken_blur_gate.is_visually_equivalent());
+    let gated_caps: HostChannelCapabilities = HostChannelCapabilities::from_host_declaration(
+        "gated-host",
+        vec![
+            HostRenderChannel::GpuDirect,
+            HostRenderChannel::SoftwareBuffer,
+        ],
+        HostRenderChannel::GpuDirect,
+        broken_blur_gate,
+        false,
+        true,
+    );
+    assert!(!gated_caps.can_probe_alternate_channels());
+    assert!(gated_caps.probe_candidates().is_empty());
+    let gated_sel: HostChannelSelection =
+        gated_caps.select_channel(Some(HostRenderChannel::GpuDirect));
+    assert_eq!(gated_sel.get_selected(), HostRenderChannel::SoftwareBuffer);
+    assert!(!gated_sel.get_visual_equivalence_passed());
+    assert!(gated_sel.get_probing_disabled());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_shm_double_buffer_commit_damage_skip_and_fail_contract() {
+    struct MockCommit {
+        buffer: usize,
+        rects: Vec<(i32, i32, i32, i32)>,
+    }
+
+    struct MockWaylandOps {
+        next_handle: usize,
+        created_buffers: Vec<(i32, i32, i32, u32)>,
+        commits: Vec<MockCommit>,
+        release_ptrs: Vec<(usize, usize)>,
+        fail_next_commit: bool,
+        fail_next_dispatch: bool,
+        destroyed_count: usize,
+    }
+
+    impl WaylandShmCommitOps for MockWaylandOps {
+        fn create_pool_and_buffer(
+            &mut self,
+            desc: WaylandShmBufferDescriptor,
+        ) -> Result<(usize, usize), PlatformError> {
+            assert!(desc.get_fd() >= 0);
+            assert!(desc.get_size() > 0);
+            let pool: usize = self.next_handle;
+            let buffer: usize = self.next_handle + 1;
+            self.next_handle += 2;
+            self.created_buffers.push((
+                desc.get_width(),
+                desc.get_height(),
+                desc.get_stride(),
+                desc.get_format(),
+            ));
+            self.release_ptrs
+                .push((buffer, desc.get_release_flag_ptr()));
+            Ok((pool, buffer))
+        }
+
+        fn attach_damage_commit_flush(
+            &mut self,
+            buffer: usize,
+            damage_rects: &[(i32, i32, i32, i32)],
+        ) -> Result<(), PlatformError> {
+            if self.fail_next_commit {
+                self.fail_next_commit = false;
+                return Err(PlatformError::SurfaceError(
+                    "mock wayland flush failure".to_string(),
+                ));
+            }
+            self.commits.push(MockCommit {
+                buffer,
+                rects: damage_rects.to_vec(),
+            });
+            Ok(())
+        }
+
+        fn dispatch_pending(&mut self) -> Result<(), PlatformError> {
+            if self.fail_next_dispatch {
+                self.fail_next_dispatch = false;
+                return Err(PlatformError::SurfaceError(
+                    "mock wayland display error".to_string(),
+                ));
+            }
+            Ok(())
+        }
+
+        fn destroy_pool_and_buffer(&mut self, _pool: usize, _buffer: usize) {
+            self.destroyed_count += 1;
+        }
+    }
+
+    let mut ops: MockWaylandOps = MockWaylandOps {
+        next_handle: 100,
+        created_buffers: Vec::new(),
+        commits: Vec::new(),
+        release_ptrs: Vec::new(),
+        fail_next_commit: false,
+        fail_next_dispatch: false,
+        destroyed_count: 0,
+    };
+    let mut swapchain: WaylandShmSwapchain =
+        WaylandShmSwapchain::with_format(WL_SHM_FORMAT_XRGB8888);
+    let mut fb: Framebuffer = Framebuffer::allocate(64, 64);
+    fb.clear(Color::rgba(0x12, 0x34, 0x56, 0x80));
+
+    let empty_damage: DamageRegion = DamageRegion::default();
+    let skip_tel: LinuxPresentTelemetry = swapchain
+        .present_framebuffer(&fb, empty_damage, &mut ops)
+        .unwrap();
+    assert_eq!(
+        skip_tel.get_outcome(),
+        LinuxPresentOutcome::SkippedUnchanged
+    );
+    assert!(skip_tel.get_cpu_mirror_active());
+    assert_eq!(skip_tel.get_upload_bytes(), 0);
+    assert_eq!(skip_tel.get_dirty_rect_count(), 0);
+    assert_eq!(skip_tel.get_skipped_unchanged_frames(), 1);
+    assert!(ops.commits.is_empty());
+
+    let tel0: LinuxPresentTelemetry = swapchain
+        .present_framebuffer(&fb, DamageRegion::full(), &mut ops)
+        .unwrap();
+    assert_eq!(tel0.get_outcome(), LinuxPresentOutcome::Submitted);
+    assert_eq!(tel0.get_mode(), LinuxPresentationMode::WaylandShmSoftware);
+    assert!(tel0.get_cpu_mirror_active());
+    assert_eq!(tel0.get_committed_buffer_slot(), 0);
+    assert_eq!(tel0.get_upload_bytes(), 64 * 64 * 4);
+    assert_eq!(tel0.get_dirty_rect_count(), 1);
+    assert!(swapchain.is_slot_busy(0));
+    assert!(!swapchain.is_slot_busy(1));
+    let slot0_bytes: &[u8] = swapchain.slot_bytes(0).unwrap();
+    assert_eq!(&slot0_bytes[0..4], &[0x56, 0x34, 0x12, 0xFF]);
+    assert_eq!(ops.commits.len(), 1);
+    assert!(ops.commits[0].buffer != 0);
+    assert_eq!(ops.commits[0].rects, vec![(0, 0, 64, 64)]);
+
+    fb.clear(Color::rgba(0xAA, 0xBB, 0xCC, 0xFF));
+    let mut multi_damage: DamageRegion = DamageRegion::default();
+    multi_damage.add_rect(Rect::new(0.0, 0.0, 4.0, 4.0));
+    multi_damage.add_rect(Rect::new(48.0, 48.0, 4.0, 4.0));
+    let tel1: LinuxPresentTelemetry = swapchain
+        .present_framebuffer(&fb, multi_damage, &mut ops)
+        .unwrap();
+    assert_eq!(tel1.get_outcome(), LinuxPresentOutcome::Submitted);
+    assert_eq!(tel1.get_committed_buffer_slot(), 1);
+    assert_eq!(tel1.get_dirty_rect_count(), 2);
+    assert!(swapchain.is_slot_busy(0));
+    assert!(swapchain.is_slot_busy(1));
+    assert_eq!(ops.commits.len(), 2);
+    assert_ne!(ops.commits[0].buffer, ops.commits[1].buffer);
+    assert_eq!(ops.commits[1].rects, vec![(0, 0, 4, 4), (48, 48, 4, 4)]);
+
+    let busy_err: Result<LinuxPresentTelemetry, PlatformError> =
+        swapchain.present_framebuffer(&fb, DamageRegion::full(), &mut ops);
+    assert!(busy_err.is_err());
+
+    swapchain.release_slot(0);
+    assert!(!swapchain.is_slot_busy(0));
+    ops.fail_next_commit = true;
+    let flush_err: Result<LinuxPresentTelemetry, PlatformError> =
+        swapchain.present_framebuffer(&fb, DamageRegion::full(), &mut ops);
+    assert!(flush_err.is_err());
+    assert!(!swapchain.is_slot_busy(0));
+
+    let tel2: LinuxPresentTelemetry = swapchain
+        .present_framebuffer(&fb, multi_damage, &mut ops)
+        .unwrap();
+    assert_eq!(tel2.get_outcome(), LinuxPresentOutcome::Submitted);
+    assert_eq!(tel2.get_committed_buffer_slot(), 0);
+    assert_eq!(tel2.get_submitted_frames(), 3);
+
+    let mut missing_native: NativeWaylandShmTransport = NativeWaylandShmTransport::new(0, 0, 0, 4);
+    let mut swapchain_fail: WaylandShmSwapchain =
+        WaylandShmSwapchain::with_format(WL_SHM_FORMAT_ARGB8888);
+    let missing_err: Result<LinuxPresentTelemetry, PlatformError> =
+        swapchain_fail.present_framebuffer(&fb, DamageRegion::full(), &mut missing_native);
+    assert!(missing_err.is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_metal_direct_and_cpu_mirror_telemetry_contract() {
+    assert_eq!(
+        MacOsPlatform::select_presentation_path(RenderMode::Auto, true),
+        MacOsPresentationPath::GpuDirect
+    );
+    assert_eq!(
+        MacOsPlatform::select_presentation_path(RenderMode::Hardware, true),
+        MacOsPresentationPath::GpuDirect
+    );
+    assert_eq!(
+        MacOsPlatform::select_presentation_path(RenderMode::Software, true),
+        MacOsPresentationPath::SoftwareCgImage
+    );
+    assert_eq!(
+        MacOsPlatform::select_presentation_path(RenderMode::Auto, false),
+        MacOsPresentationPath::SoftwareCgImage
+    );
+
+    let driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+    assert_eq!(driver.backend(), GraphicsBackend::Metal);
+    assert_ne!(driver.get_device_handle(), 0);
+    assert_ne!(driver.get_pipeline_handle(), 0);
+
+    let plat: MacOsPlatform = MacOsPlatform::default();
+    assert!(plat.cpu_mirror_active(WindowId::new(999)));
+    assert!(plat.last_present_telemetry(WindowId::new(999)).is_none());
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_dxgi_direct_and_cpu_mirror_telemetry_contract() {
+    assert_eq!(
+        WindowsPlatform::select_presentation_path(RenderMode::Auto, true),
+        WindowsPresentationPath::GpuDirect
+    );
+    assert_eq!(
+        WindowsPlatform::select_presentation_path(RenderMode::Software, true),
+        WindowsPresentationPath::SoftwareGdi
+    );
+    assert_eq!(
+        WindowsPlatform::select_presentation_path(RenderMode::Auto, false),
+        WindowsPresentationPath::SoftwareGdi
+    );
+    let plat: WindowsPlatform = WindowsPlatform::default();
+    assert!(plat.cpu_mirror_active(WindowId::new(999)));
+    assert!(plat.last_present_telemetry(WindowId::new(999)).is_none());
 }

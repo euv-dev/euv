@@ -18,26 +18,10 @@ impl EuvImage {
         Self {
             asset,
             fit: MediaFit::Contain,
-            height_px: 160.0,
             caption: cap,
             tokens,
+            style: None,
         }
-    }
-
-    /// Overrides the viewport height in logical pixels.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder value.
-    /// - `f32` - Desired height in pixels.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated `EuvImage`.
-    #[must_use]
-    pub fn height(mut self, px: f32) -> Self {
-        self.set_height_px(px.max(48.0));
-        self
     }
 
     /// Sets the `MediaFit` scaling strategy.
@@ -75,7 +59,10 @@ impl EuvImage {
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let inner_radius: f32 = concentric_radius(g.get_radius_lg(), SPACE_MD);
-        let h_px: f32 = self.get_height_px();
+        let h_px: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+            Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
+            _ => 160.0,
+        };
         let format_lbl: String = self.get_asset().get_metadata().get_format_label().clone();
         let img_buf: ImageBuffer = self.get_asset().get_buffer().clone();
         let caption: String = if self.get_caption().is_empty() {
@@ -163,9 +150,9 @@ impl EuvSvgView {
     pub fn new(document: SvgDocument, label: String, tokens: ThemeTokens) -> Self {
         Self {
             document,
-            height_px: 160.0,
             label,
             tokens,
+            style: None,
         }
     }
 }
@@ -196,7 +183,10 @@ impl EuvSvgView {
         );
         let label: String = self.get_label().clone();
         let svg_buf: ImageBuffer = self.get_document().get_rasterized().clone();
-        let svg_h: f32 = self.get_height_px();
+        let svg_h: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+            Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
+            _ => 160.0,
+        };
         let svg_aspect: f32 =
             (svg_buf.get_width().max(1) as f32) / (svg_buf.get_height().max(1) as f32);
         let svg_fit_w: f32 = (svg_h * svg_aspect).round().max(48.0);
@@ -276,8 +266,8 @@ impl EuvGifPlayer {
     pub fn new(state: Signal<GifAnimation>, tokens: ThemeTokens) -> Self {
         Self {
             state,
-            height_px: 150.0,
             tokens,
+            style: None,
         }
     }
 }
@@ -301,7 +291,10 @@ impl EuvGifPlayer {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let sig: Signal<GifAnimation> = self.get_state();
-        let h_px: f32 = self.get_height_px();
+        let h_px: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+            Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
+            _ => 150.0,
+        };
         let build_gif_children = move || -> Vec<NodeId> {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
@@ -431,8 +424,8 @@ impl EuvLivePhoto {
     pub fn new(state: Signal<LivePhotoAsset>, tokens: ThemeTokens) -> Self {
         Self {
             state,
-            height_px: 150.0,
             tokens,
+            style: None,
         }
     }
 }
@@ -457,7 +450,10 @@ impl EuvLivePhoto {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let sig: Signal<LivePhotoAsset> = self.get_state();
-        let h_px: f32 = self.get_height_px();
+        let h_px: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+            Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
+            _ => 150.0,
+        };
         let gesture_sig: Signal<Option<GestureEvent>> = ctx.get_gesture();
         let border_pad: f32 = 2.0;
         let on_press_start = move |_: &UiEvent| {
@@ -724,8 +720,8 @@ impl EuvVideoPlayer {
     pub fn new(state: Signal<VideoTrack>, tokens: ThemeTokens) -> Self {
         Self {
             state,
-            height_px: 184.0,
             tokens,
+            style: None,
         }
     }
 }
@@ -749,7 +745,10 @@ impl EuvVideoPlayer {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let sig: Signal<VideoTrack> = self.get_state();
-        let h_px: f32 = self.get_height_px();
+        let h_px: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+            Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
+            _ => 184.0,
+        };
         let build_video_children = move || -> Vec<NodeId> {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();

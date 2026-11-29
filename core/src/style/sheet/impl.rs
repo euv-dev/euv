@@ -1093,6 +1093,210 @@ impl Style {
         self.get_mut_paint().set_stop_event_propagation(stop);
         self
     }
+
+    /// Merges all non-default layout, paint, and text properties from `overrides` onto `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base component or element style.
+    /// - `&Self` - Override style whose non-default fields replace base fields.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Combined style with overrides applied.
+    #[must_use]
+    pub fn merge_overrides(mut self, overrides: &Self) -> Self {
+        let def: Self = Self::default();
+        let ol: LayoutStyle = overrides.get_layout();
+        let dl: LayoutStyle = def.get_layout();
+        let ml: &mut LayoutStyle = self.get_mut_layout();
+        if ol.get_display() != dl.get_display() {
+            let _: &mut LayoutStyle = ml.set_display(ol.get_display());
+        }
+        if ol.get_position() != dl.get_position() {
+            let _: &mut LayoutStyle = ml.set_position(ol.get_position());
+        }
+        if ol.get_flex_direction() != dl.get_flex_direction() {
+            let _: &mut LayoutStyle = ml.set_flex_direction(ol.get_flex_direction());
+        }
+        if ol.get_flex_wrap() != dl.get_flex_wrap() {
+            let _: &mut LayoutStyle = ml.set_flex_wrap(ol.get_flex_wrap());
+        }
+        if ol.get_justify_content() != dl.get_justify_content() {
+            let _: &mut LayoutStyle = ml.set_justify_content(ol.get_justify_content());
+        }
+        if ol.get_align_items() != dl.get_align_items() {
+            let _: &mut LayoutStyle = ml.set_align_items(ol.get_align_items());
+        }
+        if ol.get_align_self() != dl.get_align_self() {
+            let _: &mut LayoutStyle = ml.set_align_self(ol.get_align_self());
+        }
+        if ol.get_overflow() != dl.get_overflow() {
+            let _: &mut LayoutStyle = ml.set_overflow(ol.get_overflow());
+        }
+        if ol.get_flex_basis() != dl.get_flex_basis() {
+            let _: &mut LayoutStyle = ml.set_flex_basis(ol.get_flex_basis());
+        }
+        if ol.get_width() != dl.get_width() {
+            let _: &mut LayoutStyle = ml.set_width(ol.get_width());
+        }
+        if ol.get_height() != dl.get_height() {
+            let _: &mut LayoutStyle = ml.set_height(ol.get_height());
+        }
+        if ol.get_min_width() != dl.get_min_width() {
+            let _: &mut LayoutStyle = ml.set_min_width(ol.get_min_width());
+        }
+        if ol.get_min_height() != dl.get_min_height() {
+            let _: &mut LayoutStyle = ml.set_min_height(ol.get_min_height());
+        }
+        if ol.get_max_width() != dl.get_max_width() {
+            let _: &mut LayoutStyle = ml.set_max_width(ol.get_max_width());
+        }
+        if ol.get_max_height() != dl.get_max_height() {
+            let _: &mut LayoutStyle = ml.set_max_height(ol.get_max_height());
+        }
+        if ol.get_flex_grow() != dl.get_flex_grow() {
+            let _: &mut LayoutStyle = ml.set_flex_grow(ol.get_flex_grow());
+        }
+        if ol.get_flex_shrink() != dl.get_flex_shrink() {
+            let _: &mut LayoutStyle = ml.set_flex_shrink(ol.get_flex_shrink());
+        }
+        if ol.get_margin() != dl.get_margin() {
+            let _: &mut LayoutStyle = ml.set_margin(ol.get_margin());
+        }
+        if ol.get_padding() != dl.get_padding() {
+            let _: &mut LayoutStyle = ml.set_padding(ol.get_padding());
+        }
+        if ol.get_row_gap() != dl.get_row_gap() {
+            let _: &mut LayoutStyle = ml.set_row_gap(ol.get_row_gap());
+        }
+        if ol.get_column_gap() != dl.get_column_gap() {
+            let _: &mut LayoutStyle = ml.set_column_gap(ol.get_column_gap());
+        }
+        if let Some(top) = ol.top_offset() {
+            let _: &mut LayoutStyle = ml.set_top(Some(top));
+        }
+        if let Some(right) = ol.right_offset() {
+            let _: &mut LayoutStyle = ml.set_right(Some(right));
+        }
+        if let Some(bottom) = ol.bottom_offset() {
+            let _: &mut LayoutStyle = ml.set_bottom(Some(bottom));
+        }
+        if let Some(left) = ol.left_offset() {
+            let _: &mut LayoutStyle = ml.set_left(Some(left));
+        }
+        if let Some(ratio) = ol.aspect_ratio_value() {
+            let _: &mut LayoutStyle = ml.set_aspect_ratio(Some(ratio));
+        }
+        if ol.get_z_index() != dl.get_z_index() {
+            let _: &mut LayoutStyle = ml.set_z_index(ol.get_z_index());
+        }
+        if ol.get_grid_columns() != dl.get_grid_columns() {
+            let _: &mut LayoutStyle = ml.set_grid_columns(ol.get_grid_columns());
+        }
+        let op: PaintStyle = overrides.get_paint();
+        let dp: PaintStyle = def.get_paint();
+        let mp: &mut PaintStyle = self.get_mut_paint();
+        if let Some(bg) = op.background_color() {
+            let _: &mut PaintStyle = mp.set_background(Some(bg));
+        }
+        if let Some(grad) = op.background_gradient() {
+            let _: &mut PaintStyle = mp.set_gradient(Some(grad));
+        }
+        if op.get_border() != dp.get_border() {
+            let _: &mut PaintStyle = mp.set_border(op.get_border());
+        }
+        if op.get_radius() != dp.get_radius() {
+            let _: &mut PaintStyle = mp.set_radius(op.get_radius());
+        }
+        if let Some(shadow) = op.box_shadow() {
+            let _: &mut PaintStyle = mp.set_shadow(Some(shadow));
+        }
+        if let Some(ring) = op.focus_ring_border() {
+            let _: &mut PaintStyle = mp.set_focus_ring(Some(ring));
+        }
+        if op.get_opacity() != dp.get_opacity() {
+            let _: &mut PaintStyle = mp.set_opacity(op.get_opacity());
+        }
+        if op.get_transform() != dp.get_transform() {
+            let _: &mut PaintStyle = mp.set_transform(op.get_transform());
+        }
+        if op.get_cursor() != dp.get_cursor() {
+            let _: &mut PaintStyle = mp.set_cursor(op.get_cursor());
+        }
+        if op.get_pointer_events() != dp.get_pointer_events() {
+            let _: &mut PaintStyle = mp.set_pointer_events(op.get_pointer_events());
+        }
+        if op.get_stop_scroll_propagation() != dp.get_stop_scroll_propagation() {
+            let _: &mut PaintStyle =
+                mp.set_stop_scroll_propagation(op.get_stop_scroll_propagation());
+        }
+        if op.get_stop_event_propagation() != dp.get_stop_event_propagation() {
+            let _: &mut PaintStyle = mp.set_stop_event_propagation(op.get_stop_event_propagation());
+        }
+        let ot: TextStyle = overrides.get_text();
+        let dt: TextStyle = def.get_text();
+        let mt: &mut TextStyle = self.get_mut_text();
+        if ot.get_family() != dt.get_family() {
+            let _: &mut TextStyle = mt.set_family(ot.get_family());
+        }
+        if ot.get_font_size() != dt.get_font_size() {
+            let _: &mut TextStyle = mt.set_font_size(ot.get_font_size());
+        }
+        if ot.get_weight() != dt.get_weight() {
+            let _: &mut TextStyle = mt.set_weight(ot.get_weight());
+        }
+        if ot.get_line_height() != dt.get_line_height() {
+            let _: &mut TextStyle = mt.set_line_height(ot.get_line_height());
+        }
+        if ot.get_letter_spacing() != dt.get_letter_spacing() {
+            let _: &mut TextStyle = mt.set_letter_spacing(ot.get_letter_spacing());
+        }
+        if ot.get_align() != dt.get_align() {
+            let _: &mut TextStyle = mt.set_align(ot.get_align());
+        }
+        if ot.get_overflow() != dt.get_overflow() {
+            let _: &mut TextStyle = mt.set_overflow(ot.get_overflow());
+        }
+        if ot.get_color() != dt.get_color() {
+            let _: &mut TextStyle = mt.set_color(ot.get_color());
+        }
+        if ot.get_italic() != dt.get_italic() {
+            let _: &mut TextStyle = mt.set_italic(ot.get_italic());
+        }
+        if ot.get_underline() != dt.get_underline() {
+            let _: &mut TextStyle = mt.set_underline(ot.get_underline());
+        }
+        if ot.get_strikethrough() != dt.get_strikethrough() {
+            let _: &mut TextStyle = mt.set_strikethrough(ot.get_strikethrough());
+        }
+        if let Some(mode) = ot.text_select_mode() {
+            let _: &mut TextStyle = mt.set_text_select(Some(mode));
+        }
+        if let Some(sel_color) = ot.selection_color() {
+            let _: &mut TextStyle = mt.set_selection_color(Some(sel_color));
+        }
+        self
+    }
+
+    /// Applies an optional override `Style` on top of `self` when present.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base style.
+    /// - `Option<Self>` - Optional override style.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Combined style if `overrides` is `Some`, otherwise `self`.
+    #[must_use]
+    #[inline(always)]
+    pub fn with_overrides(self, overrides: Option<Self>) -> Self {
+        match overrides {
+            Some(extra) => self.merge_overrides(&extra),
+            None => self,
+        }
+    }
 }
 
 /// Resolution helpers for `ResponsiveStyle`.

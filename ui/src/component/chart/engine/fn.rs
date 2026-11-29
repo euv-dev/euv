@@ -1663,6 +1663,7 @@ fn render_cartesian_subplots(
     }
     let mut line_stacks: HashMap<(String, usize), f32> = HashMap::new();
     let pal_len: usize = frame.palette.len().max(1);
+    let annotation_overlay: RefCell<DisplayList> = RefCell::new(DisplayList::default());
     for (s_i, s) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
@@ -1686,6 +1687,7 @@ fn render_cartesian_subplots(
             y_scale: &y_scales[y_idx],
             zoom,
             frame,
+            annotation_overlay: &annotation_overlay,
         };
         match s.get_data() {
             EuvChartSeriesData::Bar(b)
@@ -1754,6 +1756,8 @@ fn render_cartesian_subplots(
             input.backing_bg,
         );
     }
+    let mut overlay_dl: DisplayList = annotation_overlay.into_inner();
+    dl.get_mut_commands().append(overlay_dl.get_mut_commands());
     result.set_x_scales(x_scales);
     result.set_y_scales(y_scales);
     plot_rects.first().copied().unwrap_or(area)

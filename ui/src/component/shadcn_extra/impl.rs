@@ -903,10 +903,12 @@ impl EuvCommand {
                     placeholder: resolved_ph
                     tokens: init_tok
                 }
-                column {
+                scroll {
                     style: {
                         width: Length::Percent(100.0)
+                        max_height: Length::Px(360.0)
                         gap: CONTROL_INSET
+                        stop_scroll_propagation: true
                     }
                     bind_children: build_cmd_items
                 }

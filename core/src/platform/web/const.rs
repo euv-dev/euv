@@ -93,29 +93,88 @@ pub(crate) const WEB_GL2_UNIFORM_TEX: &str = "u_tex";
 /// Uniform name carrying the physical drawing-buffer size (`vec2`) in `WEB_GL2_BLIT_FRAG_SHADER`.
 pub(crate) const WEB_GL2_UNIFORM_VIEW: &str = "u_view";
 
-/// CSS pixel unit suffix stripped when parsing `getComputedStyle` inset strings.
-pub(crate) const WEB_CSS_PX_SUFFIX: &str = "px";
-
 /// Argument index key for single-argument `Reflect::construct` invocation.
 pub(crate) const WEB_REFLECT_ARG0_KEY: &str = "0";
 
 /// Inline style HTML attribute name.
 pub(crate) const WEB_ATTR_STYLE: &str = "style";
 
+/// DOM `id` attribute name used to deduplicate injected `<style>` elements.
+pub(crate) const WEB_ATTR_ID: &str = "id";
+
+/// HTML `<style>` tag name injected to suppress browser tap-highlight and focus-ring overlays.
+pub(crate) const WEB_STYLE_TAG: &str = "style";
+
+/// CSS selector locating the document `<head>` element without extra `web-sys` feature flags.
+pub(crate) const WEB_HEAD_SELECTOR: &str = "head";
+
+/// DOM id assigned to the injected zero-highlight browser reset stylesheet.
+pub(crate) const WEB_RESET_STYLE_ID: &str = "euv-web-reset";
+
+/// CSS rules suppressing full-canvas tap-highlight blue overlays, touch callouts, text selection, and focus outlines across Chrome, Safari, and Firefox.
+pub(crate) const WEB_RESET_STYLE_CSS: &str = "html,body,canvas{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;outline:none;}canvas:focus,canvas:focus-visible{outline:none;}";
+
 /// Tabindex HTML attribute name enabling keyboard focus on canvas.
 pub(crate) const WEB_ATTR_TABINDEX: &str = "tabindex";
 
-/// Default full-viewport body inline CSS eliminating scrollbars and borders.
-pub(crate) const WEB_BODY_STYLE: &str =
-    "margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:#09090b;";
+/// Default full-viewport body inline CSS eliminating scrollbars, tap highlights, and borders.
+pub(crate) const WEB_BODY_STYLE: &str = "margin:0;padding:0;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#09090b;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;outline:none;";
 
 /// Inline CSS prefix for the full-viewport 1:1 physical canvas surface.
 pub(crate) const WEB_CANVAS_STYLE_PREFIX: &str =
     "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;cursor:";
 
-/// Inline CSS suffix disabling browser touch panning and text selection on the canvas surface.
-pub(crate) const WEB_CANVAS_STYLE_SUFFIX: &str =
-    ";margin:0;touch-action:none;user-select:none;-webkit-user-select:none;";
+/// Inline CSS suffix disabling browser touch panning, tap-highlight overlays, callouts, and text selection on the active foreground canvas surface.
+pub(crate) const WEB_CANVAS_STYLE_SUFFIX: &str = ";margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:1;visibility:visible;opacity:1;pointer-events:auto;";
+
+/// Inline CSS style keeping a pre-warming standby `<canvas>` hidden underneath the active canvas until atomic frame-boundary handoff.
+pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
+
+/// HTML `data-euv-canvas-role` attribute name marking active vs standby presentation canvases.
+pub(crate) const WEB_ATTR_CANVAS_ROLE: &str = "data-euv-canvas-role";
+
+/// Role attribute value applied to the visible foreground `<canvas>`.
+pub(crate) const WEB_CANVAS_ROLE_ACTIVE: &str = "active";
+
+/// Role attribute value applied to a hidden pre-warming standby `<canvas>`.
+pub(crate) const WEB_CANVAS_ROLE_STANDBY: &str = "standby";
+
+/// Error message when WebGL2 direct GPU presentation is requested without a live WebGL2 direct pipeline.
+pub(crate) const ERR_WEB_GL2_DIRECT_MISSING: &str =
+    "WebGL2 direct GPU primitive pipeline unavailable on active canvas";
+
+/// Error message when a WebGL2 context cannot be acquired on a fresh independent canvas.
+pub(crate) const ERR_WEB_GL2_CONTEXT_MISSING: &str =
+    "failed to acquire independent webgl2 canvas rendering context";
+
+/// WebGL2 direct GPU primitive vertex shader (`#version 300 es`, `precision highp float`) drawing screen-space rectangles without CPU framebuffer upload.
+pub(crate) const WEB_GL2_DIRECT_VERT_SHADER: &str = "#version 300 es\n\
+precision highp float;\n\
+precision highp int;\n\
+uniform highp vec2 u_view;\n\
+uniform highp vec4 u_rect;\n\
+void main() {\n\
+    vec2 corner = vec2((gl_VertexID == 1 || gl_VertexID == 4 || gl_VertexID == 5) ? 1.0 : 0.0,\n\
+                       (gl_VertexID == 2 || gl_VertexID == 3 || gl_VertexID == 5) ? 1.0 : 0.0);\n\
+    vec2 px = u_rect.xy + corner * u_rect.zw;\n\
+    vec2 ndc = vec2((px.x / max(u_view.x, 1.0)) * 2.0 - 1.0, 1.0 - (px.y / max(u_view.y, 1.0)) * 2.0);\n\
+    gl_Position = vec4(ndc, 0.0, 1.0);\n\
+}\n";
+
+/// WebGL2 direct GPU primitive fragment shader (`#version 300 es`, `precision highp float`).
+pub(crate) const WEB_GL2_DIRECT_FRAG_SHADER: &str = "#version 300 es\n\
+precision highp float;\n\
+uniform highp vec4 u_color;\n\
+out highp vec4 out_color;\n\
+void main() {\n\
+    out_color = u_color;\n\
+}\n";
+
+/// Uniform name carrying the primitive bounds `[x, y, w, h]` in `WEB_GL2_DIRECT_VERT_SHADER`.
+pub(crate) const WEB_GL2_DIRECT_UNIFORM_RECT: &str = "u_rect";
+
+/// Uniform name carrying the normalized RGBA primitive color in `WEB_GL2_DIRECT_FRAG_SHADER`.
+pub(crate) const WEB_GL2_DIRECT_UNIFORM_COLOR: &str = "u_color";
 
 /// Default canvas tabindex value enabling keyboard focus.
 pub(crate) const WEB_ATTR_TABINDEX_ZERO: &str = "0";
@@ -171,8 +230,17 @@ pub(crate) const WEB_CURSOR_NS_RESIZE: &str = "ns-resize";
 /// DOM Element method name entering browser fullscreen.
 pub(crate) const WEB_METHOD_REQUEST_FULLSCREEN: &str = "requestFullscreen";
 
+/// WebKit-prefixed DOM Element method name entering browser fullscreen on Safari.
+pub(crate) const WEB_METHOD_WEBKIT_REQUEST_FULLSCREEN: &str = "webkitRequestFullscreen";
+
 /// DOM Document method name exiting browser fullscreen.
 pub(crate) const WEB_METHOD_EXIT_FULLSCREEN: &str = "exitFullscreen";
+
+/// WebKit-prefixed DOM Document method name exiting browser fullscreen on Safari.
+pub(crate) const WEB_METHOD_WEBKIT_EXIT_FULLSCREEN: &str = "webkitExitFullscreen";
+
+/// WebKit-prefixed DOM Document property reporting the active fullscreen element on Safari.
+pub(crate) const WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT: &str = "webkitFullscreenElement";
 
 /// DOM `devicemotion` window event name.
 pub(crate) const WEB_EVENT_DEVICE_MOTION: &str = "devicemotion";
@@ -236,3 +304,66 @@ pub(crate) const WEB_GRAVITY_LPF_ALPHA: f32 = 0.22;
 
 /// Minimum dot-product magnitude between orientation gravity and accelerometer gravity to auto-detect Safari vs W3C sign convention.
 pub(crate) const WEB_GRAVITY_SIGN_DOT_THRESHOLD: f32 = 12.0;
+
+/// DOM element ID for the reusable hidden CSS `env(safe-area-inset-*)` length probe.
+pub(crate) const WEB_SAFE_PROBE_ID: &str = "euv-safe-area-probe";
+
+/// HTML `div` tag name used for the hidden safe-area CSS probe element.
+pub(crate) const WEB_TAG_DIV: &str = "div";
+
+/// HTML `img` tag name used for browser-native async image decoding.
+pub(crate) const WEB_TAG_IMG: &str = "img";
+
+/// Inline CSS rule mapping `env(safe-area-inset-*)` onto real box `padding-*` lengths so every browser resolves exact pixel values.
+pub(crate) const WEB_SAFE_PROBE_STYLE: &str = "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);";
+
+/// CSS computed property name for top padding on the hidden safe-area probe.
+pub(crate) const WEB_CSS_PADDING_TOP: &str = "padding-top";
+
+/// CSS computed property name for right padding on the hidden safe-area probe.
+pub(crate) const WEB_CSS_PADDING_RIGHT: &str = "padding-right";
+
+/// CSS computed property name for bottom padding on the hidden safe-area probe.
+pub(crate) const WEB_CSS_PADDING_BOTTOM: &str = "padding-bottom";
+
+/// CSS computed property name for left padding on the hidden safe-area probe.
+pub(crate) const WEB_CSS_PADDING_LEFT: &str = "padding-left";
+
+/// DOM `HTMLImageElement.crossOrigin` property name.
+pub(crate) const WEB_PROP_CROSS_ORIGIN: &str = "crossOrigin";
+
+/// CORS anonymous attribute value enabling `<canvas>` pixel readback on cross-origin images.
+pub(crate) const WEB_CORS_ANONYMOUS: &str = "anonymous";
+
+/// DOM `HTMLImageElement.src` property name.
+pub(crate) const WEB_PROP_SRC: &str = "src";
+
+/// DOM `HTMLImageElement.naturalWidth` property name.
+pub(crate) const WEB_PROP_NATURAL_WIDTH: &str = "naturalWidth";
+
+/// DOM `HTMLImageElement.naturalHeight` property name.
+pub(crate) const WEB_PROP_NATURAL_HEIGHT: &str = "naturalHeight";
+
+/// DOM `CanvasRenderingContext2D.drawImage` method name.
+pub(crate) const WEB_METHOD_DRAW_IMAGE: &str = "drawImage";
+
+/// DOM `load` event name for image elements.
+pub(crate) const WEB_EVENT_LOAD: &str = "load";
+
+/// DOM `error` event name for image elements.
+pub(crate) const WEB_EVENT_ERROR: &str = "error";
+
+/// HTTP scheme prefix used to detect cross-origin image fetches.
+pub(crate) const WEB_SCHEME_HTTP: &str = "http://";
+
+/// HTTPS scheme prefix used to detect cross-origin image fetches.
+pub(crate) const WEB_SCHEME_HTTPS: &str = "https://";
+
+/// Maximum rasterized image dimension in pixels when decoding network images onto a 2D canvas.
+pub(crate) const WEB_IMAGE_MAX_DIM: u32 = 1024;
+
+/// Default fallback width in pixels for vector SVG images reporting zero intrinsic width.
+pub(crate) const WEB_SVG_FALLBACK_WIDTH: u32 = 120;
+
+/// Default fallback height in pixels for vector SVG images reporting zero intrinsic height.
+pub(crate) const WEB_SVG_FALLBACK_HEIGHT: u32 = 24;

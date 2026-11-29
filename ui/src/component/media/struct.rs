@@ -8,15 +8,14 @@ pub struct EuvImage {
     /// Visual box-fitting strategy (`Contain`, `Cover`, `Fill`, `ScaleDown`).
     #[get(type(copy))]
     pub(crate) fit: MediaFit,
-    /// Fixed viewport height in logical pixels.
-    #[get(type(copy))]
-    #[prop(default = 160.0)]
-    pub(crate) height_px: f32,
     /// Optional caption displayed below the image.
     pub(crate) caption: String,
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Native vector SVG viewer displaying a parsed and rasterized `SvgDocument`.
@@ -24,15 +23,14 @@ pub struct EuvImage {
 pub struct EuvSvgView {
     /// Parsed and rasterized SVG document.
     pub(crate) document: SvgDocument,
-    /// Display height in logical pixels.
-    #[get(type(copy))]
-    #[prop(default = 160.0)]
-    pub(crate) height_px: f32,
     /// Display label.
     pub(crate) label: String,
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Interactive multi-frame animated GIF player with Play/Pause and single-frame stepping.
@@ -41,13 +39,12 @@ pub struct EuvGifPlayer {
     /// Reactive GIF animation state signal.
     #[get(type(copy))]
     pub(crate) state: Signal<GifAnimation>,
-    /// Display height in logical pixels.
-    #[get(type(copy))]
-    #[prop(default = 150.0)]
-    pub(crate) height_px: f32,
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Interactive Apple/Android-style LIVE Photo viewer supporting press-and-hold and button-triggered motion bursts.
@@ -56,13 +53,12 @@ pub struct EuvLivePhoto {
     /// Reactive LIVE Photo asset signal.
     #[get(type(copy))]
     pub(crate) state: Signal<LivePhotoAsset>,
-    /// Display height in logical pixels.
-    #[get(type(copy))]
-    #[prop(default = 150.0)]
-    pub(crate) height_px: f32,
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Cross-platform interactive video player with timeline scrubbing, speed, mute, captions, and transport controls.
@@ -71,13 +67,12 @@ pub struct EuvVideoPlayer {
     /// Reactive video track signal.
     #[get(type(copy))]
     pub(crate) state: Signal<VideoTrack>,
-    /// Display height in logical pixels.
-    #[get(type(copy))]
-    #[prop(default = 184.0)]
-    pub(crate) height_px: f32,
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Studio audio player with a 48-bar reactive waveform visualizer, scrub slider, mute, and timecode readout.

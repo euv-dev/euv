@@ -197,22 +197,6 @@ impl EuvButton {
         self
     }
 
-    /// Sets an explicit minimum width in logical pixels for responsive wrapping rows.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source button.
-    /// - `f32` - Minimum button width in logical pixels.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated button.
-    #[must_use]
-    pub fn min_width(mut self, width: f32) -> Self {
-        self.set_min_width(Some(width.max(0.0)));
-        self
-    }
-
     /// Resolves `(background, foreground, border_color)` for a button variant and interaction state using contrast-safe `SurfaceColors`.
     ///
     /// # Arguments
@@ -418,11 +402,6 @@ impl EuvButton {
         } else if self.get_fill() {
             let _: &mut LayoutStyle = layout.set_flex_grow(1.0).set_flex_shrink(1.0);
         }
-        if let Some(mw) = self.get_min_width()
-            && mw > 0.0
-        {
-            let _: &mut LayoutStyle = layout.set_min_width(Length::Px(mw));
-        }
         let paint: &mut PaintStyle = style.get_mut_paint();
         let _: &mut PaintStyle = paint
             .set_radius(CornerRadius::all(radius.max(0.0)))
@@ -440,7 +419,7 @@ impl EuvButton {
             .set_font_size(font_sz)
             .set_weight(FontWeight::Medium)
             .set_color(text_col);
-        style
+        style.with_overrides(self.get_style())
     }
 
     /// Resolves the deterministic compiled `Style` for this button.

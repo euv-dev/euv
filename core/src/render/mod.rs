@@ -1,3 +1,4 @@
+mod adaptive;
 mod buffer;
 mod command;
 mod config;
@@ -8,11 +9,12 @@ mod hybrid;
 mod pipeline;
 mod ring;
 mod software;
+mod telemetry;
 mod terminal;
 
 pub use {
-    buffer::*, command::*, config::*, fallback::*, gpu::*, hardware::*, hybrid::*, pipeline::*,
-    ring::*, software::*, terminal::*,
+    adaptive::*, buffer::*, command::*, config::*, fallback::*, gpu::*, hardware::*, hybrid::*,
+    pipeline::*, ring::*, software::*, telemetry::*, terminal::*,
 };
 
 pub(crate) use buffer::{

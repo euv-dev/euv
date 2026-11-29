@@ -205,11 +205,33 @@
             "type": "string",
             "enum": [
               "measured",
+              "proxy",
+              "unobservable",
               "unmeasured",
               "unsupported",
               "not_applicable",
               "permission_denied",
               "insufficient_samples"
+            ]
+          },
+          "timing_source": {
+            "type": ["string", "null"],
+            "enum": [
+              "compositor_measured",
+              "submission_proxy",
+              "unobservable",
+              null
+            ]
+          },
+          "upload_strategy": {
+            "type": ["string", "null"],
+            "enum": [
+              "direct_gpu",
+              "multi_rect",
+              "merged_bbox",
+              "full_frame",
+              "none",
+              null
             ]
           },
           "window": {
@@ -356,6 +378,85 @@
           "description": {
             "type": ["string", "null"]
           }
+        }
+      }
+    },
+    "adaptive_router": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "active_candidate",
+        "recommended_candidate",
+        "switch_mode",
+        "handoff_stage",
+        "seamless_handoff_successes",
+        "handoff_aborts",
+        "fault_failovers"
+      ],
+      "properties": {
+        "active_candidate": {
+          "type": "string",
+          "enum": ["gpu_direct", "gpu_upload", "hybrid", "software", "terminal"]
+        },
+        "recommended_candidate": {
+          "type": "string",
+          "enum": ["gpu_direct", "gpu_upload", "hybrid", "software", "terminal"]
+        },
+        "switch_mode": {
+          "type": "string",
+          "enum": ["recommend_only", "auto_switch"]
+        },
+        "handoff_stage": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "warming_up",
+            "ready_for_boundary",
+            "awaiting_present_confirmation",
+            "committed",
+            "aborted"
+          ]
+        },
+        "seamless_handoff_successes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "handoff_aborts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fault_failovers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "probe_runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "probe_skips_no_headroom": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_hits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "recommendations_logged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_tagged_fault": {
+          "type": "boolean"
+        },
+        "last_fault_kind": {
+          "type": ["string", "null"],
+          "enum": [
+            "device_lost",
+            "surface_destroyed",
+            "driver_suspended",
+            "thermal_throttled",
+            null
+          ]
         }
       }
     }

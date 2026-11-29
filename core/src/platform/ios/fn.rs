@@ -486,3 +486,69 @@ pub(crate) fn uikit_set_display_link_paused(display_link: usize, paused: bool) {
         func(display_link as *mut c_void, sel, if paused { 1 } else { 0 });
     }
 }
+
+/// Returns `true` when compiled for an iOS / iPadOS Simulator target where hardware `MTLDrawable.presentedTime` is unobservable.
+///
+/// # Returns
+///
+/// - `bool` - `true` on `aarch64-apple-ios-sim` / `x86_64-apple-ios` simulator targets.
+#[must_use]
+pub const fn ios_is_simulator_target() -> bool {
+    cfg!(target_abi = "sim")
+}
+
+/// Converts a positive finite Apple `CFTimeInterval` timestamp in seconds into nanoseconds (`None` when `<= 0.0` or non-finite).
+///
+/// # Arguments
+///
+/// - `f64` - `CFTimeInterval` value in seconds from `CADisplayLink` or `MTLDrawable.presentedTime`.
+///
+/// # Returns
+///
+/// - `Option<u64>` - Nanosecond timestamp, or `None` when unobservable/unset.
+#[must_use]
+pub fn ios_cf_time_secs_to_ns(secs: f64) -> Option<u64> {
+    if secs.is_finite() && secs > 0.0 {
+        Some((secs * 1_000_000_000.0).round() as u64)
+    } else {
+        None
+    }
+}
+
+/// Converts a flat `DirectGpuFrameBatch` into ordered `GpuBatch` records ready for `NativeGpuDriver::submit_batches` onto `CAMetalLayer`.
+///
+/// # Arguments
+///
+/// - `&DirectGpuFrameBatch` - Compiled zero-CPU-mirror direct GPU frame batch.
+///
+/// # Returns
+///
+/// - `Vec<GpuBatch>` - Scissor-ordered GPU batches carrying packed 64-byte `GpuPrimitiveInstance` records.
+#[must_use]
+pub fn ios_direct_gpu_batches_from_frame(batch: &DirectGpuFrameBatch) -> Vec<GpuBatch> {
+    let mut out: Vec<GpuBatch> = Vec::with_capacity(batch.get_draw_ranges().len());
+    let all_prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+    for range in batch.get_draw_ranges().iter() {
+        let start: usize = range.get_base_instance() as usize;
+        let end: usize = start
+            .saturating_add(range.get_instance_count() as usize)
+            .min(all_prims.len());
+        if start >= end {
+            continue;
+        }
+        let mut gb: GpuBatch = GpuBatch::default();
+        gb.set_scissor(Rect::new(
+            range.get_scissor_x() as f32,
+            range.get_scissor_y() as f32,
+            range.get_scissor_w() as f32,
+            range.get_scissor_h() as f32,
+        ));
+        gb.set_scroll_offset([range.get_scroll_x(), range.get_scroll_y()]);
+        gb.set_texture_slot(range.get_texture_slot());
+        gb.set_layer_id(range.get_layer_id());
+        gb.get_mut_primitives()
+            .extend_from_slice(&all_prims[start..end]);
+        out.push(gb);
+    }
+    out
+}

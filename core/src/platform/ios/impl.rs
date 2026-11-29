@@ -1,5 +1,165 @@
 use super::*;
 
+/// `CADisplayLink` and `MTLDrawable.addPresentedHandler` telemetry helpers for `IosPresentTelemetry`.
+impl IosPresentTelemetry {
+    /// Creates an initialized iOS/iPadOS telemetry state with honest simulator observability tagging.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobilePresentPath` - Active initial presentation channel.
+    /// - `f32` - Active display refresh rate in Hertz (`60.0` or `120.0` ProMotion).
+    /// - `bool` - `true` when executing on iOS Simulator where hardware `presentedTime` is unobservable.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured iOS/iPadOS telemetry state.
+    #[must_use]
+    pub fn for_host(path: MobilePresentPath, refresh_hz: f32, is_simulator: bool) -> Self {
+        Self {
+            base: MobilePresentTelemetry::for_host(path, refresh_hz, is_simulator),
+            display_link_timestamp_ns: 0,
+            display_link_target_timestamp_ns: None,
+            metal_presented_time_ns: None,
+            metal_gpu_exec_us: 0,
+            is_simulator,
+            direct_gpu_frames: 0,
+            gpu_upload_frames: 0,
+            software_cg_frames: 0,
+        }
+    }
+
+    /// Records `CADisplayLink.timestamp` and `CADisplayLink.targetTimestamp` in seconds.
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - Actual `CADisplayLink.timestamp` in seconds.
+    /// - `f64` - Target `CADisplayLink.targetTimestamp` in seconds.
+    pub fn record_display_link_tick(&mut self, timestamp_secs: f64, target_timestamp_secs: f64) {
+        let cb_ns: u64 = ios_cf_time_secs_to_ns(timestamp_secs).unwrap_or(0);
+        let target_ns: Option<u64> = ios_cf_time_secs_to_ns(target_timestamp_secs);
+        self.set_display_link_timestamp_ns(cb_ns);
+        self.set_display_link_target_timestamp_ns(target_ns);
+        self.get_mut_base().record_vsync_callback(cb_ns, target_ns);
+    }
+
+    /// Records `MTLDrawable.presentedTime` from `addPresentedHandler:`, marking simulator or zero values unobservable.
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - `MTLDrawable.presentedTime` in seconds (`0.0` when unobservable).
+    pub fn record_metal_presented_time(&mut self, presented_time_secs: f64) {
+        let ns: Option<u64> = if self.get_is_simulator() {
+            None
+        } else {
+            ios_cf_time_secs_to_ns(presented_time_secs)
+        };
+        self.set_metal_presented_time_ns(ns);
+        self.get_mut_base().record_compositor_present_timestamp(ns);
+    }
+
+    /// Records a direct Metal drawable presentation (`cpu_mirror_active = false`, `upload_strategy = DirectGpu`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&DirectGpuFrameBatch` - Submitted direct Metal primitive batch.
+    /// - `u64` - Measured Metal GPU execution duration in microseconds.
+    /// - `Option<u64>` - Physical-device `MTLDrawable.presentedTime` in nanoseconds (`None` on simulator).
+    pub fn record_direct_metal_present(
+        &mut self,
+        batch: &DirectGpuFrameBatch,
+        gpu_exec_us: u64,
+        presented_ns: Option<u64>,
+    ) {
+        let effective_ns: Option<u64> = if self.get_is_simulator() {
+            None
+        } else {
+            presented_ns.filter(|ns: &u64| *ns > 0)
+        };
+        self.set_metal_gpu_exec_us(gpu_exec_us);
+        self.set_metal_presented_time_ns(effective_ns);
+        self.set_direct_gpu_frames(self.get_direct_gpu_frames().saturating_add(1));
+        self.get_mut_base().record_presented_frame(
+            MobilePresentPath::GpuDirect,
+            MobileUploadStrategy::DirectGpu,
+            batch.get_instance_upload_bytes() as u64,
+            batch.get_primitives().len() as u32,
+            batch.get_draw_ranges().len() as u32,
+            effective_ns,
+        );
+    }
+
+    /// Records a Metal texture-upload fallback presentation (`cpu_mirror_active = true`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&AdaptiveUploadPlan` - Selected multi-rect, merged-bbox, or full-frame upload plan.
+    /// - `Option<u64>` - Physical-device `MTLDrawable.presentedTime` in nanoseconds (`None` on simulator).
+    pub fn record_metal_upload_present(
+        &mut self,
+        plan: &AdaptiveUploadPlan,
+        presented_ns: Option<u64>,
+    ) {
+        let effective_ns: Option<u64> = if self.get_is_simulator() {
+            None
+        } else {
+            presented_ns.filter(|ns: &u64| *ns > 0)
+        };
+        self.set_metal_presented_time_ns(effective_ns);
+        self.set_gpu_upload_frames(self.get_gpu_upload_frames().saturating_add(1));
+        self.get_mut_base().record_presented_frame(
+            MobilePresentPath::GpuUpload,
+            plan.get_strategy(),
+            plan.get_total_upload_bytes() as u64,
+            0,
+            1,
+            effective_ns,
+        );
+    }
+
+    /// Records a CoreGraphics `CGImage` software fallback presentation (`cpu_mirror_active = true`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&AdaptiveUploadPlan` - Executed copy plan.
+    pub fn record_cg_software_present(&mut self, plan: &AdaptiveUploadPlan) {
+        self.set_software_cg_frames(self.get_software_cg_frames().saturating_add(1));
+        self.get_mut_base().record_presented_frame(
+            MobilePresentPath::Software,
+            plan.get_strategy(),
+            plan.get_total_upload_bytes() as u64,
+            0,
+            0,
+            None,
+        );
+    }
+
+    /// Records a Metal device/drawable fault and triggers immediate failover without blank frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobileSurfaceFault` - Observed Metal surface or device fault.
+    /// - `&mut MobileFailoverController` - Active iOS failover controller.
+    ///
+    /// # Returns
+    ///
+    /// - `MobileFailoverAction` - Deterministic failover action preserving the last valid frame.
+    pub fn record_fault_with_failover(
+        &mut self,
+        fault: MobileSurfaceFault,
+        failover: &mut MobileFailoverController,
+    ) -> MobileFailoverAction {
+        let prev_prevented: u64 = failover.get_blank_frames_prevented();
+        let action: MobileFailoverAction = failover.handle_fault(fault);
+        let prevented: bool = failover.get_blank_frames_prevented() > prev_prevented;
+        self.get_mut_base().record_fault(fault, prevented);
+        self.get_mut_base()
+            .set_active_path(failover.get_active_path());
+        self.get_mut_base()
+            .set_cpu_mirror_active(failover.cpu_mirror_active());
+        action
+    }
+}
+
 /// Default initialization detecting iPhone (`Ios`) vs iPad (`IpadOs`) at runtime via UIKit.
 impl Default for IosPlatform {
     /// Creates an initialized iOS / iPadOS UIKit platform backend.
@@ -8,6 +168,8 @@ impl Default for IosPlatform {
     ///
     /// - `Self` - Configured UIKit backend.
     fn default() -> Self {
+        let hz: f32 = ios_display_refresh_rate_hz();
+        let is_sim: bool = ios_is_simulator_target();
         Self {
             resolved_kind: ios_detect_platform_kind(),
             next_id: 1,
@@ -15,15 +177,156 @@ impl Default for IosPlatform {
             pending_events: Vec::new(),
             clipboard_cache: None,
             display_link: 0,
-            refresh_rate_hz: ios_display_refresh_rate_hz(),
+            refresh_rate_hz: hz,
             pump_paused: false,
             cached_color_space: 0,
+            present_telemetry: IosPresentTelemetry::for_host(
+                MobilePresentPath::GpuDirect,
+                hz,
+                is_sim,
+            ),
+            failover: MobileFailoverController::default(),
         }
     }
 }
 
 /// UIKit system event injection and display-link lifecycle helpers for `IosPlatform`.
 impl IosPlatform {
+    /// Encodes a `DirectGpuFrameBatch` directly onto the window's `CAMetalLayer` drawable via `NativeGpuDriver` with zero CPU mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Active UIKit window identifier.
+    /// - `&mut NativeGpuDriver` - Live Apple Metal GPU driver.
+    /// - `&DirectGpuFrameBatch` - Zero-CPU-mirror direct GPU primitive and atlas batch.
+    /// - `Color` - Surface clear color.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, PlatformError>` - `Ok(true)` when encoded directly onto `CAMetalDrawable`, `Ok(false)` when fallback is required.
+    pub fn present_direct_metal_batch(
+        &mut self,
+        id: WindowId,
+        driver: &mut NativeGpuDriver,
+        batch: &DirectGpuFrameBatch,
+        clear_color: Color,
+    ) -> Result<bool, PlatformError> {
+        let layer_ptr: usize = self
+            .get_windows()
+            .get(&id)
+            .map(IosWindowRecord::get_metal_layer)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if layer_ptr == 0 || driver.get_device_handle() == 0 || driver.get_pipeline_handle() == 0 {
+            let Self {
+                present_telemetry,
+                failover,
+                ..
+            } = self;
+            let _: MobileFailoverAction = present_telemetry
+                .record_fault_with_failover(MobileSurfaceFault::SurfaceLost, failover);
+            return Ok(false);
+        }
+        if driver.get_surface_layer_handle() != layer_ptr {
+            driver.attach_metal_layer(layer_ptr);
+        }
+        if let Some(glyph_atlas) = batch.glyph_r8_atlas_ref()
+            && glyph_atlas.get_width() > 0
+            && glyph_atlas.get_height() > 0
+        {
+            let _: bool = driver.upload_texture_dirty_rect(
+                GpuAtlasPixelFormat::R8Unorm,
+                0,
+                (glyph_atlas.get_width(), glyph_atlas.get_height()),
+                (0, 0, glyph_atlas.get_width(), glyph_atlas.get_height()),
+                glyph_atlas.get_pixels().as_slice(),
+                glyph_atlas.get_width() as usize,
+            );
+        }
+        if let Some(img_atlas) = batch.image_rgba8_atlas_ref()
+            && img_atlas.get_width() > 0
+            && img_atlas.get_height() > 0
+        {
+            let _: bool = driver.upload_texture_dirty_rect(
+                GpuAtlasPixelFormat::Rgba8Unorm,
+                2,
+                (img_atlas.get_width(), img_atlas.get_height()),
+                (0, 0, img_atlas.get_width(), img_atlas.get_height()),
+                img_atlas.get_pixels().as_slice(),
+                (img_atlas.get_width() as usize).saturating_mul(4),
+            );
+        }
+        let gpu_batches: Vec<GpuBatch> = ios_direct_gpu_batches_from_frame(batch);
+        let submit_res: Result<usize, PlatformError> = driver.submit_batches(
+            batch.get_viewport_width(),
+            batch.get_viewport_height(),
+            clear_color,
+            &gpu_batches,
+        );
+        if submit_res.is_err() {
+            let Self {
+                present_telemetry,
+                failover,
+                ..
+            } = self;
+            let _: MobileFailoverAction = present_telemetry
+                .record_fault_with_failover(MobileSurfaceFault::SubmitFailed, failover);
+            return Ok(false);
+        }
+        let presented_ns: u64 = driver.get_last_presented_time_ns();
+        let gpu_exec_us: u64 = driver.get_last_gpu_exec_ns() / 1_000;
+        self.get_mut_failover().mark_frame_presented();
+        self.get_mut_present_telemetry()
+            .record_direct_metal_present(
+                batch,
+                gpu_exec_us,
+                if presented_ns > 0 {
+                    Some(presented_ns)
+                } else {
+                    None
+                },
+            );
+        Ok(true)
+    }
+
+    /// Records `CADisplayLink` actual and target timestamps into iOS presentation telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - `CADisplayLink.timestamp` in seconds.
+    /// - `f64` - `CADisplayLink.targetTimestamp` in seconds.
+    pub fn record_display_link_timing(&mut self, timestamp_secs: f64, target_timestamp_secs: f64) {
+        self.get_mut_present_telemetry()
+            .record_display_link_tick(timestamp_secs, target_timestamp_secs);
+    }
+
+    /// Records `MTLDrawable.presentedTime` from `addPresentedHandler:` with simulator honesty.
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - `MTLDrawable.presentedTime` in seconds.
+    pub fn record_metal_presented_time(&mut self, presented_time_secs: f64) {
+        self.get_mut_present_telemetry()
+            .record_metal_presented_time(presented_time_secs);
+    }
+
+    /// Handles a Metal device/surface fault immediately without waiting for perf comparisons while preventing blank frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobileSurfaceFault` - Observed Metal fault category.
+    ///
+    /// # Returns
+    ///
+    /// - `MobileFailoverAction` - Deterministic failover instruction.
+    pub fn handle_metal_fault(&mut self, fault: MobileSurfaceFault) -> MobileFailoverAction {
+        let Self {
+            present_telemetry,
+            failover,
+            ..
+        } = self;
+        present_telemetry.record_fault_with_failover(fault, failover)
+    }
+
     /// Attaches a host `CADisplayLink*` pointer, unlocking ProMotion refresh range and automatic background pause.
     ///
     /// # Arguments

@@ -2,22 +2,6 @@ use super::*;
 
 /// Fluent builder helpers for `EuvMermaid`.
 impl EuvMermaid {
-    /// Sets the maximum inline scroll viewport height in logical pixels.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source Mermaid component.
-    /// - `f32` - Maximum viewport height in logical pixels.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated Mermaid component.
-    #[must_use]
-    pub fn max_height(mut self, height: f32) -> Self {
-        self.set_max_height(height);
-        self
-    }
-
     /// Registers a callback invoked when the user clicks Copy on the Mermaid diagram header.
     ///
     /// # Arguments
@@ -61,7 +45,7 @@ impl EuvMermaid {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             source,
-            max_height,
+            style,
             on_copy,
             ..
         } = self;
@@ -74,11 +58,9 @@ impl EuvMermaid {
         } else {
             Some(Rc::from(title_raw))
         };
-        let header_title_str: &str = header_title_rc.as_deref().unwrap_or(badge);
-        let inline_max_h: f32 = if *max_height > 0.0 {
-            *max_height
-        } else {
-            MERMAID_DEFAULT_MAX_HEIGHT
+        let inline_max_h: f32 = match style.map(|s: Style| s.get_layout().get_max_height()) {
+            Some(Length::Px(px)) if px > 0.0 => px,
+            _ => MERMAID_DEFAULT_MAX_HEIGHT,
         };
         let copied_sig: Signal<bool> = Signal::new(false);
         let fs_open: Signal<bool> = Signal::new(false);
@@ -640,18 +622,20 @@ impl EuvMermaid {
                                 { badge }
                             }
                         }
-                        text {
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                overflow: Overflow::Hidden
-                                text_overflow: TextOverflow::Ellipsis
-                                font_size: 12.0
-                                font_weight: FontWeight::SemiBold
-                                color: eva.get_foreground()
+                        if let Some(title_text) = header_title_rc.as_deref() {
+                            text {
+                                style: {
+                                    flex_grow: 1.0
+                                    flex_shrink: 1.0
+                                    min_width: Length::Px(0.0)
+                                    overflow: Overflow::Hidden
+                                    text_overflow: TextOverflow::Ellipsis
+                                    font_size: 12.0
+                                    font_weight: FontWeight::SemiBold
+                                    color: eva.get_foreground()
+                                }
+                                { title_text }
                             }
-                            { header_title_str }
                         }
                     }
                     row {

@@ -161,3 +161,236 @@ fn web_keyboard_modifier_text_input_gating_respects_ctrl_meta_and_ime() {
     assert!(!web_should_dispatch_text_input(true, none, "a"));
     assert!(!web_should_dispatch_text_input(false, none, "Enter"));
 }
+
+#[test]
+fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layout() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let mut cfg: AppConfig = AppConfig::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 800).set_render(RenderConfig::software());
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let fs_open: Signal<bool> = Signal::new(false);
+    let mut inline_node: NodeId = NodeId::default();
+    let mut portal_node: NodeId = NodeId::default();
+    let _: NodeId = app.mount(|| {
+        let ctx: Context = current_context();
+        bind_fullscreen_context(&ctx);
+        let root: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                }
+                view {
+                    node_ref: inline_node
+                    style: {
+                        width: Length::Px(420.0)
+                        height: Length::Px(240.0)
+                        background: tokens.get_palette().get_card()
+                    }
+                }
+                portal {
+                    node_ref: portal_node
+                    style: {
+                        position: Position::Fixed
+                        inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        width: Length::Percent(100.0)
+                        height: Length::Percent(100.0)
+                        z_index: Z_INDEX_FULLSCREEN
+                        display: Display::None
+                        pointer_events: PointerEvents::None
+                        background: tokens.get_palette().get_background()
+                    }
+                }
+            }
+        };
+        let handle: SceneHandle = ctx.get_scene().clone();
+        let prev: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect =
+                EuvOverlayStack::bind_signal(fs_open, "test-fullscreen", Z_INDEX_FULLSCREEN);
+            Effect::new(move || {
+                let open_now: bool = fs_open.get();
+                if open_now != prev.replace(open_now) {
+                    if open_now {
+                        if !acquired.replace(true) {
+                            enter_fullscreen();
+                        }
+                    } else if acquired.replace(false) {
+                        exit_fullscreen();
+                    }
+                }
+                handle.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(n) = tree.get_node_mut(inline_node) {
+                            n.get_mut_style().get_mut_layout().set_display(if open_now {
+                                Display::None
+                            } else {
+                                Display::Flex
+                            });
+                            tree.mark_dirty(inline_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(portal_node) {
+                            let st: &mut Style = n.get_mut_style();
+                            st.get_mut_layout().set_display(if open_now {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            });
+                            st.get_mut_paint().set_pointer_events(if open_now {
+                                PointerEvents::Auto
+                            } else {
+                                PointerEvents::None
+                            });
+                            tree.mark_dirty(portal_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, scope);
+            },
+            (),
+        );
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!fs_open.get_untracked());
+    assert!(!EuvOverlayStack::has_fullscreen());
+    assert!(!is_fullscreen_active());
+    let _: bool = fs_open.set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(fs_open.get_untracked());
+    assert!(EuvOverlayStack::has_fullscreen());
+    assert!(is_fullscreen_active());
+    assert!(app.is_immersive_fullscreen());
+    app.set_immersive_fullscreen(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!fs_open.get_untracked());
+    assert!(!EuvOverlayStack::has_fullscreen());
+    assert!(!is_fullscreen_active());
+    assert!(!app.is_immersive_fullscreen());
+    let (inline_disp, portal_disp, portal_pe): (Display, Display, PointerEvents) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let i_d: Display = tree
+                    .get_node(inline_node)
+                    .map(|n: &SceneNode| n.style_ref().get_layout().get_display())
+                    .unwrap_or(Display::None);
+                let p_d: Display = tree
+                    .get_node(portal_node)
+                    .map(|n: &SceneNode| n.style_ref().get_layout().get_display())
+                    .unwrap_or(Display::Flex);
+                let p_pe: PointerEvents = tree
+                    .get_node(portal_node)
+                    .map(|n: &SceneNode| n.style_ref().get_paint().get_pointer_events())
+                    .unwrap_or(PointerEvents::Auto);
+                (i_d, p_d, p_pe)
+            },
+            (Display::None, Display::Flex, PointerEvents::Auto),
+        );
+    assert_eq!(inline_disp, Display::Flex);
+    assert_eq!(portal_disp, Display::None);
+    assert_eq!(portal_pe, PointerEvents::None);
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    reset_reactive_runtime();
+}
+
+#[test]
+fn web_shell_and_core_css_suppress_tap_highlight_blue_overlay() {
+    let manifest_dir: &Path = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root: &Path = manifest_dir.parent().unwrap();
+    let build_web: String =
+        fs::read_to_string(repo_root.join("scripts/build/build-web.sh")).unwrap();
+    assert!(build_web.contains("-webkit-tap-highlight-color:transparent"));
+    assert!(build_web.contains("-webkit-touch-callout:none"));
+    assert!(build_web.contains("user-select:none"));
+    assert!(build_web.contains("canvas:focus,canvas:focus-visible{outline:none;}"));
+    let web_const: String =
+        fs::read_to_string(repo_root.join("core/src/platform/web/const.rs")).unwrap();
+    assert!(web_const.contains("-webkit-tap-highlight-color:transparent"));
+    assert!(web_const.contains("-webkit-touch-callout:none"));
+    assert!(web_const.contains("euv-web-reset"));
+    let web_fn: String = fs::read_to_string(repo_root.join("core/src/platform/web/fn.rs")).unwrap();
+    assert!(web_fn.contains("web_ensure_reset_stylesheet"));
+    assert!(web_fn.contains("WEB_CURSOR_DEFAULT"));
+    assert!(!web_fn.contains("{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_POINTER}"));
+}
+
+#[test]
+fn command_palette_modal_stays_within_viewport_bounds_without_overflow() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 390, 844, 2.0).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_cmd_palette_open().set_if_changed(true);
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(0.05).unwrap();
+    }
+    let dialog_bottom: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut max_bottom: f32 = 0.0;
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let is_dialog: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Dialog);
+                if is_dialog {
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    max_bottom = max_bottom.max(b.get_y() + b.get_height());
+                }
+            }
+            max_bottom
+        },
+        0.0,
+    );
+    assert!(dialog_bottom > 100.0);
+    assert!(dialog_bottom <= 844.0);
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    reset_reactive_runtime();
+}
+
+#[test]
+fn viewport_resize_flushes_effects_and_signals_redraw_immediately_without_input() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let (mut app, _state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1440, 900, 2.0).unwrap();
+    let f_desk: FrameStats = app.step_frame().unwrap();
+    let _: bool = take_frame_needed();
+    app.set_exact_physical_viewport(780, 1688, 2.0);
+    assert!(is_frame_needed());
+    assert_eq!(
+        app.get_context().get_breakpoint().get_untracked(),
+        Breakpoint::Compact
+    );
+    let f_mob: FrameStats = app.step_frame().unwrap();
+    assert_ne!(f_desk.get_frame_hash(), f_mob.get_frame_hash());
+    let _: bool = take_frame_needed();
+    app.set_exact_physical_viewport(2880, 1800, 2.0);
+    assert!(is_frame_needed());
+    assert_eq!(
+        app.get_context().get_breakpoint().get_untracked(),
+        Breakpoint::Expanded
+    );
+    let f_desk_back: FrameStats = app.step_frame().unwrap();
+    assert_ne!(f_mob.get_frame_hash(), f_desk_back.get_frame_hash());
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    reset_reactive_runtime();
+}

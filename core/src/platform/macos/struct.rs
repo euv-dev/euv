@@ -88,7 +88,39 @@ pub(crate) struct MacOsAutoreleasePoolGuard {
     pub(crate) pool: *mut c_void,
 }
 
-/// Native macOS window record storing direct Cocoa/AppKit/QuartzCore pointers.
+/// Explicit per-frame macOS presentation telemetry separating Metal direct draw from `CGImage` software fallback.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub struct MacOsPresentTelemetry {
+    /// Active presentation path (`GpuDirect` vs `SoftwareCgImage`).
+    #[get(type(copy))]
+    pub(crate) path: MacOsPresentationPath,
+    /// Explicit CPU-mirror telemetry flag (`false` for `GpuDirect`; `true` for `SoftwareCgImage`).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Timing source (`CompositorMeasured` via `MTLDrawable.presentedTime` vs `SubmissionProxy`).
+    #[get(type(copy))]
+    pub(crate) timing_source: MacOsPresentTimingSource,
+    /// Hardware presentation timestamp in nanoseconds reported by `MTLDrawable.addPresentedHandler:` (`0` when unavailable).
+    #[get(type(copy))]
+    pub(crate) presented_time_ns: u64,
+    /// Hardware GPU execution time in nanoseconds (`GPUEndTime - GPUStartTime`, `0` on software fallback).
+    #[get(type(copy))]
+    pub(crate) gpu_exec_ns: u64,
+    /// Framebuffer pixel bytes copied to `CGImage`/`CALayer` (`0` on `GpuDirect`).
+    #[get(type(copy))]
+    pub(crate) upload_bytes: u64,
+    /// Cumulative frames presented directly through `CAMetalLayer` / `CAMetalDrawable`.
+    #[get(type(copy))]
+    pub(crate) direct_gpu_frames: u64,
+    /// Cumulative frames presented through `CGImage` / `CALayer` software fallback.
+    #[get(type(copy))]
+    pub(crate) software_fallback_frames: u64,
+    /// Cumulative failed presentation attempts.
+    #[get(type(copy))]
+    pub(crate) failed_frames: u64,
+}
+
+/// Native macOS window record storing direct Cocoa/AppKit/QuartzCore pointers and Metal direct presentation state.
 #[derive(Clone, Data, Debug)]
 pub struct MacOsWindowRecord {
     /// Active window configuration.
@@ -111,6 +143,20 @@ pub struct MacOsWindowRecord {
     /// Last observed `NSScreen*` pointer used to detect monitor changes and refresh Hz live.
     #[get(type(copy))]
     pub(crate) last_screen_ptr: usize,
+    /// Active presentation path (`GpuDirect` on Metal or `SoftwareCgImage` fallback).
+    #[get(type(copy))]
+    pub(crate) presentation_path: MacOsPresentationPath,
+    /// Explicit CPU-mirror telemetry flag (`false` on Metal `GpuDirect`, `true` on `CGImage` software fallback).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Most recent macOS presentation telemetry snapshot.
+    #[get(type(copy))]
+    pub(crate) last_telemetry: MacOsPresentTelemetry,
+    /// Retained native Metal GPU driver attached directly to `metal_layer` for zero-CPU-mirror rendering.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) metal_driver: Option<Arc<Mutex<NativeGpuDriver>>>,
 }
 
 /// Direct macOS Cocoa / AppKit / CoreGraphics / Metal platform backend.

@@ -456,3 +456,59 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
     let _: FrameStats = app.step_frame().unwrap();
     assert!((read_scroll_offset(&app, outer).get_y() - 100.0).abs() <= 0.5);
 }
+
+#[test]
+fn keyboard_home_end_and_page_keys_scroll_container_when_no_input_focused() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sc: Rc<Cell<NodeId>> = Rc::clone(&scroll_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let scroll_id: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(480.0))
+                .height(Length::Px(320.0)),
+        );
+        let tall_child: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(480.0))
+                .height(Length::Px(1200.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(scroll_id, tall_child);
+        sc.set(scroll_id);
+        scroll_id
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let scroll_id: NodeId = scroll_cell.get();
+    let wid: WindowId = app.get_window_state().get_id();
+    let none_mods: Modifiers = Modifiers::default();
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::PageDown, none_mods, false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let after_pgdn: f32 = read_scroll_offset(&app, scroll_id).get_y();
+    assert!(after_pgdn > 200.0);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::End, none_mods, false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let at_end: f32 = read_scroll_offset(&app, scroll_id).get_y();
+    assert!(at_end > after_pgdn);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Home, none_mods, false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let at_home: f32 = read_scroll_offset(&app, scroll_id).get_y();
+    assert!(at_home.abs() <= 0.5);
+    reset_reactive_runtime();
+}

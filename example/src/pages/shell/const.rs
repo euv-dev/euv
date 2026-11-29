@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) const TOPBAR_CONTROL_SIZE: f32 = SHELL_TOPBAR_CONTROL_HEIGHT;
-pub(crate) const TOPBAR_ICON_SIZE: f32 = 15.0;
+pub(crate) const TOPBAR_ICON_SIZE: f32 = 17.0;
 pub(crate) const SYS_EVENTS_LOG_LIMIT: usize = 8;
 pub(crate) const CMD_ITEM_TOGGLE_MODE: &str = "Toggle Dark / Light Mode";
 pub(crate) const CMD_PLACEHOLDER: &str = "Type a route or action...";

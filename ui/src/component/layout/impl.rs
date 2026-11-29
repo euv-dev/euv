@@ -1,5 +1,54 @@
 use super::*;
 
+/// Breakpoint classification helpers for `EuvShellLayoutMode`.
+impl EuvShellLayoutMode {
+    /// Classifies a logical viewport width into `Desktop` (`>= 960px`) or `Mobile` (`< 960px`).
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Logical viewport width in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Matching `EuvShellLayoutMode`.
+    #[must_use]
+    pub fn from_viewport_width(width: f32) -> Self {
+        if width.is_finite() && width >= DESKTOP_LAYOUT_BREAKPOINT {
+            Self::Desktop
+        } else {
+            Self::Mobile
+        }
+    }
+
+    /// Returns `true` when the layout mode is Desktop / PC (`>= 960px`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Layout mode value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `Desktop`.
+    #[must_use]
+    pub fn is_desktop(self) -> bool {
+        self == Self::Desktop
+    }
+
+    /// Returns `true` when the layout mode is Mobile (`< 960px`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Layout mode value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `Mobile`.
+    #[must_use]
+    pub fn is_mobile(self) -> bool {
+        self == Self::Mobile
+    }
+}
+
 /// Hysteresis state machine helpers for `ChromeScrollAutoHideState`.
 impl ChromeScrollAutoHideState {
     /// Seeds or resets hysteresis tracking for `node` at vertical offset `scroll_y`.
@@ -288,7 +337,7 @@ impl EuvAppShell {
         self
     }
 
-    /// Attaches a persistent bottom navigation bar, switching the shell into Twitter/X-style bottom-nav layout.
+    /// Attaches a mobile bottom navigation bar displayed exclusively on Mobile (`< 960px`) and hidden with zero bottom reservation on Desktop (`>= 960px`).
     ///
     /// # Arguments
     ///
@@ -450,7 +499,7 @@ impl EuvAppShell {
         self
     }
 
-    /// Registers an explicit click handler overriding the default brand click action (by default clicking the brand opens the left sidebar drawer).
+    /// Registers an explicit click handler overriding the default brand click action (by default clicking the brand opens the mobile drawer on Mobile).
     ///
     /// # Arguments
     ///
@@ -466,6 +515,40 @@ impl EuvAppShell {
         F: Fn(&UiEvent) + 'static,
     {
         self.set_on_brand_click(Some(Rc::new(handler)));
+        self
+    }
+
+    /// Binds an external reactive signal controlling and observing the Mobile overlay drawer open state.
+    ///
+    /// Entering Desktop (`>= 960px`) or Fullscreen automatically resets the signal to `false`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `Signal<bool>` - Reactive Mobile drawer open-state signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn drawer_open(mut self, open: Signal<bool>) -> Self {
+        self.set_drawer_open(Some(open));
+        self
+    }
+
+    /// Binds a reactive output signal synchronized with the shell's active `EuvShellLayoutMode` (`Desktop` >= 960px, `Mobile` < 960px).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `Signal<EuvShellLayoutMode>` - Reactive layout mode signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn layout_mode(mut self, mode: Signal<EuvShellLayoutMode>) -> Self {
+        self.set_layout_mode(Some(mode));
         self
     }
 
@@ -784,6 +867,8 @@ impl EuvAppShell {
             auto_hide_chrome_signal,
             brand_url,
             on_brand_click,
+            drawer_open,
+            layout_mode,
             ..
         } = self;
         let sidebar: NodeId = *sidebar;
@@ -800,6 +885,16 @@ impl EuvAppShell {
         let auto_hide_chrome_signal: Option<Signal<bool>> = *auto_hide_chrome_signal;
         let brand_url_opt: Option<String> = brand_url.clone();
         let on_brand_click_opt: Option<ShellBrandClickHandler> = on_brand_click.clone();
+        let drawer_open_opt: Option<Signal<bool>> = *drawer_open;
+        let layout_mode_opt: Option<Signal<EuvShellLayoutMode>> = *layout_mode;
+        let brand_owned: String = brand.clone();
+        let init_vp: Size = vp_sig.get_untracked();
+        let init_mode: EuvShellLayoutMode =
+            EuvShellLayoutMode::from_viewport_width(init_vp.get_width());
+        let init_desktop: bool = init_mode.is_desktop();
+        if let Some(mode_sig) = layout_mode_opt {
+            let _: bool = mode_sig.set_if_changed(init_mode);
+        }
         let auto_hide_capable: bool = auto_hide_enabled || auto_hide_chrome_signal.is_some();
         let mount_fps_pills: bool = show_fps || show_fps_signal.is_some();
         let init_show_fps: bool =
@@ -834,7 +929,10 @@ impl EuvAppShell {
             .next()
             .map(|c: char| c.to_ascii_uppercase().to_string())
             .unwrap_or_else(|| SHELL_DEFAULT_INITIAL.to_string());
-        let menu_open: Signal<bool> = Signal::new(false);
+        let menu_open: Signal<bool> = drawer_open_opt.unwrap_or_else(|| Signal::new(false));
+        if init_desktop {
+            let _: bool = menu_open.set_if_changed(false);
+        }
         let drawer_expanded: Signal<bool> = Signal::new(false);
         let chrome_hidden: Signal<bool> = Signal::new(false);
         let scroll_hide_state: Rc<Cell<ChromeScrollAutoHideState>> =
@@ -851,13 +949,14 @@ impl EuvAppShell {
         let mut top_title_txt: NodeId = NodeId::default();
         let mut body_row: NodeId = NodeId::default();
         let mut nav_rail: NodeId = NodeId::default();
-        let mut nav_brand_row: NodeId = NodeId::default();
-        let mut nav_brand_txt: NodeId = NodeId::default();
         let mut nav_divider: NodeId = NodeId::default();
         let mut content_column: NodeId = NodeId::default();
         let mut desktop_top_chrome: NodeId = NodeId::default();
         let mut desktop_top_bar: NodeId = NodeId::default();
         let mut desktop_top_divider: NodeId = NodeId::default();
+        let mut desktop_brand_row: NodeId = NodeId::default();
+        let mut desktop_brand_txt: NodeId = NodeId::default();
+        let mut desktop_crumb_sep: NodeId = NodeId::default();
         let mut crumb_txt: NodeId = NodeId::default();
         let mut main_area: NodeId = NodeId::default();
         let mut bottom_bar_host: NodeId = NodeId::default();
@@ -951,7 +1050,7 @@ impl EuvAppShell {
         };
         let mut desktop_fps_dot: Option<NodeId> = None;
         let mut desktop_fps_txt: Option<NodeId> = None;
-        let desktop_fps_pill: Option<NodeId> = if mount_fps_pills && !has_bottom_nav {
+        let desktop_fps_pill: Option<NodeId> = if mount_fps_pills {
             let mut dot_node: NodeId = NodeId::default();
             let mut txt_node: NodeId = NodeId::default();
             let fps_text_desk = move || -> String {
@@ -1045,12 +1144,12 @@ impl EuvAppShell {
                 let _: bool = menu_open.set_if_changed(false);
             }
         };
-        let nav_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt;
-        let nav_brand_url: Option<String> = brand_url_opt;
+        let desktop_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt;
+        let desktop_brand_url: Option<String> = brand_url_opt;
         let mut euv_brand_badges: Vec<NodeId> = Vec::with_capacity(3);
         let mut initial_brand_badges: Vec<(NodeId, NodeId)> = Vec::with_capacity(3);
-        let top_brand_badge: Option<NodeId> = if has_bottom_nav {
-            let badge_a11y: &str = if has_custom_brand_action {
+        let top_brand_badge: Option<NodeId> = {
+            let badge_a11y: &str = if show_menu_btn {
                 SHELL_BRAND_A11Y_LABEL
             } else {
                 SHELL_MENU_LABEL
@@ -1063,15 +1162,13 @@ impl EuvAppShell {
                 euv_brand_badges.push(badge_id);
             }
             Some(badge_id)
-        } else {
-            None
         };
-        let (nav_brand_badge, nav_badge_txt_opt): (NodeId, Option<NodeId>) =
+        let (desktop_brand_badge, desktop_badge_txt_opt): (NodeId, Option<NodeId>) =
             Self::mount_brand_logo(&brand_initial, init_tok, None);
-        if let Some(tid) = nav_badge_txt_opt {
-            initial_brand_badges.push((nav_brand_badge, tid));
+        if let Some(tid) = desktop_badge_txt_opt {
+            initial_brand_badges.push((desktop_brand_badge, tid));
         } else {
-            euv_brand_badges.push(nav_brand_badge);
+            euv_brand_badges.push(desktop_brand_badge);
         }
         let (drawer_brand_badge, drawer_badge_txt_opt): (NodeId, Option<NodeId>) =
             Self::mount_brand_logo(&brand_initial, init_tok, None);
@@ -1090,7 +1187,7 @@ impl EuvAppShell {
                 }
             }
         };
-        let nav_brand_cursor: CursorIcon = if has_custom_brand_action {
+        let desktop_brand_cursor: CursorIcon = if has_custom_brand_action {
             CursorIcon::Pointer
         } else {
             CursorIcon::Default
@@ -1106,6 +1203,7 @@ impl EuvAppShell {
                 column {
                     node_ref: top_bar_chrome
                     style: {
+                        display: if init_desktop { Display::None } else { Display::Flex }
                         width: Length::Percent(100.0)
                         flex_shrink: 0.0
                         overflow: Overflow::Hidden
@@ -1201,6 +1299,105 @@ impl EuvAppShell {
                         }
                     }
                 }
+                column {
+                    node_ref: desktop_top_chrome
+                    style: {
+                        display: if init_desktop { Display::Flex } else { Display::None }
+                        width: Length::Percent(100.0)
+                        flex_shrink: 0.0
+                        overflow: Overflow::Hidden
+                        z_index: Z_INDEX_CHROME
+                    }
+                    row {
+                        node_ref: desktop_top_bar
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(SHELL_DESKTOP_HEADER_HEIGHT)
+                            justify: JustifyContent::SpaceBetween
+                            align: AlignItems::Center
+                            gap: SPACE_MD
+                            padding: Edges::symmetric(0.0, SPACE_MD)
+                            background: p.get_card()
+                            overflow: Overflow::Hidden
+                        }
+                        row {
+                            style: {
+                                flex_grow: 1.0
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                align: AlignItems::Center
+                                gap: SPACE_SM
+                                overflow: Overflow::Hidden
+                            }
+                            row {
+                                node_ref: desktop_brand_row
+                                style: {
+                                    flex_shrink: 0.0
+                                    align: AlignItems::Center
+                                    gap: SPACE_SM
+                                    cursor: desktop_brand_cursor
+                                }
+                                { desktop_brand_badge }
+                                text {
+                                    node_ref: desktop_brand_txt
+                                    style: {
+                                        font_size: 15.0
+                                        font_weight: FontWeight::Bold
+                                        color: p.get_foreground()
+                                    }
+                                    { brand.clone() }
+                                }
+                            }
+                            text {
+                                node_ref: desktop_crumb_sep
+                                style: {
+                                    display: Display::None
+                                    flex_shrink: 0.0
+                                    font_size: 13.0
+                                    font_weight: FontWeight::Normal
+                                    color: p.get_muted_foreground()
+                                }
+                                { SHELL_BREADCRUMB_SEP }
+                            }
+                            text {
+                                node_ref: crumb_txt
+                                style: {
+                                    display: Display::None
+                                    flex_grow: 1.0
+                                    flex_shrink: 1.0
+                                    min_width: Length::Px(0.0)
+                                    font_size: 13.0
+                                    font_weight: FontWeight::Medium
+                                    color: p.get_muted_foreground()
+                                    overflow: Overflow::Hidden
+                                    text_overflow: TextOverflow::Ellipsis
+                                }
+                                { String::new() }
+                            }
+                        }
+                        row {
+                            style: {
+                                flex_shrink: 0.0
+                                align: AlignItems::Center
+                                gap: SPACE_SM
+                            }
+                            if let Some(fps_d) = desktop_fps_pill {
+                                { fps_d }
+                            }
+                            if let Some(actions_node) = top_bar_actions {
+                                { actions_node }
+                            }
+                        }
+                    }
+                    view {
+                        node_ref: desktop_top_divider
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(div_h)
+                            background: p.get_border()
+                        }
+                    }
+                }
                 row {
                     node_ref: body_row
                     style: {
@@ -1213,43 +1410,24 @@ impl EuvAppShell {
                         node_ref: nav_rail
                         style: {
                             Style::default().column()
-                            width: Length::Px(NAV_SIDEBAR_WIDTH)
+                            display: if init_desktop { Display::Flex } else { Display::None }
+                            width: Length::Px(SHELL_DESKTOP_SIDEBAR_WIDTH)
                             height: Length::Percent(100.0)
                             min_height: Length::Px(0.0)
-                            flex_shrink: 1.0
+                            flex_shrink: 0.0
                             overflow: Overflow::Scroll
                             gap: SPACE_MD
                             background: p.get_card()
-                            stop_scroll_propagation: true
                             z_index: Z_INDEX_CHROME
-                        }
-                        row {
-                            node_ref: nav_brand_row
-                            style: {
-                                width: Length::Percent(100.0)
-                                flex_shrink: 0.0
-                                align: AlignItems::Center
-                                gap: SPACE_SM
-                                padding: Edges::new(0.0, 0.0, SPACE_XS, 0.0)
-                                cursor: nav_brand_cursor
-                            }
-                            { nav_brand_badge }
-                            text {
-                                node_ref: nav_brand_txt
-                                style: {
-                                    font_size: 14.5
-                                    font_weight: FontWeight::Bold
-                                    color: p.get_foreground()
-                                }
-                                { brand.clone() }
-                            }
                         }
                     }
                     view {
                         node_ref: nav_divider
                         style: {
+                            display: if init_desktop { Display::Flex } else { Display::None }
                             width: Length::Px(div_h)
                             height: Length::Percent(100.0)
+                            flex_shrink: 0.0
                             background: p.get_border()
                         }
                     }
@@ -1257,57 +1435,10 @@ impl EuvAppShell {
                         node_ref: content_column
                         style: {
                             flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
                             height: Length::Percent(100.0)
                             overflow: Overflow::Hidden
-                        }
-                        column {
-                            node_ref: desktop_top_chrome
-                            style: {
-                                width: Length::Percent(100.0)
-                                flex_shrink: 0.0
-                                overflow: Overflow::Hidden
-                                z_index: Z_INDEX_CHROME
-                            }
-                            row {
-                                node_ref: desktop_top_bar
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    height: Length::Px(SHELL_DESKTOP_HEADER_HEIGHT)
-                                    justify: JustifyContent::SpaceBetween
-                                    align: AlignItems::Center
-                                    padding: Edges::symmetric(0.0, SPACE_MD)
-                                    background: p.get_card()
-                                }
-                                text {
-                                    node_ref: crumb_txt
-                                    style: {
-                                        font_size: 13.0
-                                        font_weight: FontWeight::Medium
-                                        color: p.get_muted_foreground()
-                                    }
-                                    { brand.clone() }
-                                }
-                                row {
-                                    style: {
-                                        align: AlignItems::Center
-                                        gap: SPACE_SM
-                                    }
-                                    if let Some(fps_d) = desktop_fps_pill {
-                                        { fps_d }
-                                    }
-                                    if let Some(actions_node) = top_bar_actions {
-                                        { actions_node }
-                                    }
-                                }
-                            }
-                            view {
-                                node_ref: desktop_top_divider
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    height: Length::Px(div_h)
-                                    background: p.get_border()
-                                }
-                            }
                         }
                         scroll {
                             node_ref: main_area
@@ -1316,6 +1447,7 @@ impl EuvAppShell {
                                 flex_grow: 1.0
                                 width: Length::Percent(100.0)
                                 height: Length::Percent(100.0)
+                                min_width: Length::Px(0.0)
                                 align: AlignItems::Center
                                 overflow: if has_managed_outlet { Overflow::Hidden } else { Overflow::Scroll }
                                 gap: if has_managed_outlet { 0.0 } else { SPACE_LG }
@@ -1327,7 +1459,7 @@ impl EuvAppShell {
                 row {
                     node_ref: bottom_bar_host
                     style: {
-                        display: if has_bottom_nav { Display::Flex } else { Display::None }
+                        display: if has_bottom_nav && !init_desktop { Display::Flex } else { Display::None }
                         position: Position::Fixed
                         inset: (None, None, Some(SHELL_BOTTOM_NAV_FLOAT_COMPACT), Some(SHELL_BOTTOM_NAV_SIDE_MARGIN))
                         width: Length::Px(340.0)
@@ -1434,10 +1566,10 @@ impl EuvAppShell {
             }
         };
         if has_custom_brand_action {
-            ctx.on_click(nav_brand_row, move |ev: &UiEvent| {
-                if let Some(cb) = nav_brand_cb.as_ref() {
+            ctx.on_click(desktop_brand_row, move |ev: &UiEvent| {
+                if let Some(cb) = desktop_brand_cb.as_ref() {
                     cb(ev);
-                } else if let Some(url) = nav_brand_url.as_ref() {
+                } else if let Some(url) = desktop_brand_url.as_ref() {
                     let _: bool = dispatch_native_action(SHELL_OPEN_URL_ACTION, url.as_str(), "");
                 }
             });
@@ -1660,6 +1792,8 @@ impl EuvAppShell {
         let handle_state: SceneHandle = handle.clone();
         let drawer_da_close: Rc<Cell<bool>> = drawer_drag_active.clone();
         let drawer_dm_close: Rc<Cell<bool>> = drawer_drag_moved.clone();
+        let drawer_da_layout: Rc<Cell<bool>> = drawer_drag_active.clone();
+        let drawer_dm_layout: Rc<Cell<bool>> = drawer_drag_moved.clone();
         let drawer_da_state: Rc<Cell<bool>> = drawer_drag_active;
         let drawer_dm_state: Rc<Cell<bool>> = drawer_drag_moved;
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -1758,15 +1892,11 @@ impl EuvAppShell {
                 });
             }
             if let Some(crumb_sig) = breadcrumb {
-                let target_title_node: NodeId = if has_bottom_nav {
-                    top_title_txt
-                } else {
-                    crumb_txt
-                };
                 let scene_crumb_hook: SceneHandle = handle.clone();
                 let hooked_for_crumb: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
                 let obs_for_crumb: ChromeScrollObserver = scroll_observer.clone();
-                let _: Effect = handle_crumb.bind_text(target_title_node, move || {
+                let brand_for_crumb: String = brand_owned;
+                let _: Effect = Effect::new(move || {
                     let full: String = crumb_sig.get();
                     if auto_hide_capable && has_managed_outlet {
                         Self::attach_outlet_scroll_observers(
@@ -1776,17 +1906,55 @@ impl EuvAppShell {
                             &obs_for_crumb,
                         );
                     }
-                    if bp_sig.get().is_compact()
-                        && let Some((_, leaf)) = full.rsplit_once(" / ")
-                    {
+                    let trimmed: &str = full.trim();
+                    let mobile_text: String = if trimmed.is_empty() {
+                        brand_for_crumb.clone()
+                    } else if let Some((_, leaf)) = trimmed.rsplit_once(" / ") {
                         leaf.to_string()
                     } else {
-                        full
-                    }
+                        trimmed.to_string()
+                    };
+                    let show_desktop_crumb: bool =
+                        !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(&brand_for_crumb);
+                    let desktop_crumb_disp: Display = if show_desktop_crumb {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    };
+                    let desktop_text: String = if show_desktop_crumb {
+                        trimmed.to_string()
+                    } else {
+                        String::new()
+                    };
+                    handle_crumb.with_write(
+                        |tree: &mut SceneTree| {
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            let dirty_all: u16 = dirty_l | DIRTY_PAINT;
+                            if let Some(n) = tree.get_node_mut(top_title_txt) {
+                                n.set_kind(NodeKind::Text(mobile_text));
+                                tree.mark_dirty(top_title_txt, dirty_all);
+                            }
+                            if let Some(n) = tree.get_node_mut(desktop_crumb_sep) {
+                                n.get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(desktop_crumb_disp);
+                                tree.mark_dirty(desktop_crumb_sep, dirty_all);
+                            }
+                            if let Some(n) = tree.get_node_mut(crumb_txt) {
+                                n.get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(desktop_crumb_disp);
+                                n.set_kind(NodeKind::Text(desktop_text));
+                                tree.mark_dirty(crumb_txt, dirty_all);
+                            }
+                        },
+                        (),
+                    );
                 });
             }
             let mut scratch_children: Vec<NodeId> = Vec::new();
             let prev_chrome_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let prev_fullscreen: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let prev_vp_size: Rc<Cell<Size>> = Rc::new(Cell::new(vp_sig.get_untracked()));
             let hooked_for_layout: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
             let scroll_obs_for_layout: ChromeScrollObserver = scroll_observer.clone();
@@ -1797,15 +1965,18 @@ impl EuvAppShell {
                 let vp: Size = vp_sig.get();
                 let safe: SafeAreaInsets = safe_sig.get();
                 let is_fullscreen: bool = fs_active_sig.get() || ctx_fs_sig.get();
+                let was_fullscreen: bool = prev_fullscreen.replace(is_fullscreen);
+                let exited_fullscreen: bool = was_fullscreen && !is_fullscreen;
                 let auto_hide_active: bool = auto_hide_chrome_signal
                     .map_or(auto_hide_enabled, |sig: Signal<bool>| sig.get());
                 let prev_vp: Size = prev_vp_size.replace(vp);
                 let vp_resized: bool = (prev_vp.get_width() - vp.get_width()).abs() > 1.0
                     || (prev_vp.get_height() - vp.get_height()).abs() > 1.0;
+                let reset_hide_for_fs: bool = is_fullscreen || exited_fullscreen;
                 if !auto_hide_active {
                     let _: bool = chrome_hidden.set_if_changed(false);
                     hide_state_for_layout.set(ChromeScrollAutoHideState::default());
-                } else if is_fullscreen || vp_resized {
+                } else if reset_hide_for_fs || vp_resized {
                     let was_hidden_now: bool = chrome_hidden.get_untracked();
                     let _: bool = chrome_hidden.set_if_changed(false);
                     let mut next_tracker: ChromeScrollAutoHideState =
@@ -1818,8 +1989,10 @@ impl EuvAppShell {
                 let is_chrome_hidden: bool =
                     auto_hide_active && !is_fullscreen && chrome_hidden.get();
                 let was_chrome_hidden: bool = prev_chrome_hidden.replace(is_chrome_hidden);
-                let chrome_toggled: bool =
-                    !vp_resized && !is_fullscreen && was_chrome_hidden != is_chrome_hidden;
+                let chrome_toggled: bool = !vp_resized
+                    && !is_fullscreen
+                    && !exited_fullscreen
+                    && was_chrome_hidden != is_chrome_hidden;
                 if auto_hide_active && has_managed_outlet {
                     Self::attach_outlet_scroll_observers(
                         &handle_layout,
@@ -1828,32 +2001,43 @@ impl EuvAppShell {
                         &scroll_obs_for_layout,
                     );
                 }
-                let compact: bool = has_bottom_nav || bp.is_compact();
-                let is_medium: bool = !has_bottom_nav && bp == Breakpoint::Medium;
+                let vp_w: f32 = vp.get_width().max(240.0);
+                let vp_h: f32 = vp.get_height().max(240.0);
+                let shell_mode: EuvShellLayoutMode = EuvShellLayoutMode::from_viewport_width(vp_w);
+                let is_desktop: bool = shell_mode.is_desktop();
+                let is_mobile: bool = shell_mode.is_mobile();
+                if let Some(mode_sig) = layout_mode_opt {
+                    let _: bool = mode_sig.set_if_changed(shell_mode);
+                }
+                let show_bottom_nav: bool = has_bottom_nav && is_mobile && !is_fullscreen;
                 let top_inset: f32 = safe.get_top();
                 let bottom_inset: f32 = safe.get_bottom();
                 let left_inset: f32 = safe.get_left();
                 let right_inset: f32 = safe.get_right();
-                let vp_w: f32 = vp.get_width().max(240.0);
-                let vp_h: f32 = vp.get_height().max(240.0);
                 let safe_bar_content_h: f32 = SHELL_TOPBAR_CONTROL_HEIGHT
                     + SHELL_TOPBAR_SAFE_TOP_GAP
                     + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
-                let header_h: f32 = if top_inset > 0.0 {
+                let mobile_bar_h: f32 = if top_inset > 0.0 {
                     top_inset + safe_bar_content_h
                 } else {
                     MOBILE_HEADER_HEIGHT
                 };
-                let bar_pad_top: f32 = if top_inset > 0.0 {
+                let mobile_pad_top: f32 = if top_inset > 0.0 {
                     top_inset + SHELL_TOPBAR_SAFE_TOP_GAP
                 } else {
                     0.0
                 };
-                let bar_pad_bottom: f32 = if top_inset > 0.0 {
+                let mobile_pad_bottom: f32 = if top_inset > 0.0 {
                     SHELL_TOPBAR_SAFE_BOTTOM_GAP
                 } else {
                     0.0
                 };
+                let desktop_bar_h: f32 = if top_inset > 0.0 {
+                    top_inset + SHELL_DESKTOP_HEADER_HEIGHT
+                } else {
+                    SHELL_DESKTOP_HEADER_HEIGHT
+                };
+                let desktop_pad_top: f32 = if top_inset > 0.0 { top_inset } else { 0.0 };
                 let float_gap: f32 = if bp.is_compact() {
                     SHELL_BOTTOM_NAV_FLOAT_COMPACT
                 } else {
@@ -1870,28 +2054,23 @@ impl EuvAppShell {
                 let dock_w: f32 =
                     (usable_w - side_margin * 2.0).clamp(min_dock_w, SHELL_BOTTOM_NAV_MAX_WIDTH);
                 let dock_left: f32 = left_inset + ((usable_w - dock_w) * 0.5).max(8.0);
-                let desktop_bar_h: f32 = if top_inset > 0.0 {
-                    top_inset + safe_bar_content_h
+                let active_top_h: f32 = if is_desktop {
+                    desktop_bar_h
                 } else {
-                    SHELL_DESKTOP_HEADER_HEIGHT
+                    mobile_bar_h
                 };
                 let top_reclaimed: bool = is_fullscreen || is_chrome_hidden;
                 let body_h: f32 = if top_reclaimed {
                     vp_h
-                } else if compact {
-                    (vp_h - header_h - div_h).max(120.0)
                 } else {
-                    vp_h
+                    (vp_h - active_top_h - div_h).max(120.0)
                 };
-                let main_h: f32 = if top_reclaimed {
-                    vp_h
-                } else if compact {
-                    body_h
-                } else {
-                    (vp_h - desktop_bar_h - div_h).max(120.0)
-                };
-                if !compact || is_fullscreen {
+                let main_h: f32 = body_h;
+                if is_desktop || is_fullscreen {
                     let _: bool = menu_open.set_if_changed(false);
+                    let _: bool = drawer_expanded.set_if_changed(false);
+                    drawer_da_layout.set(false);
+                    drawer_dm_layout.set(false);
                 }
                 let drawer_vp_w: f32 = vp.get_width().max(320.0);
                 let drawer_def_w: f32 = (drawer_vp_w * 0.68).clamp(224.0, 256.0);
@@ -1901,7 +2080,7 @@ impl EuvAppShell {
                 } else {
                     drawer_def_w
                 };
-                let desktop_disp: Display = if is_fullscreen || compact {
+                let desktop_disp: Display = if is_fullscreen || is_mobile {
                     Display::None
                 } else {
                     Display::Flex
@@ -1910,7 +2089,7 @@ impl EuvAppShell {
                 handle_layout.with_write(
                     |tree: &mut SceneTree| {
                         let target_sidebar_parent: NodeId =
-                            if compact { drawer_scroll } else { nav_rail };
+                            if is_mobile { drawer_scroll } else { nav_rail };
                         let cur_parent: Option<NodeId> =
                             tree.get_node(sidebar).and_then(SceneNode::parent_id);
                         let reparented_sidebar: bool = cur_parent != Some(target_sidebar_parent);
@@ -1966,11 +2145,11 @@ impl EuvAppShell {
                             n.get_mut_style()
                                 .get_mut_layout()
                                 .set_display(Display::Flex)
-                                .set_height(Length::Px(header_h))
+                                .set_height(Length::Px(mobile_bar_h))
                                 .set_padding(Edges::new(
-                                    bar_pad_top,
+                                    mobile_pad_top,
                                     SPACE_SM + right_inset,
-                                    bar_pad_bottom,
+                                    mobile_pad_bottom,
                                     SPACE_SM + left_inset,
                                 ));
                             tree.mark_dirty(top_bar, mask_all);
@@ -1987,10 +2166,10 @@ impl EuvAppShell {
                                 .set_display(Display::Flex)
                                 .set_height(Length::Px(desktop_bar_h))
                                 .set_padding(Edges::new(
-                                    bar_pad_top,
+                                    desktop_pad_top,
                                     SPACE_MD + right_inset,
-                                    bar_pad_bottom,
-                                    SPACE_MD,
+                                    0.0,
+                                    SPACE_MD + left_inset,
                                 ));
                             tree.mark_dirty(desktop_top_bar, mask_all);
                         }
@@ -2000,8 +2179,8 @@ impl EuvAppShell {
                                 .set_display(Display::Flex);
                             tree.mark_dirty(desktop_top_divider, mask_all);
                         }
-                        let compact_chrome_active: bool = !is_fullscreen && compact;
-                        if !compact_chrome_active {
+                        let mobile_chrome_active: bool = !is_fullscreen && is_mobile;
+                        if !mobile_chrome_active {
                             tree.cancel_subtree_transitions(top_bar_chrome);
                             if let Some(n) = tree.get_node_mut(top_bar_chrome) {
                                 let st: &mut Style = n.get_mut_style();
@@ -2018,7 +2197,7 @@ impl EuvAppShell {
                             }
                             tree.mark_dirty(top_bar_chrome, mask_all);
                         } else if is_chrome_hidden {
-                            let slide_h: f32 = header_h + div_h;
+                            let slide_h: f32 = mobile_bar_h + div_h;
                             if chrome_toggled {
                                 tree.cancel_subtree_transitions(top_bar_chrome);
                                 if let Some(n) = tree.get_node_mut(top_bar_chrome) {
@@ -2068,7 +2247,7 @@ impl EuvAppShell {
                                 tree.mark_dirty(top_bar_chrome, mask_all);
                             }
                         } else {
-                            let slide_h: f32 = header_h + div_h;
+                            let slide_h: f32 = mobile_bar_h + div_h;
                             tree.cancel_subtree_transitions(top_bar_chrome);
                             if let Some(n) = tree.get_node_mut(top_bar_chrome) {
                                 let st: &mut Style = n.get_mut_style();
@@ -2104,7 +2283,7 @@ impl EuvAppShell {
                                 );
                             }
                         }
-                        let desktop_chrome_active: bool = !is_fullscreen && !compact;
+                        let desktop_chrome_active: bool = !is_fullscreen && is_desktop;
                         if !desktop_chrome_active {
                             tree.cancel_subtree_transitions(desktop_top_chrome);
                             if let Some(n) = tree.get_node_mut(desktop_top_chrome) {
@@ -2221,43 +2400,59 @@ impl EuvAppShell {
                                 .set_stop_scroll_propagation(is_chrome_hidden);
                             tree.mark_dirty(content_column, mask_all);
                         }
-                        let nav_w: f32 = if is_medium { 204.0 } else { NAV_SIDEBAR_WIDTH };
-                        let nav_pad: f32 = if is_medium { SPACE_MD } else { SPACE_LG };
                         if let Some(n) = tree.get_node_mut(nav_divider) {
-                            n.get_mut_style().get_mut_layout().set_display(desktop_disp);
+                            n.get_mut_style()
+                                .get_mut_layout()
+                                .set_display(desktop_disp)
+                                .set_height(Length::Px(body_h));
                             tree.mark_dirty(nav_divider, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(nav_rail) {
-                            let rail_top_pad: f32 = if top_inset > 0.0 {
-                                SPACE_SM + top_inset
+                            let rail_top_pad: f32 = if is_chrome_hidden && top_inset > 0.0 {
+                                SPACE_MD + top_inset
                             } else {
                                 SPACE_MD
                             };
                             n.get_mut_style()
                                 .get_mut_layout()
                                 .set_display(desktop_disp)
-                                .set_width(Length::Px(nav_w))
+                                .set_width(Length::Px(SHELL_DESKTOP_SIDEBAR_WIDTH))
+                                .set_height(Length::Px(body_h))
                                 .set_padding(Edges::new(
                                     rail_top_pad,
-                                    nav_pad,
-                                    nav_pad,
-                                    nav_pad + left_inset,
+                                    SPACE_MD,
+                                    SPACE_LG,
+                                    SPACE_MD + left_inset,
                                 ));
                             tree.mark_dirty(nav_rail, mask_all);
                         }
-                        let main_pad: f32 = if bp.is_compact() { SPACE_SM } else { SPACE_MD };
-                        let page_top_pad: f32 = if bp.is_compact() { SPACE_SM } else { SPACE_MD };
-                        let main_bottom_pad: f32 =
-                            if has_bottom_nav && !is_fullscreen && !is_chrome_hidden {
-                                main_pad + SHELL_BOTTOM_NAV_HEIGHT + dock_bottom + 12.0
-                            } else {
-                                main_pad + bottom_inset
-                            };
+                        let main_pad: f32 = if is_desktop {
+                            SPACE_MD
+                        } else if bp.is_compact() {
+                            SPACE_SM
+                        } else {
+                            SPACE_MD
+                        };
+                        let page_top_pad: f32 = if is_chrome_hidden && top_inset > 0.0 {
+                            main_pad + top_inset
+                        } else {
+                            main_pad
+                        };
+                        let main_left_pad: f32 = if is_desktop && !is_fullscreen {
+                            main_pad
+                        } else {
+                            main_pad + left_inset
+                        };
+                        let main_bottom_pad: f32 = if show_bottom_nav && !is_chrome_hidden {
+                            main_pad + SHELL_BOTTOM_NAV_HEIGHT + dock_bottom + 12.0
+                        } else {
+                            main_pad + bottom_inset
+                        };
                         let page_edges: Edges = Edges::new(
                             page_top_pad,
                             main_pad + right_inset,
                             main_bottom_pad,
-                            main_pad + left_inset,
+                            main_left_pad,
                         );
                         if let Some(pad_sig) = page_padding {
                             let _: bool = pad_sig.set_if_changed(page_edges);
@@ -2271,8 +2466,11 @@ impl EuvAppShell {
                                     .set_row_gap(0.0)
                                     .set_column_gap(0.0);
                             } else {
-                                let main_gap: f32 =
-                                    if bp.is_compact() { SPACE_MD } else { SPACE_LG };
+                                let main_gap: f32 = if is_mobile && bp.is_compact() {
+                                    SPACE_MD
+                                } else {
+                                    SPACE_LG
+                                };
                                 lay.set_padding(page_edges)
                                     .set_row_gap(main_gap)
                                     .set_column_gap(main_gap);
@@ -2293,7 +2491,7 @@ impl EuvAppShell {
                                 }
                             }
                         }
-                        if !has_bottom_nav || is_fullscreen {
+                        if !show_bottom_nav {
                             tree.cancel_subtree_transitions(bottom_bar_host);
                             if let Some(n) = tree.get_node_mut(bottom_bar_host) {
                                 let st: &mut Style = n.get_mut_style();
@@ -2402,6 +2600,25 @@ impl EuvAppShell {
                                     .with_easing(MOTION_EASE_ENTER),
                                 );
                             }
+                        }
+                        if is_desktop || is_fullscreen {
+                            tree.cancel_subtree_transitions(drawer_portal);
+                            tree.cancel_subtree_transitions(drawer_panel);
+                            if let Some(n) = tree.get_node_mut(drawer_portal) {
+                                let st: &mut Style = n.get_mut_style();
+                                st.get_mut_layout().set_display(Display::None);
+                                st.get_mut_paint()
+                                    .set_pointer_events(PointerEvents::None)
+                                    .set_opacity(1.0)
+                                    .set_transform(Transform2D::default());
+                            }
+                            if let Some(n) = tree.get_node_mut(drawer_panel) {
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_opacity(1.0)
+                                    .set_transform(Transform2D::default());
+                            }
+                            tree.mark_dirty(drawer_portal, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(drawer_scroll) {
                             let drawer_top_pad: f32 = if top_inset > 0.0 {
@@ -2573,6 +2790,10 @@ impl EuvAppShell {
                             let _: bool = chrome_hidden.set_if_changed(false);
                             return;
                         }
+                        let is_mobile_now: bool = EuvShellLayoutMode::from_viewport_width(
+                            vp_sig.get_untracked().get_width(),
+                        )
+                        .is_mobile();
                         let swipe_enabled: bool = swipe_routes_enabled
                             .is_none_or(|sig: Signal<bool>| sig.get_untracked());
                         let drawer_intent: bool =
@@ -2623,11 +2844,11 @@ impl EuvAppShell {
                                             (),
                                         );
                                     }
-                                } else if drawer_intent {
+                                } else if is_mobile_now && drawer_intent {
                                     let _: bool = menu_open.set_if_changed(true);
                                 }
                             }
-                        } else if bp_sig.get_untracked().is_compact()
+                        } else if is_mobile_now
                             && ev.get_kind() == GestureEventKind::SwipeRight
                             && drawer_intent
                         {
@@ -2692,6 +2913,18 @@ impl EuvAppShell {
                             st.get_mut_layout().set_height(Length::Px(next_div_h));
                             st.get_mut_paint().set_background(Some(next_p.get_border()));
                             tree.mark_dirty(desktop_top_divider, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(desktop_brand_txt) {
+                            n.get_mut_style()
+                                .get_mut_text()
+                                .set_color(next_p.get_foreground());
+                            tree.mark_dirty(desktop_brand_txt, DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(desktop_crumb_sep) {
+                            n.get_mut_style()
+                                .get_mut_text()
+                                .set_color(next_p.get_muted_foreground());
+                            tree.mark_dirty(desktop_crumb_sep, DIRTY_PAINT);
                         }
                         if let Some(n) = tree.get_node_mut(crumb_txt) {
                             n.get_mut_style()
@@ -2766,12 +2999,6 @@ impl EuvAppShell {
                                 .get_mut_paint()
                                 .set_background(Some(next_p.get_card()));
                             tree.mark_dirty(nav_rail, DIRTY_PAINT);
-                        }
-                        if let Some(n) = tree.get_node_mut(nav_brand_txt) {
-                            n.get_mut_style()
-                                .get_mut_text()
-                                .set_color(next_p.get_foreground());
-                            tree.mark_dirty(nav_brand_txt, DIRTY_PAINT);
                         }
                         if let Some(n) = tree.get_node_mut(nav_divider) {
                             let st: &mut Style = n.get_mut_style();
@@ -2930,11 +3157,21 @@ impl EuvAppShell {
             }
             Effect::new(move || {
                 let is_open: bool = menu_open.get();
+                let raw_vp_w: f32 = vp_sig.get_untracked().get_width();
+                let is_desktop_now: bool =
+                    EuvShellLayoutMode::from_viewport_width(raw_vp_w).is_desktop();
+                if is_open
+                    && (is_desktop_now || is_fullscreen_active() || ctx_fs_sig.get_untracked())
+                {
+                    prev_open.set(false);
+                    let _: bool = menu_open.set_if_changed(false);
+                    return;
+                }
                 let was_open: bool = prev_open.replace(is_open);
                 if is_open == was_open {
                     return;
                 }
-                let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
+                let vp_w: f32 = raw_vp_w.max(320.0);
                 let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
                 if is_open {
                     let auto_hide_active: bool = auto_hide_chrome_signal
@@ -3217,19 +3454,19 @@ impl EuvPage {
         self
     }
 
-    /// Sets an opt-in maximum width constraint on the page container (default is full fluid width).
+    /// Sets optional style overrides merged onto the root page container (default is full fluid width).
     ///
     /// # Arguments
     ///
     /// - `Self` - Source page wrapper.
-    /// - `Length` - Maximum width constraint.
+    /// - `impl Into<Option<Style>>` - Style override or `None` for fluid width.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated page wrapper.
     #[must_use]
-    pub fn max_width(mut self, max_width: Length) -> Self {
-        self.set_max_width(Some(max_width));
+    pub fn style(mut self, style: impl Into<Option<Style>>) -> Self {
+        self.set_style(style.into());
         self
     }
 }
@@ -3250,7 +3487,7 @@ impl EuvPage {
     fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let opt_max_w: Option<Length> = self.get_max_width();
+        let opt_style: Option<Style> = self.get_style();
         let Self {
             title,
             subtitle,
@@ -3264,8 +3501,50 @@ impl EuvPage {
             .set_width(Length::Percent(100.0))
             .set_row_gap(SPACE_LG)
             .set_column_gap(SPACE_LG);
-        if let Some(mw) = opt_max_w {
-            page_style.get_mut_layout().set_max_width(mw);
+        if let Some(ov) = opt_style {
+            let ov_lay: LayoutStyle = ov.get_layout();
+            let def_lay: LayoutStyle = LayoutStyle::default();
+            let dst_lay: &mut LayoutStyle = page_style.get_mut_layout();
+            if ov_lay.get_width() != def_lay.get_width() {
+                dst_lay.set_width(ov_lay.get_width());
+            }
+            if ov_lay.get_height() != def_lay.get_height() {
+                dst_lay.set_height(ov_lay.get_height());
+            }
+            if ov_lay.get_min_width() != def_lay.get_min_width() {
+                dst_lay.set_min_width(ov_lay.get_min_width());
+            }
+            if ov_lay.get_max_width() != def_lay.get_max_width() {
+                dst_lay.set_max_width(ov_lay.get_max_width());
+            }
+            if ov_lay.get_min_height() != def_lay.get_min_height() {
+                dst_lay.set_min_height(ov_lay.get_min_height());
+            }
+            if ov_lay.get_max_height() != def_lay.get_max_height() {
+                dst_lay.set_max_height(ov_lay.get_max_height());
+            }
+            if ov_lay.get_padding() != def_lay.get_padding() {
+                dst_lay.set_padding(ov_lay.get_padding());
+            }
+            if ov_lay.get_margin() != def_lay.get_margin() {
+                dst_lay.set_margin(ov_lay.get_margin());
+            }
+            if ov_lay.get_row_gap() != def_lay.get_row_gap() {
+                dst_lay.set_row_gap(ov_lay.get_row_gap());
+            }
+            if ov_lay.get_column_gap() != def_lay.get_column_gap() {
+                dst_lay.set_column_gap(ov_lay.get_column_gap());
+            }
+            let ov_paint: PaintStyle = ov.get_paint();
+            if let Some(bg) = ov_paint.background_color() {
+                page_style.get_mut_paint().set_background(Some(bg));
+            }
+            let ov_text: TextStyle = ov.get_text();
+            if ov_text.get_text_select() != TextStyle::default().get_text_select() {
+                page_style
+                    .get_mut_text()
+                    .set_text_select(Some(ov_text.get_text_select()));
+            }
         }
         let root: NodeId = view! {
             column {

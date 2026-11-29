@@ -362,3 +362,48 @@ pub(crate) fn android_present_native_window(
     }
     Ok(())
 }
+
+/// Locks an `ANativeWindow*` and copies pixels according to an adaptive `AdaptiveUploadPlan` (`MultiRect`, `MergedBbox`, `FullFrame`, or `None`).
+///
+/// # Arguments
+///
+/// - `usize` - Raw `ANativeWindow*` pointer.
+/// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+/// - `&mut u32` - Cached surface width avoiding redundant geometry reconfigurations.
+/// - `&mut u32` - Cached surface height avoiding redundant geometry reconfigurations.
+/// - `&AdaptiveUploadPlan` - Selected multi-rect, merged-bbox, or full-frame upload plan.
+///
+/// # Returns
+///
+/// - `Result<(), PlatformError>` - Presentation status.
+pub(crate) fn android_present_native_window_plan(
+    native_window: usize,
+    framebuffer: &Framebuffer,
+    cached_w: &mut u32,
+    cached_h: &mut u32,
+    plan: &AdaptiveUploadPlan,
+) -> Result<(), PlatformError> {
+    if native_window == 0 || plan.get_strategy() == MobileUploadStrategy::None {
+        return Ok(());
+    }
+    if plan.get_strategy() == MobileUploadStrategy::FullFrame || plan.get_rects().is_empty() {
+        return android_present_native_window(native_window, framebuffer, cached_w, cached_h, None);
+    }
+    let mut union_rect: PixelDirtyRect = plan.get_rects()[0];
+    for r in plan.get_rects().iter().skip(1) {
+        union_rect = union_rect.union_with(*r);
+    }
+    let dirty_box: Rect = Rect::new(
+        union_rect.get_x() as f32,
+        union_rect.get_y() as f32,
+        union_rect.get_width() as f32,
+        union_rect.get_height() as f32,
+    );
+    android_present_native_window(
+        native_window,
+        framebuffer,
+        cached_w,
+        cached_h,
+        Some(dirty_box),
+    )
+}

@@ -732,3 +732,134 @@ impl Drop for PooledFrameLease {
         self.return_to_pool(false);
     }
 }
+
+/// Zero-readback shared GPU 3D+HUD presentation chain coordination for `GpuSharedSurface`.
+impl GpuSharedSurface {
+    /// Creates a `GpuSharedSurface` binding `handle` to `viewport_rect` and `hud_overlay_rect` with `zero_cpu_readback = true` when valid.
+    ///
+    /// # Arguments
+    ///
+    /// - `GpuTextureHandle` - Same-device 3D GPU render target texture handle.
+    /// - `Rect` - 3D viewport destination bounds in logical coordinates.
+    /// - `Rect` - HUD overlay destination bounds in logical coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured shared GPU presentation surface.
+    #[must_use]
+    pub fn new_shared(
+        handle: GpuTextureHandle,
+        viewport_rect: Rect,
+        hud_overlay_rect: Rect,
+    ) -> Self {
+        let valid: bool = handle.is_valid();
+        Self {
+            handle,
+            viewport_rect,
+            hud_overlay_rect,
+            zero_cpu_readback: valid,
+            duplicate_upload_avoided: valid,
+            world_revision: if valid { 1 } else { 0 },
+            hud_revision: if valid { 1 } else { 0 },
+            presented_world_revision: 0,
+            presented_hud_revision: 0,
+            fence_value: handle.get_fence_value(),
+            cpu_readback_bytes: 0,
+            full_frame_uploads: 0,
+            shared_gpu_composites: 0,
+            hud_only_reuses: 0,
+        }
+    }
+
+    /// Returns `true` when the shared surface holds a valid GPU texture matching `compositor_device_id` with zero CPU readback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared surface reference.
+    /// - `u64` - Active compositor logical GPU device identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when direct same-device GPU compositing is ready.
+    #[must_use]
+    pub fn is_shared_gpu_ready(&self, compositor_device_id: u64) -> bool {
+        self.get_zero_cpu_readback() && self.get_handle().matches_device(compositor_device_id)
+    }
+
+    /// Marks the 3D scene world texture updated for the next shared GPU composite.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable shared surface.
+    pub fn mark_world_updated(&mut self) {
+        self.set_world_revision(self.get_world_revision().wrapping_add(1));
+    }
+
+    /// Marks only the HUD overlay updated so the compositor can reuse the existing 3D texture without re-rendering 3D.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable shared surface.
+    pub fn mark_hud_updated(&mut self) {
+        self.set_hud_revision(self.get_hud_revision().wrapping_add(1));
+    }
+
+    /// Composes the 3D viewport texture and HUD overlay on the shared GPU present chain with zero CPU readback and zero duplicate full-frame upload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable shared surface.
+    /// - `u64` - Active compositor logical GPU device identifier.
+    /// - `&mut GameRenderContext<'_>` - Active viewport render context receiving the direct GPU texture composite descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `SharedGpuCompositeReceipt` - Honest receipt detailing zero-readback status, world reuse, and fence progression.
+    pub fn compose_frame(
+        &mut self,
+        compositor_device_id: u64,
+        render_ctx: &mut GameRenderContext<'_>,
+    ) -> SharedGpuCompositeReceipt {
+        let mut handle: GpuTextureHandle = self.get_handle();
+        let same_device: bool = handle.matches_device(compositor_device_id);
+        let world_dirty: bool = self.get_world_revision() != self.get_presented_world_revision();
+        let hud_dirty: bool = self.get_hud_revision() != self.get_presented_hud_revision();
+        if !same_device {
+            self.set_zero_cpu_readback(false);
+            self.set_duplicate_upload_avoided(false);
+            return SharedGpuCompositeReceipt::new(
+                handle,
+                false,
+                world_dirty,
+                hud_dirty,
+                0,
+                handle.estimated_bytes() as u64,
+                self.get_fence_value(),
+            );
+        }
+        let next_fence: u64 = self.get_fence_value().saturating_add(1);
+        handle.set_fence_value(next_fence);
+        self.set_handle(handle);
+        let bound: bool = render_ctx.composite_gpu_texture(self.get_viewport_rect(), handle);
+        self.set_zero_cpu_readback(bound);
+        self.set_duplicate_upload_avoided(bound);
+        self.set_fence_value(next_fence);
+        if bound {
+            self.set_shared_gpu_composites(self.get_shared_gpu_composites().saturating_add(1));
+            if !world_dirty && hud_dirty {
+                self.set_hud_only_reuses(self.get_hud_only_reuses().saturating_add(1));
+            }
+        }
+        self.set_presented_world_revision(self.get_world_revision());
+        self.set_presented_hud_revision(self.get_hud_revision());
+        SharedGpuCompositeReceipt::new(
+            handle,
+            bound,
+            world_dirty,
+            hud_dirty || bound,
+            0,
+            0,
+            next_fence,
+        )
+    }
+}

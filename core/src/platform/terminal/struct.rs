@@ -298,4 +298,16 @@ pub struct TerminalPlatform {
     /// Whether frame pumping is paused for background/suspend freeze.
     #[get(type(copy))]
     pub(crate) pump_paused: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Timestamp of the latest raw PTY input arrival used for `input_to_output_ms` measurement.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_input_at: Option<Instant>,
+    /// Maximum byte size per coalesced CLI output batch before applying flush/backpressure.
+    #[get(type(copy))]
+    pub(crate) cli_batch_limit_bytes: usize,
+    /// Most recent non-GPU, non-Hz TUI/CLI telemetry report.
+    #[get(type(copy))]
+    pub(crate) last_telemetry: TerminalNonGpuTelemetry,
 }

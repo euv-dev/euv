@@ -98,6 +98,267 @@ impl MacOsPlatform {
         } = self;
         *last_system_poll = Instant::now();
     }
+
+    /// Selects the canonical macOS presentation path (`GpuDirect` on `Auto`/`Hardware` when Metal is ready; `SoftwareCgImage` fallback otherwise).
+    ///
+    /// # Arguments
+    ///
+    /// - `RenderMode` - Requested render pipeline mode.
+    /// - `bool` - Whether native Metal device, pipeline, and `CAMetalLayer` are ready.
+    ///
+    /// # Returns
+    ///
+    /// - `MacOsPresentationPath` - Selected presentation path (`GpuDirect` has `cpu_mirror_active = false`).
+    #[must_use]
+    pub fn select_presentation_path(
+        render_mode: RenderMode,
+        metal_ready: bool,
+    ) -> MacOsPresentationPath {
+        if metal_ready && render_mode != RenderMode::Software {
+            MacOsPresentationPath::GpuDirect
+        } else {
+            MacOsPresentationPath::SoftwareCgImage
+        }
+    }
+
+    /// Returns whether a CPU software framebuffer mirror is currently active on macOS window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target macOS window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `false` when presenting directly via `CAMetalLayer`/`CAMetalDrawable`; `true` on `CGImage`/`CALayer` fallback.
+    #[must_use]
+    pub fn cpu_mirror_active(&self, id: WindowId) -> bool {
+        self.get_windows()
+            .get(&id)
+            .map(MacOsWindowRecord::get_cpu_mirror_active)
+            .unwrap_or(true)
+    }
+
+    /// Returns the most recent macOS presentation telemetry snapshot for window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target macOS window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<MacOsPresentTelemetry>` - Latest presentation telemetry, if the window exists.
+    #[must_use]
+    pub fn last_present_telemetry(&self, id: WindowId) -> Option<MacOsPresentTelemetry> {
+        self.get_windows()
+            .get(&id)
+            .map(MacOsWindowRecord::get_last_telemetry)
+    }
+
+    /// Attaches a live `NativeGpuDriver` (Metal) directly to `id`'s `CAMetalLayer` for zero-CPU-mirror `GpuDirect` presentation.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target macOS window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Metal direct presentation is initialized and bound to `CAMetalLayer`.
+    pub fn attach_metal_direct_driver(&mut self, id: WindowId) -> bool {
+        let Some(rec) = self.get_mut_windows().get_mut(&id) else {
+            return false;
+        };
+        let layer_ptr: usize = rec.get_metal_layer();
+        if layer_ptr == 0 {
+            rec.set_presentation_path(MacOsPresentationPath::SoftwareCgImage);
+            rec.set_cpu_mirror_active(true);
+            return false;
+        }
+        let mut driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+        let ready: bool = driver.get_device_handle() != 0 && driver.get_pipeline_handle() != 0;
+        if !ready {
+            rec.set_presentation_path(MacOsPresentationPath::SoftwareCgImage);
+            rec.set_cpu_mirror_active(true);
+            return false;
+        }
+        driver.attach_metal_layer(layer_ptr);
+        let MacOsWindowRecord { metal_driver, .. } = rec;
+        *metal_driver = Some(Arc::new(Mutex::new(driver)));
+        rec.set_presentation_path(MacOsPresentationPath::GpuDirect);
+        rec.set_cpu_mirror_active(false);
+        let mut tel: MacOsPresentTelemetry = rec.get_last_telemetry();
+        tel.set_path(MacOsPresentationPath::GpuDirect);
+        tel.set_cpu_mirror_active(false);
+        rec.set_last_telemetry(tel);
+        true
+    }
+
+    /// Presents `batches` directly onto the window's `CAMetalLayer` / `CAMetalDrawable` via Metal render pass (`cpu_mirror_active = false`) and captures `MTLDrawable.addPresentedHandler:` `presentedTime` telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target macOS window handle.
+    /// - `u32` - Physical surface width in pixels.
+    /// - `u32` - Physical surface height in pixels.
+    /// - `Color` - Render pass clear color.
+    /// - `&[GpuBatch]` - Coalesced GPU primitive draw batches.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<MacOsPresentTelemetry, PlatformError>` - Direct Metal presentation telemetry (`cpu_mirror_active = false`).
+    pub fn present_metal_direct(
+        &mut self,
+        id: WindowId,
+        width: u32,
+        height: u32,
+        clear_color: Color,
+        batches: &[GpuBatch],
+    ) -> Result<MacOsPresentTelemetry, PlatformError> {
+        macos_with_autorelease_pool(|| -> Result<MacOsPresentTelemetry, PlatformError> {
+            let needs_attach: bool = {
+                let rec: &MacOsWindowRecord = self
+                    .get_windows()
+                    .get(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.metal_driver.is_none()
+            };
+            if needs_attach && !self.attach_metal_direct_driver(id) {
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let mut failed: MacOsPresentTelemetry = rec.get_last_telemetry();
+                    failed.set_failed_frames(failed.get_failed_frames().saturating_add(1));
+                    rec.set_last_telemetry(failed);
+                }
+                return Err(PlatformError::SurfaceError(
+                    ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
+                ));
+            }
+            let (driver_arc, ns_window, should_reveal): (Arc<Mutex<NativeGpuDriver>>, usize, bool) = {
+                let rec: &MacOsWindowRecord = self
+                    .get_windows()
+                    .get(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                let MacOsWindowRecord { metal_driver, .. } = rec;
+                let arc: Arc<Mutex<NativeGpuDriver>> = metal_driver.clone().ok_or_else(|| {
+                    PlatformError::SurfaceError(ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string())
+                })?;
+                (
+                    arc,
+                    rec.get_ns_window(),
+                    !rec.get_revealed() && rec.get_config().get_visible(),
+                )
+            };
+            let (presented_time_ns, gpu_exec_ns): (u64, u64) = match driver_arc.lock() {
+                Ok(mut drv) => {
+                    let _: usize = drv.submit_batches(width, height, clear_color, batches)?;
+                    (drv.get_last_presented_time_ns(), drv.get_last_gpu_exec_ns())
+                }
+                Err(_) => {
+                    return Err(PlatformError::SurfaceError(
+                        ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
+                    ));
+                }
+            };
+            if should_reveal {
+                macos_reveal_native_window(ns_window);
+            }
+            let timing_source: MacOsPresentTimingSource = if presented_time_ns > 0 {
+                MacOsPresentTimingSource::CompositorMeasured
+            } else {
+                MacOsPresentTimingSource::SubmissionProxy
+            };
+            let rec: &mut MacOsWindowRecord = self
+                .get_mut_windows()
+                .get_mut(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            if should_reveal {
+                rec.set_revealed(true);
+            }
+            let mut tel: MacOsPresentTelemetry = rec.get_last_telemetry();
+            tel.set_path(MacOsPresentationPath::GpuDirect);
+            tel.set_cpu_mirror_active(false);
+            tel.set_timing_source(timing_source);
+            tel.set_presented_time_ns(presented_time_ns);
+            tel.set_gpu_exec_ns(gpu_exec_ns);
+            tel.set_upload_bytes(0);
+            tel.set_direct_gpu_frames(tel.get_direct_gpu_frames().saturating_add(1));
+            rec.set_presentation_path(MacOsPresentationPath::GpuDirect);
+            rec.set_cpu_mirror_active(false);
+            rec.set_last_telemetry(tel);
+            Ok(tel)
+        })
+    }
+
+    /// Presents `framebuffer` over the cleanly separated `CGImage` / `CALayer` software fallback (`cpu_mirror_active = true`).
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target macOS window handle.
+    /// - `&Framebuffer` - Rendered RGBA8 CPU framebuffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<MacOsPresentTelemetry, PlatformError>` - Software fallback presentation telemetry (`cpu_mirror_active = true`).
+    pub fn present_software_fallback(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+    ) -> Result<MacOsPresentTelemetry, PlatformError> {
+        macos_with_autorelease_pool(|| -> Result<MacOsPresentTelemetry, PlatformError> {
+            let (layer_ptr, ns_window, should_reveal): (usize, usize, bool) = self
+                .get_windows()
+                .get(&id)
+                .map(|rec: &MacOsWindowRecord| {
+                    (
+                        rec.get_metal_layer(),
+                        rec.get_ns_window(),
+                        !rec.get_revealed() && rec.get_config().get_visible(),
+                    )
+                })
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            if layer_ptr == 0 {
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let mut failed: MacOsPresentTelemetry = rec.get_last_telemetry();
+                    failed.set_path(MacOsPresentationPath::SoftwareCgImage);
+                    failed.set_cpu_mirror_active(true);
+                    failed.set_failed_frames(failed.get_failed_frames().saturating_add(1));
+                    rec.set_presentation_path(MacOsPresentationPath::SoftwareCgImage);
+                    rec.set_cpu_mirror_active(true);
+                    rec.set_last_telemetry(failed);
+                }
+                return Err(PlatformError::SurfaceError(
+                    ERR_MACOS_LAYER_MISSING.to_string(),
+                ));
+            }
+            let mut color_space: usize = self.get_cached_color_space();
+            if color_space == 0 {
+                color_space = macos_create_device_rgb_space();
+                self.set_cached_color_space(color_space);
+            }
+            macos_present_cg_image(layer_ptr, color_space, framebuffer)?;
+            if should_reveal {
+                macos_reveal_native_window(ns_window);
+            }
+            let upload_bytes: u64 = framebuffer.get_pixels().len() as u64;
+            let rec: &mut MacOsWindowRecord = self
+                .get_mut_windows()
+                .get_mut(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            if should_reveal {
+                rec.set_revealed(true);
+            }
+            let mut tel: MacOsPresentTelemetry = rec.get_last_telemetry();
+            tel.set_path(MacOsPresentationPath::SoftwareCgImage);
+            tel.set_cpu_mirror_active(true);
+            tel.set_timing_source(MacOsPresentTimingSource::SubmissionProxy);
+            tel.set_presented_time_ns(0);
+            tel.set_gpu_exec_ns(0);
+            tel.set_upload_bytes(upload_bytes);
+            tel.set_software_fallback_frames(tel.get_software_fallback_frames().saturating_add(1));
+            rec.set_presentation_path(MacOsPresentationPath::SoftwareCgImage);
+            rec.set_cpu_mirror_active(true);
+            rec.set_last_telemetry(tel);
+            Ok(tel)
+        })
+    }
 }
 
 /// `WindowController` implementation translating commands directly to AppKit calls.
@@ -390,6 +651,24 @@ impl PlatformBackend for MacOsPlatform {
             if config.get_decorations() {
                 state.set_safe_area(SafeAreaInsets::new(28.0, 0.0, 0.0, 0.0));
             }
+            let want_direct_metal: bool =
+                config.get_render().get_mode() != RenderMode::Software && metal_layer != 0;
+            let metal_driver: Option<Arc<Mutex<NativeGpuDriver>>> = if want_direct_metal {
+                let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+                if drv.get_device_handle() != 0 && drv.get_pipeline_handle() != 0 {
+                    drv.attach_metal_layer(metal_layer);
+                    Some(Arc::new(Mutex::new(drv)))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let initial_path: MacOsPresentationPath = Self::select_presentation_path(
+                config.get_render().get_mode(),
+                metal_driver.is_some(),
+            );
+            let initial_cpu_mirror: bool = initial_path != MacOsPresentationPath::GpuDirect;
             self.get_mut_windows().insert(
                 id,
                 MacOsWindowRecord {
@@ -400,6 +679,20 @@ impl PlatformBackend for MacOsPlatform {
                     metal_layer,
                     revealed: false,
                     last_screen_ptr: screen_ptr,
+                    presentation_path: initial_path,
+                    cpu_mirror_active: initial_cpu_mirror,
+                    last_telemetry: MacOsPresentTelemetry {
+                        path: initial_path,
+                        cpu_mirror_active: initial_cpu_mirror,
+                        timing_source: MacOsPresentTimingSource::Unobservable,
+                        presented_time_ns: 0,
+                        gpu_exec_ns: 0,
+                        upload_bytes: 0,
+                        direct_gpu_frames: 0,
+                        software_fallback_frames: 0,
+                        failed_frames: 0,
+                    },
+                    metal_driver,
                 },
             );
             Ok(state)
@@ -670,33 +963,8 @@ impl PlatformBackend for MacOsPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
-        macos_with_autorelease_pool(|| -> Result<(), PlatformError> {
-            let (layer_ptr, ns_window, should_reveal): (usize, usize, bool) = self
-                .get_windows()
-                .get(&id)
-                .map(|rec: &MacOsWindowRecord| {
-                    (
-                        rec.get_metal_layer(),
-                        rec.get_ns_window(),
-                        !rec.get_revealed() && rec.get_config().get_visible(),
-                    )
-                })
-                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-            let mut color_space: usize = self.get_cached_color_space();
-            if color_space == 0 {
-                color_space = macos_create_device_rgb_space();
-                self.set_cached_color_space(color_space);
-            }
-            let res: Result<(), PlatformError> =
-                macos_present_cg_image(layer_ptr, color_space, framebuffer);
-            if res.is_ok() && should_reveal {
-                macos_reveal_native_window(ns_window);
-                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
-                    rec.set_revealed(true);
-                }
-            }
-            res
-        })
+        let _: MacOsPresentTelemetry = self.present_software_fallback(id, framebuffer)?;
+        Ok(())
     }
 
     /// Reads cached clipboard text.

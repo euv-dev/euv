@@ -23,6 +23,88 @@ unsafe extern "C" {
     ///
     /// - `*mut c_void` - Symbol address or null.
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    /// Opens or creates a POSIX file descriptor (used for `/dev/shm` fallback when `memfd_create` is unavailable).
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_char` - Null-terminated filesystem path.
+    /// - `i32` - Open flags bitmask.
+    /// - `...` - Optional POSIX file creation mode when `O_CREAT` is set.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - File descriptor or `-1` on error.
+    fn open(pathname: *const c_char, flags: i32, ...) -> i32;
+    /// Removes a filesystem directory entry immediately after opening anonymous shared memory.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_char` - Null-terminated filesystem path.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success, `-1` on error.
+    fn unlink(pathname: *const c_char) -> i32;
+    /// Resizes an open POSIX shared-memory file descriptor to `length` bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Open file descriptor.
+    /// - `i64` - New file size in bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success, `-1` on error.
+    fn ftruncate(fd: i32, length: i64) -> i32;
+    /// Maps a POSIX file descriptor into the process address space.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Optional hint address (`null_mut()`).
+    /// - `usize` - Mapping length in bytes.
+    /// - `i32` - Protection flags (`PROT_READ | PROT_WRITE`).
+    /// - `i32` - Mapping flags (`MAP_SHARED`).
+    /// - `i32` - Open file descriptor.
+    /// - `isize` - Byte offset into the file (`0`).
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Mapped base address or `MAP_FAILED` (`-1`).
+    fn mmap(
+        addr: *mut c_void,
+        length: usize,
+        prot: i32,
+        flags: i32,
+        fd: i32,
+        offset: isize,
+    ) -> *mut c_void;
+    /// Unmaps a previously mapped shared-memory address range.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Base address returned by `mmap`.
+    /// - `usize` - Mapping length in bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success, `-1` on error.
+    fn munmap(addr: *mut c_void, length: usize) -> i32;
+    /// Closes an open POSIX file descriptor.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Open file descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success, `-1` on error.
+    fn close(fd: i32) -> i32;
+    /// Returns the current Linux process identifier for unique `/dev/shm` filenames.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Current POSIX PID.
+    fn getpid() -> i32;
 }
 
 /// Loads a symbol pointer from a `dlopen` handle.
@@ -141,13 +223,19 @@ pub(crate) fn linux_wayland_syms() -> &'static LinuxWaylandSyms {
     LINUX_WAYLAND_SYMS.get_or_init(|| -> LinuxWaylandSyms {
         // SAFETY: Opens `libwayland-client.so.0` and optional `libvulkan.so.1` once for the process lifetime.
         unsafe {
-            let wl: *mut c_void = dlopen(LINUX_LIB_WAYLAND.as_ptr().cast::<c_char>(), RTLD_LAZY);
-            if wl.is_null() {
-                return LinuxWaylandSyms::default();
-            }
             let vk: *mut c_void = dlopen(LINUX_LIB_VULKAN.as_ptr().cast::<c_char>(), RTLD_LAZY);
             let vulkan_wsi_available: bool =
                 !vk.is_null() && !linux_dlsym(vk, SYM_VK_CREATE_WAYLAND_SURFACE).is_null();
+            let xlib_vulkan_wsi_available: bool =
+                !vk.is_null() && !linux_dlsym(vk, SYM_VK_CREATE_XLIB_SURFACE).is_null();
+            let wl: *mut c_void = dlopen(LINUX_LIB_WAYLAND.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            if wl.is_null() {
+                return LinuxWaylandSyms {
+                    vulkan_wsi_available,
+                    xlib_vulkan_wsi_available,
+                    ..LinuxWaylandSyms::default()
+                };
+            }
             LinuxWaylandSyms {
                 lib: wl as usize,
                 display_connect: linux_dlsym(wl, SYM_WL_DISPLAY_CONNECT) as usize,
@@ -156,10 +244,301 @@ pub(crate) fn linux_wayland_syms() -> &'static LinuxWaylandSyms {
                 display_dispatch: linux_dlsym(wl, SYM_WL_DISPLAY_DISPATCH) as usize,
                 display_flush: linux_dlsym(wl, SYM_WL_DISPLAY_FLUSH) as usize,
                 display_roundtrip: linux_dlsym(wl, SYM_WL_DISPLAY_ROUNDTRIP) as usize,
+                display_get_error: linux_dlsym(wl, SYM_WL_DISPLAY_GET_ERROR) as usize,
+                proxy_marshal_flags: linux_dlsym(wl, SYM_WL_PROXY_MARSHAL_FLAGS) as usize,
+                proxy_add_listener: linux_dlsym(wl, SYM_WL_PROXY_ADD_LISTENER) as usize,
+                proxy_destroy: linux_dlsym(wl, SYM_WL_PROXY_DESTROY) as usize,
+                proxy_get_version: linux_dlsym(wl, SYM_WL_PROXY_GET_VERSION) as usize,
+                registry_interface: linux_dlsym(wl, SYM_WL_REGISTRY_INTERFACE) as usize,
+                compositor_interface: linux_dlsym(wl, SYM_WL_COMPOSITOR_INTERFACE) as usize,
+                surface_interface: linux_dlsym(wl, SYM_WL_SURFACE_INTERFACE) as usize,
+                shm_interface: linux_dlsym(wl, SYM_WL_SHM_INTERFACE) as usize,
+                shm_pool_interface: linux_dlsym(wl, SYM_WL_SHM_POOL_INTERFACE) as usize,
+                buffer_interface: linux_dlsym(wl, SYM_WL_BUFFER_INTERFACE) as usize,
                 vulkan_wsi_available,
+                xlib_vulkan_wsi_available,
             }
         }
     })
+}
+
+/// Allocates an anonymous shared-memory file descriptor (`memfd_create` with `/dev/shm` fallback) and `mmap`s `size` bytes.
+///
+/// # Arguments
+///
+/// - `usize` - Requested mapping size in bytes (`1..=i32::MAX`).
+///
+/// # Returns
+///
+/// - `Result<(i32, usize, usize), PlatformError>` - `(fd, mapped_ptr, mapped_len)` on success.
+pub(crate) fn linux_alloc_shm_file(size: usize) -> Result<(i32, usize, usize), PlatformError> {
+    if size == 0 || size > (i32::MAX as usize) {
+        return Err(PlatformError::SurfaceError(
+            ERR_LINUX_WL_SHM_ALLOC.to_string(),
+        ));
+    }
+    // SAFETY: Uses standard Linux `memfd_create` / `/dev/shm` + `ftruncate` + `mmap` with validated sizes.
+    unsafe {
+        let mut fd: i32 = -1;
+        let memfd_sym: *mut c_void = dlsym(null_mut(), SYM_MEMFD_CREATE.as_ptr().cast::<c_char>());
+        if !memfd_sym.is_null() {
+            let memfd_create: unsafe extern "C" fn(*const c_char, u32) -> i32 =
+                transmute(memfd_sym as *const c_void);
+            fd = memfd_create(WL_MEMFD_NAME.as_ptr().cast::<c_char>(), LINUX_MFD_CLOEXEC);
+        }
+        if fd < 0 {
+            let pid: i32 = getpid();
+            let seq: u64 = LINUX_SHM_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path_str: String = format!("{LINUX_DEV_SHM_PREFIX}-{pid}-{seq}");
+            if let Ok(c_path) = CString::new(path_str) {
+                fd = open(c_path.as_ptr(), LINUX_SHM_OPEN_FLAGS, LINUX_SHM_FILE_MODE);
+                if fd >= 0 {
+                    let _: i32 = unlink(c_path.as_ptr());
+                }
+            }
+        }
+        if fd < 0 {
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_WL_SHM_ALLOC.to_string(),
+            ));
+        }
+        if ftruncate(fd, size as i64) != 0 {
+            let _: i32 = close(fd);
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_WL_SHM_ALLOC.to_string(),
+            ));
+        }
+        let ptr: *mut c_void = mmap(
+            null_mut(),
+            size,
+            LINUX_MMAP_PROT_RW,
+            LINUX_MMAP_SHARED,
+            fd,
+            0,
+        );
+        if ptr.is_null() || (ptr as isize) == -1 {
+            let _: i32 = close(fd);
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_WL_SHM_ALLOC.to_string(),
+            ));
+        }
+        Ok((fd, ptr as usize, size))
+    }
+}
+
+/// Releases a previously `mmap`ped shared-memory region and closes its POSIX file descriptor.
+///
+/// # Arguments
+///
+/// - `i32` - Open shared-memory file descriptor (`-1` is ignored).
+/// - `usize` - Mapped base pointer (`0` is ignored).
+/// - `usize` - Mapped byte length (`0` is ignored).
+pub(crate) fn linux_free_shm_file(fd: i32, ptr: usize, len: usize) {
+    // SAFETY: Unmaps and closes only handles previously returned by `linux_alloc_shm_file`.
+    unsafe {
+        if ptr != 0 && len > 0 {
+            let _: i32 = munmap(ptr as *mut c_void, len);
+        }
+        if fd >= 0 {
+            let _: i32 = close(fd);
+        }
+    }
+}
+
+/// Wayland `wl_registry.global` callback binding `wl_compositor` and `wl_shm` into `WlRegistryBindState`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pointer to `WlRegistryBindState`.
+/// - `*mut c_void` - Active `wl_registry*` proxy.
+/// - `u32` - Numeric global name announced by the compositor.
+/// - `*const c_char` - Null-terminated Wayland interface name.
+/// - `u32` - Compositor-advertised interface version.
+pub(crate) unsafe extern "C" fn linux_wl_registry_global(
+    data: *mut c_void,
+    registry: *mut c_void,
+    name: u32,
+    interface: *const c_char,
+    version: u32,
+) {
+    if data.is_null() || registry.is_null() || interface.is_null() {
+        return;
+    }
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if wl.proxy_marshal_flags == 0 {
+        return;
+    }
+    // SAFETY: `interface` is a valid C string supplied by `libwayland-client`; `data` points to `WlRegistryBindState`.
+    unsafe {
+        let Ok(iface_str) = CStr::from_ptr(interface).to_str() else {
+            return;
+        };
+        let state: &mut WlRegistryBindState = &mut *data.cast::<WlRegistryBindState>();
+        let marshal_bind: unsafe extern "C" fn(
+            *mut c_void,
+            u32,
+            *const c_void,
+            u32,
+            u32,
+            u32,
+            *const c_char,
+            u32,
+            *mut c_void,
+        ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+        if iface_str == WL_IFACE_COMPOSITOR && state.compositor == 0 && wl.compositor_interface != 0
+        {
+            let bind_ver: u32 = version.clamp(1, WL_COMPOSITOR_MAX_VERSION);
+            let proxy: *mut c_void = marshal_bind(
+                registry,
+                WL_OPCODE_REGISTRY_BIND,
+                wl.compositor_interface as *const c_void,
+                bind_ver,
+                0,
+                name,
+                interface,
+                bind_ver,
+                null_mut(),
+            );
+            state.compositor = proxy as usize;
+            state.compositor_version = bind_ver;
+        } else if iface_str == WL_IFACE_SHM && state.shm == 0 && wl.shm_interface != 0 {
+            let bind_ver: u32 = version.clamp(1, WL_SHM_MAX_VERSION);
+            let proxy: *mut c_void = marshal_bind(
+                registry,
+                WL_OPCODE_REGISTRY_BIND,
+                wl.shm_interface as *const c_void,
+                bind_ver,
+                0,
+                name,
+                interface,
+                bind_ver,
+                null_mut(),
+            );
+            state.shm = proxy as usize;
+        }
+    }
+}
+
+/// Wayland `wl_registry.global_remove` callback (no-op for static globals).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Opaque listener userdata.
+/// - `*mut c_void` - Active `wl_registry*` proxy.
+/// - `u32` - Removed numeric global name.
+pub(crate) unsafe extern "C" fn linux_wl_registry_global_remove(
+    _data: *mut c_void,
+    _registry: *mut c_void,
+    _name: u32,
+) {
+}
+
+/// Wayland `wl_buffer.release` callback clearing the double-buffer slot's atomic busy flag.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pointer to the slot's pinned `AtomicBool` busy flag.
+/// - `*mut c_void` - Released `wl_buffer*` proxy.
+pub(crate) unsafe extern "C" fn linux_wl_buffer_release(data: *mut c_void, _buffer: *mut c_void) {
+    if data.is_null() {
+        return;
+    }
+    // SAFETY: `data` points to the heap-boxed `AtomicBool` owned by the live `WaylandShmBufferSlot`.
+    unsafe {
+        let busy_flag: &AtomicBool = &*data.cast::<AtomicBool>();
+        busy_flag.store(false, Ordering::Release);
+    }
+}
+
+/// Binds `wl_compositor` and `wl_shm` via `wl_display.get_registry` and creates a live `wl_surface`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `wl_display*` connection pointer.
+///
+/// # Returns
+///
+/// - `(usize, usize, u64, u32)` - `(wl_compositor*, wl_shm*, wl_surface*, surface_version)`.
+fn linux_wayland_bind_globals(wl_display: *mut c_void) -> (usize, usize, u64, u32) {
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if wl_display.is_null()
+        || wl.proxy_marshal_flags == 0
+        || wl.proxy_add_listener == 0
+        || wl.display_roundtrip == 0
+        || wl.registry_interface == 0
+    {
+        return (0, 0, 0, 0);
+    }
+    // SAFETY: Invokes standard Wayland `wl_display.get_registry`, attaches `WL_REGISTRY_LISTENER`, roundtrips, and creates a `wl_surface`.
+    unsafe {
+        let marshal_get_reg: unsafe extern "C" fn(
+            *mut c_void,
+            u32,
+            *const c_void,
+            u32,
+            u32,
+            *mut c_void,
+        ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+        let add_listener: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> i32 =
+            transmute(wl.proxy_add_listener as *const c_void);
+        let roundtrip: unsafe extern "C" fn(*mut c_void) -> i32 =
+            transmute(wl.display_roundtrip as *const c_void);
+        let registry: *mut c_void = marshal_get_reg(
+            wl_display,
+            WL_OPCODE_DISPLAY_GET_REGISTRY,
+            wl.registry_interface as *const c_void,
+            1,
+            0,
+            null_mut(),
+        );
+        if registry.is_null() {
+            return (0, 0, 0, 0);
+        }
+        let mut bind_state: WlRegistryBindState = WlRegistryBindState::default();
+        let _: i32 = add_listener(
+            registry,
+            (&raw const WL_REGISTRY_LISTENER).cast::<c_void>(),
+            (&raw mut bind_state).cast::<c_void>(),
+        );
+        let _: i32 = roundtrip(wl_display);
+        if wl.proxy_destroy != 0 {
+            let proxy_destroy: unsafe extern "C" fn(*mut c_void) =
+                transmute(wl.proxy_destroy as *const c_void);
+            proxy_destroy(registry);
+        }
+        let mut surface: u64 = 0;
+        let mut surface_version: u32 = bind_state.compositor_version;
+        if bind_state.compositor != 0 && wl.surface_interface != 0 {
+            let marshal_create_surface: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+                *mut c_void,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            let wl_surface: *mut c_void = marshal_create_surface(
+                bind_state.compositor as *mut c_void,
+                WL_OPCODE_COMPOSITOR_CREATE_SURFACE,
+                wl.surface_interface as *const c_void,
+                bind_state.compositor_version.max(1),
+                0,
+                null_mut(),
+            );
+            surface = wl_surface as u64;
+            if !wl_surface.is_null() && wl.proxy_get_version != 0 {
+                let get_ver: unsafe extern "C" fn(*mut c_void) -> u32 =
+                    transmute(wl.proxy_get_version as *const c_void);
+                surface_version = get_ver(wl_surface);
+            }
+        }
+        (
+            bind_state.compositor,
+            bind_state.shm,
+            surface,
+            surface_version,
+        )
+    }
 }
 
 /// Queries the native Linux display refresh rate via `EUV_REFRESH_RATE_HZ` or cached `libXrandr.so.2`.
@@ -324,17 +703,18 @@ pub(crate) fn linux_create_native_window(
                     transmute(wl.display_connect as *const c_void);
                 let wl_display: *mut c_void = wl_connect(null());
                 if !wl_display.is_null() {
-                    if wl.display_roundtrip != 0 {
-                        let wl_roundtrip: unsafe extern "C" fn(*mut c_void) -> i32 =
-                            transmute(wl.display_roundtrip as *const c_void);
-                        let _: i32 = wl_roundtrip(wl_display);
-                    }
+                    let (wl_compositor, wl_shm, wl_surface, wl_surface_version): (
+                        usize,
+                        usize,
+                        u64,
+                        u32,
+                    ) = linux_wayland_bind_globals(wl_display);
                     let scale_factor: f32 = linux_x11_query_scale_factor(null_mut());
                     return Ok(LinuxNativeWindowHandle {
                         lib: wl.lib,
                         is_wayland: true,
                         display: wl_display as usize,
-                        window: 0,
+                        window: wl_surface,
                         gc: 0,
                         visual: 0,
                         depth: 32,
@@ -342,6 +722,10 @@ pub(crate) fn linux_create_native_window(
                         scale_factor,
                         mit_shm_available: false,
                         wayland_vulkan_wsi: wl.vulkan_wsi_available,
+                        xlib_vulkan_wsi: false,
+                        wl_compositor,
+                        wl_shm,
+                        wl_surface_version,
                     });
                 }
             }
@@ -434,6 +818,7 @@ pub(crate) fn linux_create_native_window(
                     let _: i32 = x_flush(display);
                 }
                 let mit_shm_available: bool = linux_x11_probe_mit_shm(display);
+                let wl_probe: &LinuxWaylandSyms = linux_wayland_syms();
                 return Ok(LinuxNativeWindowHandle {
                     lib: x11.lib,
                     is_wayland: false,
@@ -446,6 +831,10 @@ pub(crate) fn linux_create_native_window(
                     scale_factor,
                     mit_shm_available,
                     wayland_vulkan_wsi: false,
+                    xlib_vulkan_wsi: wl_probe.xlib_vulkan_wsi_available,
+                    wl_compositor: 0,
+                    wl_shm: 0,
+                    wl_surface_version: 0,
                 });
             }
         }
@@ -455,11 +844,17 @@ pub(crate) fn linux_create_native_window(
                 transmute(wl.display_connect as *const c_void);
             let wl_display: *mut c_void = wl_connect(null());
             if !wl_display.is_null() {
+                let (wl_compositor, wl_shm, wl_surface, wl_surface_version): (
+                    usize,
+                    usize,
+                    u64,
+                    u32,
+                ) = linux_wayland_bind_globals(wl_display);
                 return Ok(LinuxNativeWindowHandle {
                     lib: wl.lib,
                     is_wayland: true,
                     display: wl_display as usize,
-                    window: 0,
+                    window: wl_surface,
                     gc: 0,
                     visual: 0,
                     depth: 32,
@@ -467,6 +862,10 @@ pub(crate) fn linux_create_native_window(
                     scale_factor: linux_x11_query_scale_factor(null_mut()),
                     mit_shm_available: false,
                     wayland_vulkan_wsi: wl.vulkan_wsi_available,
+                    xlib_vulkan_wsi: false,
+                    wl_compositor,
+                    wl_shm,
+                    wl_surface_version,
                 });
             }
         }
@@ -541,71 +940,238 @@ fn linux_pack_bgra_subrect(
     bgra
 }
 
-/// Blits an RGBA8 `Framebuffer` (or only `dirty_rect`) onto an X11 `Window` using cached symbols (zero per-frame `dlsym`).
+/// Normalizes a `DamageRegion` into clamped non-empty physical pixel rectangles `(x, y, width, height)` for Wayland/X11 submission.
 ///
 /// # Arguments
 ///
-/// - `&LinuxWindowRecord` - Active X11 or Wayland window metadata.
-/// - `&Framebuffer` - Rendered RGBA8 framebuffer.
-/// - `Option<Rect>` - Optional dirty pixel sub-rectangle avoiding full-frame socket transfers.
+/// - `&Framebuffer` - Source RGBA8 framebuffer providing physical bounds.
+/// - `DamageRegion` - Frame damage region (empty, partial multi-rect, or full-frame).
 ///
 /// # Returns
 ///
-/// - `Result<(), PlatformError>` - Presentation status.
-pub(crate) fn linux_x11_present_framebuffer(
-    rec: &LinuxWindowRecord,
+/// - `Vec<(u32, u32, u32, u32)>` - Empty when unchanged (`SkippedUnchanged`); otherwise non-empty clamped damage rectangles.
+#[must_use]
+pub(crate) fn linux_normalize_damage_rects(
     framebuffer: &Framebuffer,
-    dirty_rect: Option<Rect>,
-) -> Result<(), PlatformError> {
-    if rec.get_is_wayland() {
-        let wl: &LinuxWaylandSyms = linux_wayland_syms();
-        if rec.get_display() != 0 && wl.display_flush != 0 {
-            // SAFETY: Flushes outgoing Wayland protocol requests on the live `wl_display*`.
-            unsafe {
-                let wl_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
-                    transmute(wl.display_flush as *const c_void);
-                let _: i32 = wl_flush(rec.get_display() as *mut c_void);
-            }
-        }
-        return Ok(());
-    }
-    if rec.get_display() == 0 || rec.get_window() == 0 || rec.get_gc() == 0 || rec.get_visual() == 0
-    {
-        return Ok(());
-    }
+    damage: DamageRegion,
+) -> Vec<(u32, u32, u32, u32)> {
     let fb_w: u32 = framebuffer.get_width();
     let fb_h: u32 = framebuffer.get_height();
     if fb_w == 0 || fb_h == 0 {
-        return Ok(());
+        return Vec::new();
     }
-    let syms: &LinuxX11Syms = linux_x11_syms();
-    if syms.create_image == 0 || syms.put_image == 0 {
-        return Ok(());
+    if damage.get_full_damage() {
+        return vec![(0, 0, fb_w, fb_h)];
     }
-    let (dst_x, dst_y, blit_w, blit_h, mut bgra): (i32, i32, u32, u32, Vec<u8>) = match dirty_rect {
-        Some(r) => {
-            let x0: u32 = (r.get_x().floor().max(0.0) as u32).min(fb_w);
-            let y0: u32 = (r.get_y().floor().max(0.0) as u32).min(fb_h);
-            let x1: u32 = ((r.get_x() + r.get_width()).ceil().max(0.0) as u32).min(fb_w);
-            let y1: u32 = ((r.get_y() + r.get_height()).ceil().max(0.0) as u32).min(fb_h);
-            if x1 > x0 && y1 > y0 && (x1 - x0 < fb_w || y1 - y0 < fb_h) {
-                let rw: u32 = x1 - x0;
-                let rh: u32 = y1 - y0;
-                (
-                    x0 as i32,
-                    y0 as i32,
-                    rw,
-                    rh,
-                    linux_pack_bgra_subrect(framebuffer, x0, y0, rw, rh),
-                )
-            } else {
-                (0, 0, fb_w, fb_h, framebuffer.to_bgra_bytes())
+    let DamageRegion {
+        rects: raw_rects,
+        rect_count,
+        ..
+    } = damage;
+    let count: usize = (rect_count as usize).min(raw_rects.len());
+    let mut rects: Vec<(u32, u32, u32, u32)> = Vec::new();
+    for rect in raw_rects[..count].iter() {
+        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(fb_w);
+        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(fb_h);
+        let x1: u32 = ((rect.get_x() + rect.get_width()).ceil().max(0.0) as u32).min(fb_w);
+        let y1: u32 = ((rect.get_y() + rect.get_height()).ceil().max(0.0) as u32).min(fb_h);
+        if x1 > x0 && y1 > y0 {
+            rects.push((x0, y0, x1 - x0, y1 - y0));
+        }
+    }
+    if rects.is_empty()
+        && let Some(bounds) = damage.bounds_rect()
+    {
+        let x0: u32 = (bounds.get_x().floor().max(0.0) as u32).min(fb_w);
+        let y0: u32 = (bounds.get_y().floor().max(0.0) as u32).min(fb_h);
+        let x1: u32 = ((bounds.get_x() + bounds.get_width()).ceil().max(0.0) as u32).min(fb_w);
+        let y1: u32 = ((bounds.get_y() + bounds.get_height()).ceil().max(0.0) as u32).min(fb_h);
+        if x1 > x0 && y1 > y0 {
+            rects.push((x0, y0, x1 - x0, y1 - y0));
+        }
+    }
+    rects
+}
+
+/// Copies RGBA8 dirty rectangles from `framebuffer` into an `mmap`ped Wayland `wl_shm` slice as little-endian `XRGB8888` or `ARGB8888`.
+///
+/// # Arguments
+///
+/// - `&Framebuffer` - Source RGBA8 pixel framebuffer.
+/// - `&mut [u8]` - Destination mapped Wayland `wl_shm` byte slice.
+/// - `usize` - Destination row stride in bytes (`fb_w * 4`).
+/// - `&[(u32, u32, u32, u32)]` - Clamped `(x, y, width, height)` rectangles to copy.
+/// - `u32` - Target Wayland shm format (`WL_SHM_FORMAT_ARGB8888` or `WL_SHM_FORMAT_XRGB8888`).
+///
+/// # Returns
+///
+/// - `u64` - Total pixel bytes written into the mapped shared-memory buffer.
+pub(crate) fn linux_copy_rgba_to_wayland_shm(
+    framebuffer: &Framebuffer,
+    dst: &mut [u8],
+    stride: usize,
+    rects: &[(u32, u32, u32, u32)],
+    format: u32,
+) -> u64 {
+    let fb_w: usize = framebuffer.get_width() as usize;
+    let src: &[u8] = framebuffer.get_pixels().as_slice();
+    let opaque_alpha: bool = format == WL_SHM_FORMAT_XRGB8888;
+    let mut copied_bytes: u64 = 0;
+    for &(x0, y0, rw, rh) in rects.iter() {
+        let row_pixels: usize = rw as usize;
+        let row_bytes: usize = row_pixels.saturating_mul(4);
+        for row in y0..(y0 + rh) {
+            let src_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
+            let src_end: usize = src_start + row_bytes;
+            let dst_start: usize = (row as usize) * stride + (x0 as usize) * 4;
+            let dst_end: usize = dst_start + row_bytes;
+            if src_end <= src.len() && dst_end <= dst.len() {
+                let src_row: &[u8] = &src[src_start..src_end];
+                let dst_row: &mut [u8] = &mut dst[dst_start..dst_end];
+                for (src_px, dst_px) in src_row
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+                {
+                    dst_px[0] = src_px[2];
+                    dst_px[1] = src_px[1];
+                    dst_px[2] = src_px[0];
+                    dst_px[3] = if opaque_alpha { 0xFF } else { src_px[3] };
+                }
+                copied_bytes = copied_bytes.saturating_add(row_bytes as u64);
             }
         }
-        None => (0, 0, fb_w, fb_h, framebuffer.to_bgra_bytes()),
-    };
-    let stride: i32 = (blit_w as i32) * 4;
-    // SAFETY: `bgra` remains alive across `XPutImage`; `XFree` frees only the XImage header without touching `bgra`.
+    }
+    copied_bytes
+}
+
+/// Presents an RGBA8 `Framebuffer` onto a Linux Wayland (`wl_shm`) or X11 (`XPutImage` multi-rect) window and returns explicit presentation telemetry.
+///
+/// # Arguments
+///
+/// - `&mut LinuxWindowRecord` - Active Linux window record tracking Wayland shm swapchain and telemetry.
+/// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+/// - `DamageRegion` - Frame damage region distinguishing unchanged skips from partial or full updates.
+///
+/// # Returns
+///
+/// - `Result<LinuxPresentTelemetry, PlatformError>` - Presentation telemetry on `Submitted`/`SkippedUnchanged`, or `Err` on failure.
+pub(crate) fn linux_present_window_region(
+    rec: &mut LinuxWindowRecord,
+    framebuffer: &Framebuffer,
+    damage: DamageRegion,
+) -> Result<LinuxPresentTelemetry, PlatformError> {
+    if rec.get_is_wayland() {
+        let display: usize = rec.get_display();
+        let surface: usize = rec.get_window() as usize;
+        let wl_shm: usize = rec.get_wl_shm();
+        let surface_version: u32 = rec.get_wl_surface_version();
+        let mut transport: NativeWaylandShmTransport =
+            NativeWaylandShmTransport::new(display, surface, wl_shm, surface_version);
+        let shm_arc: Arc<Mutex<WaylandShmSwapchain>> = rec.wayland_shm_handle();
+        let result: Result<LinuxPresentTelemetry, PlatformError> = match shm_arc.lock() {
+            Ok(mut guard) => guard.present_framebuffer(framebuffer, damage, &mut transport),
+            Err(_) => Err(PlatformError::SurfaceError(
+                ERR_LINUX_WL_SURFACE_MISSING.to_string(),
+            )),
+        };
+        match result {
+            Ok(telemetry) => {
+                rec.set_presentation_mode(LinuxPresentationMode::WaylandShmSoftware);
+                rec.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
+                rec.set_last_telemetry(telemetry);
+                Ok(telemetry)
+            }
+            Err(err) => {
+                let mut failed: LinuxPresentTelemetry = rec.get_last_telemetry();
+                failed.set_mode(LinuxPresentationMode::WaylandShmSoftware);
+                failed.set_outcome(LinuxPresentOutcome::Failed);
+                failed.set_cpu_mirror_active(true);
+                failed.set_upload_bytes(0);
+                failed.set_dirty_rect_count(0);
+                failed.set_failed_frames(failed.get_failed_frames().saturating_add(1));
+                rec.set_presentation_mode(LinuxPresentationMode::WaylandShmSoftware);
+                rec.set_cpu_mirror_active(true);
+                rec.set_last_telemetry(failed);
+                Err(err)
+            }
+        }
+    } else {
+        linux_x11_present_framebuffer_region(rec, framebuffer, damage)
+    }
+}
+
+/// Blits an RGBA8 `Framebuffer` (multi-rect dirty or full-frame) onto an X11 `Window` using cached symbols and explicit outcome telemetry.
+///
+/// # Arguments
+///
+/// - `&mut LinuxWindowRecord` - Active X11 window metadata.
+/// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+/// - `DamageRegion` - Frame damage region.
+///
+/// # Returns
+///
+/// - `Result<LinuxPresentTelemetry, PlatformError>` - Presentation telemetry on `Submitted`/`SkippedUnchanged`, or `Err` on failure.
+fn linux_x11_present_framebuffer_region(
+    rec: &mut LinuxWindowRecord,
+    framebuffer: &Framebuffer,
+    damage: DamageRegion,
+) -> Result<LinuxPresentTelemetry, PlatformError> {
+    let mut telemetry: LinuxPresentTelemetry = rec.get_last_telemetry();
+    telemetry.set_mode(LinuxPresentationMode::X11Software);
+    telemetry.set_cpu_mirror_active(true);
+    let fb_w: u32 = framebuffer.get_width();
+    let fb_h: u32 = framebuffer.get_height();
+    let required_bytes: usize = (fb_w as usize)
+        .saturating_mul(fb_h as usize)
+        .saturating_mul(4);
+    if fb_w == 0 || fb_h == 0 || framebuffer.get_pixels().len() < required_bytes {
+        telemetry.set_outcome(LinuxPresentOutcome::Failed);
+        telemetry.set_upload_bytes(0);
+        telemetry.set_dirty_rect_count(0);
+        telemetry.set_failed_frames(telemetry.get_failed_frames().saturating_add(1));
+        rec.set_presentation_mode(LinuxPresentationMode::X11Software);
+        rec.set_cpu_mirror_active(true);
+        rec.set_last_telemetry(telemetry);
+        return Err(PlatformError::SurfaceError(
+            ERR_LINUX_INVALID_FRAMEBUFFER.to_string(),
+        ));
+    }
+    let rects: Vec<(u32, u32, u32, u32)> = linux_normalize_damage_rects(framebuffer, damage);
+    if rects.is_empty() {
+        telemetry.set_outcome(LinuxPresentOutcome::SkippedUnchanged);
+        telemetry.set_upload_bytes(0);
+        telemetry.set_dirty_rect_count(0);
+        telemetry.set_skipped_unchanged_frames(
+            telemetry.get_skipped_unchanged_frames().saturating_add(1),
+        );
+        rec.set_presentation_mode(LinuxPresentationMode::X11Software);
+        rec.set_cpu_mirror_active(true);
+        rec.set_last_telemetry(telemetry);
+        return Ok(telemetry);
+    }
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    if rec.get_display() == 0
+        || rec.get_window() == 0
+        || rec.get_gc() == 0
+        || rec.get_visual() == 0
+        || syms.create_image == 0
+        || syms.put_image == 0
+    {
+        telemetry.set_outcome(LinuxPresentOutcome::Failed);
+        telemetry.set_upload_bytes(0);
+        telemetry.set_dirty_rect_count(0);
+        telemetry.set_failed_frames(telemetry.get_failed_frames().saturating_add(1));
+        rec.set_presentation_mode(LinuxPresentationMode::X11Software);
+        rec.set_cpu_mirror_active(true);
+        rec.set_last_telemetry(telemetry);
+        return Err(PlatformError::SurfaceError(
+            ERR_LINUX_X11_SURFACE_MISSING.to_string(),
+        ));
+    }
+    let mut upload_bytes: u64 = 0;
+    // SAFETY: `bgra` remains alive across each `XPutImage`; `XFree` frees only the XImage header without touching `bgra`.
     unsafe {
         let x_create_img: unsafe extern "C" fn(
             *mut c_void,
@@ -634,19 +1200,37 @@ pub(crate) fn linux_x11_present_framebuffer(
         let display: *mut c_void = rec.get_display() as *mut c_void;
         let visual: *mut c_void = rec.get_visual() as *mut c_void;
         let gc: *mut c_void = rec.get_gc() as *mut c_void;
-        let img: *mut c_void = x_create_img(
-            display,
-            visual,
-            rec.get_depth(),
-            X11_Z_PIXMAP,
-            0,
-            bgra.as_mut_ptr().cast::<c_char>(),
-            blit_w,
-            blit_h,
-            32,
-            stride,
-        );
-        if !img.is_null() {
+        for &(x0, y0, rw, rh) in rects.iter() {
+            let mut bgra: Vec<u8> = if x0 == 0 && y0 == 0 && rw == fb_w && rh == fb_h {
+                framebuffer.to_bgra_bytes()
+            } else {
+                linux_pack_bgra_subrect(framebuffer, x0, y0, rw, rh)
+            };
+            let stride: i32 = (rw as i32) * 4;
+            let img: *mut c_void = x_create_img(
+                display,
+                visual,
+                rec.get_depth(),
+                X11_Z_PIXMAP,
+                0,
+                bgra.as_mut_ptr().cast::<c_char>(),
+                rw,
+                rh,
+                32,
+                stride,
+            );
+            if img.is_null() {
+                telemetry.set_outcome(LinuxPresentOutcome::Failed);
+                telemetry.set_upload_bytes(upload_bytes);
+                telemetry.set_dirty_rect_count(rects.len() as u32);
+                telemetry.set_failed_frames(telemetry.get_failed_frames().saturating_add(1));
+                rec.set_presentation_mode(LinuxPresentationMode::X11Software);
+                rec.set_cpu_mirror_active(true);
+                rec.set_last_telemetry(telemetry);
+                return Err(PlatformError::SurfaceError(
+                    ERR_LINUX_X11_SURFACE_MISSING.to_string(),
+                ));
+            }
             let _: i32 = x_put_img(
                 display,
                 rec.get_window(),
@@ -654,11 +1238,12 @@ pub(crate) fn linux_x11_present_framebuffer(
                 img,
                 0,
                 0,
-                dst_x,
-                dst_y,
-                blit_w,
-                blit_h,
+                x0 as i32,
+                y0 as i32,
+                rw,
+                rh,
             );
+            upload_bytes = upload_bytes.saturating_add(bgra.len() as u64);
             if syms.free != 0 {
                 let x_free: unsafe extern "C" fn(*mut c_void) -> i32 =
                     transmute(syms.free as *const c_void);
@@ -671,7 +1256,14 @@ pub(crate) fn linux_x11_present_framebuffer(
             let _: i32 = x_flush(display);
         }
     }
-    Ok(())
+    telemetry.set_outcome(LinuxPresentOutcome::Submitted);
+    telemetry.set_upload_bytes(upload_bytes);
+    telemetry.set_dirty_rect_count(rects.len() as u32);
+    telemetry.set_submitted_frames(telemetry.get_submitted_frames().saturating_add(1));
+    rec.set_presentation_mode(LinuxPresentationMode::X11Software);
+    rec.set_cpu_mirror_active(true);
+    rec.set_last_telemetry(telemetry);
+    Ok(telemetry)
 }
 
 /// Converts an X11 modifier state bitmask into platform-neutral `Modifiers`.

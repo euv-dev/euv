@@ -85,8 +85,25 @@ pub fn euv_docs_pointer_up(x: f32, y: f32) -> u64 {
 }
 
 #[wasm_bindgen]
+pub fn euv_docs_pointer_event(
+    kind: u8,
+    pointer_id: u32,
+    is_touch: bool,
+    x: f32,
+    y: f32,
+    pressure: f32,
+) -> u64 {
+    euv_docs::wasm_docs_pointer_event(kind, pointer_id, is_touch, x, y, pressure)
+}
+
+#[wasm_bindgen]
 pub fn euv_docs_scroll(dx: f32, dy: f32) -> u64 {
     euv_docs::wasm_docs_scroll(dx, dy)
+}
+
+#[wasm_bindgen]
+pub fn euv_docs_scroll_at(x: f32, y: f32, dx: f32, dy: f32) -> u64 {
+    euv_docs::wasm_docs_scroll_at(x, y, dx, dy)
 }
 
 #[wasm_bindgen]
@@ -100,29 +117,41 @@ pub fn euv_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
 }
 
 #[wasm_bindgen]
+pub fn euv_docs_sync_safe_area() -> u64 {
+    euv_docs::wasm_docs_sync_safe_area()
+}
+
+#[wasm_bindgen]
 pub fn euv_docs_tick(dt_secs: f32) -> u64 {
     euv_docs::wasm_docs_tick(dt_secs)
 }
 "#;
 pub(crate) const BUNDLE_HTML_HEAD_MID: &str = "\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"/>\n<meta name=\"description\" content=\"";
 pub(crate) const BUNDLE_HTML_DESC_END: &str = "\"/>\n<link rel=\"icon\" type=\"image/png\" href=\"https://devhub.vip/pages/docs/img/euv.png\"/>\n<title>";
-pub(crate) const BUNDLE_HTML_STYLE_AND_BODY: &str = "</title>\n<style>:root{--euv-safe-top:env(safe-area-inset-top,0px);--euv-safe-right:env(safe-area-inset-right,0px);--euv-safe-bottom:env(safe-area-inset-bottom,0px);--euv-safe-left:env(safe-area-inset-left,0px);}html,body{margin:0;padding:0;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#09090b;touch-action:none;}</style>\n</head>\n<body>\n<script type=\"module\">\n";
+pub(crate) const BUNDLE_HTML_STYLE_AND_BODY: &str = "</title>\n<style>:root{--euv-safe-top:env(safe-area-inset-top,0px);--euv-safe-right:env(safe-area-inset-right,0px);--euv-safe-bottom:env(safe-area-inset-bottom,0px);--euv-safe-left:env(safe-area-inset-left,0px);}html,body{margin:0;padding:0;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#09090b;touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;outline:none;}canvas{display:block;width:100%;height:100%;touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;outline:none;}canvas:focus,canvas:focus-visible{outline:none;}</style>\n</head>\n<body>\n<script type=\"module\">\n";
 pub(crate) const BUNDLE_HTML_BOOT_PREFIX: &str = "\nawait __wbg_init({ module_or_path: './pkg/";
 pub(crate) const BUNDLE_HTML_BOOT_SUFFIX: &str = r#"' });
 euv_docs_web_start();
-function syncSize(){const w=Math.max(320,Math.round(window.innerWidth||1200));const h=Math.max(320,Math.round(window.innerHeight||800));euv_docs_resize(w,h,window.devicePixelRatio||1);}
+function syncSize(){const vv=window.visualViewport;const w=Math.max(320,Math.round((vv&&vv.width)||window.innerWidth||1200));const h=Math.max(320,Math.round((vv&&vv.height)||window.innerHeight||800));euv_docs_resize(w,h,window.devicePixelRatio||1);euv_docs_sync_safe_area();requestAnimationFrame(()=>{euv_docs_tick(0);});}
 syncSize();
 window.addEventListener('resize',syncSize);
+window.addEventListener('orientationchange',()=>{syncSize();setTimeout(syncSize,120);});
+document.addEventListener('fullscreenchange',()=>{syncSize();setTimeout(syncSize,60);});
+if(window.visualViewport){window.visualViewport.addEventListener('resize',syncSize);}
+if(typeof ResizeObserver==='function'){new ResizeObserver(syncSize).observe(document.documentElement);}
 window.addEventListener('hashchange',()=>{const h=(window.location.hash||'').replace(/^#/,'');if(h.startsWith('/'))euv_docs_render_route(h);});
 const cvs=document.querySelector('canvas');
 if(cvs){
 const pt=(ev)=>{const r=cvs.getBoundingClientRect();return [ev.clientX-r.left,ev.clientY-r.top];};
-cvs.addEventListener('pointermove',(ev)=>{const [x,y]=pt(ev);euv_docs_pointer_move(x,y);});
-cvs.addEventListener('pointerdown',(ev)=>{const [x,y]=pt(ev);euv_docs_pointer_down(x,y);});
-cvs.addEventListener('pointerup',(ev)=>{const [x,y]=pt(ev);euv_docs_pointer_up(x,y);});
-cvs.addEventListener('wheel',(ev)=>{ev.preventDefault();euv_docs_scroll(ev.deltaX,ev.deltaY);},{passive:false});
+const isTouch=(ev)=>ev.pointerType==='touch';
+const press=(ev)=>(typeof ev.pressure==='number'&&ev.pressure>0)?ev.pressure:(ev.buttons>0?1.0:0.0);
+cvs.addEventListener('pointerdown',(ev)=>{const [x,y]=pt(ev);if(isTouch(ev)){try{cvs.setPointerCapture(ev.pointerId);}catch(_){}}euv_docs_pointer_event(1,ev.pointerId>>>0,isTouch(ev),x,y,press(ev)||1.0);});
+cvs.addEventListener('pointermove',(ev)=>{const [x,y]=pt(ev);euv_docs_pointer_event(0,ev.pointerId>>>0,isTouch(ev),x,y,press(ev));});
+cvs.addEventListener('pointerup',(ev)=>{const [x,y]=pt(ev);try{cvs.releasePointerCapture(ev.pointerId);}catch(_){}euv_docs_pointer_event(2,ev.pointerId>>>0,isTouch(ev),x,y,0.0);});
+cvs.addEventListener('pointercancel',(ev)=>{const [x,y]=pt(ev);try{cvs.releasePointerCapture(ev.pointerId);}catch(_){}euv_docs_pointer_event(3,ev.pointerId>>>0,isTouch(ev),x,y,0.0);});
+cvs.addEventListener('wheel',(ev)=>{ev.preventDefault();const [x,y]=pt(ev);const mult=ev.deltaMode===1?24:(ev.deltaMode===2?(window.innerHeight||800):1);euv_docs_scroll_at(x,y,ev.deltaX*mult,ev.deltaY*mult);},{passive:false});
 }
-window.addEventListener('keydown',(ev)=>{euv_docs_key_down(ev.key);});
+window.addEventListener('keydown',(ev)=>{if(ev.key==='PageDown'||ev.key==='PageUp'||ev.key==='Home'||ev.key==='End'||ev.key==='ArrowDown'||ev.key==='ArrowUp'){ev.preventDefault();}euv_docs_key_down(ev.key);});
 let prevTs=performance.now();
 function frame(ts){const dt=Math.min(0.1,Math.max(0,(ts-prevTs)/1000));prevTs=ts;euv_docs_tick(dt);requestAnimationFrame(frame);}
 requestAnimationFrame(frame);

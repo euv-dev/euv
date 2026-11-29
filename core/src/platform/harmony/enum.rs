@@ -1,5 +1,23 @@
 use super::*;
 
+/// Unified host-declared rendering channel shared across HarmonyOS, Wearables, MiniApps, and QuickApps.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum HostRenderChannel {
+    /// Direct native GPU rendering on a verified host surface (Vulkan / GLES3 / Metal).
+    GpuDirect,
+    /// GPU texture upload from a CPU software framebuffer.
+    GpuUpload,
+    /// Native CPU software pixel buffer (`OH_NativeWindow` / watch framebuffer).
+    #[default]
+    SoftwareBuffer,
+    /// Host `<canvas>` 2D context (`putImageData`).
+    Canvas2d,
+    /// Host `<canvas>` WebGL 1.0 context.
+    WebGl,
+    /// Host `<canvas>` WebGL 2.0 context.
+    WebGl2,
+}
+
 /// All 7 HarmonyOS / OpenHarmony physical device categories unified by `HarmonyPlatform`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum HarmonyDeviceType {

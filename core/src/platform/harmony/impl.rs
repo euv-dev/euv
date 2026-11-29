@@ -1236,3 +1236,269 @@ impl PlatformHostAdapter for HarmonyPlatform {
         self.get_profile().get_device_type().as_str()
     }
 }
+
+/// Default full visual-equivalence invariant checklist for `HostVisualEquivalenceGate`.
+impl Default for HostVisualEquivalenceGate {
+    /// Creates a visual-equivalence gate with all 8 quality invariants satisfied.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - All-equivalent gate.
+    fn default() -> Self {
+        Self {
+            fonts_equivalent: true,
+            layout_equivalent: true,
+            color_equivalent: true,
+            aa_equivalent: true,
+            shadow_equivalent: true,
+            blur_equivalent: true,
+            visible_tiles_equivalent: true,
+            media_quality_equivalent: true,
+        }
+    }
+}
+
+/// Visual-equivalence invariant evaluation for `HostVisualEquivalenceGate`.
+impl HostVisualEquivalenceGate {
+    /// Returns `true` iff every visual invariant (fonts, layout, color, AA, shadow, blur, tiles, media) holds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when visually equivalent.
+    #[must_use]
+    pub fn is_visually_equivalent(&self) -> bool {
+        self.get_fonts_equivalent()
+            && self.get_layout_equivalent()
+            && self.get_color_equivalent()
+            && self.get_aa_equivalent()
+            && self.get_shadow_equivalent()
+            && self.get_blur_equivalent()
+            && self.get_visible_tiles_equivalent()
+            && self.get_media_quality_equivalent()
+    }
+}
+
+/// Host-declared channel capability, single-channel non-probing, visual-equivalence gate, and simulated-profile honesty helpers.
+impl HostChannelCapabilities {
+    /// Constructs a validated `HostChannelCapabilities` enforcing single-channel non-probing and simulated-profile honesty.
+    ///
+    /// Whenever `simulated_profile` is `true`, `direct_gpu_verified_on_device` is unconditionally forced to `false`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'static str` - Lowercase host or vendor runtime name.
+    /// - `Vec<HostRenderChannel>` - Host-declared supported rendering channels.
+    /// - `HostRenderChannel` - Preferred rendering channel.
+    /// - `HostVisualEquivalenceGate` - Visual-equivalence invariant gate.
+    /// - `bool` - Whether this profile is simulated/off-device.
+    /// - `bool` - Whether direct GPU presentation was verified on a real physical device.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Validated capability descriptor.
+    #[must_use]
+    pub fn from_host_declaration(
+        host_name: &'static str,
+        supported_channels: Vec<HostRenderChannel>,
+        preferred_channel: HostRenderChannel,
+        visual_equivalence: HostVisualEquivalenceGate,
+        simulated_profile: bool,
+        direct_gpu_verified_on_device: bool,
+    ) -> Self {
+        let mut deduped: Vec<HostRenderChannel> =
+            Vec::with_capacity(supported_channels.len().max(1));
+        for ch in supported_channels.into_iter() {
+            if !deduped.contains(&ch) {
+                deduped.push(ch);
+            }
+        }
+        if deduped.is_empty() {
+            deduped.push(preferred_channel);
+        }
+        let resolved_preferred: HostRenderChannel = if deduped.contains(&preferred_channel) {
+            preferred_channel
+        } else {
+            deduped[0]
+        };
+        let verified_gpu: bool = !simulated_profile
+            && direct_gpu_verified_on_device
+            && deduped.contains(&HostRenderChannel::GpuDirect);
+        Self {
+            host_name,
+            supported_channels: deduped,
+            preferred_channel: resolved_preferred,
+            visual_equivalence,
+            simulated_profile,
+            direct_gpu_verified_on_device: verified_gpu,
+        }
+    }
+
+    /// Returns `true` when the host declares at most one rendering channel (strictly prohibiting alternate-mode probing).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when locked to a single channel.
+    #[must_use]
+    pub fn is_single_channel(&self) -> bool {
+        self.get_supported_channels().len() <= 1
+    }
+
+    /// Returns `true` iff alternate rendering channels may be probed (`supported_channels.len() > 1` and visually equivalent).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `false` for single-channel hosts or when visual equivalence fails.
+    #[must_use]
+    pub fn can_probe_alternate_channels(&self) -> bool {
+        self.get_supported_channels().len() > 1
+            && self.get_visual_equivalence().is_visually_equivalent()
+    }
+
+    /// Returns the ordered list of alternate channels eligible for probing (ALWAYS empty when `supported_channels.len() <= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<HostRenderChannel>` - Empty for single-channel hosts or visual-equivalence failures.
+    #[must_use]
+    pub fn probe_candidates(&self) -> Vec<HostRenderChannel> {
+        if !self.can_probe_alternate_channels() {
+            return Vec::new();
+        }
+        let preferred: HostRenderChannel = self.get_preferred_channel();
+        self.get_supported_channels()
+            .iter()
+            .copied()
+            .filter(|ch: &HostRenderChannel| *ch != preferred)
+            .collect()
+    }
+
+    /// Resolves a channel selection honoring single-channel locks, visual-equivalence gating, and simulated-profile honesty.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<HostRenderChannel>` - Optional requested channel override.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelSelection` - Resolved channel selection and honesty flags.
+    #[must_use]
+    pub fn select_channel(&self, requested: Option<HostRenderChannel>) -> HostChannelSelection {
+        let single_locked: bool = self.is_single_channel();
+        let visual_ok: bool = self.get_visual_equivalence().is_visually_equivalent();
+        let simulated: bool = self.get_simulated_profile();
+        let gpu_verified: bool = !simulated && self.get_direct_gpu_verified_on_device();
+        if single_locked {
+            let sole: HostRenderChannel = self
+                .get_supported_channels()
+                .first()
+                .copied()
+                .unwrap_or(self.get_preferred_channel());
+            return HostChannelSelection {
+                selected: sole,
+                single_channel_locked: true,
+                probing_disabled: true,
+                visual_equivalence_passed: visual_ok,
+                simulated_profile: simulated,
+                direct_gpu_verified_on_device: gpu_verified && sole == HostRenderChannel::GpuDirect,
+            };
+        }
+        if !visual_ok {
+            let safe_fallback: HostRenderChannel = if self
+                .get_supported_channels()
+                .contains(&HostRenderChannel::SoftwareBuffer)
+            {
+                HostRenderChannel::SoftwareBuffer
+            } else if self
+                .get_supported_channels()
+                .contains(&HostRenderChannel::Canvas2d)
+            {
+                HostRenderChannel::Canvas2d
+            } else {
+                self.get_preferred_channel()
+            };
+            return HostChannelSelection {
+                selected: safe_fallback,
+                single_channel_locked: false,
+                probing_disabled: true,
+                visual_equivalence_passed: false,
+                simulated_profile: simulated,
+                direct_gpu_verified_on_device: false,
+            };
+        }
+        let chosen: HostRenderChannel = match requested {
+            Some(ch) if self.get_supported_channels().contains(&ch) => ch,
+            _ => self.get_preferred_channel(),
+        };
+        HostChannelSelection {
+            selected: chosen,
+            single_channel_locked: false,
+            probing_disabled: false,
+            visual_equivalence_passed: true,
+            simulated_profile: simulated,
+            direct_gpu_verified_on_device: gpu_verified && chosen == HostRenderChannel::GpuDirect,
+        }
+    }
+}
+
+/// Unified host-channel capability and visual-equivalence queries for `HarmonyPlatform`.
+impl HarmonyPlatform {
+    /// Returns the truthful `HostChannelCapabilities` for this HarmonyOS instance.
+    ///
+    /// Off-device / simulated profiles ALWAYS set `simulated_profile = true` and `direct_gpu_verified_on_device = false`.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelCapabilities` - Declared HarmonyOS channels, visual gate, and real-device GPU verification flags.
+    #[must_use]
+    pub fn host_channel_capabilities(&self) -> HostChannelCapabilities {
+        let on_live_ohos_device: bool =
+            cfg!(target_env = "ohos") && self.get_attached_native_window() != 0;
+        let simulated: bool = !on_live_ohos_device;
+        let api: HarmonyGraphicsApi = self.get_profile().get_graphics_api();
+        let (channels, preferred, gpu_verified): (Vec<HostRenderChannel>, HostRenderChannel, bool) =
+            match api {
+                HarmonyGraphicsApi::Vulkan | HarmonyGraphicsApi::OpenGlEs3 => (
+                    vec![
+                        HostRenderChannel::GpuDirect,
+                        HostRenderChannel::SoftwareBuffer,
+                    ],
+                    if on_live_ohos_device {
+                        HostRenderChannel::GpuDirect
+                    } else {
+                        HostRenderChannel::SoftwareBuffer
+                    },
+                    on_live_ohos_device,
+                ),
+                HarmonyGraphicsApi::SoftwareBuffer => (
+                    vec![HostRenderChannel::SoftwareBuffer],
+                    HostRenderChannel::SoftwareBuffer,
+                    false,
+                ),
+            };
+        HostChannelCapabilities::from_host_declaration(
+            self.host_vendor_name(),
+            channels,
+            preferred,
+            HostVisualEquivalenceGate::default(),
+            simulated,
+            gpu_verified,
+        )
+    }
+
+    /// Resolves the HarmonyOS rendering channel under unified visual-equivalence and single-channel non-probing rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<HostRenderChannel>` - Optional requested channel.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelSelection` - Resolved channel decision.
+    #[must_use]
+    pub fn select_render_channel(
+        &self,
+        requested: Option<HostRenderChannel>,
+    ) -> HostChannelSelection {
+        self.host_channel_capabilities().select_channel(requested)
+    }
+}

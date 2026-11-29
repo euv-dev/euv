@@ -93,3 +93,18 @@ pub(crate) const PLATFORM_ALIAS_TUI: &str = "tui";
 
 /// Short alias accepted by `PlatformKind::from_str_id` for static/pipe Terminal CLI.
 pub(crate) const PLATFORM_ALIAS_CLI: &str = "cli";
+
+/// CSS pixel unit suffix accepted by `parse_css_safe_area_px`.
+pub(crate) const CSS_SAFE_AREA_PX_SUFFIX: &str = "px";
+
+/// Unexpanded CSS `env(...)` function prefix rejected by `parse_css_safe_area_px`.
+pub(crate) const CSS_SAFE_AREA_FUNC_ENV: &str = "env(";
+
+/// Unexpanded CSS `var(...)` function prefix rejected by `parse_css_safe_area_px`.
+pub(crate) const CSS_SAFE_AREA_FUNC_VAR: &str = "var(";
+
+/// Unexpanded CSS `calc(...)` function prefix rejected by `parse_css_safe_area_px`.
+pub(crate) const CSS_SAFE_AREA_FUNC_CALC: &str = "calc(";
+
+/// Maximum plausible logical CSS pixel inset accepted from a browser safe-area probe.
+pub(crate) const CSS_SAFE_AREA_MAX_DP: f32 = 256.0;

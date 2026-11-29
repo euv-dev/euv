@@ -32,12 +32,13 @@ pub struct EuvTextarea {
     pub(crate) value: Signal<String>,
     /// Placeholder text.
     pub(crate) placeholder: String,
-    /// Visible height in logical pixels.
-    #[get(type(copy))]
-    pub(crate) height: f32,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling textarea dimensions and appearance (defaults to `height: Length::Px(96.0)`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Numeric stepper input bound to `Signal<i64>` with optional min/max bounds and step size.

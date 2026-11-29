@@ -130,7 +130,11 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
                     EuvBadge::new("Live".to_string(), EuvTone::Primary, tokens).mount();
                 let tag: NodeId = EuvTag::new("Rust".to_string(), EuvTone::Success, tokens).mount();
                 let avatar: NodeId = EuvAvatar::new("EV".to_string(), 36.0, tokens).mount();
-                let progress: NodeId = EuvProgress::new(0.5, tokens).height(10.0).mount();
+                let progress: NodeId = EuvProgress::new(0.5, tokens)
+                    .style(style! {
+                        height: Length::Px(10.0)
+                    })
+                    .mount();
                 let spinner: NodeId = EuvSpinner::new(24.0, tokens).mount();
                 let timeline: NodeId = EuvTimeline::new(
                     vec![EuvTimelineItem::new(
@@ -257,9 +261,21 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
     let rt_c: Rc<Cell<NodeId>> = Rc::clone(&root_slot);
     let tree_sel: Signal<Option<String>> = Signal::new(Some("Core".to_string()));
     let _: NodeId = app.mount(move || {
-        let p0: NodeId = EuvProgress::new(0.0, init_tokens).height(10.0).mount();
-        let p50: NodeId = EuvProgress::new(0.5, init_tokens).height(10.0).mount();
-        let p100: NodeId = EuvProgress::new(1.0, init_tokens).height(10.0).mount();
+        let p0: NodeId = EuvProgress::new(0.0, init_tokens)
+            .style(style! {
+                height: Length::Px(10.0)
+            })
+            .mount();
+        let p50: NodeId = EuvProgress::new(0.5, init_tokens)
+            .style(style! {
+                height: Length::Px(10.0)
+            })
+            .mount();
+        let p100: NodeId = EuvProgress::new(1.0, init_tokens)
+            .style(style! {
+                height: Length::Px(10.0)
+            })
+            .mount();
         let spin: NodeId = EuvSpinner::new(28.0, init_tokens).mount();
         let tree: NodeId = EuvTree::new(
             vec![
@@ -494,7 +510,9 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
                 EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![10.0, 20.0])),
             ));
         let ch: NodeId = EuvEChart::new(opt, tokens)
-            .height(Length::Px(140.0))
+            .style(style! {
+                height: Length::Px(140.0)
+            })
             .mount();
         t_c.set(tbl);
         c_c.set(cb);
@@ -999,10 +1017,15 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
     cfg.set_window(win);
     let mut app: App = App::headless(cfg).unwrap();
     let _: NodeId = app.mount(move || {
-        let short_area: NodeId = EuvScrollArea::new(100.0, tokens)
+        let short_area: NodeId = EuvScrollArea::new(tokens)
+            .style(style! {
+                height: Length::Px(100.0)
+            })
             .child(view! { text { "S" } })
             .mount();
-        let mut long_area_comp: EuvScrollArea = EuvScrollArea::new(80.0, tokens);
+        let mut long_area_comp: EuvScrollArea = EuvScrollArea::new(tokens).style(style! {
+            height: Length::Px(80.0)
+        });
         for _ in 0..10 {
             long_area_comp = long_area_comp.child(view! {
                 row {

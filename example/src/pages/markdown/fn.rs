@@ -280,7 +280,9 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let live_tok_doc: ThemeTokens = live_tokens_untracked(tokens);
     let md_doc_node: NodeId = EuvMarkdown::new(MD_FULL_DOCUMENT.to_string(), live_tok_doc)
-        .text_select(TextSelectMode::SelectAndCopy)
+        .style(style! {
+            text_select: TextSelectMode::SelectAndCopy
+        })
         .on_link(move |url: &str| {
             let _: bool = link_log_doc.set(url.to_string());
         })

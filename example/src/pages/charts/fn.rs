@@ -831,8 +831,10 @@ fn build_static_chart_card(
             EuvEChart {
                 option: option
                 tokens: tokens
-                width: Length::Percent(100.0)
-                height: Length::Px(height)
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(height)
+                }
                 on_point_click: on_hit
                 on_legend_change: on_legend
                 on_zoom_change: on_zoom
@@ -896,8 +898,10 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
             EuvEChart {
                 option_signal: opt_sig
                 tokens: tokens
-                width: Length::Percent(100.0)
-                height: Length::Px(CHART_CARD_TALL_HEIGHT)
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(CHART_CARD_TALL_HEIGHT)
+                }
                 on_point_click: on_hit
             }
         }
@@ -959,8 +963,10 @@ fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
             EuvEChart {
                 option_signal: opt_sig
                 tokens: tokens
-                width: Length::Percent(100.0)
-                height: Length::Px(CHART_CARD_TALL_HEIGHT)
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(CHART_CARD_TALL_HEIGHT)
+                }
                 on_point_click: on_hit
             }
         }

@@ -3,16 +3,16 @@ use super::*;
 /// Centered responsive page container with constrained maximum width.
 #[derive(Clone, Data, New, Props)]
 pub struct EuvPageContainer {
-    /// Maximum logical content width in pixels (`0.0` defaults to `1160.0`).
-    #[new(skip)]
-    #[get(type(copy))]
-    pub(crate) max_width: f32,
     /// Ordered child node handles.
     #[new(skip)]
     pub(crate) children: Vec<NodeId>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling `max_width`, `padding`, `gap`, and container appearance (defaults to `max_width: Length::Px(1120.0)`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Bordered surface panel for grouped tools or inspector content.
@@ -34,40 +34,40 @@ pub struct EuvSpace {
     /// When `true`, lays out children in a vertical column; otherwise horizontal row.
     #[get(type(copy))]
     pub(crate) vertical: bool,
-    /// Uniform gap in logical pixels.
-    #[get(type(copy))]
-    pub(crate) gap: f32,
     /// Ordered child node handles.
     #[new(skip)]
     pub(crate) children: Vec<NodeId>,
+    /// Optional style overrides controlling `gap`, alignment, padding, and container appearance (defaults to `gap: SPACE_SM`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Responsive fixed-column CSS-Grid-equivalent container.
-#[derive(Clone, Data, New, Props)]
+#[derive(Clone, Data, Default, New, Props)]
 pub struct EuvGrid {
-    /// Number of equal-width grid columns.
-    #[get(type(copy))]
-    pub(crate) columns: u16,
-    /// Uniform grid gap in logical pixels.
-    #[get(type(copy))]
-    pub(crate) gap: f32,
     /// Ordered child node handles.
     #[new(skip)]
     pub(crate) children: Vec<NodeId>,
+    /// Optional style overrides controlling `columns`, `gap`, and grid container appearance (defaults to `columns: 2`, `gap: SPACE_MD`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
-/// Clipped scrollable viewport wrapper with explicit height.
+/// Clipped scrollable viewport wrapper with configurable style height.
 #[derive(Clone, Data, New, Props)]
 pub struct EuvScrollArea {
-    /// Viewport height in logical pixels.
-    #[get(type(copy))]
-    pub(crate) height: f32,
     /// Ordered child nodes inside the scroll area.
     #[new(skip)]
     pub(crate) children: Vec<NodeId>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling viewport `height` and scroll container appearance (defaults to `height: Length::Px(240.0)`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Two-pane split layout with proportional primary ratio.

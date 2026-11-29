@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "target": {
+    "platform": "android",
+    "os": "Android 15",
+    "device": "headless-simulation",
+    "backend": "vulkan",
+    "mode": "adaptive-shadow",
+    "execution_kind": "headless"
+  },
+  "build": {
+    "commit": "f2a466ef",
+    "profile": "release"
+  },
+  "tools": [
+    {
+      "name": "euv-performance",
+      "version": "0.47.1",
+      "scope": "frame_interaction"
+    }
+  ],
+  "workload": {
+    "fixture": "adaptive-router-144hz-shadow",
+    "cycles": 144,
+    "checkpoint": "post_drain"
+  },
+  "status": "inconclusive",
+  "coverage": [
+    {
+      "scope": "frame_interaction",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "metrics": [
+    {
+      "id": "gpu.exec_ms",
+      "scope": "frame_interaction",
+      "unit": "ms",
+      "status": "unobservable",
+      "window": "headless_simulation",
+      "statistic": "p95",
+      "value": 0.0,
+      "reason": "gpu timestamp queries unavailable in headless simulation",
+      "threshold": null
+    }
+  ],
+  "findings": [],
+  "evidence": []
+}

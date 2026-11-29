@@ -61,7 +61,93 @@ impl EuvRouter {
             alive_count: Signal::new(0),
             lifecycle_entries: Signal::new(Vec::new()),
             inner: Rc::new(RefCell::new(inner)),
+            retained_layers: Rc::new(RefCell::new(RetainedLayerRegistry::new())),
         }
+    }
+
+    /// Pre-warms target-page layout nodes, glyph samples, and retained scroll layer state for `route_key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Router reference.
+    /// - `&str` - Canonical target route path.
+    /// - `&SceneHandle` - Active retained scene handle.
+    /// - `NodeId` - Target page outer wrapper node handle.
+    /// - `&[&str]` - Optional representative text labels to warm into glyph caches.
+    ///
+    /// # Returns
+    ///
+    /// - `PagePrewarmReport` - Summary of warmed nodes, glyphs, and retained scroll layer reuse.
+    #[must_use]
+    pub fn prewarm_page_resources(
+        &self,
+        route_key: &str,
+        scene: &SceneHandle,
+        wrapper: NodeId,
+        sample_texts: &[&str],
+    ) -> PagePrewarmReport {
+        if let Ok(mut reg) = self.get_retained_layers().try_borrow_mut() {
+            scene.with_read(
+                |tree: &SceneTree| -> PagePrewarmReport {
+                    reg.prewarm_page_resources(tree, route_key, wrapper, sample_texts)
+                },
+                PagePrewarmReport::default(),
+            )
+        } else {
+            PagePrewarmReport::default()
+        }
+    }
+
+    /// Returns a snapshot of the retained page/scroll layer tracked for `route_key`, if present.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Router reference.
+    /// - `&str` - Canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RetainedScrollLayer>` - Retained scroll layer metadata snapshot.
+    #[must_use]
+    pub fn retained_layer(&self, route_key: &str) -> Option<RetainedScrollLayer> {
+        self.get_retained_layers()
+            .try_borrow()
+            .ok()
+            .and_then(|reg: Ref<'_, RetainedLayerRegistry>| reg.get_layer(route_key))
+    }
+
+    /// Returns the cumulative count of retained page/scroll layer reuses across route transitions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Router reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total retained scroll layer reuse hits.
+    #[must_use]
+    pub fn retained_layer_reuse_count(&self) -> u64 {
+        self.get_retained_layers()
+            .try_borrow()
+            .map(|reg: Ref<'_, RetainedLayerRegistry>| reg.get_total_reuse_hits())
+            .unwrap_or(0)
+    }
+
+    /// Returns the cumulative count of target-page resource pre-warm passes completed by this router.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Router reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total target-page pre-warm executions.
+    #[must_use]
+    pub fn retained_layer_prewarm_count(&self) -> u64 {
+        self.get_retained_layers()
+            .try_borrow()
+            .map(|reg: Ref<'_, RetainedLayerRegistry>| reg.get_total_prewarms())
+            .unwrap_or(0)
     }
 
     /// Configures the default `PageRetention` policy for routes whose components do not specify an override.
@@ -1885,8 +1971,19 @@ impl EuvRouterOutlet {
                                         } else {
                                             Vec::new()
                                         };
+                                    if let Some(prev_key) = prev_path_opt.as_deref()
+                                        && let Ok(mut reg) =
+                                            router.get_retained_layers().try_borrow_mut()
+                                    {
+                                        let _: RetainedScrollLayer = reg.capture_page_state(
+                                            tree,
+                                            prev_key,
+                                            prev_entry.wrapper,
+                                            0.0,
+                                        );
+                                    }
                                     if has_trans {
-                                        tree.cancel_subtree_transitions(prev_entry.wrapper);
+                                        tree.cancel_node_transitions(prev_entry.wrapper);
                                     }
                                     if let Some(n) = tree.get_node_mut(prev_entry.wrapper) {
                                         let st: &mut Style = n.get_mut_style();
@@ -1904,7 +2001,7 @@ impl EuvRouterOutlet {
                                     obs
                                 } else {
                                     if has_trans {
-                                        tree.cancel_subtree_transitions(prev_entry.wrapper);
+                                        tree.cancel_node_transitions(prev_entry.wrapper);
                                     }
                                     if let Some(n) = tree.get_node_mut(prev_entry.wrapper) {
                                         let st: &mut Style = n.get_mut_style();
@@ -1924,7 +2021,7 @@ impl EuvRouterOutlet {
                                     Vec::new()
                                 };
                             if has_trans {
-                                tree.cancel_subtree_transitions(hit.wrapper);
+                                tree.cancel_node_transitions(hit.wrapper);
                             }
                             if let Some(n) = tree.get_node_mut(hit.wrapper) {
                                 let st: &mut Style = n.get_mut_style();
@@ -1943,6 +2040,16 @@ impl EuvRouterOutlet {
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(hit.wrapper, dirty_l | DIRTY_PAINT);
+                            if let Ok(mut reg) = router.get_retained_layers().try_borrow_mut() {
+                                let _: Option<RetainedScrollLayer> =
+                                    reg.restore_page_state(tree, &active_path);
+                                let _: PagePrewarmReport = reg.prewarm_page_resources(
+                                    tree,
+                                    &active_path,
+                                    hit.wrapper,
+                                    &[],
+                                );
+                            }
                             if theme_changed
                                 && let (Some(old_t), Some(new_t)) = (prev_tok_opt, cur_tokens)
                             {
@@ -2097,6 +2204,11 @@ impl EuvRouterOutlet {
                     .with_easing(MOTION_EASE_EXIT);
                     match prev_entry.retention {
                         PageRetention::Destroy => {
+                            if let Some(prev_key) = prev_path_opt.as_deref()
+                                && let Ok(mut reg) = router.get_retained_layers().try_borrow_mut()
+                            {
+                                let _: bool = reg.remove_layer(prev_key);
+                            }
                             if prev_entry.page_id != 0
                                 && let Ok(mut ctrl) = lifecycle_route.try_borrow_mut()
                             {
@@ -2107,19 +2219,33 @@ impl EuvRouterOutlet {
                             prev_entry.scope.dispose();
                         }
                         PageRetention::Freeze => {
+                            let captured_layer: Option<RetainedScrollLayer> =
+                                if let Some(prev_key) = prev_path_opt.as_deref() {
+                                    scene.with_write(
+                                        |tree: &mut SceneTree| -> Option<RetainedScrollLayer> {
+                                            router.get_retained_layers().try_borrow_mut().ok().map(
+                                                |mut reg: RefMut<'_, RetainedLayerRegistry>| {
+                                                    reg.capture_page_state(
+                                                        tree,
+                                                        prev_key,
+                                                        prev_entry.wrapper,
+                                                        0.0,
+                                                    )
+                                                },
+                                            )
+                                        },
+                                        None,
+                                    )
+                                } else {
+                                    None
+                                };
                             if prev_entry.page_id != 0
                                 && let Ok(mut ctrl) = lifecycle_route.try_borrow_mut()
                             {
-                                let scroll_off: Point = scene.with_read(
-                                    |tree: &SceneTree| {
-                                        tree.get_node(prev_entry.wrapper)
-                                            .map(|n: &SceneNode| {
-                                                n.get_layout_box().get_scroll_offset()
-                                            })
-                                            .unwrap_or_default()
-                                    },
-                                    Point::default(),
-                                );
+                                let scroll_off: Point = captured_layer
+                                    .as_ref()
+                                    .map(|l: &RetainedScrollLayer| l.get_scroll_offset())
+                                    .unwrap_or_default();
                                 let snap: PageSnapshot = PageSnapshot::capture(
                                     prev_path_opt.clone().unwrap_or_default(),
                                     1,
@@ -2169,7 +2295,7 @@ impl EuvRouterOutlet {
                     let page_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = scene.with_write(
                         |tree: &mut SceneTree| {
                             if route_changed {
-                                tree.cancel_subtree_transitions(hit.wrapper);
+                                tree.cancel_node_transitions(hit.wrapper);
                                 if let Some(n) = tree.get_node_mut(hit.wrapper) {
                                     let st: &mut Style = n.get_mut_style();
                                     st.get_mut_layout()
@@ -2187,6 +2313,16 @@ impl EuvRouterOutlet {
                                 }
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(hit.wrapper, dirty_l | DIRTY_PAINT);
+                                if let Ok(mut reg) = router.get_retained_layers().try_borrow_mut() {
+                                    let _: Option<RetainedScrollLayer> =
+                                        reg.restore_page_state(tree, &active_path);
+                                    let _: PagePrewarmReport = reg.prewarm_page_resources(
+                                        tree,
+                                        &active_path,
+                                        hit.wrapper,
+                                        &[],
+                                    );
+                                }
                             }
                             if theme_changed
                                 && let (Some(old_t), Some(new_t)) = (prev_tok_opt, cur_tokens)
@@ -2279,6 +2415,8 @@ impl EuvRouterOutlet {
                     let wrapper: NodeId = mounted.wrapper;
                     let page_node: NodeId = mounted.page_node;
                     let has_lc: bool = mounted.has_lifecycle;
+                    let _: PagePrewarmReport =
+                        router.prewarm_page_resources(&active_path, &scene, wrapper, &[]);
                     if let Ok(mut map) = cache.try_borrow_mut() {
                         let _: Option<EuvCachedPage> = map.insert(active_path.clone(), mounted);
                     }

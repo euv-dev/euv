@@ -376,14 +376,18 @@ pub(crate) fn mount_display_placeholder_card(tokens: ThemeTokens) -> NodeId {
                         gap: SPACE_SM
                     }
                     EuvSkeleton {
-                        width: 200.0
-                        height: 18.0
                         tokens: tokens
+                        style: {
+                            width: Length::Px(200.0)
+                            height: Length::Px(18.0)
+                        }
                     }
                     EuvSkeleton {
-                        width: 150.0
-                        height: 14.0
                         tokens: tokens
+                        style: {
+                            width: Length::Px(150.0)
+                            height: Length::Px(14.0)
+                        }
                     }
                 }
                 EuvSeparator {

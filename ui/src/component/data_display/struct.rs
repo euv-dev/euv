@@ -34,9 +34,10 @@ pub struct EuvIcon {
     /// Icon box size in logical pixels.
     #[get(type(copy))]
     pub(crate) size: f32,
-    /// Foreground color.
+    /// Optional style overrides controlling icon foreground color and layout (`style: { color: ... }`).
+    #[new(skip)]
     #[get(type(copy))]
-    pub(crate) color: Color,
+    pub(crate) style: Option<Style>,
     /// Optional built-in native vector glyph drawn directly via `DisplayList` primitives.
     #[new(skip)]
     #[get(type(copy))]
@@ -82,15 +83,13 @@ pub struct EuvEmpty {
 /// Shimmer-style skeleton loading placeholder rectangle.
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSkeleton {
-    /// Width in logical pixels.
-    #[get(type(copy))]
-    pub(crate) width: f32,
-    /// Height in logical pixels.
-    #[get(type(copy))]
-    pub(crate) height: f32,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides controlling dimensions and shape (`style: { width: Length::Px(180.0) height: Length::Px(16.0) }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Vector circular activity spinner rendered via `Canvas`.

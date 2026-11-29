@@ -239,7 +239,42 @@ pub struct Win32DxgiSwapChainConfig {
     pub(crate) present_flags: u32,
 }
 
-/// Native Win32 window record storing `HWND`, `HINSTANCE`, reveal state, and fullscreen restore geometry.
+/// Explicit per-frame Windows presentation telemetry separating DXGI/D3D direct GPU swapchain present from GDI software fallback.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub struct WindowsPresentTelemetry {
+    /// Active presentation path (`GpuDirect` vs `SoftwareGdi`).
+    #[get(type(copy))]
+    pub(crate) path: WindowsPresentationPath,
+    /// Explicit CPU-mirror telemetry flag (`false` for `GpuDirect`; `true` for `SoftwareGdi`).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Truthful timing source (`DxgiFrameStatistics` vs `SubmissionProxy` vs `Unobservable`).
+    #[get(type(copy))]
+    pub(crate) timing_source: WindowsPresentTimingSource,
+    /// Last `DXGI_FRAME_STATISTICS.SyncQPCTime` tick observed (`0` on GDI fallback or unobservable).
+    #[get(type(copy))]
+    pub(crate) dxgi_sync_qpc_time: u64,
+    /// Last `DXGI_FRAME_STATISTICS.PresentCount` observed (`0` on GDI fallback).
+    #[get(type(copy))]
+    pub(crate) dxgi_present_count: u32,
+    /// Exact BGRA8 bytes uploaded via GDI `StretchDIBits` (`0` for `GpuDirect` or unchanged skip).
+    #[get(type(copy))]
+    pub(crate) upload_bytes: u64,
+    /// Number of dirty rectangles blitted on this frame.
+    #[get(type(copy))]
+    pub(crate) dirty_rect_count: u32,
+    /// Cumulative frames presented directly through native DXGI GPU swapchain.
+    #[get(type(copy))]
+    pub(crate) direct_gpu_frames: u64,
+    /// Cumulative frames presented through GDI software fallback.
+    #[get(type(copy))]
+    pub(crate) software_fallback_frames: u64,
+    /// Cumulative failed presentation attempts.
+    #[get(type(copy))]
+    pub(crate) failed_frames: u64,
+}
+
+/// Native Win32 window record storing `HWND`, `HINSTANCE`, reveal state, fullscreen geometry, and GPU/GDI telemetry.
 #[derive(Clone, Data, Debug)]
 pub struct WindowsWindowRecord {
     /// Window configuration.
@@ -267,6 +302,15 @@ pub struct WindowsWindowRecord {
     /// Probed D3D12/DXGI waitable swapchain configuration for this window.
     #[get(type(copy))]
     pub(crate) dxgi_config: Win32DxgiSwapChainConfig,
+    /// Active presentation path (`GpuDirect` on DXGI swapchain or `SoftwareGdi` fallback).
+    #[get(type(copy))]
+    pub(crate) presentation_path: WindowsPresentationPath,
+    /// Explicit CPU-mirror telemetry flag (`false` on `GpuDirect`; `true` on `SoftwareGdi`).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Most recent Windows presentation telemetry snapshot.
+    #[get(type(copy))]
+    pub(crate) last_telemetry: WindowsPresentTelemetry,
 }
 
 /// Direct Windows Win32 / GDI32 / Direct3D platform backend.

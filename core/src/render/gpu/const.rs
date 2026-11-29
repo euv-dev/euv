@@ -8,6 +8,28 @@ pub const GPU_DEVICE_D3D12: &str = "Windows Direct3D 12";
 pub const GPU_DEVICE_VULKAN: &str = "Vulkan Physical GPU";
 /// Number of hardware-fenced staging ring buffer slots used by `NativeGpuDriver` (triple-buffered).
 pub const GPU_DRIVER_RING_SLOTS: usize = 3;
+/// Maximum disjoint dirty rectangles emitted in a single `MultiRect` upload plan before merging.
+pub const MOBILE_MAX_MULTI_UPLOAD_RECTS: usize = 12;
+/// Equivalent byte cost per texture sub-rectangle upload driver call (`glTexSubImage2D` / `MTLTexture.replaceRegion`).
+pub const MOBILE_UPLOAD_PER_RECT_OVERHEAD_BYTES: usize = 16_384;
+/// Coverage ratio threshold (`0.70`) above which a full-frame upload beats sub-rectangle stride overhead.
+pub const MOBILE_UPLOAD_FULL_FRAME_COVERAGE_THRESHOLD: f32 = 0.70;
+/// Pixel gap tolerance (`4` px) used to coalesce nearly adjacent dirty rectangles before upload cost comparison.
+pub const MOBILE_UPLOAD_COALESCE_PAD_PX: u32 = 4;
+/// OpenGL ES 3.0 / WebGL 2 fullscreen triangle vertex shader paired with `GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER`.
+pub const GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER: &str = "#version 300 es\n\
+precision highp float;\n\
+precision highp int;\n\
+out highp vec2 v_uv;\n\
+void main() {\n\
+    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n\
+    gl_Position = vec4(p, 0.0, 1.0);\n\
+    v_uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);\n\
+}\n";
+/// Unobservable timing status label for simulator or headless hosts lacking compositor present timestamps.
+pub const MOBILE_TIMING_UNOBSERVABLE_REASON_SIMULATOR: &str = "simulator_compositor_unobservable";
+/// Unobservable timing status label when an OS driver does not expose presentation timestamps.
+pub const MOBILE_TIMING_UNOBSERVABLE_REASON_UNSUPPORTED: &str = "presentation_time_unsupported";
 /// Fullscreen triangle vertex shader for WebGL2 GPU-composited framebuffer/dirty-rect presentation (`highp` positions).
 pub const WEB_GL2_BLIT_VERT_SHADER: &str = "#version 300 es\n\
 precision highp float;\n\

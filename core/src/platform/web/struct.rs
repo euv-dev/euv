@@ -1,5 +1,17 @@
 use super::*;
 
+/// Compiled WebGL2 direct GPU primitive pipeline handles returned by `web_init_gl2_direct_pipeline`.
+pub(crate) struct WebGl2DirectPipeline {
+    /// Compiled direct primitive `WebGlProgram`.
+    pub(crate) program: WebGlProgram,
+    /// `u_view` physical viewport uniform location.
+    pub(crate) view_loc: Option<WebGlUniformLocation>,
+    /// `u_rect` primitive bounds uniform location.
+    pub(crate) rect_loc: Option<WebGlUniformLocation>,
+    /// `u_color` primitive RGBA color uniform location.
+    pub(crate) color_loc: Option<WebGlUniformLocation>,
+}
+
 /// Compiled WebGL2 fullscreen blit pipeline handles returned by `web_init_gl2_blit_pipeline`.
 pub(crate) struct WebGl2BlitPipeline {
     /// Compiled fullscreen blit `WebGlProgram`.
@@ -10,17 +22,27 @@ pub(crate) struct WebGl2BlitPipeline {
     pub(crate) view_loc: Option<WebGlUniformLocation>,
 }
 
-/// Initialized DOM canvas surface bundle returned by `web_create_canvas`.
+/// Initialized DOM canvas surface bundle returned by `web_create_canvas` or `web_create_independent_canvas`.
 pub(crate) struct WebCanvasSurface {
     /// Mounted `<canvas>` element.
     pub(crate) canvas: HtmlCanvasElement,
     /// Selected graphics context tier (`WebGpu`, `WebGl2`, or fallback `Canvas2d`).
     pub(crate) context_kind: WebCanvasContextKind,
+    /// Active presentation mode (`GpuDirect`, `GpuUpload`, or `Software`).
+    pub(crate) presentation_mode: WebPresentationMode,
     /// Optional WebGPU `GPUCanvasContext`.
     pub(crate) webgpu_ctx: Option<Object>,
     /// Optional hardware-composited `WebGl2RenderingContext`.
     pub(crate) gl2: Option<WebGl2RenderingContext>,
-    /// Optional compiled WebGL2 fullscreen blit program.
+    /// Optional compiled WebGL2 direct GPU primitive program (`cpu_mirror_active = false`).
+    pub(crate) gl2_direct_program: Option<WebGlProgram>,
+    /// Optional `u_view` uniform location for direct GPU primitive rendering.
+    pub(crate) gl2_direct_view_loc: Option<WebGlUniformLocation>,
+    /// Optional `u_rect` uniform location for direct GPU primitive rendering.
+    pub(crate) gl2_direct_rect_loc: Option<WebGlUniformLocation>,
+    /// Optional `u_color` uniform location for direct GPU primitive rendering.
+    pub(crate) gl2_direct_color_loc: Option<WebGlUniformLocation>,
+    /// Optional compiled WebGL2 fullscreen blit program (`GpuUpload`).
     pub(crate) gl2_program: Option<WebGlProgram>,
     /// Optional resident WebGL2 texture object.
     pub(crate) gl2_texture: Option<JsValue>,
@@ -30,7 +52,115 @@ pub(crate) struct WebCanvasSurface {
     pub(crate) ctx2d: Option<CanvasRenderingContext2d>,
 }
 
-/// Browser canvas window record storing live DOM `HtmlCanvasElement`, GPU/WebGL2/2D context, and `ResizeObserver`.
+/// Truthful browser presentation telemetry separating `GpuDirect`, `GpuUpload`, and `Software` and always tagging rAF as `SubmissionProxy`.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub struct WebPresentTelemetry {
+    /// Active Web presentation mode (`GpuDirect`, `GpuUpload`, or `Software`).
+    #[get(type(copy))]
+    pub(crate) mode: WebPresentationMode,
+    /// Explicit CPU-mirror telemetry flag (`false` for `GpuDirect`; `true` for `GpuUpload` and `Software`).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Exact framebuffer bytes uploaded via WebGL2 `texSubImage2D`/`texImage2D` or Canvas2D `putImageData` (`0` for `GpuDirect`).
+    #[get(type(copy))]
+    pub(crate) upload_bytes: u64,
+    /// Number of GPU primitives drawn directly on WebGL2 in the latest `GpuDirect` frame (`0` on upload/2D).
+    #[get(type(copy))]
+    pub(crate) primitive_count: u32,
+    /// Truthful timing source (`SubmissionProxy` for browser rAF without compositor proof).
+    #[get(type(copy))]
+    pub(crate) present_timing_source: WebPresentTimingSource,
+    /// Monotonic generation ID of the currently visible foreground `<canvas>`.
+    #[get(type(copy))]
+    pub(crate) active_canvas_generation: u64,
+    /// Total atomic independent-canvas handoff swaps completed.
+    #[get(type(copy))]
+    pub(crate) handoff_swaps_completed: u64,
+    /// Total aborted candidate handoffs where the previous active `<canvas>` remained untouched.
+    #[get(type(copy))]
+    pub(crate) handoff_aborts: u64,
+    /// Count of browser rAF ticks recorded strictly as submission proxies.
+    #[get(type(copy))]
+    pub(crate) raf_callback_count: u64,
+}
+
+/// Hidden independent sibling `<canvas>` pre-warming a candidate context before atomic frame-boundary visibility swap.
+#[derive(Clone, CustomDebug, Data)]
+pub(crate) struct WebStandbyCanvasTarget {
+    /// Monotonic generation identifier assigned to this independent `<canvas>`.
+    #[get(type(copy))]
+    pub(crate) generation: u64,
+    /// Target presentation mode (`GpuDirect`, `GpuUpload`, or `Software`).
+    #[get(type(copy))]
+    pub(crate) target_mode: WebPresentationMode,
+    /// Locked browser context family (`WebGpu`, `WebGl2`, or `Canvas2d`).
+    #[get(type(copy))]
+    pub(crate) context_kind: WebCanvasContextKind,
+    /// Backing DOM `<canvas>` element mounted hidden behind the active canvas.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) canvas: HtmlCanvasElement,
+    /// Optional WebGPU context on this standby canvas.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) webgpu_ctx: Option<Object>,
+    /// Optional WebGL2 context on this standby canvas.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2: Option<WebGl2RenderingContext>,
+    /// Optional direct primitive WebGL2 program on this standby canvas.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_direct_program: Option<WebGlProgram>,
+    /// Optional `u_view` location for standby direct primitive program.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_direct_view_loc: Option<WebGlUniformLocation>,
+    /// Optional `u_rect` location for standby direct primitive program.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_direct_rect_loc: Option<WebGlUniformLocation>,
+    /// Optional `u_color` location for standby direct primitive program.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_direct_color_loc: Option<WebGlUniformLocation>,
+    /// Optional blit WebGL2 program on this standby canvas.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_program: Option<WebGlProgram>,
+    /// Optional resident WebGL2 texture on this standby canvas.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_texture: Option<JsValue>,
+    /// Optional `u_view` uniform location on standby blit program.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
+    /// Allocated standby texture width in pixels.
+    #[get(type(copy))]
+    pub(crate) gl2_tex_width: u32,
+    /// Allocated standby texture height in pixels.
+    #[get(type(copy))]
+    pub(crate) gl2_tex_height: u32,
+    /// Optional 2D context on this standby canvas.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) ctx2d: Option<CanvasRenderingContext2d>,
+    /// True once a candidate first frame rendered cleanly onto this hidden canvas.
+    #[get(type(copy))]
+    pub(crate) ready: bool,
+    /// Physical width of the pre-warmed candidate frame.
+    #[get(type(copy))]
+    pub(crate) ready_width: u32,
+    /// Physical height of the pre-warmed candidate frame.
+    #[get(type(copy))]
+    pub(crate) ready_height: u32,
+    /// Scene revision matching the pre-warmed candidate frame.
+    #[get(type(copy))]
+    pub(crate) ready_scene_version: u64,
+}
+
+/// Browser canvas window record storing live DOM `HtmlCanvasElement`, GPU/WebGL2/2D context, independent standby canvas, and telemetry.
 #[derive(Clone, CustomDebug, Data)]
 pub struct WebWindowRecord {
     /// Declarative window configuration.
@@ -44,6 +174,15 @@ pub struct WebWindowRecord {
     /// Active graphics context tier (`WebGpu`, `WebGl2`, or last-resort `Canvas2d`).
     #[get(type(copy))]
     pub(crate) context_kind: WebCanvasContextKind,
+    /// Active presentation mode (`GpuDirect`, `GpuUpload`, or `Software`).
+    #[get(type(copy))]
+    pub(crate) presentation_mode: WebPresentationMode,
+    /// Explicit CPU-mirror flag (`false` for `GpuDirect`; `true` for `GpuUpload` and `Software`).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Monotonic generation ID of the active foreground `<canvas>`.
+    #[get(type(copy))]
+    pub(crate) active_canvas_generation: u64,
     /// Backing DOM canvas element.
     #[debug(skip)]
     #[get(skip)]
@@ -56,6 +195,22 @@ pub struct WebWindowRecord {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) gl2: Option<WebGl2RenderingContext>,
+    /// Compiled WebGL2 direct GPU primitive program (`GpuDirect`, zero CPU pixel mirror).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_direct_program: Option<WebGlProgram>,
+    /// `u_view` uniform location for direct WebGL2 primitive rendering.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_direct_view_loc: Option<WebGlUniformLocation>,
+    /// `u_rect` uniform location for direct WebGL2 primitive rendering.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_direct_rect_loc: Option<WebGlUniformLocation>,
+    /// `u_color` uniform location for direct WebGL2 primitive rendering.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_direct_color_loc: Option<WebGlUniformLocation>,
     /// Compiled fullscreen blit `WebGlProgram` for WebGL2 dirty-rect texture presentation.
     #[debug(skip)]
     #[get(skip)]
@@ -78,6 +233,15 @@ pub struct WebWindowRecord {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) ctx2d: Option<CanvasRenderingContext2d>,
+    /// Optional hidden independent sibling `<canvas>` pre-warming a candidate backend before atomic frame-boundary handoff.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) standby_canvas: Option<WebStandbyCanvasTarget>,
+    /// Latest browser presentation telemetry snapshot.
+    #[get(type(copy))]
+    pub(crate) last_telemetry: WebPresentTelemetry,
     /// Attached browser `ResizeObserver` watching canvas layout changes without polling reflows.
     #[debug(skip)]
     #[get(skip)]

@@ -8,6 +8,8 @@ pub const OBSERVABILITY_BUDGET_VERSION_V1: &str = "euv-perf-budget-v1";
 pub const OBSERVABILITY_DEFAULT_COMMIT: &str = "local-worktree";
 /// Default Cargo profile label for emitted observability reports.
 pub const OBSERVABILITY_DEFAULT_PROFILE: &str = "release";
+/// Reference target frame interval in milliseconds for 144 Hz (`1000.0 / 144.0 ~= 6.94 ms`).
+pub const OBSERVABILITY_TARGET_144HZ_MS: f64 = 1_000.0 / 144.0;
 
 pub(crate) const OBS_OS_KEY_MACOS: &str = "macos";
 pub(crate) const OBS_OS_KEY_WINDOWS: &str = "windows";
@@ -104,3 +106,36 @@ pub(crate) const OBS_THRESHOLD_FRAME_P95_MS: f64 = 16.67;
 pub(crate) const OBS_THRESHOLD_FULL_REDRAW_MAX: f64 = 0.0;
 pub(crate) const OBS_THRESHOLD_DIRTY_RATIO_MAX: f64 = 0.5;
 pub(crate) const OBS_THRESHOLD_DESTROYED_OWNERS_MAX: f64 = 0.0;
+pub(crate) const OBS_TIMING_SOURCE_SUBMISSION_PROXY: &str = "submission_proxy";
+pub(crate) const OBS_TIMING_SOURCE_UNOBSERVABLE: &str = "unobservable";
+pub(crate) const OBS_METRIC_DISPLAY_MODE_HZ: &str = "display.mode_hz";
+pub(crate) const OBS_METRIC_FRAME_CALLBACK_COUNT: &str = "frame.callback_count";
+pub(crate) const OBS_METRIC_FRAME_CALLBACK_INTERVAL_MS: &str = "frame.callback_interval_ms";
+pub(crate) const OBS_METRIC_ACTUAL_PRESENTED_NEW_FRAMES: &str = "frame.actual_presented_new_frames";
+pub(crate) const OBS_METRIC_ACTUAL_PRESENT_INTERVAL_MS: &str = "frame.actual_present_interval_ms";
+pub(crate) const OBS_METRIC_PRESENT_SUBMIT_FAILURES: &str = "frame.present_submit_failures";
+pub(crate) const OBS_METRIC_PRESENT_FAILURES: &str = "frame.present_failures";
+pub(crate) const OBS_METRIC_CPU_RASTER_MS: &str = "render.cpu_raster_ms";
+pub(crate) const OBS_METRIC_TEXTURE_UPLOAD_BYTES: &str = "render.texture_upload_bytes";
+pub(crate) const OBS_METRIC_GPU_EXEC_MS: &str = "gpu.exec_ms";
+pub(crate) const OBS_METRIC_GPU_WAIT_MS: &str = "gpu.wait_ms";
+pub(crate) const OBS_METRIC_INPUT_TO_PRESENT_MS: &str = "frame.input_to_present_ms";
+pub(crate) const OBS_METRIC_TARGET_INTERVAL_MS: &str = "frame.target_interval_ms";
+pub(crate) const OBS_WINDOW_144HZ_REF: &str = "144hz_reference_6_94ms";
+pub(crate) const OBS_WINDOW_ADAPTIVE_FRAME: &str = "adaptive_frame_snapshot";
+pub(crate) const OBS_REASON_HEADLESS_NO_COMPOSITOR: &str = "headless simulation has no hardware compositor presentation timestamps (submission_proxy only)";
+pub(crate) const OBS_REASON_HEADLESS_NO_GPU_TIMESTAMPS: &str =
+    "headless simulation does not execute hardware GPU timestamp queries";
+pub(crate) const OBS_REASON_HEADLESS_NO_INPUT_PRESENT: &str =
+    "headless simulation does not measure real OS input-to-scanout latency";
+pub(crate) const OBS_ERR_UNOBSERVABLE_REASON: &str =
+    "unobservable metric requires a non-empty diagnostic reason";
+pub(crate) const OBS_ERR_PROXY_COMPOSITOR_CONFLICT: &str =
+    "proxy metric cannot declare compositor_measured timing_source";
+pub(crate) const OBS_FIXTURE_ADAPTIVE_RUNTIME: &str = "adaptive-render-runtime-observability";
+pub(crate) const OBS_CHECKPOINT_RUNTIME_SNAPSHOT: &str = "runtime_snapshot";
+pub(crate) const OBS_SOURCE_ADAPTIVE_ROUTER: &str = "euv-core::adaptive_render_router";
+pub(crate) const OBS_EVIDENCE_ID_ADAPTIVE: &str = "ev-adaptive-frame-metrics";
+pub(crate) const OBS_EVIDENCE_ARTIFACT_ADAPTIVE: &str = "adaptive-frame-metrics.json";
+pub(crate) const OBS_EVIDENCE_DESC_ADAPTIVE: &str =
+    "Truthful per-frame adaptive render router and presentation observability snapshot";

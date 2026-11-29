@@ -33,20 +33,17 @@ impl EuvPageContainer {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let max_w: f32 = if self.get_max_width() > 0.0 {
-            self.get_max_width()
-        } else {
-            1120.0
-        };
         let Self { children, .. } = self;
+        let container_st: Style = style! {
+            width: Length::Percent(100.0)
+            max_width: Length::Px(1120.0)
+            padding: Edges::all(SPACE_XL)
+            gap: SPACE_LG
+        }
+        .with_overrides(self.get_style());
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    max_width: Length::Px(max_w)
-                    padding: Edges::all(SPACE_XL)
-                    gap: SPACE_LG
-                }
+                style: container_st
             }
         };
         if !children.is_empty() {
@@ -142,7 +139,9 @@ impl EuvSpace {
     /// - `Self` - Horizontal spacing container.
     #[must_use]
     pub fn row(gap: f32) -> Self {
-        Self::new(false, gap)
+        Self::new(false).style(style! {
+            gap: gap
+        })
     }
     /// Creates a vertical `EuvSpace` with `gap`.
     ///
@@ -155,7 +154,9 @@ impl EuvSpace {
     /// - `Self` - Vertical spacing container.
     #[must_use]
     pub fn column(gap: f32) -> Self {
-        Self::new(true, gap)
+        Self::new(true).style(style! {
+            gap: gap
+        })
     }
     /// Appends a child node.
     ///
@@ -198,14 +199,15 @@ impl EuvSpace {
                 .set_flex_wrap(FlexWrap::Wrap)
                 .set_align_items(AlignItems::Center);
         }
-        let gap: f32 = self.get_gap();
         let Self { children, .. } = self;
+        let space_st: Style = style! {
+            base
+            gap: SPACE_SM
+        }
+        .with_overrides(self.get_style());
         let root: NodeId = view! {
             view {
-                style: {
-                    base
-                    gap: gap
-                }
+                style: space_st
             }
         };
         if !children.is_empty() {
@@ -249,16 +251,16 @@ impl EuvGrid {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let cols: u16 = self.get_columns();
-        let gap: f32 = self.get_gap();
         let Self { children, .. } = self;
+        let grid_st: Style = style! {
+            columns: 2
+            width: Length::Percent(100.0)
+            gap: SPACE_MD
+        }
+        .with_overrides(self.get_style());
         let root: NodeId = view! {
             grid {
-                style: {
-                    columns: cols
-                    width: Length::Percent(100.0)
-                    gap: gap
-                }
+                style: grid_st
             }
         };
         if !children.is_empty() {
@@ -306,24 +308,25 @@ impl EuvScrollArea {
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let surface: SurfaceColors = p.surface(SurfaceRole::Card);
-        let h: f32 = self.get_height();
         let Self { children, .. } = self;
         let mut scroll_st: Style = Style::default();
         let _: &mut LayoutStyle = scroll_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column);
+        let area_st: Style = style! {
+            scroll_st
+            width: Length::Percent(100.0)
+            height: Length::Px(240.0)
+            padding: Edges::all(SPACE_SM)
+            gap: SPACE_SM
+            background: surface.get_bg()
+            border: (g.get_border_width(), surface.get_border())
+            radius: g.get_radius_md()
+        }
+        .with_overrides(self.get_style());
         let root: NodeId = view! {
             scroll {
-                style: {
-                    scroll_st
-                    width: Length::Percent(100.0)
-                    height: Length::Px(h)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_SM
-                    background: surface.get_bg()
-                    border: (g.get_border_width(), surface.get_border())
-                    radius: g.get_radius_md()
-                }
+                style: area_st
             }
         };
         let mut ctx: Context = current_context();

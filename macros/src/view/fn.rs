@@ -1057,9 +1057,24 @@ fn expand_primitive_element(elem: &ViewElement) -> proc_macro2::TokenStream {
                 format!("{ERR_DUPLICATE_PROP_PREFIX} `{pname}` in `view!` element `{tag_name}`");
             return Error::new(pspan, msg).to_compile_error();
         }
-        if KNOWN_STYLE_PROPS.contains(&pname.as_str()) || pname == STYLE_KEY_GRID_REMOVED {
+        let loose_alias_target: Option<&str> =
+            LOOSE_STYLE_ALIAS_PROPS
+                .iter()
+                .find_map(|(alias, target): &(&str, &str)| {
+                    if *alias == pname.as_str() {
+                        Some(*target)
+                    } else {
+                        None
+                    }
+                });
+        if KNOWN_STYLE_PROPS.contains(&pname.as_str())
+            || pname == STYLE_KEY_GRID_REMOVED
+            || loose_alias_target.is_some()
+        {
             let target_prop: &str = if pname == STYLE_KEY_GRID_REMOVED {
                 STYLE_KEY_COLUMNS
+            } else if let Some(mapped) = loose_alias_target {
+                mapped
             } else {
                 pname.as_str()
             };

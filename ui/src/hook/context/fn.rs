@@ -45,6 +45,8 @@ pub fn is_fullscreen_active() -> bool {
 
 /// Registers the live application `Context` so UI fullscreen transitions stay synchronized with `Context::immersive_fullscreen`.
 ///
+/// Installs a single deduplicated root-attached observer so external fullscreen exits (e.g. browser `Esc`/`fullscreenchange` or OS exit) automatically dismiss all open fullscreen portals and restore pre-fullscreen inline layouts.
+///
 /// # Arguments
 ///
 /// - `&Context` - Live application context handle.
@@ -54,6 +56,52 @@ pub fn bind_fullscreen_context(ctx: &Context) {
             *guard = Some(ctx.clone());
         }
     });
+    let ctx_fs_sig: Signal<bool> = ctx.immersive_fullscreen_signal();
+    let target_id: SignalId = ctx_fs_sig.id();
+    let already_watching: bool =
+        FULLSCREEN_WATCHER_GUARD.with(|slot: &RefCell<Option<FullscreenWatcherGuard>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<FullscreenWatcherGuard>>| {
+                    guard.as_ref().map(|entry: &FullscreenWatcherGuard| {
+                        entry.signal_id == target_id && entry.alive.get()
+                    })
+                })
+                .unwrap_or(false)
+        });
+    if already_watching {
+        return;
+    }
+    let alive: Rc<Cell<bool>> = Rc::new(Cell::new(true));
+    let alive_cleanup: Rc<Cell<bool>> = Rc::clone(&alive);
+    let prev_ctx_fs: Cell<bool> = Cell::new(untracked(|| ctx_fs_sig.try_get()).unwrap_or(false));
+    let (watch_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        on_cleanup(move || {
+            alive_cleanup.set(false);
+        });
+        Effect::new(move || {
+            let cur: bool = ctx_fs_sig.get();
+            let was: bool = prev_ctx_fs.replace(cur);
+            if was && !cur {
+                let _: usize = sync_external_fullscreen_exit();
+            }
+        })
+    });
+    FULLSCREEN_WATCHER_GUARD.with(|slot: &RefCell<Option<FullscreenWatcherGuard>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = Some(FullscreenWatcherGuard {
+                signal_id: target_id,
+                alive,
+            });
+        }
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            tree.attach_scope(root, watch_scope);
+        },
+        (),
+    );
 }
 
 /// Returns the currently bound live `Context` if its reactive runtime is still active.
@@ -90,7 +138,7 @@ pub fn enter_fullscreen() {
     }
 }
 
-/// Decrements the global fullscreen depth counter, restoring shell navigation chrome and exiting OS immersive fullscreen on `1 -> 0`.
+/// Decrements the global fullscreen depth counter, restoring shell navigation chrome, dismissing any remaining fullscreen portals, and exiting OS immersive fullscreen on `1 -> 0`.
 pub fn exit_fullscreen() {
     let sig: Signal<bool> = fullscreen_signal();
     let prev: usize = FULLSCREEN_DEPTH.with(|depth: &Cell<usize>| {
@@ -103,8 +151,31 @@ pub fn exit_fullscreen() {
     }
     if prev == 1 {
         let _: bool = sig.set_if_changed(false);
+        let _: usize = EuvOverlayStack::dismiss_fullscreen();
         let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, FULLSCREEN_ACTION_OFF, "");
     }
+}
+
+/// Synchronizes an external browser or OS fullscreen exit (`Esc`, `fullscreenchange`, window exit) by dismissing all open fullscreen portals (`Z_INDEX_FULLSCREEN`) and resetting global immersive fullscreen state.
+///
+/// # Returns
+///
+/// - `usize` - Number of open fullscreen component portals dismissed back to inline layout.
+pub fn sync_external_fullscreen_exit() -> usize {
+    let dismissed: usize = EuvOverlayStack::dismiss_fullscreen();
+    FULLSCREEN_DEPTH.with(|depth: &Cell<usize>| depth.set(0));
+    if let Some(ctx) = live_fullscreen_context() {
+        ctx.set_immersive_fullscreen(false);
+    }
+    FULLSCREEN_ACTIVE_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
+        if let Ok(guard) = slot.try_borrow()
+            && let Some(sig) = *guard
+            && untracked(|| sig.try_get().is_some())
+        {
+            let _: bool = sig.set_if_changed(false);
+        }
+    });
+    dismissed
 }
 
 /// Resets the global fullscreen depth counter to zero and restores chrome visibility (useful for test cleanup).
@@ -114,6 +185,11 @@ pub fn reset_fullscreen_state() {
         ctx.set_immersive_fullscreen(false);
     }
     FULLSCREEN_CTX_HANDLE.with(|slot: &RefCell<Option<Context>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = None;
+        }
+    });
+    FULLSCREEN_WATCHER_GUARD.with(|slot: &RefCell<Option<FullscreenWatcherGuard>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = None;
         }

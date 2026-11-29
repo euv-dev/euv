@@ -1,3 +1,9 @@
+/// Wayland `wl_shm` 32-bit ARGB8888 pixel format code (little-endian `[B, G, R, A]`).
+pub const WL_SHM_FORMAT_ARGB8888: u32 = 0;
+
+/// Wayland `wl_shm` 32-bit XRGB8888 pixel format code (little-endian `[B, G, R, 0xFF]`).
+pub const WL_SHM_FORMAT_XRGB8888: u32 = 1;
+
 /// Shared library name for Linux X11 client runtime.
 pub(crate) const LINUX_LIB_X11: &str = "libX11.so.6\0";
 
@@ -208,3 +214,145 @@ pub(crate) const X11_META_MASK: u32 = 64;
 
 /// Error message when neither Wayland nor X11 display server is reachable.
 pub(crate) const ERR_LINUX_NO_DISPLAY: &str = "neither X11 nor Wayland display server available";
+
+/// Dynamic symbol for `wl_display_get_error`.
+pub(crate) const SYM_WL_DISPLAY_GET_ERROR: &str = "wl_display_get_error\0";
+
+/// Dynamic symbol for `wl_proxy_marshal_flags`.
+pub(crate) const SYM_WL_PROXY_MARSHAL_FLAGS: &str = "wl_proxy_marshal_flags\0";
+
+/// Dynamic symbol for `wl_proxy_add_listener`.
+pub(crate) const SYM_WL_PROXY_ADD_LISTENER: &str = "wl_proxy_add_listener\0";
+
+/// Dynamic symbol for `wl_proxy_destroy`.
+pub(crate) const SYM_WL_PROXY_DESTROY: &str = "wl_proxy_destroy\0";
+
+/// Dynamic symbol for `wl_proxy_get_version`.
+pub(crate) const SYM_WL_PROXY_GET_VERSION: &str = "wl_proxy_get_version\0";
+
+/// Exported Wayland protocol descriptor symbol for `wl_registry_interface`.
+pub(crate) const SYM_WL_REGISTRY_INTERFACE: &str = "wl_registry_interface\0";
+
+/// Exported Wayland protocol descriptor symbol for `wl_compositor_interface`.
+pub(crate) const SYM_WL_COMPOSITOR_INTERFACE: &str = "wl_compositor_interface\0";
+
+/// Exported Wayland protocol descriptor symbol for `wl_surface_interface`.
+pub(crate) const SYM_WL_SURFACE_INTERFACE: &str = "wl_surface_interface\0";
+
+/// Exported Wayland protocol descriptor symbol for `wl_shm_interface`.
+pub(crate) const SYM_WL_SHM_INTERFACE: &str = "wl_shm_interface\0";
+
+/// Exported Wayland protocol descriptor symbol for `wl_shm_pool_interface`.
+pub(crate) const SYM_WL_SHM_POOL_INTERFACE: &str = "wl_shm_pool_interface\0";
+
+/// Exported Wayland protocol descriptor symbol for `wl_buffer_interface`.
+pub(crate) const SYM_WL_BUFFER_INTERFACE: &str = "wl_buffer_interface\0";
+
+/// Dynamic symbol for `vkCreateXlibSurfaceKHR` in `libvulkan.so.1`.
+pub(crate) const SYM_VK_CREATE_XLIB_SURFACE: &str = "vkCreateXlibSurfaceKHR\0";
+
+/// Dynamic libc symbol for anonymous Linux shared memory (`memfd_create`).
+pub(crate) const SYM_MEMFD_CREATE: &str = "memfd_create\0";
+
+/// Wayland registry global interface name for `wl_compositor`.
+pub(crate) const WL_IFACE_COMPOSITOR: &str = "wl_compositor";
+
+/// Wayland registry global interface name for `wl_shm`.
+pub(crate) const WL_IFACE_SHM: &str = "wl_shm";
+
+/// Anonymous `memfd_create` buffer name for Wayland software presentation.
+pub(crate) const WL_MEMFD_NAME: &str = "euv-wayland-shm\0";
+
+/// Fallback `/dev/shm` directory prefix when `memfd_create` is unavailable.
+pub(crate) const LINUX_DEV_SHM_PREFIX: &str = "/dev/shm/euv-wl-shm";
+
+/// Wayland `wl_display.get_registry` request opcode.
+pub(crate) const WL_OPCODE_DISPLAY_GET_REGISTRY: u32 = 1;
+
+/// Wayland `wl_registry.bind` request opcode.
+pub(crate) const WL_OPCODE_REGISTRY_BIND: u32 = 0;
+
+/// Wayland `wl_compositor.create_surface` request opcode.
+pub(crate) const WL_OPCODE_COMPOSITOR_CREATE_SURFACE: u32 = 0;
+
+/// Wayland `wl_shm.create_pool` request opcode.
+pub(crate) const WL_OPCODE_SHM_CREATE_POOL: u32 = 0;
+
+/// Wayland `wl_shm_pool.create_buffer` request opcode.
+pub(crate) const WL_OPCODE_SHM_POOL_CREATE_BUFFER: u32 = 0;
+
+/// Wayland `wl_shm_pool.destroy` request opcode.
+pub(crate) const WL_OPCODE_SHM_POOL_DESTROY: u32 = 1;
+
+/// Wayland `wl_buffer.destroy` request opcode.
+pub(crate) const WL_OPCODE_BUFFER_DESTROY: u32 = 0;
+
+/// Wayland `wl_surface.attach` request opcode.
+pub(crate) const WL_OPCODE_SURFACE_ATTACH: u32 = 1;
+
+/// Wayland `wl_surface.damage` request opcode (surface version < 4 fallback).
+pub(crate) const WL_OPCODE_SURFACE_DAMAGE: u32 = 2;
+
+/// Wayland `wl_surface.commit` request opcode.
+pub(crate) const WL_OPCODE_SURFACE_COMMIT: u32 = 6;
+
+/// Wayland `wl_surface.damage_buffer` request opcode (surface version >= 4).
+pub(crate) const WL_OPCODE_SURFACE_DAMAGE_BUFFER: u32 = 9;
+
+/// Wayland `WL_MARSHAL_FLAG_DESTROY` flag destroying a client proxy on marshal.
+pub(crate) const WL_MARSHAL_FLAG_DESTROY: u32 = 1;
+
+/// Maximum `wl_compositor` protocol version bound for `wl_surface.damage_buffer` support.
+pub(crate) const WL_COMPOSITOR_MAX_VERSION: u32 = 4;
+
+/// Maximum `wl_shm` protocol version bound for software pool creation.
+pub(crate) const WL_SHM_MAX_VERSION: u32 = 1;
+
+/// POSIX `PROT_READ | PROT_WRITE` protection mask for `mmap`.
+pub(crate) const LINUX_MMAP_PROT_RW: i32 = 3;
+
+/// POSIX `MAP_SHARED` flag for `mmap`.
+pub(crate) const LINUX_MMAP_SHARED: i32 = 1;
+
+/// Linux `MFD_CLOEXEC` flag for `memfd_create`.
+pub(crate) const LINUX_MFD_CLOEXEC: u32 = 1;
+
+/// POSIX `O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC` open flags on Linux (`2 | 64 | 128 | 524288`).
+pub(crate) const LINUX_SHM_OPEN_FLAGS: i32 = 524_482;
+
+/// POSIX file mode `0o600` for fallback `/dev/shm` files.
+pub(crate) const LINUX_SHM_FILE_MODE: u32 = 0o600;
+
+/// Number of double-buffered Wayland `wl_shm` slots per window.
+pub(crate) const WL_SHM_SLOT_COUNT: usize = 2;
+
+/// Error message when Wayland software presentation lacks a live display, surface, or `wl_shm` global.
+pub(crate) const ERR_LINUX_WL_SURFACE_MISSING: &str =
+    "wayland software presentation missing wl_display, wl_surface, or wl_shm";
+
+/// Error message when POSIX shared-memory allocation (`memfd_create` / `mmap`) fails.
+pub(crate) const ERR_LINUX_WL_SHM_ALLOC: &str = "failed to allocate Wayland wl_shm memory mapping";
+
+/// Error message when `wl_shm_pool` or `wl_buffer` creation fails.
+pub(crate) const ERR_LINUX_WL_BUFFER_CREATE: &str =
+    "failed to create Wayland wl_shm_pool or wl_buffer";
+
+/// Error message when all double-buffered Wayland shm slots are still busy awaiting `wl_buffer.release`.
+pub(crate) const ERR_LINUX_WL_NO_FREE_BUFFER: &str =
+    "no free Wayland wl_shm buffer slot available (all buffers busy)";
+
+/// Error message when `wl_display_flush` or `wl_display_get_error` reports a compositor failure.
+pub(crate) const ERR_LINUX_WL_DISPLAY_FLUSH: &str =
+    "wayland surface commit or wl_display_flush failed";
+
+/// Error message when framebuffer pixel dimensions or backing slice are invalid for presentation.
+pub(crate) const ERR_LINUX_INVALID_FRAMEBUFFER: &str =
+    "invalid framebuffer dimensions or truncated pixel buffer";
+
+/// Error message when X11 presentation lacks a valid `Display*`, `Window`, `GC`, or `Visual*`.
+pub(crate) const ERR_LINUX_X11_SURFACE_MISSING: &str =
+    "X11 presentation missing Display, Window, GC, Visual, or XPutImage symbols";
+
+/// Error message when direct GPU presentation is requested without available Vulkan WSI surface support.
+pub(crate) const ERR_LINUX_GPU_DIRECT_UNAVAILABLE: &str =
+    "Linux direct GPU presentation requires active Vulkan WSI surface support";

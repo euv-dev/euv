@@ -261,3 +261,113 @@ pub(crate) fn reset_scene_borrow_state() {
     });
     FRAME_NEEDED.store(false, Ordering::Release);
 }
+
+/// Inserts a decoded RGBA8 `ImageBuffer` into the thread-local network image cache under `url`.
+///
+/// # Arguments
+///
+/// - `&str` - Canonical resolved image URL or asset path.
+/// - `ImageBuffer` - Decoded RGBA8 image buffer.
+pub fn cache_network_image(url: &str, buffer: ImageBuffer) {
+    let _: Result<(), _> =
+        NETWORK_IMAGE_CACHE.try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
+            let _: Option<ImageBuffer> = slot.borrow_mut().insert(url.to_string(), buffer);
+        });
+}
+
+/// Looks up a previously decoded `ImageBuffer` for `url` in O(1) without triggering network I/O.
+///
+/// # Arguments
+///
+/// - `&str` - Canonical resolved image URL or asset path.
+///
+/// # Returns
+///
+/// - `Option<ImageBuffer>` - Cached RGBA8 image buffer when available.
+#[must_use]
+pub fn cached_network_image(url: &str) -> Option<ImageBuffer> {
+    NETWORK_IMAGE_CACHE
+        .try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| slot.borrow().get(url).cloned())
+        .ok()
+        .flatten()
+}
+
+/// Clears all entries from the thread-local decoded network image cache and pending waiter registry.
+pub fn clear_network_image_cache() {
+    let _: Result<(), _> =
+        NETWORK_IMAGE_CACHE.try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
+            slot.borrow_mut().clear();
+        });
+    let _: Result<(), _> = NETWORK_IMAGE_WAITERS.try_with(
+        |slot: &RefCell<HashMap<String, Vec<NetworkImageCallback>>>| {
+            slot.borrow_mut().clear();
+        },
+    );
+}
+
+/// Finalizes an in-flight network image fetch for `url`, caching successful buffers and notifying all waiting callbacks.
+///
+/// # Arguments
+///
+/// - `&str` - Resolved image URL key.
+/// - `Option<ImageBuffer>` - Decoded RGBA8 buffer on success, or `None` on load failure.
+pub fn complete_network_image_load(url: &str, result: Option<ImageBuffer>) {
+    if let Some(buf) = result.as_ref() {
+        cache_network_image(url, buf.clone());
+    }
+    let waiters: Vec<NetworkImageCallback> = NETWORK_IMAGE_WAITERS
+        .try_with(
+            |slot: &RefCell<HashMap<String, Vec<NetworkImageCallback>>>| {
+                slot.borrow_mut().remove(url).unwrap_or_default()
+            },
+        )
+        .unwrap_or_default();
+    for cb in waiters.into_iter() {
+        cb(result.clone());
+    }
+    notify_frame_needed();
+}
+
+/// Requests a decoded RGBA8 `ImageBuffer` for `url`, invoking `on_ready` immediately on cache hit or asynchronously once decoded on WebAssembly.
+///
+/// # Arguments
+///
+/// - `&str` - Resolved asset URL or path to load.
+/// - `NetworkImageCallback` - Callback receiving `Some(ImageBuffer)` on success or `None` on failure.
+pub fn request_network_image(url: &str, on_ready: NetworkImageCallback) {
+    let trimmed: &str = url.trim();
+    if trimmed.is_empty() {
+        on_ready(None);
+        return;
+    }
+    if let Some(hit) = cached_network_image(trimmed) {
+        on_ready(Some(hit));
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let should_fetch: bool = NETWORK_IMAGE_WAITERS
+            .try_with(
+                |slot: &RefCell<HashMap<String, Vec<NetworkImageCallback>>>| {
+                    let mut map: RefMut<'_, HashMap<String, Vec<NetworkImageCallback>>> =
+                        slot.borrow_mut();
+                    if let Some(list) = map.get_mut(trimmed) {
+                        list.push(on_ready.clone());
+                        false
+                    } else {
+                        let _: Option<Vec<NetworkImageCallback>> =
+                            map.insert(trimmed.to_string(), vec![on_ready.clone()]);
+                        true
+                    }
+                },
+            )
+            .unwrap_or(false);
+        if should_fetch {
+            web_load_network_image(trimmed);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        on_ready(None);
+    }
+}

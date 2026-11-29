@@ -1,0 +1,96 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-11-29T00:00:00Z",
+  "target": {
+    "platform": "android",
+    "os": "Android 15",
+    "device": "headless-simulation",
+    "backend": "vulkan",
+    "mode": "adaptive-shadow",
+    "execution_kind": "headless"
+  },
+  "build": {
+    "commit": "f2a466ef",
+    "profile": "release"
+  },
+  "tools": [
+    {
+      "name": "euv-performance",
+      "version": "0.47.1",
+      "scope": "frame_interaction"
+    }
+  ],
+  "workload": {
+    "fixture": "adaptive-router-144hz-shadow",
+    "cycles": 144,
+    "checkpoint": "post_drain"
+  },
+  "status": "inconclusive",
+  "coverage": [
+    {
+      "scope": "frame_interaction",
+      "required": true,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "scope": "gpu_resources",
+      "required": false,
+      "status": "unsupported",
+      "reason": "headless host has no hardware GPU timestamp queries"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "frame.target_interval_ms",
+      "scope": "frame_interaction",
+      "unit": "ms",
+      "status": "measured",
+      "window": "144hz_reference",
+      "statistic": "value",
+      "value": 6.944444444444445,
+      "timing_source": "submission_proxy",
+      "threshold": null
+    },
+    {
+      "id": "frame.interval_ms",
+      "scope": "frame_interaction",
+      "unit": "ms",
+      "status": "proxy",
+      "window": "headless_simulation",
+      "statistic": "p95",
+      "value": 2.4,
+      "timing_source": "submission_proxy",
+      "threshold": null
+    },
+    {
+      "id": "gpu.exec_ms",
+      "scope": "gpu_resources",
+      "unit": "ms",
+      "status": "unobservable",
+      "window": "headless_simulation",
+      "statistic": "p95",
+      "value": null,
+      "timing_source": "unobservable",
+      "reason": "gpu timestamp queries unavailable in headless simulation",
+      "threshold": null
+    }
+  ],
+  "findings": [],
+  "evidence": [],
+  "adaptive_router": {
+    "active_candidate": "gpu_direct",
+    "recommended_candidate": "gpu_direct",
+    "switch_mode": "recommend_only",
+    "handoff_stage": "idle",
+    "seamless_handoff_successes": 0,
+    "handoff_aborts": 0,
+    "fault_failovers": 0,
+    "probe_runs": 0,
+    "probe_skips_no_headroom": 0,
+    "cache_hits": 1,
+    "recommendations_logged": 0,
+    "has_tagged_fault": false,
+    "last_fault_kind": null
+  }
+}

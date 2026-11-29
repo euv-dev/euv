@@ -105,16 +105,24 @@ pub struct ObservabilityMetric {
     /// Canonical unit enum.
     #[get(type(copy))]
     pub(crate) unit: ObservabilityUnit,
-    /// Measurement availability state (`measured`, `unmeasured`, etc.).
+    /// Measurement availability state (`measured`, `proxy`, `unobservable`, `unmeasured`, etc.).
     #[get(type(copy))]
     pub(crate) status: ObservabilityMetricStatus,
+    /// Optional presentation timing source (`compositor_measured`, `submission_proxy`, `unobservable`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) timing_source: Option<String>,
+    /// Optional upload strategy classification (`direct_gpu`, `multi_rect`, `merged_bbox`, `full_frame`, `none`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) upload_strategy: Option<String>,
     /// Sampling window description.
     pub(crate) window: String,
     /// Summary statistic tag (`p95`, `total`, `live_count`, etc.).
     #[get(type(copy))]
     pub(crate) statistic: ObservabilityStatistic,
-    /// Scalar measurement value for common metrics (`None` when unmeasured or leak-only).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Scalar measurement value for common metrics (`None` serializes explicitly as `null` when unobservable).
+    #[serde(default)]
     #[get(skip)]
     pub(crate) value: Option<f64>,
     /// Post-warmup baseline value for leak/lifecycle metrics.
@@ -217,4 +225,8 @@ pub struct ObservabilityReportV1 {
     pub(crate) findings: Vec<ObservabilityFinding>,
     /// Referenced artifact evidence descriptors.
     pub(crate) evidence: Vec<ObservabilityEvidence>,
+    /// Optional adaptive render router telemetry snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) adaptive_router: Option<AdaptiveRouterSnapshot>,
 }

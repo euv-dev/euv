@@ -43,3 +43,55 @@ pub struct FrameClock {
     #[get(type(copy))]
     pub(crate) fixed_step_count: u64,
 }
+
+/// Per-present execution outcome emitted by `FixedTimestep3DSession` separating fixed simulation steps from presentation interpolation.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct SimPresentFrame {
+    /// Number of fixed-timestep simulation steps executed on this presentation tick (`0` on interpolated-only frames).
+    #[get(type(copy))]
+    pub(crate) fixed_steps_run: u32,
+    /// Render interpolation factor in `[0.0, 1.0]` between the previous and latest fixed simulation snapshots.
+    #[get(type(copy))]
+    pub(crate) render_alpha: f32,
+    /// Fixed simulation timestep duration in seconds.
+    #[get(type(copy))]
+    pub(crate) fixed_dt_secs: f32,
+    /// Clamped presentation delta time in seconds for this frame.
+    #[get(type(copy))]
+    pub(crate) present_dt_secs: f32,
+    /// True when this high-refresh presentation tick rendered an interpolated frame without re-running physics.
+    #[get(type(copy))]
+    pub(crate) interpolated_only: bool,
+    /// True when `present_dt` hit the `max_substeps` spiral-of-death clamp.
+    #[get(type(copy))]
+    pub(crate) clamped_substeps: bool,
+}
+
+/// Decoupled 3D fixed-timestep simulation loop maintaining invariant physics step counts across 60/120/144/240Hz presentation cadences.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct FixedTimestep3DSession {
+    /// Underlying integer-nanosecond fixed-timestep accumulator clock.
+    #[get(type(copy))]
+    pub(crate) clock: FrameClock,
+    /// Active display presentation cadence in Hertz (e.g. `60.0`, `120.0`, `144.0`, `240.0`).
+    #[get(type(copy))]
+    pub(crate) present_hz: f32,
+    /// Total fixed simulation steps executed across all presentation frames.
+    #[get(type(copy))]
+    pub(crate) sim_steps_total: u64,
+    /// Total presentation frames rendered across all cadences.
+    #[get(type(copy))]
+    pub(crate) present_frames_total: u64,
+    /// Count of presentation frames that rendered interpolated state without executing redundant physics steps.
+    #[get(type(copy))]
+    pub(crate) interpolated_only_frames: u64,
+    /// Count of hitch frames clamped by `max_substeps` to prevent spiral-of-death stalls.
+    #[get(type(copy))]
+    pub(crate) clamped_stall_frames: u64,
+    /// Most recent render interpolation alpha in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) last_alpha: f32,
+    /// Most recent fixed step count executed on a single present frame.
+    #[get(type(copy))]
+    pub(crate) last_steps: u32,
+}

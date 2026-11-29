@@ -94,8 +94,183 @@ pub(crate) struct LinuxWaylandSyms {
     pub(crate) display_flush: usize,
     /// `wl_display_roundtrip` symbol address.
     pub(crate) display_roundtrip: usize,
+    /// `wl_display_get_error` symbol address.
+    pub(crate) display_get_error: usize,
+    /// `wl_proxy_marshal_flags` symbol address.
+    pub(crate) proxy_marshal_flags: usize,
+    /// `wl_proxy_add_listener` symbol address.
+    pub(crate) proxy_add_listener: usize,
+    /// `wl_proxy_destroy` symbol address.
+    pub(crate) proxy_destroy: usize,
+    /// `wl_proxy_get_version` symbol address.
+    pub(crate) proxy_get_version: usize,
+    /// Exported `wl_registry_interface` pointer address.
+    pub(crate) registry_interface: usize,
+    /// Exported `wl_compositor_interface` pointer address.
+    pub(crate) compositor_interface: usize,
+    /// Exported `wl_surface_interface` pointer address.
+    pub(crate) surface_interface: usize,
+    /// Exported `wl_shm_interface` pointer address.
+    pub(crate) shm_interface: usize,
+    /// Exported `wl_shm_pool_interface` pointer address.
+    pub(crate) shm_pool_interface: usize,
+    /// Exported `wl_buffer_interface` pointer address.
+    pub(crate) buffer_interface: usize,
     /// True when `vkCreateWaylandSurfaceKHR` is available in `libvulkan.so.1`.
     pub(crate) vulkan_wsi_available: bool,
+    /// True when `vkCreateXlibSurfaceKHR` is available in `libvulkan.so.1`.
+    pub(crate) xlib_vulkan_wsi_available: bool,
+}
+
+/// Raw `wl_registry_listener` ABI table registered during Wayland global discovery.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WlRegistryListener {
+    /// Callback invoked for each advertised Wayland global `(data, registry, name, interface, version)`.
+    pub(crate) global: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *const c_char, u32),
+    /// Callback invoked when a Wayland global is removed `(data, registry, name)`.
+    pub(crate) global_remove: unsafe extern "C" fn(*mut c_void, *mut c_void, u32),
+}
+
+/// Raw `wl_buffer_listener` ABI table tracking compositor buffer release notifications.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WlBufferListener {
+    /// Callback invoked when the compositor finishes reading a `wl_buffer` (`(data, buffer)`).
+    pub(crate) release: unsafe extern "C" fn(*mut c_void, *mut c_void),
+}
+
+/// Mutable state populated by `WL_REGISTRY_LISTENER` during initial `wl_display_roundtrip`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WlRegistryBindState {
+    /// Bound `wl_compositor*` proxy handle.
+    pub(crate) compositor: usize,
+    /// Negotiated `wl_compositor` protocol version.
+    pub(crate) compositor_version: u32,
+    /// Bound `wl_shm*` proxy handle.
+    pub(crate) shm: usize,
+}
+
+/// Descriptor carrying POSIX shared-memory FD, geometry, format, and release flag pointer for `WaylandShmCommitOps`.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct WaylandShmBufferDescriptor {
+    /// Open shared-memory file descriptor (`memfd_create` or `/dev/shm`).
+    #[get(type(copy))]
+    pub(crate) fd: i32,
+    /// Total mapped buffer byte size.
+    #[get(type(copy))]
+    pub(crate) size: i32,
+    /// Physical buffer width in pixels.
+    #[get(type(copy))]
+    pub(crate) width: i32,
+    /// Physical buffer height in pixels.
+    #[get(type(copy))]
+    pub(crate) height: i32,
+    /// Row stride in bytes (`width * 4`).
+    #[get(type(copy))]
+    pub(crate) stride: i32,
+    /// Wayland shm pixel format (`WL_SHM_FORMAT_ARGB8888` or `WL_SHM_FORMAT_XRGB8888`).
+    #[get(type(copy))]
+    pub(crate) format: u32,
+    /// Raw pointer to the slot's release `AtomicBool` userdata registered on `wl_buffer.release`.
+    #[get(type(copy))]
+    pub(crate) release_flag_ptr: usize,
+}
+
+/// Single double-buffered Wayland `wl_shm` memory mapping and protocol buffer slot.
+#[derive(Debug)]
+pub struct WaylandShmBufferSlot {
+    /// Open POSIX shared-memory file descriptor (`-1` when unallocated).
+    pub(crate) fd: i32,
+    /// Base pointer returned by `mmap(..., MAP_SHARED, fd, 0)` (`0` when unmapped).
+    pub(crate) mapped_ptr: usize,
+    /// Mapped byte capacity of this shared-memory region.
+    pub(crate) mapped_len: usize,
+    /// Current allocated buffer width in physical pixels.
+    pub(crate) width: u32,
+    /// Current allocated buffer height in physical pixels.
+    pub(crate) height: u32,
+    /// Row stride in bytes (`width * 4`).
+    pub(crate) stride: u32,
+    /// Bound Wayland shm pixel format (`WL_SHM_FORMAT_ARGB8888` or `WL_SHM_FORMAT_XRGB8888`).
+    pub(crate) format: u32,
+    /// Associated `wl_shm_pool*` proxy handle (`0` when detached).
+    pub(crate) wl_pool: usize,
+    /// Associated `wl_buffer*` proxy handle (`0` when detached).
+    pub(crate) wl_buffer: usize,
+    /// Atomic busy flag cleared asynchronously by `wl_buffer.release` (`true` while held by compositor).
+    pub(crate) busy: Box<AtomicBool>,
+    /// True once this slot has received a complete full-frame pixel copy for its current dimensions.
+    pub(crate) has_full_copy: bool,
+}
+
+/// Double-buffered Wayland `wl_shm` software swapchain owning two POSIX shm mappings and dirty-rect tracking.
+#[derive(Debug)]
+pub struct WaylandShmSwapchain {
+    /// Two ping-pong shared-memory slots enabling tear-free double-buffered Wayland commits.
+    pub(crate) slots: [WaylandShmBufferSlot; WL_SHM_SLOT_COUNT],
+    /// Wayland shm pixel format (`WL_SHM_FORMAT_XRGB8888` or `WL_SHM_FORMAT_ARGB8888`).
+    pub(crate) pixel_format: u32,
+    /// Dirty rectangles from the immediately preceding submitted frame so double-buffered back slots stay coherent.
+    pub(crate) previous_dirty_rects: Vec<(u32, u32, u32, u32)>,
+    /// Index (`0` or `1`) of the most recently committed buffer slot.
+    pub(crate) last_committed_slot: u8,
+    /// Cumulative count of successfully committed Wayland shm frames.
+    pub(crate) submitted_frames: u64,
+    /// Cumulative count of unchanged frames skipped without commit.
+    pub(crate) skipped_unchanged_frames: u64,
+    /// Cumulative count of failed presentation attempts.
+    pub(crate) failed_frames: u64,
+}
+
+/// Native `libwayland-client.so.0` transport invoking `wl_shm_pool`, `wl_buffer`, `wl_surface`, and `wl_display_flush`.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct NativeWaylandShmTransport {
+    /// Live `wl_display*` connection pointer.
+    #[get(type(copy))]
+    pub(crate) display: usize,
+    /// Live `wl_surface*` proxy pointer.
+    #[get(type(copy))]
+    pub(crate) surface: usize,
+    /// Live `wl_shm*` global proxy pointer.
+    #[get(type(copy))]
+    pub(crate) wl_shm: usize,
+    /// Negotiated `wl_surface` interface version (`>= 4` uses `damage_buffer`, `< 4` uses `damage`).
+    #[get(type(copy))]
+    pub(crate) surface_version: u32,
+}
+
+/// Explicit per-frame Linux presentation telemetry separating direct GPU vs Wayland shm vs X11 software blits.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub struct LinuxPresentTelemetry {
+    /// Active presentation transport (`GpuDirect`, `WaylandShmSoftware`, or `X11Software`).
+    #[get(type(copy))]
+    pub(crate) mode: LinuxPresentationMode,
+    /// Explicit frame outcome (`Submitted`, `SkippedUnchanged`, or `Failed`).
+    #[get(type(copy))]
+    pub(crate) outcome: LinuxPresentOutcome,
+    /// True whenever a CPU software framebuffer mirror is active (`false` for `GpuDirect`).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Exact pixel bytes copied into Wayland shm or uploaded via X11 `XPutImage` (`0` for `GpuDirect` or skip).
+    #[get(type(copy))]
+    pub(crate) upload_bytes: u64,
+    /// Number of dirty rectangles damaged or uploaded during this frame.
+    #[get(type(copy))]
+    pub(crate) dirty_rect_count: u32,
+    /// Double-buffered Wayland shm slot index (`0` or `1`) committed on this frame.
+    #[get(type(copy))]
+    pub(crate) committed_buffer_slot: u8,
+    /// Cumulative submitted frames recorded on this window.
+    #[get(type(copy))]
+    pub(crate) submitted_frames: u64,
+    /// Cumulative unchanged frames skipped on this window.
+    #[get(type(copy))]
+    pub(crate) skipped_unchanged_frames: u64,
+    /// Cumulative failed frames recorded on this window.
+    #[get(type(copy))]
+    pub(crate) failed_frames: u64,
 }
 
 /// Raw 192-byte X11 `XEvent` union storage aligned for 64-bit Linux LP64 ABI.
@@ -262,6 +437,18 @@ pub(crate) struct LinuxNativeWindowHandle {
     /// True when Wayland Vulkan WSI (`VK_KHR_wayland_surface`) is available.
     #[get(type(copy))]
     pub(crate) wayland_vulkan_wsi: bool,
+    /// True when X11 Vulkan WSI (`VK_KHR_xlib_surface`) is available.
+    #[get(type(copy))]
+    pub(crate) xlib_vulkan_wsi: bool,
+    /// Bound Wayland `wl_compositor*` proxy pointer (`0` on X11 or unavailable).
+    #[get(type(copy))]
+    pub(crate) wl_compositor: usize,
+    /// Bound Wayland `wl_shm*` proxy pointer (`0` on X11 or unavailable).
+    #[get(type(copy))]
+    pub(crate) wl_shm: usize,
+    /// Negotiated Wayland `wl_surface` interface version (`0` on X11).
+    #[get(type(copy))]
+    pub(crate) wl_surface_version: u32,
 }
 
 /// Native Linux X11 / Wayland window record.
@@ -302,6 +489,18 @@ pub struct LinuxWindowRecord {
     /// Whether Wayland Vulkan WSI (`VK_KHR_wayland_surface`) is ready on this display.
     #[get(type(copy))]
     pub(crate) wayland_vulkan_wsi: bool,
+    /// Whether X11 Vulkan WSI (`VK_KHR_xlib_surface`) is ready on this display.
+    #[get(type(copy))]
+    pub(crate) xlib_vulkan_wsi: bool,
+    /// Bound Wayland `wl_compositor*` proxy pointer (`0` on X11).
+    #[get(type(copy))]
+    pub(crate) wl_compositor: usize,
+    /// Bound Wayland `wl_shm*` proxy pointer (`0` on X11).
+    #[get(type(copy))]
+    pub(crate) wl_shm: usize,
+    /// Negotiated Wayland `wl_surface` interface version (`>= 4` supports `damage_buffer`).
+    #[get(type(copy))]
+    pub(crate) wl_surface_version: u32,
     /// Reported `wl_output.mode` refresh rate in millihertz (e.g. `240000` for `240Hz`, `0` if unset).
     #[get(type(copy))]
     pub(crate) wayland_output_refresh_milli_hz: u32,
@@ -311,6 +510,20 @@ pub struct LinuxWindowRecord {
     /// Whether a `wl_surface::frame` callback is currently armed awaiting compositor VSync.
     #[get(type(copy))]
     pub(crate) wayland_frame_callback_pending: bool,
+    /// Active Linux presentation mode (`GpuDirect`, `WaylandShmSoftware`, or `X11Software`).
+    #[get(type(copy))]
+    pub(crate) presentation_mode: LinuxPresentationMode,
+    /// Explicit CPU-mirror telemetry flag (`true` on Wayland shm / X11 software; `false` on direct GPU).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Most recent per-frame Linux presentation telemetry snapshot.
+    #[get(type(copy))]
+    pub(crate) last_telemetry: LinuxPresentTelemetry,
+    /// Double-buffered Wayland `wl_shm` software swapchain attached to this window when Wayland is active.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) wayland_shm: Option<Arc<Mutex<WaylandShmSwapchain>>>,
 }
 
 /// Direct Linux X11 / Wayland (`dlopen`-loaded) + Vulkan platform backend.

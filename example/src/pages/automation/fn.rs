@@ -314,7 +314,9 @@ pub(crate) fn mount_automation_schema_card(
             title: AUTOMATION_SCHEMA_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: AUTOMATION_SCHEMA_CARD_SUB
-            selectable: true
+            style: {
+                text_select: TextSelectMode::SelectAndCopy
+            }
             column {
                 style: {
                     width: Length::Percent(100.0)

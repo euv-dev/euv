@@ -24,6 +24,9 @@ pub struct DocsViewerState {
     /// Quick-search command palette query signal.
     #[get(type(copy))]
     pub(crate) cmd_query: Signal<String>,
+    /// Mobile catalog drawer visibility signal toggled by the bottom navigation `Catalog` (`目录`) tab.
+    #[get(type(copy))]
+    pub(crate) catalog_drawer_open: Signal<bool>,
     /// Loaded `/api/page-artifacts` catalog records rendered on `home: true` pages.
     #[get(type(copy))]
     pub(crate) catalog_items: Signal<Vec<DocsCatalogArtifact>>,

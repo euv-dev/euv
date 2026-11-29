@@ -4200,3 +4200,195 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
     ));
     assert_eq!(app.read_clipboard().as_deref(), Some("token_alpha_beta"));
 }
+
+#[test]
+fn surgical_portal_backdrop_non_intersecting_damage_never_escalates_full_frame() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1200, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let far_badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let near_badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let far_c: Rc<Cell<NodeId>> = far_badge_cell.clone();
+    let near_c: Rc<Cell<NodeId>> = near_badge_cell.clone();
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(1200.0))
+                .height(Length::Px(800.0))
+                .background(Color::hex(0x0F172A)),
+        );
+        let mut far_style: Style = Style::default()
+            .width(Length::Px(64.0))
+            .height(Length::Px(36.0))
+            .background(Color::hex(0x2563EB));
+        far_style
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(20.0))
+            .set_top(Some(700.0));
+        let far_badge: NodeId = ctx.view(far_style);
+        let mut near_style: Style = Style::default()
+            .width(Length::Px(10.0))
+            .height(Length::Px(24.0))
+            .background(Color::hex(0x10B981));
+        near_style
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(948.0))
+            .set_top(Some(30.0));
+        let near_badge: NodeId = ctx.view(near_style);
+        let mut portal_style: Style = Style::default()
+            .width(Length::Px(180.0))
+            .height(Length::Px(60.0))
+            .background(Color::rgba(30, 41, 59, 180));
+        portal_style
+            .get_mut_layout()
+            .set_position(Position::Fixed)
+            .set_left(Some(960.0))
+            .set_top(Some(20.0))
+            .set_z_index(200);
+        let portal: NodeId = ctx.portal(portal_style);
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_backdrop_blur(portal, 10.0);
+            },
+            (),
+        );
+        ctx.append_many(root, &[far_badge, near_badge, portal]);
+        far_c.set(far_badge);
+        near_c.set(near_badge);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let far_id: NodeId = far_badge_cell.get();
+    let near_id: NodeId = near_badge_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(far_id) {
+                node.get_mut_style()
+                    .get_mut_paint()
+                    .set_background(Some(Color::hex(0xF97316)));
+            }
+            tree.mark_dirty(far_id, DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.get_last_frame_damage().get_full_damage());
+    assert_eq!(
+        app.get_last_frame_telemetry().get_full_redraw_reason(),
+        FullRedrawReason::None
+    );
+    assert!(app.get_last_frame_telemetry().get_dirty_area_ratio() < 0.05);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(near_id) {
+                node.get_mut_style()
+                    .get_mut_paint()
+                    .set_background(Some(Color::hex(0xEC4899)));
+            }
+            tree.mark_dirty(near_id, DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.get_last_frame_damage().get_full_damage());
+    assert_eq!(
+        app.get_last_frame_telemetry().get_full_redraw_reason(),
+        FullRedrawReason::None
+    );
+    let near_bbox: Rect = app.get_last_frame_damage().bounds_rect().unwrap();
+    assert!(near_bbox.get_x() <= 940.0);
+    assert!(near_bbox.right() >= 1160.0);
+    assert!(near_bbox.bottom() >= 100.0);
+    assert!(app.get_last_frame_telemetry().get_dirty_area_ratio() < 0.15);
+}
+
+#[test]
+fn distant_small_dirty_rects_stay_multi_rect_instead_of_giant_merged_bbox() {
+    reset_reactive_runtime();
+    let mut set: DirtyRectSet = DirtyRectSet::new();
+    set.add_rect_clamped(Rect::new(1120.0, 12.0, 64.0, 24.0), 1200, 800);
+    set.add_rect_clamped(Rect::new(16.0, 760.0, 24.0, 24.0), 1200, 800);
+    assert_eq!(set.get_len(), 2);
+    assert_eq!(
+        set.select_default_strategy(1200, 800),
+        DirtyRectStrategy::MultiRect
+    );
+    assert!(set.total_dirty_area() < 3000.0);
+    let merged: Rect = set.merged_bbox().unwrap();
+    assert!(merged.get_width() * merged.get_height() > 800_000.0);
+    assert!(set.union_waste_ratio() > 100.0);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1200, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let top_right_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bottom_left_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let tr_c: Rc<Cell<NodeId>> = top_right_cell.clone();
+    let bl_c: Rc<Cell<NodeId>> = bottom_left_cell.clone();
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(1200.0))
+                .height(Length::Px(800.0))
+                .background(Color::hex(0x0F172A)),
+        );
+        let mut fps_style: Style = Style::default()
+            .width(Length::Px(64.0))
+            .height(Length::Px(24.0))
+            .background(Color::hex(0x16A34A));
+        fps_style
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(1120.0))
+            .set_top(Some(12.0));
+        let fps_badge: NodeId = ctx.view(fps_style);
+        let mut cursor_style: Style = Style::default()
+            .width(Length::Px(24.0))
+            .height(Length::Px(24.0))
+            .background(Color::hex(0x38BDF8));
+        cursor_style
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(16.0))
+            .set_top(Some(760.0));
+        let cursor_dot: NodeId = ctx.view(cursor_style);
+        ctx.append_many(root, &[fps_badge, cursor_dot]);
+        tr_c.set(fps_badge);
+        bl_c.set(cursor_dot);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let tr_id: NodeId = top_right_cell.get();
+    let bl_id: NodeId = bottom_left_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(tr_id) {
+                n.get_mut_style()
+                    .get_mut_paint()
+                    .set_background(Some(Color::hex(0xEAB308)));
+            }
+            if let Some(n) = tree.get_node_mut(bl_id) {
+                n.get_mut_style()
+                    .get_mut_paint()
+                    .set_background(Some(Color::hex(0xF43F5E)));
+            }
+            tree.mark_dirty(tr_id, DIRTY_PAINT);
+            tree.mark_dirty(bl_id, DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(app.get_last_dirty_strategy(), DirtyRectStrategy::MultiRect);
+    assert_eq!(app.get_last_dirty_rect_set().get_len(), 2);
+    assert!(!app.get_last_frame_damage().get_full_damage());
+    assert_eq!(app.get_last_frame_damage().active_rect_count(), 2);
+    assert!(app.get_last_frame_telemetry().get_dirty_area_ratio() < 0.02);
+}

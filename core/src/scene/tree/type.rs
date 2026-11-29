@@ -8,3 +8,6 @@ pub type SubtreeLifecycleTargets = (Vec<(NodeId, Rc<dyn Lifecycle>)>, Vec<ScopeI
 
 /// Deferred re-entrant scene mutation closure queued while `SceneTree` is borrowed.
 pub type DeferredSceneWrite = Box<dyn FnOnce(&mut SceneTree)>;
+
+/// Callback invoked when a cached or asynchronously decoded network image resolves.
+pub type NetworkImageCallback = Rc<dyn Fn(Option<ImageBuffer>)>;

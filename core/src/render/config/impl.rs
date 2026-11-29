@@ -20,6 +20,7 @@ impl Default for RenderConfig {
             max_frames_in_flight: DEFAULT_MAX_FRAMES_IN_FLIGHT,
             hdr: false,
             direct_gpu_present: false,
+            adaptive_switch_mode: AdaptiveSwitchMode::RecommendOnly,
         }
     }
 }
@@ -147,6 +148,64 @@ impl RenderConfig {
         let mut cfg: Self = Self::default();
         cfg.set_mode(RenderMode::Hybrid);
         cfg
+    }
+
+    /// Creates a GPU-first adaptive rendering configuration starting in shadow `RecommendOnly` mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Adaptive GPU-first `RenderConfig` with direct GPU presentation enabled.
+    #[must_use]
+    pub fn adaptive() -> Self {
+        let mut cfg: Self = Self::default();
+        cfg.set_mode(RenderMode::Auto);
+        cfg.set_direct_gpu_present(true);
+        cfg.set_adaptive_switch_mode(AdaptiveSwitchMode::RecommendOnly);
+        cfg
+    }
+
+    /// Creates a GPU-first adaptive rendering configuration with live frame-boundary `AutoSwitch` enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Adaptive GPU-first `RenderConfig` with `AutoSwitch` enabled.
+    #[must_use]
+    pub fn adaptive_auto_switch() -> Self {
+        let mut cfg: Self = Self::adaptive();
+        cfg.set_adaptive_switch_mode(AdaptiveSwitchMode::AutoSwitch);
+        cfg
+    }
+
+    /// Configures the adaptive router rollout switch mode (`RecommendOnly` vs `AutoSwitch`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base render configuration.
+    /// - `AdaptiveSwitchMode` - Desired adaptive switch rollout mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated render configuration.
+    #[must_use]
+    pub fn with_adaptive_switch_mode(mut self, mode: AdaptiveSwitchMode) -> Self {
+        self.set_adaptive_switch_mode(mode);
+        self
+    }
+
+    /// Aligns `direct_gpu_present` strictly with whether the adaptive-selected candidate is `GpuDirect`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Render config reference.
+    /// - `RenderBackendCandidate` - Candidate selected by `AdaptiveRenderRouter`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only when `candidate == RenderBackendCandidate::GpuDirect`.
+    #[must_use]
+    pub fn resolve_direct_gpu_present(&self, candidate: RenderBackendCandidate) -> bool {
+        let _: AdaptiveSwitchMode = self.get_adaptive_switch_mode();
+        candidate.is_direct_gpu()
     }
 
     /// Returns the optional preferred graphics backend.

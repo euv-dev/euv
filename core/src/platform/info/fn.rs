@@ -191,3 +191,59 @@ pub fn resolve_safe_area_from_px(
         immersive_fullscreen,
     )
 }
+
+/// Parses a single browser CSS safe-area pixel length (e.g. `"0px"`, `"47px"`, `"59.5px"`) into logical pixels without ever fabricating a non-zero fallback.
+///
+/// # Arguments
+///
+/// - `&str` - Raw CSS computed property value string from `getComputedStyle`.
+///
+/// # Returns
+///
+/// - `f32` - Exact finite inset in logical CSS pixels (`0.0` when unset, `"0px"`, unexpanded `env(...)`, negative, or non-finite).
+#[must_use]
+pub fn parse_css_safe_area_px(raw: &str) -> f32 {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return 0.0;
+    }
+    let lower: String = trimmed.to_ascii_lowercase();
+    if lower.starts_with(CSS_SAFE_AREA_FUNC_ENV)
+        || lower.starts_with(CSS_SAFE_AREA_FUNC_VAR)
+        || lower.starts_with(CSS_SAFE_AREA_FUNC_CALC)
+    {
+        return 0.0;
+    }
+    let numeric: &str = lower
+        .strip_suffix(CSS_SAFE_AREA_PX_SUFFIX)
+        .unwrap_or(lower.as_str())
+        .trim();
+    let parsed: f32 = numeric.parse::<f32>().unwrap_or(0.0);
+    if parsed.is_finite() && parsed > 0.0 && parsed <= CSS_SAFE_AREA_MAX_DP {
+        parsed
+    } else {
+        0.0
+    }
+}
+
+/// Parses four browser CSS `env(safe-area-inset-*)` computed strings into `SafeAreaInsets`, returning strictly `0.0` for any edge without a real inset.
+///
+/// # Arguments
+///
+/// - `&str` - Computed top safe-area inset CSS string.
+/// - `&str` - Computed right safe-area inset CSS string.
+/// - `&str` - Computed bottom safe-area inset CSS string.
+/// - `&str` - Computed left safe-area inset CSS string.
+///
+/// # Returns
+///
+/// - `SafeAreaInsets` - Sanitized browser safe-area insets.
+#[must_use]
+pub fn parse_web_safe_area_css(top: &str, right: &str, bottom: &str, left: &str) -> SafeAreaInsets {
+    SafeAreaInsets::new(
+        parse_css_safe_area_px(top),
+        parse_css_safe_area_px(right),
+        parse_css_safe_area_px(bottom),
+        parse_css_safe_area_px(left),
+    )
+}

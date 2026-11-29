@@ -198,7 +198,7 @@ EOF
   <key>CFBundleDisplayName</key>
   <string>Euv Watch</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.47.1</string>
+  <string>0.48.0</string>
   <key>WKApplication</key>
   <true/>
   <key>WKRunsIndependentlyOfCompanionApp</key>
@@ -229,7 +229,7 @@ emit_vela_shell() {
 {
   "package": "vip.ltpp.euv.vela.watch",
   "name": "Euv Watch",
-  "versionName": "0.47.1",
+  "versionName": "0.48.0",
   "versionCode": 471,
   "minPlatformVersion": 1000,
   "icon": "/common/logo.png",
@@ -293,7 +293,7 @@ emit_vivo_blueos_shell() {
   "appId": "vip.ltpp.euv.blueos.watch",
   "projectName": "euv-vivo-blueos-watch",
   "appType": "watch",
-  "versionName": "0.47.1",
+  "versionName": "0.48.0",
   "versionCode": 471,
   "minBlueOsVersion": "1.0.0",
   "designWidth": 466,
@@ -312,7 +312,7 @@ EOF
 {
   "package": "vip.ltpp.euv.blueos.watch",
   "name": "Euv Watch",
-  "versionName": "0.47.1",
+  "versionName": "0.48.0",
   "versionCode": 471,
   "minPlatformVersion": 1100,
   "icon": "/common/logo.png",
@@ -583,7 +583,7 @@ emit_oppo_watch_shell() {
 {
   "vendor": "oppo-watch",
   "ecosystem": "OPPO ColorOS Watch / Wear OS Hybrid",
-  "versionName": "0.47.1",
+  "versionName": "0.48.0",
   "versionCode": 471,
   "display": {
     "shape": "squircle",
@@ -602,7 +602,7 @@ EOF
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vip.ltpp.euv.oppowatch"
     android:versionCode="471"
-    android:versionName="0.47.1">
+    android:versionName="0.48.0">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
   <uses-feature android:name="android.hardware.type.watch" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -686,7 +686,7 @@ emit_garmin_shell() {
       minSdkVersion="4.2.0"
       name="@Strings.AppName"
       type="watch-app"
-      version="0.47.1">
+      version="0.48.0">
     <iq:products>
       <iq:product id="fenix7" />
       <iq:product id="epix2" />
@@ -778,7 +778,7 @@ emit_zeppos_shell() {
     "appName": "Euv Watch",
     "appType": "app",
     "icon": "icon.png",
-    "version": { "code": 471, "name": "0.47.1" },
+    "version": { "code": 480, "name": "0.48.0" },
     "vender": "ltpp",
     "description": "Euv Native Rust UI Zepp OS Wearable Host"
   },

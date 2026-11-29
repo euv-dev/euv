@@ -284,7 +284,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 dl,
                 Rect::new(
                     nx,
-                    (y0 - 15.0).max(visible_viewport.get_y() + 2.0),
+                    (y0 - 20.0).max(visible_viewport.get_y() + 2.0),
                     64.0,
                     12.0,
                 ),
@@ -1854,6 +1854,10 @@ pub(crate) fn render_cartesian_annotations(
         }
     }
     let stats: Option<SampleExtrema> = compute_sample_extrema(samples);
+    let Ok(mut overlay_dl) = ctx.annotation_overlay.try_borrow_mut() else {
+        return;
+    };
+    let target_dl: &mut DisplayList = &mut overlay_dl;
     for mline in ann.get_mark_lines().iter() {
         let col: Color = mline.color_opt().unwrap_or(series_color);
         match mline.get_kind() {
@@ -1861,7 +1865,7 @@ pub(crate) fn render_cartesian_annotations(
                 let px: f32 = ctx.x_scale.map_x(xv, plot);
                 if mline.get_dashed() {
                     draw_dashed_line(
-                        dl,
+                        target_dl,
                         Point::new(px, plot.get_y()),
                         Point::new(px, plot.get_y() + plot.get_height()),
                         col,
@@ -1870,7 +1874,7 @@ pub(crate) fn render_cartesian_annotations(
                         DRAW_GAP_LEN,
                     );
                 } else {
-                    dl.push(DrawCommand::Line {
+                    target_dl.push(DrawCommand::Line {
                         from: Point::new(px, plot.get_y()),
                         to: Point::new(px, plot.get_y() + plot.get_height()),
                         color: col,
@@ -1882,7 +1886,18 @@ pub(crate) fn render_cartesian_annotations(
                 } else {
                     mline.get_name().clone()
                 };
-                draw_pill_badge(dl, Point::new(px, plot.get_y() + 10.0), txt.as_str(), col);
+                let clamped_x: f32 = clamped_pill_center_x(
+                    px,
+                    txt.as_str(),
+                    plot.get_x(),
+                    plot.get_x() + plot.get_width(),
+                );
+                draw_pill_badge(
+                    target_dl,
+                    Point::new(clamped_x, plot.get_y() + 10.0),
+                    txt.as_str(),
+                    col,
+                );
             }
             other => {
                 let yv_opt: Option<f32> = match other {
@@ -1896,7 +1911,7 @@ pub(crate) fn render_cartesian_annotations(
                     let py: f32 = ctx.y_scale.map_y(yv, plot);
                     if mline.get_dashed() {
                         draw_dashed_line(
-                            dl,
+                            target_dl,
                             Point::new(plot.get_x(), py),
                             Point::new(plot.get_x() + plot.get_width(), py),
                             col,
@@ -1905,7 +1920,7 @@ pub(crate) fn render_cartesian_annotations(
                             DRAW_GAP_LEN,
                         );
                     } else {
-                        dl.push(DrawCommand::Line {
+                        target_dl.push(DrawCommand::Line {
                             from: Point::new(plot.get_x(), py),
                             to: Point::new(plot.get_x() + plot.get_width(), py),
                             color: col,
@@ -1917,9 +1932,15 @@ pub(crate) fn render_cartesian_annotations(
                     } else {
                         format!("{}: {}", mline.get_name(), format_chart_number(yv, ""))
                     };
+                    let clamped_x: f32 = clamped_pill_center_x(
+                        plot.get_x() + plot.get_width(),
+                        txt.as_str(),
+                        plot.get_x(),
+                        plot.get_x() + plot.get_width(),
+                    );
                     draw_pill_badge(
-                        dl,
-                        Point::new(plot.get_x() + plot.get_width() - 36.0, py - 9.0),
+                        target_dl,
+                        Point::new(clamped_x, py - 9.0),
                         txt.as_str(),
                         col,
                     );
@@ -1948,22 +1969,50 @@ pub(crate) fn render_cartesian_annotations(
             let col: Color = mpt.color_opt().unwrap_or(series_color);
             let anchor: Point =
                 Point::new(ctx.x_scale.map_x(dx, plot), ctx.y_scale.map_y(dy, plot));
-            draw_symbol(dl, EuvChartSymbol::Pin, anchor, 6.5, col, halo);
+            draw_symbol(target_dl, EuvChartSymbol::Pin, anchor, 6.5, col, halo);
             let txt: String = if mpt.get_name().is_empty() {
                 format_chart_number(dy, "")
             } else {
                 format!("{} {}", mpt.get_name(), format_chart_number(dy, ""))
             };
+            let clamped_x: f32 = clamped_pill_center_x(
+                anchor.get_x(),
+                txt.as_str(),
+                plot.get_x(),
+                plot.get_x() + plot.get_width(),
+            );
             draw_pill_badge(
-                dl,
-                Point::new(
-                    anchor.get_x(),
-                    (anchor.get_y() - 22.0).max(plot.get_y() + 10.0),
-                ),
+                target_dl,
+                Point::new(clamped_x, (anchor.get_y() - 22.0).max(plot.get_y() + 10.0)),
                 txt.as_str(),
                 col,
             );
         }
+    }
+}
+
+/// Clamps a centered pill badge X anchor inside `[min_x, max_x]` so `MarkPoint` and `MarkLine` captions never clip past the plot edge on narrow mobile viewports.
+///
+/// # Arguments
+///
+/// - `f32` - Desired pill center X coordinate.
+/// - `&str` - Pill badge text.
+/// - `f32` - Left plot boundary X coordinate.
+/// - `f32` - Right plot boundary X coordinate.
+///
+/// # Returns
+///
+/// - `f32` - Clamped pill center X coordinate staying strictly inside the plot bounds.
+#[must_use]
+fn clamped_pill_center_x(desired_x: f32, text: &str, min_x: f32, max_x: f32) -> f32 {
+    let est_w: f32 = ((text.chars().count() as f32) * 6.4 + 10.0).clamp(24.0, 128.0);
+    let half_w: f32 = est_w * 0.5 + 4.0;
+    let lo: f32 = min_x + half_w;
+    let hi: f32 = max_x - half_w;
+    if lo <= hi {
+        desired_x.clamp(lo, hi)
+    } else {
+        (min_x + max_x) * 0.5
     }
 }
 

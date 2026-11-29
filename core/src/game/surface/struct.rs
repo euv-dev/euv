@@ -217,3 +217,76 @@ pub struct PooledFrameLease {
     #[get(type(copy))]
     pub(crate) released: bool,
 }
+
+/// Per-frame composite receipt emitted by `GpuSharedSurface::compose_frame` verifying zero CPU readback and upload avoidance.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct SharedGpuCompositeReceipt {
+    /// Bound same-device GPU texture handle composited onto the shared chain.
+    #[get(type(copy))]
+    pub(crate) handle: GpuTextureHandle,
+    /// True when 3D viewport and HUD overlay composed strictly on GPU with zero CPU pixel readback.
+    #[get(type(copy))]
+    pub(crate) zero_cpu_readback: bool,
+    /// True when the 3D scene world target updated for this presentation frame.
+    #[get(type(copy))]
+    pub(crate) world_rerendered: bool,
+    /// True when HUD overlay metadata composed over the shared 3D surface.
+    #[get(type(copy))]
+    pub(crate) hud_composited: bool,
+    /// CPU pixel readback byte count on this frame (`0` on the shared GPU chain).
+    #[get(type(copy))]
+    pub(crate) cpu_readback_bytes: u64,
+    /// Full-frame CPU-to-GPU upload bytes on this frame (`0` on the shared GPU chain).
+    #[get(type(copy))]
+    pub(crate) upload_bytes: u64,
+    /// Monotonic GPU synchronization fence value for this composite submission.
+    #[get(type(copy))]
+    pub(crate) fence_value: u64,
+}
+
+/// Shared GPU presentation chain binding a 3D render target texture and HUD overlay on one device with `zero_cpu_readback = true`.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct GpuSharedSurface {
+    /// Same-device GPU render target texture handle owned by the 3D renderer.
+    #[get(type(copy))]
+    pub(crate) handle: GpuTextureHandle,
+    /// Destination 3D viewport bounds in logical coordinates.
+    #[get(type(copy))]
+    pub(crate) viewport_rect: Rect,
+    /// Overlaid EUV HUD composition bounds in logical coordinates.
+    #[get(type(copy))]
+    pub(crate) hud_overlay_rect: Rect,
+    /// True when direct same-device GPU compositing is active with zero CPU readback.
+    #[get(type(copy))]
+    pub(crate) zero_cpu_readback: bool,
+    /// True when duplicate full-frame CPU-to-GPU uploads are avoided on the shared chain.
+    #[get(type(copy))]
+    pub(crate) duplicate_upload_avoided: bool,
+    /// Monotonic 3D world content revision counter.
+    #[get(type(copy))]
+    pub(crate) world_revision: u64,
+    /// Monotonic HUD overlay revision counter.
+    #[get(type(copy))]
+    pub(crate) hud_revision: u64,
+    /// Last presented 3D world revision counter.
+    #[get(type(copy))]
+    pub(crate) presented_world_revision: u64,
+    /// Last presented HUD overlay revision counter.
+    #[get(type(copy))]
+    pub(crate) presented_hud_revision: u64,
+    /// Latest synchronization fence submitted for shared GPU presentation.
+    #[get(type(copy))]
+    pub(crate) fence_value: u64,
+    /// Cumulative CPU readback bytes incurred (`0` throughout shared GPU compositing).
+    #[get(type(copy))]
+    pub(crate) cpu_readback_bytes: u64,
+    /// Cumulative full-frame duplicate upload count (`0` throughout shared GPU compositing).
+    #[get(type(copy))]
+    pub(crate) full_frame_uploads: u64,
+    /// Cumulative single-present shared GPU composites completed.
+    #[get(type(copy))]
+    pub(crate) shared_gpu_composites: u64,
+    /// Cumulative HUD-only frames that reused the existing 3D GPU texture without re-rendering 3D.
+    #[get(type(copy))]
+    pub(crate) hud_only_reuses: u64,
+}

@@ -406,11 +406,10 @@ pub struct EuvMermaid {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional maximum inline viewport height in logical pixels (`0.0` defaults to `420.0`).
+    /// Optional style overrides controlling maximum inline viewport height and container styling (defaults to `max_height: Length::Px(420.0)`).
     #[new(skip)]
     #[get(type(copy))]
-    #[prop(custom)]
-    pub(crate) max_height: f32,
+    pub(crate) style: Option<Style>,
     /// Optional copy callback invoked with the raw Mermaid source when Copy is clicked.
     #[new(skip)]
     #[debug(skip)]

@@ -585,7 +585,240 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
     }
 }
 
-/// Renders the site footer row including localized license attribution, externally supplied `footer_items`, and release marker metadata.
+/// Computes the relative site-root asset base prefix (`"./"` for root locale `"/"`, `"../"` for `"/en/"`, etc.) working under both root and subpath deployments.
+///
+/// # Arguments
+///
+/// - `&str` - Active locale prefix (for example `"/"`, `"/en/"`, `"/ja/"`).
+///
+/// # Returns
+///
+/// - `String` - Relative URL prefix reaching the built site root (`"./"`, `"../"`, ...).
+#[must_use]
+pub fn asset_base_for_locale_prefix(locale_prefix: &str) -> String {
+    let depth: usize = locale_prefix
+        .trim()
+        .split('/')
+        .filter(|seg: &&str| !seg.is_empty())
+        .count();
+    if depth == 0 {
+        "./".to_string()
+    } else {
+        "../".repeat(depth)
+    }
+}
+
+/// Resolves a portable relative locale-switch URL from `active_locale_prefix` to `target_locale_prefix` working under both `/` and `/pages/docs/`.
+///
+/// # Arguments
+///
+/// - `&str` - Currently active locale prefix (for example `"/"` or `"/en/"`).
+/// - `&str` - Destination locale prefix (for example `"/"`, `"/en/"`, `"/ja/"`).
+///
+/// # Returns
+///
+/// - `String` - Relative navigation href targeting the destination locale directory.
+#[must_use]
+pub fn resolve_locale_switch_href(
+    active_locale_prefix: &str,
+    target_locale_prefix: &str,
+) -> String {
+    let base: String = asset_base_for_locale_prefix(active_locale_prefix);
+    let target_rel: &str = target_locale_prefix.trim().trim_start_matches('/');
+    if target_rel.is_empty() {
+        base
+    } else if target_rel.ends_with('/') {
+        format!("{base}{target_rel}")
+    } else {
+        format!("{base}{target_rel}/")
+    }
+}
+
+/// Draws a precision Lucide / SF-Symbols style hollow Sun vector icon on a normalized 24×24 optical box.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+fn draw_docs_sun_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let w: f32 = bounds.get_width().max(8.0);
+    let h: f32 = bounds.get_height().max(8.0);
+    let side: f32 = w.min(h);
+    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
+    let u: f32 = side / 24.0;
+    let sw: f32 = (1.75 * u).clamp(1.25, 2.2);
+    let cx: f32 = ox + 12.0 * u;
+    let cy: f32 = oy + 12.0 * u;
+    let r: f32 = 4.2 * u;
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(r),
+        border: Border::new(sw, color),
+    });
+    let r_in: f32 = 7.0 * u;
+    let r_out: f32 = 9.4 * u;
+    for i in 0..8usize {
+        let angle: f32 = (i as f32) * (TAU / 8.0);
+        let cos_a: f32 = angle.cos();
+        let sin_a: f32 = angle.sin();
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx + cos_a * r_in, cy + sin_a * r_in),
+            to: Point::new(cx + cos_a * r_out, cy + sin_a * r_out),
+            color,
+            width: sw,
+        });
+    }
+}
+
+/// Draws a smooth analytical Lucide `MoonStar` crescent + upper-right 4-point sparkle vector icon on a 24×24 optical box.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+fn draw_docs_moon_star_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let w: f32 = bounds.get_width().max(8.0);
+    let h: f32 = bounds.get_height().max(8.0);
+    let side: f32 = w.min(h);
+    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
+    let u: f32 = side / 24.0;
+    let sw: f32 = (1.75 * u).clamp(1.25, 2.2);
+    let ocx: f32 = ox + 11.4 * u;
+    let ocy: f32 = oy + 12.6 * u;
+    let orad: f32 = 8.4 * u;
+    let outer_start: f32 = -1.78;
+    let outer_end: f32 = 0.42;
+    let steps: usize = 20;
+    let mut prev: Point = Point::new(
+        ocx + outer_start.cos() * orad,
+        ocy + outer_start.sin() * orad,
+    );
+    for s in 1..=steps {
+        let t: f32 = (s as f32) / (steps as f32);
+        let a: f32 = outer_start - t * (TAU - (outer_end - outer_start));
+        let cur: Point = Point::new(ocx + a.cos() * orad, ocy + a.sin() * orad);
+        dl.push(DrawCommand::Line {
+            from: prev,
+            to: cur,
+            color,
+            width: sw,
+        });
+        prev = cur;
+    }
+    let p_end: Point = prev;
+    let p_start: Point = Point::new(
+        ocx + outer_start.cos() * orad,
+        ocy + outer_start.sin() * orad,
+    );
+    let icx: f32 = ox + 15.6 * u;
+    let icy: f32 = oy + 8.6 * u;
+    let irad: f32 = 6.2 * u;
+    let a0: f32 = (p_end.get_y() - icy).atan2(p_end.get_x() - icx);
+    let a1: f32 = (p_start.get_y() - icy).atan2(p_start.get_x() - icx);
+    let mut delta: f32 = a1 - a0;
+    if delta < 0.0 {
+        delta += TAU;
+    }
+    if delta > PI {
+        delta -= TAU;
+    }
+    let mut inner_prev: Point = p_end;
+    let inner_steps: usize = 14;
+    for s in 1..=inner_steps {
+        let t: f32 = (s as f32) / (inner_steps as f32);
+        let a: f32 = a0 + t * delta;
+        let cur: Point = Point::new(icx + a.cos() * irad, icy + a.sin() * irad);
+        dl.push(DrawCommand::Line {
+            from: inner_prev,
+            to: cur,
+            color,
+            width: sw,
+        });
+        inner_prev = cur;
+    }
+    let sx: f32 = ox + 18.4 * u;
+    let sy: f32 = oy + 5.6 * u;
+    let s_arm: f32 = 2.4 * u;
+    let s_sw: f32 = (1.35 * u).clamp(1.0, 1.8);
+    dl.push(DrawCommand::Line {
+        from: Point::new(sx - s_arm, sy),
+        to: Point::new(sx + s_arm, sy),
+        color,
+        width: s_sw,
+    });
+    dl.push(DrawCommand::Line {
+        from: Point::new(sx, sy - s_arm),
+        to: Point::new(sx, sy + s_arm),
+        color,
+        width: s_sw,
+    });
+}
+
+/// Draws a precision Lucide-style 8-tooth gear vector icon with smooth crowns and concentric center ring on a 24×24 optical box.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+fn draw_docs_gear_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let w: f32 = bounds.get_width().max(8.0);
+    let h: f32 = bounds.get_height().max(8.0);
+    let side: f32 = w.min(h);
+    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
+    let u: f32 = side / 24.0;
+    let sw: f32 = (1.75 * u).clamp(1.25, 2.2);
+    let cx: f32 = ox + 12.0 * u;
+    let cy: f32 = oy + 12.0 * u;
+    let r_hole: f32 = 3.1 * u;
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(cx - r_hole, cy - r_hole, r_hole * 2.0, r_hole * 2.0),
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(r_hole),
+        border: Border::new(sw, color),
+    });
+    let r_valley: f32 = 6.5 * u;
+    let r_crown: f32 = 9.2 * u;
+    let teeth: usize = 8;
+    let samples: usize = teeth * 8;
+    let mut prev: Option<Point> = None;
+    let mut first: Option<Point> = None;
+    for s in 0..samples {
+        let a: f32 = (s as f32) * (TAU / (samples as f32)) - FRAC_PI_2;
+        let wave: f32 = ((teeth as f32) * (a + FRAC_PI_2)).cos();
+        let shaped: f32 = (wave * 1.45).clamp(-1.0, 1.0);
+        let t: f32 = (shaped + 1.0) * 0.5;
+        let rad: f32 = r_valley + (r_crown - r_valley) * t;
+        let cur: Point = Point::new(cx + a.cos() * rad, cy + a.sin() * rad);
+        if let Some(p) = prev {
+            dl.push(DrawCommand::Line {
+                from: p,
+                to: cur,
+                color,
+                width: sw,
+            });
+        } else {
+            first = Some(cur);
+        }
+        prev = Some(cur);
+    }
+    if let (Some(p), Some(f)) = (prev, first) {
+        dl.push(DrawCommand::Line {
+            from: p,
+            to: f,
+            color,
+            width: sw,
+        });
+    }
+}
+
+/// Renders the site footer row with localized MIT license attribution followed inline directly by `footer_items` (such as ICP filing numbers) in a single unified row.
 ///
 /// # Arguments
 ///
@@ -597,78 +830,160 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
 /// - `NodeId` - Mounted footer container handle.
 pub fn mount_docs_footer(site: &DocSite, tokens: ThemeTokens) -> NodeId {
     let p: ThemePalette = tokens.get_palette();
-    let footer_text: String = if site.get_footer().trim().is_empty() {
-        format!("{DOCS_DEFAULT_FOOTER} · {EUV_DOCS_RELEASE_MARKER}")
+    let license_text: String = if site.get_footer().trim().is_empty() {
+        DOCS_DEFAULT_FOOTER.to_string()
     } else {
-        format!("{} · {EUV_DOCS_RELEASE_MARKER}", site.get_footer().trim())
+        site.get_footer().trim().to_string()
     };
-    let footer_item_nodes: Vec<NodeId> = site
-        .get_footer_items()
-        .iter()
-        .map(|item: &DocFooterItem| {
-            let label: String = item.get_text().clone();
-            let target_url: String = item.get_link().clone();
-            let a11y_txt: String = if item.get_alt().is_empty() {
-                label.clone()
-            } else {
-                format!("{} ({})", label, item.get_alt())
-            };
-            let on_click_item = move |_: &UiEvent| {
-                #[cfg(target_arch = "wasm32")]
-                if !target_url.is_empty() {
-                    open_browser_url(&target_url, true);
+    let footer_link: String = site.get_footer_link().trim().to_string();
+    let asset_base: String = asset_base_for_locale_prefix(site.get_locale_prefix().as_str());
+    let mut row_children: Vec<NodeId> = Vec::with_capacity(site.get_footer_items().len() * 2 + 3);
+    if !footer_link.is_empty() {
+        let link_target: String = footer_link.clone();
+        let on_click_license = move |_: &UiEvent| {
+            #[cfg(target_arch = "wasm32")]
+            open_browser_url(&link_target, true);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _: &str = link_target.as_str();
+            }
+        };
+        row_children.push(view! {
+            row {
+                style: {
+                    align: AlignItems::Center
+                    cursor: CursorIcon::Pointer
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let _: &str = target_url.as_str();
-                }
-            };
-            view! {
-                row {
+                role: A11yRole::Link
+                a11y_label: license_text.clone()
+                on_click: on_click_license
+                text {
                     style: {
-                        align: AlignItems::Center
-                        gap: SPACE_XS
-                        cursor: CursorIcon::Pointer
+                        font_size: 12.0
+                        color: p.get_muted_foreground()
+                        selectable: true
                     }
-                    role: A11yRole::Link
-                    a11y_label: a11y_txt
-                    on_click: on_click_item
-                    text {
-                        style: {
-                            font_size: 12.0
-                            color: p.get_primary()
-                            selectable: true
-                        }
-                        { label }
-                    }
+                    { license_text }
                 }
             }
-        })
-        .collect();
+        });
+    } else {
+        row_children.push(view! {
+            text {
+                style: {
+                    font_size: 12.0
+                    color: p.get_muted_foreground()
+                    selectable: true
+                }
+                { license_text }
+            }
+        });
+    }
+    for item in site.get_footer_items().iter() {
+        let label: String = item.get_text().trim().to_string();
+        if label.is_empty() {
+            continue;
+        }
+        row_children.push(view! {
+            text {
+                style: {
+                    font_size: 12.0
+                    color: p.get_muted_foreground()
+                }
+                { DOCS_FOOTER_SEP }
+            }
+        });
+        let target_url: String = item.get_link().trim().to_string();
+        let icon_url: String = item.get_icon().trim().to_string();
+        let a11y_txt: String = if item.get_alt().trim().is_empty() {
+            label.clone()
+        } else {
+            format!("{} ({})", label, item.get_alt().trim())
+        };
+        let has_icon: bool = !icon_url.is_empty();
+        let icon_node_opt: Option<NodeId> = if has_icon {
+            let resolved_icon: String =
+                resolve_markdown_asset_url(icon_url.as_str(), asset_base.as_str());
+            if let Some(buf) = cached_network_image(&resolved_icon) {
+                let ctx: Context = current_context();
+                Some(ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let mut st: Style = Style::default();
+                        st.get_mut_layout()
+                            .set_width(Length::Px(14.0))
+                            .set_height(Length::Px(14.0))
+                            .set_flex_shrink(0.0);
+                        tree.create_image(buf, st)
+                    },
+                    NodeId::default(),
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let on_click_item = move |_: &UiEvent| {
+            #[cfg(target_arch = "wasm32")]
+            if !target_url.is_empty() {
+                open_browser_url(&target_url, true);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _: &str = target_url.as_str();
+            }
+        };
+        row_children.push(view! {
+            row {
+                style: {
+                    align: AlignItems::Center
+                    gap: SPACE_XS
+                    cursor: CursorIcon::Pointer
+                }
+                role: A11yRole::Link
+                a11y_label: a11y_txt
+                on_click: on_click_item
+                if let Some(ic) = icon_node_opt {
+                    { ic }
+                }
+                text {
+                    style: {
+                        font_size: 12.0
+                        color: p.get_primary()
+                        selectable: true
+                    }
+                    { label }
+                }
+            }
+        });
+    }
+    row_children.push(view! {
+        text {
+            style: {
+                font_size: 12.0
+                color: p.get_muted_foreground()
+            }
+            { format!("{DOCS_FOOTER_SEP}{EUV_DOCS_RELEASE_MARKER}") }
+        }
+    });
     view! {
         column {
             style: {
                 width: Length::Percent(100.0)
-                gap: SPACE_XS
+                gap: SPACE_SM
                 padding: Edges::new(SPACE_MD, 0.0, SPACE_SM, 0.0)
             }
             EuvDivider {
                 tokens: tokens
             }
-            EuvFooter {
-                text: footer_text
-                tokens: tokens
-            }
-            if !footer_item_nodes.is_empty() {
-                row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        flex_wrap: FlexWrap::Wrap
-                        align: AlignItems::Center
-                        gap: SPACE_MD
-                    }
-                    ..footer_item_nodes
+            row {
+                style: {
+                    width: Length::Percent(100.0)
+                    flex_wrap: FlexWrap::Wrap
+                    align: AlignItems::Center
+                    gap: 4.0
                 }
+                ..row_children
             }
         }
     }
@@ -785,9 +1100,13 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
     let site_for_link: Rc<DocSite> = Rc::clone(state.get_site());
     let route_for_link: Signal<String> = state.get_active_route();
     let toc_for_link: Signal<String> = state.get_active_toc_slug();
+    let asset_base: String = state.asset_base();
     let md_body: NodeId = if !page.get_markdown_body().trim().is_empty() {
         EuvMarkdown::new(page.get_markdown_body().clone(), tokens)
-            .selectable(true)
+            .style(style! {
+                text_select: TextSelectMode::SelectAndCopy
+            })
+            .asset_base(asset_base)
             .on_link(move |url: &str| {
                 navigate_doc_href(url, &site_for_link, route_for_link, toc_for_link);
             })
@@ -938,15 +1257,19 @@ pub fn mount_doc_page_with_context(
     let site_for_link: Rc<DocSite> = Rc::clone(state.get_site());
     let route_for_link: Signal<String> = state.get_active_route();
     let toc_for_link: Signal<String> = state.get_active_toc_slug();
+    let asset_base: String = state.asset_base();
     let body_node: NodeId = if !page.get_markdown_body().trim().is_empty() {
         EuvMarkdown::new(page.get_markdown_body().clone(), tokens)
-            .selectable(true)
+            .style(style! {
+                text_select: TextSelectMode::SelectAndCopy
+            })
+            .asset_base(asset_base.clone())
             .on_link(move |url: &str| {
                 navigate_doc_href(url, &site_for_link, route_for_link, toc_for_link);
             })
             .mount()
     } else {
-        mount_fallback_doc_blocks(page, tokens)
+        mount_fallback_doc_blocks(page, &asset_base, tokens)
     };
     let (prev_opt, next_opt): (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) =
         state.pager_links_for_route(page.get_route());
@@ -956,9 +1279,12 @@ pub fn mount_doc_page_with_context(
         .next_label(state.get_site().resolved_next_label())
         .mount();
     let footer_node: NodeId = mount_docs_footer(state.get_site(), tokens);
-    view! {
+    let doc_main_col: NodeId = view! {
         column {
             style: {
+                flex_grow: 1.0
+                flex_shrink: 1.0
+                min_width: Length::Px(0.0)
                 width: Length::Percent(100.0)
                 gap: SPACE_MD
             }
@@ -972,9 +1298,6 @@ pub fn mount_doc_page_with_context(
                 subtitle: subtitle_str
                 tokens: tokens
             }
-            if let Some(toc_node) = toc_node_opt {
-                { toc_node }
-            }
             { body_node }
             EuvDivider {
                 tokens: tokens
@@ -982,7 +1305,95 @@ pub fn mount_doc_page_with_context(
             { pager_node }
             { footer_node }
         }
-    }
+    };
+    let Some(toc_node) = toc_node_opt else {
+        return doc_main_col;
+    };
+    let ctx: Context = current_context();
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let mut wide_row_node: NodeId = NodeId::default();
+    let mut inline_toc_host: NodeId = NodeId::default();
+    let mut right_toc_host: NodeId = NodeId::default();
+    let layout_root: NodeId = view! {
+        column {
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_MD
+            }
+            column {
+                node_ref: inline_toc_host
+                style: {
+                    width: Length::Percent(100.0)
+                    display: Display::None
+                }
+            }
+            row {
+                node_ref: wide_row_node
+                style: {
+                    width: Length::Percent(100.0)
+                    align: AlignItems::Start
+                    gap: SPACE_LG
+                }
+                { doc_main_col }
+                column {
+                    node_ref: right_toc_host
+                    style: {
+                        width: Length::Px(DOCS_RIGHT_TOC_WIDTH)
+                        flex_shrink: 0.0
+                        display: Display::None
+                    }
+                }
+            }
+        }
+    };
+    let scene_toc: SceneHandle = ctx.get_scene().clone();
+    let (toc_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let vp: Size = vp_sig.get();
+            let is_wide: bool = vp.get_width() >= DOCS_WIDE_TOC_BREAKPOINT;
+            scene_toc.with_write(
+                |tree: &mut SceneTree| {
+                    let target_host: NodeId = if is_wide {
+                        right_toc_host
+                    } else {
+                        inline_toc_host
+                    };
+                    let cur_parent: Option<NodeId> =
+                        tree.get_node(toc_node).and_then(SceneNode::parent_id);
+                    if cur_parent != Some(target_host) {
+                        tree.append_child(target_host, toc_node);
+                    }
+                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    let dirty_mask: u16 = dirty_l | DIRTY_PAINT;
+                    if let Some(n) = tree.get_node_mut(right_toc_host) {
+                        n.get_mut_style().get_mut_layout().set_display(if is_wide {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        });
+                        tree.mark_dirty(right_toc_host, dirty_mask);
+                    }
+                    if let Some(n) = tree.get_node_mut(inline_toc_host) {
+                        n.get_mut_style().get_mut_layout().set_display(if is_wide {
+                            Display::None
+                        } else {
+                            Display::Flex
+                        });
+                        tree.mark_dirty(inline_toc_host, dirty_mask);
+                    }
+                    tree.mark_dirty(wide_row_node, dirty_mask);
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(layout_root, toc_scope);
+        },
+        (),
+    );
+    layout_root
 }
 
 /// Renders structured `DocBlock` nodes when a `DocPage` has no raw Markdown body text.
@@ -990,12 +1401,13 @@ pub fn mount_doc_page_with_context(
 /// # Arguments
 ///
 /// - `&DocPage` - Documentation page holding pre-parsed blocks.
+/// - `&str` - Relative site-root asset base prefix (`"./"` or `"../"`).
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted fallback block column handle.
-fn mount_fallback_doc_blocks(page: &DocPage, tokens: ThemeTokens) -> NodeId {
+fn mount_fallback_doc_blocks(page: &DocPage, asset_base: &str, tokens: ThemeTokens) -> NodeId {
     view! {
         column {
             style: {
@@ -1015,6 +1427,7 @@ fn mount_fallback_doc_blocks(page: &DocPage, tokens: ThemeTokens) -> NodeId {
                         EuvMarkdownParagraph {
                             inlines: parse_markdown_inlines(text)
                             tokens: tokens
+                            asset_base: asset_base
                         }
                     }
                     DocBlock::ListItem(text) => EuvMarkdownList {
@@ -1038,6 +1451,7 @@ fn mount_fallback_doc_blocks(page: &DocPage, tokens: ThemeTokens) -> NodeId {
                             alt: alt.clone()
                             url: src.clone()
                             tokens: tokens
+                            asset_base: asset_base
                         }
                     }
                     DocBlock::HorizontalRule => EuvMarkdownDivider {
@@ -1103,15 +1517,14 @@ pub fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
         Some(EuvDocToc::new(toc_items, toc_sig, tokens).mount())
     };
     let body_node: NodeId = if !page.get_markdown_body().trim().is_empty() {
-        view! {
-            EuvMarkdown {
-                source: page.get_markdown_body().clone()
-                tokens: tokens
-                selectable: true
-            }
-        }
+        EuvMarkdown::new(page.get_markdown_body().clone(), tokens)
+            .style(style! {
+                text_select: TextSelectMode::SelectAndCopy
+            })
+            .asset_base("./")
+            .mount()
     } else {
-        mount_fallback_doc_blocks(page, tokens)
+        mount_fallback_doc_blocks(page, "./", tokens)
     };
     view! {
         column {
@@ -1388,8 +1801,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let live_g: ThemeGeometry = live_tok.get_geometry();
         Style::default()
             .row()
-            .width(Length::Px(30.0))
-            .height(Length::Px(30.0))
+            .width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            .height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
             .justify(JustifyContent::Center)
             .align(AlignItems::Center)
             .background(live_p.get_background())
@@ -1403,8 +1816,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let live_g: ThemeGeometry = live_tok.get_geometry();
         Style::default()
             .row()
-            .width(Length::Px(28.0))
-            .height(Length::Px(28.0))
+            .width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            .height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
             .justify(JustifyContent::Center)
             .align(AlignItems::Center)
             .background(live_p.get_background())
@@ -1422,27 +1835,25 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let paint_scheme_desk = move |bounds: Rect, dl: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_euv_icon(EuvIconName::Palette, bounds, dl, live_p.get_primary());
+        draw_docs_gear_icon(bounds, dl, live_p.get_primary());
     };
     let paint_scheme_mob = move |bounds: Rect, dl: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_euv_icon(EuvIconName::Palette, bounds, dl, live_p.get_primary());
+        draw_docs_gear_icon(bounds, dl, live_p.get_primary());
     };
     let paint_mode_desk = move |bounds: Rect, dl: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let glyph: EuvIconName = match theme_mode_sig.get_untracked() {
-            ThemeMode::Dark => EuvIconName::Sun,
-            ThemeMode::Light => EuvIconName::Moon,
-        };
-        draw_euv_icon(glyph, bounds, dl, live_p.get_foreground());
+        match theme_mode_sig.get_untracked() {
+            ThemeMode::Dark => draw_docs_sun_icon(bounds, dl, live_p.get_foreground()),
+            ThemeMode::Light => draw_docs_moon_star_icon(bounds, dl, live_p.get_foreground()),
+        }
     };
     let paint_mode_mob = move |bounds: Rect, dl: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        let glyph: EuvIconName = match theme_mode_sig.get_untracked() {
-            ThemeMode::Dark => EuvIconName::Sun,
-            ThemeMode::Light => EuvIconName::Moon,
-        };
-        draw_euv_icon(glyph, bounds, dl, live_p.get_foreground());
+        match theme_mode_sig.get_untracked() {
+            ThemeMode::Dark => draw_docs_sun_icon(bounds, dl, live_p.get_foreground()),
+            ThemeMode::Light => draw_docs_moon_star_icon(bounds, dl, live_p.get_foreground()),
+        }
     };
     let st_scheme_desk: DocsViewerState = state.clone();
     let st_scheme_mob: DocsViewerState = state.clone();
@@ -1473,7 +1884,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             .get_locales()
             .iter()
             .map(|loc: &DocLocaleConfig| {
-                let prefix_url: String = loc.get_prefix().clone();
+                let prefix_url: String =
+                    resolve_locale_switch_href(active_prefix, loc.get_prefix().as_str());
                 let is_cur: bool = loc.get_prefix().as_str() == active_prefix;
                 let short_lbl: String = loc.get_dir().to_ascii_uppercase();
                 let on_switch_loc = move |_: &UiEvent| {
@@ -1597,11 +2009,60 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     let bottom_items: Vec<EuvNavItem> = state.bottom_nav_items();
+    let home_route_path: String = state.home_route();
+    let catalog_open: Signal<bool> = state.get_catalog_drawer_open();
+    let bnav_route: Signal<String> =
+        Signal::new(if active_route.get_untracked() == home_route_path {
+            home_route_path.clone()
+        } else {
+            DOCS_BNAV_CATALOG_ROUTE.to_string()
+        });
+    let home_for_bnav: String = home_route_path.clone();
+    let home_for_sync: String = home_route_path;
+    let vp_for_drawer: Signal<Size> = rctx.get_viewport_size();
+    let (bnav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let picked: String = bnav_route.get();
+            if picked == DOCS_BNAV_CATALOG_ROUTE {
+                let _: bool = catalog_open.set_if_changed(true);
+            } else if picked == home_for_bnav {
+                let _: bool = catalog_open.set_if_changed(false);
+                if active_route.get_untracked() != home_for_bnav {
+                    let _: bool = active_route.set_if_changed(home_for_bnav.clone());
+                }
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let cur: String = active_route.get();
+            let _: bool = catalog_open.set_if_changed(false);
+            let next_tab: String = if cur == home_for_sync {
+                home_for_sync.clone()
+            } else {
+                String::new()
+            };
+            if bnav_route.get_untracked() != next_tab {
+                let _: bool = bnav_route.set_if_changed(next_tab);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let open_now: bool = catalog_open.get();
+            if !open_now && bnav_route.get_untracked() == DOCS_BNAV_CATALOG_ROUTE {
+                let cur: String = active_route.get_untracked();
+                let _: bool = bnav_route.set_if_changed(cur);
+            }
+        });
+        Effect::new(move || {
+            let vp: Size = vp_for_drawer.get();
+            if vp.get_width() >= 960.0 {
+                let _: bool = catalog_open.set_if_changed(false);
+            }
+        })
+    });
     let bottom_nav_opt: Option<NodeId> = if bottom_items.len() >= 2 {
         Some(view! {
             EuvBottomNav {
                 items: bottom_items
-                active_route: active_route
+                active_route: bnav_route
                 tokens: tokens
             }
         })
@@ -1615,6 +2076,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         tokens,
     )
     .route(active_route)
+    .drawer_open(catalog_open)
     .top_bar_actions(top_actions)
     .mobile_header_actions(mobile_actions)
     .breadcrumb(breadcrumb_sig)
@@ -1625,6 +2087,12 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         shell = shell.bottom_nav(bnav);
     }
     let shell_node: NodeId = shell.mount();
+    rctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(shell_node, bnav_scope);
+        },
+        (),
+    );
     view! {
         column {
             style: {
@@ -1882,11 +2350,10 @@ pub fn apply_docs_history_navigation(
         normalize_docs_history_target(state.get_site(), raw_hash, raw_pathname);
     let _: usize = EuvOverlayStack::dismiss_all();
     let _: bool = state.get_cmd_open().set_if_changed(false);
-    if app.is_immersive_fullscreen() || is_fullscreen_active() {
+    if app.is_immersive_fullscreen() || is_fullscreen_active() || EuvOverlayStack::has_fullscreen()
+    {
+        let _: usize = sync_external_fullscreen_exit();
         app.set_immersive_fullscreen(false);
-        while is_fullscreen_active() {
-            exit_fullscreen();
-        }
     }
     let _: bool = state
         .get_active_route()
@@ -2039,12 +2506,15 @@ fn web_docs_attach_browser_listeners(win: &Window) {
                     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
                         if let Ok(mut borrow) = slot.try_borrow_mut()
                             && let Some((app, _)) = borrow.as_mut()
-                            && (app.is_immersive_fullscreen() || is_fullscreen_active())
+                            && (app.is_immersive_fullscreen()
+                                || is_fullscreen_active()
+                                || EuvOverlayStack::has_fullscreen())
                         {
+                            let _: usize = sync_external_fullscreen_exit();
                             app.set_immersive_fullscreen(false);
-                            while is_fullscreen_active() {
-                                exit_fullscreen();
-                            }
+                            let wid: WindowId = app.get_window_state().get_id();
+                            let measured: SafeAreaInsets = web_query_safe_area_insets();
+                            app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, measured));
                             let _: Result<FrameStats, PlatformError> = app.step_frame();
                         }
                     });
@@ -2352,6 +2822,64 @@ pub fn wasm_docs_pointer_up(x: f32, y: f32) -> u64 {
     })
 }
 
+/// Dispatches a browser pointer event (`0=move`, `1=down`, `2=up`, `3=cancel`) with full touch/mouse device metadata into the running WebAssembly documentation viewer.
+///
+/// # Arguments
+///
+/// - `u8` - Event kind (`0` move, `1` down, `2` up, `3` cancel).
+/// - `u32` - Browser DOM `PointerEvent.pointerId`.
+/// - `bool` - Whether the source pointer is a touch contact (`PointerDevice::Touch`).
+/// - `f32` - Logical X coordinate inside the canvas.
+/// - `f32` - Logical Y coordinate inside the canvas.
+/// - `f32` - Normalized contact pressure (`0.0..=1.0`).
+///
+/// # Returns
+///
+/// - `u64` - Rendered frame hash.
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_docs_pointer_event(
+    kind: u8,
+    pointer_id: u32,
+    is_touch: bool,
+    x: f32,
+    y: f32,
+    pressure: f32,
+) -> u64 {
+    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return 0,
+        };
+        let Some((app, _)) = borrow.as_mut() else {
+            return 0;
+        };
+        let wid: WindowId = app.get_window_state().get_id();
+        let pid: u64 = u64::from(pointer_id);
+        let device: PointerDevice = if is_touch {
+            PointerDevice::Touch
+        } else {
+            PointerDevice::Mouse
+        };
+        let ptr: PointerEvent = PointerEvent::new(
+            pid,
+            device,
+            Point::new(x, y),
+            PointerButton::Primary,
+            pressure.clamp(0.0, 1.0),
+            Modifiers::default(),
+        );
+        match kind {
+            1 => app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr)),
+            2 => app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr)),
+            3 => app.dispatch_window_event(WindowEvent::PointerCancel(wid, pid)),
+            _ => app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr)),
+        }
+        app.step_frame()
+            .map(|stats: FrameStats| stats.get_frame_hash())
+            .unwrap_or(0)
+    })
+}
+
 /// Dispatches a browser wheel scroll delta into the running WebAssembly documentation viewer.
 ///
 /// # Arguments
@@ -2374,6 +2902,70 @@ pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
         };
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+        app.step_frame()
+            .map(|stats: FrameStats| stats.get_frame_hash())
+            .unwrap_or(0)
+    })
+}
+
+/// Dispatches a browser wheel scroll delta anchored at logical pointer `(x, y)` so scrolling over any container works immediately.
+///
+/// # Arguments
+///
+/// - `f32` - Logical pointer X coordinate inside the canvas.
+/// - `f32` - Logical pointer Y coordinate inside the canvas.
+/// - `f32` - Horizontal scroll delta in CSS pixels.
+/// - `f32` - Vertical scroll delta in CSS pixels.
+///
+/// # Returns
+///
+/// - `u64` - Rendered frame hash.
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_docs_scroll_at(x: f32, y: f32, dx: f32, dy: f32) -> u64 {
+    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return 0,
+        };
+        let Some((app, _)) = borrow.as_mut() else {
+            return 0;
+        };
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+        app.step_frame()
+            .map(|stats: FrameStats| stats.get_frame_hash())
+            .unwrap_or(0)
+    })
+}
+
+/// Re-queries real browser CSS `env(safe-area-inset-*)` values and dispatches `WindowEvent::SafeAreaChanged` only when insets actually change.
+///
+/// # Returns
+///
+/// - `u64` - Rendered frame hash.
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_docs_sync_safe_area() -> u64 {
+    let measured: SafeAreaInsets = web_query_safe_area_insets();
+    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return 0,
+        };
+        let Some((app, _)) = borrow.as_mut() else {
+            return 0;
+        };
+        let effective: SafeAreaInsets = if app.is_immersive_fullscreen() {
+            SafeAreaInsets::default()
+        } else {
+            measured
+        };
+        let current: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
+        if current == effective {
+            return app.get_renderer().get_last_stats().get_frame_hash();
+        }
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective));
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0)
@@ -2411,6 +3003,10 @@ pub fn wasm_docs_key_down(key: &str) -> u64 {
             WEB_KEY_ARROW_RIGHT => KeyCode::ArrowRight,
             WEB_KEY_ARROW_UP => KeyCode::ArrowUp,
             WEB_KEY_ARROW_DOWN => KeyCode::ArrowDown,
+            WEB_KEY_PAGE_UP => KeyCode::PageUp,
+            WEB_KEY_PAGE_DOWN => KeyCode::PageDown,
+            WEB_KEY_HOME => KeyCode::Home,
+            WEB_KEY_END => KeyCode::End,
             other => other
                 .chars()
                 .next()
@@ -2430,7 +3026,7 @@ pub fn wasm_docs_key_down(key: &str) -> u64 {
     })
 }
 
-/// Advances animations or repaints the running WebAssembly documentation viewer.
+/// Advances animations or repaints the running WebAssembly documentation viewer whenever animations or async image/data loads dirty the scene.
 ///
 /// # Arguments
 ///
@@ -2449,7 +3045,7 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
         let Some((app, _)) = borrow.as_mut() else {
             return 0;
         };
-        if dt_secs <= 0.0 || app.has_active_animations() {
+        if dt_secs <= 0.0 || app.has_active_animations() || take_frame_needed() {
             return app
                 .step_game_frame(dt_secs.max(0.0))
                 .map(|stats: FrameStats| stats.get_frame_hash())
@@ -2459,7 +3055,7 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
     })
 }
 
-/// Resizes the WebAssembly documentation viewer canvas and logical viewport immediately.
+/// Resizes the WebAssembly documentation viewer canvas and logical viewport immediately, synchronizing real browser safe-area insets.
 ///
 /// # Arguments
 ///
@@ -2472,6 +3068,7 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
+    let measured_safe: SafeAreaInsets = web_query_safe_area_insets();
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -2502,8 +3099,36 @@ pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
             }
         }
         app.set_exact_physical_viewport(phys_w, phys_h, scale);
-        app.step_frame()
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let root: NodeId = tree.get_root();
+                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
+            },
+            (),
+        );
+        let effective_safe: SafeAreaInsets = if app.is_immersive_fullscreen() {
+            SafeAreaInsets::default()
+        } else {
+            measured_safe
+        };
+        let current_safe: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
+        if current_safe != effective_safe {
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective_safe));
+        }
+        let first_hash: u64 = app
+            .step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
+            .unwrap_or(0);
+        let final_hash: u64 = if take_frame_needed() || app.has_active_animations() {
+            app.step_frame()
+                .map(|stats: FrameStats| stats.get_frame_hash())
+                .unwrap_or(first_hash)
+        } else {
+            first_hash
+        };
+        notify_frame_needed();
+        final_hash
     })
 }

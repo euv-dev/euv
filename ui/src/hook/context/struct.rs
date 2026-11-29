@@ -28,3 +28,12 @@ pub(crate) struct ThemeRemapPairs {
     /// Target theme geometry tokens.
     pub(crate) to_geometry: ThemeGeometry,
 }
+
+/// Lifetime guard deduplicating the root-attached external fullscreen exit observer per `Context` signal.
+#[derive(Clone, Debug)]
+pub(crate) struct FullscreenWatcherGuard {
+    /// Watched `Context::immersive_fullscreen` signal identifier.
+    pub(crate) signal_id: SignalId,
+    /// Flag cleared by `on_cleanup` when the watched `SceneTree` root scope is disposed.
+    pub(crate) alive: Rc<Cell<bool>>,
+}

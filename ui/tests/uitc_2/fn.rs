@@ -1151,12 +1151,16 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
                 EuvCard {
                     title: "OptInCardTitle".to_string()
                     tokens: tokens
-                    text_select: TextSelectMode::SelectAndCopy
+                    style: {
+                        text_select: TextSelectMode::SelectAndCopy
+                    }
                     EuvTable {
                         headers: vec!["OptK".to_string()]
                         rows: vec![vec!["OptInTableVal".to_string()]]
                         tokens: tokens
-                        text_select: TextSelectMode::SelectAndCopy
+                        style: {
+                            text_select: TextSelectMode::SelectAndCopy
+                        }
                     }
                 }
                 EuvMarkdown {

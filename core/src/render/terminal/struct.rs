@@ -103,8 +103,46 @@ pub struct TerminalFrameFingerprint {
     pub(crate) mode: TerminalRenderMode,
 }
 
-/// Outcome of a batched `TerminalRenderer::render_tree_to_writer` call including swap commit status.
-#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+/// Explicit non-GPU, non-Hz telemetry report emitted by TUI and CLI pipelines (`input_to_output_ms`, `flush_latency_ms`, `bytes_written`, backpressure).
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct TerminalNonGpuTelemetry {
+    /// Active terminal mode (`InteractiveTui` vs `StaticPlainText`).
+    #[get(type(copy))]
+    pub(crate) mode: TerminalRenderMode,
+    /// Always `true`: TUI/CLI explicitly opts out of graphical GPU routing.
+    #[get(type(copy))]
+    pub(crate) gpu_routing_opted_out: bool,
+    /// Always `false`: TUI/CLI metrics are NOT evaluated against screen refresh Hz.
+    #[get(type(copy))]
+    pub(crate) uses_screen_hz: bool,
+    /// Measured input-to-output latency in milliseconds (`None` when no input preceded this flush).
+    #[get(skip)]
+    pub(crate) input_to_output_ms: Option<f64>,
+    /// Measured write+flush latency in milliseconds for this batched output.
+    #[get(type(copy))]
+    pub(crate) flush_latency_ms: f64,
+    /// Exact UTF-8 bytes written during this flush (`0` on unchanged-frame skip).
+    #[get(type(copy))]
+    pub(crate) bytes_written: u64,
+    /// Cumulative UTF-8 bytes written across the terminal session.
+    #[get(type(copy))]
+    pub(crate) total_bytes_written: u64,
+    /// Number of character cells changed on this frame (`0` on unchanged skip).
+    #[get(type(copy))]
+    pub(crate) changed_cells: usize,
+    /// True when an unchanged interactive TUI frame was skipped with zero bytes emitted.
+    #[get(type(copy))]
+    pub(crate) unchanged_frame_skipped: bool,
+    /// Cumulative count of backpressure events (`WouldBlock`, `Interrupted`, partial writes, or `BrokenPipe`).
+    #[get(type(copy))]
+    pub(crate) backpressure_events: u64,
+    /// Cumulative count of coalesced batched output flushes.
+    #[get(type(copy))]
+    pub(crate) batched_flush_count: u64,
+}
+
+/// Outcome of a batched `TerminalRenderer::render_tree_to_writer` call including swap commit status and non-Hz telemetry.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct TerminalWriteResult {
     /// Write status (`Written`, `BrokenPipe`, or `IoError`).
     #[get(type(copy))]
@@ -118,6 +156,9 @@ pub struct TerminalWriteResult {
     /// Optional human-readable error message when `status != CliWriteStatus::Written`.
     #[get(skip)]
     pub(crate) error_message: Option<String>,
+    /// Explicit non-GPU, non-Hz TUI/CLI telemetry (`input_to_output_ms`, `flush_latency_ms`, `bytes_written`, backpressure).
+    #[get(type(copy))]
+    pub(crate) telemetry: TerminalNonGpuTelemetry,
 }
 
 /// RAII terminal session guard restoring cursor visibility, raw mode flags, and alternate screen on drop.
@@ -184,6 +225,24 @@ pub struct TerminalRenderer {
     /// Whether keyboard navigation has requested terminal session exit.
     #[get(type(copy))]
     pub(crate) exit_requested: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Timestamp of the latest input event used to measure truthful `input_to_output_ms`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_input_at: Option<Instant>,
+    /// Cumulative UTF-8 bytes written across all terminal flushes.
+    #[get(type(copy))]
+    pub(crate) total_bytes_written: u64,
+    /// Cumulative backpressure events observed during batched writes.
+    #[get(type(copy))]
+    pub(crate) backpressure_events: u64,
+    /// Cumulative batched output flushes executed.
+    #[get(type(copy))]
+    pub(crate) batched_flush_count: u64,
+    /// Most recent non-GPU, non-Hz TUI/CLI telemetry snapshot.
+    #[get(type(copy))]
+    pub(crate) last_telemetry: TerminalNonGpuTelemetry,
 }
 
 /// Internal character-grid layout viewport passed recursively while projecting scene nodes.

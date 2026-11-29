@@ -327,3 +327,11 @@ pub(crate) const MACOS_SYSTEM_POLL_INTERVAL_MS: u64 = 250;
 
 /// Error message when `objc_getClass` fails to resolve AppKit class.
 pub(crate) const ERR_MACOS_APPKIT_MISSING: &str = "AppKit class resolution failed";
+
+/// Error message when direct Metal presentation is requested without an initialized `CAMetalLayer` or Metal GPU pipeline.
+pub(crate) const ERR_MACOS_METAL_DIRECT_UNAVAILABLE: &str =
+    "macOS direct Metal presentation requires a live CAMetalLayer and compiled Metal pipeline";
+
+/// Error message when software `CGImage` presentation is requested with a null `CALayer` handle.
+pub(crate) const ERR_MACOS_LAYER_MISSING: &str =
+    "macOS software presentation requires a live CALayer handle";

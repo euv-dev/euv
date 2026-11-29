@@ -1371,3 +1371,93 @@ fn game_viewport_opaque_swar_bilinear_and_nearest_blit_fidelity() {
     assert!(fb_semi[mid_off] >= 85 && fb_semi[mid_off] <= 115);
     assert!(fb_semi[mid_off + 2] >= 85 && fb_semi[mid_off + 2] <= 115);
 }
+
+#[test]
+fn fixed_timestep_3d_session_is_invariant_across_60_144_240_hz_and_shared_gpu_zero_readback() {
+    let cadences: [(f32, usize, u64); 4] = [
+        (60.0, 60, 16_666_667),
+        (120.0, 120, 8_333_333),
+        (144.0, 144, 6_944_444),
+        (240.0, 240, 4_166_667),
+    ];
+    let mut final_positions: Vec<f32> = Vec::new();
+    for (hz, frame_count, dt_ns) in cadences.into_iter() {
+        let mut session: FixedTimestep3DSession = FixedTimestep3DSession::new(60, 8, hz);
+        let mut prev_pos: f32 = 0.0;
+        let mut cur_pos: f32 = 0.0;
+        let mut saw_mid_alpha: bool = false;
+        for _ in 0..frame_count {
+            let outcome: SimPresentFrame = session.advance_present_ns(dt_ns, |step_dt: f32| {
+                prev_pos = cur_pos;
+                cur_pos += 120.0 * step_dt;
+            });
+            if outcome.get_interpolated_only()
+                && outcome.get_render_alpha() > 0.05
+                && outcome.get_render_alpha() < 0.95
+            {
+                saw_mid_alpha = true;
+            }
+            let interp: f32 = FixedTimestep3DSession::interpolate_scalar(
+                prev_pos,
+                cur_pos,
+                outcome.get_render_alpha(),
+            );
+            assert!(interp >= prev_pos - 1e-4 && interp <= cur_pos + 1e-4);
+        }
+        assert_eq!(session.get_sim_steps_total(), 60);
+        assert_eq!(session.get_present_frames_total(), frame_count as u64);
+        if frame_count > 60 {
+            assert_eq!(
+                session.get_interpolated_only_frames(),
+                (frame_count - 60) as u64
+            );
+            assert!(saw_mid_alpha);
+        }
+        final_positions.push(cur_pos);
+    }
+    for pos in final_positions.iter().skip(1) {
+        assert!((*pos - final_positions[0]).abs() < 1e-3);
+    }
+    let mut hitch_session: FixedTimestep3DSession = FixedTimestep3DSession::new(60, 4, 144.0);
+    let hitch: SimPresentFrame = hitch_session.advance_present_ns(500_000_000, |_: f32| {});
+    assert!(hitch.get_fixed_steps_run() <= 4);
+    assert!(hitch.get_clamped_substeps());
+    assert_eq!(hitch_session.get_clamped_stall_frames(), 1);
+    let device_id: u64 = 77;
+    let handle: GpuTextureHandle = GpuTextureHandle::new(
+        9001,
+        device_id,
+        1,
+        (1280, 720),
+        GpuTextureFormat::Rgba8Unorm,
+        1,
+        true,
+    );
+    let vp_rect: Rect = Rect::new(0.0, 0.0, 640.0, 360.0);
+    let hud_rect: Rect = Rect::new(0.0, 0.0, 640.0, 48.0);
+    let mut shared: GpuSharedSurface = GpuSharedSurface::new_shared(handle, vp_rect, hud_rect);
+    assert!(shared.get_zero_cpu_readback());
+    assert!(shared.is_shared_gpu_ready(device_id));
+    let mut dl: DisplayList = DisplayList::default();
+    let mut render_ctx: GameRenderContext<'_> = GameRenderContext::new(vp_rect, &mut dl);
+    let receipt_1: SharedGpuCompositeReceipt =
+        render_ctx.compose_shared_gpu_surface(&mut shared, device_id);
+    assert!(receipt_1.get_zero_cpu_readback());
+    assert!(receipt_1.get_world_rerendered());
+    assert!(receipt_1.get_hud_composited());
+    assert_eq!(receipt_1.get_cpu_readback_bytes(), 0);
+    assert_eq!(receipt_1.get_upload_bytes(), 0);
+    assert!(render_ctx.gpu_composite_target().is_some());
+    shared.mark_hud_updated();
+    let receipt_2: SharedGpuCompositeReceipt =
+        render_ctx.compose_shared_gpu_surface(&mut shared, device_id);
+    assert!(receipt_2.get_zero_cpu_readback());
+    assert!(!receipt_2.get_world_rerendered());
+    assert!(receipt_2.get_hud_composited());
+    assert_eq!(receipt_2.get_cpu_readback_bytes(), 0);
+    assert_eq!(receipt_2.get_upload_bytes(), 0);
+    assert_eq!(shared.get_cpu_readback_bytes(), 0);
+    assert_eq!(shared.get_full_frame_uploads(), 0);
+    assert_eq!(shared.get_hud_only_reuses(), 1);
+    assert_eq!(shared.get_shared_gpu_composites(), 2);
+}

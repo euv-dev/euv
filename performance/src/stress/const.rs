@@ -6,6 +6,8 @@ pub const BUDGET_480HZ_US: f64 = 2_083.333_333_333_333_5;
 pub const BUDGET_360HZ_US: f64 = 2_777.777_777_777_778;
 /// Frame-interval budget for sustained 240Hz presentation in microseconds (`1_000_000 / 240`).
 pub const BUDGET_240HZ_US: f64 = 4_166.666_666_666_667;
+/// Reference target frame interval in milliseconds for 144Hz presentation (`1_000 / 144 ~= 6.94 ms`).
+pub const BUDGET_144HZ_MS: f64 = 1_000.0 / 144.0;
 
 pub(crate) const STRESS_PARTIAL_ROW_AB_NAME: &str = "stress_partial_single_row_update_ab";
 pub(crate) const STRESS_VIRTUAL_LIST_TAIL_NAME: &str = "stress_virtual_list_scroll_tail";
@@ -47,4 +49,4 @@ pub(crate) const STRESS_GAME3D_HUD_PREFIX: &str = "240Hz/480Hz 3D PBR + BVH RT";
 pub(crate) const STRESS_INIT_FAILED: &str = "init_failed";
 pub(crate) const STRESS_TUI_HEADER: &str = "euv Terminal TUI Telemetry — 120x40";
 pub(crate) const STRESS_TUI_TICK_ZERO: &str = "tick=0";
-pub(crate) const STRESS_REPORT_HEADER: &str = "euv Stress-Test Verification Matrix (§03/§08 — 240/360/480Hz & Zero-Alloc Gate)\n-------------------------------------------------------------------------------\n";
+pub(crate) const STRESS_REPORT_HEADER: &str = "euv Stress-Test Verification Matrix (headless_simulation / submission_proxy; 144Hz ref=6.94ms, 240/360/480Hz budgets; aims to saturate device-permitted refresh, not a zero-drop guarantee under all loads/faults)\n-------------------------------------------------------------------------------\n";

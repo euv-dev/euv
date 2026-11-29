@@ -367,7 +367,7 @@ fn uitc_3_bottom_nav_equal_inset_and_hover_gap_symmetry() {
     });
     let _: FrameStats = app.step_frame().expect("step bottom nav frame");
     let wid: WindowId = app.get_window_state().get_id();
-    for (vp_w, vp_h) in [(390_u32, 844_u32), (500_u32, 844_u32), (1280_u32, 800_u32)].into_iter() {
+    for (vp_w, vp_h) in [(390_u32, 844_u32), (500_u32, 844_u32), (768_u32, 1024_u32)].into_iter() {
         app.dispatch_window_event(WindowEvent::Resized(wid, vp_w, vp_h, 1.0));
         let _: FrameStats = app.step_frame().expect("step resized bottom nav");
         let (host_inner, pill_r, inner_pills, tab_cols): (Rect, Rect, Vec<Rect>, Vec<NodeId>) =
@@ -471,7 +471,9 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
         let fluid: NodeId =
             EuvPage::new("Fluid".to_string(), "Full width".to_string(), tokens).mount();
         let capped: NodeId = EuvPage::new("Capped".to_string(), "Opt-in".to_string(), tokens)
-            .max_width(Length::Px(720.0))
+            .style(style! {
+                max_width: Length::Px(720.0)
+            })
             .mount();
         f_c.set(fluid);
         c_c.set(capped);
@@ -1053,7 +1055,7 @@ fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
     assert!(!reduced_sig.get_untracked());
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route: Signal<String> = Signal::new("/home".to_string());
-    let mut app: App = headless_app(1280, 800);
+    let mut app: App = headless_app(844, 390);
     let _: NodeId = app.mount(move || {
         let items: Vec<EuvNavItem> = vec![
             EuvNavItem::new("/home".to_string(), "Home".to_string()),
@@ -1069,7 +1071,7 @@ fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
             .bottom_nav(bn)
             .mount()
     });
-    let _: FrameStats = app.step_frame().expect("step wide dock");
+    let _: FrameStats = app.step_frame().expect("step wide mobile dock");
     let wide_dock_w: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_nodes()
@@ -1079,6 +1081,7 @@ fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
                     if n.get_alive()
                         && lay.get_position() == Position::Fixed
                         && lay.get_z_index() == Z_INDEX_CHROME
+                        && lay.get_display() != Display::None
                     {
                         Some(n.get_layout_box().get_bounds().get_width())
                     } else {
@@ -1091,6 +1094,28 @@ fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
     );
     assert!((wide_dock_w - 540.0).abs() <= 1.0);
     let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: FrameStats = app.step_frame().expect("step desktop hides dock");
+    let desktop_dock_disp: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .find_map(|n: &SceneNode| {
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    if n.get_alive()
+                        && lay.get_position() == Position::Fixed
+                        && lay.get_z_index() == Z_INDEX_CHROME
+                    {
+                        Some(lay.get_display())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(Display::Flex)
+        },
+        Display::Flex,
+    );
+    assert_eq!(desktop_dock_disp, Display::None);
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
     let _: FrameStats = app.step_frame().expect("step compact dock");
     let compact_dock_w: f32 = app.get_scene().with_read(

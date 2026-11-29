@@ -19,7 +19,7 @@ impl Default for WindowsPlatform {
     }
 }
 
-/// Win32 system event injection helpers for `WindowsPlatform`.
+/// Win32 system event injection and GPU/GDI presentation telemetry helpers for `WindowsPlatform`.
 impl WindowsPlatform {
     /// Enqueues a normalized Windows `SystemEvent` to be drained on the next `poll_events()` tick.
     ///
@@ -30,6 +30,229 @@ impl WindowsPlatform {
     pub fn push_system_event(&mut self, event: SystemEvent) {
         self.get_mut_pending_events()
             .push(WindowEvent::System(event));
+    }
+
+    /// Selects the canonical Windows presentation path (`GpuDirect` when DXGI swapchain is available and mode is not `Software`; `SoftwareGdi` otherwise).
+    ///
+    /// # Arguments
+    ///
+    /// - `RenderMode` - Requested render pipeline mode.
+    /// - `bool` - Whether native DXGI/D3D11/D3D12 swapchain is available.
+    ///
+    /// # Returns
+    ///
+    /// - `WindowsPresentationPath` - Selected presentation path (`GpuDirect` has `cpu_mirror_active = false`).
+    #[must_use]
+    pub fn select_presentation_path(
+        render_mode: RenderMode,
+        dxgi_ready: bool,
+    ) -> WindowsPresentationPath {
+        if dxgi_ready && render_mode != RenderMode::Software {
+            WindowsPresentationPath::GpuDirect
+        } else {
+            WindowsPresentationPath::SoftwareGdi
+        }
+    }
+
+    /// Returns whether a CPU software framebuffer mirror is currently active on Windows window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Windows window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `false` on native DXGI swapchain `GpuDirect`; `true` on GDI software fallback.
+    #[must_use]
+    pub fn cpu_mirror_active(&self, id: WindowId) -> bool {
+        self.get_windows()
+            .get(&id)
+            .map(WindowsWindowRecord::get_cpu_mirror_active)
+            .unwrap_or(true)
+    }
+
+    /// Returns the most recent Windows presentation telemetry snapshot for window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Windows window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowsPresentTelemetry>` - Latest presentation telemetry, if the window exists.
+    #[must_use]
+    pub fn last_present_telemetry(&self, id: WindowId) -> Option<WindowsPresentTelemetry> {
+        self.get_windows()
+            .get(&id)
+            .map(WindowsWindowRecord::get_last_telemetry)
+    }
+
+    /// Records a native DXGI/D3D11/D3D12 GPU swapchain direct present (`cpu_mirror_active = false`, `upload_bytes = 0`) with explicit DXGI timing telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Windows window identifier.
+    /// - `u64` - `DXGI_FRAME_STATISTICS.SyncQPCTime` tick (`0` when unavailable).
+    /// - `u32` - `DXGI_FRAME_STATISTICS.PresentCount` counter.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<WindowsPresentTelemetry, PlatformError>` - Direct GPU presentation telemetry (`cpu_mirror_active = false`).
+    pub fn present_gpu_direct(
+        &mut self,
+        id: WindowId,
+        dxgi_sync_qpc_time: u64,
+        dxgi_present_count: u32,
+    ) -> Result<WindowsPresentTelemetry, PlatformError> {
+        let (hwnd, should_reveal, dxgi_ready): (usize, bool, bool) = {
+            let rec: &WindowsWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            (
+                rec.get_hwnd(),
+                !rec.get_revealed() && rec.get_config().get_visible(),
+                rec.get_dxgi_config().get_dxgi_available() && rec.get_hwnd() != 0,
+            )
+        };
+        if !dxgi_ready {
+            if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                let mut failed: WindowsPresentTelemetry = rec.get_last_telemetry();
+                failed.set_failed_frames(failed.get_failed_frames().saturating_add(1));
+                rec.set_last_telemetry(failed);
+            }
+            return Err(PlatformError::SurfaceError(
+                ERR_WIN32_DXGI_UNAVAILABLE.to_string(),
+            ));
+        }
+        if should_reveal {
+            win32_set_visible(hwnd, true);
+        }
+        let timing_source: WindowsPresentTimingSource = if dxgi_sync_qpc_time > 0 {
+            WindowsPresentTimingSource::DxgiFrameStatistics
+        } else {
+            WindowsPresentTimingSource::SubmissionProxy
+        };
+        let rec: &mut WindowsWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if should_reveal {
+            rec.set_revealed(true);
+        }
+        let mut tel: WindowsPresentTelemetry = rec.get_last_telemetry();
+        tel.set_path(WindowsPresentationPath::GpuDirect);
+        tel.set_cpu_mirror_active(false);
+        tel.set_timing_source(timing_source);
+        tel.set_dxgi_sync_qpc_time(dxgi_sync_qpc_time);
+        tel.set_dxgi_present_count(dxgi_present_count);
+        tel.set_upload_bytes(0);
+        tel.set_dirty_rect_count(0);
+        tel.set_direct_gpu_frames(tel.get_direct_gpu_frames().saturating_add(1));
+        rec.set_presentation_path(WindowsPresentationPath::GpuDirect);
+        rec.set_cpu_mirror_active(false);
+        rec.set_last_telemetry(tel);
+        Ok(tel)
+    }
+
+    /// Presents `framebuffer` (or only `damage` on 1:1 surfaces) over GDI `StretchDIBits` software fallback (`cpu_mirror_active = true`).
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Windows window identifier.
+    /// - `&Framebuffer` - Rendered RGBA8 CPU framebuffer.
+    /// - `DamageRegion` - Damaged pixel region updated this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<WindowsPresentTelemetry, PlatformError>` - Software GDI telemetry (`cpu_mirror_active = true`).
+    pub fn present_gdi_fallback(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+        damage: DamageRegion,
+    ) -> Result<WindowsPresentTelemetry, PlatformError> {
+        let dirty_rect: Option<Rect> = if damage.get_full_damage() {
+            None
+        } else {
+            damage.bounds_rect()
+        };
+        let (hwnd, should_reveal): (usize, bool) = self
+            .get_windows()
+            .get(&id)
+            .map(|rec: &WindowsWindowRecord| {
+                (
+                    rec.get_hwnd(),
+                    !rec.get_revealed() && rec.get_config().get_visible(),
+                )
+            })
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let upload_bytes: u64 = if let Some(r) = dirty_rect {
+            let fb_w: u32 = framebuffer.get_width();
+            let fb_h: u32 = framebuffer.get_height();
+            let x0: u32 = (r.get_x().floor().max(0.0) as u32).min(fb_w);
+            let y0: u32 = (r.get_y().floor().max(0.0) as u32).min(fb_h);
+            let x1: u32 = ((r.get_x() + r.get_width()).ceil().max(0.0) as u32).min(fb_w);
+            let y1: u32 = ((r.get_y() + r.get_height()).ceil().max(0.0) as u32).min(fb_h);
+            if x1 > x0 && y1 > y0 {
+                u64::from(x1 - x0)
+                    .saturating_mul(u64::from(y1 - y0))
+                    .saturating_mul(4)
+            } else {
+                0
+            }
+        } else {
+            framebuffer.get_pixels().len() as u64
+        };
+        let dirty_count: u32 = if damage.get_full_damage() {
+            1
+        } else {
+            damage
+                .active_rect_count()
+                .max(usize::from(dirty_rect.is_some())) as u32
+        };
+        let res: Result<(), PlatformError> = if hwnd == 0 {
+            Err(PlatformError::SurfaceError(
+                ERR_WIN32_GDI_SURFACE_MISSING.to_string(),
+            ))
+        } else {
+            win32_present_dib(hwnd, framebuffer, dirty_rect)
+        };
+        if let Err(err) = res {
+            if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                let mut failed: WindowsPresentTelemetry = rec.get_last_telemetry();
+                failed.set_path(WindowsPresentationPath::SoftwareGdi);
+                failed.set_cpu_mirror_active(true);
+                failed.set_failed_frames(failed.get_failed_frames().saturating_add(1));
+                rec.set_presentation_path(WindowsPresentationPath::SoftwareGdi);
+                rec.set_cpu_mirror_active(true);
+                rec.set_last_telemetry(failed);
+            }
+            return Err(err);
+        }
+        if should_reveal {
+            win32_set_visible(hwnd, true);
+        }
+        let rec: &mut WindowsWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if should_reveal {
+            rec.set_revealed(true);
+        }
+        let mut tel: WindowsPresentTelemetry = rec.get_last_telemetry();
+        tel.set_path(WindowsPresentationPath::SoftwareGdi);
+        tel.set_cpu_mirror_active(true);
+        tel.set_timing_source(WindowsPresentTimingSource::SubmissionProxy);
+        tel.set_dxgi_sync_qpc_time(0);
+        tel.set_dxgi_present_count(0);
+        tel.set_upload_bytes(upload_bytes);
+        tel.set_dirty_rect_count(dirty_count);
+        tel.set_software_fallback_frames(tel.get_software_fallback_frames().saturating_add(1));
+        rec.set_presentation_path(WindowsPresentationPath::SoftwareGdi);
+        rec.set_cpu_mirror_active(true);
+        rec.set_last_telemetry(tel);
+        Ok(tel)
     }
 }
 
@@ -203,6 +426,11 @@ impl PlatformBackend for WindowsPlatform {
             .get_mut_display()
             .set_refresh_rate_hz(hz.round() as u32);
         let dxgi_config: Win32DxgiSwapChainConfig = win32_probe_dxgi_swapchain_config();
+        let initial_path: WindowsPresentationPath = Self::select_presentation_path(
+            config.get_render().get_mode(),
+            dxgi_config.get_dxgi_available(),
+        );
+        let initial_cpu_mirror: bool = initial_path != WindowsPresentationPath::GpuDirect;
         self.get_mut_windows().insert(
             id,
             WindowsWindowRecord {
@@ -214,6 +442,20 @@ impl PlatformBackend for WindowsPlatform {
                 saved_window_style: 0,
                 saved_placement: Win32WindowPlacement::default(),
                 dxgi_config,
+                presentation_path: initial_path,
+                cpu_mirror_active: initial_cpu_mirror,
+                last_telemetry: WindowsPresentTelemetry {
+                    path: initial_path,
+                    cpu_mirror_active: initial_cpu_mirror,
+                    timing_source: WindowsPresentTimingSource::Unobservable,
+                    dxgi_sync_qpc_time: 0,
+                    dxgi_present_count: 0,
+                    upload_bytes: 0,
+                    dirty_rect_count: 0,
+                    direct_gpu_frames: 0,
+                    software_fallback_frames: 0,
+                    failed_frames: 0,
+                },
             },
         );
         Ok(state)
@@ -349,29 +591,8 @@ impl PlatformBackend for WindowsPlatform {
         framebuffer: &Framebuffer,
         damage: DamageRegion,
     ) -> Result<(), PlatformError> {
-        let dirty_rect: Option<Rect> = if damage.get_full_damage() {
-            None
-        } else {
-            damage.bounds_rect()
-        };
-        let (hwnd, should_reveal): (usize, bool) = self
-            .get_windows()
-            .get(&id)
-            .map(|rec: &WindowsWindowRecord| {
-                (
-                    rec.get_hwnd(),
-                    !rec.get_revealed() && rec.get_config().get_visible(),
-                )
-            })
-            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        let res: Result<(), PlatformError> = win32_present_dib(hwnd, framebuffer, dirty_rect);
-        if res.is_ok() && should_reveal {
-            win32_set_visible(hwnd, true);
-            if let Some(rec) = self.get_mut_windows().get_mut(&id) {
-                rec.set_revealed(true);
-            }
-        }
-        res
+        let _: WindowsPresentTelemetry = self.present_gdi_fallback(id, framebuffer, damage)?;
+        Ok(())
     }
 
     /// Reads cached clipboard text.

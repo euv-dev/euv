@@ -156,6 +156,73 @@ impl EuvOverlayStack {
         closed
     }
 
+    /// Dismisses all active fullscreen overlays (`z_index >= Z_INDEX_FULLSCREEN`) in top-to-bottom LIFO order.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of fullscreen overlays dismissed.
+    pub fn dismiss_fullscreen() -> usize {
+        let mut closed: usize = 0;
+        loop {
+            let top_fs_cb: Option<Rc<RefCell<dyn FnMut()>>> =
+                OVERLAY_STACK_ENTRIES.with(|stack: &RefCell<Vec<OverlayStackEntry>>| {
+                    let Ok(mut list) = stack.try_borrow_mut() else {
+                        return None;
+                    };
+                    let mut best_idx: Option<usize> = None;
+                    for (i, entry) in list.iter().enumerate() {
+                        if entry.get_z_index() < Z_INDEX_FULLSCREEN {
+                            continue;
+                        }
+                        let replace_best: bool = match best_idx {
+                            None => true,
+                            Some(prev_i) => {
+                                let prev: &OverlayStackEntry = &list[prev_i];
+                                entry.get_z_index() > prev.get_z_index()
+                                    || (entry.get_z_index() == prev.get_z_index()
+                                        && entry.get_id() > prev.get_id())
+                            }
+                        };
+                        if replace_best {
+                            best_idx = Some(i);
+                        }
+                    }
+                    let idx: usize = best_idx?;
+                    let removed: OverlayStackEntry = list.remove(idx);
+                    let OverlayStackEntry { on_dismiss, .. } = removed;
+                    Some(on_dismiss)
+                });
+            if let Some(cb) = top_fs_cb {
+                Self::sync_active_count_signal();
+                if let Ok(mut func) = cb.try_borrow_mut() {
+                    func();
+                }
+                closed += 1;
+            } else {
+                break;
+            }
+        }
+        closed
+    }
+
+    /// Returns whether any fullscreen overlay (`z_index >= Z_INDEX_FULLSCREEN`) is currently registered on the stack.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one fullscreen portal is open.
+    #[must_use]
+    pub fn has_fullscreen() -> bool {
+        OVERLAY_STACK_ENTRIES.with(|stack: &RefCell<Vec<OverlayStackEntry>>| {
+            stack
+                .try_borrow()
+                .map(|list: Ref<'_, Vec<OverlayStackEntry>>| {
+                    list.iter()
+                        .any(|entry: &OverlayStackEntry| entry.get_z_index() >= Z_INDEX_FULLSCREEN)
+                })
+                .unwrap_or(false)
+        })
+    }
+
     /// Returns the number of currently open overlays registered in the stack.
     ///
     /// # Returns

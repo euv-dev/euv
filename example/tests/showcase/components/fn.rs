@@ -12,9 +12,12 @@ fn collect_horizontal_overflows(app: &App, vw: f32) -> Vec<(f32, f32, String)> {
     app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut out: Vec<(f32, f32, String)> = Vec::new();
-            for node in tree.get_nodes().iter() {
-                if !node.get_alive() || node.get_style().get_layout().get_display() == Display::None
-                {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
                     continue;
                 }
                 let mut clipped_by_scroll: bool = false;

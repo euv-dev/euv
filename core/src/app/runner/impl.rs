@@ -343,6 +343,9 @@ impl App {
             input_resample_head: 0,
             input_resample_len: 0,
             last_scroll_ts_ns: 0,
+            last_dirty_rect_set: DirtyRectSet::new(),
+            last_dirty_strategy: DirtyRectStrategy::Empty,
+            retained_layers: RetainedLayerRegistry::new(),
         })
     }
 
@@ -456,6 +459,113 @@ impl App {
         for rect in rects.iter().take(count).copied() {
             dst.add_rect(rect);
         }
+    }
+
+    /// Pre-warms target-page layout nodes, glyph shaping samples, and retained scroll layers ahead of or during route transitions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    /// - `&str` - Target route identifier being transitioned to.
+    /// - `NodeId` - Target page outer wrapper node handle.
+    /// - `&[&str]` - Optional representative text labels to warm into the shaping pipeline.
+    ///
+    /// # Returns
+    ///
+    /// - `PagePrewarmReport` - Summary of warmed nodes, glyphs, and retained scroll layer reuse.
+    pub fn prewarm_page_resources(
+        &mut self,
+        route_key: &str,
+        wrapper: NodeId,
+        sample_texts: &[&str],
+    ) -> PagePrewarmReport {
+        let report: PagePrewarmReport = {
+            let Self {
+                scene,
+                retained_layers,
+                ..
+            } = self;
+            scene.with_read(
+                |tree: &SceneTree| -> PagePrewarmReport {
+                    retained_layers.prewarm_page_resources(tree, route_key, wrapper, sample_texts)
+                },
+                PagePrewarmReport::default(),
+            )
+        };
+        let ctx_key: PrewarmContextKey = self.get_route_prewarmer().get_active_context();
+        let sample_joined: String = sample_texts
+            .iter()
+            .copied()
+            .filter(|s: &&str| !s.is_empty())
+            .take(4)
+            .collect::<Vec<&str>>()
+            .join(" ");
+        let task: RoutePrewarmTask = RoutePrewarmTask {
+            route_key: route_key.to_string(),
+            kind: PrewarmWorkKind::TextShaping,
+            context: ctx_key,
+            estimated_bytes: PREWARM_PAGE_ESTIMATED_BYTES,
+            estimated_us: PREWARM_PAGE_ESTIMATED_US,
+            priority: 0,
+            sample_text: sample_joined,
+        };
+        let _: bool = self.get_mut_route_prewarmer().enqueue(task);
+        report
+    }
+
+    /// Captures scroll offsets, input focus, and descendant animation timelines for a leaving `PageRetention::Freeze` route.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    /// - `&str` - Leaving route path.
+    /// - `NodeId` - Leaving page outer `ScrollView` wrapper node handle.
+    /// - `f64` - Active page animation timeline clock in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `RetainedScrollLayer` - Captured retained scroll layer snapshot.
+    pub fn capture_retained_page_state(
+        &mut self,
+        route_key: &str,
+        wrapper: NodeId,
+        timeline_secs: f64,
+    ) -> RetainedScrollLayer {
+        let Self {
+            scene,
+            retained_layers,
+            ..
+        } = self;
+        scene.with_write(
+            |tree: &mut SceneTree| -> RetainedScrollLayer {
+                retained_layers.capture_page_state(tree, route_key, wrapper, timeline_secs)
+            },
+            RetainedScrollLayer::default(),
+        )
+    }
+
+    /// Restores retained scroll layers, input focus, and suspended animation timelines for a returning `PageRetention::Freeze` route.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    /// - `&str` - Entering route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RetainedScrollLayer>` - Restored retained scroll layer snapshot if cached.
+    pub fn restore_retained_page_state(&mut self, route_key: &str) -> Option<RetainedScrollLayer> {
+        let Self {
+            scene,
+            retained_layers,
+            ..
+        } = self;
+        scene.with_write(
+            |tree: &mut SceneTree| -> Option<RetainedScrollLayer> {
+                retained_layers.restore_page_state(tree, route_key)
+            },
+            None,
+        )
     }
 
     /// Enables or disables opt-in per-phase microsecond timing instrumentation inside `step_frame`.
@@ -1894,6 +2004,58 @@ impl App {
         self.set_pending_full_damage(FullRedrawReason::Forced);
     }
 
+    /// Updates the live `AdaptiveRenderRouter` rollout mode (`RecommendOnly` vs `AutoSwitch`) on this app's renderer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `AdaptiveSwitchMode` - Requested adaptive switch mode.
+    pub fn set_adaptive_switch_mode(&mut self, mode: AdaptiveSwitchMode) {
+        self.get_mut_renderer().set_adaptive_switch_mode(mode);
+    }
+
+    /// Returns the active `AdaptiveRenderRouter` rollout mode (`RecommendOnly` vs `AutoSwitch`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveSwitchMode` - Active rollout switch mode.
+    #[must_use]
+    pub fn adaptive_switch_mode(&self) -> AdaptiveSwitchMode {
+        self.get_renderer().adaptive_switch_mode()
+    }
+
+    /// Returns the live `AdaptiveRouterSnapshot` from this app's `Renderer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveRouterSnapshot` - Current adaptive router and handoff snapshot.
+    #[must_use]
+    pub fn adaptive_router_snapshot(&self) -> AdaptiveRouterSnapshot {
+        self.get_renderer().adaptive_router_snapshot()
+    }
+
+    /// Returns the most recent truthful `AdaptiveFrameMetrics` snapshot from this app's `Renderer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveFrameMetrics` - Truthful per-frame observability snapshot.
+    #[must_use]
+    pub fn adaptive_frame_metrics(&self) -> AdaptiveFrameMetrics {
+        self.get_renderer().adaptive_frame_metrics()
+    }
+
     /// Queues a `WindowCommand` for immediate dispatch on the next frame tick.
     ///
     /// # Arguments
@@ -1947,6 +2109,7 @@ impl App {
                 .get_viewport_size()
                 .set_if_changed(next_size);
         });
+        self.flush_reactive_and_scene_updates();
         let scene: SceneHandle = self.get_scene().clone();
         scene.with_write(
             |tree: &mut SceneTree| {
@@ -1966,6 +2129,7 @@ impl App {
             height: lh,
             scale_factor: safe_scale,
         });
+        notify_frame_needed();
     }
 
     /// Processes a single incoming `WindowEvent`, updating state, hit-testing, and dispatching UI callbacks.
@@ -2046,6 +2210,7 @@ impl App {
                             .get_viewport_size()
                             .set_if_changed(next_size);
                     });
+                    self.flush_reactive_and_scene_updates();
                     let scene: SceneHandle = self.get_scene().clone();
                     scene.with_write(
                         |tree: &mut SceneTree| {
@@ -2060,6 +2225,7 @@ impl App {
                     } else {
                         FullRedrawReason::Resize
                     });
+                    notify_frame_needed();
                 }
                 let plat_safe: Option<SafeAreaInsets> = {
                     let Self { platform, .. } = self;
@@ -2079,9 +2245,13 @@ impl App {
                     height: ws.get_logical_height(),
                     scale_factor: ws.get_scale_factor(),
                 });
+                notify_frame_needed();
             }
             WindowEvent::SafeAreaChanged(_, insets) => {
                 self.dispatch_system_event(SystemEvent::SafeAreaChanged(insets));
+                self.flush_reactive_and_scene_updates();
+                self.set_pending_full_damage(FullRedrawReason::Resize);
+                notify_frame_needed();
             }
             WindowEvent::ThemeChanged(_, mode) => {
                 self.dispatch_system_event(SystemEvent::ThemeChanged(mode));
@@ -2356,7 +2526,12 @@ impl App {
                                 let bounds: Rect = tree
                                     .node_screen_bounds(nid)
                                     .unwrap_or_else(|| n.get_layout_box().get_bounds());
-                                frame_arena.visible_portals.push((is_dirty, bounds));
+                                let blur_radius: f32 = tree.backdrop_blur_radius(nid);
+                                frame_arena.visible_portals.push(PortalBackdropRegion::new(
+                                    bounds,
+                                    blur_radius,
+                                    is_dirty,
+                                ));
                             }
                         }
                     }
@@ -2812,11 +2987,15 @@ impl App {
             });
             return Ok(skipped);
         }
-        let animated_or_game: bool = anim_ticked || has_active_game;
         let high_freq_active: bool = active_anim_after || active_scroll_after;
         self.get_mut_renderer()
             .set_high_frequency_active(high_freq_active);
-        let (mut frame_stats, composite_only): (FrameStats, bool) = {
+        let (mut frame_stats, composite_only, frame_dirty_set, frame_dirty_strategy): (
+            FrameStats,
+            bool,
+            DirtyRectSet,
+            DirtyRectStrategy,
+        ) = {
             let Self {
                 scene,
                 renderer,
@@ -2824,55 +3003,57 @@ impl App {
                 ..
             } = self;
             scene.with_read(
-                |tree: &SceneTree| -> Result<(FrameStats, bool), PlatformError> {
-                    if !damage.get_full_damage() {
-                        let _: usize = tree.propagate_effect_damage(&mut damage, scale);
-                    }
+                |tree: &SceneTree| -> Result<
+                    (FrameStats, bool, DirtyRectSet, DirtyRectStrategy),
+                    PlatformError,
+                > {
                     let pre_opt_composite_only: bool = tree_composite_only
                         && layout_stats.get_nodes_computed() == 0
                         && !damage.get_full_damage();
                     let keep_tight_scroll: bool = pre_opt_composite_only
                         || (had_clipped_scroll_update && !damage.get_full_damage());
-                    if !damage.get_full_damage() {
-                        let opt_threshold: f32 = if keep_tight_scroll { 1.0 } else { 0.70 };
-                        let promoted_full: bool =
-                            damage.optimize_for_viewport(phys_w, phys_h, opt_threshold);
-                        if promoted_full && full_reason == FullRedrawReason::None {
-                            full_reason = FullRedrawReason::DamageOverflow;
-                        }
+                    let opt_threshold: f32 = if keep_tight_scroll {
+                        1.0
+                    } else {
+                        DIRTY_RECT_FULL_FRAME_THRESHOLD
+                    };
+                    let mut dirty_set: DirtyRectSet =
+                        DirtyRectSet::from_damage_region(damage, phys_w, phys_h);
+                    let effect_report: EffectDamageReport = if !dirty_set.get_full_frame() {
+                        tree.effect_dependency_damage(
+                            &mut dirty_set,
+                            &frame_arena.visible_portals,
+                            phys_w,
+                            phys_h,
+                            scale,
+                            opt_threshold,
+                        )
+                    } else {
+                        EffectDamageReport::new(0, frame_arena.visible_portals.len(), true)
+                    };
+                    if effect_report.get_escalated_full_frame()
+                        && full_reason == FullRedrawReason::None
+                    {
+                        full_reason = FullRedrawReason::PortalBackdrop;
                     }
-                    let post_effect_damage_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
-                    let portal_dirty: bool = !damage.get_full_damage()
-                        && !frame_arena.visible_portals.is_empty()
-                        && frame_arena.visible_portals.iter().any(
-                            |(is_dirty, logical_rect): &(bool, Rect)| {
-                                if *is_dirty || animated_or_game {
-                                    return true;
-                                }
-                                if let Some(dmg) = post_effect_damage_opt {
-                                    let phys_portal: Rect = Rect::new(
-                                        logical_rect.get_x() * scale,
-                                        logical_rect.get_y() * scale,
-                                        logical_rect.get_width() * scale,
-                                        logical_rect.get_height() * scale,
-                                    );
-                                    dmg.intersect(phys_portal).is_some()
-                                } else {
-                                    false
-                                }
-                            },
-                        );
-                    if portal_dirty {
-                        damage = DamageRegion::full();
-                        if full_reason == FullRedrawReason::None {
-                            full_reason = FullRedrawReason::PortalBackdrop;
-                        }
+                    let dirty_strategy: DirtyRectStrategy = dirty_set.select_strategy(
+                        phys_w,
+                        phys_h,
+                        opt_threshold,
+                        DIRTY_RECT_MERGE_WASTE_RATIO,
+                    );
+                    if dirty_strategy == DirtyRectStrategy::FullFrame
+                        && full_reason == FullRedrawReason::None
+                    {
+                        full_reason = FullRedrawReason::DamageOverflow;
                     }
+                    damage = dirty_set.to_damage_region(phys_w, phys_h, dirty_strategy);
                     if !damage.get_full_damage() {
                         full_reason = FullRedrawReason::None;
                     }
-                    let final_composite_only: bool =
-                        pre_opt_composite_only && !portal_dirty && !damage.get_full_damage();
+                    let final_composite_only: bool = pre_opt_composite_only
+                        && effect_report.get_expanded_regions() == 0
+                        && !damage.get_full_damage();
                     let render_params: FrameRenderParams = FrameRenderParams::new(viewport)
                         .with_scale(scale)
                         .with_clear(clear)
@@ -2883,11 +3064,18 @@ impl App {
                         &render_params,
                         final_composite_only,
                     )?;
-                    Ok((stats, final_composite_only))
+                    Ok((stats, final_composite_only, dirty_set, dirty_strategy))
                 },
-                Ok((FrameStats::default(), false)),
+                Ok((
+                    FrameStats::default(),
+                    false,
+                    DirtyRectSet::new(),
+                    DirtyRectStrategy::Empty,
+                )),
             )?
         };
+        self.set_last_dirty_rect_set(frame_dirty_set);
+        self.set_last_dirty_strategy(frame_dirty_strategy);
         let raster_us: u64 = Self::phase_lap_us(&mut phase_mark);
         let window_id: WindowId = self.get_window_state().get_id();
         let present_res: Result<(), PlatformError> = {
@@ -2948,6 +3136,12 @@ impl App {
         self.set_last_rendered_scale(scale);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
+        let post_rev: u64 = self
+            .get_scene()
+            .with_read(SceneTree::get_revision, scene_rev);
+        if post_rev != scene_rev {
+            notify_frame_needed();
+        }
         self.set_idle_secs_since_present(0.0);
         self.set_is_idle_frame(false);
         let _: bool = self.get_context().get_is_idle().set_if_changed(false);
@@ -6188,6 +6382,8 @@ impl App {
                 KeyCode::ArrowUp => -48.0,
                 KeyCode::PageDown => 280.0,
                 KeyCode::PageUp => -280.0,
+                KeyCode::Home if key.get_modifiers() == Modifiers::default() => -100_000.0,
+                KeyCode::End if key.get_modifiers() == Modifiers::default() => 100_000.0,
                 _ => 0.0,
             };
             if key_scroll_y.abs() > 0.0 {

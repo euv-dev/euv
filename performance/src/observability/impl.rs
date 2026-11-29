@@ -48,6 +48,8 @@ impl ObservabilityMetric {
             scope: scope.to_string(),
             unit,
             status: ObservabilityMetricStatus::Measured,
+            timing_source: None,
+            upload_strategy: None,
             window: window.to_string(),
             statistic,
             value: Some(value),
@@ -94,6 +96,8 @@ impl ObservabilityMetric {
             scope: scope.to_string(),
             unit,
             status: ObservabilityMetricStatus::Measured,
+            timing_source: None,
+            upload_strategy: None,
             window: window.to_string(),
             statistic: ObservabilityStatistic::LiveCount,
             value: None,
@@ -108,6 +112,168 @@ impl ObservabilityMetric {
             evidence_refs: Vec::new(),
             threshold: None,
         }
+    }
+
+    /// Creates a proxy common scalar metric explicitly marked `status = "proxy"` and `timing_source = "submission_proxy"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical catalog metric ID.
+    /// - `&str` - Coverage scope name.
+    /// - `ObservabilityUnit` - Canonical metric unit.
+    /// - `&str` - Sampling window label.
+    /// - `ObservabilityStatistic` - Summary statistic tag.
+    /// - `f64` - Proxy scalar value.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Proxy common metric entry.
+    #[must_use]
+    pub fn proxy_common(
+        id: &str,
+        scope: &str,
+        unit: ObservabilityUnit,
+        window: &str,
+        statistic: ObservabilityStatistic,
+        value: f64,
+    ) -> Self {
+        Self {
+            id: id.to_string(),
+            scope: scope.to_string(),
+            unit,
+            status: ObservabilityMetricStatus::Proxy,
+            timing_source: Some(OBS_TIMING_SOURCE_SUBMISSION_PROXY.to_string()),
+            upload_strategy: None,
+            window: window.to_string(),
+            statistic,
+            value: Some(value),
+            baseline: None,
+            after_drain: None,
+            slope_per_cycle: None,
+            samples: None,
+            source: Some(OBS_SOURCE_EUV_PERF.to_string()),
+            clock: Some(OBS_CLOCK_MONOTONIC.to_string()),
+            sample_rate_hz: None,
+            reason: None,
+            evidence_refs: Vec::new(),
+            threshold: None,
+        }
+    }
+
+    /// Creates an explicitly unobservable metric with `value = None` (`null` in JSON) and a required diagnostic reason (never faking zero).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical catalog metric ID.
+    /// - `&str` - Coverage scope name.
+    /// - `ObservabilityUnit` - Canonical metric unit.
+    /// - `&str` - Sampling window label.
+    /// - `ObservabilityStatistic` - Summary statistic tag.
+    /// - `&str` - Non-empty reason explaining why the metric is unobservable.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Truthful unobservable metric entry.
+    #[must_use]
+    pub fn unobservable(
+        id: &str,
+        scope: &str,
+        unit: ObservabilityUnit,
+        window: &str,
+        statistic: ObservabilityStatistic,
+        reason: &str,
+    ) -> Self {
+        Self {
+            id: id.to_string(),
+            scope: scope.to_string(),
+            unit,
+            status: ObservabilityMetricStatus::Unobservable,
+            timing_source: Some(OBS_TIMING_SOURCE_UNOBSERVABLE.to_string()),
+            upload_strategy: None,
+            window: window.to_string(),
+            statistic,
+            value: None,
+            baseline: None,
+            after_drain: None,
+            slope_per_cycle: None,
+            samples: None,
+            source: Some(OBS_SOURCE_EUV_PERF.to_string()),
+            clock: None,
+            sample_rate_hz: None,
+            reason: Some(reason.to_string()),
+            evidence_refs: Vec::new(),
+            threshold: None,
+        }
+    }
+
+    /// Attaches an explicit presentation timing source tag to this metric entry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Metric builder.
+    /// - `&str` - Timing source label (`compositor_measured`, `submission_proxy`, or `unobservable`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated metric entry.
+    #[must_use]
+    pub fn with_timing_source(mut self, source: &str) -> Self {
+        let Self {
+            timing_source: slot,
+            ..
+        } = &mut self;
+        *slot = Some(source.to_string());
+        self
+    }
+
+    /// Attaches an explicit upload strategy tag to this metric entry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Metric builder.
+    /// - `&str` - Upload strategy label (`direct_gpu`, `multi_rect`, `merged_bbox`, `full_frame`, or `none`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated metric entry.
+    #[must_use]
+    pub fn with_upload_strategy(mut self, strategy: &str) -> Self {
+        let Self {
+            upload_strategy: slot,
+            ..
+        } = &mut self;
+        *slot = Some(strategy.to_string());
+        self
+    }
+
+    /// Returns the optional timing source provenance label.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Metric reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Timing source label when set.
+    #[must_use]
+    pub fn timing_source_value(&self) -> Option<&str> {
+        let Self { timing_source, .. } = self;
+        timing_source.as_deref()
+    }
+
+    /// Returns the optional diagnostic reason explaining why this metric is unobservable or unmeasured.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Metric reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Reason text when present.
+    #[must_use]
+    pub fn reason_value(&self) -> Option<&str> {
+        let Self { reason, .. } = self;
+        reason.as_deref()
     }
 
     /// Attaches a sample count to this metric entry.
@@ -244,5 +410,25 @@ impl ObservabilityMetric {
             ..
         } = *self;
         value.is_some() || baseline.is_some() || after_drain.is_some() || slope_per_cycle.is_some()
+    }
+}
+
+/// Inherent implementation of [`ObservabilityReportV1`].
+impl ObservabilityReportV1 {
+    /// Returns the optional adaptive render router snapshot attached to this report.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AdaptiveRouterSnapshot>` - Attached adaptive router snapshot if present.
+    #[must_use]
+    pub fn adaptive_router_snapshot(&self) -> Option<AdaptiveRouterSnapshot> {
+        let Self {
+            adaptive_router, ..
+        } = *self;
+        adaptive_router
     }
 }
