@@ -274,29 +274,18 @@ fn remap_color_from_pairs(color: Color, pairs: &[(Color, Color)]) -> Option<Colo
     None
 }
 
-/// Remaps a single scalar corner radius from `old_g` to `new_g` when matching a design-token step.
+/// Remaps `color` through `pairs`, returning the original color when no semantic token matches.
 ///
 /// # Arguments
 ///
-/// - `f32` - Existing corner radius in logical pixels.
-/// - `ThemeGeometry` - Previous theme geometry tokens.
-/// - `ThemeGeometry` - Next theme geometry tokens.
+/// - `Color` - Existing color value.
+/// - `&[(Color, Color)]` - Ordered `(old_color, new_color)` semantic lookup pairs.
 ///
 /// # Returns
 ///
-/// - `f32` - Updated corner radius.
-fn remap_scalar_radius(value: f32, old_g: ThemeGeometry, new_g: ThemeGeometry) -> f32 {
-    if (value - old_g.get_radius_xl()).abs() < 0.25 {
-        new_g.get_radius_xl()
-    } else if (value - old_g.get_radius_lg()).abs() < 0.25 {
-        new_g.get_radius_lg()
-    } else if (value - old_g.get_radius_md()).abs() < 0.25 {
-        new_g.get_radius_md()
-    } else if (value - old_g.get_radius_sm()).abs() < 0.25 {
-        new_g.get_radius_sm()
-    } else {
-        value
-    }
+/// - `Color` - Remapped (or unchanged) color.
+fn remap_color_or_keep(color: Color, pairs: &[(Color, Color)]) -> Color {
+    remap_color_from_pairs(color, pairs).unwrap_or(color)
 }
 
 /// Remaps a `Shadow` matching one of `old_g`'s elevation levels onto `new_g`.
@@ -321,6 +310,283 @@ fn remap_theme_shadow(shadow: Shadow, old_g: ThemeGeometry, new_g: ThemeGeometry
         new_g.get_shadow_xs()
     } else {
         shadow
+    }
+}
+
+/// Builds the directed semantic `(from, to)` color and geometry lookup tables for one theme hop.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Source theme tokens.
+/// - `ThemeTokens` - Target theme tokens.
+///
+/// # Returns
+///
+/// - `ThemeRemapPairs` - Precomputed surface, border, and text lookup tables.
+pub(crate) fn build_theme_remap_pairs(from: ThemeTokens, to: ThemeTokens) -> ThemeRemapPairs {
+    let op: ThemePalette = from.get_palette();
+    let np: ThemePalette = to.get_palette();
+    let oe: CodeThemePalette = CodeThemePalette::resolve(from.get_mode());
+    let ne: CodeThemePalette = CodeThemePalette::resolve(to.get_mode());
+    let surface: [(Color, Color); THEME_SURFACE_PAIR_COUNT] = [
+        (op.get_card(), np.get_card()),
+        (op.get_background(), np.get_background()),
+        (op.get_muted(), np.get_muted()),
+        (op.get_secondary(), np.get_secondary()),
+        (op.get_accent(), np.get_accent()),
+        (op.get_primary(), np.get_primary()),
+        (op.get_destructive(), np.get_destructive()),
+        (op.get_success(), np.get_success()),
+        (op.get_warning(), np.get_warning()),
+        (op.get_overlay(), np.get_overlay()),
+        (op.get_switch_track_off(), np.get_switch_track_off()),
+        (op.get_switch_thumb(), np.get_switch_thumb()),
+        (op.get_media_surface(), np.get_media_surface()),
+        (op.get_border(), np.get_border()),
+        (op.get_foreground(), np.get_foreground()),
+        (op.get_primary_foreground(), np.get_primary_foreground()),
+        (op.get_secondary_foreground(), np.get_secondary_foreground()),
+        (op.get_muted_foreground(), np.get_muted_foreground()),
+        (op.get_card_foreground(), np.get_card_foreground()),
+        (
+            op.get_destructive_foreground(),
+            np.get_destructive_foreground(),
+        ),
+        (op.get_success_foreground(), np.get_success_foreground()),
+        (op.get_warning_foreground(), np.get_warning_foreground()),
+        (op.get_ring(), np.get_ring()),
+        (oe.get_background(), ne.get_background()),
+        (oe.get_header_bg(), ne.get_header_bg()),
+        (oe.get_line_highlight(), ne.get_line_highlight()),
+        (oe.get_inline_code_bg(), ne.get_inline_code_bg()),
+        (oe.get_quote_bg(), ne.get_quote_bg()),
+        (oe.get_border(), ne.get_border()),
+        (oe.get_quote_border(), ne.get_quote_border()),
+        (oe.get_keyword(), ne.get_keyword()),
+        (oe.get_link(), ne.get_link()),
+        (oe.get_diff_add(), ne.get_diff_add()),
+        (oe.get_diff_del(), ne.get_diff_del()),
+    ];
+    let border: [(Color, Color); THEME_BORDER_PAIR_COUNT] = [
+        (op.get_border(), np.get_border()),
+        (oe.get_border(), ne.get_border()),
+        (op.get_primary(), np.get_primary()),
+        (op.get_ring(), np.get_ring()),
+        (oe.get_quote_border(), ne.get_quote_border()),
+        (op.get_destructive(), np.get_destructive()),
+        (op.get_success(), np.get_success()),
+        (op.get_warning(), np.get_warning()),
+        (oe.get_link(), ne.get_link()),
+        (oe.get_diff_add(), ne.get_diff_add()),
+        (oe.get_diff_del(), ne.get_diff_del()),
+        (oe.get_keyword(), ne.get_keyword()),
+        (op.get_accent(), np.get_accent()),
+        (op.get_muted(), np.get_muted()),
+        (op.get_foreground(), np.get_foreground()),
+        (op.get_muted_foreground(), np.get_muted_foreground()),
+        (op.get_card(), np.get_card()),
+        (op.get_background(), np.get_background()),
+        (op.get_secondary(), np.get_secondary()),
+        (op.get_switch_track_off(), np.get_switch_track_off()),
+        (op.get_primary_foreground(), np.get_primary_foreground()),
+        (op.get_card_foreground(), np.get_card_foreground()),
+    ];
+    let text: [(Color, Color); THEME_TEXT_PAIR_COUNT] = [
+        (op.get_foreground(), np.get_foreground()),
+        (op.get_card_foreground(), np.get_card_foreground()),
+        (op.get_muted_foreground(), np.get_muted_foreground()),
+        (op.get_primary_foreground(), np.get_primary_foreground()),
+        (op.get_primary(), np.get_primary()),
+        (op.get_secondary_foreground(), np.get_secondary_foreground()),
+        (
+            op.get_destructive_foreground(),
+            np.get_destructive_foreground(),
+        ),
+        (op.get_destructive(), np.get_destructive()),
+        (op.get_success_foreground(), np.get_success_foreground()),
+        (op.get_success(), np.get_success()),
+        (op.get_warning_foreground(), np.get_warning_foreground()),
+        (op.get_warning(), np.get_warning()),
+        (op.get_background(), np.get_background()),
+        (op.get_card(), np.get_card()),
+        (op.get_muted(), np.get_muted()),
+        (op.get_accent(), np.get_accent()),
+        (op.get_border(), np.get_border()),
+        (oe.get_foreground(), ne.get_foreground()),
+        (oe.get_line_number(), ne.get_line_number()),
+        (oe.get_comment(), ne.get_comment()),
+        (oe.get_keyword(), ne.get_keyword()),
+        (oe.get_control(), ne.get_control()),
+        (oe.get_operator(), ne.get_operator()),
+        (oe.get_string(), ne.get_string()),
+        (oe.get_number(), ne.get_number()),
+        (oe.get_constant(), ne.get_constant()),
+        (oe.get_function(), ne.get_function()),
+        (oe.get_ty(), ne.get_ty()),
+        (oe.get_primitive(), ne.get_primitive()),
+        (oe.get_property(), ne.get_property()),
+        (oe.get_punctuation(), ne.get_punctuation()),
+        (oe.get_inline_code_fg(), ne.get_inline_code_fg()),
+        (oe.get_link(), ne.get_link()),
+        (oe.get_diff_add(), ne.get_diff_add()),
+        (oe.get_diff_del(), ne.get_diff_del()),
+    ];
+    ThemeRemapPairs {
+        surface,
+        border,
+        text,
+        from_geometry: from.get_geometry(),
+        to_geometry: to.get_geometry(),
+    }
+}
+
+/// Remaps every theme-dependent paint property (background, gradient stops, border, shadow, focus ring) of `paint`.
+///
+/// Corner radii, sizes, and layout are never touched: every `DesignScheme` shares one canonical geometry, so a theme
+/// switch is a pure paint update.
+///
+/// # Arguments
+///
+/// - `PaintStyle` - Source paint captured under the source theme.
+/// - `&ThemeRemapPairs` - Directed semantic lookup tables.
+///
+/// # Returns
+///
+/// - `PaintStyle` - Paint restyled for the target theme (non-theme fields untouched).
+pub(crate) fn remap_theme_paint(paint: PaintStyle, pairs: &ThemeRemapPairs) -> PaintStyle {
+    let ThemeRemapPairs {
+        surface,
+        border,
+        from_geometry,
+        to_geometry,
+        ..
+    } = pairs;
+    let mut next: PaintStyle = paint;
+    if let Some(bg) = paint.background_color() {
+        next.set_background(Some(remap_color_or_keep(bg, surface)));
+    }
+    if let Some(gradient) = paint.background_gradient() {
+        next.set_gradient(Some(LinearGradient::new(
+            gradient.get_angle_deg(),
+            remap_color_or_keep(gradient.get_start_color(), surface),
+            remap_color_or_keep(gradient.get_end_color(), surface),
+        )));
+    }
+    let stroke: Border = paint.get_border();
+    if stroke.get_width() > 0.0 {
+        next.set_border(Border::new(
+            stroke.get_width(),
+            remap_color_or_keep(stroke.get_color(), border),
+        ));
+    }
+    if let Some(ring) = paint.focus_ring_border() {
+        next.set_focus_ring(Some(Border::new(
+            ring.get_width(),
+            remap_color_or_keep(ring.get_color(), border),
+        )));
+    }
+    if let Some(sh) = paint.box_shadow() {
+        next.set_shadow(Some(remap_theme_shadow(sh, *from_geometry, *to_geometry)));
+    }
+    next
+}
+
+/// Returns whether two paints agree on every theme-dependent color property (ignores radii, opacity, transform, cursor, events).
+///
+/// # Arguments
+///
+/// - `&PaintStyle` - Left paint.
+/// - `&PaintStyle` - Right paint.
+///
+/// # Returns
+///
+/// - `bool` - `true` when background, gradient, border, shadow, and focus ring are identical.
+fn theme_paint_eq(lhs: &PaintStyle, rhs: &PaintStyle) -> bool {
+    lhs.background_color() == rhs.background_color()
+        && lhs.background_gradient() == rhs.background_gradient()
+        && lhs.get_border() == rhs.get_border()
+        && lhs.box_shadow() == rhs.box_shadow()
+        && lhs.focus_ring_border() == rhs.focus_ring_border()
+}
+
+/// Returns whether `paint` / `text` carry any visible theme-dependent color worth recording as a theme origin.
+///
+/// # Arguments
+///
+/// - `&PaintStyle` - Node paint.
+/// - `Color` - Node text color.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a background, gradient, border, shadow, focus ring, or visible text color exists.
+fn has_theme_paint(paint: &PaintStyle, text: Color) -> bool {
+    paint.background_color().is_some()
+        || paint.background_gradient().is_some()
+        || paint.get_border().get_width() > 0.0
+        || paint.box_shadow().is_some()
+        || paint.focus_ring_border().is_some()
+        || text.get_a() > 0
+}
+
+/// Copies every theme-dependent color property from `themed` onto `target`, preserving radii and dynamic non-theme state.
+///
+/// # Arguments
+///
+/// - `&mut PaintStyle` - Live paint to update in place.
+/// - `&PaintStyle` - Paint carrying the new theme-dependent values.
+fn apply_theme_paint(target: &mut PaintStyle, themed: &PaintStyle) {
+    target
+        .set_background(themed.background_color())
+        .set_gradient(themed.background_gradient())
+        .set_border(themed.get_border())
+        .set_shadow(themed.box_shadow())
+        .set_focus_ring(themed.focus_ring_border());
+}
+
+/// Returns the cached directed lookup tables for `(from, to)`, building and caching them on first use.
+///
+/// # Arguments
+///
+/// - `&mut Vec<(ThemeKey, ThemeKey, ThemeRemapPairs)>` - Per-remap pair cache.
+/// - `ThemeTokens` - Source theme tokens.
+/// - `ThemeTokens` - Target theme tokens.
+///
+/// # Returns
+///
+/// - `ThemeRemapPairs` - Directed lookup tables.
+fn cached_remap_pairs(
+    cache: &mut Vec<(ThemeKey, ThemeKey, ThemeRemapPairs)>,
+    from: ThemeTokens,
+    to: ThemeTokens,
+) -> ThemeRemapPairs {
+    let from_key: ThemeKey = from.key();
+    let to_key: ThemeKey = to.key();
+    if let Some(&(_, _, pairs)) =
+        cache
+            .iter()
+            .find(|entry: &&(ThemeKey, ThemeKey, ThemeRemapPairs)| {
+                entry.0 == from_key && entry.1 == to_key
+            })
+    {
+        return pairs;
+    }
+    let pairs: ThemeRemapPairs = build_theme_remap_pairs(from, to);
+    cache.push((from_key, to_key, pairs));
+    pairs
+}
+
+/// Marks every node in `nodes` as reactively theme-owned so generic in-place theme remaps skip their paint.
+///
+/// Components whose themed paint depends on interactive state (switch tracks, checkbox boxes, active tabs, slider
+/// fills, ...) MUST mark those nodes and repaint them from `use_live_tokens()` inside their own reactive `Effect`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Active retained scene tree.
+/// - `&[NodeId]` - Component-owned node handles.
+pub fn mark_theme_owned(tree: &mut SceneTree, nodes: &[NodeId]) {
+    for &nid in nodes.iter() {
+        tree.set_theme_owned(nid, true);
     }
 }
 
@@ -363,6 +629,12 @@ pub fn remap_subtree_theme_excluding(
 
 /// Remaps colors, borders, radii, and shadows in-place across the scene subtree rooted at `root`, skipping every descendant root listed in `excluded`.
 ///
+/// Every node is restyled from its recorded theme-origin snapshot (single hop) rather than from the previously
+/// applied theme, so multi-hop switches never accumulate drift from palette collisions (`primary == foreground`,
+/// `card == background`, ...) and round trips restore the exact original paint. Nodes mutated externally since
+/// the last remap are rebased onto their current paint. Theme-owned nodes are skipped (their components repaint
+/// them reactively from live tokens).
+///
 /// # Arguments
 ///
 /// - `&mut SceneTree` - Active retained scene tree.
@@ -380,92 +652,9 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
     if old_tokens == new_tokens {
         return;
     }
-    let op: ThemePalette = old_tokens.get_palette();
-    let np: ThemePalette = new_tokens.get_palette();
-    let og: ThemeGeometry = old_tokens.get_geometry();
-    let ng: ThemeGeometry = new_tokens.get_geometry();
-    let oe: CodeThemePalette = CodeThemePalette::resolve(old_tokens.get_mode());
-    let ne: CodeThemePalette = CodeThemePalette::resolve(new_tokens.get_mode());
-    let surface_pairs: [(Color, Color); 25] = [
-        (op.get_card(), np.get_card()),
-        (op.get_background(), np.get_background()),
-        (op.get_muted(), np.get_muted()),
-        (op.get_secondary(), np.get_secondary()),
-        (op.get_accent(), np.get_accent()),
-        (op.get_primary(), np.get_primary()),
-        (op.get_destructive(), np.get_destructive()),
-        (op.get_success(), np.get_success()),
-        (op.get_warning(), np.get_warning()),
-        (op.get_overlay(), np.get_overlay()),
-        (op.get_switch_track_off(), np.get_switch_track_off()),
-        (op.get_switch_thumb(), np.get_switch_thumb()),
-        (op.get_media_surface(), np.get_media_surface()),
-        (op.get_border(), np.get_border()),
-        (op.get_foreground(), np.get_foreground()),
-        (oe.get_background(), ne.get_background()),
-        (oe.get_header_bg(), ne.get_header_bg()),
-        (oe.get_line_highlight(), ne.get_line_highlight()),
-        (oe.get_inline_code_bg(), ne.get_inline_code_bg()),
-        (oe.get_quote_bg(), ne.get_quote_bg()),
-        (oe.get_border(), ne.get_border()),
-        (oe.get_quote_border(), ne.get_quote_border()),
-        (oe.get_keyword(), ne.get_keyword()),
-        (oe.get_link(), ne.get_link()),
-        (oe.get_diff_add(), ne.get_diff_add()),
-    ];
-    let border_pairs: [(Color, Color); 15] = [
-        (op.get_border(), np.get_border()),
-        (oe.get_border(), ne.get_border()),
-        (op.get_primary(), np.get_primary()),
-        (op.get_ring(), np.get_ring()),
-        (oe.get_quote_border(), ne.get_quote_border()),
-        (op.get_destructive(), np.get_destructive()),
-        (op.get_success(), np.get_success()),
-        (op.get_warning(), np.get_warning()),
-        (oe.get_link(), ne.get_link()),
-        (oe.get_diff_add(), ne.get_diff_add()),
-        (oe.get_diff_del(), ne.get_diff_del()),
-        (oe.get_keyword(), ne.get_keyword()),
-        (op.get_accent(), np.get_accent()),
-        (op.get_muted(), np.get_muted()),
-        (op.get_foreground(), np.get_foreground()),
-    ];
-    let text_pairs: [(Color, Color); 31] = [
-        (op.get_foreground(), np.get_foreground()),
-        (op.get_card_foreground(), np.get_card_foreground()),
-        (op.get_muted_foreground(), np.get_muted_foreground()),
-        (op.get_primary_foreground(), np.get_primary_foreground()),
-        (op.get_primary(), np.get_primary()),
-        (op.get_secondary_foreground(), np.get_secondary_foreground()),
-        (
-            op.get_destructive_foreground(),
-            np.get_destructive_foreground(),
-        ),
-        (op.get_destructive(), np.get_destructive()),
-        (op.get_success_foreground(), np.get_success_foreground()),
-        (op.get_success(), np.get_success()),
-        (op.get_warning_foreground(), np.get_warning_foreground()),
-        (op.get_warning(), np.get_warning()),
-        (op.get_background(), np.get_background()),
-        (oe.get_foreground(), ne.get_foreground()),
-        (oe.get_line_number(), ne.get_line_number()),
-        (oe.get_comment(), ne.get_comment()),
-        (oe.get_keyword(), ne.get_keyword()),
-        (oe.get_control(), ne.get_control()),
-        (oe.get_operator(), ne.get_operator()),
-        (oe.get_string(), ne.get_string()),
-        (oe.get_number(), ne.get_number()),
-        (oe.get_constant(), ne.get_constant()),
-        (oe.get_function(), ne.get_function()),
-        (oe.get_ty(), ne.get_ty()),
-        (oe.get_primitive(), ne.get_primitive()),
-        (oe.get_property(), ne.get_property()),
-        (oe.get_punctuation(), ne.get_punctuation()),
-        (oe.get_inline_code_fg(), ne.get_inline_code_fg()),
-        (oe.get_link(), ne.get_link()),
-        (oe.get_diff_add(), ne.get_diff_add()),
-        (oe.get_diff_del(), ne.get_diff_del()),
-    ];
+    let old_key_idx: u16 = old_tokens.key().lut_index() as u16;
+    let mut pair_cache: Vec<(ThemeKey, ThemeKey, ThemeRemapPairs)> = Vec::with_capacity(4);
+    let hop_pairs: ThemeRemapPairs = cached_remap_pairs(&mut pair_cache, old_tokens, new_tokens);
     let mut stack: Vec<NodeId> = vec![root];
     while let Some(nid) = stack.pop() {
         if excluded.contains(&nid) {
@@ -475,56 +664,78 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
             continue;
         }
         stack.extend(tree.children_iter(nid));
-        let mut paint_dirty: bool = false;
-        if let Some(node) = tree.get_node_mut(nid) {
-            let mut st: Style = node.get_style();
-            let mut changed: bool = false;
-            if let Some(bg) = st.get_paint().background_color()
-                && let Some(next_bg) = remap_color_from_pairs(bg, &surface_pairs)
-                && next_bg != bg
-            {
-                st.get_mut_paint().set_background(Some(next_bg));
-                changed = true;
+        let is_canvas: bool = tree
+            .get_node(nid)
+            .is_some_and(|node: &SceneNode| matches!(node.get_kind(), NodeKind::Canvas(_)));
+        if tree.is_theme_owned(nid) {
+            if is_canvas {
+                tree.mark_dirty(nid, DIRTY_PAINT);
             }
-            let border: Border = st.get_paint().get_border();
-            if border.get_width() > 0.0
-                && let Some(next_bc) = remap_color_from_pairs(border.get_color(), &border_pairs)
-                && next_bc != border.get_color()
-            {
-                st.get_mut_paint()
-                    .set_border(Border::new(border.get_width(), next_bc));
-                changed = true;
-            }
-            let rad: CornerRadius = st.get_paint().get_radius();
-            let next_rad: CornerRadius = CornerRadius::new(
-                remap_scalar_radius(rad.get_top_left(), og, ng),
-                remap_scalar_radius(rad.get_top_right(), og, ng),
-                remap_scalar_radius(rad.get_bottom_right(), og, ng),
-                remap_scalar_radius(rad.get_bottom_left(), og, ng),
+            continue;
+        }
+        let Some((cur_style, cur_hover)) = tree
+            .get_node(nid)
+            .map(|node: &SceneNode| (node.get_style(), node.hover_paint()))
+        else {
+            continue;
+        };
+        let cur_paint: PaintStyle = cur_style.get_paint();
+        let cur_text: Color = cur_style.get_text().get_color();
+        let recorded: Option<(ThemeTokens, ThemeBaseline)> =
+            tree.theme_baseline(nid).and_then(|base: ThemeBaseline| {
+                ThemeKey::from_lut_index(base.get_origin_key() as usize)
+                    .map(|key: ThemeKey| (key.resolve(), base))
+            });
+        let consistent: Option<(ThemeTokens, ThemeBaseline)> =
+            recorded.filter(|&(origin_tok, base): &(ThemeTokens, ThemeBaseline)| {
+                let to_old: ThemeRemapPairs =
+                    cached_remap_pairs(&mut pair_cache, origin_tok, old_tokens);
+                let expected_paint: PaintStyle = remap_theme_paint(base.get_paint(), &to_old);
+                let ThemeRemapPairs { text, .. } = to_old;
+                let expected_text: Color = remap_color_or_keep(base.get_text_color(), &text);
+                theme_paint_eq(&expected_paint, &cur_paint) && expected_text == cur_text
+            });
+        let (origin_tok, origin_paint, origin_text, needs_record): (
+            ThemeTokens,
+            PaintStyle,
+            Color,
+            bool,
+        ) = match consistent {
+            Some((tok, base)) => (tok, base.get_paint(), base.get_text_color(), false),
+            None => (old_tokens, cur_paint, cur_text, true),
+        };
+        let to_new: ThemeRemapPairs = cached_remap_pairs(&mut pair_cache, origin_tok, new_tokens);
+        let next_paint: PaintStyle = remap_theme_paint(origin_paint, &to_new);
+        let ThemeRemapPairs {
+            text: to_new_text, ..
+        } = to_new;
+        let next_text: Color = remap_color_or_keep(origin_text, &to_new_text);
+        let next_hover: Option<PaintStyle> =
+            cur_hover.map(|hover: PaintStyle| remap_theme_paint(hover, &hop_pairs));
+        let paint_changed: bool = !theme_paint_eq(&next_paint, &cur_paint) || next_text != cur_text;
+        let hover_changed: bool = next_hover != cur_hover;
+        if needs_record && has_theme_paint(&cur_paint, cur_text) {
+            tree.set_theme_baseline(
+                nid,
+                Some(ThemeBaseline::new(
+                    old_key_idx,
+                    cur_paint,
+                    cur_text,
+                    cur_hover,
+                )),
             );
-            if next_rad != rad {
-                st.get_mut_paint().set_radius(next_rad);
-                changed = true;
-            }
-            if let Some(sh) = st.get_paint().box_shadow() {
-                let next_sh: Shadow = remap_theme_shadow(sh, og, ng);
-                if next_sh != sh {
-                    st.get_mut_paint().set_shadow(Some(next_sh));
-                    changed = true;
-                }
-            }
-            let tc: Color = st.get_text().get_color();
-            if let Some(next_tc) = remap_color_from_pairs(tc, &text_pairs)
-                && next_tc != tc
-            {
-                st.get_mut_text().set_color(next_tc);
-                changed = true;
-            }
-            if matches!(node.get_kind(), NodeKind::Canvas(_)) {
+        }
+        let mut paint_dirty: bool = is_canvas;
+        if let Some(node) = tree.get_node_mut(nid) {
+            if paint_changed {
+                let mut st: Style = node.get_style();
+                apply_theme_paint(st.get_mut_paint(), &next_paint);
+                st.get_mut_text().set_color(next_text);
+                node.set_style(st);
                 paint_dirty = true;
             }
-            if changed {
-                node.set_style(st);
+            if hover_changed {
+                node.set_hover_style(next_hover);
                 paint_dirty = true;
             }
         }

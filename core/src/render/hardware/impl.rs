@@ -51,6 +51,29 @@ impl GpuPrimitiveInstance {
         (value.clamp(0.0, 4095.9375) * 16.0).round() as u16
     }
 
+    /// Returns the geometric corner-radius ceiling (half the shortest side) for a quad so oversized
+    /// full-pill radii (e.g. `999.0` logical px at high DPR) encode losslessly within Q12.4 range.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Physical quad rectangle `[x, y, w, h]` (shadow quads include blur padding).
+    /// - `u32` - Primitive kind discriminant (`2` = shadow).
+    /// - `f32` - Shadow blur padding stored in the angle slot for shadow quads.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Maximum meaningful corner radius in physical pixels.
+    #[must_use]
+    pub fn corner_radius_cap(rect: [f32; 4], kind: u32, shadow_pad: f32) -> f32 {
+        let shortest: f32 = rect[2].min(rect[3]);
+        let inner: f32 = if kind == GpuPrimitiveKind::Shadow as u32 {
+            shortest - shadow_pad * 2.0
+        } else {
+            shortest
+        };
+        (inner * 0.5).max(0.0)
+    }
+
     /// Converts a finite `f32` into IEEE-754 binary16 (`f16`) raw bit representation.
     ///
     /// # Arguments
@@ -194,11 +217,13 @@ impl GpuPrimitiveInstance {
         let color_rgba: u32 = Self::pack_rgba8_f32(quad.get_color());
         let mut aux_color_rgba: u32 = Self::pack_rgba8_f32(quad.get_secondary_color());
         let mut uv_rect: [u16; 4] = [0, 0, u16::MAX, u16::MAX];
+        let src_radii: [f32; 4] = quad.get_radii();
+        let radius_cap: f32 = Self::corner_radius_cap(rect, quad.get_kind(), quad.get_angle_rad());
         let mut radii_border: [u16; 4] = [
-            Self::pack_u16_q4(quad.get_radii()[0]),
-            Self::pack_u16_q4(quad.get_radii()[1]),
-            Self::pack_u16_q4(quad.get_radii()[2]),
-            Self::pack_u16_q4(quad.get_radii()[3]),
+            Self::pack_u16_q4(src_radii[0].min(radius_cap)),
+            Self::pack_u16_q4(src_radii[1].min(radius_cap)),
+            Self::pack_u16_q4(src_radii[2].min(radius_cap)),
+            Self::pack_u16_q4(src_radii[3].min(radius_cap)),
         ];
         let (prim_kind, sub_kind): (PrimKind, u16) = match quad.get_kind() {
             1 => (PrimKind::LinearGradientRect, 0),

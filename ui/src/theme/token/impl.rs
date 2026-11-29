@@ -52,6 +52,33 @@ impl ThemeKey {
         (ThemeTokens::scheme_index(scheme) << 1) | ThemeTokens::mode_index(mode)
     }
 
+    /// Reconstructs a `ThemeKey` from its canonical `0..34` lookup index.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Lookup table slot index produced by `lut_index`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching key, or `None` when `index` is out of range.
+    #[must_use]
+    pub const fn from_lut_index(index: usize) -> Option<Self> {
+        let schemes: [DesignScheme; 17] = DesignScheme::all();
+        let scheme_idx: usize = index >> 1;
+        if scheme_idx >= schemes.len() {
+            return None;
+        }
+        let mode: ThemeMode = if (index & 1) == 0 {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        Some(Self {
+            scheme: schemes[scheme_idx],
+            mode,
+        })
+    }
+
     /// Resolves a zero-copy `'static` reference into `THEME_TOKENS_LUT` in O(1).
     ///
     /// # Arguments
@@ -429,58 +456,6 @@ impl ThemeTokens {
         }
     }
 
-    /// Computes `[radius_sm, radius_md, radius_lg, radius_xl, control_sm, control_md, control_lg]` at compile time for `scheme`.
-    ///
-    /// # Arguments
-    ///
-    /// - `DesignScheme` - Target design language.
-    ///
-    /// # Returns
-    ///
-    /// - `[f32; 7]` - Precomputed radius and control height ramp.
-    const fn build_geometry_metrics(scheme: DesignScheme) -> [f32; 7] {
-        let (radius_md, radius_lg, control_md): (f32, f32, f32) = match scheme {
-            DesignScheme::Shadcn => (6.0, 8.0, 36.0),
-            DesignScheme::Cupertino => (10.0, 14.0, 38.0),
-            DesignScheme::Material => (16.0, 20.0, 40.0),
-            DesignScheme::Fluent => (4.0, 8.0, 34.0),
-            DesignScheme::AntDesign => (6.0, 8.0, 34.0),
-            DesignScheme::Bootstrap => (6.0, 8.0, 38.0),
-            DesignScheme::DaisyUi => (12.0, 16.0, 40.0),
-            DesignScheme::Geist => (6.0, 8.0, 36.0),
-            DesignScheme::HeroUi => (12.0, 14.0, 40.0),
-            DesignScheme::Linear => (6.0, 10.0, 34.0),
-            DesignScheme::Mantine => (8.0, 12.0, 36.0),
-            DesignScheme::Monochrome => (2.0, 4.0, 36.0),
-            DesignScheme::Notion => (4.0, 6.0, 34.0),
-            DesignScheme::Park => (6.0, 8.0, 36.0),
-            DesignScheme::Radix => (6.0, 10.0, 36.0),
-            DesignScheme::Stripe => (8.0, 12.0, 38.0),
-            DesignScheme::Supabase => (6.0, 10.0, 36.0),
-        };
-        let raw_radius_sm: f32 = radius_md * 0.65;
-        let radius_sm: f32 = if raw_radius_sm > 2.0 {
-            raw_radius_sm
-        } else {
-            2.0
-        };
-        let raw_control_sm: f32 = control_md - 6.0;
-        let control_sm: f32 = if raw_control_sm > 28.0 {
-            raw_control_sm
-        } else {
-            28.0
-        };
-        [
-            radius_sm,
-            radius_md,
-            radius_lg,
-            radius_lg + 4.0,
-            control_sm,
-            control_md,
-            control_md + 8.0,
-        ]
-    }
-
     /// Precomputes all 34 `(DesignScheme, ThemeMode)` semantic color palettes into a compile-time lookup table.
     ///
     /// # Returns
@@ -495,22 +470,6 @@ impl ThemeTokens {
             let scheme: DesignScheme = schemes[idx];
             lut[idx << 1] = Self::build_palette(scheme, ThemeMode::Light);
             lut[(idx << 1) | 1] = Self::build_palette(scheme, ThemeMode::Dark);
-            idx += 1;
-        }
-        lut
-    }
-
-    /// Precomputes radius and control height metrics for all 17 design schemes into a compile-time lookup table.
-    ///
-    /// # Returns
-    ///
-    /// - `[[f32; 7]; 17]` - Compile-time geometry metrics LUT indexed by `scheme_idx`.
-    pub(crate) const fn build_geometry_metrics_lut() -> [[f32; 7]; 17] {
-        let schemes: [DesignScheme; 17] = DesignScheme::all();
-        let mut lut: [[f32; 7]; 17] = [[0.0; 7]; 17];
-        let mut idx: usize = 0;
-        while idx < schemes.len() {
-            lut[idx] = Self::build_geometry_metrics(schemes[idx]);
             idx += 1;
         }
         lut
@@ -538,7 +497,7 @@ impl ThemeTokens {
             control_sm,
             control_md,
             control_lg,
-        ]: [f32; 7] = THEME_GEOMETRY_METRICS_LUT[scheme_idx];
+        ]: [f32; 7] = THEME_CANONICAL_GEOMETRY_METRICS;
         let (shadow_xs, shadow_sm, shadow_md, shadow_lg): (Shadow, Shadow, Shadow, Shadow) =
             if dark_idx != 0 {
                 (

@@ -133,7 +133,134 @@ impl Default for SceneTree {
             backdrop_blur_nodes: Vec::new(),
             layout_invalidations: 1,
             last_collect_composite_only: false,
+            theme_entries: HashMap::new(),
         }
+    }
+}
+
+/// Generation-guarded theme ownership and origin snapshot bookkeeping for in-place theme remaps.
+impl SceneTree {
+    /// Returns the live generation of `id`, or `None` when the handle is stale or disposed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Live generation when `id` refers to an alive node.
+    fn live_generation(&self, id: NodeId) -> Option<u32> {
+        let meta: &NodeMeta = self.get_meta().get(id.as_usize())?;
+        ((meta.get_flags() & NODE_FLAG_ALIVE) != 0 && meta.get_generation() == id.get_generation())
+            .then_some(id.get_generation())
+    }
+
+    /// Returns the generation-validated theme entry for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ThemeNodeEntry>` - Entry when present and belonging to the live generation.
+    fn theme_entry(&self, id: NodeId) -> Option<ThemeNodeEntry> {
+        let generation: u32 = self.live_generation(id)?;
+        let Self { theme_entries, .. } = self;
+        theme_entries
+            .get(&id.get_index())
+            .copied()
+            .filter(|entry: &ThemeNodeEntry| entry.get_generation() == generation)
+    }
+
+    /// Updates (or creates) the generation-validated theme entry for `id` via `apply`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `F` - Mutation applied to the fresh or existing entry.
+    fn update_theme_entry<F>(&mut self, id: NodeId, apply: F)
+    where
+        F: FnOnce(&mut ThemeNodeEntry),
+    {
+        let Some(generation) = self.live_generation(id) else {
+            return;
+        };
+        let Self { theme_entries, .. } = self;
+        let entry: &mut ThemeNodeEntry = theme_entries
+            .entry(id.get_index())
+            .or_insert_with(|| ThemeNodeEntry::new(generation, false, None));
+        if entry.get_generation() != generation {
+            *entry = ThemeNodeEntry::new(generation, false, None);
+        }
+        apply(entry);
+    }
+
+    /// Marks `id` as reactively theme-owned by its component so generic in-place theme remaps skip its paint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `bool` - Whether the component owns the node's themed paint.
+    pub fn set_theme_owned(&mut self, id: NodeId, owned: bool) {
+        if !owned && self.theme_entry(id).is_none() {
+            return;
+        }
+        self.update_theme_entry(id, |entry: &mut ThemeNodeEntry| {
+            entry.set_owned(owned);
+        });
+    }
+
+    /// Returns whether `id` is reactively theme-owned by its component.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when generic theme remaps must skip `id`.
+    #[must_use]
+    pub fn is_theme_owned(&self, id: NodeId) -> bool {
+        self.theme_entry(id)
+            .is_some_and(|entry: ThemeNodeEntry| entry.get_owned())
+    }
+
+    /// Returns the theme-origin paint snapshot recorded for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ThemeBaseline>` - Recorded origin snapshot, if any.
+    #[must_use]
+    pub fn theme_baseline(&self, id: NodeId) -> Option<ThemeBaseline> {
+        self.theme_entry(id)
+            .and_then(|entry: ThemeNodeEntry| entry.get_baseline())
+    }
+
+    /// Records (or clears) the theme-origin paint snapshot for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `Option<ThemeBaseline>` - Origin snapshot to store, or `None` to clear.
+    pub fn set_theme_baseline(&mut self, id: NodeId, baseline: Option<ThemeBaseline>) {
+        if baseline.is_none() && self.theme_entry(id).is_none() {
+            return;
+        }
+        self.update_theme_entry(id, |entry: &mut ThemeNodeEntry| {
+            entry.set_baseline(baseline);
+        });
     }
 }
 

@@ -18,6 +18,15 @@ pub const SPACE_XL: f32 = 20.0;
 /// Double extra-large spacing step (`2xl`).
 pub const SPACE_2XL: f32 = 24.0;
 
+/// Canonical full-pill / perfect-circle corner radius; every renderer clamps it to half the shortest side.
+///
+/// Circles and pills (switch track & thumb, radio ring & dot, slider thumb, avatars, status dots, grabbers, pill
+/// badges, spinners, scrollbar thumbs) MUST use this constant instead of magic half-height literals.
+pub const RADIUS_PILL: f32 = 999.0;
+
+/// Uniform inset shared by segmented tracks, tab lists, docks, and menus so outer padding equals inter-item gaps.
+pub const CONTROL_INSET: f32 = 4.0;
+
 /// Desktop navigation sidebar width in logical pixels.
 pub const NAV_SIDEBAR_WIDTH: f32 = 240.0;
 
@@ -57,6 +66,6 @@ pub const Z_INDEX_FULLSCREEN: i32 = 1200;
 /// Compile-time lookup table of all 17 schemes x 2 modes (`(scheme_idx << 1) | dark_idx`) semantic palettes.
 pub(crate) const THEME_PALETTE_LUT: [ThemePalette; 34] = ThemeTokens::build_palette_lut();
 
-/// Compile-time lookup table of precomputed `[radius_sm, radius_md, radius_lg, radius_xl, control_sm, control_md, control_lg]` per design scheme.
-pub(crate) const THEME_GEOMETRY_METRICS_LUT: [[f32; 7]; 17] =
-    ThemeTokens::build_geometry_metrics_lut();
+/// Canonical default UI geometry `[radius_sm, radius_md, radius_lg, radius_xl, control_sm, control_md, control_lg]`
+/// shared by every `DesignScheme`: schemes differ only in color palettes, so theme switches never touch layout or radii.
+pub const THEME_CANONICAL_GEOMETRY_METRICS: [f32; 7] = [4.0, 6.0, 8.0, 12.0, 30.0, 36.0, 44.0];

@@ -239,6 +239,10 @@ impl EuvField {
 impl EuvSwitch {
     /// Renders `EuvSwitch` into the ambient framework-managed `Context`.
     ///
+    /// The pill track and circular thumb use `RADIUS_PILL` with a uniform `2px` inset on all four sides, and their
+    /// state-dependent colors are owned by a reactive `Effect` tracking both `checked` and the live ambient theme, so
+    /// toggling after a theme switch never reverts to stale colors.
+    ///
     /// # Arguments
     ///
     /// - `&Self` - Component descriptor reference.
@@ -248,17 +252,16 @@ impl EuvSwitch {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
-        let g: ThemeGeometry = self.get_tokens().get_geometry();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        let p: ThemePalette = init_tok.get_palette();
+        let g: ThemeGeometry = init_tok.get_geometry();
         let checked: Signal<bool> = self.get_checked();
         let Self { label, .. } = self;
         let label_owned: String = label.clone();
         let a11y_label: String = label_owned.clone();
-        let on_track: Color = p.get_primary();
-        let off_track: Color = p.get_switch_track_off();
-        let on_thumb: Color = p.get_primary_foreground();
-        let off_thumb: Color = p.get_switch_thumb();
         let init_on: bool = checked.get_untracked();
+        let (init_track, init_thumb): (Color, Color) = Self::state_colors(p, init_on);
         let mut track: NodeId = NodeId::default();
         let mut thumb: NodeId = NodeId::default();
         let on_toggle = move |_: &UiEvent| {
@@ -277,21 +280,22 @@ impl EuvSwitch {
                 row {
                     node_ref: track
                     style: {
-                        width: Length::Px(44.0)
-                        height: Length::Px(24.0)
-                        padding: Edges::all(2.0)
+                        width: Length::Px(SWITCH_TRACK_WIDTH)
+                        height: Length::Px(SWITCH_TRACK_HEIGHT)
+                        flex_shrink: 0.0
+                        padding: Edges::all(SWITCH_TRACK_INSET)
                         align: AlignItems::Center
                         justify: if init_on { JustifyContent::End } else { JustifyContent::Start }
-                        radius: 12.0
-                        background: if init_on { on_track } else { off_track }
+                        radius: RADIUS_PILL
+                        background: init_track
                     }
                     view {
                         node_ref: thumb
                         style: {
-                            width: Length::Px(20.0)
-                            height: Length::Px(20.0)
-                            radius: 10.0
-                            background: if init_on { on_thumb } else { off_thumb }
+                            width: Length::Px(SWITCH_THUMB_SIZE)
+                            height: Length::Px(SWITCH_THUMB_SIZE)
+                            radius: RADIUS_PILL
+                            background: init_thumb
                             shadow: g.get_shadow_xs()
                         }
                     }
@@ -308,14 +312,19 @@ impl EuvSwitch {
             }
         };
         let handle: SceneHandle = ctx.get_scene().clone();
-        let prev_on: Cell<bool> = Cell::new(init_on);
+        let prev_state: Cell<(bool, ThemeKey)> = Cell::new((init_on, init_tok.key()));
         let a11y_fallback: String = a11y_label.clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let is_on: bool = checked.get();
-                if prev_on.replace(is_on) == is_on {
+                let tok: ThemeTokens = use_live_tokens(base_tokens);
+                let (prev_on, prev_key): (bool, ThemeKey) = prev_state.replace((is_on, tok.key()));
+                if prev_on == is_on && prev_key == tok.key() {
                     return;
                 }
+                let (track_bg, thumb_bg): (Color, Color) =
+                    Self::state_colors(tok.get_palette(), is_on);
+                let thumb_shadow: Shadow = tok.get_geometry().get_shadow_xs();
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(n) = tree.get_node_mut(track) {
@@ -325,18 +334,19 @@ impl EuvSwitch {
                             } else {
                                 JustifyContent::Start
                             });
-                            st.get_mut_paint().set_background(Some(if is_on {
-                                on_track
+                            st.get_mut_paint().set_background(Some(track_bg));
+                            let dirty: u16 = if prev_on == is_on {
+                                DIRTY_PAINT
                             } else {
-                                off_track
-                            }));
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(track, dirty_l | DIRTY_PAINT);
+                                DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT
+                            };
+                            tree.mark_dirty(track, dirty);
                         }
                         if let Some(n) = tree.get_node_mut(thumb) {
                             n.get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(if is_on { on_thumb } else { off_thumb }));
+                                .set_background(Some(thumb_bg))
+                                .set_shadow(Some(thumb_shadow));
                             tree.mark_dirty(thumb, DIRTY_PAINT);
                         }
                         if let Some(n) = tree.get_node_mut(row) {
@@ -361,6 +371,7 @@ impl EuvSwitch {
                     a11y.set_checked(Some(init_on));
                     n.set_a11y(Some(a11y));
                 }
+                mark_theme_owned(tree, &[track, thumb]);
                 tree.attach_scope(track, scope);
             },
             (),
@@ -369,11 +380,36 @@ impl EuvSwitch {
     }
 }
 
+/// State-dependent palette helpers for `EuvSwitch`.
+impl EuvSwitch {
+    /// Resolves `(track, thumb)` fill colors for the given checked state.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether the switch is on.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color)` - Track and thumb fill colors.
+    #[must_use]
+    pub fn state_colors(palette: ThemePalette, is_on: bool) -> (Color, Color) {
+        if is_on {
+            (palette.get_primary(), palette.get_primary_foreground())
+        } else {
+            (palette.get_switch_track_off(), palette.get_switch_thumb())
+        }
+    }
+}
+
 /// Declarative `#[component]` implementation for `EuvCheckbox`.
 #[component]
 /// Inherent implementation of [`EuvCheckbox`].
 impl EuvCheckbox {
     /// Renders `EuvCheckbox` into the ambient framework-managed `Context`.
+    ///
+    /// The indicator box is a rounded square (`radius_sm`, never circular) whose fill, border, and check-mark colors
+    /// are owned by a reactive `Effect` tracking both `checked` and the live ambient theme.
     ///
     /// # Arguments
     ///
@@ -384,16 +420,17 @@ impl EuvCheckbox {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
-        let g: ThemeGeometry = self.get_tokens().get_geometry();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        let p: ThemePalette = init_tok.get_palette();
+        let g: ThemeGeometry = init_tok.get_geometry();
         let checked: Signal<bool> = self.get_checked();
         let Self { label, .. } = self;
         let label_owned: String = label.clone();
         let a11y_label: String = label_owned.clone();
-        let on_bg: Color = p.get_primary();
-        let off_bg: Color = p.get_card();
-        let check_fg: Color = p.get_primary_foreground();
         let init_on: bool = checked.get_untracked();
+        let init_bg: Color = Self::box_fill(p, init_on);
+        let box_radius: f32 = Self::box_radius(g);
         let mut indicator: NodeId = NodeId::default();
         let mut mark: NodeId = NodeId::default();
         let on_toggle = move |_: &UiEvent| {
@@ -401,6 +438,9 @@ impl EuvCheckbox {
         };
         let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
             if checked.get_untracked() {
+                let check_fg: Color = live_tokens_untracked(base_tokens)
+                    .get_palette()
+                    .get_primary_foreground();
                 let x0: f32 = bounds.get_x() + 1.5;
                 let y0: f32 = bounds.get_y() + 6.0;
                 let xm: f32 = bounds.get_x() + 4.8;
@@ -436,11 +476,12 @@ impl EuvCheckbox {
                     style: {
                         justify: JustifyContent::Center
                         align: AlignItems::Center
-                        width: Length::Px(18.0)
-                        height: Length::Px(18.0)
-                        background: if init_on { on_bg } else { off_bg }
-                        border: (g.get_border_width(), on_bg)
-                        radius: g.get_radius_sm()
+                        width: Length::Px(CHECKBOX_BOX_SIZE)
+                        height: Length::Px(CHECKBOX_BOX_SIZE)
+                        flex_shrink: 0.0
+                        background: init_bg
+                        border: (g.get_border_width(), p.get_primary())
+                        radius: box_radius
                     }
                     canvas {
                         node_ref: mark
@@ -462,20 +503,30 @@ impl EuvCheckbox {
             }
         };
         let handle: SceneHandle = ctx.get_scene().clone();
-        let prev_on: Cell<bool> = Cell::new(init_on);
+        let prev_state: Cell<(bool, ThemeKey)> = Cell::new((init_on, init_tok.key()));
         let a11y_fallback: String = a11y_label.clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let is_on: bool = checked.get();
-                if prev_on.replace(is_on) == is_on {
+                let tok: ThemeTokens = use_live_tokens(base_tokens);
+                let (prev_on, prev_key): (bool, ThemeKey) = prev_state.replace((is_on, tok.key()));
+                if prev_on == is_on && prev_key == tok.key() {
                     return;
                 }
+                let live_p: ThemePalette = tok.get_palette();
+                let live_g: ThemeGeometry = tok.get_geometry();
+                let fill: Color = Self::box_fill(live_p, is_on);
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(n) = tree.get_node_mut(indicator) {
                             n.get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(if is_on { on_bg } else { off_bg }));
+                                .set_background(Some(fill))
+                                .set_border(Border::new(
+                                    live_g.get_border_width(),
+                                    live_p.get_primary(),
+                                ))
+                                .set_radius(CornerRadius::all(Self::box_radius(live_g)));
                             tree.mark_dirty(indicator, DIRTY_PAINT);
                         }
                         tree.mark_dirty(mark, DIRTY_PAINT);
@@ -501,6 +552,7 @@ impl EuvCheckbox {
                     a11y.set_checked(Some(init_on));
                     n.set_a11y(Some(a11y));
                 }
+                mark_theme_owned(tree, &[indicator, mark]);
                 tree.attach_scope(indicator, scope);
             },
             (),
@@ -509,11 +561,51 @@ impl EuvCheckbox {
     }
 }
 
+/// State-dependent palette and geometry helpers for `EuvCheckbox`.
+impl EuvCheckbox {
+    /// Resolves the indicator box fill for the given checked state.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether the checkbox is checked.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Indicator fill color.
+    #[must_use]
+    pub fn box_fill(palette: ThemePalette, is_on: bool) -> Color {
+        if is_on {
+            palette.get_primary()
+        } else {
+            palette.get_card()
+        }
+    }
+
+    /// Resolves the rounded-square indicator radius, capped so the box can never read as a circular radio.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeGeometry` - Live theme geometry.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Corner radius in logical pixels.
+    #[must_use]
+    pub fn box_radius(geometry: ThemeGeometry) -> f32 {
+        geometry.get_radius_sm().clamp(2.0, CHECKBOX_MAX_RADIUS)
+    }
+}
+
 /// Declarative `#[component]` implementation for `EuvSegmented`.
 #[component]
 /// Inherent implementation of [`EuvSegmented`].
 impl EuvSegmented {
     /// Renders `EuvSegmented` into the ambient framework-managed `Context`.
+    ///
+    /// The track uses a uniform `CONTROL_INSET` on all four sides equal to the inter-segment gap, and segment pills
+    /// use the concentric radius `radius_lg - CONTROL_INSET`. Active segment paint is owned by a reactive `Effect`
+    /// tracking both the selection and the live ambient theme.
     ///
     /// # Arguments
     ///
@@ -524,15 +616,15 @@ impl EuvSegmented {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
-        let g: ThemeGeometry = self.get_tokens().get_geometry();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        let p: ThemePalette = init_tok.get_palette();
+        let g: ThemeGeometry = init_tok.get_geometry();
         let selected: Signal<usize> = self.get_selected();
         let Self { options, .. } = self;
         let init_sel: usize = selected.get_untracked();
-        let active_bg: Color = p.get_card();
-        let border_w: f32 = g.get_border_width();
-        let border_col: Color = p.get_border();
-        let active_shadow: Shadow = g.get_shadow_xs();
+        let track_radius: f32 = g.get_radius_lg();
+        let segment_radius: f32 = concentric_radius(track_radius, CONTROL_INSET);
         let tab_nodes: Vec<NodeId> = options
             .iter()
             .enumerate()
@@ -552,18 +644,9 @@ impl EuvSegmented {
                     .set_overflow(Overflow::Hidden);
                 tab_style
                     .get_mut_paint()
-                    .set_radius(CornerRadius::all(g.get_radius_sm().max(0.0)))
-                    .set_background(Some(if active { active_bg } else { COLOR_TRANSPARENT }))
-                    .set_border(Border::new(
-                        border_w,
-                        if active {
-                            border_col
-                        } else {
-                            COLOR_TRANSPARENT
-                        },
-                    ))
-                    .set_shadow(if active { Some(active_shadow) } else { None })
+                    .set_radius(CornerRadius::all(segment_radius))
                     .set_cursor(CursorIcon::Pointer);
+                Self::apply_segment_paint(tab_style.get_mut_paint(), init_tok, active);
                 view! {
                     row {
                         style: tab_style
@@ -589,10 +672,10 @@ impl EuvSegmented {
                 style: {
                     flex_wrap: FlexWrap::Wrap
                     width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_XS)
-                    gap: SPACE_XS
+                    padding: Edges::all(CONTROL_INSET)
+                    gap: CONTROL_INSET
                     background: p.get_muted()
-                    radius: g.get_radius_md()
+                    radius: track_radius
                 }
                 role: A11yRole::TabList
             }
@@ -601,35 +684,28 @@ impl EuvSegmented {
             ctx.append_many(root, tab_nodes.as_slice());
         }
         let handle: SceneHandle = ctx.get_scene().clone();
-        let prev_sel: Cell<usize> = Cell::new(init_sel);
+        let owned_tabs: Vec<NodeId> = tab_nodes.clone();
+        let prev_state: Cell<(usize, ThemeKey)> = Cell::new((init_sel, init_tok.key()));
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_sel: usize = selected.get();
-                let old_sel: usize = prev_sel.replace(next_sel);
-                if old_sel == next_sel {
+                let tok: ThemeTokens = use_live_tokens(base_tokens);
+                let (old_sel, old_key): (usize, ThemeKey) =
+                    prev_state.replace((next_sel, tok.key()));
+                if old_sel == next_sel && old_key == tok.key() {
                     return;
                 }
                 handle.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(&old_node) = tab_nodes.get(old_sel)
-                            && let Some(n) = tree.get_node_mut(old_node)
-                        {
-                            n.get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(COLOR_TRANSPARENT))
-                                .set_border(Border::new(border_w, COLOR_TRANSPARENT))
-                                .set_shadow(None);
-                            tree.mark_dirty(old_node, DIRTY_PAINT);
-                        }
-                        if let Some(&new_node) = tab_nodes.get(next_sel)
-                            && let Some(n) = tree.get_node_mut(new_node)
-                        {
-                            n.get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(active_bg))
-                                .set_border(Border::new(border_w, border_col))
-                                .set_shadow(Some(active_shadow));
-                            tree.mark_dirty(new_node, DIRTY_PAINT);
+                        for (idx, &tab) in tab_nodes.iter().enumerate() {
+                            if let Some(n) = tree.get_node_mut(tab) {
+                                Self::apply_segment_paint(
+                                    n.get_mut_style().get_mut_paint(),
+                                    tok,
+                                    idx == next_sel,
+                                );
+                                tree.mark_dirty(tab, DIRTY_PAINT);
+                            }
                         }
                     },
                     (),
@@ -638,10 +714,45 @@ impl EuvSegmented {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                mark_theme_owned(tree, owned_tabs.as_slice());
                 tree.attach_scope(root, scope);
             },
             (),
         );
         root
+    }
+}
+
+/// Theme-aware paint helpers for `EuvSegmented`.
+impl EuvSegmented {
+    /// Writes active / inactive segment fill, border, and elevation for `tokens` onto `paint`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PaintStyle` - Segment paint to update.
+    /// - `ThemeTokens` - Live theme tokens.
+    /// - `bool` - Whether the segment is selected.
+    pub fn apply_segment_paint(paint: &mut PaintStyle, tokens: ThemeTokens, active: bool) {
+        let p: ThemePalette = tokens.get_palette();
+        let g: ThemeGeometry = tokens.get_geometry();
+        let _: &mut PaintStyle = paint
+            .set_background(Some(if active {
+                p.get_card()
+            } else {
+                COLOR_TRANSPARENT
+            }))
+            .set_border(Border::new(
+                g.get_border_width(),
+                if active {
+                    p.get_border()
+                } else {
+                    COLOR_TRANSPARENT
+                },
+            ))
+            .set_shadow(if active {
+                Some(g.get_shadow_xs())
+            } else {
+                None
+            });
     }
 }
