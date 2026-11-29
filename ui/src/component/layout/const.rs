@@ -1,6 +1,15 @@
 /// Shared logical pixel height for uniform top-bar controls (`mobile_fps_pill`, `desktop_fps_pill`, `menu_btn_node`, and brand badge).
 pub const SHELL_TOPBAR_CONTROL_HEIGHT: f32 = 32.0;
 
+/// Desktop top header bar height in logical pixels when `top_inset == 0.0`.
+pub const SHELL_DESKTOP_HEADER_HEIGHT: f32 = 44.0;
+
+/// Compact clearance in logical pixels between a non-zero top safe-area inset and top-bar controls.
+pub const SHELL_TOPBAR_SAFE_TOP_GAP: f32 = 2.0;
+
+/// Bottom breathing gap in logical pixels below top-bar controls when a non-zero top safe-area inset is active.
+pub const SHELL_TOPBAR_SAFE_BOTTOM_GAP: f32 = 6.0;
+
 /// Fallback single-character brand mark when the app brand title is empty.
 pub(crate) const SHELL_DEFAULT_INITIAL: &str = "E";
 

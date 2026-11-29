@@ -447,7 +447,7 @@ impl EuvNavbar {
                 style: {
                     width: Length::Percent(100.0)
                     height: Length::Px(MOBILE_HEADER_HEIGHT)
-                    padding: Edges::symmetric(SPACE_SM, SPACE_LG)
+                    padding: Edges::symmetric(0.0, SPACE_LG)
                     justify: JustifyContent::SpaceBetween
                     align: AlignItems::Center
                     gap: SPACE_SM

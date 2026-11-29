@@ -2018,6 +2018,8 @@ impl EuvResizable {
                         align: AlignItems::Center
                         background: p.get_muted()
                         cursor: CursorIcon::EwResize
+                        stop_scroll_propagation: true
+                        stop_event_propagation: true
                     }
                     view {
                         style: {

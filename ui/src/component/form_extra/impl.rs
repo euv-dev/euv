@@ -261,13 +261,20 @@ impl EuvNumberInput {
             1
         };
         let Self { min, max, .. } = self;
-        let min_v: i64 = min.unwrap_or(i64::MIN / 2);
-        let max_v: i64 = max.unwrap_or(i64::MAX / 2);
+        let raw_min: i64 = min.unwrap_or(i64::MIN / 2);
+        let raw_max: i64 = max.unwrap_or(i64::MAX / 2);
+        let (min_v, max_v): (i64, i64) = if raw_min <= raw_max {
+            (raw_min, raw_max)
+        } else {
+            (raw_max, raw_min)
+        };
         let on_dec = move |_: &UiEvent| {
-            let _: bool = sig.update(|v: &mut i64| *v = (*v - step_v).clamp(min_v, max_v));
+            let _: bool =
+                sig.update(|v: &mut i64| *v = v.saturating_sub(step_v).clamp(min_v, max_v));
         };
         let on_inc = move |_: &UiEvent| {
-            let _: bool = sig.update(|v: &mut i64| *v = (*v + step_v).clamp(min_v, max_v));
+            let _: bool =
+                sig.update(|v: &mut i64| *v = v.saturating_add(step_v).clamp(min_v, max_v));
         };
         let value_text = move || -> String { sig.get().to_string() };
         view! {
@@ -1511,22 +1518,23 @@ impl EuvTimePicker {
         };
         let on_hour_dec = move |_: &UiEvent| {
             let _: bool = sig.update(|v: &mut (u8, u8)| {
-                v.0 = if v.0 == 0 { 23 } else { v.0 - 1 };
+                let h: u8 = v.0 % 24;
+                v.0 = if h == 0 { 23 } else { h - 1 };
             });
         };
         let on_hour_inc = move |_: &UiEvent| {
             let _: bool = sig.update(|v: &mut (u8, u8)| {
-                v.0 = (v.0 + 1) % 24;
+                v.0 = ((v.0 % 24) + 1) % 24;
             });
         };
         let on_min_dec = move |_: &UiEvent| {
             let _: bool = sig.update(|v: &mut (u8, u8)| {
-                v.1 = (v.1 + 55) % 60;
+                v.1 = ((v.1 % 60) + 55) % 60;
             });
         };
         let on_min_inc = move |_: &UiEvent| {
             let _: bool = sig.update(|v: &mut (u8, u8)| {
-                v.1 = (v.1 + 5) % 60;
+                v.1 = ((v.1 % 60) + 5) % 60;
             });
         };
         let preset_nodes: Vec<NodeId> = TIME_PRESETS

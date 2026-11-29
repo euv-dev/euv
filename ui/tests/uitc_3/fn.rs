@@ -494,7 +494,7 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
     let _: FrameStats = app.step_frame().expect("step wide shell");
     let wide_pad: Edges = pad_sig.get_untracked();
     assert!((wide_pad.get_left() - SPACE_LG).abs() <= 0.5);
-    assert!((wide_pad.get_top() - SPACE_LG).abs() <= 0.5);
+    assert!((wide_pad.get_top() - SPACE_MD).abs() <= 0.5);
     let (fluid_w, capped_w): (f32, f32) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let fw: f32 = tree
@@ -520,7 +520,7 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
     let _: FrameStats = app.step_frame().expect("step compact shell");
     let compact_pad: Edges = pad_sig.get_untracked();
     assert!((compact_pad.get_left() - SPACE_MD).abs() <= 0.5);
-    assert!((compact_pad.get_top() - SPACE_MD).abs() <= 0.5);
+    assert!((compact_pad.get_top() - SPACE_SM).abs() <= 0.5);
     let checked_controls: usize = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut count: usize = 0;

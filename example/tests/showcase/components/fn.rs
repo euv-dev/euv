@@ -250,3 +250,46 @@ fn lab_page_omits_ai_bridge_and_persists_architecture_rtl_and_counter() {
         cnt_before + 1
     );
 }
+
+#[test]
+fn lab_page_bind_children_rebuilds_use_live_theme_after_mode_switch() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    navigate_and_settle(&mut app, &state, ROUTE_LAB);
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    let active_tok: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let expected_fg: Color = active_tok.get_palette().get_foreground();
+    let _: bool = state
+        .get_lab_block_scroll_chain()
+        .update(|v: &mut bool| *v = !*v);
+    let _: bool = state.get_lab_rtl_mode().update(|v: &mut bool| *v = !*v);
+    let _: FrameStats = app.step_frame().unwrap();
+    let (nested_fg, dir_fg): (Option<Color>, Option<Color>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_nested: Option<Color> = None;
+            let mut found_dir: Option<Color> = None;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let NodeKind::Text(t) = n.get_kind() {
+                    if t.starts_with("Nested Scroll Row #1") {
+                        found_nested = Some(n.style_ref().get_text().get_color());
+                    } else if t.starts_with("Direction preview (") {
+                        found_dir = Some(n.style_ref().get_text().get_color());
+                    }
+                }
+            }
+            (found_nested, found_dir)
+        },
+        (None, None),
+    );
+    assert_eq!(nested_fg, Some(expected_fg));
+    assert_eq!(dir_fg, Some(expected_fg));
+}

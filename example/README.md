@@ -4,7 +4,7 @@
 
 <img src="https://devhub.vip/pages/docs/img/euv.png" alt="Euv-example logo" height="160">
 
-**15-Route Cross-Platform Reference Showcase & Interactive Stress Lab**
+**22-Route Modular Cross-Platform Reference Showcase & Interactive Stress Lab**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-example)](https://crates.io/crates/euv-example)
 [![Crates.io Downloads](https://flat.badgen.net/crates/d/euv-example)](https://crates.io/crates/euv-example)
@@ -21,12 +21,12 @@
 
 ## Overview
 
-Full cross-platform reference showcase for `euv` + `euv-ui`, featuring lazy route-scoped boot, `EuvAppShell::auto_hide_chrome_on_scroll` + reactive topbar theming, zero-drift `EuvBottomNav`, home module directory, horizontal swipe routing, live navbar FPS telemetry, gesture-draggable drawers & sheets, 20+ series `EuvEChart` gallery, 11-family vector Mermaid & VS Code Eva Light/Dark Bold Markdown Studio (`EuvCodeBlockSizeMode::AutoExpand`), BVH4/BVH8 SIMD interpolated 2D physics & pooled 3D ray-traced sandbox, real GIF89a/MP4 Media Studio, Dynamic WASM OTA, and an interactive Stress Lab. Continuously deployed to `euv-dev/euv` GitHub Pages via `.github/workflows/pages.yml` (`dist/web` with SHA-256 `euv-release.json` verification).
+Full 22-route modular cross-platform reference showcase for `euv` + `euv-ui`, featuring lazy route-scoped boot, `EuvAppShell` (`SHELL_TOPBAR_CONTROL_HEIGHT = 32.0`, `auto_hide_chrome_on_scroll`, reactive topbar theming), equal-inset zero-drift `EuvBottomNav`, home module directory, horizontal swipe routing, live navbar FPS telemetry, symmetric close motion & gesture-draggable drawers & sheets, 20+ series `EuvEChart` gallery, 11-family vector Mermaid & VS Code Eva Light/Dark Bold Markdown Studio (`EuvCodeBlockSizeMode::AutoExpand`), BVH4/BVH8 SIMD interpolated 2D physics & pooled 3D ray-traced sandbox, SI PBF `GyroLiquidGameScene` (`/water` with fullscreen & 6-DOF `DeviceMotionSample`), real GIF89a/MP4 Media Studio, Dynamic WASM OTA, and an interactive Stress Lab. Continuously deployed to `euv-dev/euv` GitHub Pages via `.github/workflows/pages.yml` (`dist/web` with SHA-256 `euv-release.json` verification).
 
 ## Responsibilities & Module Layout
 
 - `app` — Multi-platform bootstrap across all 13 `PlatformKind` targets, responsive shell, bottom navigation, and system-back double-tap exit guard
-- `pages`, `charts`, `stress` & `state` — Lazy `PageRetention::Freeze` showcase pages with route-scoped state initialization, double-buffered 2D/3D snapshot interpolation, `RenderBufferPool`/`GpuCompositeTarget`, real GIF89a/MP4 decoding, OTA, and Stress Lab
+- `pages`, `charts`, `stress` & `state` — 22 modular lazy `PageRetention::Freeze` showcase routes (`SHOWCASE_ROUTES`) with route-scoped state initialization, double-buffered 2D/3D snapshot interpolation, SI PBF `GyroLiquidGameScene` (`/water` + 6-DOF motion), `RenderBufferPool`/`GpuCompositeTarget`, real GIF89a/MP4 decoding, OTA, and Stress Lab
 - `scripts/build/build-*.sh` & `.github/workflows/pages.yml` — Zero-JS WebAssembly (plus GitHub Pages deployment), Android/Wear OS, iOS, HarmonyOS, Wearable, MiniApp, QuickApp, and 17-theme variant packaging
 
 ## Installation & Usage

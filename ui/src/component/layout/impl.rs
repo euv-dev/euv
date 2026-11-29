@@ -1070,7 +1070,7 @@ impl EuvAppShell {
                                 node_ref: desktop_top_bar
                                 style: {
                                     width: Length::Percent(100.0)
-                                    height: Length::Px(52.0)
+                                    height: Length::Px(SHELL_DESKTOP_HEADER_HEIGHT)
                                     justify: JustifyContent::SpaceBetween
                                     align: AlignItems::Center
                                     padding: Edges::symmetric(0.0, SPACE_XL)
@@ -1273,6 +1273,12 @@ impl EuvAppShell {
         let h_down: SceneHandle = ctx.get_scene().clone();
         ctx.on_pointer_down(drawer_grabber, move |ev: &UiEvent| {
             if let UiEventKind::PointerDown(pt) = ev.get_kind() {
+                h_down.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.cancel_subtree_transitions(drawer_panel);
+                    },
+                    (),
+                );
                 let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
                 let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
                 let cur_w: f32 = h_down
@@ -1285,6 +1291,10 @@ impl EuvAppShell {
                 d_down_w.set(cur_w);
                 d_down_moved.set(false);
             }
+        });
+        let d_scrim_moved: Rc<Cell<bool>> = drawer_drag_moved.clone();
+        ctx.on_pointer_down(drawer_portal, move |_: &UiEvent| {
+            d_scrim_moved.set(false);
         });
         for target_node in [drawer_grabber, drawer_panel, drawer_portal].into_iter() {
             let h_move: SceneHandle = ctx.get_scene().clone();
@@ -1357,12 +1367,35 @@ impl EuvAppShell {
                 };
                 h_up.with_write(
                     |tree: &mut SceneTree| {
+                        let cur_tx: f32 = tree
+                            .get_node(drawer_panel)
+                            .map(|n: &SceneNode| {
+                                n.style_ref().get_paint().get_transform().get_translate_x()
+                            })
+                            .unwrap_or(0.0);
+                        tree.cancel_subtree_transitions(drawer_panel);
                         if let Some(n) = tree.get_node_mut(drawer_panel) {
                             let st: &mut Style = n.get_mut_style();
                             st.get_mut_layout().set_width(Length::Px(target_w));
-                            st.get_mut_paint().set_transform(Transform2D::default());
+                            if cur_tx.abs() <= 0.5 {
+                                st.get_mut_paint().set_transform(Transform2D::default());
+                            }
                             let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(drawer_panel, layout_dirty | DIRTY_PAINT);
+                        }
+                        if cur_tx.abs() > 0.5 {
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    drawer_panel,
+                                    Point::new(cur_tx, 0.0),
+                                    Point::default(),
+                                    1.0,
+                                    1.0,
+                                    0.18,
+                                    false,
+                                )
+                                .with_easing(Easing::EaseOutQuint),
+                            );
                         }
                     },
                     (),
@@ -1544,7 +1577,24 @@ impl EuvAppShell {
                 let right_inset: f32 = safe.get_right();
                 let vp_w: f32 = vp.get_width().max(240.0);
                 let vp_h: f32 = vp.get_height().max(240.0);
-                let header_h: f32 = MOBILE_HEADER_HEIGHT + top_inset;
+                let safe_bar_content_h: f32 = SHELL_TOPBAR_CONTROL_HEIGHT
+                    + SHELL_TOPBAR_SAFE_TOP_GAP
+                    + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
+                let header_h: f32 = if top_inset > 0.0 {
+                    top_inset + safe_bar_content_h
+                } else {
+                    MOBILE_HEADER_HEIGHT
+                };
+                let bar_pad_top: f32 = if top_inset > 0.0 {
+                    top_inset + SHELL_TOPBAR_SAFE_TOP_GAP
+                } else {
+                    0.0
+                };
+                let bar_pad_bottom: f32 = if top_inset > 0.0 {
+                    SHELL_TOPBAR_SAFE_BOTTOM_GAP
+                } else {
+                    0.0
+                };
                 let float_gap: f32 = if bp.is_compact() {
                     SHELL_BOTTOM_NAV_FLOAT_COMPACT
                 } else {
@@ -1561,7 +1611,11 @@ impl EuvAppShell {
                 let dock_w: f32 =
                     (usable_w - side_margin * 2.0).clamp(min_dock_w, SHELL_BOTTOM_NAV_MAX_WIDTH);
                 let dock_left: f32 = left_inset + ((usable_w - dock_w) * 0.5).max(8.0);
-                let desktop_bar_h: f32 = 52.0 + top_inset;
+                let desktop_bar_h: f32 = if top_inset > 0.0 {
+                    top_inset + safe_bar_content_h
+                } else {
+                    SHELL_DESKTOP_HEADER_HEIGHT
+                };
                 let top_reclaimed: bool = is_fullscreen || is_chrome_hidden;
                 let body_h: f32 = if top_reclaimed {
                     vp_h
@@ -1626,9 +1680,9 @@ impl EuvAppShell {
                                 .set_display(Display::Flex)
                                 .set_height(Length::Px(header_h))
                                 .set_padding(Edges::new(
-                                    top_inset,
+                                    bar_pad_top,
                                     SPACE_MD + right_inset,
-                                    0.0,
+                                    bar_pad_bottom,
                                     SPACE_MD + left_inset,
                                 ));
                             tree.mark_dirty(top_bar, mask_all);
@@ -1646,9 +1700,9 @@ impl EuvAppShell {
                                 .set_display(Display::Flex)
                                 .set_height(Length::Px(desktop_bar_h))
                                 .set_padding(Edges::new(
-                                    top_inset,
+                                    bar_pad_top,
                                     bar_pad + right_inset,
-                                    0.0,
+                                    bar_pad_bottom,
                                     bar_pad,
                                 ));
                             tree.mark_dirty(desktop_top_bar, mask_all);
@@ -1886,12 +1940,17 @@ impl EuvAppShell {
                             tree.mark_dirty(nav_divider, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(nav_rail) {
+                            let rail_top_pad: f32 = if top_inset > 0.0 {
+                                SPACE_SM + top_inset
+                            } else {
+                                SPACE_MD
+                            };
                             n.get_mut_style()
                                 .get_mut_layout()
                                 .set_display(desktop_disp)
                                 .set_width(Length::Px(nav_w))
                                 .set_padding(Edges::new(
-                                    nav_pad + top_inset,
+                                    rail_top_pad,
                                     nav_pad,
                                     nav_pad + bottom_inset,
                                     nav_pad + left_inset,
@@ -1899,6 +1958,7 @@ impl EuvAppShell {
                             tree.mark_dirty(nav_rail, mask_all);
                         }
                         let main_pad: f32 = if bp.is_compact() { SPACE_MD } else { SPACE_LG };
+                        let page_top_pad: f32 = if bp.is_compact() { SPACE_SM } else { SPACE_MD };
                         let main_bottom_pad: f32 =
                             if has_bottom_nav && !is_fullscreen && !is_chrome_hidden {
                                 main_pad + SHELL_BOTTOM_NAV_HEIGHT + dock_bottom + 12.0
@@ -1906,7 +1966,7 @@ impl EuvAppShell {
                                 main_pad + bottom_inset
                             };
                         let page_edges: Edges = Edges::new(
-                            main_pad,
+                            page_top_pad,
                             main_pad + right_inset,
                             main_bottom_pad,
                             main_pad + left_inset,
@@ -2056,8 +2116,13 @@ impl EuvAppShell {
                             }
                         }
                         if let Some(n) = tree.get_node_mut(drawer_scroll) {
+                            let drawer_top_pad: f32 = if top_inset > 0.0 {
+                                SPACE_SM + top_inset
+                            } else {
+                                SPACE_MD
+                            };
                             n.get_mut_style().get_mut_layout().set_padding(Edges::new(
-                                SPACE_LG + top_inset,
+                                drawer_top_pad,
                                 SPACE_SM,
                                 SPACE_LG + bottom_inset,
                                 SPACE_LG + left_inset,
