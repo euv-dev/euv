@@ -122,3 +122,43 @@ pub(crate) const MEDIA_VIDEO_CAPTIONS: [&str; 4] = [
 ];
 pub(crate) const SAMPLE_OBJ_MONUMENT: &str = "o CyberObelisk\nv -1.4 0.0 -1.4\nv 1.4 0.0 -1.4\nv 1.4 0.0 1.4\nv -1.4 0.0 1.4\nv 0.0 7.5 0.0\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5\nf 1 4 3 2\n";
 pub(crate) const SAMPLE_GLTF_TOWER: &str = r#"{"asset":{"version":"2.0","generator":"euv-gltf-tower"},"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.12,0.86,0.98,1.0],"metallicFactor":0.85,"roughnessFactor":0.12}}],"meshes":[{"name":"PrismBeacon","primitives":[{"extras":{"positions":[-1.2,0.0,-1.2,1.2,0.0,-1.2,1.2,0.0,1.2,-1.2,0.0,1.2,-0.8,5.8,-0.8,0.8,5.8,-0.8,0.8,5.8,0.8,-0.8,5.8,0.8],"indices":[0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7,4,5,6,4,6,7]}}]}]}"#;
+pub(crate) const DEFAULT_BIO_TEXT: &str = "Zero-WebView native Rust UI";
+pub(crate) const DEFAULT_CAMERA_PERM: &str = "NotDetermined";
+pub(crate) const DEFAULT_PROTOCOL_STATUS: &str = "Unregistered";
+pub(crate) const DEFAULT_ENGINE3D_STATUS: &str =
+    "Ready: Cinematic + RT Full GI active — import .OBJ or .glTF live";
+pub(crate) const STATUS_ENGINE3D_LOADING: &str =
+    "Initializing Vice Boulevard 3D City & BVH (background worker)...";
+pub(crate) const DEFAULT_DYNAMIC_ACTION_LOG: &str = "None yet";
+pub(crate) const DEFAULT_OTP_CODE: &str = "202642";
+pub(crate) const DEFAULT_MEDIA_LINK_LOG: &str = "Click any native HTML link below";
+pub(crate) const DEFAULT_SYS_NOTIF_TITLE: &str = "Euv System Ready";
+pub(crate) const DEFAULT_SYS_NOTIF_BODY: &str =
+    "Native notification bus active across all 7 targets";
+pub(crate) const DEFAULT_INPUT_GROUP_VAL: &str = "showcase";
+pub(crate) const DEFAULT_WASM_STATUS: &str =
+    "Ready: test partial/global .wasm download, cache, retry, traps & rollback";
+pub(crate) const STATUS_WASM_LOADING: &str = "Preparing dynamic .wasm OTA bundles on worker...";
+pub(crate) const DEFAULT_LIFECYCLE_BOOT: &str = "Booting lazy Freeze router...";
+pub(crate) const DEFAULT_MD_COPY_LOG: &str = "Tap Copy on any Eva code block";
+pub(crate) const DEFAULT_MD_LINK_LOG: &str = "Tap any Markdown hyperlink below";
+pub(crate) const DEFAULT_SYS_EVENT_LOG: &str =
+    "Listening for normalized SystemEvent hooks (Appear / Disappear / Foreground / Background)";
+pub(crate) const HUD_3D_LOADING_TITLE: &str =
+    "Loading Vice Boulevard 3D City & BVH on background worker...";
+pub(crate) const WASM_TITLE_PARTIAL_V2: &str = "Hot-Swapped Partial WASM Widget v2";
+pub(crate) const WASM_TITLE_GLOBAL_V1: &str = "Global Dynamic WASM App Shell v1";
+pub(crate) const WASM_TITLE_GLOBAL_V2: &str = "Global Dynamic WASM App Shell v2";
+pub(crate) const WASM_ETAG_P1: &str = "etag-p-v1";
+pub(crate) const WASM_ETAG_P2: &str = "etag-p-v2";
+pub(crate) const WASM_ETAG_G1: &str = "etag-g-v1";
+pub(crate) const WASM_ETAG_G2: &str = "etag-g-v2";
+pub(crate) const WASM_ETAG_RETRY: &str = "etag-retry";
+pub(crate) const WASM_ETAG_500: &str = "etag-500";
+pub(crate) const WASM_ETAG_CORRUPT: &str = "etag-corrupt";
+pub(crate) const WASM_ETAG_TAMPER: &str = "etag-tamper";
+pub(crate) const WASM_ETAG_ABI: &str = "etag-abi";
+pub(crate) const WASM_ETAG_NOEXP: &str = "etag-noexp";
+pub(crate) const WASM_ETAG_FUEL: &str = "etag-fuel";
+pub(crate) const WASM_ETAG_TRAP: &str = "etag-trap";
+pub(crate) const WASM_ETAG_BIG: &str = "etag-big";

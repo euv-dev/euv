@@ -370,10 +370,64 @@ pub struct App {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) monotonic_clock_ns: u64,
+    /// Persistent per-frame scratch buffers reused across `step_frame` and input dispatch for zero steady-state heap allocations.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) frame_arena: AppFrameArena,
+    /// Fixed 4-sample monotonic input timestamp ring `(ts_ns, x, y)` for phase-aligned resampling toward `target_present_time_ns`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) input_resample_ring: [(u64, f32, f32); 4],
+    /// Next write index into `input_resample_ring` in `0..4`.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) input_resample_head: usize,
+    /// Number of valid monotonic samples currently stored in `input_resample_ring` (`0..=4`).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) input_resample_len: usize,
+    /// Monotonic timestamp in nanoseconds of the previous scroll event for precision-trackpad vs discrete-wheel classification.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_scroll_ts_ns: u64,
+}
+
+/// Persistent reusable scratch vectors owned by `App` so steady-state frames allocate zero heap buffers.
+#[derive(CustomDebug, Default)]
+pub(crate) struct AppFrameArena {
+    /// Reusable visible portal `(is_dirty, screen_bounds)` scratch list.
+    pub(crate) visible_portals: Vec<(bool, Rect)>,
+    /// Reusable active game viewport dirty rect scratch list.
+    pub(crate) game_damage_rects: Vec<Rect>,
+    /// Reusable active `GameEngineHost` index scratch list.
+    pub(crate) active_host_indices: Vec<usize>,
+    /// Reusable clipped scroll container `(node_id, old_bounds)` list whose `DIRTY_SUBTREE_LAYOUT` bit is temporarily stashed during paint-damage collection.
+    pub(crate) stashed_scroll_nodes: Vec<(NodeId, Rect)>,
+    /// Reusable UI event callback queue avoiding per-pointer-move and per-scroll `Vec` allocations.
+    #[debug(skip)]
+    pub(crate) callbacks: Vec<(UiEventHandler, UiEvent)>,
+}
+
+/// Per-node scroll-chain evaluation step separating standard scroll, virtual scroll, parent traversal, and chaining blocks.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ScrollStepOutcome {
+    /// Standard scroll update `(next_offset, consumed_x, consumed_y)`.
+    pub(crate) std_update: Option<(Point, f32, f32)>,
+    /// Virtual scroll update `(next_virtual_y, total_virtual_h, consumed_y)`.
+    pub(crate) virtual_update: Option<(f32, f32, f32)>,
+    /// True when `next_parent_id` holds a valid ancestor along the scroll chain.
+    pub(crate) has_next_parent: bool,
+    /// Next ancestor node handle along the scroll chain when `has_next_parent` is `true`.
+    pub(crate) next_parent_id: NodeId,
+    /// True when this node blocks scroll chaining to outer ancestors.
+    pub(crate) blocks_scroll: bool,
 }
 
 /// Fused single-borrow pre-tick snapshot collected at the start of `App::step_frame`.
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FramePreTick {
     /// Whether a live `NodeKind::Input` currently holds keyboard focus.
     pub(crate) has_focused_input: bool,
@@ -383,12 +437,6 @@ pub(crate) struct FramePreTick {
     pub(crate) ime_node_id: NodeId,
     /// Screen-space logical bounds of `ime_node_id`.
     pub(crate) ime_rect: Rect,
-    /// Dirty viewport rectangles reported by active `GameEngineHost` instances.
-    pub(crate) game_damage_rects: Vec<Rect>,
-    /// Visible top-layer portals `(is_dirty, screen_bounds)` collected from `SceneTree::portal_nodes()`.
-    pub(crate) visible_portals: Vec<(bool, Rect)>,
-    /// Indices into `App::game_hosts` that are actively rendering this frame.
-    pub(crate) active_host_indices: Vec<usize>,
     /// Resolved frame animation timestep in seconds.
     pub(crate) step_dt: f32,
     /// Whether one or more `NodeTransition`s ticked inside the fused borrow.

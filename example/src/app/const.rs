@@ -199,3 +199,16 @@ pub(crate) const WEB_PROP_HEIGHT: &str = "height";
 /// Minimum logical pixel viewport contraction treated as an active browser soft keyboard.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEYBOARD_MIN_DELTA_PX: f32 = 80.0;
+/// JS parameter list for attaching a `ResizeObserver` onto the showcase `<canvas>`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_ATTACH_RESIZE_ARGS: &str = "el,cb";
+/// JS body attaching a browser `ResizeObserver` to update cached canvas metrics without per-rAF reflows.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str =
+    "if(typeof ResizeObserver!=='undefined'){new ResizeObserver(function(){cb();}).observe(el);}";
+/// JS parameter list for installing a self-rearming `devicePixelRatio` media-query watcher.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_WATCH_DPR_ARGS: &str = "cb";
+/// JS body listening for `devicePixelRatio` transitions via `matchMedia` without per-rAF allocations.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "if(typeof matchMedia==='function'){var w=function(){var q='(resolution: '+window.devicePixelRatio+'dppx)';var m=matchMedia(q);var on=function(){cb();w();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};w();}";

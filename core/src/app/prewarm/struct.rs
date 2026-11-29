@@ -1,6 +1,6 @@
 use super::*;
 
-/// Context signature binding pre-warmed route artifacts to resource version, theme, and display DPR.
+/// Context signature binding pre-warmed route artifacts to resource version, theme, display DPR, and locale.
 #[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, PartialEq)]
 pub struct PrewarmContextKey {
     /// Active application/bundle resource version.
@@ -12,6 +12,9 @@ pub struct PrewarmContextKey {
     /// IEEE-754 bits of the active display scale factor.
     #[get(type(copy))]
     pub(crate) dpr_bits: u32,
+    /// Deterministic 64-bit hash of the active BCP-47 locale (`0` when locale-agnostic).
+    #[get(type(copy))]
+    pub(crate) locale_hash: u64,
 }
 
 /// Bounded speculative task queued to pre-warm a target route without competing with foreground frames.
@@ -22,7 +25,7 @@ pub struct RoutePrewarmTask {
     /// Pre-warm phase kind (`TextShaping`, `GlyphRaster`, `ImageDecode`, `PipelineWarmup`).
     #[get(type(copy))]
     pub(crate) kind: PrewarmWorkKind,
-    /// Context key `(version, theme, DPR)` this task was scheduled against.
+    /// Context key `(version, theme, DPR, locale)` this task was scheduled against.
     #[get(type(copy))]
     pub(crate) context: PrewarmContextKey,
     /// Estimated memory/upload footprint in bytes.
@@ -34,6 +37,8 @@ pub struct RoutePrewarmTask {
     /// Lower values execute earlier (`0` = highest pre-warm priority).
     #[get(type(copy))]
     pub(crate) priority: u8,
+    /// Optional representative label text warmed into the font shaping cache during idle pre-warm slices.
+    pub(crate) sample_text: String,
 }
 
 /// Completed route pre-warm artifact retained under bounded memory until consumed or invalidated.
@@ -110,4 +115,24 @@ pub struct RoutePrewarmer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) budget_deferrals: u64,
+    /// True when recent user input or navigation preempted speculative pre-warming until the next quiet frame.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) preempted_until_idle: bool,
+    /// Cumulative post-Frame-1 idle pre-warm slices executed without competing against foreground work.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) idle_slices_executed: u64,
+}
+
+/// Non-blocking cross-platform background worker handle committing computed payloads onto the UI thread without stalling frames.
+#[derive(CustomDebug)]
+pub struct BackgroundTask<T> {
+    /// Lock-free readiness flag flipped to `true` once the background worker stores its payload.
+    pub(crate) ready: Arc<AtomicBool>,
+    /// Shared payload slot populated by the background worker (or synchronously on `wasm32`).
+    #[debug(skip)]
+    pub(crate) slot: Arc<Mutex<Option<T>>>,
 }

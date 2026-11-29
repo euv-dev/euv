@@ -14,7 +14,7 @@ pub struct OverlayStackEntry {
     /// Closure invoked to close this overlay cleanly.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) on_dismiss: OverlayDismissCallback,
+    pub(crate) on_dismiss: Rc<RefCell<dyn FnMut()>>,
 }
 
 /// Unified LIFO overlay stack manager coordinating modal, drawer, sheet, alert dialog, and popover dismissal on system Back / Escape.

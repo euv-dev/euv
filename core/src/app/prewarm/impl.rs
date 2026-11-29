@@ -2,6 +2,28 @@ use super::*;
 
 /// Constructor helpers for `PrewarmContextKey`.
 impl PrewarmContextKey {
+    /// Computes a deterministic 64-bit FNV-1a digest over a BCP-47 locale string (`0` for empty).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - BCP-47 locale tag.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Locale hash digest (`0` when `locale` is empty).
+    #[must_use]
+    pub fn hash_locale(locale: &str) -> u64 {
+        if locale.is_empty() {
+            return 0;
+        }
+        let mut h: u64 = FNV1A_OFFSET_BASIS;
+        for &b in locale.as_bytes().iter() {
+            h ^= b as u64;
+            h = h.wrapping_mul(FNV1A_PRIME);
+        }
+        if h == 0 { 1 } else { h }
+    }
+
     /// Creates a normalized `PrewarmContextKey` binding `resource_version`, `theme_mode`, and display `dpr`.
     ///
     /// # Arguments
@@ -19,7 +41,51 @@ impl PrewarmContextKey {
             resource_version,
             theme_mode,
             dpr_bits: dpr.max(0.5).to_bits(),
+            locale_hash: 0,
         }
+    }
+
+    /// Creates a normalized `PrewarmContextKey` binding `resource_version`, `theme_mode`, `dpr`, and `locale`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Application or bundle resource version.
+    /// - `ThemeMode` - Active light or dark theme mode.
+    /// - `f32` - Active display scale factor.
+    /// - `&str` - Active BCP-47 locale tag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Normalized full context key.
+    #[must_use]
+    pub fn from_full_context(
+        resource_version: u64,
+        theme_mode: ThemeMode,
+        dpr: f32,
+        locale: &str,
+    ) -> Self {
+        Self {
+            resource_version,
+            theme_mode,
+            dpr_bits: dpr.max(0.5).to_bits(),
+            locale_hash: Self::hash_locale(locale),
+        }
+    }
+
+    /// Returns a copy of this context key updated with the hashed `locale` tag.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base context key.
+    /// - `&str` - Active BCP-47 locale tag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated context key bound to `locale`.
+    #[must_use]
+    pub fn with_locale(mut self, locale: &str) -> Self {
+        self.set_locale_hash(Self::hash_locale(locale));
+        self
     }
 }
 
@@ -31,7 +97,7 @@ impl RoutePrewarmTask {
     ///
     /// - `String` - Target route key.
     /// - `PrewarmWorkKind` - Pre-warm phase kind.
-    /// - `PrewarmContextKey` - Active context signature `(version, theme, DPR)`.
+    /// - `PrewarmContextKey` - Active context signature `(version, theme, DPR, locale)`.
     /// - `usize` - Estimated memory/upload footprint in bytes.
     /// - `u64` - Estimated execution cost in microseconds.
     ///
@@ -53,6 +119,7 @@ impl RoutePrewarmTask {
             estimated_bytes,
             estimated_us: estimated_us.max(1),
             priority: 1,
+            sample_text: String::new(),
         }
     }
 
@@ -69,6 +136,22 @@ impl RoutePrewarmTask {
     #[must_use]
     pub fn with_priority(mut self, priority: u8) -> Self {
         self.set_priority(priority);
+        self
+    }
+
+    /// Attaches representative route text so idle `TextShaping`/`GlyphRaster` slices warm the shared shaping cache.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base task descriptor.
+    /// - `String` - Sample route heading or copy to warm.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated task descriptor.
+    #[must_use]
+    pub fn with_sample_text(mut self, sample_text: String) -> Self {
+        self.set_sample_text(sample_text);
         self
     }
 }
@@ -123,7 +206,78 @@ impl RoutePrewarmer {
             cancelled_tasks: 0,
             invalidated_artifacts: 0,
             budget_deferrals: 0,
+            preempted_until_idle: false,
+            idle_slices_executed: 0,
         }
+    }
+
+    /// Preempts speculative route pre-warming immediately when user input or navigation begins.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable route pre-warmer.
+    pub fn preempt(&mut self) {
+        let Self {
+            preempted_until_idle,
+            ..
+        } = self;
+        *preempted_until_idle = true;
+    }
+
+    /// Executes real time-sliced post-Frame-1 idle pre-warming strictly within `<= 500 us` and yields immediately on input or navigation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable route pre-warmer.
+    /// - `PrewarmContextKey` - Currently active `(version, theme, DPR, locale)` context.
+    /// - `u64` - Foreground frame CPU duration already spent in microseconds.
+    /// - `bool` - True when user input, scrolling, or navigation occurred on this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of pre-warm tasks completed during this idle slice.
+    pub fn step_idle_post_frame1(
+        &mut self,
+        active_context: PrewarmContextKey,
+        frame_work_us: u64,
+        had_input_or_nav: bool,
+    ) -> usize {
+        if had_input_or_nav {
+            self.preempt();
+            return 0;
+        }
+        if !self.get_enabled() || self.get_pending().is_empty() {
+            let Self {
+                preempted_until_idle,
+                ..
+            } = self;
+            *preempted_until_idle = false;
+            return 0;
+        }
+        if self.get_preempted_until_idle() {
+            let Self {
+                preempted_until_idle,
+                ..
+            } = self;
+            *preempted_until_idle = false;
+            return 0;
+        }
+        let max_slice_us: u64 = self
+            .get_default_step_budget_us()
+            .min(PREWARM_DEFAULT_STEP_BUDGET_US);
+        let remaining_us: u64 = max_slice_us.saturating_sub(frame_work_us);
+        if remaining_us == 0 {
+            return 0;
+        }
+        let done: usize = self.step_budgeted(active_context, remaining_us);
+        if done > 0 {
+            let Self {
+                idle_slices_executed,
+                ..
+            } = self;
+            *idle_slices_executed = idle_slices_executed.saturating_add(1);
+        }
+        done
     }
 
     /// Enqueues `task` if pre-warming is enabled, context matches, queue has capacity, and no duplicate `(route, kind)` exists.
@@ -298,7 +452,17 @@ impl RoutePrewarmer {
         let mut spent_us: u64 = 0;
         let mut spent_bytes: usize = 0;
         let mut completed: usize = 0;
+        #[cfg(not(target_arch = "wasm32"))]
+        let slice_start: Instant = Instant::now();
         while !self.get_pending().is_empty() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if completed > 0 && (slice_start.elapsed().as_micros() as u64) >= max_us {
+                let Self {
+                    budget_deferrals, ..
+                } = self;
+                *budget_deferrals = budget_deferrals.saturating_add(1);
+                break;
+            }
             let next_us: u64 = self.get_pending()[0].get_estimated_us();
             let next_bytes: usize = self.get_pending()[0].get_estimated_bytes();
             let over_time: bool = spent_us.saturating_add(next_us) > max_us;
@@ -324,6 +488,24 @@ impl RoutePrewarmer {
                 } = self;
                 *cancelled_tasks = cancelled_tasks.saturating_add(1);
                 continue;
+            }
+            if !task.get_sample_text().is_empty()
+                && matches!(
+                    task.get_kind(),
+                    PrewarmWorkKind::TextShaping | PrewarmWorkKind::GlyphRaster
+                )
+            {
+                let dpr: f32 = f32::from_bits(active_context.get_dpr_bits()).max(0.5);
+                let warm_style: TextStyle = TextStyle::default();
+                let phys_px: f32 = (warm_style.get_font_size() * dpr).max(8.0);
+                for ch in task.get_sample_text().chars().take(32) {
+                    if task.get_kind() == PrewarmWorkKind::GlyphRaster {
+                        let key: GlyphKey = GlyphKey::from_text_style(ch, phys_px, warm_style);
+                        let _: RasterizedGlyph = rasterize_glyph(key);
+                    } else {
+                        let _: f32 = measure_char_advance(ch, warm_style);
+                    }
+                }
             }
             let task_bytes: usize = task.get_estimated_bytes();
             let Self {
@@ -396,5 +578,141 @@ impl RoutePrewarmer {
             return None;
         }
         Some(artifact)
+    }
+}
+
+/// Cheap `Arc`-backed cloning for `BackgroundTask<T>` regardless of whether `T: Clone`.
+impl<T> Clone for BackgroundTask<T> {
+    /// Clones the shared task handle referencing the same completion flag and result slot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Existing background task handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Shared handle pointing to the same worker result.
+    fn clone(&self) -> Self {
+        let Self { ready, slot } = self;
+        Self {
+            ready: Arc::clone(ready),
+            slot: Arc::clone(slot),
+        }
+    }
+}
+
+/// Non-blocking task spawning and lock-free completion polling for `BackgroundTask<T>`.
+impl<T> BackgroundTask<T> {
+    /// Wraps an already-computed value in an immediately ready `BackgroundTask<T>` with zero thread spawn.
+    ///
+    /// # Arguments
+    ///
+    /// - `T` - Precomputed payload ready for immediate consumption.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Immediately ready task handle.
+    #[must_use]
+    pub fn ready(value: T) -> Self {
+        Self {
+            ready: Arc::new(AtomicBool::new(true)),
+            slot: Arc::new(Mutex::new(Some(value))),
+        }
+    }
+
+    /// Executes `work` on a background OS thread on native targets, or lazily inline on `wasm32`.
+    ///
+    /// # Arguments
+    ///
+    /// - `F` - Closure producing the background payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Non-blocking handle polled via `is_ready` / `try_take`.
+    #[must_use]
+    pub fn spawn<F>(work: F) -> Self
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ready: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            let slot: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
+            let ready_bg: Arc<AtomicBool> = Arc::clone(&ready);
+            let slot_bg: Arc<Mutex<Option<T>>> = Arc::clone(&slot);
+            let spawn_res: io::Result<JoinHandle<()>> = Builder::new()
+                .name(PREWARM_BG_THREAD_NAME.to_string())
+                .spawn(move || {
+                    let value: T = work();
+                    if let Ok(mut guard) = slot_bg.lock() {
+                        *guard = Some(value);
+                    }
+                    ready_bg.store(true, Ordering::Release);
+                });
+            if spawn_res.is_err() {
+                ready.store(true, Ordering::Release);
+            }
+            Self { ready, slot }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let value: T = work();
+            Self::ready(value)
+        }
+    }
+
+    /// Returns `true` when the background computation has finished (single lock-free atomic load).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Task handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if the payload is ready to take.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        let Self { ready, .. } = self;
+        ready.load(Ordering::Acquire)
+    }
+
+    /// Attempts to take the completed payload without blocking the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Task handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<T>` - Completed payload once ready, or `None` if still running or already consumed.
+    #[must_use]
+    pub fn try_take(&self) -> Option<T> {
+        if !self.is_ready() {
+            return None;
+        }
+        let Self { slot, .. } = self;
+        match slot.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(_) => None,
+        }
+    }
+
+    /// Waits briefly until the background worker finishes and returns its payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Task handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<T>` - Completed payload, or `None` if already consumed.
+    #[must_use]
+    pub fn take_blocking(&self) -> Option<T> {
+        #[cfg(not(target_arch = "wasm32"))]
+        while !self.is_ready() {
+            sleep(Duration::from_micros(250));
+        }
+        self.try_take()
     }
 }

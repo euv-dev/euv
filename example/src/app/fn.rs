@@ -39,6 +39,90 @@ pub fn create_showcase_app_default(headless: bool) -> Result<(App, ShowcaseState
     create_showcase_app(headless, RenderMode::Auto)
 }
 
+/// Maps an active `PlatformKind` to its selector index in the `/window` platform matrix.
+///
+/// # Arguments
+///
+/// - `PlatformKind` - Active host platform kind.
+///
+/// # Returns
+///
+/// - `usize` - Index in `0..7`.
+fn host_platform_matrix_index(platform: PlatformKind) -> usize {
+    match platform {
+        PlatformKind::Ios => 0,
+        PlatformKind::IpadOs => 1,
+        PlatformKind::Android | PlatformKind::HarmonyOs | PlatformKind::Wearable => 2,
+        PlatformKind::MacOs => 3,
+        PlatformKind::Windows => 4,
+        PlatformKind::Linux | PlatformKind::Terminal | PlatformKind::TerminalCli => 5,
+        PlatformKind::Web
+        | PlatformKind::MiniApp
+        | PlatformKind::QuickApp
+        | PlatformKind::Headless => 6,
+    }
+}
+
+/// Builds an `App` and reactive `ShowcaseState` configured with explicit initial logical viewport dimensions and DPR scale.
+///
+/// # Arguments
+///
+/// - `bool` - When `true`, uses deterministic `HeadlessPlatform`; otherwise uses the active native OS backend.
+/// - `RenderMode` - Initial rendering pipeline mode.
+/// - `u32` - Initial logical viewport width in pixels.
+/// - `u32` - Initial logical viewport height in pixels.
+/// - `f32` - Initial device pixel ratio (`>= 0.5`).
+///
+/// # Returns
+///
+/// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
+pub fn create_showcase_app_with_viewport(
+    headless: bool,
+    mode: RenderMode,
+    logical_width: u32,
+    logical_height: u32,
+    initial_scale: f32,
+) -> Result<(App, ShowcaseState), PlatformError> {
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let init_w: u32 = logical_width.max(320);
+    let init_h: u32 = logical_height.max(320);
+    let init_scale: f32 = if initial_scale.is_finite() && initial_scale > 0.0 {
+        initial_scale.clamp(0.5, 4.5)
+    } else {
+        1.0
+    };
+    let render_cfg: RenderConfig = default_showcase_render_config(mode, headless);
+    let mut window_cfg: WindowConfig = WindowConfig::default();
+    window_cfg
+        .set_title(SHOWCASE_WINDOW_TITLE.to_string())
+        .set_size(init_w, init_h)
+        .set_render(render_cfg)
+        .set_icon(Some(euv_brand_logo_image()));
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(window_cfg);
+    let mut app: App = if headless {
+        App::headless(app_cfg)?
+    } else {
+        App::new(app_cfg)?
+    };
+    if (init_scale - 1.0).abs() > 0.005 {
+        let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
+        let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
+        app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
+    }
+    let enable_bg_workers: bool = !headless && cfg!(not(target_arch = "wasm32"));
+    let state: ShowcaseState =
+        ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), enable_bg_workers);
+    state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
+    app.attach_game_host(state.get_game_host().clone());
+    app.attach_game_host(state.get_game3d_host().clone());
+    let mount_state: ShowcaseState = state.clone();
+    let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
+    Ok((app, state))
+}
+
 /// Builds an `App` and reactive `ShowcaseState` configured for either native OS or headless mode.
 ///
 /// # Arguments
@@ -53,45 +137,13 @@ pub fn create_showcase_app(
     headless: bool,
     mode: RenderMode,
 ) -> Result<(App, ShowcaseState), PlatformError> {
-    EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
-    let render_cfg: RenderConfig = default_showcase_render_config(mode, headless);
-    let mut window_cfg: WindowConfig = WindowConfig::default();
-    window_cfg
-        .set_title(SHOWCASE_WINDOW_TITLE.to_string())
-        .set_size(SHOWCASE_WINDOW_WIDTH, SHOWCASE_WINDOW_HEIGHT)
-        .set_render(render_cfg)
-        .set_icon(Some(euv_brand_logo_image()));
-    let mut app_cfg: AppConfig = AppConfig::default();
-    app_cfg.set_window(window_cfg);
-    let mut app: App = if headless {
-        App::headless(app_cfg)?
-    } else {
-        App::new(app_cfg)?
-    };
-    let mut state: ShowcaseState = ShowcaseState::new();
-    let host_plat_idx: usize = match app.platform_kind() {
-        PlatformKind::Ios => 0,
-        PlatformKind::IpadOs => 1,
-        PlatformKind::Android | PlatformKind::HarmonyOs | PlatformKind::Wearable => 2,
-        PlatformKind::MacOs => 3,
-        PlatformKind::Windows => 4,
-        PlatformKind::Linux | PlatformKind::Terminal | PlatformKind::TerminalCli => 5,
-        PlatformKind::Web
-        | PlatformKind::MiniApp
-        | PlatformKind::QuickApp
-        | PlatformKind::Headless => 6,
-    };
-    let _: bool = state
-        .get_os_target_platform_idx()
-        .set_if_changed(host_plat_idx);
-    state.attach_dynamic_hub(app.get_dynamic_hub().clone());
-    app.attach_game_host(state.get_game_host().clone());
-    app.attach_game_host(state.get_game3d_host().clone());
-    let mount_state: ShowcaseState = state.clone();
-    let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
-    Ok((app, state))
+    create_showcase_app_with_viewport(
+        headless,
+        mode,
+        SHOWCASE_WINDOW_WIDTH,
+        SHOWCASE_WINDOW_HEIGHT,
+        1.0,
+    )
 }
 
 /// Builds an `App` and reactive `ShowcaseState` reporting a specific host `PlatformKind` (for native mobile hosts).
@@ -126,23 +178,8 @@ pub fn create_showcase_app_for_platform(
         SafeAreaInsets::default(),
     ));
     let mut app: App = App::with_platform(app_cfg, backend)?;
-    let mut state: ShowcaseState = ShowcaseState::new();
-    let host_plat_idx: usize = match app.platform_kind() {
-        PlatformKind::Ios => 0,
-        PlatformKind::IpadOs => 1,
-        PlatformKind::Android | PlatformKind::HarmonyOs | PlatformKind::Wearable => 2,
-        PlatformKind::MacOs => 3,
-        PlatformKind::Windows => 4,
-        PlatformKind::Linux | PlatformKind::Terminal | PlatformKind::TerminalCli => 5,
-        PlatformKind::Web
-        | PlatformKind::MiniApp
-        | PlatformKind::QuickApp
-        | PlatformKind::Headless => 6,
-    };
-    let _: bool = state
-        .get_os_target_platform_idx()
-        .set_if_changed(host_plat_idx);
-    state.attach_dynamic_hub(app.get_dynamic_hub().clone());
+    let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
+    state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
     let mount_state: ShowcaseState = state.clone();
@@ -234,8 +271,7 @@ pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformErr
         SafeAreaInsets::default(),
     ));
     let mut app: App = App::with_platform(app_cfg, backend)?;
-    let mut state: ShowcaseState = ShowcaseState::new();
-    state.attach_dynamic_hub(app.get_dynamic_hub().clone());
+    let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
     let mount_state: ShowcaseState = state.clone();
@@ -434,11 +470,11 @@ pub fn euv_web_boot() {
     };
     web_attach_ime_proxy(&doc);
     register_native_action_bridge(web_native_action_bridge);
-    let _: bool = web_sync_exact_viewport(&win, &canvas);
-    let canvas_move: HtmlCanvasElement = canvas.clone();
+    let _: bool = web_refresh_cached_viewport(&win, &canvas);
+    let _: bool = web_apply_cached_viewport(&canvas);
     let on_move: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            let ptr: PointerEvent = web_pointer_from_dom(&ev, &canvas_move, None);
+            let ptr: PointerEvent = web_pointer_from_dom(&ev, None);
             web_queue_pointer_move_event(ptr);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(canvas.add_event_listener_with_callback(
@@ -450,7 +486,7 @@ pub fn euv_web_boot() {
     let on_down: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
             drop(canvas_down.set_pointer_capture(ev.pointer_id()));
-            let ptr: PointerEvent = web_pointer_from_dom(&ev, &canvas_down, Some(true));
+            let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(true));
             web_queue_pointer_down_event(ptr);
             if !WEB_IME_ACTIVE.with(Cell::get) {
                 drop(canvas_down.focus());
@@ -465,7 +501,7 @@ pub fn euv_web_boot() {
     let on_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
             ev.stop_propagation();
-            let ptr: PointerEvent = web_pointer_from_dom(&ev, &canvas_up, Some(false));
+            let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(false));
             web_queue_pointer_up_event(ptr);
             drop(canvas_up.release_pointer_capture(ev.pointer_id()));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
@@ -488,10 +524,9 @@ pub fn euv_web_boot() {
         on_cancel.as_ref().unchecked_ref(),
     ));
     on_cancel.forget();
-    let canvas_win_up: HtmlCanvasElement = canvas.clone();
     let on_win_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            let ptr: PointerEvent = web_pointer_from_dom(&ev, &canvas_win_up, Some(false));
+            let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(false));
             web_queue_pointer_up_event(ptr);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(win.add_event_listener_with_callback(
@@ -515,12 +550,11 @@ pub fn euv_web_boot() {
     drop(win.add_event_listener_with_callback(WEB_EVENT_BLUR, on_blur.as_ref().unchecked_ref()));
     on_blur.forget();
     web_attach_system_event_listeners(&win, &doc);
-    let canvas_wheel: HtmlCanvasElement = canvas.clone();
     let on_wheel: Closure<dyn FnMut(WheelEvent)> = Closure::wrap(Box::new(move |ev: WheelEvent| {
         ev.prevent_default();
-        let rect: DomRect = canvas_wheel.get_bounding_client_rect();
-        let x: f32 = (ev.client_x() as f64 - rect.left()) as f32;
-        let y: f32 = (ev.client_y() as f64 - rect.top()) as f32;
+        let (left, top, _, _, _): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
+        let x: f32 = (ev.client_x() as f64 - left) as f32;
+        let y: f32 = (ev.client_y() as f64 - top) as f32;
         let mult: f32 = match ev.delta_mode() {
             1 => 20.0,
             2 => 320.0,
@@ -583,7 +617,7 @@ pub fn euv_web_boot() {
     let win_resize: Window = win.clone();
     let canvas_resize: HtmlCanvasElement = canvas.clone();
     let on_resize: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        let viewport_changed: bool = web_sync_exact_viewport(&win_resize, &canvas_resize);
+        let viewport_changed: bool = web_refresh_cached_viewport(&win_resize, &canvas_resize);
         let safe_changed: bool = web_sync_safe_area();
         if viewport_changed || safe_changed {
             web_mark_needs_frame();
@@ -593,9 +627,35 @@ pub fn euv_web_boot() {
         win.add_event_listener_with_callback(WEB_EVENT_RESIZE, on_resize.as_ref().unchecked_ref()),
     );
     on_resize.forget();
+    let win_ro: Window = win.clone();
+    let canvas_ro: HtmlCanvasElement = canvas.clone();
+    let on_ro: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
+        if web_refresh_cached_viewport(&win_ro, &canvas_ro) {
+            web_mark_needs_frame();
+        }
+    }) as Box<dyn FnMut()>);
+    let attach_ro_fn: Function =
+        Function::new_with_args(WEB_JS_ATTACH_RESIZE_ARGS, WEB_JS_ATTACH_RESIZE_OBSERVER);
+    drop(attach_ro_fn.call2(
+        &JsValue::NULL,
+        canvas.as_ref(),
+        on_ro.as_ref().unchecked_ref(),
+    ));
+    on_ro.forget();
+    let win_dpr: Window = win.clone();
+    let canvas_dpr: HtmlCanvasElement = canvas.clone();
+    let on_dpr: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
+        if web_refresh_cached_viewport(&win_dpr, &canvas_dpr) {
+            web_mark_needs_frame();
+        }
+    }) as Box<dyn FnMut()>);
+    let attach_dpr_fn: Function =
+        Function::new_with_args(WEB_JS_WATCH_DPR_ARGS, WEB_JS_WATCH_DPR_BODY);
+    drop(attach_dpr_fn.call1(&JsValue::NULL, on_dpr.as_ref().unchecked_ref()));
+    on_dpr.forget();
     let win_raf: Window = win.clone();
     let canvas_raf: HtmlCanvasElement = canvas.clone();
-    WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<WebRafCallback>>| {
+    WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<Closure<dyn FnMut(f64)>>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Some(Closure::wrap(Box::new(move |ts: f64| {
                 WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(None));
@@ -622,13 +682,19 @@ pub fn euv_web_boot() {
                         let measured_hz: f32 = (next_frames as f32) / next_secs;
                         WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(0.0));
                         WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
+                        WEB_RAF_CALIBRATED.with(|c: &Cell<bool>| c.set(true));
                         web_report_host_refresh_rate(measured_hz);
                     } else {
                         WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(next_secs));
                         WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(next_frames));
                     }
                 }
-                let resized_or_scaled: bool = web_sync_exact_viewport(&win_raf, &canvas_raf);
+                let resized_or_scaled: bool =
+                    if WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.replace(false)) {
+                        web_apply_cached_viewport(&canvas_raf)
+                    } else {
+                        false
+                    };
                 let cur_route: String = euv_web_current_route();
                 let on_game: bool = cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D;
                 let animating: bool = web_has_active_animations();
@@ -638,8 +704,15 @@ pub fn euv_web_boot() {
                 if needs_continuous || needs_redraw {
                     let _: u64 = web_flush_frame(dt);
                 }
-                if web_should_pump_frames() {
+                let calibrated: bool = WEB_RAF_CALIBRATED.with(Cell::get);
+                let still_active: bool = on_game
+                    || web_has_active_animations()
+                    || WEB_NEEDS_FRAME.with(Cell::get)
+                    || !calibrated;
+                if still_active && web_should_pump_frames() {
                     web_start_raf_pump(&win_raf);
+                } else {
+                    WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
                 }
             }) as Box<dyn FnMut(f64)>));
         }
@@ -684,7 +757,7 @@ fn web_start_raf_pump(win: &Window) {
     if already_scheduled {
         return;
     }
-    WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<WebRafCallback>>| {
+    WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<Closure<dyn FnMut(f64)>>>| {
         if let Ok(cb_ref) = slot.try_borrow()
             && let Some(cb) = cb_ref.as_ref()
         {
@@ -940,10 +1013,14 @@ fn web_has_active_animations() -> bool {
     })
 }
 
-/// Marks the coalesced Web animation-frame render flag so the next `requestAnimationFrame` flushes visual changes.
+/// Marks the coalesced Web animation-frame render flag and wakes the demand-driven `requestAnimationFrame` pump if parked.
 #[cfg(target_arch = "wasm32")]
 fn web_mark_needs_frame() {
     WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+    let idle: bool = WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_none());
+    if idle && let Some(win) = window() {
+        web_start_raf_pump(&win);
+    }
 }
 
 /// Normalizes a browser `PointerEvent.pointerId` into a non-zero cross-platform pointer identifier.
@@ -960,26 +1037,21 @@ fn web_pointer_id_from_dom(ev: &web_sys::PointerEvent) -> u64 {
     (ev.pointer_id() as i64).unsigned_abs().saturating_add(1)
 }
 
-/// Converts a browser DOM `PointerEvent` into an `euv::PointerEvent` preserving pointer ID, touch/pen/mouse device, and button state.
+/// Converts a browser DOM `PointerEvent` into an `euv::PointerEvent` using cached canvas coordinates without triggering DOM layout reflow.
 ///
 /// # Arguments
 ///
 /// - `&web_sys::PointerEvent` - Browser DOM pointer event.
-/// - `&HtmlCanvasElement` - Target canvas element for local coordinate conversion.
 /// - `Option<bool>` - Optional explicit pressed override (`Some(true)` on down, `Some(false)` on up, `None` to inspect `buttons()`).
 ///
 /// # Returns
 ///
 /// - `PointerEvent` - Cross-platform pointer event.
 #[cfg(target_arch = "wasm32")]
-fn web_pointer_from_dom(
-    ev: &web_sys::PointerEvent,
-    canvas: &HtmlCanvasElement,
-    force_pressed: Option<bool>,
-) -> PointerEvent {
-    let rect: DomRect = canvas.get_bounding_client_rect();
-    let x: f32 = (ev.client_x() as f64 - rect.left()) as f32;
-    let y: f32 = (ev.client_y() as f64 - rect.top()) as f32;
+fn web_pointer_from_dom(ev: &web_sys::PointerEvent, force_pressed: Option<bool>) -> PointerEvent {
+    let (left, top, _, _, _): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
+    let x: f32 = (ev.client_x() as f64 - left) as f32;
+    let y: f32 = (ev.client_y() as f64 - top) as f32;
     let pid: u64 = web_pointer_id_from_dom(ev);
     let ptype: String = ev.pointer_type();
     let device: PointerDevice = if ptype == WEB_PTR_TYPE_TOUCH {
@@ -1321,7 +1393,62 @@ fn web_queue_key_up(key: &str, code_str: &str) {
     });
 }
 
-/// Synchronizes the WebAssembly `<canvas>` backing pixels and `App` viewport with exact 1:1 physical device pixels.
+/// Queries browser `<canvas>` geometry and `devicePixelRatio` once before constructing `App` so Frame 1 renders directly at exact physical pixels.
+///
+/// # Returns
+///
+/// - `(f64, f64, f64, f64, f32)` - Measured `(left, top, css_width, css_height, dpr)`.
+#[cfg(target_arch = "wasm32")]
+fn web_query_initial_viewport() -> (f64, f64, f64, f64, f32) {
+    let Some(win) = window() else {
+        return (
+            0.0,
+            0.0,
+            SHOWCASE_WINDOW_WIDTH as f64,
+            SHOWCASE_WINDOW_HEIGHT as f64,
+            1.0,
+        );
+    };
+    let dpr_raw: f64 = win.device_pixel_ratio();
+    let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
+        dpr_raw.clamp(0.5, 4.5) as f32
+    } else {
+        1.0
+    };
+    let mut left: f64 = 0.0;
+    let mut top: f64 = 0.0;
+    let mut css_w: f64 = 0.0;
+    let mut css_h: f64 = 0.0;
+    if let Some(doc) = win.document()
+        && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
+        && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
+    {
+        let rect: DomRect = canvas.get_bounding_client_rect();
+        left = rect.left();
+        top = rect.top();
+        css_w = rect.width();
+        css_h = rect.height();
+    }
+    if css_w < 320.0 {
+        css_w = win
+            .inner_width()
+            .ok()
+            .and_then(|v: JsValue| v.as_f64())
+            .filter(|w: &f64| *w >= 320.0)
+            .unwrap_or(SHOWCASE_WINDOW_WIDTH as f64);
+    }
+    if css_h < 320.0 {
+        css_h = win
+            .inner_height()
+            .ok()
+            .and_then(|v: JsValue| v.as_f64())
+            .filter(|h: &f64| *h >= 320.0)
+            .unwrap_or(SHOWCASE_WINDOW_HEIGHT as f64);
+    }
+    (left, top, css_w, css_h, dpr)
+}
+
+/// Refreshes `WEB_CACHED_VIEWPORT` from DOM resize or DPR change events and marks the viewport dirty when metrics change.
 ///
 /// # Arguments
 ///
@@ -1330,10 +1457,12 @@ fn web_queue_key_up(key: &str, code_str: &str) {
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when physical dimensions or DPI scale changed and the viewport was updated.
+/// - `bool` - `true` when cached position, logical CSS dimensions, or DPR changed.
 #[cfg(target_arch = "wasm32")]
-fn web_sync_exact_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool {
+fn web_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool {
     let rect: DomRect = canvas.get_bounding_client_rect();
+    let left: f64 = rect.left();
+    let top: f64 = rect.top();
     let css_w: f64 = if rect.width() >= 320.0 {
         rect.width()
     } else {
@@ -1341,7 +1470,7 @@ fn web_sync_exact_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool {
             .ok()
             .and_then(|v: JsValue| v.as_f64())
             .filter(|w: &f64| *w >= 320.0)
-            .unwrap_or(1200.0)
+            .unwrap_or(SHOWCASE_WINDOW_WIDTH as f64)
     };
     let css_h: f64 = if rect.height() >= 320.0 {
         rect.height()
@@ -1350,15 +1479,42 @@ fn web_sync_exact_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool {
             .ok()
             .and_then(|v: JsValue| v.as_f64())
             .filter(|h: &f64| *h >= 320.0)
-            .unwrap_or(800.0)
+            .unwrap_or(SHOWCASE_WINDOW_HEIGHT as f64)
     };
     let dpr_raw: f64 = win.device_pixel_ratio();
-    let dpr_f64: f64 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
-        dpr_raw.clamp(0.5, 4.5)
+    let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
+        dpr_raw.clamp(0.5, 4.5) as f32
     } else {
         1.0
     };
-    let dpr: f32 = dpr_f64 as f32;
+    let prev: (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
+    let changed: bool = (prev.0 - left).abs() > 0.25
+        || (prev.1 - top).abs() > 0.25
+        || (prev.2 - css_w).abs() > 0.25
+        || (prev.3 - css_h).abs() > 0.25
+        || (prev.4 - dpr).abs() > 0.005;
+    if changed {
+        WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
+            cell.set((left, top, css_w, css_h, dpr));
+        });
+        WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(true));
+    }
+    changed
+}
+
+/// Applies the cached `(css_w, css_h, dpr)` metrics in `WEB_CACHED_VIEWPORT` to the `<canvas>` backing store and `App`.
+///
+/// # Arguments
+///
+/// - `&HtmlCanvasElement` - Target full-viewport canvas element.
+///
+/// # Returns
+///
+/// - `bool` - `true` when physical dimensions or DPI scale changed and the viewport was updated.
+#[cfg(target_arch = "wasm32")]
+fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
+    let (_, _, css_w, css_h, dpr): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
+    let dpr_f64: f64 = f64::from(dpr);
     let phys_w: u32 = (css_w * dpr_f64).round().max(1.0) as u32;
     let phys_h: u32 = (css_h * dpr_f64).round().max(1.0) as u32;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
@@ -1473,8 +1629,30 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
 #[wasm_bindgen]
 pub fn euv_example_web_start() -> u64 {
     reset_reactive_runtime();
-    match create_showcase_app(false, RenderMode::Auto) {
+    let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) = web_query_initial_viewport();
+    WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
+        cell.set((left, top, css_w, css_h, dpr));
+    });
+    WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
+    let logical_w: u32 = css_w.round().max(320.0) as u32;
+    let logical_h: u32 = css_h.round().max(320.0) as u32;
+    let phys_w: u32 = (css_w * f64::from(dpr)).round().max(1.0) as u32;
+    let phys_h: u32 = (css_h * f64::from(dpr)).round().max(1.0) as u32;
+    if let Some(win) = window()
+        && let Some(doc) = win.document()
+        && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
+        && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
+    {
+        if canvas.width() != phys_w {
+            canvas.set_width(phys_w);
+        }
+        if canvas.height() != phys_h {
+            canvas.set_height(phys_h);
+        }
+    }
+    match create_showcase_app_with_viewport(false, RenderMode::Auto, logical_w, logical_h, dpr) {
         Ok((mut app, state)) => {
+            app.set_exact_physical_viewport(phys_w, phys_h, dpr);
             if let Some(win) = window()
                 && let Ok(hash_str) = win.location().hash()
             {
@@ -1785,6 +1963,12 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
         };
         let phys_w: u32 = ((w as f64) * (scale as f64)).round().max(1.0) as u32;
         let phys_h: u32 = ((h as f64) * (scale as f64)).round().max(1.0) as u32;
+        let (prev_l, prev_t, _, _, _): (f64, f64, f64, f64, f32) =
+            WEB_CACHED_VIEWPORT.with(Cell::get);
+        WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
+            cell.set((prev_l, prev_t, f64::from(w), f64::from(h), scale));
+        });
+        WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
         if let Some(win) = window()
             && let Some(doc) = win.document()
             && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)

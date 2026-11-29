@@ -1,25 +1,99 @@
 use super::*;
 
-/// Reactive application state powering every interactive page of the cross-platform showcase.
+/// Decoded Media Studio sample assets assembled off the UI critical path and committed atomically.
 #[derive(Clone, Getter)]
-pub struct ShowcaseState {
-    /// Active route path signal.
+pub struct MediaSampleBundle {
+    /// Decoded LZW GIF89a animation sample.
+    pub(crate) gif: GifAnimation,
+    /// Sample LIVE Photo motion asset.
+    pub(crate) live: LivePhotoAsset,
+    /// Decoded ISOBMFF MP4 HDR video track.
+    pub(crate) video: VideoTrack,
+    /// Synthesized WAV audio waveform track.
+    pub(crate) audio: AudioTrack,
+    /// Multi-page native PDF sample document.
+    pub(crate) pdf: PdfDocument,
+}
+
+/// Pre-built `.wasm` OTA registry entry `(url, bytes, etag, fault)` generated off the UI critical path.
+#[derive(Clone, Getter)]
+pub struct WasmRegistryEntry {
+    /// Target CDN bundle URL.
+    pub(crate) url: String,
+    /// Encoded WebAssembly module bytes.
+    pub(crate) bytes: Vec<u8>,
+    /// Cache ETag token for conditional fetches.
+    pub(crate) etag: String,
+    /// Fault injection mode exercised by the registry fetcher.
     #[get(type(copy))]
-    pub(crate) route: Signal<String>,
+    pub(crate) fault: WasmFaultKind,
+}
+
+/// Collection of pre-built `.wasm` OTA registry payloads generated off the UI critical path.
+#[derive(Clone, Getter)]
+pub struct WasmSampleBundle {
+    /// Ordered list of registry entries ready to register on the UI thread.
+    pub(crate) entries: Vec<WasmRegistryEntry>,
+}
+
+/// Lazily initialized signals powering the `/reactive` showcase page.
+#[derive(Clone, Copy, Getter)]
+pub struct ReactiveSignals {
     /// Interactive counter signal for fine-grained reactivity demos.
     #[get(type(copy))]
     pub(crate) counter: Signal<i32>,
     /// Derived memo computing `counter * 2` without redundant notifications.
     #[get(type(copy))]
     pub(crate) doubled: Memo<i32>,
-    /// Active component-scoped demo render pipeline preview index (`0 = Auto`, `1 = Software`, `2 = Hardware`, `3 = Hybrid`; never mutates global `App` renderer).
+}
+
+/// Lazily initialized signals powering the `/render` and `/window` showcase pages.
+#[derive(Clone, Copy, Getter)]
+pub struct RenderWindowSignals {
+    /// Active component-scoped demo render pipeline preview index (`0 = Auto`, `1 = Software`, `2 = Hardware`, `3 = Hybrid`).
     #[get(type(copy))]
     pub(crate) render_mode_index: Signal<usize>,
-    /// Active component-scoped demo FPS cap index on `/window` (`0 = Native Uncapped`, `1 = 30`, `2 = 60`, `3 = 120`, `4 = 144`, `5 = 240`, `6 = 360`; never mutates global `App` frame cap).
+    /// Active component-scoped demo FPS cap index on `/window` (`0 = Native Uncapped` .. `6 = 360`).
     #[get(type(copy))]
     pub(crate) demo_fps_cap_index: Signal<usize>,
-    /// Active reactive theme state across all 17 design schemes and light/dark modes.
-    pub(crate) theme: UiThemeState,
+    /// Controlled fullscreen window toggle state.
+    #[get(type(copy))]
+    pub(crate) fullscreen: Signal<bool>,
+    /// Live Dynamic Island / Live Activity active state.
+    #[get(type(copy))]
+    pub(crate) island_active: Signal<bool>,
+    /// Live Dynamic Island progress percentage (`0..=100`).
+    #[get(type(copy))]
+    pub(crate) island_progress: Signal<u8>,
+    /// Live Camera system permission status text.
+    #[get(type(copy))]
+    pub(crate) camera_perm_status: Signal<String>,
+    /// Live protocol registration and deep link telemetry text.
+    #[get(type(copy))]
+    pub(crate) protocol_status: Signal<String>,
+    /// Total accessibility live announcements emitted interactively.
+    #[get(type(copy))]
+    pub(crate) a11y_announcements: Signal<u32>,
+    /// Total haptic pulses emitted interactively.
+    #[get(type(copy))]
+    pub(crate) haptic_pulses: Signal<u32>,
+    /// Simulated target platform index for cross-platform Dynamic Island & permissions matrix (`0..7`).
+    #[get(type(copy))]
+    pub(crate) os_target_platform_idx: Signal<usize>,
+    /// Active Dynamic Island presentation mode index (`0..6`).
+    #[get(type(copy))]
+    pub(crate) island_mode_idx: Signal<usize>,
+    /// Live notification delivery stack displayed via `EuvSonner`.
+    #[get(type(copy))]
+    pub(crate) system_notifications: Signal<Vec<(String, String)>>,
+    /// Per-permission status map across all 14 `SystemPermission` categories.
+    #[get(type(copy))]
+    pub(crate) permission_statuses: Signal<Vec<PermissionStatus>>,
+}
+
+/// Lazily initialized signals powering the `/forms` showcase page.
+#[derive(Clone, Copy, Getter)]
+pub struct FormsSignals {
     /// Controlled form text input value.
     #[get(type(copy))]
     pub(crate) username: Signal<String>,
@@ -53,6 +127,38 @@ pub struct ShowcaseState {
     /// Controlled checkbox for terms acknowledgment.
     #[get(type(copy))]
     pub(crate) agree_terms: Signal<bool>,
+    /// Controlled tab bar index.
+    #[get(type(copy))]
+    pub(crate) active_tab: Signal<usize>,
+    /// Controlled pagination page number.
+    #[get(type(copy))]
+    pub(crate) page_index: Signal<usize>,
+    /// Controlled steps indicator active index.
+    #[get(type(copy))]
+    pub(crate) step_index: Signal<usize>,
+    /// Controlled accordion expanded item index.
+    #[get(type(copy))]
+    pub(crate) accordion_open: Signal<Option<usize>>,
+    /// Controlled accent color selection for `EuvColorPicker`.
+    #[get(type(copy))]
+    pub(crate) picker_color: Signal<Color>,
+    /// Controlled 24-hour `(hour, minute)` selection for `EuvTimePicker`.
+    #[get(type(copy))]
+    pub(crate) picker_time: Signal<(u8, u8)>,
+    /// Controlled dynamic tag list for `EuvTagInput`.
+    #[get(type(copy))]
+    pub(crate) tag_items: Signal<Vec<String>>,
+    /// Controlled selected node label for interactive `EuvTree`.
+    #[get(type(copy))]
+    pub(crate) tree_selected: Signal<Option<String>>,
+    /// Controlled active breadcrumb index for interactive `EuvBreadcrumb`.
+    #[get(type(copy))]
+    pub(crate) breadcrumb_active: Signal<usize>,
+}
+
+/// Lazily initialized signals powering the `/overlays` showcase page.
+#[derive(Clone, Copy, Getter)]
+pub struct OverlaysSignals {
     /// Controlled modal visibility flag.
     #[get(type(copy))]
     pub(crate) modal_open: Signal<bool>,
@@ -80,46 +186,19 @@ pub struct ShowcaseState {
     /// Controlled loading overlay active flag.
     #[get(type(copy))]
     pub(crate) loading_active: Signal<bool>,
-    /// Controlled tab bar index.
-    #[get(type(copy))]
-    pub(crate) active_tab: Signal<usize>,
-    /// Controlled pagination page number.
-    #[get(type(copy))]
-    pub(crate) page_index: Signal<usize>,
-    /// Controlled steps indicator active index.
-    #[get(type(copy))]
-    pub(crate) step_index: Signal<usize>,
-    /// Controlled accordion expanded item index.
-    #[get(type(copy))]
-    pub(crate) accordion_open: Signal<Option<usize>>,
-    /// Controlled fullscreen window toggle state.
-    #[get(type(copy))]
-    pub(crate) fullscreen: Signal<bool>,
+}
+
+/// Lazily initialized signals powering the `/data` virtualized list page.
+#[derive(Clone, Copy, Getter)]
+pub struct DataSignals {
     /// Reactive vertical scroll offset driving the 10,000-row virtualized list.
     #[get(type(copy))]
     pub(crate) list_scroll_y: Signal<f32>,
-    /// Live Dynamic Island / Live Activity active state.
-    #[get(type(copy))]
-    pub(crate) island_active: Signal<bool>,
-    /// Live Dynamic Island progress percentage (`0..=100`).
-    #[get(type(copy))]
-    pub(crate) island_progress: Signal<u8>,
-    /// Live Camera system permission status text.
-    #[get(type(copy))]
-    pub(crate) camera_perm_status: Signal<String>,
-    /// Live protocol registration and deep link telemetry text.
-    #[get(type(copy))]
-    pub(crate) protocol_status: Signal<String>,
-    /// Total accessibility live announcements emitted interactively.
-    #[get(type(copy))]
-    pub(crate) a11y_announcements: Signal<u32>,
-    /// Total haptic pulses emitted interactively.
-    #[get(type(copy))]
-    pub(crate) haptic_pulses: Signal<u32>,
-    /// Embedded deterministic 2D physics game host rendered directly inside `euv`.
-    pub(crate) game_host: GameEngineHost,
-    /// Embedded AAA 3D open-world PBR + BVH ray-tracing game host.
-    pub(crate) game3d_host: GameEngineHost,
+}
+
+/// Lazily initialized signals powering the `/game3d` PBR + BVH ray-tracing page.
+#[derive(Clone, Copy, Debug, Getter)]
+pub struct Engine3dSignals {
     /// Shared mutable runtime 3D graphics/ray-tracing configuration adjusted live from UI controls.
     #[get(type(copy))]
     pub(crate) engine3d_quality: Signal<RenderQualityConfig>,
@@ -135,7 +214,7 @@ pub struct ShowcaseState {
     /// Reactive 3D open-world time of day (`6.0..=23.0` hours).
     #[get(type(copy))]
     pub(crate) engine3d_time_of_day: Signal<f32>,
-    /// Pending live 3D model import request `(format, label, source)` consumed on the next 3D tick.
+    /// Pending live 3D model import request counter consumed on the next 3D tick.
     #[get(type(copy))]
     pub(crate) engine3d_import_queue: Signal<u64>,
     /// Human-readable status of the most recent 3D model import.
@@ -144,14 +223,31 @@ pub struct ShowcaseState {
     /// Active 3D camera perspective mode (`0=Chase, 1=Hood, 2=Orbit, 3=Aerial`).
     #[get(type(copy))]
     pub(crate) engine3d_camera_mode: Signal<u8>,
-    /// Shared hub managing live component-level and page-level dynamic OTA updates.
-    pub(crate) dynamic_hub: DynamicUpdateHub,
+}
+
+/// Lazily initialized signals powering the `/dynamic` OTA & WASM showcase page.
+#[derive(Clone, Copy, Getter)]
+pub struct DynamicSignals {
     /// Sibling counter preserved untouched during surgical component-level dynamic updates.
     #[get(type(copy))]
     pub(crate) sibling_counter: Signal<i32>,
     /// Human-readable log of the most recent action dispatched from a dynamically updated control.
     #[get(type(copy))]
     pub(crate) dynamic_action_log: Signal<String>,
+    /// Simulated offline network mode toggle for verifying verified offline WASM cache hits.
+    #[get(type(copy))]
+    pub(crate) wasm_offline: Signal<bool>,
+    /// Live human-readable readout of the latest dynamic WASM download or fault verification case.
+    #[get(type(copy))]
+    pub(crate) wasm_fault_status: Signal<String>,
+    /// Active background worker handle building `.wasm` OTA fixtures off the UI thread.
+    #[get(type(copy))]
+    pub(crate) wasm_bg_task: Signal<Option<BackgroundTask<WasmSampleBundle>>>,
+}
+
+/// Lazily initialized signals powering the `/lab` UI & Edge Lab page.
+#[derive(Clone, Copy, Getter)]
+pub struct LabSignals {
     /// Controlled shadcn `EuvAlertDialog` open state.
     #[get(type(copy))]
     pub(crate) alert_dialog_open: Signal<bool>,
@@ -185,36 +281,6 @@ pub struct ShowcaseState {
     /// Controlled shadcn `EuvCarousel` active slide index.
     #[get(type(copy))]
     pub(crate) carousel_index: Signal<usize>,
-    /// Reactive animated GIF playback state for the Media Studio showcase.
-    #[get(type(copy))]
-    pub(crate) media_gif: Signal<GifAnimation>,
-    /// Reactive LIVE Photo motion state for the Media Studio showcase.
-    #[get(type(copy))]
-    pub(crate) media_live: Signal<LivePhotoAsset>,
-    /// Reactive cross-platform video track state for the Media Studio showcase.
-    #[get(type(copy))]
-    pub(crate) media_video: Signal<VideoTrack>,
-    /// Reactive WAV audio track and waveform state for the Media Studio showcase.
-    #[get(type(copy))]
-    pub(crate) media_audio: Signal<AudioTrack>,
-    /// Reactive multi-page PDF document state for the Media Studio showcase.
-    #[get(type(copy))]
-    pub(crate) media_pdf: Signal<PdfDocument>,
-    /// Most recently clicked native HTML hyperlink URI in the Media Studio showcase.
-    #[get(type(copy))]
-    pub(crate) media_html_link_log: Signal<String>,
-    /// Simulated target platform index for cross-platform Dynamic Island & permissions matrix (`0..7`).
-    #[get(type(copy))]
-    pub(crate) os_target_platform_idx: Signal<usize>,
-    /// Active Dynamic Island presentation mode index (`0..6`).
-    #[get(type(copy))]
-    pub(crate) island_mode_idx: Signal<usize>,
-    /// Live notification delivery stack displayed via `EuvSonner`.
-    #[get(type(copy))]
-    pub(crate) system_notifications: Signal<Vec<(String, String)>>,
-    /// Per-permission status map across all 14 `SystemPermission` categories.
-    #[get(type(copy))]
-    pub(crate) permission_statuses: Signal<Vec<PermissionStatus>>,
     /// Controlled search query for `EuvCombobox` in the UI & Edge Lab.
     #[get(type(copy))]
     pub(crate) lab_combobox_query: Signal<String>,
@@ -269,43 +335,106 @@ pub struct ShowcaseState {
     /// Controlled direction mode toggle (`false=LTR, true=RTL`).
     #[get(type(copy))]
     pub(crate) lab_rtl_mode: Signal<bool>,
-    /// Cross-platform in-memory WASM CDN registry serving real `.wasm` binaries and fault scenarios.
-    pub(crate) wasm_registry: RegistryWasmFetcher,
-    /// Dynamic WASM download, verification, sandbox execution, cache, and rollback manager.
-    pub(crate) wasm_manager: WasmDynamicManager,
-    /// Simulated offline network mode toggle for verifying verified offline WASM cache hits.
+}
+
+/// Lazily initialized signals powering the `/media` Media Studio page.
+#[derive(Clone, Copy, Getter)]
+pub struct MediaSignals {
+    /// Reactive animated GIF playback state for the Media Studio showcase.
     #[get(type(copy))]
-    pub(crate) wasm_offline: Signal<bool>,
-    /// Live human-readable readout of the latest dynamic WASM download or fault verification case.
+    pub(crate) media_gif: Signal<GifAnimation>,
+    /// Reactive LIVE Photo motion state for the Media Studio showcase.
     #[get(type(copy))]
-    pub(crate) wasm_fault_status: Signal<String>,
-    /// Controlled global `⌘K` Command Palette modal visibility flag.
+    pub(crate) media_live: Signal<LivePhotoAsset>,
+    /// Reactive cross-platform video track state for the Media Studio showcase.
     #[get(type(copy))]
-    pub(crate) cmd_palette_open: Signal<bool>,
-    /// Controlled global `⌘K` Command Palette filter query.
+    pub(crate) media_video: Signal<VideoTrack>,
+    /// Reactive WAV audio track and waveform state for the Media Studio showcase.
     #[get(type(copy))]
-    pub(crate) cmd_palette_query: Signal<String>,
-    /// Controlled accent color selection for `EuvColorPicker`.
+    pub(crate) media_audio: Signal<AudioTrack>,
+    /// Reactive multi-page PDF document state for the Media Studio showcase.
     #[get(type(copy))]
-    pub(crate) picker_color: Signal<Color>,
-    /// Controlled 24-hour `(hour, minute)` selection for `EuvTimePicker`.
+    pub(crate) media_pdf: Signal<PdfDocument>,
+    /// Most recently clicked native HTML hyperlink URI in the Media Studio showcase.
     #[get(type(copy))]
-    pub(crate) picker_time: Signal<(u8, u8)>,
-    /// Controlled dynamic tag list for `EuvTagInput`.
+    pub(crate) media_html_link_log: Signal<String>,
+    /// Reactive indicator set while Media Studio codecs decode on a background worker thread.
     #[get(type(copy))]
-    pub(crate) tag_items: Signal<Vec<String>>,
-    /// Controlled selected node label for interactive `EuvTree`.
+    pub(crate) media_loading: Signal<bool>,
+    /// Active background worker handle decoding Media Studio sample codecs off the UI thread.
     #[get(type(copy))]
-    pub(crate) tree_selected: Signal<Option<String>>,
-    /// Controlled active breadcrumb index for interactive `EuvBreadcrumb`.
+    pub(crate) media_bg_task: Signal<Option<BackgroundTask<MediaSampleBundle>>>,
+}
+
+/// Lazily initialized signals powering the `/markdown` Markdown & Code Studio page.
+#[derive(Clone, Copy, Getter)]
+pub struct MarkdownSignals {
+    /// Latest copied code block telemetry readout on `/markdown`.
     #[get(type(copy))]
-    pub(crate) breadcrumb_active: Signal<usize>,
+    pub(crate) markdown_copy_log: Signal<String>,
+    /// Latest clicked Markdown hyperlink URL readout on `/markdown`.
+    #[get(type(copy))]
+    pub(crate) markdown_link_log: Signal<String>,
+    /// Total GFM checklist tasks toggled interactively on `/markdown`.
+    #[get(type(copy))]
+    pub(crate) markdown_tasks_toggled: Signal<u32>,
+    /// Selected code example language tab index on `/markdown` (`0=Rust, 1=TS, 2=JSON, 3=Diff`).
+    #[get(type(copy))]
+    pub(crate) markdown_lang_tab: Signal<usize>,
+    /// Toggle controlling whether text inside the Markdown & Code Studio is selectable.
+    #[get(type(copy))]
+    pub(crate) markdown_selectable: Signal<bool>,
+}
+
+/// Lazily initialized signals powering the `/stress` Stress Lab page.
+#[derive(Clone, Copy, Getter)]
+pub struct StressSignals {
     /// Live interactive UI stress benchmark results for `/stress`.
     #[get(type(copy))]
     pub(crate) stress_results: Signal<Vec<StressCaseResult>>,
     /// Latest interactive UI stress benchmark status readout for `/stress`.
     #[get(type(copy))]
     pub(crate) stress_summary: Signal<String>,
+}
+
+/// Lazily initialized signals powering the `/charts` ECharts Studio page.
+#[derive(Clone, Copy, Getter)]
+pub struct ChartsSignals {
+    /// Active category filter index on `/charts` (`0=All`, `1=Cartesian`, `2=Financial`, `3=Radial`, `4=Hierarchy`, `5=Geo & Flow`).
+    #[get(type(copy))]
+    pub(crate) charts_category_idx: Signal<usize>,
+    /// Live interaction readout updated when hovering, clicking, toggling legends, or dragging DataZoom on `/charts`.
+    #[get(type(copy))]
+    pub(crate) charts_event_log: Signal<String>,
+}
+
+/// Reactive application state powering the cross-platform showcase with minimal boot signals and lazy route-scoped signal groups.
+#[derive(Clone, Getter)]
+pub struct ShowcaseState {
+    /// Active route path signal.
+    #[get(type(copy))]
+    pub(crate) route: Signal<String>,
+    /// Root ownership scope retaining lazily materialized showcase signals across route evictions and global WASM slot swaps.
+    #[get(type(copy))]
+    pub(crate) state_scope: Scope,
+    /// Active reactive theme state across all 17 design schemes and light/dark modes.
+    pub(crate) theme: UiThemeState,
+    /// Embedded deterministic 2D physics game host rendered directly inside `euv`.
+    pub(crate) game_host: GameEngineHost,
+    /// Embedded AAA 3D open-world PBR + BVH ray-tracing game host.
+    pub(crate) game3d_host: GameEngineHost,
+    /// Shared hub managing live component-level and page-level dynamic OTA updates.
+    pub(crate) dynamic_hub: DynamicUpdateHub,
+    /// Cross-platform in-memory WASM CDN registry serving real `.wasm` binaries and fault scenarios.
+    pub(crate) wasm_registry: RegistryWasmFetcher,
+    /// Dynamic WASM download, verification, sandbox execution, cache, and rollback manager.
+    pub(crate) wasm_manager: WasmDynamicManager,
+    /// Controlled global Command Palette modal visibility flag.
+    #[get(type(copy))]
+    pub(crate) cmd_palette_open: Signal<bool>,
+    /// Controlled global Command Palette filter query.
+    #[get(type(copy))]
+    pub(crate) cmd_palette_query: Signal<String>,
     /// Persistent lazy-loading page-lifecycle router shared across the showcase shell.
     pub(crate) router: EuvRouter,
     /// Guard flag ensuring routes are registered on `router` once.
@@ -325,21 +454,6 @@ pub struct ShowcaseState {
     /// Latest human-readable page lifecycle transition log line.
     #[get(type(copy))]
     pub(crate) lifecycle_last_event: Signal<String>,
-    /// Latest copied code block telemetry readout on `/markdown`.
-    #[get(type(copy))]
-    pub(crate) markdown_copy_log: Signal<String>,
-    /// Latest clicked Markdown hyperlink URL readout on `/markdown`.
-    #[get(type(copy))]
-    pub(crate) markdown_link_log: Signal<String>,
-    /// Total GFM checklist tasks toggled interactively on `/markdown`.
-    #[get(type(copy))]
-    pub(crate) markdown_tasks_toggled: Signal<u32>,
-    /// Selected code example language tab index on `/markdown` (`0=Rust, 1=TS, 2=JSON, 3=Diff`).
-    #[get(type(copy))]
-    pub(crate) markdown_lang_tab: Signal<usize>,
-    /// Toggle controlling whether text inside the Markdown & Code Studio is selectable.
-    #[get(type(copy))]
-    pub(crate) markdown_selectable: Signal<bool>,
     /// Rolling log of recent normalized cross-platform `SystemEvent` entries.
     #[get(type(copy))]
     pub(crate) system_event_log: Signal<Vec<String>>,
@@ -375,12 +489,34 @@ pub struct ShowcaseState {
     pub(crate) stress_loaded: Rc<Cell<bool>>,
     /// Guard flag ensuring ECharts Studio 20-series catalog hydrates lazily on first `/charts` visit.
     pub(crate) charts_loaded: Rc<Cell<bool>>,
-    /// Active category filter index on `/charts` (`0=All`, `1=Cartesian`, `2=Financial`, `3=Radial`, `4=Hierarchy`, `5=Geo & Flow`).
-    #[get(type(copy))]
-    pub(crate) charts_category_idx: Signal<usize>,
-    /// Live interaction readout updated when hovering, clicking, toggling legends, or dragging DataZoom on `/charts`.
-    #[get(type(copy))]
-    pub(crate) charts_event_log: Signal<String>,
+    /// Enables off-main-thread background workers for heavy `/media`, `/dynamic`, and `/game3d` route payloads on interactive native targets.
+    pub(crate) bg_workers_enabled: Rc<Cell<bool>>,
+    /// Default host platform index applied lazily when `/window` signals initialize.
+    pub(crate) default_host_plat_idx: Rc<Cell<usize>>,
+    /// Lazily materialized `/reactive` signals (`None` at boot).
+    pub(crate) reactive_signals: Rc<Cell<Option<ReactiveSignals>>>,
+    /// Lazily materialized `/render` and `/window` signals (`None` at boot).
+    pub(crate) render_window_signals: Rc<Cell<Option<RenderWindowSignals>>>,
+    /// Lazily materialized `/forms` signals (`None` at boot).
+    pub(crate) forms_signals: Rc<Cell<Option<FormsSignals>>>,
+    /// Lazily materialized `/overlays` signals (`None` at boot).
+    pub(crate) overlays_signals: Rc<Cell<Option<OverlaysSignals>>>,
+    /// Lazily materialized `/data` signals (`None` at boot).
+    pub(crate) data_signals: Rc<Cell<Option<DataSignals>>>,
+    /// Lazily materialized `/game3d` signals (`None` at boot).
+    pub(crate) engine3d_signals: Rc<Cell<Option<Engine3dSignals>>>,
+    /// Lazily materialized `/dynamic` signals (`None` at boot).
+    pub(crate) dynamic_signals: Rc<Cell<Option<DynamicSignals>>>,
+    /// Lazily materialized `/lab` signals (`None` at boot).
+    pub(crate) lab_signals: Rc<Cell<Option<LabSignals>>>,
+    /// Lazily materialized `/media` signals (`None` at boot).
+    pub(crate) media_signals: Rc<Cell<Option<MediaSignals>>>,
+    /// Lazily materialized `/markdown` signals (`None` at boot).
+    pub(crate) markdown_signals: Rc<Cell<Option<MarkdownSignals>>>,
+    /// Lazily materialized `/stress` signals (`None` at boot).
+    pub(crate) stress_signals: Rc<Cell<Option<StressSignals>>>,
+    /// Lazily materialized `/charts` signals (`None` at boot).
+    pub(crate) charts_signals: Rc<Cell<Option<ChartsSignals>>>,
 }
 
 /// Full-featured 2D arcade arena scene powered by `GameWorld`, `PhysicsWorld2D`, `Camera2D`, `ParticleSystem`, `TileMap`, `ActionMap`, and `AudioBus`.
@@ -433,6 +569,16 @@ pub struct DemoPhysicsScene {
     pub(crate) initialized: bool,
     /// Double-buffered immutable 2D world snapshots enabling discontinuity-safe alpha interpolation.
     pub(crate) snapshots: DoubleBufferedSnapshot<World2DSnapshot>,
+    /// Reusable per-tick despawn buffer preventing fresh `Vec` allocation during collision resolution.
+    pub(crate) to_despawn_scratch: Vec<(EntityId, Point, bool)>,
+    /// Fixed tick counter corresponding to `cached_interp`.
+    #[get(type(copy))]
+    pub(crate) last_sampled_tick: u64,
+    /// Quantized alpha (`(alpha * 1000.0).round() as i32`) corresponding to `cached_interp`.
+    #[get(type(copy))]
+    pub(crate) last_sampled_alpha_milli: i32,
+    /// Cached interpolated snapshot preventing duplicate interpolation on HUD-only repaints.
+    pub(crate) cached_interp: Option<World2DSnapshot>,
 }
 
 /// Interactive AAA 3D open-world city scene with PBR shading, BVH ray tracing, model importing, and runtime settings.
@@ -444,24 +590,18 @@ pub struct DemoOpenWorld3DScene {
     pub(crate) renderer: Renderer3D,
     /// Shared arcade action bindings for driving/flying the 3D scene.
     pub(crate) actions: ActionMap,
-    /// Reactive runtime quality, resolution scale, and ray-tracing configuration.
+    /// Shared lazy cell holding `/game3d` control signals (`None` at boot until `/game3d` is entered).
+    pub(crate) signals_cell: Rc<Cell<Option<Engine3dSignals>>>,
+    /// Root ownership scope retaining lazily materialized `/game3d` signals across route evictions.
     #[get(type(copy))]
-    pub(crate) quality_signal: Signal<RenderQualityConfig>,
-    /// Reactive time-of-day sun slider signal.
-    #[get(type(copy))]
-    pub(crate) time_signal: Signal<f32>,
-    /// Monotonic import trigger signal (`odd = OBJ`, `even = glTF`).
-    #[get(type(copy))]
-    pub(crate) import_signal: Signal<u64>,
+    pub(crate) state_scope: Scope,
+    /// Shared flag enabling off-main-thread `World3D::create_open_world_city()` initialization on interactive native apps.
+    pub(crate) bg_workers_enabled: Rc<Cell<bool>>,
+    /// Active background task constructing the Vice Boulevard 3D city meshes and BVH off the UI thread.
+    pub(crate) bg_city_task: Option<BackgroundTask<World3D>>,
     /// Last processed import counter.
     #[get(type(copy))]
     pub(crate) last_import_seq: u64,
-    /// Status text signal reporting imported vertices/triangles/BVH count.
-    #[get(type(copy))]
-    pub(crate) status_signal: Signal<String>,
-    /// Reactive 3D camera mode signal (`0=Chase, 1=Hood, 2=Orbit, 3=Aerial`).
-    #[get(type(copy))]
-    pub(crate) camera_mode_signal: Signal<u8>,
     /// Smoothed real-time FPS telemetry.
     #[get(type(copy))]
     pub(crate) smoothed_fps: f32,
@@ -483,4 +623,18 @@ pub struct DemoOpenWorld3DScene {
     /// Monotonic fixed simulation tick counter for 3D snapshot commits.
     #[get(type(copy))]
     pub(crate) ticks: u64,
+    /// Cached rendered 3D world frame reused across HUD-only overlay updates without re-ray-tracing.
+    pub(crate) cached_world_frame: Option<ImageBuffer>,
+    /// World revision matching `cached_world_frame`.
+    #[get(type(copy))]
+    pub(crate) cached_world_rev: u64,
+    /// Quantized interpolation alpha matching `cached_world_frame`.
+    #[get(type(copy))]
+    pub(crate) cached_alpha_milli: i32,
+    /// Internal render dimensions `(width, height)` matching `cached_world_frame`.
+    #[get(type(copy))]
+    pub(crate) cached_dims: (u32, u32),
+    /// Active quality configuration matching `cached_world_frame`.
+    #[get(type(copy))]
+    pub(crate) cached_quality: RenderQualityConfig,
 }
