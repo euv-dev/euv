@@ -1,0 +1,9 @@
+pub(crate) const DOC_TOC_DEFAULT_TITLE: &str = "On This Page";
+pub(crate) const DOC_PAGER_PREV_LABEL: &str = "Previous";
+pub(crate) const DOC_PAGER_NEXT_LABEL: &str = "Next";
+pub(crate) const DOC_PAGER_CARD_MIN_WIDTH: f32 = 200.0;
+pub(crate) const DOC_NAV_ROW_MIN_HEIGHT: f32 = 34.0;
+pub(crate) const DOC_TOC_INDENT_STEP: f32 = 12.0;
+pub(crate) const DOC_META_MIN_READ_SUFFIX: &str = "min read";
+pub(crate) const DOC_META_WORDS_SUFFIX: &str = "words";
+pub(crate) const DOC_META_UPDATED_PREFIX: &str = "Updated";

@@ -2610,13 +2610,26 @@ impl EuvMarkdownTable {
             .set_color(p.get_foreground());
         let mut cell_buf: Vec<NodeId> = Vec::with_capacity(col_count);
         for (ci, header) in headers.iter().enumerate() {
-            let h_cell: NodeId = tree.create_view(base_cell_st);
-            let mut hdr_txt_st: Style = base_hdr_txt_st;
-            hdr_txt_st
-                .get_mut_text()
-                .set_align(Self::align_pair(alignments, ci).0);
-            let h_txt: NodeId = tree.create_text(header.clone(), hdr_txt_st);
-            tree.append_child(h_cell, h_txt);
+            let (hdr_align, hdr_justify): (TextAlign, JustifyContent) =
+                Self::align_pair(alignments, ci);
+            let mut h_cell_st: Style = base_cell_st;
+            h_cell_st.get_mut_layout().set_justify_content(hdr_justify);
+            let h_cell: NodeId = tree.create_view(h_cell_st);
+            if !has_inline_markdown_trigger(header) {
+                let mut hdr_txt_st: Style = base_hdr_txt_st;
+                hdr_txt_st.get_mut_text().set_align(hdr_align);
+                let h_txt: NodeId = tree.create_text(header.clone(), hdr_txt_st);
+                tree.append_child(h_cell, h_txt);
+            } else {
+                let h_inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(header);
+                let mut para: EuvMarkdownParagraph =
+                    EuvMarkdownParagraph::new(h_inlines, tokens).selectable(is_selectable);
+                if let Some(cb) = on_link.clone() {
+                    para.set_on_link(Some(cb));
+                }
+                let h_node: NodeId = para.mount_in_tree(tree);
+                tree.append_child(h_cell, h_node);
+            }
             cell_buf.push(h_cell);
         }
         if !cell_buf.is_empty() {
@@ -3404,11 +3417,22 @@ impl EuvMarkdown {
                                 }
                                 para.mount_in_tree(tree)
                             }
-                            EuvMarkdownBlock::CodeBlock { language, code } => {
+                            EuvMarkdownBlock::CodeBlock {
+                                language,
+                                title,
+                                highlight_lines,
+                                code,
+                            } => {
                                 let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code, tokens)
                                     .language(language)
                                     .line_numbers(true)
                                     .selectable(is_selectable);
+                                if let Some(fname) = title {
+                                    cb_block = cb_block.filename(fname);
+                                }
+                                if !highlight_lines.is_empty() {
+                                    cb_block = cb_block.highlight_lines(highlight_lines);
+                                }
                                 if let Some(cb) = on_copy.clone() {
                                     cb_block.set_on_copy(Some(cb));
                                 }
@@ -3488,11 +3512,22 @@ impl EuvMarkdown {
                     }
                     para.mount()
                 }
-                EuvMarkdownBlock::CodeBlock { language, code } => {
+                EuvMarkdownBlock::CodeBlock {
+                    language,
+                    title,
+                    highlight_lines,
+                    code,
+                } => {
                     let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code, tokens)
                         .language(language)
                         .line_numbers(true)
                         .selectable(is_selectable);
+                    if let Some(fname) = title {
+                        cb_block = cb_block.filename(fname);
+                    }
+                    if !highlight_lines.is_empty() {
+                        cb_block = cb_block.highlight_lines(highlight_lines);
+                    }
                     if let Some(cb) = on_copy.clone() {
                         cb_block.set_on_copy(Some(cb));
                     }
@@ -3504,6 +3539,12 @@ impl EuvMarkdown {
                         diagram.set_on_copy(Some(cb));
                     }
                     diagram.mount()
+                }
+                EuvMarkdownBlock::EChart { source: chart_src } => {
+                    let opt: EuvChartOption = parse_markdown_echart_option(&chart_src);
+                    EuvEChart::new(opt, tokens)
+                        .height(Length::Px(MD_ECHART_HEIGHT))
+                        .mount()
                 }
                 EuvMarkdownBlock::MathBlock(expr) => view! {
                     EuvMarkdownMath {
@@ -3577,8 +3618,12 @@ impl EuvMarkdown {
                         tokens: tokens
                     }
                 },
-                EuvMarkdownBlock::Details { summary, body } => {
-                    let open_sig: Signal<bool> = Signal::new(false);
+                EuvMarkdownBlock::Details {
+                    summary,
+                    open,
+                    body,
+                } => {
+                    let open_sig: Signal<bool> = Signal::new(open);
                     let mut details: EuvMarkdownDetails =
                         EuvMarkdownDetails::new(summary, body, open_sig, tokens)
                             .selectable(is_selectable);

@@ -62,17 +62,18 @@ pub(crate) const SITEMAP_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\
 pub(crate) const SITEMAP_FOOTER: &str = "</urlset>\n";
 pub(crate) const SITEMAP_URL_OPEN: &str = "  <url><loc>";
 pub(crate) const SITEMAP_URL_CLOSE: &str = "</loc></url>\n";
-pub(crate) const HTML_DOCTYPE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318181b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='sans-serif' font-weight='800' font-size='18' fill='%23fafafa'%3EE%3C/text%3E%3C/svg%3E\"><script>(function(){try{var k='euv-docs-theme',s=localStorage.getItem(k);if(s==='dark'||(!s&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}})();</script><title>";
+pub(crate) const HTML_DOCTYPE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" type=\"image/png\" href=\"https://devhub.vip/pages/docs/img/euv.png\"><script>(function(){try{var k='euv-docs-theme',s=localStorage.getItem(k);if(s==='dark'||(!s&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}})();</script><title>";
 pub(crate) const HTML_TITLE_SEP: &str = " - ";
 pub(crate) const HTML_STYLES_AND_HEAD_END: &str = r#"</title><style>
-:root{--bg:#ffffff;--fg:#09090b;--muted:#f4f4f5;--muted-fg:#71717a;--card:#ffffff;--border:#e4e4e7;--accent:#18181b;--accent-fg:#fafafa;--code-bg:#EBEEF5;--code-head:#E1E4EB;--code-border:#CED1D7;--code-fg:#5D5D5F;--code-ln:#B3B3B4;--inline-code-bg:#E5E8EF;--inline-code-fg:#53A053;--tok-kw:#7C4DFF;--tok-ctrl:#C838C6;--tok-op:#00BEC4;--tok-fn:#437AED;--tok-ty:#00BEC4;--tok-prim:#EF8ED8;--tok-str:#53A053;--tok-num:#FF6D12;--tok-cmt:#A9A9AA;--tok-mac:#437AED;--tok-prop:#CD6069;--tok-const:#C838C6;--tok-punc:#A0A1A7;--tok-add:#44C145;--tok-del:#F14C4C;--link:#2563eb;--radius:10px;--shadow:0 1px 2px rgba(0,0,0,.05);--tip:#16a34a;--warn:#d97706;--danger:#dc2626;--info:#2563eb;--important:#7c3aed}
-[data-theme="dark"]{--bg:#09090b;--fg:#fafafa;--muted:#18181b;--muted-fg:#a1a1aa;--card:#111114;--border:#27272a;--accent:#fafafa;--accent-fg:#09090b;--code-bg:#282C34;--code-head:#21252B;--code-border:#343A46;--code-fg:#B0B7C3;--code-ln:#535773;--inline-code-bg:#181A1F;--inline-code-fg:#98C379;--tok-kw:#A78CFA;--tok-ctrl:#CF68E1;--tok-op:#56B7C3;--tok-fn:#6495EE;--tok-ty:#56B7C3;--tok-prim:#FF6AB3;--tok-str:#98C379;--tok-num:#FF9070;--tok-cmt:#676E95;--tok-mac:#6495EE;--tok-prop:#E06C75;--tok-const:#CF68E1;--tok-punc:#79859D;--tok-add:#4EC150;--tok-del:#F14C4C;--link:#60a5fa;--tip:#4ade80;--warn:#fbbf24;--danger:#f87171;--info:#60a5fa;--important:#a78bfa}
+:root{--bg:#ffffff;--fg:#09090b;--muted:#f4f4f5;--muted-fg:#71717a;--card:#ffffff;--border:#e4e4e7;--accent:#18181b;--accent-fg:#fafafa;--code-bg:#EBEEF5;--code-head:#E1E4EB;--code-border:#CED1D7;--code-fg:#5D5D5F;--code-ln:#B3B3B4;--code-hl:#E3E6ED;--inline-code-bg:#E5E8EF;--inline-code-fg:#53A053;--tok-kw:#7C4DFF;--tok-ctrl:#C838C6;--tok-op:#00BEC4;--tok-fn:#437AED;--tok-ty:#00BEC4;--tok-prim:#EF8ED8;--tok-str:#53A053;--tok-num:#FF6D12;--tok-cmt:#A9A9AA;--tok-mac:#437AED;--tok-prop:#CD6069;--tok-const:#C838C6;--tok-punc:#A0A1A7;--tok-add:#44C145;--tok-del:#F14C4C;--link:#2563eb;--radius:10px;--shadow:0 1px 2px rgba(0,0,0,.05);--tip:#16a34a;--warn:#d97706;--danger:#dc2626;--info:#2563eb;--important:#7c3aed}
+[data-theme="dark"]{--bg:#09090b;--fg:#fafafa;--muted:#18181b;--muted-fg:#a1a1aa;--card:#111114;--border:#27272a;--accent:#fafafa;--accent-fg:#09090b;--code-bg:#282C34;--code-head:#21252B;--code-border:#343A46;--code-fg:#B0B7C3;--code-ln:#535773;--code-hl:#2F323C;--inline-code-bg:#181A1F;--inline-code-fg:#98C379;--tok-kw:#A78CFA;--tok-ctrl:#CF68E1;--tok-op:#56B7C3;--tok-fn:#6495EE;--tok-ty:#56B7C3;--tok-prim:#FF6AB3;--tok-str:#98C379;--tok-num:#FF9070;--tok-cmt:#676E95;--tok-mac:#6495EE;--tok-prop:#E06C75;--tok-const:#CF68E1;--tok-punc:#79859D;--tok-add:#4EC150;--tok-del:#F14C4C;--link:#60a5fa;--tip:#4ade80;--warn:#fbbf24;--danger:#f87171;--info:#60a5fa;--important:#a78bfa}
 *{box-sizing:border-box}html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.68;-webkit-font-smoothing:antialiased;overflow-x:clip}
 a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .topbar{position:sticky;top:0;z-index:40;height:56px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 20px;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;color:var(--fg);text-decoration:none;min-width:0}
 .brand:hover{text-decoration:none}
 .brand-mark{width:26px;height:26px;flex:0 0 26px;border-radius:7px;background:var(--accent);color:var(--accent-fg);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+.brand-logo{width:26px;height:26px;flex:0 0 26px;border-radius:7px;object-fit:contain;display:block}
 .brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .search-wrap{position:relative;width:240px;max-width:44vw}
@@ -139,6 +140,7 @@ a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .code-wrap pre{margin:0;padding:12px 0;overflow-x:auto;font-size:13.5px;line-height:1.58;tab-size:2;font-family:'MesloLGS Nerd Font Mono','JetBrains Mono','SF Mono',Menlo,Monaco,Consolas,ui-monospace,monospace;color:var(--code-fg);max-width:100%}
 .code-wrap pre code{display:block;padding:0;border:0;background:transparent;color:inherit;font-size:inherit;text-align:left;line-height:inherit;word-break:normal}
 .code-line{display:flex;padding:0 16px 0 0;min-height:1.58em}
+.code-line.hl{background:var(--code-hl);box-shadow:inset 3px 0 0 var(--tok-kw)}
 .code-ln{flex:0 0 42px;padding-right:12px;text-align:right;color:var(--code-ln);user-select:none;opacity:.85}
 .code-txt{flex:1 1 auto;white-space:pre}
 .mermaid-card{margin:16px 0;border:1px solid var(--code-border);border-radius:var(--radius);overflow:hidden;background:var(--card);max-width:100%}
@@ -163,6 +165,8 @@ footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);font-
 pub(crate) const HTML_TOPBAR_START: &str = "<header class=\"topbar\"><a class=\"brand\" href=\"";
 pub(crate) const HTML_TOPBAR_MARK_OPEN: &str = "\"><span class=\"brand-mark\">";
 pub(crate) const HTML_TOPBAR_MARK_CLOSE: &str = "</span><span class=\"brand-name\">";
+pub(crate) const HTML_TOPBAR_LOGO_IMG: &str = "\"><img class=\"brand-logo\" src=\"https://devhub.vip/pages/docs/img/euv.png\" alt=\"euv\" width=\"26\" height=\"26\"><span class=\"brand-name\">";
+pub(crate) const BRAND_PREFIX_EUV: &str = "euv";
 pub(crate) const HTML_TOPBAR_END: &str = "</span></a><div class=\"top-actions\"><div class=\"search-wrap\"><input id=\"euv-search\" class=\"search-input\" type=\"search\" placeholder=\"Search... (/)\" autocomplete=\"off\" aria-label=\"Search documentation\"><div id=\"euv-search-res\" class=\"search-results\" role=\"listbox\"></div></div><button id=\"euv-theme\" class=\"btn\" type=\"button\" aria-label=\"Toggle theme\">Theme</button><button id=\"euv-menu\" class=\"btn menu-btn\" type=\"button\" aria-expanded=\"false\" aria-controls=\"euv-sidebar\">Menu</button></div></header><div id=\"euv-backdrop\" class=\"backdrop\"></div>";
 pub(crate) const HTML_SHELL_OPEN: &str = "<div class=\"shell\">";
 pub(crate) const HTML_SHELL_NO_TOC_OPEN: &str = "<div class=\"shell no-toc\">";
@@ -284,6 +288,8 @@ pub(crate) const HTML_MATH_INLINE_CLOSE: &str = "</code>";
 pub(crate) const HTML_MATH_DISPLAY_OPEN: &str = "<div class=\"math-display\"><code>";
 pub(crate) const HTML_MATH_DISPLAY_CLOSE: &str = "</code></div>";
 pub(crate) const HTML_CODE_LINE_OPEN: &str = "<span class=\"code-line\"><span class=\"code-ln\">";
+pub(crate) const HTML_CODE_LINE_HL_OPEN: &str =
+    "<span class=\"code-line hl\"><span class=\"code-ln\">";
 pub(crate) const HTML_CODE_LINE_MID: &str = "</span><span class=\"code-txt\">";
 pub(crate) const HTML_CODE_LINE_CLOSE: &str = "</span></span>";
 pub(crate) const HTML_SPAN_CLOSE: &str = "</span>";
@@ -309,6 +315,10 @@ pub(crate) const HTML_SUP_CLOSE: &str = "</sup>";
 pub(crate) const HTML_SUB_OPEN: &str = "<sub>";
 pub(crate) const HTML_SUB_CLOSE: &str = "</sub>";
 pub(crate) const CODE_LANG_MERMAID: &str = "mermaid";
+pub(crate) const CODE_LANG_ECHART: &str = "echart";
+pub(crate) const CODE_LANG_ECHARTS: &str = "echarts";
+pub(crate) const ECHART_CARD_OPEN: &str =
+    "<figure class=\"mermaid-card\"><div class=\"mermaid-head\"><span>EChart</span><span>";
 pub(crate) const MERMAID_CARD_OPEN: &str =
     "<figure class=\"mermaid-card\"><div class=\"mermaid-head\"><span>Mermaid</span><span>";
 pub(crate) const MERMAID_CARD_MID: &str = "</span></div><div class=\"mermaid-body\">";
@@ -320,6 +330,10 @@ pub(crate) const MERMAID_BADGE_CLASS: &str = "Class";
 pub(crate) const MERMAID_BADGE_ER: &str = "ER";
 pub(crate) const MERMAID_BADGE_PIE: &str = "Pie";
 pub(crate) const MERMAID_BADGE_GANTT: &str = "Gantt";
+pub(crate) const MERMAID_BADGE_TIMELINE: &str = "Timeline";
+pub(crate) const MERMAID_BADGE_MINDMAP: &str = "Mindmap";
+pub(crate) const MERMAID_BADGE_XYCHART: &str = "XYChart";
+pub(crate) const MERMAID_BADGE_GITGRAPH: &str = "GitGraph";
 pub(crate) const MERMAID_SVG_PALETTE: [&str; 6] = [
     "var(--link)",
     "var(--tip)",
@@ -330,11 +344,23 @@ pub(crate) const MERMAID_SVG_PALETTE: [&str; 6] = [
 ];
 pub(crate) const MERMAID_SVG_DASH_ATTR: &str = " stroke-dasharray=\"5 4\"";
 pub(crate) const MERMAID_SVG_MARKER_ATTR: &str = " marker-end=\"url(#euv-m-arrow)\"";
+pub(crate) const MERMAID_SVG_MARKER_START_ATTR: &str = " marker-start=\"url(#euv-m-arrow)\"";
+pub(crate) const MERMAID_SVG_MARKER_CIRCLE_END: &str = " marker-end=\"url(#euv-m-circle)\"";
+pub(crate) const MERMAID_SVG_MARKER_CIRCLE_START: &str = " marker-start=\"url(#euv-m-circle)\"";
+pub(crate) const MERMAID_SVG_MARKER_CROSS_END: &str = " marker-end=\"url(#euv-m-cross)\"";
+pub(crate) const MERMAID_SVG_MARKER_CROSS_START: &str = " marker-start=\"url(#euv-m-cross)\"";
+pub(crate) const MERMAID_SVG_MARKER_INHERIT_END: &str = " marker-end=\"url(#euv-m-inherit)\"";
+pub(crate) const MERMAID_SVG_MARKER_COMP_START: &str = " marker-start=\"url(#euv-m-comp)\"";
+pub(crate) const MERMAID_SVG_MARKER_AGGR_START: &str = " marker-start=\"url(#euv-m-aggr)\"";
 pub(crate) const MERMAID_SVG_VAR_TIP: &str = "var(--tip)";
 pub(crate) const MERMAID_SVG_VAR_LINK: &str = "var(--link)";
+pub(crate) const MERMAID_SVG_VAR_WARN: &str = "var(--warn)";
 pub(crate) const MERMAID_SVG_VAR_DANGER: &str = "var(--danger)";
 pub(crate) const MERMAID_SVG_VAR_IMPORTANT: &str = "var(--important)";
-pub(crate) const MERMAID_SVG_ARROW_MARKER: &str = "<defs><marker id=\"euv-m-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L10,5 L0,9 z\" fill=\"var(--muted-fg)\"/></marker></defs>";
+pub(crate) const MERMAID_SVG_VAR_FG: &str = "var(--fg)";
+pub(crate) const MERMAID_SVG_VAR_MUTED: &str = "var(--muted)";
+pub(crate) const MERMAID_SVG_VAR_MUTED_FG: &str = "var(--muted-fg)";
+pub(crate) const MERMAID_SVG_ARROW_MARKER: &str = "<defs><marker id=\"euv-m-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L10,5 L0,9 z\" fill=\"var(--muted-fg)\"/></marker><marker id=\"euv-m-circle\" viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><circle cx=\"5\" cy=\"5\" r=\"3.5\" fill=\"var(--card)\" stroke=\"var(--muted-fg)\" stroke-width=\"1.6\"/></marker><marker id=\"euv-m-cross\" viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M2,2 L8,8 M8,2 L2,8\" stroke=\"var(--muted-fg)\" stroke-width=\"1.8\" fill=\"none\"/></marker><marker id=\"euv-m-inherit\" viewBox=\"0 0 12 10\" refX=\"11\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto-start-reverse\"><path d=\"M1,1 L11,5 L1,9 Z\" fill=\"var(--card)\" stroke=\"var(--muted-fg)\" stroke-width=\"1.4\"/></marker><marker id=\"euv-m-comp\" viewBox=\"0 0 12 10\" refX=\"1\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M1,5 L6,1 L11,5 L6,9 Z\" fill=\"var(--muted-fg)\"/></marker><marker id=\"euv-m-aggr\" viewBox=\"0 0 12 10\" refX=\"1\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M1,5 L6,1 L11,5 L6,9 Z\" fill=\"var(--card)\" stroke=\"var(--muted-fg)\" stroke-width=\"1.4\"/></marker></defs>";
 pub(crate) const MERMAID_SVG_CLOSE: &str = "</svg>";
 pub(crate) const BYTE_LOWER_O: u8 = b'o';
 pub(crate) const BYTE_LOWER_N: u8 = b'n';
@@ -365,3 +391,4 @@ pub(crate) const HTML_HEADING_ID_MID: &str = " id=\"";
 pub(crate) const HTML_ANCHOR_MID: &str = "<a class=\"anchor\" href=\"#";
 pub(crate) const HTML_ANCHOR_CLOSE: &str = "\" aria-label=\"Anchor\">#</a>";
 pub(crate) const SVG_TEXT_CLOSE: &str = "</text>";
+pub(crate) const SVG_BRACKET_TEXT_CLOSE: &str = "]</text>";

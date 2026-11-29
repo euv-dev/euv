@@ -1,27 +1,46 @@
-use std::{env, path::PathBuf};
+use std::{env, path::PathBuf, process::exit};
 
 use euv_docs::{
-    DOCS_FLAG_GENERATE, DOCS_FLAG_HEADLESS, DOCS_FLAG_INTERACTIVE, DocSite, DocsBuildOptions,
-    GeneratedSiteReport, build_docs_bundle, load_doc_site_with_options, render_docs_app,
+    DOCS_FLAG_DEBUG, DOCS_FLAG_GENERATE, DOCS_FLAG_HEADLESS, DOCS_FLAG_INTERACTIVE,
+    DOCS_FLAG_LOCALE, DOCS_FLAG_RELEASE, DOCS_FLAG_STATIC_HTML, DocSite, DocSiteConfig,
+    DocsBuildOptions, GeneratedSiteReport, build_docs_bundle, build_multilocale_wasm_site,
+    load_doc_site_with_options, load_site_config, render_docs_app,
 };
 
 const DEFAULT_DOCS_DIR: &str = "docs/docs/en";
 const DEFAULT_OUT_DIR: &str = "dist/docs";
 const FLAG_OUT: &str = "--out";
+const FLAG_OUT_PREFIX: &str = "--out=";
 const FLAG_TITLE: &str = "--title";
 const FLAG_BASE: &str = "--base";
+const FLAG_LOCALE_PREFIX: &str = "--locale=";
+const FLAG_HELP_SHORT: &str = "-h";
+const FLAG_HELP_LONG: &str = "--help";
+const FLAG_VERSION_SHORT: &str = "-v";
+const FLAG_VERSION_LONG: &str = "--version";
 
-/// Entry point for the `euv-docs` static site builder and native documentation viewer.
+/// Entry point for the `euv-docs` multi-locale WASM site builder, static HTML generator, and native documentation viewer.
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut src_dir: Option<PathBuf> = None;
     let mut out_dir: PathBuf = PathBuf::from(DEFAULT_OUT_DIR);
     let mut title_override: Option<String> = None;
     let mut base_url: String = String::new();
+    let mut locale_filter: Option<String> = None;
     let mut generate_mode: bool = false;
+    let mut release_mode: bool = true;
+    let mut force_static_html: bool = false;
     let mut idx: usize = 1;
     while idx < args.len() {
         let arg: &str = args[idx].as_str();
+        if arg == FLAG_HELP_SHORT || arg == FLAG_HELP_LONG {
+            print_usage();
+            return;
+        }
+        if arg == FLAG_VERSION_SHORT || arg == FLAG_VERSION_LONG {
+            println!("euv-docs {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
         if arg == DOCS_FLAG_GENERATE {
             generate_mode = true;
             if let Some(dir_val) = args.get(idx + 1)
@@ -42,6 +61,9 @@ fn main() {
                 out_dir = PathBuf::from(val);
                 idx += 1;
             }
+        } else if let Some(val) = arg.strip_prefix(FLAG_OUT_PREFIX) {
+            generate_mode = true;
+            out_dir = PathBuf::from(val);
         } else if arg == FLAG_TITLE {
             if let Some(val) = args.get(idx + 1) {
                 title_override = Some(val.clone());
@@ -52,6 +74,19 @@ fn main() {
                 base_url = val.clone();
                 idx += 1;
             }
+        } else if arg == DOCS_FLAG_LOCALE {
+            if let Some(val) = args.get(idx + 1) {
+                locale_filter = Some(val.clone());
+                idx += 1;
+            }
+        } else if let Some(val) = arg.strip_prefix(FLAG_LOCALE_PREFIX) {
+            locale_filter = Some(val.to_string());
+        } else if arg == DOCS_FLAG_RELEASE {
+            release_mode = true;
+        } else if arg == DOCS_FLAG_DEBUG {
+            release_mode = false;
+        } else if arg == DOCS_FLAG_STATIC_HTML {
+            force_static_html = true;
         } else if !arg.starts_with('-') && src_dir.is_none() {
             src_dir = Some(PathBuf::from(arg));
             generate_mode = true;
@@ -60,13 +95,34 @@ fn main() {
     }
     let resolved_src: PathBuf = src_dir.unwrap_or_else(|| PathBuf::from(DEFAULT_DOCS_DIR));
     if generate_mode {
+        let has_locales: bool = !force_static_html
+            && load_site_config(&resolved_src)
+                .is_some_and(|cfg: DocSiteConfig| !cfg.get_locales().is_empty());
+        if has_locales {
+            match build_multilocale_wasm_site(
+                &resolved_src,
+                &out_dir,
+                release_mode,
+                locale_filter.as_deref(),
+            ) {
+                Ok(report) => print_report(&report),
+                Err(err) => {
+                    eprintln!("{err}");
+                    exit(1);
+                }
+            }
+            return;
+        }
         let mut opts: DocsBuildOptions = DocsBuildOptions::default();
         opts.set_title(title_override)
             .set_base_url(base_url)
             .set_clean_urls(true);
         match build_docs_bundle(&resolved_src, &out_dir, &opts) {
             Ok(report) => print_report(&report),
-            Err(err) => eprintln!("{err}"),
+            Err(err) => {
+                eprintln!("{err}");
+                exit(1);
+            }
         }
         return;
     }
@@ -74,7 +130,7 @@ fn main() {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
-            return;
+            exit(1);
         }
     };
     let headless: bool = args.iter().any(|arg: &String| arg == DOCS_FLAG_HEADLESS);
@@ -88,8 +144,22 @@ fn main() {
                 stats.get_frame_hash()
             );
         }
-        Err(err) => eprintln!("{err}"),
+        Err(err) => {
+            eprintln!("{err}");
+            exit(1);
+        }
     }
+}
+
+/// Prints CLI usage instructions for `euv-docs`.
+fn print_usage() {
+    println!(
+        "euv-docs {} - build multi-locale WASM or static HTML documentation sites and native viewer.\n\
+         USAGE:\n  \
+           euv-docs <SRC_DIR> --out <OUT_DIR> [--release|--debug] [--locale <LOCALE>] [--static-html]\n  \
+           euv-docs [--headless|--interactive]",
+        env!("CARGO_PKG_VERSION")
+    );
 }
 
 /// Prints a concise build summary for a generated documentation site.

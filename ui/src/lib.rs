@@ -23,6 +23,7 @@ use std::{
     f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU},
     mem::{replace, take},
     rc::Rc,
+    str::Chars,
 };
 
 use {

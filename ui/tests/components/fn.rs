@@ -4332,3 +4332,397 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
     assert!(long_scroll_sig.get_untracked() >= 118.0);
     assert!(page_y(&app, page_id) >= 140.0);
 }
+
+#[test]
+fn doc_kit_toc_pager_section_nav_and_meta_bar_work_reactively() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let active_route: Signal<String> = Signal::new("/guide/intro".to_string());
+    let active_slug: Signal<String> = Signal::new("overview".to_string());
+    let selected_log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let toc_log: Rc<RefCell<Vec<String>>> = selected_log.clone();
+    let pager_log: Rc<RefCell<Vec<String>>> = selected_log.clone();
+    let nav_log: Rc<RefCell<Vec<String>>> = selected_log.clone();
+    let toc_items: Vec<EuvDocTocItem> = vec![
+        EuvDocTocItem::new(2, "overview".to_string(), "Overview".to_string()),
+        EuvDocTocItem::new(3, "architecture".to_string(), "Architecture".to_string()),
+        EuvDocTocItem::new(4, "benchmarks".to_string(), "Benchmarks".to_string()),
+    ];
+    let groups: Vec<EuvDocSectionGroup> = vec![
+        EuvDocSectionGroup::new(
+            "Guide".to_string(),
+            vec![
+                EuvNavItem::new("/guide/intro".to_string(), "Introduction".to_string()),
+                EuvNavItem::new("/guide/layout".to_string(), "Layout Engine".to_string()),
+            ],
+        ),
+        EuvDocSectionGroup::new(
+            "API".to_string(),
+            vec![EuvNavItem::new(
+                "/api/signals".to_string(),
+                "Reactive Signals".to_string(),
+            )],
+        )
+        .collapsed(true),
+    ];
+    let prev_link: Option<EuvDocPagerLink> = Some(EuvDocPagerLink::new(
+        "/".to_string(),
+        "Welcome".to_string(),
+        "Home".to_string(),
+    ));
+    let next_link: Option<EuvDocPagerLink> = Some(EuvDocPagerLink::new(
+        "/guide/layout".to_string(),
+        "Layout Engine".to_string(),
+        "Guide".to_string(),
+    ));
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1024, 768).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let on_toc = move |slug: &str| {
+            toc_log.borrow_mut().push(format!("toc:{slug}"));
+        };
+        let on_pager = move |route: &str| {
+            pager_log.borrow_mut().push(format!("pager:{route}"));
+        };
+        let on_nav = move |route: &str| {
+            nav_log.borrow_mut().push(format!("nav:{route}"));
+        };
+        view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(20.0)
+                    gap: 16.0
+                }
+                EuvDocMetaBar {
+                    section: "Guide".to_string()
+                    reading_minutes: 4
+                    word_count: 820
+                    tokens: tokens
+                    updated: "2026-11-28"
+                    source_path: "/guide/intro"
+                }
+                EuvDocSectionNav {
+                    groups: groups.clone()
+                    active_route: active_route
+                    tokens: tokens
+                    on_select: on_nav
+                }
+                EuvDocToc {
+                    items: toc_items.clone()
+                    active_slug: active_slug
+                    tokens: tokens
+                    title: "On this page"
+                    on_select: on_toc
+                }
+                EuvDocPager {
+                    prev: prev_link.clone()
+                    next: next_link.clone()
+                    active_route: active_route
+                    tokens: tokens
+                    prev_label: "Previous Article"
+                    next_label: "Next Article"
+                    on_navigate: on_pager
+                }
+            }
+        }
+    });
+    let frame_a: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_a.get_frame_hash(), 0);
+    assert!(frame_a.get_draw_commands() >= 20);
+    let _: bool = active_slug.set_if_changed("architecture".to_string());
+    let _: bool = active_route.set_if_changed("/guide/layout".to_string());
+    let frame_b: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_b.get_frame_hash(), 0);
+    assert_ne!(frame_a.get_frame_hash(), frame_b.get_frame_hash());
+}
+
+#[test]
+fn mermaid_complete_flowchart_and_eleven_diagram_families_parse_and_render() {
+    let tokens_light: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens_dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let fc_src: &str = "flowchart LR\n%% comment line\nsubgraph outer [Outer Layer]\n  direction TB\n  subgraph inner [Inner Core]\n    A[Box] --> B(Rounded) --> C([Stadium])\n    C -.->|dashed| D[[Subroutine]]\n    D ==>|thick| E[(Database)]\n  end\n  E ---|plain| F((Circle))\n  F -.- G(((Double)))\n  G === H{Decision}\n  H <--> I{{Hexagon}}\n  I --o J[/Para/]\n  J --x K[\\ParaAlt\\]\n  K o--o L[/Trap\\]\n  L x--x M[\\TrapAlt/]\n  M -- label --> N>Flag]:::accent\n  A & B --> C & D\nend\nclassDef accent fill:#7c4dff,stroke:#437aed,color:#ffffff\nclass A,B accent\nstyle E fill:#282c34,stroke:#00bec4,color:#ebeef5\nclick A \"https://example.com\" _blank\n";
+    let fc_diag: MermaidDiagram = parse_mermaid_diagram(fc_src);
+    match &fc_diag {
+        MermaidDiagram::Flowchart(fc) => {
+            assert_eq!(fc.get_direction(), MermaidFlowDirection::LeftRight);
+            assert!(fc.get_nodes().len() >= 14);
+            assert!(fc.get_edges().len() >= 15);
+            assert_eq!(fc.get_subgraphs().len(), 2);
+            assert_eq!(fc.get_subgraphs()[1].get_parent(), Some(0));
+            assert_eq!(
+                fc.get_subgraphs()[0].get_direction(),
+                MermaidFlowDirection::TopDown
+            );
+            assert!(!fc.get_class_defs().is_empty());
+            let shapes: Vec<MermaidNodeShape> = fc
+                .get_nodes()
+                .iter()
+                .map(|n: &MermaidFlowNode| n.get_shape())
+                .collect();
+            for expected in [
+                MermaidNodeShape::Box,
+                MermaidNodeShape::Rounded,
+                MermaidNodeShape::Stadium,
+                MermaidNodeShape::Subroutine,
+                MermaidNodeShape::Cylinder,
+                MermaidNodeShape::Circle,
+                MermaidNodeShape::DoubleCircle,
+                MermaidNodeShape::Diamond,
+                MermaidNodeShape::Hexagon,
+                MermaidNodeShape::Parallelogram,
+                MermaidNodeShape::ParallelogramAlt,
+                MermaidNodeShape::Trapezoid,
+                MermaidNodeShape::TrapezoidAlt,
+                MermaidNodeShape::Asymmetric,
+            ] {
+                assert!(shapes.contains(&expected));
+            }
+            let styles: Vec<MermaidEdgeStyle> = fc
+                .get_edges()
+                .iter()
+                .map(|e: &MermaidFlowEdge| e.get_style())
+                .collect();
+            for expected in [
+                MermaidEdgeStyle::Solid,
+                MermaidEdgeStyle::Dashed,
+                MermaidEdgeStyle::Thick,
+                MermaidEdgeStyle::Plain,
+                MermaidEdgeStyle::DashedPlain,
+                MermaidEdgeStyle::ThickPlain,
+                MermaidEdgeStyle::Bidir,
+                MermaidEdgeStyle::CircleEnd,
+                MermaidEdgeStyle::CrossEnd,
+                MermaidEdgeStyle::CircleBoth,
+                MermaidEdgeStyle::CrossBoth,
+            ] {
+                assert!(styles.contains(&expected));
+            }
+            let node_a: &MermaidFlowNode = fc
+                .get_nodes()
+                .iter()
+                .find(|n: &&MermaidFlowNode| n.get_id() == "A")
+                .unwrap();
+            assert_eq!(node_a.get_fill().as_str(), "#7c4dff");
+            assert_eq!(node_a.get_click_url().as_str(), "https://example.com");
+            let node_e: &MermaidFlowNode = fc
+                .get_nodes()
+                .iter()
+                .find(|n: &&MermaidFlowNode| n.get_id() == "E")
+                .unwrap();
+            assert_eq!(node_e.get_fill().as_str(), "#282c34");
+        }
+        other => panic!("expected Flowchart, got {other:?}"),
+    }
+    let seq_src: &str = "sequenceDiagram\nautonumber\nactor U as User\nparticipant API as Gateway\nparticipant DB as Postgres\nU->>+API: POST /login\nNote left of U: Credentials\nalt valid\n  API-->>DB: Query user\n  activate DB\n  DB-)API: Async ack\n  deactivate DB\n  API--xU: Expired\nelse retry\n  loop 3x\n    API->DB: Ping\n  end\nend\nNote over API,DB: Shared audit\npar notify\n  API->>U: Email\nand metrics\n  API->>DB: Record\nend\nopt extra\n  API--)-U: Done\nend\n";
+    let seq_diag: MermaidDiagram = parse_mermaid_diagram(seq_src);
+    match &seq_diag {
+        MermaidDiagram::Sequence(seq) => {
+            assert!(seq.get_autonumber());
+            assert_eq!(seq.get_participants().len(), 3);
+            assert!(seq.get_actor_flags()[0]);
+            assert!(!seq.get_activations().is_empty());
+            assert!(seq.get_blocks().len() >= 4);
+            assert!(
+                seq.get_messages()
+                    .iter()
+                    .any(|m: &MermaidSequenceMessage| m.get_is_note()
+                        && m.get_note_placement() == MermaidSeqNotePlacement::LeftOf)
+            );
+            assert!(
+                seq.get_messages()
+                    .iter()
+                    .any(|m: &MermaidSequenceMessage| m.get_is_note()
+                        && m.get_note_placement() == MermaidSeqNotePlacement::Over)
+            );
+        }
+        other => panic!("expected Sequence, got {other:?}"),
+    }
+    let state_src: &str = "stateDiagram-v2\n[*] --> Active\nstate fork_state <<fork>>\nstate Active {\n  [*] --> Running\n  Running --> Paused: pause\n}\nnote right of Active: Heartbeat live\nActive --> fork_state\nfork_state --> [*]\n";
+    let state_diag: MermaidDiagram = parse_mermaid_diagram(state_src);
+    assert!(
+        matches!(state_diag, MermaidDiagram::State(ref fc) if !fc.get_subgraphs().is_empty() && fc.get_nodes().iter().any(|n: &MermaidFlowNode| n.get_shape() == MermaidNodeShape::ForkJoin) && fc.get_nodes().iter().any(|n: &MermaidFlowNode| n.get_shape() == MermaidNodeShape::Note))
+    );
+    let class_src: &str = "classDiagram\nclass Renderer {\n  <<interface>>\n  +render(frame)\n  -flush()\n}\nclass GpuRenderer {\n  #device\n  ~queue\n}\nRenderer <|.. GpuRenderer : implements\nGpuRenderer *-- CommandPool : owns\nGpuRenderer o-- Atlas : caches\n";
+    let class_diag: MermaidDiagram = parse_mermaid_diagram(class_src);
+    match &class_diag {
+        MermaidDiagram::Class(cls) => {
+            assert!(cls.get_classes().len() >= 3);
+            assert_eq!(cls.get_classes()[0].get_stereotype(), "<<interface>>");
+            assert_eq!(cls.get_relations().len(), 3);
+            assert_eq!(
+                cls.get_relations()[0].get_rel_kind(),
+                MermaidClassRelKind::Realization
+            );
+            assert_eq!(
+                cls.get_relations()[1].get_rel_kind(),
+                MermaidClassRelKind::Composition
+            );
+            assert_eq!(
+                cls.get_relations()[2].get_rel_kind(),
+                MermaidClassRelKind::Aggregation
+            );
+        }
+        other => panic!("expected Class, got {other:?}"),
+    }
+    let er_src: &str = "erDiagram\nUSER ||--o{ ORDER : places\nORDER }|..|{ LINE_ITEM : contains\nUSER {\n  uuid id PK\n  string email UK\n}\nORDER {\n  uuid id PK\n  uuid user_id FK\n}\n";
+    let er_diag: MermaidDiagram = parse_mermaid_diagram(er_src);
+    match &er_diag {
+        MermaidDiagram::Er(er) => {
+            assert!(er.get_entities().len() >= 3);
+            assert_eq!(er.get_relations().len(), 2);
+            assert!(!er.get_relations()[0].get_dashed());
+            assert!(er.get_relations()[1].get_dashed());
+        }
+        other => panic!("expected Er, got {other:?}"),
+    }
+    let pie_diag: MermaidDiagram =
+        parse_mermaid_diagram("pie title Traffic\n\"Native\" : 65\n\"WASM\" : 25\n\"TUI\" : 10\n");
+    assert!(matches!(pie_diag, MermaidDiagram::Pie(ref p) if p.get_slices().len() == 3));
+    let gantt_diag: MermaidDiagram = parse_mermaid_diagram(
+        "gantt\ntitle Release Plan\nsection Core\nParser :done, p1, 0, 3d\nRelease :milestone, m1, 3, 1d\n",
+    );
+    assert!(
+        matches!(gantt_diag, MermaidDiagram::Gantt(ref g) if g.get_tasks().iter().any(|t: &MermaidGanttTask| t.get_status() == MermaidGanttStatus::Milestone))
+    );
+    let timeline_diag: MermaidDiagram = parse_mermaid_diagram(
+        "timeline\ntitle Roadmap\nsection 2026\nQ1 : Layout : Shaper\nQ2 : Docs : Mermaid\n",
+    );
+    assert!(matches!(timeline_diag, MermaidDiagram::Timeline(ref t) if t.get_events().len() == 2));
+    let mindmap_diag: MermaidDiagram = parse_mermaid_diagram(
+        "mindmap\n  root((euv))\n    Core\n      Layout\n      Signals\n    Docs\n      Mermaid\n",
+    );
+    assert!(matches!(mindmap_diag, MermaidDiagram::Mindmap(ref m) if m.get_nodes().len() == 6));
+    let xy_diag: MermaidDiagram = parse_mermaid_diagram(
+        "xychart-beta\ntitle Frame Time\nx-axis [Q1, Q2, Q3, Q4]\ny-axis \"ms\" 0 --> 20\nbar [12, 9, 6, 4]\nline [11, 8, 5, 3]\n",
+    );
+    assert!(
+        matches!(xy_diag, MermaidDiagram::XyChart(ref xy) if xy.get_series().len() == 2 && xy.get_x_labels().len() == 4)
+    );
+    let git_diag: MermaidDiagram = parse_mermaid_diagram(
+        "gitGraph\ncommit id: \"init\"\nbranch feat\ncheckout feat\ncommit id: \"docs\" tag: \"v1\"\ncheckout main\nmerge feat\n",
+    );
+    assert!(
+        matches!(git_diag, MermaidDiagram::GitGraph(ref g) if g.get_branches().len() >= 2 && g.get_commits().len() >= 3)
+    );
+    let all_diagrams: Vec<MermaidDiagram> = vec![
+        fc_diag,
+        seq_diag,
+        state_diag,
+        class_diag,
+        er_diag,
+        pie_diag,
+        gantt_diag,
+        timeline_diag,
+        mindmap_diag,
+        xy_diag,
+        git_diag,
+    ];
+    for diag in all_diagrams.iter() {
+        let sz: Size = measure_mermaid_diagram(diag);
+        assert!(sz.get_width() > 60.0 && sz.get_width().is_finite());
+        assert!(sz.get_height() > 60.0 && sz.get_height().is_finite());
+        let mut dl_light: DisplayList = DisplayList::default();
+        draw_mermaid_diagram(
+            diag,
+            Rect::new(0.0, 0.0, sz.get_width(), sz.get_height()),
+            &mut dl_light,
+            tokens_light,
+        );
+        assert!(dl_light.get_commands().len() >= 6);
+        let mut dl_dark: DisplayList = DisplayList::default();
+        draw_mermaid_diagram(
+            diag,
+            Rect::new(0.0, 0.0, sz.get_width(), sz.get_height()),
+            &mut dl_dark,
+            tokens_dark,
+        );
+        assert!(dl_dark.get_commands().len() >= 6);
+    }
+}
+
+#[test]
+fn markdown_complete_syntax_code_meta_indented_echart_and_tables_render() {
+    reset_reactive_runtime();
+    let (lang, title, hl): (String, Option<String>, Vec<usize>) =
+        parse_code_fence_info("rust title=\"main.rs\" {1,3-5}");
+    assert_eq!(lang, "rust");
+    assert_eq!(title.as_deref(), Some("main.rs"));
+    assert_eq!(hl, vec![1, 3, 4, 5]);
+    assert_eq!(
+        markdown_heading_slug("Hello, World! 2026"),
+        "hello-world-2026"
+    );
+    let echart_opt: EuvChartOption = parse_markdown_echart_option(
+        "{\"type\":\"bar\",\"title\":\"FPS\",\"labels\":[\"A\",\"B\"],\"series\":[{\"name\":\"Native\",\"data\":[120,144]}]}",
+    );
+    assert!(echart_opt.title.is_some());
+    assert!(!echart_opt.get_x_axes().is_empty());
+    assert!(!echart_opt.get_series().is_empty());
+    let md_src: &str = "# Full Markdown Suite\n\nCheck https://devhub.vip and ==mark== ^2^ ~0~ <kbd>Cmd+K</kbd> $E=mc^2$ [^fn1] :rocket:.\n\n> [!NOTE]\n> Primary note callout.\n\n> [!TIP]\n> Helpful tip.\n\n> [!IMPORTANT]\n> Key invariant.\n\n> [!WARNING]\n> Watch bounds.\n\n> [!CAUTION]\n> Destructive action.\n\n> Outer quote\n> > Nested quote\n\nTerm\n: Definition body\n\n| **Name** | `Expr` | Score |\n| :--- | :---: | ---: |\n| A \\| B | **ok** | 99 |\n\n```rust filename=\"lib.rs\" {1,2}\nfn alpha() {}\nfn beta() {}\n```\n\n    let indented_code: i32 = 7;\n\n```echart\ntype: line\ntitle: Trend\nlabels: [M1, M2, M3]\nseries: Throughput = [42, 68, 95]\n```\n\n<details open>\n<summary>Expanded Details</summary>\nHidden body line\n</details>\n\n::: details Collapsed Block\nInside container\n:::\n\n$$\n\\sum_{i=1}^{n} x_i\n$$\n\n[^fn1]: Footnote detail.\n";
+    let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(md_src);
+    assert!(blocks.iter().any(|b: &EuvMarkdownBlock| matches!(
+        b,
+        EuvMarkdownBlock::CodeBlock {
+            language,
+            title: Some(t),
+            highlight_lines,
+            ..
+        } if language == "rust" && t == "lib.rs" && *highlight_lines == vec![1, 2]
+    )));
+    assert!(blocks.iter().any(|b: &EuvMarkdownBlock| matches!(
+        b,
+        EuvMarkdownBlock::CodeBlock { code, .. } if code.contains("indented_code")
+    )));
+    assert!(blocks.iter().any(|b: &EuvMarkdownBlock| matches!(
+        b,
+        EuvMarkdownBlock::EChart { source } if source.contains("Throughput")
+    )));
+    assert!(blocks.iter().any(|b: &EuvMarkdownBlock| matches!(
+        b,
+        EuvMarkdownBlock::Table { rows, .. } if rows.first().and_then(|r: &Vec<String>| r.first()).map(|s: &String| s.as_str()) == Some("A | B")
+    )));
+    assert!(blocks.iter().any(|b: &EuvMarkdownBlock| matches!(
+        b,
+        EuvMarkdownBlock::Details { open: true, summary, .. } if summary == "Expanded Details"
+    )));
+    assert!(blocks.iter().any(|b: &EuvMarkdownBlock| matches!(
+        b,
+        EuvMarkdownBlock::Details { open: false, summary, .. } if summary == "Collapsed Block"
+    )));
+    let inlines: Vec<EuvMarkdownInline> =
+        parse_markdown_inlines("Visit https://devhub.vip and <kbd>Esc</kbd> ==hi==");
+    assert!(inlines.iter().any(|seg: &EuvMarkdownInline| matches!(
+        seg,
+        EuvMarkdownInline::Link { url, .. } if url == "https://devhub.vip"
+    )));
+    assert!(inlines.iter().any(|seg: &EuvMarkdownInline| matches!(
+        seg,
+        EuvMarkdownInline::Kbd(k) if k == "Esc"
+    )));
+    assert!(inlines.iter().any(|seg: &EuvMarkdownInline| matches!(
+        seg,
+        EuvMarkdownInline::Highlight(h) if h == "hi"
+    )));
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(960, 1200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        view! {
+            EuvMarkdown {
+                source: md_src.to_string()
+                tokens: tokens
+            }
+        }
+    });
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(stats.get_frame_hash(), 0);
+    assert!(stats.get_draw_commands() >= 20);
+}
