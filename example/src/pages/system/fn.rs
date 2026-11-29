@@ -173,7 +173,7 @@ pub(crate) fn mount_system_event_card(
                         width: Length::Percent(100.0)
                         font_size: 12.5
                         font_weight: FontWeight::Medium
-                        color: p.get_success()
+                        color: p.get_card_foreground()
                     }
                     { sys_freeze_line }
                 }

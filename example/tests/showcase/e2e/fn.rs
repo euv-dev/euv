@@ -2795,6 +2795,11 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     assert_eq!(tp4, PointerEvents::Auto);
     assert_eq!(bd4, Display::Flex);
     assert_eq!(bp4, PointerEvents::Auto);
+    let _: bool = state.get_route().set_if_changed(ROUTE_DATA.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..12 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     let overview_table_fs: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
             for (idx, n) in tree.get_nodes().iter().enumerate() {

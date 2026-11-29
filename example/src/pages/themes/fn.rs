@@ -261,7 +261,6 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let state_for_cycle: ShowcaseState = state.clone();
     let state_for_mode: ShowcaseState = state.clone();
-    let cur_mode: ThemeMode = mode_sig.get_untracked();
     let active_text = move || -> String {
         format!(
             "{PREFIX_ACTIVE_SCHEME}{} ({:?})",
@@ -282,12 +281,77 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             let on_pick = move |_: &UiEvent| {
                 let _: bool = scheme_sig.set_if_changed(scheme);
             };
+            let btn_style = move || -> Style {
+                let live: ThemeTokens = use_live_tokens(tokens);
+                let live_p: ThemePalette = live.get_palette();
+                let live_g: ThemeGeometry = live.get_geometry();
+                let active: bool = scheme_sig.get() == scheme;
+                let bg: Color = if active {
+                    live_p.get_primary()
+                } else {
+                    live_p.get_background()
+                };
+                let border: Color = if active {
+                    live_p.get_primary()
+                } else {
+                    live_p.get_border()
+                };
+                Style::default()
+                    .row()
+                    .width(Length::Percent(100.0))
+                    .height(Length::Px(live_g.get_control_sm()))
+                    .padding(Edges::symmetric(0.0, SPACE_SM))
+                    .align(AlignItems::Center)
+                    .gap(SPACE_SM)
+                    .overflow(Overflow::Hidden)
+                    .background(bg)
+                    .border(live_g.get_border_width(), border)
+                    .radius(live_g.get_radius_md())
+                    .cursor(CursorIcon::Pointer)
+            };
+            let dot_style = move || -> Style {
+                let mode: ThemeMode = mode_sig.get();
+                let preview: ThemePalette = ThemeTokens::resolve(scheme, mode).get_palette();
+                let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+                Style::default()
+                    .width(Length::Px(10.0))
+                    .height(Length::Px(10.0))
+                    .flex_shrink(0.0)
+                    .background(preview.get_primary())
+                    .border(1.0, live_p.get_border())
+                    .radius(THEMES_PILL_RADIUS)
+            };
+            let lbl_style = move || -> Style {
+                let live: ThemeTokens = use_live_tokens(tokens);
+                let live_p: ThemePalette = live.get_palette();
+                let active: bool = scheme_sig.get() == scheme;
+                let fg: Color = if active {
+                    live_p.get_primary_foreground()
+                } else {
+                    live_p.get_foreground()
+                };
+                Style::default()
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .min_width(Length::Px(0.0))
+                    .font_size(12.5)
+                    .font_weight(FontWeight::Medium)
+                    .color(fg)
+                    .overflow(Overflow::Hidden)
+                    .text_overflow(TextOverflow::Ellipsis)
+            };
             view! {
-                EuvButton {
-                    label: scheme.as_str().to_string()
-                    tokens: ThemeTokens::resolve(scheme, cur_mode)
-                    sm()
+                row {
+                    bind_style: btn_style
+                    role: A11yRole::Button
                     on_click: on_pick
+                    view {
+                        bind_style: dot_style
+                    }
+                    text {
+                        bind_style: lbl_style
+                        { scheme.as_str().to_string() }
+                    }
                 }
             }
         })

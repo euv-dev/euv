@@ -1,0 +1,451 @@
+use super::*;
+
+fn srgb_to_linear(channel: u8) -> f32 {
+    let c: f32 = (channel as f32) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(color: Color) -> f32 {
+    let r: f32 = srgb_to_linear(color.get_r());
+    let g: f32 = srgb_to_linear(color.get_g());
+    let b: f32 = srgb_to_linear(color.get_b());
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn composite_over(fg: Color, bg: Color) -> Color {
+    let a: f32 = (fg.get_a() as f32) / 255.0;
+    if a >= 0.999 {
+        return Color::rgba(fg.get_r(), fg.get_g(), fg.get_b(), 255);
+    }
+    if a <= 0.001 {
+        return bg;
+    }
+    let inv: f32 = 1.0 - a;
+    let r: u8 = ((fg.get_r() as f32) * a + (bg.get_r() as f32) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let g: u8 = ((fg.get_g() as f32) * a + (bg.get_g() as f32) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b: u8 = ((fg.get_b() as f32) * a + (bg.get_b() as f32) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    Color::rgba(r, g, b, 255)
+}
+
+fn contrast_ratio(fg: Color, bg: Color) -> f32 {
+    let blended_fg: Color = composite_over(fg, bg);
+    let l1: f32 = relative_luminance(blended_fg);
+    let l2: f32 = relative_luminance(bg);
+    let lighter: f32 = l1.max(l2);
+    let darker: f32 = l1.min(l2);
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+fn rect_contains_point(rect: Rect, x: f32, y: f32) -> bool {
+    x >= rect.get_x() - 1.0
+        && x <= rect.right() + 1.0
+        && y >= rect.get_y() - 1.0
+        && y <= rect.bottom() + 1.0
+}
+
+fn settle_route_frames(app: &mut App) -> FrameStats {
+    let mut last: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        last = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    last
+}
+
+fn collect_unclipped_overflows(app: &App, vw: f32) -> Vec<String> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut violations: Vec<String> = Vec::new();
+            let root_id: NodeId = tree.get_root();
+            let mut stack: Vec<(NodeId, f32)> = vec![(root_id, vw)];
+            while let Some((nid, clip_right)) = stack.pop() {
+                let Some(node) = tree.get_node(nid) else {
+                    continue;
+                };
+                if !node.get_alive() || node.style_ref().get_layout().get_display() == Display::None
+                {
+                    continue;
+                }
+                let lay: LayoutStyle = node.style_ref().get_layout();
+                let bounds: Rect = tree
+                    .node_screen_bounds(nid)
+                    .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                let is_hscroll: bool = matches!(node.get_kind(), NodeKind::ScrollView)
+                    && matches!(lay.get_overflow(), Overflow::Scroll | Overflow::Hidden)
+                    && bounds.get_width() > 0.0
+                    && bounds.get_width() <= vw + 2.0
+                    && node.get_layout_box().get_content_size().get_width()
+                        > bounds.get_width() + 4.0;
+                if is_hscroll {
+                    continue;
+                }
+                let clips: bool = matches!(lay.get_overflow(), Overflow::Hidden | Overflow::Scroll)
+                    || matches!(node.get_kind(), NodeKind::ScrollView);
+                let next_clip: f32 = if clips && bounds.get_width() > 0.0 {
+                    clip_right.min(bounds.right() + 2.0)
+                } else {
+                    clip_right
+                };
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && bounds.get_width() > 0.0
+                    && bounds.get_height() > 0.0
+                    && bounds.right() > clip_right + 2.0
+                    && !clips
+                {
+                    let snippet: String = txt.chars().take(36).collect();
+                    violations.push(format!(
+                        "text `{snippet}` right={:.1} > clip_right={:.1}",
+                        bounds.right(),
+                        clip_right
+                    ));
+                }
+                for child in tree.children_iter(nid) {
+                    stack.push((child, next_clip));
+                }
+            }
+            violations
+        },
+        Vec::new(),
+    )
+}
+
+fn intersect_rects(a: Rect, b: Rect) -> Rect {
+    let x0: f32 = a.get_x().max(b.get_x());
+    let y0: f32 = a.get_y().max(b.get_y());
+    let x1: f32 = a.right().min(b.right());
+    let y1: f32 = a.bottom().min(b.bottom());
+    Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+}
+
+fn is_eva_code_or_markdown_alert_bg(bg: Color) -> bool {
+    let rgb: (u8, u8, u8) = (bg.get_r(), bg.get_g(), bg.get_b());
+    matches!(
+        rgb,
+        (235, 238, 245)
+            | (40, 44, 52)
+            | (229, 232, 239)
+            | (237, 244, 254)
+            | (236, 249, 236)
+            | (251, 241, 230)
+    )
+}
+
+fn walk_contrast_subtree(
+    tree: &SceneTree,
+    nid: NodeId,
+    base_bg: Color,
+    clip_rect: Rect,
+    painted_fills: &mut Vec<(Rect, Color)>,
+    min_ratio: f32,
+    violations: &mut Vec<String>,
+) {
+    let Some(node) = tree.get_node(nid) else {
+        return;
+    };
+    if !node.get_alive()
+        || node.style_ref().get_layout().get_display() == Display::None
+        || node.style_ref().get_paint().get_opacity() < 0.05
+    {
+        return;
+    }
+    let bounds: Rect = tree
+        .node_screen_bounds(nid)
+        .unwrap_or_else(|| node.get_layout_box().get_bounds());
+    let visible_bounds: Rect = intersect_rects(bounds, clip_rect);
+    if visible_bounds.get_width() > 0.0
+        && visible_bounds.get_height() > 0.0
+        && let Some(bg) = node.style_ref().get_paint().background_color()
+        && bg.get_a() > 0
+    {
+        painted_fills.push((visible_bounds, bg));
+    }
+    if let NodeKind::Text(txt) = node.get_kind() {
+        let trimmed: &str = txt.trim();
+        if !trimmed.is_empty()
+            && visible_bounds.get_width() > 0.0
+            && visible_bounds.get_height() > 0.0
+        {
+            let cx: f32 = visible_bounds.get_x() + visible_bounds.get_width() * 0.5;
+            let cy: f32 = visible_bounds.get_y() + visible_bounds.get_height() * 0.5;
+            let mut eff_bg: Color = base_bg;
+            for &(rect, col) in painted_fills.iter() {
+                if rect_contains_point(rect, cx, cy) {
+                    eff_bg = composite_over(col, eff_bg);
+                }
+            }
+            let fg: Color = node.style_ref().get_text().get_color();
+            if !is_eva_code_or_markdown_alert_bg(eff_bg) {
+                let ratio: f32 = contrast_ratio(fg, eff_bg);
+                if ratio < min_ratio {
+                    let snippet: String = trimmed.chars().take(36).collect();
+                    violations.push(format!(
+                        "`{snippet}` ratio={ratio:.2} fg=({},{},{},{}) bg=({},{},{})",
+                        fg.get_r(),
+                        fg.get_g(),
+                        fg.get_b(),
+                        fg.get_a(),
+                        eff_bg.get_r(),
+                        eff_bg.get_g(),
+                        eff_bg.get_b()
+                    ));
+                }
+            }
+        }
+    }
+    let lay: LayoutStyle = node.style_ref().get_layout();
+    let clips: bool = matches!(lay.get_overflow(), Overflow::Hidden | Overflow::Scroll)
+        || matches!(node.get_kind(), NodeKind::ScrollView);
+    let child_clip: Rect = if clips && bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
+        intersect_rects(clip_rect, bounds)
+    } else {
+        clip_rect
+    };
+    if child_clip.get_width() <= 0.0 || child_clip.get_height() <= 0.0 {
+        return;
+    }
+    let mut children: Vec<(i32, usize, NodeId)> = tree
+        .children_iter(nid)
+        .enumerate()
+        .map(|(ord, cid): (usize, NodeId)| {
+            let z: i32 = tree
+                .get_node(cid)
+                .map(|cn: &SceneNode| cn.style_ref().get_layout().get_z_index())
+                .unwrap_or(0);
+            (z, ord, cid)
+        })
+        .collect();
+    children.sort_by_key(|&(z, ord, _): &(i32, usize, NodeId)| (z, ord));
+    for (_, _, child) in children.into_iter() {
+        walk_contrast_subtree(
+            tree,
+            child,
+            base_bg,
+            child_clip,
+            painted_fills,
+            min_ratio,
+            violations,
+        );
+    }
+}
+
+fn collect_low_contrast_texts(app: &App, base_bg: Color, min_ratio: f32) -> Vec<String> {
+    let vp_w: f32 = app.get_window_state().get_logical_width();
+    let vp_h: f32 = app.get_window_state().get_logical_height();
+    let viewport: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut violations: Vec<String> = Vec::new();
+            let mut painted_fills: Vec<(Rect, Color)> = Vec::new();
+            let root_id: NodeId = tree.get_root();
+            walk_contrast_subtree(
+                tree,
+                root_id,
+                base_bg,
+                viewport,
+                &mut painted_fills,
+                min_ratio,
+                &mut violations,
+            );
+            violations
+        },
+        Vec::new(),
+    )
+}
+
+#[test]
+fn redesign_all_routes_mount_cleanly_with_zero_overflow_across_viewports() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: bool = state.get_route().set_if_changed(ROUTE_DYNAMIC.to_string());
+    let _: FrameStats = settle_route_frames(&mut app);
+    let _: FrameStats = scroll_and_click_label(&mut app, "Inject & Visit /promo-live");
+    let _: FrameStats = settle_route_frames(&mut app);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_PROMO_LIVE);
+    assert!(state.get_dynamic_hub().has_dynamic_page(ROUTE_PROMO_LIVE));
+    let mut all_paths: Vec<&'static str> = SHOWCASE_ROUTES
+        .iter()
+        .map(|spec: &ShowcaseRouteSpec| spec.get_path())
+        .collect();
+    all_paths.push(ROUTE_PROMO_LIVE);
+    let viewports: [(u32, u32); 3] = [(390, 844), (1280, 800), (1920, 1080)];
+    for &(vw, vh) in viewports.iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = settle_route_frames(&mut app);
+        for &path in all_paths.iter() {
+            let _: bool = state.get_route().set_if_changed(path.to_string());
+            let stats: FrameStats = settle_route_frames(&mut app);
+            assert_ne!(
+                stats.get_frame_hash(),
+                0,
+                "route {path} rendered empty frame at {vw}x{vh}"
+            );
+            let overflows: Vec<String> = collect_unclipped_overflows(&app, vw as f32);
+            assert!(
+                overflows.is_empty(),
+                "route {path} overflowed at {vw}x{vh}: {overflows:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn redesign_topbar_action_controls_share_uniform_32px_height() {
+    reset_reactive_runtime();
+    let (mut app, _state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let labels: [&str; 3] = [BTN_SEARCH_A11Y, BTN_SCHEME_A11Y, BTN_MODE_A11Y];
+    for &(vw, vh) in &[(1280_u32, 800_u32), (390_u32, 844_u32)] {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        let rects: Vec<Rect> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                labels
+                    .iter()
+                    .filter_map(|target: &&str| {
+                        for (idx, n) in tree.get_nodes().iter().enumerate() {
+                            if !n.get_alive() {
+                                continue;
+                            }
+                            let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                            if !tree.is_node_visible(nid) {
+                                continue;
+                            }
+                            if n.a11y_props_ref()
+                                .is_some_and(|a: &A11yProps| a.get_label() == *target)
+                            {
+                                let b: Rect = tree
+                                    .node_screen_bounds(nid)
+                                    .unwrap_or_else(|| n.get_layout_box().get_bounds());
+                                if b.get_width() > 0.0 && b.get_height() > 0.0 {
+                                    return Some(b);
+                                }
+                            }
+                        }
+                        None
+                    })
+                    .collect()
+            },
+            Vec::new(),
+        );
+        assert_eq!(
+            rects.len(),
+            3,
+            "expected 3 visible topbar buttons at {vw}x{vh}"
+        );
+        let base_y: f32 = rects[0].get_y();
+        for r in rects.iter() {
+            assert!(
+                (r.get_height() - TOPBAR_CONTROL_SIZE).abs() <= 0.5,
+                "topbar button height {:.1} != {:.1} at {vw}x{vh}",
+                r.get_height(),
+                TOPBAR_CONTROL_SIZE
+            );
+            assert!(
+                (r.get_width() - TOPBAR_CONTROL_SIZE).abs() <= 0.5,
+                "topbar button width {:.1} != {:.1} at {vw}x{vh}",
+                r.get_width(),
+                TOPBAR_CONTROL_SIZE
+            );
+            assert!(
+                (r.get_y() - base_y).abs() <= 0.5,
+                "topbar button y mismatch {:.1} vs {:.1} at {vw}x{vh}",
+                r.get_y(),
+                base_y
+            );
+        }
+    }
+}
+
+#[test]
+fn redesign_overview_and_studios_adapt_to_wide_and_compact_viewports() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1920, 1080));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1920, 1080, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let md_pt: Point = find_text_center(&app, NAV_LABEL_MARKDOWN);
+    let ch_pt: Point = find_text_center(&app, NAV_LABEL_CHARTS);
+    assert!(md_pt.get_x() >= 0.0 && ch_pt.get_x() >= 0.0);
+    assert!(
+        (md_pt.get_y() - ch_pt.get_y()).abs() <= 4.0,
+        "expected wide overview quick-launch grid to place sibling tiles on the same row"
+    );
+    app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let md_mob: Point = find_text_center(&app, NAV_LABEL_MARKDOWN);
+    let ch_mob: Point = find_text_center(&app, NAV_LABEL_CHARTS);
+    assert!(
+        (ch_mob.get_y() - md_mob.get_y()).abs() > 24.0,
+        "expected compact overview quick-launch grid to stack tiles vertically"
+    );
+    let _: bool = state.get_route().set_if_changed(ROUTE_THEMES.to_string());
+    let f_light: FrameStats = settle_route_frames(&mut app);
+    state.get_theme().select_scheme(DesignScheme::Stripe);
+    let _: bool = state.get_theme().get_mode().set_if_changed(ThemeMode::Dark);
+    let f_dark: FrameStats = app.step_frame().unwrap();
+    assert_ne!(f_light.get_frame_hash(), f_dark.get_frame_hash());
+}
+
+#[test]
+fn redesign_wcag_contrast_across_all_routes_light_and_dark() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let themes: [(DesignScheme, ThemeMode); 6] = [
+        (DesignScheme::Shadcn, ThemeMode::Light),
+        (DesignScheme::Shadcn, ThemeMode::Dark),
+        (DesignScheme::Stripe, ThemeMode::Light),
+        (DesignScheme::Stripe, ThemeMode::Dark),
+        (DesignScheme::Monochrome, ThemeMode::Light),
+        (DesignScheme::Monochrome, ThemeMode::Dark),
+    ];
+    let mut all_issues: Vec<String> = Vec::new();
+    for &(scheme, mode) in themes.iter() {
+        state.get_theme().select_scheme(scheme);
+        let _: bool = state.get_theme().get_mode().set_if_changed(mode);
+        let base_bg: Color = ThemeTokens::resolve(scheme, mode)
+            .get_palette()
+            .get_background();
+        for spec in SHOWCASE_ROUTES.iter() {
+            let _: bool = state
+                .get_route()
+                .set_if_changed(spec.get_path().to_string());
+            let _: FrameStats = settle_route_frames(&mut app);
+            let issues: Vec<String> = collect_low_contrast_texts(&app, base_bg, 3.0);
+            if !issues.is_empty() {
+                all_issues.push(format!(
+                    "{} ({:?} {:?}): {:?}",
+                    spec.get_path(),
+                    scheme,
+                    mode,
+                    issues
+                ));
+            }
+        }
+    }
+    assert!(
+        all_issues.is_empty(),
+        "contrast report:\n{}",
+        all_issues.join("\n")
+    );
+}

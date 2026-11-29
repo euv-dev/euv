@@ -12,13 +12,15 @@ use super::*;
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
     let scroll_y: Signal<f32> = state.get_list_scroll_y();
     let vlist: EuvVirtualList =
         EuvVirtualList::new(DATA_VLIST_ROWS, DATA_VLIST_ROW_H, scroll_y, tokens)
             .viewport_height(DATA_VLIST_VIEWPORT_H);
     let vlist_down: EuvVirtualList = vlist.clone();
     let list_node: NodeId = vlist.mount_with(move |idx: usize| {
+        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live_p: ThemePalette = live.get_palette();
+        let live_g: ThemeGeometry = live.get_geometry();
         let row_label: String = format!("{DATA_ROW_PREFIX}{idx}");
         view! {
             row {
@@ -27,13 +29,13 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
                     height: Length::Px(DATA_VLIST_ROW_H)
                     padding: Edges::symmetric(SPACE_XS, SPACE_MD)
                     align: AlignItems::Center
-                    border: (g.get_border_width(), p.get_border())
+                    border: (live_g.get_border_width(), live_p.get_border())
                 }
                 text {
                     style: {
                         width: Length::Percent(100.0)
                         font_size: 13.0
-                        color: p.get_foreground()
+                        color: live_p.get_foreground()
                     }
                     { row_label }
                 }

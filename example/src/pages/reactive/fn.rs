@@ -266,7 +266,7 @@ pub(crate) fn mount_reactive_store_card(tokens: ThemeTokens) -> (NodeId, Scope) 
                         width: Length::Percent(100.0)
                         font_size: 13.5
                         font_weight: FontWeight::SemiBold
-                        color: p.get_success()
+                        color: p.get_card_foreground()
                     }
                     { store_line }
                 }

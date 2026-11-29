@@ -417,7 +417,7 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
                         width: Length::Percent(100.0)
                         font_size: 12.0
                         font_family: FontFamily::Monospace
-                        color: live_p.get_success()
+                        color: live_p.get_foreground()
                     }
                     { label }
                 }
@@ -432,7 +432,7 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
                             width: Length::Percent(100.0)
                             font_size: 12.0
                             font_family: FontFamily::Monospace
-                            color: live_p.get_warning()
+                            color: live_p.get_foreground()
                         }
                         { item }
                     }
@@ -455,7 +455,7 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
                         width: Length::Percent(100.0)
                         font_size: 13.0
                         font_weight: FontWeight::SemiBold
-                        color: p.get_success()
+                        color: p.get_card_foreground()
                     }
                     { summary_text }
                 }

@@ -126,7 +126,7 @@ pub(crate) fn mount_window_viewport_card(
                         width: Length::Percent(100.0)
                         font_size: 12.0
                         font_family: FontFamily::Monospace
-                        color: p.get_success()
+                        color: p.get_card_foreground()
                     }
                     { clip_status_text }
                 }
@@ -434,7 +434,7 @@ pub(crate) fn mount_window_services_card(
                         width: Length::Percent(100.0)
                         font_size: 13.0
                         font_weight: FontWeight::SemiBold
-                        color: p.get_success()
+                        color: p.get_card_foreground()
                     }
                     { feedback_text }
                 }
