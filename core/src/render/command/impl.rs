@@ -1546,6 +1546,7 @@ impl PaintPass {
                     2
                 }
                 NodeKind::Image(buf) => {
+                    Self::fx_fold(&mut acc.2, tree.node_paint_epoch(cid) as u64);
                     Self::fx_fold(
                         &mut acc.2,
                         ((buf.get_width() as u64) << 32) | (buf.get_height() as u64),
@@ -1554,6 +1555,7 @@ impl PaintPass {
                     3
                 }
                 NodeKind::Canvas(CanvasCaching::RetainedStatic) => {
+                    Self::fx_fold(&mut acc.2, tree.node_paint_epoch(cid) as u64);
                     if let Some(cb) = child.canvas_callback() {
                         let cb_addr: u64 = (Rc::as_ptr(&cb) as *const ()) as usize as u64;
                         Self::fx_fold(&mut acc.2, cb_addr);

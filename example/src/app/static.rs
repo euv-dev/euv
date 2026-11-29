@@ -27,4 +27,6 @@ thread_local! {
     pub(crate) static WEB_CACHED_VIEWPORT: Cell<(f64, f64, f64, f64, f32)> = const { Cell::new((0.0, 0.0, 1200.0, 800.0, 1.0)) };
     /// Dirty flag raised by `ResizeObserver`, `resize`, or DPR listeners when `WEB_CACHED_VIEWPORT` must be applied to `App`.
     pub(crate) static WEB_VIEWPORT_DIRTY: Cell<bool> = const { Cell::new(false) };
+    /// Lock-free mirror of `App::should_pump_frames()` readable without borrowing `WEB_SHOWCASE_RUNTIME` during re-entrant wakeups.
+    pub(crate) static WEB_SHOULD_PUMP: Cell<bool> = const { Cell::new(true) };
 }

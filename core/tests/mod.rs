@@ -8,6 +8,7 @@ mod media;
 mod platform;
 mod platform_bridge;
 mod reactive;
+mod reactive_coherency;
 mod render;
 mod system;
 mod terminal;

@@ -1901,6 +1901,7 @@ impl ReactiveRuntime {
                 let eff_id: EffectId =
                     EffectId::from_slot(SlotId::new(eff_idx as u32, entry.get_generation()));
                 pending_effects.push(eff_id);
+                notify_frame_needed();
             }
         }
     }
@@ -2060,6 +2061,7 @@ impl ReactiveRuntime {
                             entry.get_generation(),
                         ));
                         pending_effects.push(eff_id);
+                        notify_frame_needed();
                     }
                 }
             } else {
@@ -2509,6 +2511,7 @@ impl ReactiveRuntime {
                         if !eff.get_scheduled() {
                             eff.set_scheduled(true);
                             pending_effects.push(eff_id);
+                            notify_frame_needed();
                             any_resumed_dirty = true;
                         }
                     }

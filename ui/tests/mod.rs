@@ -1,5 +1,6 @@
 mod chart;
 mod components;
+mod reactive_coherency;
 mod theme;
 mod uitc_1;
 mod uitc_2;

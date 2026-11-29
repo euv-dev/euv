@@ -789,6 +789,10 @@ pub(crate) fn run_effect(id: EffectId) {
 
 /// Flushes all pending reactive effects in topological depth order when not inside a batch.
 pub fn flush_effects() {
+    if is_scene_borrowed() {
+        defer_effect_flush_while_borrowed();
+        return;
+    }
     let mut step: FlushStep = with_runtime(
         |rt: &mut ReactiveRuntime| {
             if rt.get_batch_depth() > 0 || rt.get_flushing() || rt.get_pending_effects().is_empty()
@@ -952,6 +956,7 @@ pub fn reset_reactive_runtime() {
         epoch.set(next);
     });
     reset_system_event_hub();
+    reset_scene_borrow_state();
     let _: bool = set_tracking_active(false);
     let _: Result<(), _> = REF_BORROW_DEPTH.try_with(|depth: &Cell<u32>| {
         depth.set(0);

@@ -126,69 +126,65 @@ impl EuvInput {
         };
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+        let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_val: String = sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        let mut changed: bool = false;
-                        if let Some(n) = tree.get_node_mut(node) {
-                            if let NodeKind::Input(inp) = n.get_mut_kind()
-                                && inp.get_value() != &next_val
-                            {
-                                let len: usize = next_val.len();
-                                inp.set_value(next_val.clone());
-                                inp.set_caret(len);
-                                changed = true;
-                            }
-                            if theme_changed {
-                                let live_p: ThemePalette = live_tok.get_palette();
-                                let live_g: ThemeGeometry = live_tok.get_geometry();
-                                let surf: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_text().set_color(surf.get_fg());
-                                if !borderless {
-                                    st.get_mut_paint()
-                                        .set_background(Some(surf.get_bg()))
-                                        .set_border(Border::new(
-                                            live_g.get_border_width(),
-                                            surf.get_border(),
-                                        ))
-                                        .set_focus_ring(Some(Border::new(
-                                            live_g.get_ring_width(),
-                                            live_p.get_ring(),
-                                        )));
-                                }
-                                changed = true;
-                            }
-                            if let Some(a11y) = n.get_mut_a11y().as_mut() {
-                                a11y.set_value(next_val);
-                                a11y.set_disabled(disabled);
-                            } else {
-                                let mut next_a11y: A11yProps =
-                                    A11yProps::new(A11yRole::TextInput, a11y_label.clone());
-                                next_a11y.set_value(next_val);
-                                next_a11y.set_disabled(disabled);
-                                n.set_a11y(Some(next_a11y));
-                            }
+                let fallback_label: Rc<str> = a11y_fallback.clone();
+                handle.mutate(move |tree: &mut SceneTree| {
+                    let mut changed: bool = false;
+                    if let Some(n) = tree.get_node_mut(node) {
+                        if let NodeKind::Input(inp) = n.get_mut_kind()
+                            && inp.get_value() != &next_val
+                        {
+                            let len: usize = next_val.len();
+                            inp.set_value(next_val.clone());
+                            inp.set_caret(len);
+                            changed = true;
                         }
-                        if changed {
-                            tree.mark_dirty(node, DIRTY_PAINT);
+                        if theme_changed {
+                            let live_p: ThemePalette = live_tok.get_palette();
+                            let live_g: ThemeGeometry = live_tok.get_geometry();
+                            let surf: SurfaceColors = live_p.surface(SurfaceRole::Card);
+                            let st: &mut Style = n.get_mut_style();
+                            st.get_mut_text().set_color(surf.get_fg());
+                            if !borderless {
+                                st.get_mut_paint()
+                                    .set_background(Some(surf.get_bg()))
+                                    .set_border(Border::new(
+                                        live_g.get_border_width(),
+                                        surf.get_border(),
+                                    ))
+                                    .set_focus_ring(Some(Border::new(
+                                        live_g.get_ring_width(),
+                                        live_p.get_ring(),
+                                    )));
+                            }
+                            changed = true;
                         }
-                    },
-                    (),
-                );
+                        if let Some(a11y) = n.get_mut_a11y().as_mut() {
+                            a11y.set_value(next_val);
+                            a11y.set_disabled(disabled);
+                        } else {
+                            let mut next_a11y: A11yProps =
+                                A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
+                            next_a11y.set_value(next_val);
+                            next_a11y.set_disabled(disabled);
+                            n.set_a11y(Some(next_a11y));
+                        }
+                    }
+                    if changed {
+                        tree.mark_dirty(node, DIRTY_PAINT);
+                    }
+                });
             })
         });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                mark_theme_owned(tree, &[node]);
-                tree.attach_scope(node, scope);
-            },
-            (),
-        );
+        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[node]);
+            tree.attach_scope(node, scope);
+        });
         node
     }
 }
@@ -343,7 +339,7 @@ impl EuvSwitch {
         };
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_state: Cell<(bool, ThemeKey)> = Cell::new((init_on, init_tok.key()));
-        let a11y_fallback: String = a11y_label.clone();
+        let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let is_on: bool = checked.get();
@@ -355,65 +351,60 @@ impl EuvSwitch {
                 let live_p: ThemePalette = tok.get_palette();
                 let (track_bg, thumb_bg): (Color, Color) = Self::state_colors(live_p, is_on);
                 let thumb_shadow: Shadow = tok.get_geometry().get_shadow_xs();
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(track) {
-                            let st: &mut Style = n.get_mut_style();
-                            st.get_mut_layout().set_justify_content(if is_on {
-                                JustifyContent::End
-                            } else {
-                                JustifyContent::Start
-                            });
-                            st.get_mut_paint().set_background(Some(track_bg));
-                            let dirty: u16 = if prev_on == is_on {
-                                DIRTY_PAINT
-                            } else {
-                                DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT
-                            };
-                            tree.mark_dirty(track, dirty);
+                let theme_changed: bool = prev_key != tok.key();
+                let fallback_label: Rc<str> = a11y_fallback.clone();
+                handle.mutate(move |tree: &mut SceneTree| {
+                    if let Some(n) = tree.get_node_mut(track) {
+                        let st: &mut Style = n.get_mut_style();
+                        st.get_mut_layout().set_justify_content(if is_on {
+                            JustifyContent::End
+                        } else {
+                            JustifyContent::Start
+                        });
+                        st.get_mut_paint().set_background(Some(track_bg));
+                        let dirty: u16 = if prev_on == is_on {
+                            DIRTY_PAINT
+                        } else {
+                            let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            layout_dirty | DIRTY_PAINT
+                        };
+                        tree.mark_dirty(track, dirty);
+                    }
+                    if let Some(n) = tree.get_node_mut(thumb) {
+                        n.get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(thumb_bg))
+                            .set_shadow(Some(thumb_shadow));
+                        tree.mark_dirty(thumb, DIRTY_PAINT);
+                    }
+                    if theme_changed && let Some(n) = tree.get_node_mut(label_node) {
+                        n.get_mut_style()
+                            .get_mut_text()
+                            .set_color(live_p.get_foreground());
+                        tree.mark_dirty(label_node, DIRTY_PAINT);
+                    }
+                    if let Some(n) = tree.get_node_mut(row) {
+                        if let Some(a11y) = n.get_mut_a11y().as_mut() {
+                            a11y.set_checked(Some(is_on));
+                        } else {
+                            let mut a11y: A11yProps =
+                                A11yProps::new(A11yRole::Switch, fallback_label.to_string());
+                            a11y.set_checked(Some(is_on));
+                            n.set_a11y(Some(a11y));
                         }
-                        if let Some(n) = tree.get_node_mut(thumb) {
-                            n.get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(thumb_bg))
-                                .set_shadow(Some(thumb_shadow));
-                            tree.mark_dirty(thumb, DIRTY_PAINT);
-                        }
-                        if prev_key != tok.key()
-                            && let Some(n) = tree.get_node_mut(label_node)
-                        {
-                            n.get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_p.get_foreground());
-                            tree.mark_dirty(label_node, DIRTY_PAINT);
-                        }
-                        if let Some(n) = tree.get_node_mut(row) {
-                            if let Some(a11y) = n.get_mut_a11y().as_mut() {
-                                a11y.set_checked(Some(is_on));
-                            } else {
-                                let mut a11y: A11yProps =
-                                    A11yProps::new(A11yRole::Switch, a11y_fallback.clone());
-                                a11y.set_checked(Some(is_on));
-                                n.set_a11y(Some(a11y));
-                            }
-                        }
-                    },
-                    (),
-                );
+                    }
+                });
             })
         });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if let Some(n) = tree.get_node_mut(row) {
-                    let mut a11y: A11yProps = A11yProps::new(A11yRole::Switch, a11y_label);
-                    a11y.set_checked(Some(init_on));
-                    n.set_a11y(Some(a11y));
-                }
-                mark_theme_owned(tree, &[track, thumb, label_node]);
-                tree.attach_scope(track, scope);
-            },
-            (),
-        );
+        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(row) {
+                let mut a11y: A11yProps = A11yProps::new(A11yRole::Switch, a11y_label);
+                a11y.set_checked(Some(init_on));
+                n.set_a11y(Some(a11y));
+            }
+            mark_theme_owned(tree, &[track, thumb, label_node]);
+            tree.attach_scope(track, scope);
+        });
         row
     }
 }
@@ -545,7 +536,7 @@ impl EuvCheckbox {
         };
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_state: Cell<(bool, ThemeKey)> = Cell::new((init_on, init_tok.key()));
-        let a11y_fallback: String = a11y_label.clone();
+        let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let is_on: bool = checked.get();
@@ -557,55 +548,49 @@ impl EuvCheckbox {
                 let live_p: ThemePalette = tok.get_palette();
                 let live_g: ThemeGeometry = tok.get_geometry();
                 let fill: Color = Self::box_fill(live_p, is_on);
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(indicator) {
-                            n.get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(fill))
-                                .set_border(Border::new(
-                                    live_g.get_border_width(),
-                                    live_p.get_primary(),
-                                ))
-                                .set_radius(CornerRadius::all(Self::box_radius(live_g)));
-                            tree.mark_dirty(indicator, DIRTY_PAINT);
+                let theme_changed: bool = prev_key != tok.key();
+                let fallback_label: Rc<str> = a11y_fallback.clone();
+                handle.mutate(move |tree: &mut SceneTree| {
+                    if let Some(n) = tree.get_node_mut(indicator) {
+                        n.get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(fill))
+                            .set_border(Border::new(
+                                live_g.get_border_width(),
+                                live_p.get_primary(),
+                            ))
+                            .set_radius(CornerRadius::all(Self::box_radius(live_g)));
+                        tree.mark_dirty(indicator, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(mark, DIRTY_PAINT);
+                    if theme_changed && let Some(n) = tree.get_node_mut(label_node) {
+                        n.get_mut_style()
+                            .get_mut_text()
+                            .set_color(live_p.get_foreground());
+                        tree.mark_dirty(label_node, DIRTY_PAINT);
+                    }
+                    if let Some(n) = tree.get_node_mut(row) {
+                        if let Some(a11y) = n.get_mut_a11y().as_mut() {
+                            a11y.set_checked(Some(is_on));
+                        } else {
+                            let mut a11y: A11yProps =
+                                A11yProps::new(A11yRole::Checkbox, fallback_label.to_string());
+                            a11y.set_checked(Some(is_on));
+                            n.set_a11y(Some(a11y));
                         }
-                        tree.mark_dirty(mark, DIRTY_PAINT);
-                        if prev_key != tok.key()
-                            && let Some(n) = tree.get_node_mut(label_node)
-                        {
-                            n.get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_p.get_foreground());
-                            tree.mark_dirty(label_node, DIRTY_PAINT);
-                        }
-                        if let Some(n) = tree.get_node_mut(row) {
-                            if let Some(a11y) = n.get_mut_a11y().as_mut() {
-                                a11y.set_checked(Some(is_on));
-                            } else {
-                                let mut a11y: A11yProps =
-                                    A11yProps::new(A11yRole::Checkbox, a11y_fallback.clone());
-                                a11y.set_checked(Some(is_on));
-                                n.set_a11y(Some(a11y));
-                            }
-                        }
-                    },
-                    (),
-                );
+                    }
+                });
             })
         });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if let Some(n) = tree.get_node_mut(row) {
-                    let mut a11y: A11yProps = A11yProps::new(A11yRole::Checkbox, a11y_label);
-                    a11y.set_checked(Some(init_on));
-                    n.set_a11y(Some(a11y));
-                }
-                mark_theme_owned(tree, &[indicator, mark, label_node]);
-                tree.attach_scope(indicator, scope);
-            },
-            (),
-        );
+        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(row) {
+                let mut a11y: A11yProps = A11yProps::new(A11yRole::Checkbox, a11y_label);
+                a11y.set_checked(Some(init_on));
+                n.set_a11y(Some(a11y));
+            }
+            mark_theme_owned(tree, &[indicator, mark, label_node]);
+            tree.attach_scope(indicator, scope);
+        });
         row
     }
 }
@@ -755,6 +740,7 @@ impl EuvSegmented {
             owned_nodes.push(label_id);
         }
         let init_pairs: Vec<(NodeId, NodeId)> = tab_pairs.clone();
+        let shared_pairs: Rc<[(NodeId, NodeId)]> = Rc::from(tab_pairs);
         let prev_state: Cell<(usize, ThemeKey)> = Cell::new((init_sel, init_tok.key()));
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
@@ -768,54 +754,48 @@ impl EuvSegmented {
                 let live_p: ThemePalette = tok.get_palette();
                 let live_active_surf: SurfaceColors = live_p.surface(SurfaceRole::Card);
                 let live_inactive_surf: SurfaceColors = live_p.surface(SurfaceRole::Muted);
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        if old_key != tok.key()
-                            && let Some(n) = tree.get_node_mut(root)
-                        {
-                            n.get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_p.get_muted()));
-                            tree.mark_dirty(root, DIRTY_PAINT);
+                let theme_changed: bool = old_key != tok.key();
+                let pairs_ref: Rc<[(NodeId, NodeId)]> = shared_pairs.clone();
+                handle.mutate(move |tree: &mut SceneTree| {
+                    if theme_changed && let Some(n) = tree.get_node_mut(root) {
+                        n.get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(live_p.get_muted()));
+                        tree.mark_dirty(root, DIRTY_PAINT);
+                    }
+                    for (idx, &(tab, label_id)) in pairs_ref.iter().enumerate() {
+                        let is_active: bool = idx == next_sel;
+                        if let Some(n) = tree.get_node_mut(tab) {
+                            Self::apply_segment_paint(
+                                n.get_mut_style().get_mut_paint(),
+                                tok,
+                                is_active,
+                            );
+                            n.set_hover_style(Self::segment_hover_paint(tok, is_active));
+                            tree.mark_dirty(tab, DIRTY_PAINT);
                         }
-                        for (idx, &(tab, label_id)) in tab_pairs.iter().enumerate() {
-                            let is_active: bool = idx == next_sel;
-                            if let Some(n) = tree.get_node_mut(tab) {
-                                Self::apply_segment_paint(
-                                    n.get_mut_style().get_mut_paint(),
-                                    tok,
-                                    is_active,
-                                );
-                                n.set_hover_style(Self::segment_hover_paint(tok, is_active));
-                                tree.mark_dirty(tab, DIRTY_PAINT);
-                            }
-                            if let Some(ln) = tree.get_node_mut(label_id) {
-                                let fg: Color = if is_active {
-                                    live_active_surf.get_fg()
-                                } else {
-                                    live_inactive_surf.get_fg()
-                                };
-                                ln.get_mut_style().get_mut_text().set_color(fg);
-                                tree.mark_dirty(label_id, DIRTY_PAINT);
-                            }
+                        if let Some(ln) = tree.get_node_mut(label_id) {
+                            let fg: Color = if is_active {
+                                live_active_surf.get_fg()
+                            } else {
+                                live_inactive_surf.get_fg()
+                            };
+                            ln.get_mut_style().get_mut_text().set_color(fg);
+                            tree.mark_dirty(label_id, DIRTY_PAINT);
                         }
-                    },
-                    (),
-                );
+                    }
+                });
             })
         });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                for (idx, &(tab, _)) in init_pairs.iter().enumerate() {
-                    if let Some(n) = tree.get_node_mut(tab) {
-                        n.set_hover_style(Self::segment_hover_paint(init_tok, idx == init_sel));
-                    }
+        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+            for (idx, &(tab, _)) in init_pairs.iter().enumerate() {
+                if let Some(n) = tree.get_node_mut(tab) {
+                    n.set_hover_style(Self::segment_hover_paint(init_tok, idx == init_sel));
                 }
-                mark_theme_owned(tree, owned_nodes.as_slice());
-                tree.attach_scope(root, scope);
-            },
-            (),
-        );
+            }
+            mark_theme_owned(tree, owned_nodes.as_slice());
+            tree.attach_scope(root, scope);
+        });
         root
     }
 }

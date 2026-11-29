@@ -40,6 +40,7 @@ impl WebPlatform {
         self.set_needs_frame(false);
         self.set_raf_scheduled(false);
         self.set_raf_handle(0);
+        let _: bool = take_frame_needed();
     }
 
     /// Returns whether a new `requestAnimationFrame` callback should be scheduled right now.
@@ -49,7 +50,9 @@ impl WebPlatform {
     /// - `bool` - `true` when unpaused, dirty, and no `rAF` callback is already pending.
     #[must_use]
     pub fn should_schedule_raf(&self) -> bool {
-        !self.get_pump_paused() && self.get_needs_frame() && !self.get_raf_scheduled()
+        !self.get_pump_paused()
+            && (self.get_needs_frame() || is_frame_needed())
+            && !self.get_raf_scheduled()
     }
 
     /// Schedules a demand-driven `window.requestAnimationFrame(callback)` only if dirty and not already armed.
