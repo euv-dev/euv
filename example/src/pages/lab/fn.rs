@@ -118,7 +118,6 @@ pub(crate) fn mount_lab_architecture_card(state: &ShowcaseState, tokens: ThemeTo
 /// - `NodeId` - Mounted scroll and bubbling recipe card node.
 pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
     let touches_sig: Signal<Vec<(u64, Point)>> = current_context().get_active_touches();
     let block_scroll: Signal<bool> = state.get_lab_block_scroll_chain();
     let stop_bubble: Signal<bool> = state.get_lab_stop_click_bubble();
@@ -133,6 +132,9 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
         )
     };
     let build_nested_box = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_p: ThemePalette = live_tok.get_palette();
+        let live_g: ThemeGeometry = live_tok.get_geometry();
         let locked: bool = block_scroll.get();
         let stop_clk: bool = stop_bubble.get();
         let on_outer_click = move |_: &UiEvent| {
@@ -151,7 +153,7 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
                         style: {
                             width: Length::Percent(100.0)
                             font_size: 12.0
-                            color: p.get_foreground()
+                            color: live_p.get_foreground()
                         }
                         { row_txt }
                     }
@@ -164,9 +166,9 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
                     width: Length::Percent(100.0)
                     padding: Edges::all(SPACE_MD)
                     gap: SPACE_SM
-                    background: p.get_muted()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
+                    background: live_p.get_muted()
+                    border: (live_g.get_border_width(), live_p.get_border())
+                    radius: live_g.get_radius_md()
                 }
                 on_click: on_outer_click
                 scroll {
@@ -175,9 +177,9 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
                         height: Length::Px(104.0)
                         padding: Edges::all(SPACE_SM)
                         gap: SPACE_XS
-                        background: p.get_card()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
+                        background: live_p.get_card()
+                        border: (live_g.get_border_width(), live_p.get_border())
+                        radius: live_g.get_radius_sm()
                         stop_scroll_propagation: locked
                         stop_event_propagation: stop_clk
                     }
@@ -186,7 +188,7 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
                 EuvActionRow {
                     EuvButton {
                         label: LAB_BTN_INNER_TARGET.to_string()
-                        tokens: tokens
+                        tokens: live_tok
                         secondary()
                         sm()
                         on_click: on_inner_click
@@ -259,6 +261,8 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
         )
     };
     let build_dir_preview = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_p: ThemePalette = live_tok.get_palette();
         let dir: EuvTextDirection = if rtl_sig.get() {
             EuvTextDirection::Rtl
         } else {
@@ -271,7 +275,7 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
                 style: {
                     width: Length::Percent(100.0)
                     font_size: 13.0
-                    color: p.get_foreground()
+                    color: live_p.get_foreground()
                 }
                 { dir_label }
             }
@@ -280,7 +284,7 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
             EuvDirection {
                 direction: dir
                 child: child_node
-                tokens: tokens
+                tokens: live_tok
             }
         }]
     };

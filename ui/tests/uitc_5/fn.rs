@@ -621,3 +621,341 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
     }
     reset_fullscreen_state();
 }
+
+#[test]
+fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let sidebar: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_SM
+                }
+                text { "Sidebar Item" }
+            }
+        };
+        let body: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(400.0)
+                }
+                text { "Body" }
+            }
+        };
+        EuvAppShell::new("QA".to_string(), sidebar, body, tokens).mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let menu_pt: Point = find_a11y_btn_center(&app, "Menu", 0).expect("menu btn");
+    click_pt(&mut app, menu_pt);
+    step_close_animation(&mut app, 12);
+    let (portal_id, grabber_id, panel_id): (NodeId, NodeId, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_portal: NodeId = NodeId::default();
+            let mut found_grabber: NodeId = NodeId::default();
+            let mut found_panel: NodeId = NodeId::default();
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if matches!(n.get_kind(), NodeKind::Portal)
+                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_DRAWER
+                {
+                    found_portal = nid;
+                    let children: Vec<NodeId> = tree.children_vec(nid);
+                    if let Some(&first_child) = children.first() {
+                        found_panel = first_child;
+                        let pchildren: Vec<NodeId> = tree.children_vec(first_child);
+                        if let Some(&last_child) = pchildren.last() {
+                            found_grabber = last_child;
+                        }
+                    }
+                    break;
+                }
+            }
+            (found_portal, found_grabber, found_panel)
+        },
+        (NodeId::default(), NodeId::default(), NodeId::default()),
+    );
+    assert_ne!(portal_id, NodeId::default());
+    assert_ne!(grabber_id, NodeId::default());
+    assert_ne!(panel_id, NodeId::default());
+    let grabber_b: Rect = app
+        .get_scene()
+        .node_screen_bounds(grabber_id)
+        .expect("grabber bounds");
+    let gx: f32 = grabber_b.get_x() + grabber_b.get_width() * 0.5;
+    let gy: f32 = grabber_b.get_y() + grabber_b.get_height() * 0.5;
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(gx, gy)));
+    let drag_x: f32 = (gx + 55.0).min(340.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(drag_x, gy),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let release_over_panel_x: f32 = 120.0;
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(release_over_panel_x, gy),
+    ));
+    step_close_animation(&mut app, 4);
+    let panel_after_expand: Rect = app
+        .get_scene()
+        .node_screen_bounds(panel_id)
+        .expect("expanded panel bounds");
+    let scrim_x: f32 = (panel_after_expand.right() + 10.0).min(385.0);
+    let scrim_pt: Point = Point::new(scrim_x, 420.0);
+    click_pt(&mut app, scrim_pt);
+    step_close_animation(&mut app, 14);
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let st: Style = tree.get_node(portal_id).unwrap().get_style();
+            assert_eq!(st.get_layout().get_display(), Display::None);
+            assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::None);
+        },
+        (),
+    );
+}
+
+#[test]
+fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let pdf_sig: Signal<PdfDocument> = Signal::new(PdfDocument::sample_pdf());
+    let live_sig: Signal<LivePhotoAsset> = Signal::new(LivePhotoAsset::sample_live_photo());
+    let wrap_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let pdf_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let live_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let w_c: Rc<Cell<NodeId>> = Rc::clone(&wrap_slot);
+    let p_c: Rc<Cell<NodeId>> = Rc::clone(&pdf_slot);
+    let l_c: Rc<Cell<NodeId>> = Rc::clone(&live_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let pdf_node: NodeId = EuvPdfViewer::new(pdf_sig, tokens).mount();
+        let live_node: NodeId = EuvLivePhoto::new(live_sig, tokens).mount();
+        p_c.set(pdf_node);
+        l_c.set(live_node);
+        let wrap: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Px(360.0)
+                    padding: Edges::all(12.0)
+                    gap: 12.0
+                }
+                { pdf_node }
+                { live_node }
+            }
+        };
+        w_c.set(wrap);
+        view! {
+            row {
+                style: {
+                    width: Length::Px(800.0)
+                    height: Length::Px(900.0)
+                }
+                { wrap }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let pdf_b: Rect = app
+        .get_scene()
+        .node_screen_bounds(pdf_slot.get())
+        .expect("pdf bounds");
+    let live_b: Rect = app
+        .get_scene()
+        .node_screen_bounds(live_slot.get())
+        .expect("live bounds");
+    fn make_gesture(kind: GestureEventKind, pt: Point, seq: u64) -> GestureEvent {
+        let mut ev: GestureEvent = GestureEvent::default();
+        ev.set_sequence(seq)
+            .set_kind(kind)
+            .set_origin(pt)
+            .set_position(pt)
+            .set_scale(1.0)
+            .set_pointer_count(1)
+            .set_device(PointerDevice::Touch);
+        ev
+    }
+    let initial_page: usize = pdf_sig.get_untracked().get_current_page();
+    let gesture_sig: Signal<Option<GestureEvent>> = app.get_context().get_gesture();
+    let outside: Point = Point::new(760.0, 860.0);
+    let _: bool = gesture_sig.set(Some(make_gesture(
+        GestureEventKind::SwipeLeft,
+        outside,
+        101,
+    )));
+    let _: bool = gesture_sig.set(Some(make_gesture(
+        GestureEventKind::LongPress,
+        outside,
+        102,
+    )));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(pdf_sig.get_untracked().get_current_page(), initial_page);
+    assert!(!live_sig.get_untracked().get_active_motion());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(wrap_slot.get()) {
+                n.get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::None);
+                tree.mark_dirty(wrap_slot.get(), DIRTY_LAYOUT | DIRTY_PAINT);
+            }
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let pdf_center: Point = Point::new(
+        pdf_b.get_x() + pdf_b.get_width() * 0.5,
+        pdf_b.get_y() + pdf_b.get_height() * 0.5,
+    );
+    let live_center: Point = Point::new(
+        live_b.get_x() + live_b.get_width() * 0.5,
+        live_b.get_y() + live_b.get_height() * 0.5,
+    );
+    let _: bool = gesture_sig.set(Some(make_gesture(
+        GestureEventKind::SwipeLeft,
+        pdf_center,
+        103,
+    )));
+    let _: bool = gesture_sig.set(Some(make_gesture(
+        GestureEventKind::LongPress,
+        live_center,
+        104,
+    )));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(pdf_sig.get_untracked().get_current_page(), initial_page);
+    assert!(!live_sig.get_untracked().get_active_motion());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(wrap_slot.get()) {
+                n.get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
+                tree.mark_dirty(wrap_slot.get(), DIRTY_LAYOUT | DIRTY_PAINT);
+            }
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = gesture_sig.set(Some(make_gesture(
+        GestureEventKind::SwipeLeft,
+        pdf_center,
+        105,
+    )));
+    let _: bool = gesture_sig.set(Some(make_gesture(
+        GestureEventKind::LongPress,
+        live_center,
+        106,
+    )));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(pdf_sig.get_untracked().get_current_page(), initial_page + 1);
+    assert!(live_sig.get_untracked().get_active_motion());
+    let live_viewport_id: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_vec(live_slot.get())[1],
+        NodeId::default(),
+    );
+    let live_vp_b: Rect = app
+        .get_scene()
+        .node_screen_bounds(live_viewport_id)
+        .expect("live viewport bounds");
+    let vp_pt: Point = Point::new(
+        live_vp_b.get_x() + live_vp_b.get_width() * 0.5,
+        live_vp_b.get_y() + live_vp_b.get_height() * 0.5,
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let down_ptr: PointerEvent = PointerEvent::mouse(vp_pt.get_x(), vp_pt.get_y());
+    let cancel_pid: u64 = down_ptr.get_pointer_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, down_ptr));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(live_sig.get_untracked().get_active_motion());
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, cancel_pid));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!live_sig.get_untracked().get_active_motion());
+}
+
+#[test]
+fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let num_sig: Signal<i64> = Signal::new(i64::MAX);
+    let time_sig: Signal<(u8, u8)> = Signal::new((255, 255));
+    let page_sig: Signal<usize> = Signal::new(usize::MAX);
+    let split_sig: Signal<f32> = Signal::new(0.5);
+    let res_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let r_c: Rc<Cell<NodeId>> = Rc::clone(&res_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let num_node: NodeId = EuvNumberInput::new(num_sig, tokens)
+            .range(10, 5)
+            .step(2)
+            .mount();
+        let time_node: NodeId = EuvTimePicker::new(time_sig, tokens).mount();
+        let page_node: NodeId = EuvPagination::new(page_sig, 8, tokens).mount();
+        let left: NodeId = view! { text { "L" } };
+        let right: NodeId = view! { text { "R" } };
+        let res_node: NodeId = EuvResizable::new(left, right, split_sig, tokens).mount();
+        r_c.set(res_node);
+        view! {
+            column {
+                style: {
+                    width: Length::Px(640.0)
+                    padding: Edges::all(12.0)
+                    gap: 12.0
+                }
+                { num_node }
+                { time_node }
+                { page_node }
+                { res_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let plus_pt: Point = find_a11y_btn_center(&app, "+", 0).expect("num plus");
+    let minus_pt: Point = find_a11y_btn_center(&app, "-", 0).expect("num minus");
+    click_pt(&mut app, plus_pt);
+    assert_eq!(num_sig.get_untracked(), 10);
+    let _: bool = num_sig.set(i64::MIN);
+    click_pt(&mut app, minus_pt);
+    assert_eq!(num_sig.get_untracked(), 5);
+    let hr_up: Point = find_a11y_btn_center(&app, "+", 1).expect("hr inc");
+    let hr_dn: Point = find_a11y_btn_center(&app, "-", 1).expect("hr dec");
+    let min_up: Point = find_a11y_btn_center(&app, "+", 2).expect("min inc");
+    let min_dn: Point = find_a11y_btn_center(&app, "-", 2).expect("min dec");
+    click_pt(&mut app, hr_up);
+    click_pt(&mut app, hr_dn);
+    click_pt(&mut app, min_up);
+    click_pt(&mut app, min_dn);
+    let (hh, mm): (u8, u8) = time_sig.get_untracked();
+    assert!(hh < 24 && mm < 60);
+    let next_pg: Point = find_a11y_btn_center(&app, "Next", 0).expect("next page");
+    click_pt(&mut app, next_pg);
+    assert_eq!(page_sig.get_untracked(), 8);
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let grip_id: NodeId = tree.children_vec(res_slot.get())[1];
+            let paint: PaintStyle = tree.get_node(grip_id).unwrap().style_ref().get_paint();
+            assert!(paint.get_stop_event_propagation());
+            assert!(paint.get_stop_scroll_propagation());
+        },
+        (),
+    );
+}

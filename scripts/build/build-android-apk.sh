@@ -3038,8 +3038,9 @@ public final class EuvActivity extends Activity {
             } catch (Throwable ignored) {
             }
             float roundInset = computeRoundWatchSafeInsetDp(ctx);
+            float fallbackTop = topPx > 0 ? (topPx / d) : 24.0f;
             synchronized (safeLock) {
-                cachedSafeTop = Math.max(roundInset, Math.max(28.0f, topPx / d));
+                cachedSafeTop = Math.max(roundInset, fallbackTop);
                 cachedSafeRight = Math.max(roundInset, 0.0f);
                 cachedSafeBottom = Math.max(roundInset, Math.max(0.0f, navPx / d));
                 cachedSafeLeft = Math.max(roundInset, 0.0f);
@@ -3080,18 +3081,14 @@ public final class EuvActivity extends Activity {
             if (insets == null) return;
             Context ctx = getContext();
             refreshDensity(ctx);
-            int safeTypes = WindowInsets.Type.statusBars()
-                | WindowInsets.Type.displayCutout()
-                | WindowInsets.Type.navigationBars()
-                | WindowInsets.Type.systemBars()
-                | WindowInsets.Type.mandatorySystemGestures();
-            Insets visibleBars = insets.getInsets(safeTypes);
-            Insets ignoringBars = insets.getInsetsIgnoringVisibility(
-                WindowInsets.Type.statusBars()
-                    | WindowInsets.Type.displayCutout()
-                    | WindowInsets.Type.navigationBars()
-                    | WindowInsets.Type.systemBars()
-            );
+            int topTypes = WindowInsets.Type.statusBars()
+                | WindowInsets.Type.displayCutout();
+            int edgeTypes = WindowInsets.Type.navigationBars()
+                | WindowInsets.Type.displayCutout();
+            Insets visibleTop = insets.getInsets(topTypes);
+            Insets ignoringTop = insets.getInsetsIgnoringVisibility(topTypes);
+            Insets visibleEdges = insets.getInsets(edgeTypes);
+            Insets ignoringEdges = insets.getInsetsIgnoringVisibility(edgeTypes);
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
             boolean imeVisible = ime.bottom > 0;
             boolean imeHiddenNow = imeWasVisible && !imeVisible;
@@ -3110,12 +3107,12 @@ public final class EuvActivity extends Activity {
                 int cutoutTopPx = extractCutoutTopPx(insets.getDisplayCutout(), ctx);
                 int fallbackTopPx = queryFallbackStatusBarHeightPx(ctx);
                 int topPx = Math.max(
-                    Math.max(visibleBars.top, ignoringBars.top),
+                    Math.max(visibleTop.top, ignoringTop.top),
                     Math.max(cutoutTopPx, fallbackTopPx)
                 );
-                int rightPx = Math.max(visibleBars.right, ignoringBars.right);
-                int bottomPx = Math.max(Math.max(visibleBars.bottom, ignoringBars.bottom), ime.bottom);
-                int leftPx = Math.max(visibleBars.left, ignoringBars.left);
+                int rightPx = Math.max(visibleEdges.right, ignoringEdges.right);
+                int bottomPx = Math.max(Math.max(visibleEdges.bottom, ignoringEdges.bottom), ime.bottom);
+                int leftPx = Math.max(visibleEdges.left, ignoringEdges.left);
                 float roundInset = computeRoundWatchSafeInsetDp(ctx);
                 top = Math.max(roundInset, topPx / d);
                 right = Math.max(roundInset, rightPx / d);

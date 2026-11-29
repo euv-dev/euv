@@ -1,7 +1,7 @@
 pub(crate) const AUTOMATION_TITLE: &str = "AI Bridge & Automation";
 pub(crate) const AUTOMATION_SUBTITLE: &str = "AI Schema v2 live JSON tree preview, DevBridge endpoint status, UiAutomator action runner, and layout anomaly checks.";
 pub(crate) const AUTOMATION_SCHEMA_CARD_TITLE: &str = "AI Schema v2 Live JSON Tree Preview";
-pub(crate) const AUTOMATION_SCHEMA_CARD_SUB: &str = "Same-frame SceneTree, A11y role/bounds, reactive arena, and window telemetry serialized in euv.ai.schema.v2 shape.";
+pub(crate) const AUTOMATION_SCHEMA_CARD_SUB: &str = "Same-frame SceneTree, A11y role/bounds, reactive arena, and window telemetry serialized in AI Schema v2 shape.";
 pub(crate) const AUTOMATION_BTN_REFRESH_SCHEMA: &str = "Refresh Schema Snapshot";
 pub(crate) const AUTOMATION_ANOMALY_CARD_TITLE: &str = "Layout Anomaly Checker";
 pub(crate) const AUTOMATION_ANOMALY_CARD_SUB: &str = "Deterministic scan for horizontal overflow, zero-sized interactive targets, and off-screen clipping.";

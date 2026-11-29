@@ -978,18 +978,10 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             }
         }
     }
-    if (@available(iOS 26.0, *)) {
-        UIViewLayoutRegion *region = [UIViewLayoutRegion safeAreaLayoutRegionWithCornerAdaptation:UIViewLayoutRegionAdaptivityAxisVertical];
-        UIEdgeInsets adapted = [self edgeInsetsForLayoutRegion:region];
-        if (adapted.top > insets.top) insets.top = adapted.top;
-        if (adapted.right > insets.right) insets.right = adapted.right;
-        if (adapted.bottom > insets.bottom) insets.bottom = adapted.bottom;
-        if (adapted.left > insets.left) insets.left = adapted.left;
-    }
     BOOL isIpad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
     if (isIpad) {
-        if (insets.top < 24.0) {
-            insets.top = 40.0;
+        if (insets.top < 1.0) {
+            insets.top = 24.0;
         }
     } else if (insets.top < 20.0) {
         CGFloat screenH = fmax(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);

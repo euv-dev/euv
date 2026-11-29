@@ -33,8 +33,8 @@ pub const NAV_SIDEBAR_WIDTH: f32 = 240.0;
 /// Maximum readable content container width in logical pixels.
 pub const CONTENT_MAX_WIDTH: f32 = 960.0;
 
-/// Mobile top header bar height in logical pixels.
-pub const MOBILE_HEADER_HEIGHT: f32 = 52.0;
+/// Mobile top header bar height in logical pixels when `top_inset == 0.0`.
+pub const MOBILE_HEADER_HEIGHT: f32 = 44.0;
 
 /// Z-index layer for normal content.
 pub const Z_INDEX_CONTENT: i32 = 1;

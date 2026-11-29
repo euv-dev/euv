@@ -3106,27 +3106,93 @@ fn reactive_safe_area_updates_app_shell_header_and_content_on_atomic_island_chan
         }
         -1.0
     }
-    let cold_content_y: f32 = app
-        .get_scene()
-        .with_read(|t: &SceneTree| find_y(t, "SafeAreaMarker"), -1.0);
+    fn find_a11y_rect(tree: &SceneTree, label: &str) -> Option<Rect> {
+        for (idx, n) in tree.get_nodes().iter().enumerate() {
+            if n.get_alive()
+                && n.style_ref().get_layout().get_display() != Display::None
+                && n.a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == label)
+            {
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if tree.is_node_visible(nid)
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_height() > 0.0
+                {
+                    return Some(b);
+                }
+            }
+        }
+        None
+    }
+    fn find_topbar_height(tree: &SceneTree) -> f32 {
+        for (idx, n) in tree.get_nodes().iter().enumerate() {
+            if n.get_alive()
+                && n.style_ref().get_layout().get_display() != Display::None
+                && matches!(n.get_kind(), NodeKind::Text(t) if t == "SafeApp")
+            {
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if let Some(title_row) = tree.get_node(nid).and_then(SceneNode::parent_id)
+                    && let Some(bar_node) = tree.get_node(title_row).and_then(SceneNode::parent_id)
+                    && let Some(b) = tree.node_screen_bounds(bar_node)
+                {
+                    return b.get_height();
+                }
+            }
+        }
+        -1.0
+    }
+    let (cold_content_y, cold_bar_h): (f32, f32) = app.get_scene().with_read(
+        |t: &SceneTree| (find_y(t, "SafeAreaMarker"), find_topbar_height(t)),
+        (-1.0, -1.0),
+    );
+    assert!((cold_bar_h - MOBILE_HEADER_HEIGHT).abs() < 0.5);
+    assert!((cold_bar_h - 44.0).abs() < 0.5);
     assert!(cold_content_y >= MOBILE_HEADER_HEIGHT);
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
         SafeAreaInsets::new(56.0, 0.0, 34.0, 0.0),
     ));
     let _: FrameStats = app.step_frame().unwrap();
-    let (title_y_island, content_y_island): (f32, f32) = app.get_scene().with_read(
-        |t: &SceneTree| (find_y(t, "SafeApp"), find_y(t, "SafeAreaMarker")),
-        (-1.0, -1.0),
+    let (title_y_island, content_y_island, island_bar_h, menu_rect, fps_rect): (
+        f32,
+        f32,
+        f32,
+        Option<Rect>,
+        Option<Rect>,
+    ) = app.get_scene().with_read(
+        |t: &SceneTree| {
+            (
+                find_y(t, "SafeApp"),
+                find_y(t, "SafeAreaMarker"),
+                find_topbar_height(t),
+                find_a11y_rect(t, "Menu"),
+                find_a11y_rect(t, "Live FPS"),
+            )
+        },
+        (-1.0, -1.0, -1.0, None, None),
     );
+    let expected_island_bar_h: f32 = 56.0
+        + SHELL_TOPBAR_CONTROL_HEIGHT
+        + SHELL_TOPBAR_SAFE_TOP_GAP
+        + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
+    assert!((expected_island_bar_h - 96.0).abs() < 0.5);
+    assert!((island_bar_h - expected_island_bar_h).abs() < 0.5);
     assert!(title_y_island >= 56.0);
-    assert!(content_y_island >= MOBILE_HEADER_HEIGHT + 56.0);
+    let menu_b: Rect = menu_rect.expect("visible Menu control");
+    let fps_b: Rect = fps_rect.expect("visible Live FPS control");
+    assert!(menu_b.get_y() >= 56.0);
+    assert!(fps_b.get_y() >= 56.0);
+    assert!(menu_b.get_y() - 56.0 <= 4.0);
+    assert!(fps_b.get_y() - 56.0 <= 4.0);
+    assert!(content_y_island >= expected_island_bar_h);
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, SafeAreaInsets::default()));
     let _: FrameStats = app.step_frame().unwrap();
-    let restored_content_y: f32 = app
-        .get_scene()
-        .with_read(|t: &SceneTree| find_y(t, "SafeAreaMarker"), -1.0);
+    let (restored_content_y, restored_bar_h): (f32, f32) = app.get_scene().with_read(
+        |t: &SceneTree| (find_y(t, "SafeAreaMarker"), find_topbar_height(t)),
+        (-1.0, -1.0),
+    );
     assert!((restored_content_y - cold_content_y).abs() < 1.0);
+    assert!((restored_bar_h - 44.0).abs() < 0.5);
 }
 
 #[test]

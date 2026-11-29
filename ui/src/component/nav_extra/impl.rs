@@ -254,7 +254,7 @@ impl EuvPagination {
             let _: bool = current.update(|v: &mut usize| *v = v.saturating_sub(1).max(1));
         };
         let on_next = move |_: &UiEvent| {
-            let _: bool = current.update(|v: &mut usize| *v = (*v + 1).min(total));
+            let _: bool = current.update(|v: &mut usize| *v = v.saturating_add(1).min(total));
         };
         let page_text = move || -> String { format!("{} / {total}", current.get()) };
         view! {

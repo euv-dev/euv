@@ -451,7 +451,7 @@ impl EuvLivePhoto {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -459,32 +459,118 @@ impl EuvLivePhoto {
         let sig: Signal<LivePhotoAsset> = self.get_state();
         let h_px: f32 = self.get_height_px();
         let gesture_sig: Signal<Option<GestureEvent>> = ctx.get_gesture();
-        let build_live_children = move || -> Vec<NodeId> {
+        let border_pad: f32 = 2.0;
+        let on_press_start = move |_: &UiEvent| {
+            let mut next: LivePhotoAsset = sig.get_untracked();
+            next.set_motion_playing(true);
+            next.step_ms(120);
+            let _: bool = sig.set(next);
+        };
+        let on_press_end = move |_: &UiEvent| {
+            let mut next: LivePhotoAsset = sig.get_untracked();
+            next.set_motion_playing(false);
+            let _: bool = sig.set(next);
+        };
+        let on_press_cancel = move |_: &UiEvent| {
+            let mut next: LivePhotoAsset = sig.get_untracked();
+            next.set_motion_playing(false);
+            let _: bool = sig.set(next);
+        };
+        let build_live_header = move || -> Vec<NodeId> {
+            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+            let live_p: ThemePalette = live_tok.get_palette();
+            let live_g: ThemeGeometry = live_tok.get_geometry();
+            let live: LivePhotoAsset = sig.get();
+            let active: bool = live.get_active_motion();
+            vec![view! {
+                row {
+                    style: {
+                        flex_wrap: FlexWrap::Wrap
+                        width: Length::Percent(100.0)
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                    }
+                    text {
+                        style: {
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            font_size: live_g.get_font_body()
+                            font_weight: FontWeight::SemiBold
+                            color: live_p.get_card_foreground()
+                        }
+                        { live.get_metadata().get_title().clone() }
+                    }
+                    EuvBadge {
+                        label: if active {
+                            LABEL_LIVE_PLAYING.to_string()
+                        } else {
+                            LABEL_LIVE_PHOTO.to_string()
+                        }
+                        tone: if active { EuvTone::Warning } else { EuvTone::Primary }
+                        tokens: live_tok
+                    }
+                }
+            }]
+        };
+        let live_vp_style = move || -> Style {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
             let viewport_radius: f32 = concentric_radius(live_g.get_radius_lg(), SPACE_MD);
+            let active: bool = sig.get().get_active_motion();
+            Style::default()
+                .row()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(h_px))
+                .padding(Edges::all(border_pad))
+                .justify(JustifyContent::Center)
+                .align(AlignItems::Center)
+                .background(live_p.get_media_surface())
+                .radius(viewport_radius)
+                .border(
+                    if active {
+                        2.0
+                    } else {
+                        live_g.get_border_width()
+                    },
+                    if active {
+                        live_p.get_warning()
+                    } else {
+                        live_p.get_border()
+                    },
+                )
+                .cursor(CursorIcon::Pointer)
+                .overflow(Overflow::Hidden)
+        };
+        let build_live_image = move || -> Vec<NodeId> {
+            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+            let live_g: ThemeGeometry = live_tok.get_geometry();
+            let viewport_radius: f32 = concentric_radius(live_g.get_radius_lg(), SPACE_MD);
             let live: LivePhotoAsset = sig.get();
-            let active: bool = live.get_active_motion();
-            let muted: bool = live.get_muted();
             let live_buf: ImageBuffer = live.active_image();
             let live_aspect: f32 =
                 (live_buf.get_width().max(1) as f32) / (live_buf.get_height().max(1) as f32);
-            let border_pad: f32 = 2.0;
             let inner_h: f32 = (h_px - border_pad * 2.0).max(48.0);
             let live_fit_w: f32 = (inner_h * live_aspect).round().max(48.0);
             let image_radius: f32 = concentric_radius(viewport_radius, border_pad);
-            let on_press_start = move |_: &UiEvent| {
-                let mut next: LivePhotoAsset = sig.get_untracked();
-                next.set_motion_playing(true);
-                next.step_ms(120);
-                let _: bool = sig.set(next);
-            };
-            let on_press_end = move |_: &UiEvent| {
-                let mut next: LivePhotoAsset = sig.get_untracked();
-                next.set_motion_playing(false);
-                let _: bool = sig.set(next);
-            };
+            vec![view! {
+                image {
+                    source: live_buf
+                    style: {
+                        width: Length::Px(live_fit_w)
+                        max_width: Length::Percent(100.0)
+                        height: Length::Px(inner_h)
+                        radius: image_radius
+                    }
+                }
+            }]
+        };
+        let build_live_controls = move || -> Vec<NodeId> {
+            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+            let live: LivePhotoAsset = sig.get();
+            let active: bool = live.get_active_motion();
+            let muted: bool = live.get_muted();
             let on_toggle_live = move |_: &UiEvent| {
                 let mut next: LivePhotoAsset = sig.get_untracked();
                 let next_active: bool = !next.get_active_motion();
@@ -500,94 +586,33 @@ impl EuvLivePhoto {
                 next.set_muted(!cur_m);
                 let _: bool = sig.set(next);
             };
-            vec![
-                view! {
-                    row {
-                        style: {
-                            flex_wrap: FlexWrap::Wrap
-                            width: Length::Percent(100.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_SM
+            vec![view! {
+                EuvActionRow {
+                    EuvButton {
+                        label: if active {
+                            LABEL_STOP_LIVE.to_string()
+                        } else {
+                            LABEL_TRIGGER_LIVE.to_string()
                         }
-                        text {
-                            style: {
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: live_g.get_font_body()
-                                font_weight: FontWeight::SemiBold
-                                color: live_p.get_card_foreground()
-                            }
-                            { live.get_metadata().get_title().clone() }
-                        }
-                        EuvBadge {
-                            label: if active {
-                                LABEL_LIVE_PLAYING.to_string()
-                            } else {
-                                LABEL_LIVE_PHOTO.to_string()
-                            }
-                            tone: if active { EuvTone::Warning } else { EuvTone::Primary }
-                            tokens: live_tok
-                        }
+                        tokens: live_tok
+                        sm()
+                        on_click: on_toggle_live
                     }
-                },
-                view! {
-                    row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(h_px)
-                            padding: Edges::all(border_pad)
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            background: live_p.get_media_surface()
-                            radius: viewport_radius
-                            border: (
-                                if active { 2.0 } else { live_g.get_border_width() },
-                                if active { live_p.get_warning() } else { live_p.get_border() },
-                            )
-                            cursor: CursorIcon::Pointer
-                            overflow: Overflow::Hidden
+                    EuvButton {
+                        label: if muted {
+                            LABEL_UNMUTE.to_string()
+                        } else {
+                            LABEL_MUTE.to_string()
                         }
-                        on_pointer_down: on_press_start
-                        on_pointer_up: on_press_end
-                        image {
-                            source: live_buf
-                            style: {
-                                width: Length::Px(live_fit_w)
-                                max_width: Length::Percent(100.0)
-                                height: Length::Px(inner_h)
-                                radius: image_radius
-                            }
-                        }
+                        tokens: live_tok
+                        outline()
+                        sm()
+                        on_click: on_toggle_mute
                     }
-                },
-                view! {
-                    EuvActionRow {
-                        EuvButton {
-                            label: if active {
-                                LABEL_STOP_LIVE.to_string()
-                            } else {
-                                LABEL_TRIGGER_LIVE.to_string()
-                            }
-                            tokens: live_tok
-                            sm()
-                            on_click: on_toggle_live
-                        }
-                        EuvButton {
-                            label: if muted {
-                                LABEL_UNMUTE.to_string()
-                            } else {
-                                LABEL_MUTE.to_string()
-                            }
-                            tokens: live_tok
-                            outline()
-                            sm()
-                            on_click: on_toggle_mute
-                        }
-                    }
-                },
-            ]
+                }
+            }]
         };
+        let mut live_vp: NodeId = NodeId::default();
         let host: NodeId = view! {
             column {
                 style: {
@@ -599,9 +624,29 @@ impl EuvLivePhoto {
                     radius: init_g.get_radius_lg()
                     overflow: Overflow::Hidden
                 }
-                bind_children: build_live_children
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
+                    bind_children: build_live_header
+                }
+                row {
+                    node_ref: live_vp
+                    bind_style: live_vp_style
+                    on_pointer_down: on_press_start
+                    on_pointer_up: on_press_end
+                    bind_children: build_live_image
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
+                    bind_children: build_live_controls
+                }
             }
         };
+        ctx.on_pointer_cancel(live_vp, on_press_cancel);
+        let scene_live: SceneHandle = ctx.get_scene().clone();
         let (g_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let last_seq: Rc<Cell<u64>> = Rc::new(Cell::new(
                 gesture_sig
@@ -614,6 +659,37 @@ impl EuvLivePhoto {
                     && ev.get_sequence() != last_seq.replace(ev.get_sequence())
                     && ev.get_kind() == GestureEventKind::LongPress
                 {
+                    let targets_host: bool = scene_live.with_read(
+                        |tree: &SceneTree| {
+                            if !tree.is_node_visible(host) {
+                                return false;
+                            }
+                            if ev.get_kind() == GestureEventKind::Pinch {
+                                return true;
+                            }
+                            if let Some(bounds) = tree.node_screen_bounds(host)
+                                && bounds.get_width() > 0.0
+                                && bounds.get_height() > 0.0
+                            {
+                                let orig: Point = ev.get_origin();
+                                let cur: Point = ev.get_position();
+                                let in_orig: bool = orig.get_x() >= bounds.get_x()
+                                    && orig.get_x() <= bounds.right()
+                                    && orig.get_y() >= bounds.get_y()
+                                    && orig.get_y() <= bounds.bottom();
+                                let in_cur: bool = cur.get_x() >= bounds.get_x()
+                                    && cur.get_x() <= bounds.right()
+                                    && cur.get_y() >= bounds.get_y()
+                                    && cur.get_y() <= bounds.bottom();
+                                return in_orig || in_cur;
+                            }
+                            true
+                        },
+                        false,
+                    );
+                    if !targets_host {
+                        return;
+                    }
                     let mut next: LivePhotoAsset = sig.get_untracked();
                     next.set_motion_playing(true);
                     next.step_ms(120);
@@ -623,6 +699,7 @@ impl EuvLivePhoto {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[live_vp]);
                 tree.attach_scope(host, g_scope);
             },
             (),
@@ -1291,6 +1368,7 @@ impl EuvPdfViewer {
                 bind_children: build_pdf_children
             }
         };
+        let scene_pdf: SceneHandle = ctx.get_scene().clone();
         let (pdf_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let last_seq: Rc<Cell<u64>> = Rc::new(Cell::new(
                 gesture_sig
@@ -1302,6 +1380,37 @@ impl EuvPdfViewer {
                 if let Some(ev) = gesture_sig.get()
                     && ev.get_sequence() != last_seq.replace(ev.get_sequence())
                 {
+                    let targets_host: bool = scene_pdf.with_read(
+                        |tree: &SceneTree| {
+                            if !tree.is_node_visible(host) {
+                                return false;
+                            }
+                            if ev.get_kind() == GestureEventKind::Pinch {
+                                return true;
+                            }
+                            if let Some(bounds) = tree.node_screen_bounds(host)
+                                && bounds.get_width() > 0.0
+                                && bounds.get_height() > 0.0
+                            {
+                                let orig: Point = ev.get_origin();
+                                let cur: Point = ev.get_position();
+                                let in_orig: bool = orig.get_x() >= bounds.get_x()
+                                    && orig.get_x() <= bounds.right()
+                                    && orig.get_y() >= bounds.get_y()
+                                    && orig.get_y() <= bounds.bottom();
+                                let in_cur: bool = cur.get_x() >= bounds.get_x()
+                                    && cur.get_x() <= bounds.right()
+                                    && cur.get_y() >= bounds.get_y()
+                                    && cur.get_y() <= bounds.bottom();
+                                return in_orig || in_cur;
+                            }
+                            true
+                        },
+                        false,
+                    );
+                    if !targets_host {
+                        return;
+                    }
                     match ev.get_kind() {
                         GestureEventKind::SwipeLeft => {
                             let mut next: PdfDocument = sig.get_untracked();
