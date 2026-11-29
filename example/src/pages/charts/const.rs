@@ -4,11 +4,14 @@ pub const ROUTE_CHARTS: &str = "/charts";
 /// Page heading for the ECharts Studio showcase.
 pub(crate) const CHARTS_PAGE_TITLE: &str = "ECharts Studio";
 /// Page subtitle describing all 20 native Apache ECharts series types.
-pub(crate) const CHARTS_PAGE_SUBTITLE: &str = "All 20 Apache ECharts series types rendered natively in pure Rust with DataZoom, VisualMap, Tooltip, Legend, Toolbox, and edge-to-edge Fullscreen.";
+pub(crate) const CHARTS_PAGE_SUBTITLE: &str =
+    "All 20 native Apache ECharts series with DataZoom, VisualMap, Tooltip, Legend & Fullscreen.";
 /// Filter card heading.
 pub(crate) const CHARTS_FILTER_TITLE: &str = "Series Category Explorer";
 /// Filter card subtitle.
-pub(crate) const CHARTS_FILTER_SUBTITLE: &str = "Filter across all 20 series types, toggle legends, hover tooltips, drag DataZoom, or inspect any chart fullscreen.";
+pub(crate) const CHARTS_FILTER_SUBTITLE: &str = "Filter across all 20 series types, toggle legends, drag DataZoom, or open any chart fullscreen.";
+/// Maximum responsive grid column count for the ECharts gallery.
+pub(crate) const CHARTS_GRID_MAX_COLS: u16 = 2;
 /// Initial status message before any chart interaction event fires.
 pub(crate) const CHARTS_EVENT_READY: &str =
     "Interactive: hover tooltips, toggle legend chips, drag DataZoom, or tap Fullscreen.";

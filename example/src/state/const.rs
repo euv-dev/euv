@@ -20,8 +20,18 @@ pub const ROUTE_GAME: &str = "/game";
 pub const ROUTE_GAME_3D: &str = "/game3d";
 /// Route path for the full cross-platform media studio (Image, SVG, GIF, LIVE, Video, Audio, PDF, HTML).
 pub const ROUTE_MEDIA: &str = "/media";
-/// Route path for the complete shadcn/ui component gallery and edge-case regression lab.
+/// Route path for the Architecture & Cases composition recipes page.
 pub const ROUTE_LAB: &str = "/lab";
+/// Route path for the dedicated Buttons & Navigation controls page.
+pub const ROUTE_CONTROLS: &str = "/controls";
+/// Route path for the dedicated Cards, Badges & Content Display page.
+pub const ROUTE_DISPLAY: &str = "/display";
+/// Route path for the dedicated 11-family Mermaid diagram studio page.
+pub const ROUTE_MERMAID: &str = "/mermaid";
+/// Route path for the dedicated System Events, Lifecycle & Input diagnostics page.
+pub const ROUTE_SYSTEM: &str = "/system";
+/// Route path for the dedicated AI Bridge & E2E automation inspection page.
+pub const ROUTE_AUTOMATION: &str = "/automation";
 /// Route path for the modal, toast, and alert overlay showcase page.
 pub const ROUTE_OVERLAYS: &str = "/overlays";
 /// Route path for the component-level and page-level dynamic OTA updates showcase page.
@@ -71,40 +81,52 @@ pub const SHOWCASE_BRAND: &str = "Euv Studio";
 
 pub(crate) const SHOWCASE_BUNDLE_ID: &str = "vip.ltpp.euv.showcase";
 pub(crate) const STATUS_RESTORED_NATIVE_SHELL: &str = "Restored built-in native dashboard shell";
-pub(crate) const NAV_SEC_WORKSPACE: &str = "WORKSPACE";
-pub(crate) const NAV_SEC_DESIGN: &str = "DESIGN SYSTEM";
-pub(crate) const NAV_SEC_ENGINE: &str = "ENGINE & MEDIA";
-pub(crate) const NAV_SEC_RUNTIME: &str = "RUNTIME & OTA";
+pub(crate) const NAV_SEC_START: &str = "START";
+pub(crate) const NAV_SEC_COMPONENTS: &str = "UI COMPONENTS";
+pub(crate) const NAV_SEC_CONTENT: &str = "RICH CONTENT";
+pub(crate) const NAV_SEC_PLATFORM: &str = "CORE & PLATFORM";
+pub(crate) const NAV_SEC_ENGINES: &str = "ENGINES & STRESS";
+pub(crate) const NAV_SEC_RUNTIME: &str = "LIVE ROUTES";
 pub(crate) const NAV_LABEL_OVERVIEW: &str = "Overview";
-pub(crate) const NAV_LABEL_CHARTS: &str = "ECharts Studio";
-pub(crate) const NAV_LABEL_MARKDOWN: &str = "Markdown & Code";
-pub(crate) const NAV_LABEL_REACTIVE: &str = "Reactivity";
-pub(crate) const NAV_LABEL_RENDER: &str = "Rendering";
-pub(crate) const NAV_LABEL_WINDOW: &str = "Window & OS";
-pub(crate) const NAV_LABEL_FORMS: &str = "Forms";
 pub(crate) const NAV_LABEL_THEMES: &str = "Themes (17)";
-pub(crate) const NAV_LABEL_DATA: &str = "Scroll List";
-pub(crate) const NAV_LABEL_GAME: &str = "Game Engine";
-pub(crate) const NAV_LABEL_GAME_3D: &str = "3D Engine (RT)";
+pub(crate) const NAV_LABEL_FORMS: &str = "Forms & Inputs";
+pub(crate) const NAV_LABEL_CONTROLS: &str = "Buttons & Navigation";
+pub(crate) const NAV_LABEL_DATA: &str = "Tables & Data";
+pub(crate) const NAV_LABEL_DISPLAY: &str = "Cards & Display";
+pub(crate) const NAV_LABEL_OVERLAYS: &str = "Overlays & Modals";
+pub(crate) const NAV_LABEL_LAB: &str = "Architecture & Cases";
+pub(crate) const NAV_LABEL_MARKDOWN: &str = "Markdown & Code";
+pub(crate) const NAV_LABEL_MERMAID: &str = "Mermaid Diagrams";
+pub(crate) const NAV_LABEL_CHARTS: &str = "ECharts Studio";
 pub(crate) const NAV_LABEL_MEDIA: &str = "Media Studio";
-pub(crate) const NAV_LABEL_LAB: &str = "UI & Edge Lab";
-pub(crate) const NAV_LABEL_OVERLAYS: &str = "Overlays";
-pub(crate) const NAV_LABEL_DYNAMIC: &str = "Dynamic WASM";
+pub(crate) const NAV_LABEL_REACTIVE: &str = "Reactivity & Macros";
+pub(crate) const NAV_LABEL_RENDER: &str = "Rendering & GPU";
+pub(crate) const NAV_LABEL_WINDOW: &str = "Window & Hardware";
+pub(crate) const NAV_LABEL_SYSTEM: &str = "System Events";
+pub(crate) const NAV_LABEL_DYNAMIC: &str = "Dynamic OTA";
+pub(crate) const NAV_LABEL_AUTOMATION: &str = "AI & Automation";
+pub(crate) const NAV_LABEL_GAME: &str = "2D Game Engine";
+pub(crate) const NAV_LABEL_GAME_3D: &str = "3D Engine (RT)";
 pub(crate) const NAV_TITLE_HOME: &str = "Home";
-pub(crate) const NAV_TITLE_CHARTS: &str = "Charts";
+pub(crate) const NAV_TITLE_THEMES: &str = "Themes";
+pub(crate) const NAV_TITLE_FORMS: &str = "Forms";
+pub(crate) const NAV_TITLE_CONTROLS: &str = "Controls";
+pub(crate) const NAV_TITLE_DATA: &str = "Data";
+pub(crate) const NAV_TITLE_DISPLAY: &str = "Display";
+pub(crate) const NAV_TITLE_OVERLAYS: &str = "Overlays";
+pub(crate) const NAV_TITLE_LAB: &str = "Cases";
 pub(crate) const NAV_TITLE_MARKDOWN: &str = "Markdown";
+pub(crate) const NAV_TITLE_MERMAID: &str = "Mermaid";
+pub(crate) const NAV_TITLE_CHARTS: &str = "Charts";
+pub(crate) const NAV_TITLE_MEDIA: &str = "Media";
 pub(crate) const NAV_TITLE_REACTIVE: &str = "Reactive";
 pub(crate) const NAV_TITLE_RENDER: &str = "Render";
 pub(crate) const NAV_TITLE_WINDOW: &str = "Window";
-pub(crate) const NAV_TITLE_FORMS: &str = "Forms";
-pub(crate) const NAV_TITLE_THEMES: &str = "Themes";
-pub(crate) const NAV_TITLE_DATA: &str = "Data";
+pub(crate) const NAV_TITLE_SYSTEM: &str = "System";
+pub(crate) const NAV_TITLE_DYNAMIC: &str = "Dynamic";
+pub(crate) const NAV_TITLE_AUTOMATION: &str = "Automation";
 pub(crate) const NAV_TITLE_GAME: &str = "Game";
 pub(crate) const NAV_TITLE_GAME_3D: &str = "3D RT";
-pub(crate) const NAV_TITLE_MEDIA: &str = "Media";
-pub(crate) const NAV_TITLE_LAB: &str = "Lab";
-pub(crate) const NAV_TITLE_OVERLAYS: &str = "Overlays";
-pub(crate) const NAV_TITLE_DYNAMIC: &str = "Dynamic";
 pub(crate) const NAV_TITLE_STRESS: &str = "Stress";
 pub(crate) const DEFAULT_USERNAME: &str = "euv-developer";
 pub(crate) const DEFAULT_TAG_RUST: &str = "Rust";

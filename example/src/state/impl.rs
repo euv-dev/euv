@@ -2476,26 +2476,12 @@ impl ShowcaseState {
     /// - `String` - Concise 1-2 word page title for the top navigation bar.
     #[must_use]
     pub fn breadcrumb_for_route(route: &str) -> String {
-        let title: &str = match route {
-            ROUTE_OVERVIEW => NAV_TITLE_HOME,
-            ROUTE_CHARTS => NAV_TITLE_CHARTS,
-            ROUTE_LAB => NAV_TITLE_LAB,
-            ROUTE_MARKDOWN => NAV_TITLE_MARKDOWN,
-            ROUTE_FORMS => NAV_TITLE_FORMS,
-            ROUTE_THEMES => NAV_TITLE_THEMES,
-            ROUTE_OVERLAYS => NAV_TITLE_OVERLAYS,
-            ROUTE_DATA => NAV_TITLE_DATA,
-            ROUTE_GAME_3D => NAV_TITLE_GAME_3D,
-            ROUTE_GAME => NAV_TITLE_GAME,
-            ROUTE_MEDIA => NAV_TITLE_MEDIA,
-            ROUTE_RENDER => NAV_TITLE_RENDER,
-            ROUTE_DYNAMIC => NAV_TITLE_DYNAMIC,
-            ROUTE_STRESS => NAV_TITLE_STRESS,
-            ROUTE_WINDOW => NAV_TITLE_WINDOW,
-            ROUTE_REACTIVE => NAV_TITLE_REACTIVE,
-            other => other,
-        };
-        title.to_string()
+        SHOWCASE_ROUTES
+            .iter()
+            .find(|spec: &&ShowcaseRouteSpec| spec.get_path() == route)
+            .map(|spec: &ShowcaseRouteSpec| spec.get_title())
+            .unwrap_or(route)
+            .to_string()
     }
 
     /// Registers dynamic OTA and WASM event handlers on `self.dynamic_hub` without eagerly allocating `/dynamic` signals.
@@ -2722,40 +2708,13 @@ impl ShowcaseState {
     /// - `Vec<EuvNavItem>` - Categorized list of showcase routes.
     #[must_use]
     pub fn nav_items() -> Vec<EuvNavItem> {
-        vec![
-            EuvNavItem::new(ROUTE_OVERVIEW.to_string(), NAV_LABEL_OVERVIEW.to_string())
-                .section(NAV_SEC_WORKSPACE),
-            EuvNavItem::new(ROUTE_CHARTS.to_string(), NAV_LABEL_CHARTS.to_string())
-                .section(NAV_SEC_WORKSPACE),
-            EuvNavItem::new(ROUTE_LAB.to_string(), NAV_LABEL_LAB.to_string())
-                .section(NAV_SEC_WORKSPACE),
-            EuvNavItem::new(ROUTE_MARKDOWN.to_string(), NAV_LABEL_MARKDOWN.to_string())
-                .section(NAV_SEC_DESIGN),
-            EuvNavItem::new(ROUTE_FORMS.to_string(), NAV_LABEL_FORMS.to_string())
-                .section(NAV_SEC_DESIGN),
-            EuvNavItem::new(ROUTE_THEMES.to_string(), NAV_LABEL_THEMES.to_string())
-                .section(NAV_SEC_DESIGN),
-            EuvNavItem::new(ROUTE_OVERLAYS.to_string(), NAV_LABEL_OVERLAYS.to_string())
-                .section(NAV_SEC_DESIGN),
-            EuvNavItem::new(ROUTE_DATA.to_string(), NAV_LABEL_DATA.to_string())
-                .section(NAV_SEC_DESIGN),
-            EuvNavItem::new(ROUTE_GAME_3D.to_string(), NAV_LABEL_GAME_3D.to_string())
-                .section(NAV_SEC_ENGINE),
-            EuvNavItem::new(ROUTE_GAME.to_string(), NAV_LABEL_GAME.to_string())
-                .section(NAV_SEC_ENGINE),
-            EuvNavItem::new(ROUTE_MEDIA.to_string(), NAV_LABEL_MEDIA.to_string())
-                .section(NAV_SEC_ENGINE),
-            EuvNavItem::new(ROUTE_RENDER.to_string(), NAV_LABEL_RENDER.to_string())
-                .section(NAV_SEC_ENGINE),
-            EuvNavItem::new(ROUTE_DYNAMIC.to_string(), NAV_LABEL_DYNAMIC.to_string())
-                .section(NAV_SEC_RUNTIME),
-            EuvNavItem::new(ROUTE_STRESS.to_string(), NAV_LABEL_STRESS.to_string())
-                .section(NAV_SEC_RUNTIME),
-            EuvNavItem::new(ROUTE_WINDOW.to_string(), NAV_LABEL_WINDOW.to_string())
-                .section(NAV_SEC_RUNTIME),
-            EuvNavItem::new(ROUTE_REACTIVE.to_string(), NAV_LABEL_REACTIVE.to_string())
-                .section(NAV_SEC_RUNTIME),
-        ]
+        SHOWCASE_ROUTES
+            .iter()
+            .map(|spec: &ShowcaseRouteSpec| {
+                EuvNavItem::new(spec.get_path().to_string(), spec.get_label().to_string())
+                    .section(spec.get_section())
+            })
+            .collect()
     }
 
     /// Resolves the currently selected component-scoped demo `RenderMode` from `render_mode_index`.

@@ -1100,14 +1100,229 @@ pub fn execute_stress_batch(state: &ShowcaseState, ids: &[&str]) {
 /// - `NodeId` - Mounted stress lab page handle.
 pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.ensure_stress_loaded();
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
     let results_sig: Signal<Vec<StressCaseResult>> = state.get_stress_results();
     let summary_sig: Signal<String> = state.get_stress_summary();
     let st_all: ShowcaseState = state.clone();
     let st_core: ShowcaseState = state.clone();
     let st_reset: ShowcaseState = state.clone();
     let st_list: ShowcaseState = state.clone();
+    let build_kpi_grid = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let rows: Vec<StressCaseResult> = results_sig.get();
+        let total: usize = rows.len();
+        let done: usize = rows
+            .iter()
+            .filter(|r: &&StressCaseResult| r.get_runs() > 0)
+            .count();
+        let passed: usize = rows
+            .iter()
+            .filter(|r: &&StressCaseResult| r.get_status().as_str() == STRESS_STATUS_PASS)
+            .count();
+        let latest_opt: Option<&StressCaseResult> = rows
+            .iter()
+            .filter(|r: &&StressCaseResult| r.get_runs() > 0)
+            .max_by_key(|r: &&StressCaseResult| r.get_runs());
+        let (latest_val, latest_cap): (String, String) = match latest_opt {
+            Some(item) => (
+                format!("{:.2} ms", item.get_avg_ms()),
+                format!("{} ({})", item.get_title(), item.get_throughput()),
+            ),
+            None => (
+                STRESS_KPI_IDLE_VAL.to_string(),
+                STRESS_KPI_IDLE_CAP.to_string(),
+            ),
+        };
+        let budget_val: String = if done == 0 {
+            STRESS_KPI_IDLE_VAL.to_string()
+        } else {
+            format!("{passed} / {done} {STRESS_STATUS_PASS}")
+        };
+        let kpi_grid: NodeId = view! {
+            EuvStatGrid {
+                EuvStatCard {
+                    label: STRESS_KPI_COMPLETED_LABEL.to_string()
+                    value: format!("{done} / {total}")
+                    caption: format!("{total} interactive workloads ready")
+                    tokens: live_tok
+                }
+                EuvStatCard {
+                    label: STRESS_KPI_BUDGET_LABEL.to_string()
+                    value: budget_val
+                    caption: STRESS_KPI_BUDGET_CAP.to_string()
+                    tokens: live_tok
+                }
+                EuvStatCard {
+                    label: STRESS_KPI_LATEST_LABEL.to_string()
+                    value: latest_val
+                    caption: latest_cap
+                    tokens: live_tok
+                }
+            }
+        };
+        vec![kpi_grid]
+    };
+    let on_run_all = move |_: &UiEvent| {
+        let all_ids: [&str; 10] = [
+            STRESS_ID_VLIST_100K,
+            STRESS_ID_LAYOUT_2000,
+            STRESS_ID_REACTIVE_1000,
+            STRESS_ID_WASM_HOTSWAP,
+            STRESS_ID_DRAWER_ANIM,
+            STRESS_ID_TOUCH_HITTEST,
+            STRESS_ID_HIDPI_SHADOW,
+            STRESS_ID_CJK_ATLAS,
+            STRESS_ID_GAME_2D_3D,
+            STRESS_ID_MACRO_MOUNT,
+        ];
+        execute_stress_batch(&st_all, &all_ids);
+    };
+    let on_run_core = move |_: &UiEvent| {
+        let core_ids: [&str; 5] = [
+            STRESS_ID_VLIST_100K,
+            STRESS_ID_LAYOUT_2000,
+            STRESS_ID_REACTIVE_1000,
+            STRESS_ID_WASM_HOTSWAP,
+            STRESS_ID_DRAWER_ANIM,
+        ];
+        execute_stress_batch(&st_core, &core_ids);
+    };
+    let on_reset = move |_: &UiEvent| {
+        batch(|| {
+            let _: bool = st_reset.get_stress_results().set(default_stress_results());
+            let _: bool = st_reset
+                .get_stress_summary()
+                .set_if_changed(STRESS_SUMMARY_READY.to_string());
+        });
+    };
+    let summary_text = move || -> String { summary_sig.get() };
+    let summary_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(13.0)
+            .color(live.get_palette().get_primary())
+    };
+    let build_scenario_grid = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_p: ThemePalette = live_tok.get_palette();
+        let live_g: ThemeGeometry = live_tok.get_geometry();
+        let rows: Vec<StressCaseResult> = results_sig.get();
+        let mut cards: Vec<NodeId> = Vec::with_capacity(rows.len());
+        for item in rows.into_iter() {
+            let sid: String = item.get_id().clone();
+            let st_run: ShowcaseState = st_list.clone();
+            let status_tone: EuvTone = match item.get_status().as_str() {
+                STRESS_STATUS_PASS => EuvTone::Success,
+                STRESS_STATUS_WARN => EuvTone::Warning,
+                _ => EuvTone::Neutral,
+            };
+            let metric_line: String = if item.get_runs() == 0 {
+                format!(
+                    "Budget <= {:.2}ms | Status: {} | Click button to run",
+                    item.get_budget_ms(),
+                    item.get_status()
+                )
+            } else {
+                format!(
+                    "Avg: {:.2}ms | P95: {:.2}ms | Max: {:.2}ms | Budget <= {:.2}ms | {} (runs={})",
+                    item.get_avg_ms(),
+                    item.get_p95_ms(),
+                    item.get_max_ms(),
+                    item.get_budget_ms(),
+                    item.get_throughput(),
+                    item.get_runs()
+                )
+            };
+            let detail_line: String = if item.get_runs() == 0 {
+                item.get_description().clone()
+            } else {
+                format!("{} | {}", item.get_description(), item.get_details())
+            };
+            let title_str: String = item.get_title().clone();
+            let cat_str: String = item.get_category().clone();
+            let status_str: String = item.get_status().clone();
+            let btn_label: String = item.get_button_label().clone();
+            let on_run_case = move |_: &UiEvent| {
+                execute_stress_case(&st_run, &sid);
+            };
+            let item_card: NodeId = view! {
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_MD)
+                        gap: SPACE_SM
+                        overflow: Overflow::Hidden
+                        background: live_p.get_card()
+                        border: (live_g.get_border_width(), live_p.get_border())
+                        radius: live_g.get_radius_md()
+                    }
+                    row {
+                        style: {
+                            width: Length::Percent(100.0)
+                            flex_wrap: FlexWrap::Wrap
+                            justify: JustifyContent::SpaceBetween
+                            align: AlignItems::Center
+                            gap: SPACE_SM
+                        }
+                        text {
+                            style: {
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
+                                font_size: 14.0
+                                font_weight: FontWeight::Bold
+                                color: live_p.get_card_foreground()
+                            }
+                            { title_str }
+                        }
+                        row {
+                            style: {
+                                gap: SPACE_XS
+                                align: AlignItems::Center
+                            }
+                            EuvBadge {
+                                label: cat_str
+                                tone: EuvTone::Primary
+                                tokens: live_tok
+                            }
+                            EuvBadge {
+                                label: status_str
+                                tone: status_tone
+                                tokens: live_tok
+                            }
+                        }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 12.5
+                            color: live_p.get_muted_foreground()
+                        }
+                        { detail_line }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 12.5
+                            font_weight: FontWeight::SemiBold
+                            color: live_p.get_card_foreground()
+                        }
+                        { metric_line }
+                    }
+                    EuvActionRow {
+                        EuvButton {
+                            label: btn_label
+                            tokens: live_tok
+                            secondary()
+                            sm()
+                            on_click: on_run_case
+                        }
+                    }
+                }
+            };
+            cards.push(item_card);
+        }
+        vec![mount_responsive_grid(cards, 3)]
+    };
     view! {
         EuvPage {
             title: STRESS_PAGE_TITLE.to_string()
@@ -1117,56 +1332,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 style: {
                     width: Length::Percent(100.0)
                 }
-                bind_children: move || {
-                    let rows: Vec<StressCaseResult> = results_sig.get();
-                    let total: usize = rows.len();
-                    let done: usize = rows.iter().filter(|r: &&StressCaseResult| r.get_runs() > 0).count();
-                    let passed: usize = rows
-                    .iter()
-                    .filter(|r: &&StressCaseResult| r.get_status().as_str() == STRESS_STATUS_PASS)
-                    .count();
-                    let latest_opt: Option<&StressCaseResult> = rows
-                    .iter()
-                    .filter(|r: &&StressCaseResult| r.get_runs() > 0)
-                    .max_by_key(|r: &&StressCaseResult| r.get_runs());
-                    let (latest_val, latest_cap): (String, String) = match latest_opt {
-                        Some(item) => (
-                            format!("{:.2} ms", item.get_avg_ms()),
-                            format!("{} ({})", item.get_title(), item.get_throughput()),
-                        ),
-                        None => (
-                            STRESS_KPI_IDLE_VAL.to_string(),
-                            STRESS_KPI_IDLE_CAP.to_string(),
-                        ),
-                    };
-                    let kpi_grid: NodeId = view! {
-                        EuvStatGrid {
-                            EuvStatCard {
-                                label: STRESS_KPI_COMPLETED_LABEL.to_string()
-                                value: format!("{done} / {total}")
-                                caption: format!("{total} interactive workloads ready")
-                                tokens: tokens
-                            }
-                            EuvStatCard {
-                                label: STRESS_KPI_BUDGET_LABEL.to_string()
-                                value: if done == 0 {
-                                    STRESS_KPI_IDLE_VAL.to_string()
-                                } else {
-                                    format!("{passed} / {done} {STRESS_STATUS_PASS}")
-                                }
-                                caption: STRESS_KPI_BUDGET_CAP.to_string()
-                                tokens: tokens
-                            }
-                            EuvStatCard {
-                                label: STRESS_KPI_LATEST_LABEL.to_string()
-                                value: latest_val
-                                caption: latest_cap
-                                tokens: tokens
-                            }
-                        }
-                    };
-                    vec![kpi_grid]
-                }
+                bind_children: build_kpi_grid
             }
             EuvCard {
                 title: STRESS_CTRL_TITLE.to_string()
@@ -1176,59 +1342,27 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     EuvButton {
                         label: STRESS_BTN_RUN_ALL.to_string()
                         tokens: tokens
-                        on_click: move |_: &UiEvent| {
-                            let all_ids: [&str; 10] = [
-                                STRESS_ID_VLIST_100K,
-                                STRESS_ID_LAYOUT_2000,
-                                STRESS_ID_REACTIVE_1000,
-                                STRESS_ID_WASM_HOTSWAP,
-                                STRESS_ID_DRAWER_ANIM,
-                                STRESS_ID_TOUCH_HITTEST,
-                                STRESS_ID_HIDPI_SHADOW,
-                                STRESS_ID_CJK_ATLAS,
-                                STRESS_ID_GAME_2D_3D,
-                                STRESS_ID_MACRO_MOUNT,
-                            ];
-                            execute_stress_batch(&st_all, &all_ids);
-                        }
+                        sm()
+                        on_click: on_run_all
                     }
                     EuvButton {
                         label: STRESS_BTN_RUN_CORE.to_string()
                         tokens: tokens
                         secondary()
-                        on_click: move |_: &UiEvent| {
-                            let core_ids: [&str; 5] = [
-                                STRESS_ID_VLIST_100K,
-                                STRESS_ID_LAYOUT_2000,
-                                STRESS_ID_REACTIVE_1000,
-                                STRESS_ID_WASM_HOTSWAP,
-                                STRESS_ID_DRAWER_ANIM,
-                            ];
-                            execute_stress_batch(&st_core, &core_ids);
-                        }
+                        sm()
+                        on_click: on_run_core
                     }
                     EuvButton {
                         label: STRESS_BTN_RESET.to_string()
                         tokens: tokens
                         outline()
-                        on_click: move |_: &UiEvent| {
-                            batch(|| {
-                                let _: bool = st_reset
-                                .get_stress_results()
-                                .set(default_stress_results());
-                                let _: bool = st_reset
-                                .get_stress_summary()
-                                .set_if_changed(STRESS_SUMMARY_READY.to_string());
-                            });
-                        }
+                        sm()
+                        on_click: on_reset
                     }
                 }
                 text {
-                    style: {
-                        font_size: 13.0
-                        color: p.get_primary()
-                    }
-                    { move || summary_sig.get() }
+                    bind_style: summary_style
+                    { summary_text }
                 }
             }
             EuvCard {
@@ -1238,116 +1372,8 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 column {
                     style: {
                         width: Length::Percent(100.0)
-                        gap: SPACE_MD
                     }
-                    bind_children: move || {
-                        let rows: Vec<StressCaseResult> = results_sig.get();
-                        let mut cards: Vec<NodeId> = Vec::with_capacity(rows.len());
-                        for item in rows.into_iter() {
-                            let sid: String = item.get_id().clone();
-                            let st_run: ShowcaseState = st_list.clone();
-                            let status_tone: EuvTone = match item.get_status().as_str() {
-                                STRESS_STATUS_PASS => EuvTone::Success,
-                                STRESS_STATUS_WARN => EuvTone::Warning,
-                                _ => EuvTone::Neutral,
-                            };
-                            let metric_line: String = if item.get_runs() == 0 {
-                                format!(
-                                    "Budget <= {:.2}ms | Status: {} | Click button to run",
-                                    item.get_budget_ms(),
-                                    item.get_status()
-                                )
-                            } else {
-                                format!(
-                                    "Avg: {:.2}ms | P95: {:.2}ms | Max: {:.2}ms | Budget <= {:.2}ms | {} (runs={})",
-                                    item.get_avg_ms(),
-                                    item.get_p95_ms(),
-                                    item.get_max_ms(),
-                                    item.get_budget_ms(),
-                                    item.get_throughput(),
-                                    item.get_runs()
-                                )
-                            };
-                            let detail_line: String = if item.get_runs() == 0 {
-                                item.get_description().clone()
-                            } else {
-                                format!("{} | {}", item.get_description(), item.get_details())
-                            };
-                            let item_card: NodeId = view! {
-                                column {
-                                    style: {
-                                        width: Length::Percent(100.0)
-                                        padding: Edges::all(SPACE_MD)
-                                        gap: SPACE_SM
-                                        background: p.get_card()
-                                        border: (g.get_border_width(), p.get_border())
-                                        radius: g.get_radius_md()
-                                    }
-                                    row {
-                                        style: {
-                                            width: Length::Percent(100.0)
-                                            flex_wrap: FlexWrap::Wrap
-                                            justify: JustifyContent::SpaceBetween
-                                            align: AlignItems::Center
-                                            gap: SPACE_SM
-                                        }
-                                        text {
-                                            style: {
-                                                font_size: 14.0
-                                                font_weight: FontWeight::Bold
-                                                color: p.get_foreground()
-                                            }
-                                            { item.get_title().clone() }
-                                        }
-                                        row {
-                                            style: {
-                                                gap: SPACE_XS
-                                                align: AlignItems::Center
-                                            }
-                                            EuvBadge {
-                                                label: item.get_category().clone()
-                                                tone: EuvTone::Primary
-                                                tokens: tokens
-                                            }
-                                            EuvBadge {
-                                                label: item.get_status().clone()
-                                                tone: status_tone
-                                                tokens: tokens
-                                            }
-                                        }
-                                    }
-                                    text {
-                                        style: {
-                                            font_size: 12.5
-                                            color: p.get_muted_foreground()
-                                        }
-                                        { detail_line }
-                                    }
-                                    text {
-                                        style: {
-                                            font_size: 12.5
-                                            font_weight: FontWeight::SemiBold
-                                            color: p.get_foreground()
-                                        }
-                                        { metric_line }
-                                    }
-                                    EuvActionRow {
-                                        EuvButton {
-                                            label: item.get_button_label().clone()
-                                            tokens: tokens
-                                            secondary()
-                                            sm()
-                                            on_click: move |_: &UiEvent| {
-                                                execute_stress_case(&st_run, &sid);
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-                            cards.push(item_card);
-                        }
-                        cards
-                    }
+                    bind_children: build_scenario_grid
                 }
             }
         }

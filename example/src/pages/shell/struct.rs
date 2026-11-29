@@ -34,3 +34,29 @@ pub struct ShowcasePage {
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
 }
+
+/// Single source of truth describing one showcase route: path, navigation copy, sidebar section, quick-launch badge, and page builder.
+#[derive(Clone, Copy, Getter)]
+pub struct ShowcaseRouteSpec {
+    /// Normalized route path.
+    #[get(type(copy))]
+    pub(crate) path: &'static str,
+    /// Sidebar, command palette, and quick-launch label.
+    #[get(type(copy))]
+    pub(crate) label: &'static str,
+    /// Compact breadcrumb title.
+    #[get(type(copy))]
+    pub(crate) title: &'static str,
+    /// Sidebar drawer section heading.
+    #[get(type(copy))]
+    pub(crate) section: &'static str,
+    /// Two-letter quick-launch badge.
+    #[get(type(copy))]
+    pub(crate) tag: &'static str,
+    /// One-line responsibility summary.
+    #[get(type(copy))]
+    pub(crate) summary: &'static str,
+    /// Page builder mounting this route.
+    #[get(type(copy))]
+    pub(crate) mount: fn(&ShowcaseState, ThemeTokens) -> NodeId,
+}
