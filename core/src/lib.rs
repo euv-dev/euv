@@ -45,6 +45,8 @@ use std::ffi::c_void;
 use std::mem::size_of_val;
 #[cfg(unix)]
 use std::mem::zeroed;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use std::process::{Command, Stdio};
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", windows))]
@@ -58,7 +60,6 @@ use std::{
     hint::spin_loop,
     io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
-    process::{Command, Stdio},
     slice::from_raw_parts,
     str::Lines,
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
