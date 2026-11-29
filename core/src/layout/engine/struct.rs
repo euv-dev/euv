@@ -42,7 +42,7 @@ pub struct LayoutEngine {
     #[get_mut(pub(crate))]
     #[set(skip)]
     pub(crate) translate_scratch: Vec<NodeId>,
-    /// Bounded 2-way set-associative cache of measured text sizes for layout passes.
+    /// Bounded 2-way set-associative interval-aware cache of measured text sizes for layout passes.
     #[get(skip)]
     #[get_mut(pub(crate))]
     #[set(skip)]
@@ -62,6 +62,16 @@ pub struct LayoutEngine {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) layout_snapshots: Vec<LayoutNodeSnapshot>,
+    /// Flat SoA split measure/final layout cache, spatial subtree bounds, and generation-stamped dedup state.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) split_cache: SplitLayoutCache,
+    /// Split cache and interval text cache diagnostics from the most recent layout pass.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_split_stats: SplitCacheStats,
 }
 
 /// Pre-layout geometry snapshot used for surgical partial-layout damage diffing.
@@ -88,4 +98,50 @@ pub(crate) struct LayoutDamageReport {
     pub(crate) damage: DamageRegion,
     /// Fallback trigger (`LAYOUT_FALLBACK_*`) requesting full-viewport damage when non-zero.
     pub(crate) fallback_kind: u8,
+}
+
+/// Immutable hit-test query context passed across recursive spatial traversal frames.
+#[derive(Clone, Copy)]
+pub(crate) struct HitTestQuery<'a> {
+    /// Retained scene tree being hit-tested.
+    pub(crate) tree: &'a SceneTree,
+    /// Target logical pointer coordinates in root space.
+    pub(crate) point: Point,
+    /// Whether traversal is already inside the top-layer portal pass.
+    pub(crate) in_portal_pass: bool,
+    /// Optional synced spatial layout cache providing `subtree_bounds` and `has_nonzero_z_child`.
+    pub(crate) active_cache: Option<&'a SplitLayoutCache>,
+}
+
+/// Compact z-order sort record for zero-allocation multi-child hit testing.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ZItem {
+    /// Child `LayoutStyle::z_index`.
+    pub(crate) z_index: i32,
+    /// Original child paint order index breaking z-index ties deterministically.
+    pub(crate) order: usize,
+    /// Child scene node handle.
+    pub(crate) node_id: NodeId,
+}
+
+/// Compact sort record for zero-allocation top-layer portal hit testing.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PortalZItem {
+    /// Portal `LayoutStyle::z_index`.
+    pub(crate) z_index: i32,
+    /// Top-layer portal or `Position::Fixed` node handle.
+    pub(crate) node_id: NodeId,
+}
+
+/// Thread-local reusable overflow scratch buffers used by `hit_test` only above stack thresholds.
+#[derive(Debug, Default)]
+pub(crate) struct HitTestScratch {
+    /// Flat stack of z-sorted child records when a container exceeds `HIT_TEST_STACK_Z_CAP`.
+    pub(crate) z_items: Vec<ZItem>,
+    /// Reusable buffer of active top-layer portals when exceeding `HIT_TEST_STACK_PORTAL_CAP`.
+    pub(crate) portals: Vec<PortalZItem>,
+    /// Reusable ancestor path buffer A for `tree_order_pair` when depth exceeds `HIT_TEST_STACK_PATH_CAP`.
+    pub(crate) path_a: Vec<NodeId>,
+    /// Reusable ancestor path buffer B for `tree_order_pair` when depth exceeds `HIT_TEST_STACK_PATH_CAP`.
+    pub(crate) path_b: Vec<NodeId>,
 }
