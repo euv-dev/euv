@@ -1,0 +1,2346 @@
+use super::*;
+
+/// Machine-readable rule codes for `UiAnomalyRule`.
+impl UiAnomalyRule {
+    /// Returns the stable snake_case machine code for this anomaly rule.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Rule reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Stable snake_case rule code.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::EdgeFlushInset => RULE_CODE_EDGE_FLUSH_INSET,
+            Self::ClippedOrOverflowingContent => RULE_CODE_CLIPPED_OR_OVERFLOWING_CONTENT,
+            Self::SafeAreaCollision => RULE_CODE_SAFE_AREA_COLLISION,
+            Self::SiblingOverlap => RULE_CODE_SIBLING_OVERLAP,
+            Self::ContrastFloor => RULE_CODE_CONTRAST_FLOOR,
+            Self::SiblingControlHeightParity => RULE_CODE_SIBLING_CONTROL_HEIGHT_PARITY,
+            Self::ScrollTrapWithoutChaining => RULE_CODE_SCROLL_TRAP_WITHOUT_CHAINING,
+            Self::ReactiveRenderCoherency => RULE_CODE_REACTIVE_RENDER_COHERENCY,
+            Self::DisplayListZOrder => RULE_CODE_DISPLAY_LIST_Z_ORDER,
+        }
+    }
+}
+
+/// Human-readable formatting for `UiAnomalyRule`.
+impl fmt::Display for UiAnomalyRule {
+    /// Writes the snake_case rule code to `f`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Rule reference.
+    /// - `&mut Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting status.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
+/// Label helpers for `UiAnomalySeverity`.
+impl UiAnomalySeverity {
+    /// Returns the uppercase diagnostic label for this severity level.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Severity reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Uppercase severity label.
+    #[must_use]
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Warning => SEVERITY_LABEL_WARNING,
+            Self::Error => SEVERITY_LABEL_ERROR,
+        }
+    }
+}
+
+/// Human-readable formatting for `UiAnomalySeverity`.
+impl fmt::Display for UiAnomalySeverity {
+    /// Writes the uppercase severity label to `f`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Severity reference.
+    /// - `&mut Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting status.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// Optional node-index accessors for `UiAnomalyFinding`.
+impl UiAnomalyFinding {
+    /// Returns the optional primary offending scene node or draw-command index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Finding reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Primary offending index if present.
+    #[must_use]
+    pub fn node_index(&self) -> Option<u32> {
+        let Self { node_index, .. } = self;
+        *node_index
+    }
+
+    /// Returns the optional related ancestor, sibling, or occluding draw-command index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Finding reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Related node or command index if present.
+    #[must_use]
+    pub fn related_node_index(&self) -> Option<u32> {
+        let Self {
+            related_node_index, ..
+        } = self;
+        *related_node_index
+    }
+}
+
+/// Human-readable diagnostic formatting for `UiAnomalyFinding`.
+impl fmt::Display for UiAnomalyFinding {
+    /// Formats `UiAnomalyFinding` as a single actionable diagnostic line.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Finding reference.
+    /// - `&mut Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting status.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let b: AiRect = self.get_bounds();
+        match (self.node_index(), self.related_node_index()) {
+            (Some(nid), Some(rid)) => write!(
+                f,
+                "[{}] {} (node #{}, related #{}, rect=({:.1},{:.1},{:.1}x{:.1})): {}",
+                self.get_severity(),
+                self.get_rule(),
+                nid,
+                rid,
+                b.get_x(),
+                b.get_y(),
+                b.get_width(),
+                b.get_height(),
+                self.get_message()
+            ),
+            (Some(nid), None) => write!(
+                f,
+                "[{}] {} (node #{}, rect=({:.1},{:.1},{:.1}x{:.1})): {}",
+                self.get_severity(),
+                self.get_rule(),
+                nid,
+                b.get_x(),
+                b.get_y(),
+                b.get_width(),
+                b.get_height(),
+                self.get_message()
+            ),
+            (None, _) => write!(
+                f,
+                "[{}] {} (rect=({:.1},{:.1},{:.1}x{:.1})): {}",
+                self.get_severity(),
+                self.get_rule(),
+                b.get_x(),
+                b.get_y(),
+                b.get_width(),
+                b.get_height(),
+                self.get_message()
+            ),
+        }
+    }
+}
+
+/// Default canonical audit configuration enabling all static and display-list rules.
+impl Default for UiAnomalyAuditConfig {
+    /// Returns the default `UiAnomalyAuditConfig` with canonical UI quality thresholds.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default audit configuration.
+    fn default() -> Self {
+        Self {
+            min_nested_inset: ANOMALY_DEFAULT_MIN_NESTED_INSET,
+            edge_protrusion_tolerance: ANOMALY_DEFAULT_EDGE_PROTRUSION_TOLERANCE,
+            clip_overflow_tolerance: ANOMALY_DEFAULT_CLIP_OVERFLOW_TOLERANCE,
+            safe_area_tolerance: ANOMALY_DEFAULT_SAFE_AREA_TOLERANCE,
+            sibling_overlap_tolerance: ANOMALY_DEFAULT_SIBLING_OVERLAP_TOLERANCE,
+            min_contrast_error: ANOMALY_DEFAULT_MIN_CONTRAST_ERROR,
+            min_contrast_normal_text: ANOMALY_DEFAULT_MIN_CONTRAST_NORMAL_TEXT,
+            max_control_height_delta: ANOMALY_DEFAULT_MAX_CONTROL_HEIGHT_DELTA,
+            check_edge_flush_inset: true,
+            check_clipped_overflow: true,
+            check_safe_area_collision: true,
+            check_sibling_overlap: true,
+            check_contrast_floor: true,
+            check_sibling_control_height_parity: true,
+            check_scroll_trap_without_chaining: true,
+            check_display_list_z_order: true,
+            fail_on_warnings: false,
+        }
+    }
+}
+
+/// Fluent builder helpers for `UiAnomalyAuditConfig`.
+impl UiAnomalyAuditConfig {
+    /// Returns a strict audit configuration that also fails assertions on warnings.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Strict audit configuration.
+    #[must_use]
+    pub fn strict() -> Self {
+        let mut cfg: Self = Self::default();
+        cfg.set_fail_on_warnings(true);
+        cfg
+    }
+
+    /// Overrides the minimum nested card inset threshold for Rule 1 (`EdgeFlushInset`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `f32` - Minimum inset in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_min_nested_inset(mut self, inset: f32) -> Self {
+        self.set_min_nested_inset(inset);
+        self
+    }
+
+    /// Overrides the maximum height delta threshold for Rule 6 (`SiblingControlHeightParity`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `f32` - Maximum allowed height delta in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_max_control_height_delta(mut self, delta: f32) -> Self {
+        self.set_max_control_height_delta(delta);
+        self
+    }
+
+    /// Configures whether warnings fail `UiAnomalyReport::assert_clean_for`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `bool` - Whether warnings are fatal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_fail_on_warnings(mut self, fail_on_warnings: bool) -> Self {
+        self.set_fail_on_warnings(fail_on_warnings);
+        self
+    }
+
+    /// Enables or disables automatic Rule 9 (`DisplayListZOrder`) checking during `audit_app`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `bool` - Whether to audit display-list text Z-order.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_display_list_z_order(mut self, enabled: bool) -> Self {
+        self.set_check_display_list_z_order(enabled);
+        self
+    }
+}
+
+/// Inspection, assertion, and JSON reporting helpers for `UiAnomalyReport`.
+impl UiAnomalyReport {
+    /// Builds a `UiAnomalyReport` and computes summary error/warning counts from `findings`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Active rendered frame index.
+    /// - `u64` - Active scene revision.
+    /// - `Size` - Logical viewport size.
+    /// - `usize` - Total scene nodes scanned.
+    /// - `Vec<UiAnomalyFinding>` - Collected findings.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Aggregated report.
+    #[must_use]
+    pub fn from_findings(
+        frame_id: u64,
+        scene_revision: u64,
+        viewport: Size,
+        nodes_scanned: usize,
+        findings: Vec<UiAnomalyFinding>,
+    ) -> Self {
+        let mut error_count: usize = 0;
+        let mut warning_count: usize = 0;
+        for finding in &findings {
+            match finding.get_severity() {
+                UiAnomalySeverity::Error => {
+                    error_count = error_count.saturating_add(1);
+                }
+                UiAnomalySeverity::Warning => {
+                    warning_count = warning_count.saturating_add(1);
+                }
+            }
+        }
+        Self {
+            frame_id,
+            scene_revision,
+            viewport_width: viewport.get_width(),
+            viewport_height: viewport.get_height(),
+            nodes_scanned,
+            error_count,
+            warning_count,
+            findings,
+        }
+    }
+
+    /// Returns `true` when zero `UiAnomalySeverity::Error` findings were detected.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Clean status ignoring warnings.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.get_error_count() == 0
+    }
+
+    /// Returns `true` when neither errors nor warnings were detected.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Strictly clean status.
+    #[must_use]
+    pub fn is_strictly_clean(&self) -> bool {
+        self.get_findings().is_empty()
+    }
+
+    /// Returns `true` when at least one finding matches `rule`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    /// - `UiAnomalyRule` - Rule to query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `rule` produced a finding.
+    #[must_use]
+    pub fn has_rule(&self, rule: UiAnomalyRule) -> bool {
+        self.get_findings()
+            .iter()
+            .any(|f: &UiAnomalyFinding| f.get_rule() == rule)
+    }
+
+    /// Returns all findings belonging to `rule`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    /// - `UiAnomalyRule` - Rule filter.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - Matching findings.
+    #[must_use]
+    pub fn findings_for_rule(&self, rule: UiAnomalyRule) -> Vec<UiAnomalyFinding> {
+        self.get_findings()
+            .iter()
+            .filter(|f: &&UiAnomalyFinding| f.get_rule() == rule)
+            .cloned()
+            .collect()
+    }
+
+    /// Asserts that zero `UiAnomalySeverity::Error` findings exist.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` when clean, or `AssertionFailed` listing all error findings.
+    pub fn assert_clean(&self) -> Result<(), AutomationError> {
+        if self.is_clean() {
+            return Ok(());
+        }
+        let details: Vec<String> = self
+            .get_findings()
+            .iter()
+            .filter(|f: &&UiAnomalyFinding| f.get_severity() == UiAnomalySeverity::Error)
+            .map(ToString::to_string)
+            .collect();
+        Err(AutomationError::AssertionFailed(format!(
+            "UI anomaly audit failed with {} error(s) (frame={}, rev={}, viewport={:.0}x{:.0}):\n{}",
+            self.get_error_count(),
+            self.get_frame_id(),
+            self.get_scene_revision(),
+            self.get_viewport_width(),
+            self.get_viewport_height(),
+            details.join("\n")
+        )))
+    }
+
+    /// Asserts that zero error AND zero warning findings exist.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` when strictly clean, or `AssertionFailed`.
+    pub fn assert_strictly_clean(&self) -> Result<(), AutomationError> {
+        if self.is_strictly_clean() {
+            return Ok(());
+        }
+        let details: Vec<String> = self
+            .get_findings()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        Err(AutomationError::AssertionFailed(format!(
+            "Strict UI anomaly audit failed with {} error(s) and {} warning(s) (frame={}, rev={}):\n{}",
+            self.get_error_count(),
+            self.get_warning_count(),
+            self.get_frame_id(),
+            self.get_scene_revision(),
+            details.join("\n")
+        )))
+    }
+
+    /// Asserts cleanliness according to `config.get_fail_on_warnings()`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration specifying warning policy.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` when passing policy, or `AssertionFailed`.
+    pub fn assert_clean_for(&self, config: &UiAnomalyAuditConfig) -> Result<(), AutomationError> {
+        if config.get_fail_on_warnings() {
+            self.assert_strictly_clean()
+        } else {
+            self.assert_clean()
+        }
+    }
+
+    /// Serializes this report into pretty-printed JSON for CI logs and AI agents.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, AutomationError>` - Pretty-printed JSON payload.
+    pub fn to_json(&self) -> Result<String, AutomationError> {
+        to_string_pretty(self).map_err(|err: Error| AutomationError::RuntimeError(err.to_string()))
+    }
+
+    /// Returns a concise human-readable summary of counts and findings.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted report summary.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        if self.get_findings().is_empty() {
+            return format!(
+                "UI anomaly audit clean (frame={}, rev={}, nodes={}, viewport={:.0}x{:.0})",
+                self.get_frame_id(),
+                self.get_scene_revision(),
+                self.get_nodes_scanned(),
+                self.get_viewport_width(),
+                self.get_viewport_height()
+            );
+        }
+        let lines: Vec<String> = self
+            .get_findings()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        format!(
+            "UI anomaly audit: {} error(s), {} warning(s) across {} node(s) (frame={}, rev={}):\n{}",
+            self.get_error_count(),
+            self.get_warning_count(),
+            self.get_nodes_scanned(),
+            self.get_frame_id(),
+            self.get_scene_revision(),
+            lines.join("\n")
+        )
+    }
+}
+
+/// Human-readable formatting for `UiAnomalyReport`.
+impl fmt::Display for UiAnomalyReport {
+    /// Writes `UiAnomalyReport::summary()` into `f`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Report reference.
+    /// - `&mut Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting status.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.summary())
+    }
+}
+
+/// Unified UI logic anomaly audit engine across `App`, `SceneTree`, `DisplayList`, and `Framebuffer`.
+impl UiAnomalyAuditor {
+    /// Audits a live `App` across all enabled scene-tree rules (Rules 1-7) and active `DisplayList` Z-order (Rule 9).
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Application runtime after layout/render.
+    /// - `&UiAnomalyAuditConfig` - Audit thresholds and enabled rule toggles.
+    ///
+    /// # Returns
+    ///
+    /// - `UiAnomalyReport` - Structured report containing all detected findings.
+    #[must_use]
+    pub fn audit_app(app: &App, config: &UiAnomalyAuditConfig) -> UiAnomalyReport {
+        let ws: WindowState = app.get_window_state();
+        let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
+        let ws_sa: SafeAreaInsets = ws.get_safe_area();
+        let sig_sa: SafeAreaInsets = app.safe_area_signal().get_untracked();
+        let safe_area: SafeAreaInsets = SafeAreaInsets::new(
+            ws_sa.get_top().max(sig_sa.get_top()),
+            ws_sa.get_right().max(sig_sa.get_right()),
+            ws_sa.get_bottom().max(sig_sa.get_bottom()),
+            ws_sa.get_left().max(sig_sa.get_left()),
+        );
+        let clear_color: Color = app.get_config().get_clear_color();
+        let frame_id: u64 = app.get_renderer().get_frame_index();
+        let (scene_rev, nodes_scanned, mut findings): (u64, usize, Vec<UiAnomalyFinding>) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut scanned: usize = 0;
+                    let mut out: Vec<UiAnomalyFinding> = Vec::new();
+                    Self::audit_tree_into(
+                        tree,
+                        viewport,
+                        safe_area,
+                        clear_color,
+                        config,
+                        &mut scanned,
+                        &mut out,
+                    );
+                    (tree.get_revision(), scanned, out)
+                },
+                (app.get_last_rendered_revision(), 0, Vec::new()),
+            );
+        if config.get_check_display_list_z_order() {
+            let dl: &DisplayList = app.get_renderer().get_display_list();
+            if !dl.is_empty() {
+                let region: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
+                let z_findings: Vec<UiAnomalyFinding> =
+                    Self::audit_text_not_occluded_by_later_fills(dl, region);
+                findings.extend(z_findings);
+            }
+        }
+        UiAnomalyReport::from_findings(frame_id, scene_rev, viewport, nodes_scanned, findings)
+    }
+
+    /// Audits a standalone laid-out `SceneTree` across all enabled scene-tree rules (Rules 1-7).
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Laid-out retained scene tree.
+    /// - `Size` - Logical viewport dimensions.
+    /// - `SafeAreaInsets` - Active safe-area insets to validate against.
+    /// - `Color` - Opaque surface clear color used as base background for WCAG contrast compositing.
+    /// - `&UiAnomalyAuditConfig` - Audit thresholds and enabled rule toggles.
+    ///
+    /// # Returns
+    ///
+    /// - `UiAnomalyReport` - Structured report containing all detected scene-tree findings.
+    #[must_use]
+    pub fn audit_scene_tree(
+        tree: &SceneTree,
+        viewport: Size,
+        safe_area: SafeAreaInsets,
+        clear_color: Color,
+        config: &UiAnomalyAuditConfig,
+    ) -> UiAnomalyReport {
+        let mut nodes_scanned: usize = 0;
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        Self::audit_tree_into(
+            tree,
+            viewport,
+            safe_area,
+            clear_color,
+            config,
+            &mut nodes_scanned,
+            &mut findings,
+        );
+        UiAnomalyReport::from_findings(0, tree.get_revision(), viewport, nodes_scanned, findings)
+    }
+
+    /// Active Rule 7 behavioral probe: dispatches wheel events over `inner_scroll_node` at its boundaries and verifies `outer_scroll_node` scrolls.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application under test.
+    /// - `NodeId` - Inner `ScrollView` node to probe at top and bottom scroll boundaries.
+    /// - `NodeId` - Enclosing outer `ScrollView` expected to receive chained scroll deltas.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<UiAnomalyFinding>, AutomationError>` - Empty vector when scroll chaining succeeds, or `ScrollTrapWithoutChaining` finding(s) when trapped.
+    pub fn audit_scroll_chaining(
+        app: &mut App,
+        inner_scroll_node: NodeId,
+        outer_scroll_node: NodeId,
+    ) -> Result<Vec<UiAnomalyFinding>, AutomationError> {
+        if app.get_renderer().get_frame_index() == 0 {
+            let _: FrameStats = app
+                .step_frame()
+                .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+        }
+        let initial_state: Option<(Point, f32, Point, f32)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let inner: &SceneNode = tree.get_node(inner_scroll_node)?;
+                let outer: &SceneNode = tree.get_node(outer_scroll_node)?;
+                let inner_box: LayoutBox = inner.get_layout_box();
+                let outer_box: LayoutBox = outer.get_layout_box();
+                let inner_max_y: f32 = Self::node_max_scroll_y(inner);
+                let outer_max_y: f32 = Self::node_max_scroll_y(outer);
+                Some((
+                    inner_box.get_scroll_offset(),
+                    inner_max_y,
+                    outer_box.get_scroll_offset(),
+                    outer_max_y,
+                ))
+            },
+            None,
+        );
+        let Some((orig_inner_off, inner_max_y, orig_outer_off, outer_max_y)) = initial_state else {
+            return Err(AutomationError::NodeNotFound(format!(
+                "Scroll chaining probe nodes missing (inner=#{}, outer=#{})",
+                inner_scroll_node.get_index(),
+                outer_scroll_node.get_index()
+            )));
+        };
+        if outer_max_y <= ANOMALY_SCROLL_MOVED_EPS {
+            return Ok(Vec::new());
+        }
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        let wid: WindowId = app.get_window_state().get_id();
+        let vp: Rect = Rect::new(
+            0.0,
+            0.0,
+            app.get_window_state().get_logical_width(),
+            app.get_window_state().get_logical_height(),
+        );
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(
+                    inner_scroll_node,
+                    Point::new(orig_inner_off.get_x(), inner_max_y),
+                );
+                tree.set_scroll_offset(outer_scroll_node, Point::new(orig_outer_off.get_x(), 0.0));
+            },
+            (),
+        );
+        let _: FrameStats = app
+            .step_frame()
+            .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+        let probe_down_rect: Option<Rect> =
+            Self::visible_node_probe_rect(app, inner_scroll_node, outer_scroll_node, vp);
+        if let Some(vis_rect) = probe_down_rect {
+            let cx: f32 = vis_rect.get_x() + vis_rect.get_width() * 0.5;
+            let cy: f32 = vis_rect.get_y() + vis_rect.get_height() * 0.5;
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+            app.dispatch_window_event(WindowEvent::Scroll(
+                wid,
+                Point::new(0.0, ANOMALY_SCROLL_PROBE_DELTA),
+            ));
+            let _: FrameStats = app
+                .step_frame()
+                .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+            let after_down_y: f32 = Self::read_scroll_y(app, outer_scroll_node);
+            if after_down_y <= ANOMALY_SCROLL_MOVED_EPS {
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::ScrollTrapWithoutChaining,
+                    UiAnomalySeverity::Error,
+                    Some(inner_scroll_node.get_index()),
+                    Some(outer_scroll_node.get_index()),
+                    AiRect::from_rect(vis_rect),
+                    format!(
+                        "Inner ScrollView #{} trapped downward wheel delta ({:.1}px) at bottom boundary (max_y={:.1}); outer ScrollView #{} stayed at scroll_y={:.1}",
+                        inner_scroll_node.get_index(),
+                        ANOMALY_SCROLL_PROBE_DELTA,
+                        inner_max_y,
+                        outer_scroll_node.get_index(),
+                        after_down_y
+                    ),
+                ));
+            }
+        }
+        let up_start_outer_y: f32 = outer_max_y.min(40.0);
+        if up_start_outer_y > ANOMALY_SCROLL_MOVED_EPS {
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.set_scroll_offset(
+                        inner_scroll_node,
+                        Point::new(orig_inner_off.get_x(), 0.0),
+                    );
+                    tree.set_scroll_offset(
+                        outer_scroll_node,
+                        Point::new(orig_outer_off.get_x(), up_start_outer_y),
+                    );
+                },
+                (),
+            );
+            let _: FrameStats = app
+                .step_frame()
+                .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+            let probe_up_rect: Option<Rect> =
+                Self::visible_node_probe_rect(app, inner_scroll_node, outer_scroll_node, vp);
+            if let Some(vis_rect) = probe_up_rect {
+                let cx: f32 = vis_rect.get_x() + vis_rect.get_width() * 0.5;
+                let cy: f32 = vis_rect.get_y() + vis_rect.get_height() * 0.5;
+                app.dispatch_window_event(WindowEvent::PointerMove(
+                    wid,
+                    PointerEvent::mouse(cx, cy),
+                ));
+                app.dispatch_window_event(WindowEvent::Scroll(
+                    wid,
+                    Point::new(0.0, -ANOMALY_SCROLL_PROBE_DELTA),
+                ));
+                let _: FrameStats = app
+                    .step_frame()
+                    .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+                let after_up_y: f32 = Self::read_scroll_y(app, outer_scroll_node);
+                if after_up_y >= up_start_outer_y - ANOMALY_SCROLL_MOVED_EPS {
+                    findings.push(UiAnomalyFinding::new(
+                        UiAnomalyRule::ScrollTrapWithoutChaining,
+                        UiAnomalySeverity::Error,
+                        Some(inner_scroll_node.get_index()),
+                        Some(outer_scroll_node.get_index()),
+                        AiRect::from_rect(vis_rect),
+                        format!(
+                            "Inner ScrollView #{} trapped upward wheel delta (-{:.1}px) at top boundary; outer ScrollView #{} stayed at scroll_y={:.1} (started at {:.1})",
+                            inner_scroll_node.get_index(),
+                            ANOMALY_SCROLL_PROBE_DELTA,
+                            outer_scroll_node.get_index(),
+                            after_up_y,
+                            up_start_outer_y
+                        ),
+                    ));
+                }
+            }
+        }
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(inner_scroll_node, orig_inner_off);
+                tree.set_scroll_offset(outer_scroll_node, orig_outer_off);
+            },
+            (),
+        );
+        let _: FrameStats = app
+            .step_frame()
+            .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+        Ok(findings)
+    }
+
+    /// Active Rule 8 behavioral probe: clicks `click_pt`, steps 1 frame, and verifies rendered RGBA framebuffer pixels actually change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application under test (with software/readback framebuffer).
+    /// - `Point` - Logical screen coordinates of the interactive control to click.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<UiAnomalyFinding>, AutomationError>` - Empty vector when RGBA pixels repaint, or a `ReactiveRenderCoherency` finding when pixels stay stale.
+    pub fn audit_click_repaints(
+        app: &mut App,
+        click_pt: Point,
+    ) -> Result<Vec<UiAnomalyFinding>, AutomationError> {
+        let wid: WindowId = app.get_window_state().get_id();
+        let ev: PointerEvent = PointerEvent::mouse(click_pt.get_x(), click_pt.get_y());
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+        let _: FrameStats = app
+            .step_frame()
+            .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+        let (before_hash, before_pixels): (u64, Vec<u8>) = {
+            let Some(fb) = app.get_renderer().framebuffer() else {
+                return Err(AutomationError::RuntimeError(
+                    ERR_NO_FRAMEBUFFER.to_string(),
+                ));
+            };
+            let px: &[u8] = fb.get_pixels();
+            (Self::fnv1a_bytes(px), px.to_vec())
+        };
+        let before_rev: u64 = app
+            .get_scene()
+            .with_read(SceneTree::get_revision, app.get_last_rendered_revision());
+        let hit_info: (Option<u32>, AiRect) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                if let Some(hit_id) = hit_test(tree, click_pt) {
+                    let rect: Rect = tree
+                        .node_screen_bounds(hit_id)
+                        .unwrap_or_else(|| Rect::new(click_pt.get_x(), click_pt.get_y(), 1.0, 1.0));
+                    (Some(hit_id.get_index()), AiRect::from_rect(rect))
+                } else {
+                    (
+                        None,
+                        AiRect::new(click_pt.get_x(), click_pt.get_y(), 1.0, 1.0),
+                    )
+                }
+            },
+            (
+                None,
+                AiRect::new(click_pt.get_x(), click_pt.get_y(), 1.0, 1.0),
+            ),
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+        let _: FrameStats = app
+            .step_frame()
+            .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+        let (after_hash, changed_pixels): (u64, usize) = {
+            let Some(fb) = app.get_renderer().framebuffer() else {
+                return Err(AutomationError::RuntimeError(
+                    ERR_NO_FRAMEBUFFER.to_string(),
+                ));
+            };
+            let px: &[u8] = fb.get_pixels();
+            let diff: usize = Self::count_changed_rgba_pixels(&before_pixels, px);
+            (Self::fnv1a_bytes(px), diff)
+        };
+        let after_rev: u64 = app
+            .get_scene()
+            .with_read(SceneTree::get_revision, app.get_last_rendered_revision());
+        if before_hash != after_hash && changed_pixels > 0 {
+            return Ok(Vec::new());
+        }
+        let (hit_node_idx, hit_bounds): (Option<u32>, AiRect) = hit_info;
+        let msg: String = if after_rev != before_rev {
+            format!(
+                "Click at ({:.1}, {:.1}) mutated scene revision ({} -> {}) but rendered RGBA framebuffer did not repaint (hash=0x{:016x}, changed_pixels={})",
+                click_pt.get_x(),
+                click_pt.get_y(),
+                before_rev,
+                after_rev,
+                after_hash,
+                changed_pixels
+            )
+        } else {
+            format!(
+                "Click at ({:.1}, {:.1}) produced no scene revision change (rev={}) and no RGBA framebuffer repaint (hash=0x{:016x})",
+                click_pt.get_x(),
+                click_pt.get_y(),
+                after_rev,
+                after_hash
+            )
+        };
+        Ok(vec![UiAnomalyFinding::new(
+            UiAnomalyRule::ReactiveRenderCoherency,
+            UiAnomalySeverity::Error,
+            hit_node_idx,
+            None,
+            hit_bounds,
+            msg,
+        )])
+    }
+
+    /// Rule 9 display-list verifier: detects any `DrawCommand::TextRun` inside `region` occluded by a subsequent opaque fill primitive in the same display-list layer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Compiled frame or chart display list.
+    /// - `Rect` - Region of interest in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `DisplayListZOrder` occlusion findings within `region`.
+    #[must_use]
+    pub fn audit_text_not_occluded_by_later_fills(
+        display_list: &DisplayList,
+        region: Rect,
+    ) -> Vec<UiAnomalyFinding> {
+        let cmds: &[DrawCommand] = display_list.get_commands();
+        if cmds.is_empty() || region.get_width() <= 0.0 || region.get_height() <= 0.0 {
+            return Vec::new();
+        }
+        let split: usize = display_list.get_portal_split_index();
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        if split > 0 && split < cmds.len() {
+            Self::audit_display_list_slice(cmds, 0, split, region, &mut findings);
+            Self::audit_display_list_slice(cmds, split, cmds.len(), region, &mut findings);
+        } else {
+            Self::audit_display_list_slice(cmds, 0, cmds.len(), region, &mut findings);
+        }
+        findings
+    }
+
+    /// Computes the alpha-composited effective background color behind `node_id` by walking up its ancestor chain to `clear_color`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `Color` - Surface clear color at the base of the composition stack.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Effective composited opaque background color behind `node_id`.
+    #[must_use]
+    pub fn effective_background_color(
+        tree: &SceneTree,
+        node_id: NodeId,
+        clear_color: Color,
+    ) -> Color {
+        let mut chain: Vec<NodeId> = Vec::new();
+        let mut cur: Option<NodeId> = Some(node_id);
+        while let Some(id) = cur {
+            chain.push(id);
+            cur = tree
+                .get_node(id)
+                .and_then(|node: &SceneNode| node.parent_id());
+        }
+        let mut eff_bg: Color = if clear_color.get_a() == 0 {
+            COLOR_WHITE
+        } else {
+            clear_color.with_alpha(255)
+        };
+        let mut eff_opacity: f32 = 1.0;
+        for &id in chain.iter().rev() {
+            let Some(node) = tree.get_node(id) else {
+                continue;
+            };
+            let paint: &PaintStyle = node.style_ref().paint_ref();
+            eff_opacity *= paint.get_opacity().clamp(0.0, 1.0);
+            eff_bg = Self::composite_node_background(paint, eff_opacity, eff_bg);
+        }
+        eff_bg
+    }
+
+    /// Computes the exact WCAG 2.1 contrast ratio (`1.0..=21.0`) between `fg` and `bg` (compositing semi-transparent `fg` over `bg`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Foreground text color.
+    /// - `Color` - Effective opaque background color.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - WCAG 2.1 contrast ratio in `[1.0, 21.0]`.
+    #[must_use]
+    pub fn wcag_contrast_ratio(fg: Color, bg: Color) -> f32 {
+        let opaque_bg: Color = if bg.get_a() == 255 {
+            bg
+        } else {
+            bg.blend_over(COLOR_WHITE)
+        };
+        let blended_fg: Color = fg.blend_over(opaque_bg);
+        let l1: f64 = Self::relative_luminance(blended_fg);
+        let l2: f64 = Self::relative_luminance(opaque_bg);
+        let hi: f64 = l1.max(l2);
+        let lo: f64 = l1.min(l2);
+        ((hi + 0.05) / (lo + 0.05)) as f32
+    }
+
+    /// Runs the full recursive scene-tree audit (Rules 1-7) into `findings`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Laid-out scene tree.
+    /// - `Size` - Logical viewport size.
+    /// - `SafeAreaInsets` - Active safe-area insets.
+    /// - `Color` - Surface clear color.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut usize` - Running live node scan counter.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn audit_tree_into(
+        tree: &SceneTree,
+        viewport: Size,
+        safe_area: SafeAreaInsets,
+        clear_color: Color,
+        config: &UiAnomalyAuditConfig,
+        nodes_scanned: &mut usize,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let base_bg: Color = if clear_color.get_a() == 0 {
+            COLOR_WHITE
+        } else {
+            clear_color.with_alpha(255)
+        };
+        let init_state: AuditWalkState = AuditWalkState {
+            scroll_offset: Point::new(0.0, 0.0),
+            ancestor_displayed: true,
+            ancestor_opacity: 1.0,
+            ancestor_disabled: false,
+            in_overlay_layer: false,
+            effective_bg: base_bg,
+            parent_card: None,
+            non_scroll_clip: None,
+            visible_clip: None,
+        };
+        Self::walk_node(
+            tree,
+            tree.get_root(),
+            viewport,
+            safe_area,
+            config,
+            init_state,
+            (nodes_scanned, findings),
+        );
+    }
+
+    /// Recursively traverses `node_id` and evaluates Rules 1 through 7.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Current scene node handle.
+    /// - `Size` - Logical viewport size.
+    /// - `SafeAreaInsets` - Active safe-area insets.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `AuditWalkState` - Inherited ancestor traversal context.
+    /// - `(&mut usize, &mut Vec<UiAnomalyFinding>)` - Mutable scan counter and output findings vector.
+    fn walk_node(
+        tree: &SceneTree,
+        node_id: NodeId,
+        viewport: Size,
+        safe_area: SafeAreaInsets,
+        config: &UiAnomalyAuditConfig,
+        state: AuditWalkState,
+        out: (&mut usize, &mut Vec<UiAnomalyFinding>),
+    ) {
+        let (nodes_scanned, findings): (&mut usize, &mut Vec<UiAnomalyFinding>) = out;
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        *nodes_scanned = nodes_scanned.saturating_add(1);
+        let style: &Style = node.style_ref();
+        let layout: LayoutStyle = style.get_layout();
+        let paint: PaintStyle = style.get_paint();
+        let displayed: bool = state.ancestor_displayed
+            && layout.get_display() != Display::None
+            && paint.get_opacity() > 0.0;
+        if !displayed {
+            return;
+        }
+        let is_top_layer: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
+        let is_dialog_role: bool = a11y_opt
+            .map(|a: &A11yProps| matches!(a.get_role(), A11yRole::Dialog | A11yRole::Alert))
+            .unwrap_or(false);
+        let overlay_flags: [bool; 3] = [state.in_overlay_layer, is_top_layer, is_dialog_role];
+        let node_in_overlay: bool = overlay_flags.into_iter().any(|flag: bool| flag);
+        let eff_scroll: Point = if is_top_layer {
+            Point::new(0.0, 0.0)
+        } else {
+            state.scroll_offset
+        };
+        let eff_non_scroll_clip: Option<AncestorClipContext> = if is_top_layer {
+            None
+        } else {
+            state.non_scroll_clip
+        };
+        let eff_visible_clip: Option<Rect> = if is_top_layer {
+            None
+        } else {
+            state.visible_clip
+        };
+        let eff_parent_card: Option<ParentCardContext> = if is_top_layer {
+            None
+        } else {
+            state.parent_card
+        };
+        let lbox: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = lbox.get_bounds();
+        let screen: Rect = Rect::new(
+            raw_b.get_x() - eff_scroll.get_x(),
+            raw_b.get_y() - eff_scroll.get_y(),
+            raw_b.get_width(),
+            raw_b.get_height(),
+        );
+        let visible: bool = screen.get_width() > 0.0 && screen.get_height() > 0.0;
+        let node_opacity: f32 = state.ancestor_opacity * paint.get_opacity().clamp(0.0, 1.0);
+        let node_eff_bg: Color =
+            Self::composite_node_background(&paint, node_opacity, state.effective_bg);
+        let node_disabled: bool = state.ancestor_disabled
+            || a11y_opt.map(A11yProps::get_disabled).unwrap_or(false)
+            || match node.get_kind() {
+                NodeKind::Input(inp) => inp.get_disabled(),
+                _ => false,
+            };
+        let is_scroll_view: bool = matches!(node.get_kind(), NodeKind::ScrollView)
+            || layout.get_overflow() == Overflow::Scroll;
+        if visible {
+            if config.get_check_edge_flush_inset()
+                && layout.get_position() == Position::Relative
+                && let Some(parent_card) = eff_parent_card
+            {
+                Self::check_edge_flush_inset(node_id, node, screen, parent_card, config, findings);
+            }
+            if config.get_check_clipped_overflow()
+                && let Some(clip_ctx) = eff_non_scroll_clip
+            {
+                Self::check_clipped_overflow(node_id, node, screen, clip_ctx, config, findings);
+            }
+            if config.get_check_safe_area_collision() {
+                Self::check_safe_area_top(
+                    node_id,
+                    node,
+                    screen,
+                    eff_visible_clip,
+                    safe_area,
+                    config,
+                    findings,
+                );
+                if is_scroll_view && safe_area.get_bottom() > 0.0 {
+                    Self::check_safe_area_scroll_bottom(
+                        tree,
+                        node_id,
+                        node,
+                        (screen, eff_scroll),
+                        (viewport.get_height(), safe_area.get_bottom()),
+                        config,
+                        findings,
+                    );
+                }
+            }
+            if config.get_check_contrast_floor() && !node_disabled {
+                Self::check_contrast_floor(
+                    node_id,
+                    node,
+                    screen,
+                    node_opacity,
+                    node_eff_bg,
+                    config,
+                    findings,
+                );
+            }
+            if config.get_check_scroll_trap_without_chaining()
+                && is_scroll_view
+                && !node_in_overlay
+                && paint.get_stop_scroll_propagation()
+            {
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::ScrollTrapWithoutChaining,
+                    UiAnomalySeverity::Error,
+                    Some(node_id.get_index()),
+                    None,
+                    AiRect::from_rect(screen),
+                    format!(
+                        "Non-overlay ScrollView #{} sets stop_scroll_propagation=true, trapping outer page scroll when non-scrollable or at boundaries",
+                        node_id.get_index()
+                    ),
+                ));
+            }
+        }
+        let child_count: usize = tree.child_count(node_id);
+        if child_count == 0 {
+            return;
+        }
+        let child_scroll: Point = Point::new(
+            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+        );
+        if child_count >= 2 && visible {
+            if config.get_check_sibling_overlap() {
+                Self::check_sibling_overlaps(tree, node_id, child_scroll, config, findings);
+            }
+            if config.get_check_sibling_control_height_parity()
+                && layout.get_display() == Display::Flex
+                && matches!(
+                    layout.get_flex_direction(),
+                    FlexDirection::Row | FlexDirection::RowReverse
+                )
+            {
+                Self::check_sibling_control_height_parity(
+                    tree,
+                    node_id,
+                    child_scroll,
+                    config,
+                    findings,
+                );
+            }
+        }
+        let child_parent_card: Option<ParentCardContext> = if is_scroll_view {
+            None
+        } else if visible && Self::is_bordered_rounded_card(node, &paint, screen) {
+            let bw: f32 = paint.get_border().get_width();
+            let inner_w: f32 = (screen.get_width() - bw * 2.0).max(0.0);
+            let inner_h: f32 = (screen.get_height() - bw * 2.0).max(0.0);
+            Some(ParentCardContext {
+                node_index: node_id.get_index(),
+                inner_rect: Rect::new(screen.get_x() + bw, screen.get_y() + bw, inner_w, inner_h),
+            })
+        } else {
+            eff_parent_card
+        };
+        let child_non_scroll_clip: Option<AncestorClipContext> = if is_scroll_view {
+            None
+        } else if visible && layout.get_overflow() == Overflow::Hidden {
+            let merged: Rect = match eff_non_scroll_clip {
+                Some(prev) => prev.clip_rect.intersect(screen).unwrap_or(screen),
+                None => screen,
+            };
+            Some(AncestorClipContext {
+                node_index: node_id.get_index(),
+                clip_rect: merged,
+            })
+        } else {
+            eff_non_scroll_clip
+        };
+        let child_visible_clip: Option<Rect> =
+            if visible && (is_scroll_view || layout.get_overflow() == Overflow::Hidden) {
+                match eff_visible_clip {
+                    Some(prev) => prev.intersect(screen).or(Some(Rect::default())),
+                    None => Some(screen),
+                }
+            } else {
+                eff_visible_clip
+            };
+        let next_state: AuditWalkState = AuditWalkState {
+            scroll_offset: child_scroll,
+            ancestor_displayed: true,
+            ancestor_opacity: node_opacity,
+            ancestor_disabled: node_disabled,
+            in_overlay_layer: node_in_overlay,
+            effective_bg: node_eff_bg,
+            parent_card: child_parent_card,
+            non_scroll_clip: child_non_scroll_clip,
+            visible_clip: child_visible_clip,
+        };
+        for child_id in tree.children_iter(node_id) {
+            Self::walk_node(
+                tree,
+                child_id,
+                viewport,
+                safe_area,
+                config,
+                next_state,
+                (nodes_scanned, findings),
+            );
+        }
+    }
+
+    /// Rule 1 (`EdgeFlushInset`): checks whether a nested bordered panel/card/table sits flush against or protrudes beyond a bordered rounded parent card.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Candidate nested child node handle.
+    /// - `&SceneNode` - Candidate nested child node.
+    /// - `Rect` - Child screen-space rectangle.
+    /// - `ParentCardContext` - Nearest enclosing bordered rounded parent card inner bounds.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_edge_flush_inset(
+        node_id: NodeId,
+        node: &SceneNode,
+        screen: Rect,
+        parent_card: ParentCardContext,
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        if !matches!(node.get_kind(), NodeKind::View | NodeKind::ScrollView) {
+            return;
+        }
+        let paint: &PaintStyle = node.style_ref().paint_ref();
+        if paint.get_border().get_width() <= 0.0 {
+            return;
+        }
+        if screen.get_width() < ANOMALY_MIN_CHILD_PANEL_W
+            || screen.get_height() < ANOMALY_MIN_CHILD_PANEL_H
+        {
+            return;
+        }
+        let inner: Rect = parent_card.inner_rect;
+        let gap_left: f32 = screen.get_x() - inner.get_x();
+        let gap_right: f32 = inner.right() - screen.right();
+        let gap_top: f32 = screen.get_y() - inner.get_y();
+        let gap_bottom: f32 = inner.bottom() - screen.bottom();
+        let protr_tol: f32 = config.get_edge_protrusion_tolerance();
+        let min_inset: f32 = config.get_min_nested_inset();
+        let protrudes: bool = gap_left < -protr_tol
+            || gap_right < -protr_tol
+            || gap_top < -protr_tol
+            || gap_bottom < -protr_tol;
+        let min_edge_gap: f32 = gap_left.min(gap_right).min(gap_bottom);
+        let flush: bool = min_edge_gap < min_inset;
+        if protrudes {
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::EdgeFlushInset,
+                UiAnomalySeverity::Error,
+                Some(node_id.get_index()),
+                Some(parent_card.node_index),
+                AiRect::from_rect(screen),
+                format!(
+                    "Bordered child #{} protrudes outside bordered parent card #{} (gaps L={:.1}, R={:.1}, T={:.1}, B={:.1}px)",
+                    node_id.get_index(),
+                    parent_card.node_index,
+                    gap_left,
+                    gap_right,
+                    gap_top,
+                    gap_bottom
+                ),
+            ));
+        } else if flush {
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::EdgeFlushInset,
+                UiAnomalySeverity::Error,
+                Some(node_id.get_index()),
+                Some(parent_card.node_index),
+                AiRect::from_rect(screen),
+                format!(
+                    "Bordered child #{} sits flush against bordered parent card #{} (gaps L={:.1}, R={:.1}, B={:.1}px < min_nested_inset {:.1}px)",
+                    node_id.get_index(),
+                    parent_card.node_index,
+                    gap_left,
+                    gap_right,
+                    gap_bottom,
+                    min_inset
+                ),
+            ));
+        }
+    }
+
+    /// Rule 2 (`ClippedOrOverflowingContent`): checks whether a visible content/control node overflows a non-`ScrollView` `Overflow::Hidden` ancestor.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Candidate child node handle.
+    /// - `&SceneNode` - Candidate child node.
+    /// - `Rect` - Child screen-space rectangle.
+    /// - `AncestorClipContext` - Enclosing non-`ScrollView` `Overflow::Hidden` clip rectangle.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_clipped_overflow(
+        node_id: NodeId,
+        node: &SceneNode,
+        screen: Rect,
+        clip_ctx: AncestorClipContext,
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        if !Self::is_auditable_content_or_control(node) {
+            return;
+        }
+        let clip: Rect = clip_ctx.clip_rect;
+        let tol: f32 = config.get_clip_overflow_tolerance();
+        let over_left: f32 = clip.get_x() - screen.get_x();
+        let over_right: f32 = screen.right() - clip.right();
+        let over_top: f32 = clip.get_y() - screen.get_y();
+        let over_bottom: f32 = screen.bottom() - clip.bottom();
+        let max_over: f32 = over_left.max(over_right).max(over_top).max(over_bottom);
+        if max_over > tol {
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::ClippedOrOverflowingContent,
+                UiAnomalySeverity::Error,
+                Some(node_id.get_index()),
+                Some(clip_ctx.node_index),
+                AiRect::from_rect(screen),
+                format!(
+                    "Node #{} overflows non-ScrollView Overflow::Hidden ancestor #{} (L={:.1}, R={:.1}, T={:.1}, B={:.1}px > tol {:.1}px)",
+                    node_id.get_index(),
+                    clip_ctx.node_index,
+                    over_left.max(0.0),
+                    over_right.max(0.0),
+                    over_top.max(0.0),
+                    over_bottom.max(0.0),
+                    tol
+                ),
+            ));
+        }
+    }
+
+    /// Rule 3 (top half): checks whether a visible interactive control or text node intersects `y < safe_area.top`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Candidate node handle.
+    /// - `&SceneNode` - Candidate node.
+    /// - `Rect` - Node screen-space rectangle.
+    /// - `Option<Rect>` - Effective ancestor clip rectangle.
+    /// - `SafeAreaInsets` - Active safe-area insets.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_safe_area_top(
+        node_id: NodeId,
+        node: &SceneNode,
+        screen: Rect,
+        visible_clip: Option<Rect>,
+        safe_area: SafeAreaInsets,
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        if safe_area.get_top() <= 0.0 {
+            return;
+        }
+        let is_text: bool = match node.get_kind() {
+            NodeKind::Text(t) => !t.trim().is_empty(),
+            _ => false,
+        };
+        if !is_text && !Self::is_interactive_node(node) {
+            return;
+        }
+        let eff_rect: Rect = match visible_clip {
+            Some(clip) => match clip.intersect(screen) {
+                Some(r) => r,
+                None => return,
+            },
+            None => screen,
+        };
+        let tol: f32 = config.get_safe_area_tolerance();
+        if eff_rect.get_y() < safe_area.get_top() - tol {
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::SafeAreaCollision,
+                UiAnomalySeverity::Error,
+                Some(node_id.get_index()),
+                None,
+                AiRect::from_rect(eff_rect),
+                format!(
+                    "Visible control/text #{} collides with top safe area (y={:.1} < safe_area.top={:.1})",
+                    node_id.get_index(),
+                    eff_rect.get_y(),
+                    safe_area.get_top()
+                ),
+            ));
+        }
+    }
+
+    /// Rule 3 (bottom half): verifies bottom-most visible text/interactive content inside a `ScrollView` can reach above `vp_h - safe_area.bottom`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - `ScrollView` node handle.
+    /// - `&SceneNode` - `ScrollView` node.
+    /// - `(Rect, Point)` - `(scroll_screen_rect, ancestor_scroll_offset_excluding_self)`.
+    /// - `(f32, f32)` - `(viewport_height, safe_area_bottom)`.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_safe_area_scroll_bottom(
+        tree: &SceneTree,
+        scroll_id: NodeId,
+        scroll_node: &SceneNode,
+        geom: (Rect, Point),
+        vp_metrics: (f32, f32),
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let (scroll_screen, ancestor_scroll): (Rect, Point) = geom;
+        let (vp_h, safe_bottom): (f32, f32) = vp_metrics;
+        let safe_limit_y: f32 = vp_h - safe_bottom;
+        let tol: f32 = config.get_safe_area_tolerance();
+        if scroll_screen.bottom() <= safe_limit_y + tol {
+            return;
+        }
+        let max_scroll_y: f32 = Self::node_max_scroll_y(scroll_node);
+        let mut deepest: Option<(u32, f32, Rect)> = None;
+        for child_id in tree.children_iter(scroll_id) {
+            Self::find_deepest_content_raw_bottom(tree, child_id, &mut deepest);
+        }
+        if let Some((deep_idx, raw_bottom, raw_rect)) = deepest {
+            let min_reachable_bottom: f32 = raw_bottom - ancestor_scroll.get_y() - max_scroll_y;
+            if min_reachable_bottom > safe_limit_y + tol {
+                let reachable_rect: Rect = Rect::new(
+                    raw_rect.get_x() - ancestor_scroll.get_x(),
+                    raw_rect.get_y() - ancestor_scroll.get_y() - max_scroll_y,
+                    raw_rect.get_width(),
+                    raw_rect.get_height(),
+                );
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::SafeAreaCollision,
+                    UiAnomalySeverity::Error,
+                    Some(deep_idx),
+                    Some(scroll_id.get_index()),
+                    AiRect::from_rect(reachable_rect),
+                    format!(
+                        "Bottom-most scrollable content #{} inside ScrollView #{} cannot clear bottom safe area even at max_scroll_y={:.1} (min_bottom={:.1} > vp_h-safe_bottom={:.1})",
+                        deep_idx,
+                        scroll_id.get_index(),
+                        max_scroll_y,
+                        min_reachable_bottom,
+                        safe_limit_y
+                    ),
+                ));
+            }
+        }
+    }
+
+    /// Recursively finds the descendant interactive/text node with the largest raw bottom Y coordinate inside a `ScrollView`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Descendant node handle.
+    /// - `&mut Option<(u32, f32, Rect)>` - Running deepest `(node_index, raw_bottom, raw_bounds)`.
+    fn find_deepest_content_raw_bottom(
+        tree: &SceneTree,
+        node_id: NodeId,
+        deepest: &mut Option<(u32, f32, Rect)>,
+    ) {
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let layout: LayoutStyle = node.style_ref().get_layout();
+        let paint: PaintStyle = node.style_ref().get_paint();
+        if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+            return;
+        }
+        if matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed {
+            return;
+        }
+        let raw_b: Rect = node.get_layout_box().get_bounds();
+        let is_text: bool = match node.get_kind() {
+            NodeKind::Text(t) => !t.trim().is_empty(),
+            _ => false,
+        };
+        if raw_b.get_width() > 0.0
+            && raw_b.get_height() > 0.0
+            && (is_text || Self::is_interactive_node(node))
+        {
+            let cand_bottom: f32 = raw_b.bottom();
+            let replace: bool = match *deepest {
+                Some((_, best_y, _)) => cand_bottom > best_y,
+                None => true,
+            };
+            if replace {
+                *deepest = Some((node_id.get_index(), cand_bottom, raw_b));
+            }
+        }
+        if matches!(node.get_kind(), NodeKind::ScrollView)
+            || layout.get_overflow() == Overflow::Scroll
+        {
+            return;
+        }
+        for child_id in tree.children_iter(node_id) {
+            Self::find_deepest_content_raw_bottom(tree, child_id, deepest);
+        }
+    }
+
+    /// Rule 4 (`SiblingOverlap`): checks visible in-flow siblings under `parent_id` for pairwise intersections exceeding tolerance.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Parent container handle.
+    /// - `Point` - Scroll offset applied to children of `parent_id`.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_sibling_overlaps(
+        tree: &SceneTree,
+        parent_id: NodeId,
+        child_scroll: Point,
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let mut entries: Vec<SiblingAuditEntry> = Vec::new();
+        for child_id in tree.children_iter(parent_id) {
+            let Some(child) = tree.get_node(child_id) else {
+                continue;
+            };
+            let layout: LayoutStyle = child.style_ref().get_layout();
+            let paint: PaintStyle = child.style_ref().get_paint();
+            if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+                continue;
+            }
+            let is_non_flow_kind: bool =
+                matches!(child.get_kind(), NodeKind::Portal | NodeKind::Fragment);
+            if layout.get_position() != Position::Relative || is_non_flow_kind {
+                continue;
+            }
+            if !Self::is_auditable_content_or_control(child) {
+                continue;
+            }
+            let raw_b: Rect = child.get_layout_box().get_bounds();
+            let screen: Rect = Rect::new(
+                raw_b.get_x() - child_scroll.get_x(),
+                raw_b.get_y() - child_scroll.get_y(),
+                raw_b.get_width(),
+                raw_b.get_height(),
+            );
+            if screen.get_width() > 0.0 && screen.get_height() > 0.0 {
+                entries.push(SiblingAuditEntry {
+                    node_index: child_id.get_index(),
+                    rect: screen,
+                });
+            }
+        }
+        let tol: f32 = config.get_sibling_overlap_tolerance();
+        let count: usize = entries.len();
+        for i in 0..count {
+            let a: SiblingAuditEntry = entries[i];
+            for b in entries.iter().skip(i + 1) {
+                if let Some(ov) = a.rect.intersect(b.rect)
+                    && ov.get_width() > tol
+                    && ov.get_height() > tol
+                {
+                    findings.push(UiAnomalyFinding::new(
+                        UiAnomalyRule::SiblingOverlap,
+                        UiAnomalySeverity::Error,
+                        Some(b.node_index),
+                        Some(a.node_index),
+                        AiRect::from_rect(b.rect),
+                        format!(
+                            "In-flow siblings #{} and #{} overlap by {:.1}x{:.1}px (tolerance {:.1}px)",
+                            a.node_index,
+                            b.node_index,
+                            ov.get_width(),
+                            ov.get_height(),
+                            tol
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Rule 5 (`ContrastFloor`): verifies WCAG 2.1 contrast ratio of visible `NodeKind::Text` against its alpha-composited ancestor background.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Text node handle.
+    /// - `&SceneNode` - Candidate scene node.
+    /// - `Rect` - Screen-space bounds.
+    /// - `f32` - Accumulated ancestor opacity in `[0.0, 1.0]`.
+    /// - `Color` - Effective composited ancestor background color.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_contrast_floor(
+        node_id: NodeId,
+        node: &SceneNode,
+        screen: Rect,
+        node_opacity: f32,
+        eff_bg: Color,
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let NodeKind::Text(content) = node.get_kind() else {
+            return;
+        };
+        if content.trim().is_empty() {
+            return;
+        }
+        let text_style: TextStyle = node.style_ref().get_text();
+        let fg: Color = text_style.get_color().multiply_alpha(node_opacity);
+        let ratio: f32 = Self::wcag_contrast_ratio(fg, eff_bg);
+        let font_px: f32 = text_style.get_font_size();
+        let is_large_text: bool = font_px >= ANOMALY_LARGE_TEXT_MIN_PX
+            || (font_px >= ANOMALY_LARGE_BOLD_MIN_PX
+                && matches!(
+                    text_style.get_weight(),
+                    FontWeight::Bold | FontWeight::SemiBold
+                ));
+        if ratio < config.get_min_contrast_error() {
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::ContrastFloor,
+                UiAnomalySeverity::Error,
+                Some(node_id.get_index()),
+                None,
+                AiRect::from_rect(screen),
+                format!(
+                    "Text #{} ({:?}) fails WCAG 2.1 contrast floor: {:.2}:1 < {:.1}:1 (fg=#{:02x}{:02x}{:02x}, bg=#{:02x}{:02x}{:02x})",
+                    node_id.get_index(),
+                    Self::truncate_preview(content),
+                    ratio,
+                    config.get_min_contrast_error(),
+                    fg.get_r(),
+                    fg.get_g(),
+                    fg.get_b(),
+                    eff_bg.get_r(),
+                    eff_bg.get_g(),
+                    eff_bg.get_b()
+                ),
+            ));
+        } else if !is_large_text && ratio < config.get_min_contrast_normal_text() {
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::ContrastFloor,
+                UiAnomalySeverity::Warning,
+                Some(node_id.get_index()),
+                None,
+                AiRect::from_rect(screen),
+                format!(
+                    "Normal body text #{} ({:?}) below WCAG 2.1 AA contrast: {:.2}:1 < {:.1}:1 (fg=#{:02x}{:02x}{:02x}, bg=#{:02x}{:02x}{:02x})",
+                    node_id.get_index(),
+                    Self::truncate_preview(content),
+                    ratio,
+                    config.get_min_contrast_normal_text(),
+                    fg.get_r(),
+                    fg.get_g(),
+                    fg.get_b(),
+                    eff_bg.get_r(),
+                    eff_bg.get_g(),
+                    eff_bg.get_b()
+                ),
+            ));
+        }
+    }
+
+    /// Rule 6 (`SiblingControlHeightParity`): detects height divergence among sibling interactive controls inside a horizontal `FlexDirection::Row` bar.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Horizontal row parent handle.
+    /// - `Point` - Scroll offset applied to children of `parent_id`.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_sibling_control_height_parity(
+        tree: &SceneTree,
+        parent_id: NodeId,
+        child_scroll: Point,
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let mut controls: Vec<SiblingAuditEntry> = Vec::new();
+        for child_id in tree.children_iter(parent_id) {
+            let Some(child) = tree.get_node(child_id) else {
+                continue;
+            };
+            let layout: LayoutStyle = child.style_ref().get_layout();
+            let paint: PaintStyle = child.style_ref().get_paint();
+            if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+                continue;
+            }
+            if layout.get_position() != Position::Relative {
+                continue;
+            }
+            let raw_b: Rect = child.get_layout_box().get_bounds();
+            let screen: Rect = Rect::new(
+                raw_b.get_x() - child_scroll.get_x(),
+                raw_b.get_y() - child_scroll.get_y(),
+                raw_b.get_width(),
+                raw_b.get_height(),
+            );
+            if screen.get_width() <= 0.0 || screen.get_height() <= 0.0 {
+                continue;
+            }
+            if Self::is_toolbar_control(child, screen.get_height()) {
+                controls.push(SiblingAuditEntry {
+                    node_index: child_id.get_index(),
+                    rect: screen,
+                });
+            }
+        }
+        if controls.len() < 2 {
+            return;
+        }
+        let max_delta: f32 = config.get_max_control_height_delta();
+        if controls.len() == 2 {
+            let a: SiblingAuditEntry = controls[0];
+            let b: SiblingAuditEntry = controls[1];
+            let diff: f32 = (a.rect.get_height() - b.rect.get_height()).abs();
+            if diff > max_delta {
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::SiblingControlHeightParity,
+                    UiAnomalySeverity::Error,
+                    Some(b.node_index),
+                    Some(a.node_index),
+                    AiRect::from_rect(b.rect),
+                    format!(
+                        "Sibling row controls #{} ({:.1}px) and #{} ({:.1}px) diverge by {:.1}px > {:.1}px",
+                        a.node_index,
+                        a.rect.get_height(),
+                        b.node_index,
+                        b.rect.get_height(),
+                        diff,
+                        max_delta
+                    ),
+                ));
+            }
+            return;
+        }
+        let mut sorted: Vec<SiblingAuditEntry> = controls.clone();
+        sorted.sort_by(|lhs: &SiblingAuditEntry, rhs: &SiblingAuditEntry| {
+            lhs.rect
+                .get_height()
+                .total_cmp(&rhs.rect.get_height())
+                .then_with(|| lhs.node_index.cmp(&rhs.node_index))
+        });
+        let ref_ctrl: SiblingAuditEntry = sorted[sorted.len() / 2];
+        let ref_h: f32 = ref_ctrl.rect.get_height();
+        for ctrl in &controls {
+            let diff: f32 = (ctrl.rect.get_height() - ref_h).abs();
+            if diff > max_delta {
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::SiblingControlHeightParity,
+                    UiAnomalySeverity::Error,
+                    Some(ctrl.node_index),
+                    Some(ref_ctrl.node_index),
+                    AiRect::from_rect(ctrl.rect),
+                    format!(
+                        "Row control #{} height ({:.1}px) diverges from sibling reference #{} ({:.1}px) by {:.1}px > {:.1}px",
+                        ctrl.node_index,
+                        ctrl.rect.get_height(),
+                        ref_ctrl.node_index,
+                        ref_h,
+                        diff,
+                        max_delta
+                    ),
+                ));
+            }
+        }
+    }
+
+    /// Audits a single Z-layer command slice `cmds[start..end]` for text runs occluded by later opaque fills.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DrawCommand]` - Full display-list command buffer.
+    /// - `usize` - Inclusive layer start index.
+    /// - `usize` - Exclusive layer end index.
+    /// - `Rect` - Region of interest in logical pixels.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn audit_display_list_slice(
+        cmds: &[DrawCommand],
+        start: usize,
+        end: usize,
+        region: Rect,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let mut clip_stack: Vec<Rect> = Vec::new();
+        let mut texts: Vec<RecordedTextRun> = Vec::new();
+        for (idx, cmd) in cmds.iter().enumerate().take(end).skip(start) {
+            match cmd {
+                DrawCommand::PushClip(r) => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*r).unwrap_or_default(),
+                        None => *r,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PushRoundedClip { rect, .. } => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PopClip => {
+                    let _: Option<Rect> = clip_stack.pop();
+                }
+                DrawCommand::TextRun { rect, text, style } => {
+                    if text.trim().is_empty() || style.get_color().get_a() == 0 {
+                        continue;
+                    }
+                    let clipped: Option<Rect> =
+                        Self::clip_rect_with_region(*rect, clip_stack.last().copied(), region);
+                    if let Some(vis) = clipped {
+                        texts.push(RecordedTextRun {
+                            cmd_index: idx,
+                            visible_rect: vis,
+                            text_preview: Self::truncate_preview(text),
+                            flagged: false,
+                        });
+                    }
+                }
+                other => {
+                    let Some((fill_rect, fill_label)) = Self::opaque_occluder_bounds(other) else {
+                        continue;
+                    };
+                    let Some(fill_vis) =
+                        Self::clip_rect_with_region(fill_rect, clip_stack.last().copied(), region)
+                    else {
+                        continue;
+                    };
+                    for txt in &mut texts {
+                        if txt.flagged {
+                            continue;
+                        }
+                        if let Some(ov) = txt.visible_rect.intersect(fill_vis)
+                            && ov.get_width() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                            && ov.get_height() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                        {
+                            txt.flagged = true;
+                            findings.push(UiAnomalyFinding::new(
+                                UiAnomalyRule::DisplayListZOrder,
+                                UiAnomalySeverity::Error,
+                                Some(txt.cmd_index as u32),
+                                Some(idx as u32),
+                                AiRect::from_rect(txt.visible_rect),
+                                format!(
+                                    "TextRun #{} ({:?}) is occluded by later opaque {} command #{} (overlap {:.1}x{:.1}px)",
+                                    txt.cmd_index,
+                                    txt.text_preview,
+                                    fill_label,
+                                    idx,
+                                    ov.get_width(),
+                                    ov.get_height()
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Extracts bounding rectangle and command label when `cmd` is an opaque fill/primitive capable of occluding earlier text.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DrawCommand` - Display-list draw command.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Rect, &'static str)>` - Bounding rect and command label when `cmd` is an opaque occluder.
+    #[must_use]
+    fn opaque_occluder_bounds(cmd: &DrawCommand) -> Option<(Rect, &'static str)> {
+        match cmd {
+            DrawCommand::FillRoundedRect { rect, color, .. }
+                if color.get_a() >= ANOMALY_OPAQUE_FILL_ALPHA =>
+            {
+                Some((*rect, CMD_LABEL_FILL_ROUNDED_RECT))
+            }
+            DrawCommand::LinearGradientRect { rect, gradient, .. }
+                if gradient
+                    .get_start_color()
+                    .get_a()
+                    .max(gradient.get_end_color().get_a())
+                    >= ANOMALY_OPAQUE_FILL_ALPHA =>
+            {
+                Some((*rect, CMD_LABEL_LINEAR_GRADIENT_RECT))
+            }
+            DrawCommand::Circle {
+                center,
+                radius,
+                color,
+            } if *radius > 0.0 && color.get_a() >= ANOMALY_OPAQUE_FILL_ALPHA => Some((
+                Rect::new(
+                    center.get_x() - *radius,
+                    center.get_y() - *radius,
+                    *radius * 2.0,
+                    *radius * 2.0,
+                ),
+                CMD_LABEL_CIRCLE,
+            )),
+            DrawCommand::Triangle { p0, p1, p2, color }
+                if color.get_a() >= ANOMALY_OPAQUE_FILL_ALPHA =>
+            {
+                let min_x: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x());
+                let min_y: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y());
+                let max_x: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x());
+                let max_y: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y());
+                Some((
+                    Rect::new(min_x, min_y, max_x - min_x, max_y - min_y),
+                    CMD_LABEL_TRIANGLE,
+                ))
+            }
+            DrawCommand::Image { rect, .. } => Some((*rect, CMD_LABEL_IMAGE)),
+            DrawCommand::SharedImage { rect, .. } => Some((*rect, CMD_LABEL_SHARED_IMAGE)),
+            DrawCommand::SpriteRegion { rect, .. } => Some((*rect, CMD_LABEL_SPRITE_REGION)),
+            _ => None,
+        }
+    }
+
+    /// Intersects `rect` with the active clip stack rectangle (if any) and the target audit `region`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Primitive bounds.
+    /// - `Option<Rect>` - Active clip stack top rectangle.
+    /// - `Rect` - Audit region of interest.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Visible intersection rectangle when non-empty.
+    #[must_use]
+    fn clip_rect_with_region(rect: Rect, active_clip: Option<Rect>, region: Rect) -> Option<Rect> {
+        let clipped: Rect = match active_clip {
+            Some(c) => rect.intersect(c)?,
+            None => rect,
+        };
+        clipped.intersect(region)
+    }
+
+    /// Returns `true` when `node` qualifies as a bordered rounded parent card for Rule 1.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate container node.
+    /// - `&PaintStyle` - Node paint style.
+    /// - `Rect` - Node screen-space bounds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `node` is a bordered rounded parent card.
+    #[must_use]
+    fn is_bordered_rounded_card(node: &SceneNode, paint: &PaintStyle, screen: Rect) -> bool {
+        if !matches!(node.get_kind(), NodeKind::View) {
+            return false;
+        }
+        if paint.get_border().get_width() <= 0.0 {
+            return false;
+        }
+        let rad: CornerRadius = paint.get_radius();
+        let max_rad: f32 = rad
+            .get_top_left()
+            .max(rad.get_top_right())
+            .max(rad.get_bottom_right())
+            .max(rad.get_bottom_left());
+        max_rad > 0.0
+            && screen.get_width() >= ANOMALY_MIN_PARENT_CARD_W
+            && screen.get_height() >= ANOMALY_MIN_PARENT_CARD_H
+    }
+
+    /// Returns `true` when `node` is an interactive control via cursor, focusability, input kind, click handler, or interactive A11y role.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Interactive classification flag.
+    #[must_use]
+    fn is_interactive_node(node: &SceneNode) -> bool {
+        let paint: &PaintStyle = node.style_ref().paint_ref();
+        let role_interactive: bool = node
+            .a11y_props_ref()
+            .map(|a: &A11yProps| {
+                matches!(
+                    a.get_role(),
+                    A11yRole::Button
+                        | A11yRole::TextInput
+                        | A11yRole::Checkbox
+                        | A11yRole::Switch
+                        | A11yRole::Slider
+                        | A11yRole::Tab
+                )
+            })
+            .unwrap_or(false);
+        role_interactive
+            || paint.get_cursor() == CursorIcon::Pointer
+            || node.get_interaction().get_focusable()
+            || matches!(node.get_kind(), NodeKind::Input(_))
+            || node
+                .get_handlers()
+                .handler_for(&UiEventKind::Click(Point::default()))
+                .is_some()
+    }
+
+    /// Returns `true` when `node` represents visible content, an interactive control, or a styled card/panel.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `node` participates in clipping and sibling-overlap checks.
+    #[must_use]
+    fn is_auditable_content_or_control(node: &SceneNode) -> bool {
+        match node.get_kind() {
+            NodeKind::Text(t) => !t.trim().is_empty(),
+            NodeKind::Input(_) | NodeKind::Image(_) | NodeKind::Canvas(_) => true,
+            NodeKind::View | NodeKind::ScrollView => {
+                let paint: &PaintStyle = node.style_ref().paint_ref();
+                Self::is_interactive_node(node)
+                    || paint.background_color().is_some()
+                    || paint.background_gradient().is_some()
+                    || paint.get_border().get_width() > 0.0
+            }
+            NodeKind::Portal | NodeKind::Fragment => false,
+        }
+    }
+
+    /// Returns `true` when `node` qualifies as a toolbar/header interactive control for Rule 6 height parity.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Sibling child inside a horizontal `FlexDirection::Row`.
+    /// - `f32` - Measured logical height of the sibling.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `node` is a button/pill/input toolbar control.
+    #[must_use]
+    fn is_toolbar_control(node: &SceneNode, height: f32) -> bool {
+        let explicit_role: bool = node
+            .a11y_props_ref()
+            .map(|a: &A11yProps| {
+                matches!(
+                    a.get_role(),
+                    A11yRole::Button | A11yRole::Tab | A11yRole::Switch | A11yRole::Checkbox
+                )
+            })
+            .unwrap_or(false);
+        if explicit_role {
+            return true;
+        }
+        if !Self::is_interactive_node(node) || height > ANOMALY_MAX_PILL_CONTROL_H {
+            return false;
+        }
+        match node.get_kind() {
+            NodeKind::Input(_) => true,
+            NodeKind::View => {
+                let paint: &PaintStyle = node.style_ref().paint_ref();
+                paint.background_color().is_some()
+                    || paint.background_gradient().is_some()
+                    || paint.get_border().get_width() > 0.0
+            }
+            _ => false,
+        }
+    }
+
+    /// Alpha-composites a node's solid or gradient background over `dst_bg` scaled by `opacity`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PaintStyle` - Node paint style.
+    /// - `f32` - Effective opacity multiplier in `[0.0, 1.0]`.
+    /// - `Color` - Existing opaque ancestor background color.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Composited background color.
+    #[must_use]
+    fn composite_node_background(paint: &PaintStyle, opacity: f32, dst_bg: Color) -> Color {
+        if let Some(bg) = paint.background_color()
+            && bg.get_a() > 0
+        {
+            return bg.multiply_alpha(opacity).blend_over(dst_bg);
+        }
+        if let Some(grad) = paint.background_gradient() {
+            let mid: Color = grad
+                .get_start_color()
+                .lerp(grad.get_end_color(), 0.5)
+                .multiply_alpha(opacity);
+            if mid.get_a() > 0 {
+                return mid.blend_over(dst_bg);
+            }
+        }
+        dst_bg
+    }
+
+    /// Computes WCAG 2.1 relative luminance (`0.0..=1.0`) for an opaque sRGB `Color`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Opaque sRGB color.
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Relative luminance in `[0.0, 1.0]`.
+    #[must_use]
+    fn relative_luminance(color: Color) -> f64 {
+        let r: f64 = Self::srgb_channel_to_linear(color.get_r());
+        let g: f64 = Self::srgb_channel_to_linear(color.get_g());
+        let b: f64 = Self::srgb_channel_to_linear(color.get_b());
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// Converts an 8-bit sRGB channel to linear light per WCAG 2.1.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - sRGB channel value in `0..=255`.
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Linear channel value in `[0.0, 1.0]`.
+    #[must_use]
+    fn srgb_channel_to_linear(channel: u8) -> f64 {
+        let s: f64 = (channel as f64) / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    /// Computes maximum vertical scroll offset for `node` across standard and virtual scroll boxes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Scroll container node.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Maximum vertical scroll distance (`>= 0.0`).
+    #[must_use]
+    fn node_max_scroll_y(node: &SceneNode) -> f32 {
+        let lbox: LayoutBox = node.get_layout_box();
+        let std_max: f32 = (lbox.get_content_size().get_height()
+            - lbox.get_content_bounds().get_height())
+        .max(0.0);
+        if let Some((_, v_content_h)) = node.virtual_scroll_metrics() {
+            let v_max: f32 = (v_content_h - lbox.get_content_bounds().get_height()).max(0.0);
+            std_max.max(v_max)
+        } else {
+            std_max
+        }
+    }
+
+    /// Reads the current vertical scroll offset of `node_id` from `app`'s scene tree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Application runtime.
+    /// - `NodeId` - Scroll container handle.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Current vertical scroll offset (`0.0` if missing).
+    #[must_use]
+    fn read_scroll_y(app: &App, node_id: NodeId) -> f32 {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(node_id)
+                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .unwrap_or(0.0)
+            },
+            0.0,
+        )
+    }
+
+    /// Resolves the visible on-screen rectangle of `inner_id` intersected with `outer_id` and viewport `vp`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Application runtime.
+    /// - `NodeId` - Inner scroll container handle.
+    /// - `NodeId` - Outer scroll container handle.
+    /// - `Rect` - Logical viewport rectangle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Visible clickable/scrollable target rectangle when on screen.
+    #[must_use]
+    fn visible_node_probe_rect(
+        app: &App,
+        inner_id: NodeId,
+        outer_id: NodeId,
+        vp: Rect,
+    ) -> Option<Rect> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let inner_r: Rect = tree.node_screen_bounds(inner_id)?;
+                let outer_r: Rect = tree.node_screen_bounds(outer_id)?;
+                inner_r.intersect(outer_r)?.intersect(vp)
+            },
+            None,
+        )
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over `bytes`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Input byte slice.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic FNV-1a hash.
+    #[must_use]
+    fn fnv1a_bytes(bytes: &[u8]) -> u64 {
+        let mut hash: u64 = ANOMALY_FNV1A_OFFSET_BASIS;
+        for &byte in bytes {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(ANOMALY_FNV1A_PRIME);
+        }
+        hash
+    }
+
+    /// Counts how many RGBA8 pixels differ between `before` and `after`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Baseline RGBA8 pixel buffer.
+    /// - `&[u8]` - Post-action RGBA8 pixel buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of differing pixels.
+    #[must_use]
+    fn count_changed_rgba_pixels(before: &[u8], after: &[u8]) -> usize {
+        if before.len() != after.len() {
+            return before.len().max(after.len()) / 4;
+        }
+        let mut changed: usize = 0;
+        for (lhs, rhs) in before
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(after.as_chunks::<4>().0.iter())
+        {
+            if lhs != rhs {
+                changed = changed.saturating_add(1);
+            }
+        }
+        changed
+    }
+
+    /// Truncates a text label to at most 40 chars for concise diagnostic output.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 text.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Concise preview string.
+    #[must_use]
+    fn truncate_preview(text: &str) -> String {
+        let trimmed: &str = text.trim();
+        let mut out: String = String::new();
+        for (idx, ch) in trimmed.chars().enumerate() {
+            if idx >= 40 {
+                out.push_str("...");
+                break;
+            }
+            out.push(ch);
+        }
+        out
+    }
+}

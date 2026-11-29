@@ -6,6 +6,7 @@
 //! recorder/replayer/verdict engine. All live dev bridge hooks compile to
 //! zero-cost no-ops under release builds (`#[cfg(not(debug_assertions))]`).
 
+mod anomaly;
 mod dev_gate;
 mod driver;
 mod e2e;
@@ -17,7 +18,10 @@ mod selector;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {dev_gate::*, driver::*, e2e::*, fixture::*, schema::*, selector::*, serde_json::Value};
+pub use {
+    anomaly::*, dev_gate::*, driver::*, e2e::*, fixture::*, schema::*, selector::*,
+    serde_json::Value,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
