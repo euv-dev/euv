@@ -139,6 +139,8 @@ pub(crate) struct DocSectionHeaderEntry {
     pub(crate) hdr_id: NodeId,
     /// Section item count badge node.
     pub(crate) badge_id: NodeId,
+    /// Section item count badge label text node.
+    pub(crate) badge_txt_id: NodeId,
     /// Collapsible chevron canvas node.
     pub(crate) chev_id: NodeId,
     /// Section items container column node.

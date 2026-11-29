@@ -34,6 +34,47 @@ pub struct InteractionState {
     pub(crate) pressed: bool,
 }
 
+/// Theme-origin paint snapshot recorded the first time a node is restyled by an in-place theme remap.
+///
+/// Remapping always resolves from this origin snapshot (single hop) instead of chaining heuristic
+/// value matches across successive themes, so multi-hop theme switches never drift and round trips
+/// restore the exact original paint.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct ThemeBaseline {
+    /// Opaque 16-bit theme identifier (UI layer lookup index) the snapshot was captured under.
+    #[get(type(copy))]
+    pub(crate) origin_key: u16,
+    /// Paint (background, gradient, border, radii, shadow, focus ring) captured under the origin theme.
+    #[get(type(copy))]
+    pub(crate) paint: PaintStyle,
+    /// Text color captured under the origin theme.
+    #[get(type(copy))]
+    pub(crate) text_color: Color,
+    /// Effective ancestor-composited background behind this node under the origin theme.
+    #[get(type(copy))]
+    pub(crate) origin_eff_bg: Color,
+    /// Optional hover paint override captured under the origin theme.
+    #[get(type(copy))]
+    pub(crate) hover: Option<PaintStyle>,
+}
+
+/// Generation-guarded per-slot theme bookkeeping stored sparsely on `SceneTree`.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub(crate) struct ThemeNodeEntry {
+    /// Node generation the entry belongs to (stale entries are ignored and overwritten).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) generation: u32,
+    /// Whether a component reactively owns this node's themed paint (generic remaps skip it).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) owned: bool,
+    /// Theme-origin paint snapshot used by in-place remaps.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) baseline: Option<ThemeBaseline>,
+}
+
 /// Lazily allocated cold optional metadata boxed out of `SceneNode` to keep the hot node arena compact.
 #[derive(CustomDebug, Data, Default)]
 pub(crate) struct NodeExtras {

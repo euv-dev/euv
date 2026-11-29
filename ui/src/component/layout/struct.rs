@@ -132,6 +132,11 @@ pub struct EuvPage {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional maximum content width constraint (`None` renders full fluid width).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) max_width: Option<Length>,
     /// Ordered section children rendered beneath the page header.
     #[new(skip)]
     pub(crate) sections: Vec<NodeId>,

@@ -52,6 +52,33 @@ impl ThemeKey {
         (ThemeTokens::scheme_index(scheme) << 1) | ThemeTokens::mode_index(mode)
     }
 
+    /// Reconstructs a `ThemeKey` from its canonical `0..34` lookup index.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Lookup table slot index produced by `lut_index`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching key, or `None` when `index` is out of range.
+    #[must_use]
+    pub const fn from_lut_index(index: usize) -> Option<Self> {
+        let schemes: [DesignScheme; 17] = DesignScheme::all();
+        let scheme_idx: usize = index >> 1;
+        if scheme_idx >= schemes.len() {
+            return None;
+        }
+        let mode: ThemeMode = if (index & 1) == 0 {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        Some(Self {
+            scheme: schemes[scheme_idx],
+            mode,
+        })
+    }
+
     /// Resolves a zero-copy `'static` reference into `THEME_TOKENS_LUT` in O(1).
     ///
     /// # Arguments
@@ -160,22 +187,22 @@ impl ThemeTokens {
     const fn build_palette(scheme: DesignScheme, mode: ThemeMode) -> ThemePalette {
         let (accent_light_hex, accent_dark_hex): (u32, u32) = match scheme {
             DesignScheme::Shadcn => (0x18181B, 0xFAFAFA),
-            DesignScheme::Cupertino => (0x007AFF, 0x0A84FF),
+            DesignScheme::Cupertino => (0x0066D6, 0x0A84FF),
             DesignScheme::Material => (0x6750A4, 0xD0BCFF),
             DesignScheme::Fluent => (0x0067C0, 0x60CDFF),
-            DesignScheme::AntDesign => (0x1677FF, 0x1668DC),
-            DesignScheme::Bootstrap => (0x0D6EFD, 0x3D8BFD),
-            DesignScheme::DaisyUi => (0x570DF8, 0x661AE6),
+            DesignScheme::AntDesign => (0x1266E3, 0x3C89E8),
+            DesignScheme::Bootstrap => (0x0B5ED7, 0x3D8BFD),
+            DesignScheme::DaisyUi => (0x570DF8, 0xA78BFA),
             DesignScheme::Geist => (0x000000, 0xFFFFFF),
-            DesignScheme::HeroUi => (0x006FEE, 0x338EF7),
-            DesignScheme::Linear => (0x5E6AD2, 0x828FFF),
-            DesignScheme::Mantine => (0x228BE6, 0x339AF0),
+            DesignScheme::HeroUi => (0x0063D8, 0x338EF7),
+            DesignScheme::Linear => (0x4F5BC4, 0x828FFF),
+            DesignScheme::Mantine => (0x1971C2, 0x339AF0),
             DesignScheme::Monochrome => (0x111111, 0xF5F5F5),
             DesignScheme::Notion => (0x2F3437, 0xE8E8E8),
             DesignScheme::Park => (0x334155, 0xE2E8F0),
             DesignScheme::Radix => (0x3E63DD, 0x6E8BFF),
-            DesignScheme::Stripe => (0x635BFF, 0x7A73FF),
-            DesignScheme::Supabase => (0x3ECF8E, 0x3ECF8E),
+            DesignScheme::Stripe => (0x554CE8, 0x8A84FF),
+            DesignScheme::Supabase => (0x047857, 0x3ECF8E),
         };
         let is_dark: bool = matches!(mode, ThemeMode::Dark);
         let primary_hex: u32 = if is_dark {
@@ -184,11 +211,9 @@ impl ThemeTokens {
             accent_light_hex
         };
         let primary: Color = Color::hex(primary_hex);
-        let primary_r: u32 = (primary_hex >> 16) & 0xFF;
-        let primary_g: u32 = (primary_hex >> 8) & 0xFF;
-        let primary_b: u32 = primary_hex & 0xFF;
-        let light_primary_fg: bool = primary_r * 299 + primary_g * 587 + primary_b * 114 < 145_000;
-        let primary_foreground: Color = if light_primary_fg {
+        let primary_foreground: Color = if contrast_ratio_hex(0xFFFFFF, primary_hex)
+            >= contrast_ratio_hex(0x09090B, primary_hex)
+        {
             Color::hex(0xFFFFFF)
         } else {
             Color::hex(0x09090B)
@@ -387,7 +412,7 @@ impl ThemeTokens {
                 muted: dark_muted,
                 muted_foreground: Color::hex(0xA1A1AA),
                 accent: dark_border,
-                destructive: Color::hex(0xEF4444),
+                destructive: Color::hex(0xDC2626),
                 destructive_foreground: Color::hex(0xFAFAFA),
                 success: Color::hex(0x22C55E),
                 success_foreground: Color::hex(0x052E16),
@@ -415,11 +440,11 @@ impl ThemeTokens {
                 accent: light_muted,
                 destructive: Color::hex(0xDC2626),
                 destructive_foreground: Color::hex(0xFFFFFF),
-                success: Color::hex(0x16A34A),
+                success: Color::hex(0x15803D),
                 success_foreground: Color::hex(0xFFFFFF),
                 warning: Color::hex(0xD97706),
                 warning_foreground: Color::hex(0x09090B),
-                switch_track_off: Color::hex(0xD4D4D8),
+                switch_track_off: Color::hex(0x8E8E93),
                 switch_thumb: Color::hex(0xFFFFFF),
                 media_surface: Color::hex(0x0F172A),
                 border: light_border,
@@ -427,58 +452,6 @@ impl ThemeTokens {
                 overlay: Color::rgba(0, 0, 0, 128),
             }
         }
-    }
-
-    /// Computes `[radius_sm, radius_md, radius_lg, radius_xl, control_sm, control_md, control_lg]` at compile time for `scheme`.
-    ///
-    /// # Arguments
-    ///
-    /// - `DesignScheme` - Target design language.
-    ///
-    /// # Returns
-    ///
-    /// - `[f32; 7]` - Precomputed radius and control height ramp.
-    const fn build_geometry_metrics(scheme: DesignScheme) -> [f32; 7] {
-        let (radius_md, radius_lg, control_md): (f32, f32, f32) = match scheme {
-            DesignScheme::Shadcn => (6.0, 8.0, 36.0),
-            DesignScheme::Cupertino => (10.0, 14.0, 38.0),
-            DesignScheme::Material => (16.0, 20.0, 40.0),
-            DesignScheme::Fluent => (4.0, 8.0, 34.0),
-            DesignScheme::AntDesign => (6.0, 8.0, 34.0),
-            DesignScheme::Bootstrap => (6.0, 8.0, 38.0),
-            DesignScheme::DaisyUi => (12.0, 16.0, 40.0),
-            DesignScheme::Geist => (6.0, 8.0, 36.0),
-            DesignScheme::HeroUi => (12.0, 14.0, 40.0),
-            DesignScheme::Linear => (6.0, 10.0, 34.0),
-            DesignScheme::Mantine => (8.0, 12.0, 36.0),
-            DesignScheme::Monochrome => (2.0, 4.0, 36.0),
-            DesignScheme::Notion => (4.0, 6.0, 34.0),
-            DesignScheme::Park => (6.0, 8.0, 36.0),
-            DesignScheme::Radix => (6.0, 10.0, 36.0),
-            DesignScheme::Stripe => (8.0, 12.0, 38.0),
-            DesignScheme::Supabase => (6.0, 10.0, 36.0),
-        };
-        let raw_radius_sm: f32 = radius_md * 0.65;
-        let radius_sm: f32 = if raw_radius_sm > 2.0 {
-            raw_radius_sm
-        } else {
-            2.0
-        };
-        let raw_control_sm: f32 = control_md - 6.0;
-        let control_sm: f32 = if raw_control_sm > 28.0 {
-            raw_control_sm
-        } else {
-            28.0
-        };
-        [
-            radius_sm,
-            radius_md,
-            radius_lg,
-            radius_lg + 4.0,
-            control_sm,
-            control_md,
-            control_md + 8.0,
-        ]
     }
 
     /// Precomputes all 34 `(DesignScheme, ThemeMode)` semantic color palettes into a compile-time lookup table.
@@ -495,22 +468,6 @@ impl ThemeTokens {
             let scheme: DesignScheme = schemes[idx];
             lut[idx << 1] = Self::build_palette(scheme, ThemeMode::Light);
             lut[(idx << 1) | 1] = Self::build_palette(scheme, ThemeMode::Dark);
-            idx += 1;
-        }
-        lut
-    }
-
-    /// Precomputes radius and control height metrics for all 17 design schemes into a compile-time lookup table.
-    ///
-    /// # Returns
-    ///
-    /// - `[[f32; 7]; 17]` - Compile-time geometry metrics LUT indexed by `scheme_idx`.
-    pub(crate) const fn build_geometry_metrics_lut() -> [[f32; 7]; 17] {
-        let schemes: [DesignScheme; 17] = DesignScheme::all();
-        let mut lut: [[f32; 7]; 17] = [[0.0; 7]; 17];
-        let mut idx: usize = 0;
-        while idx < schemes.len() {
-            lut[idx] = Self::build_geometry_metrics(schemes[idx]);
             idx += 1;
         }
         lut
@@ -538,7 +495,7 @@ impl ThemeTokens {
             control_sm,
             control_md,
             control_lg,
-        ]: [f32; 7] = THEME_GEOMETRY_METRICS_LUT[scheme_idx];
+        ]: [f32; 7] = THEME_CANONICAL_GEOMETRY_METRICS;
         let (shadow_xs, shadow_sm, shadow_md, shadow_lg): (Shadow, Shadow, Shadow, Shadow) =
             if dark_idx != 0 {
                 (
@@ -676,5 +633,115 @@ impl ThemeTokens {
             .set_color(p.get_card_foreground())
             .set_font_size(g.get_font_body());
         style
+    }
+}
+
+/// Contrast-safe foreground pairing helpers for `ThemePalette`.
+impl ThemePalette {
+    /// Returns a foreground guaranteed to reach `>= CONTRAST_MIN_TEXT` against `bg`, preferring palette text colors.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active palette.
+    /// - `Color` - Effective (opaque) background color.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Readable foreground color.
+    #[must_use]
+    pub fn readable_foreground_on(&self, bg: Color) -> Color {
+        self.readable_foreground_with(self.get_foreground(), bg)
+    }
+
+    /// Returns `preferred` when it reaches `>= CONTRAST_MIN_TEXT` against `bg`, otherwise the most readable fallback.
+    ///
+    /// Fallback order: palette `foreground`, palette `background`, then pure black / white (one of which always
+    /// exceeds `4.58:1` against any opaque color).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active palette.
+    /// - `Color` - Preferred semantic foreground.
+    /// - `Color` - Effective (opaque) background color.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Readable foreground color.
+    #[must_use]
+    pub fn readable_foreground_with(&self, preferred: Color, bg: Color) -> Color {
+        if contrast_ratio(preferred, bg) >= CONTRAST_MIN_TEXT {
+            return preferred;
+        }
+        let candidates: [Color; 2] = [self.get_foreground(), self.get_background()];
+        if let Some(found) = candidates
+            .into_iter()
+            .find(|&candidate: &Color| contrast_ratio(candidate, bg) >= CONTRAST_MIN_TEXT)
+        {
+            return found;
+        }
+        if contrast_ratio(COLOR_WHITE, bg) >= contrast_ratio(COLOR_BLACK, bg) {
+            COLOR_WHITE
+        } else {
+            COLOR_BLACK
+        }
+    }
+
+    /// Resolves paired `(bg, fg, border)` colors for `role` with a guaranteed-readable foreground.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active palette.
+    /// - `SurfaceRole` - Semantic surface role.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Contrast-safe surface color triple.
+    #[must_use]
+    pub fn surface(&self, role: SurfaceRole) -> SurfaceColors {
+        let (bg, preferred, border): (Color, Color, Color) = match role {
+            SurfaceRole::Background => (
+                self.get_background(),
+                self.get_foreground(),
+                self.get_border(),
+            ),
+            SurfaceRole::Card => (
+                self.get_card(),
+                self.get_card_foreground(),
+                self.get_border(),
+            ),
+            SurfaceRole::Primary => (
+                self.get_primary(),
+                self.get_primary_foreground(),
+                self.get_primary(),
+            ),
+            SurfaceRole::Secondary => (
+                self.get_secondary(),
+                self.get_secondary_foreground(),
+                self.get_border(),
+            ),
+            SurfaceRole::Muted => (self.get_muted(), self.get_foreground(), self.get_border()),
+            SurfaceRole::Accent => (self.get_accent(), self.get_foreground(), self.get_border()),
+            SurfaceRole::Destructive => (
+                self.get_destructive(),
+                self.get_destructive_foreground(),
+                self.get_destructive(),
+            ),
+            SurfaceRole::Success => (
+                self.get_success(),
+                self.get_success_foreground(),
+                self.get_success(),
+            ),
+            SurfaceRole::Warning => (
+                self.get_warning(),
+                self.get_warning_foreground(),
+                self.get_warning(),
+            ),
+        };
+        let opaque_bg: Color = blend_over(bg, self.get_background());
+        SurfaceColors::new(
+            bg,
+            self.readable_foreground_with(preferred, opaque_bg),
+            border,
+        )
     }
 }

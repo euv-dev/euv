@@ -50,3 +50,19 @@ pub struct EuvBottomNav {
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
 }
+
+/// Reactive tab node and visual-state cell bundle for `EuvBottomNav`.
+pub(crate) struct BottomNavTabEntry {
+    /// Zero-based tab index.
+    pub(crate) tab_idx: usize,
+    /// Hoverable inner pill column node.
+    pub(crate) tab_col: NodeId,
+    /// Vector icon canvas node.
+    pub(crate) icon_canvas: NodeId,
+    /// Tab caption text node.
+    pub(crate) label_node: NodeId,
+    /// Shared active-pill coverage flag read by the icon painter.
+    pub(crate) under_cell: Rc<Cell<bool>>,
+    /// Shared non-active hover flag read by the icon painter.
+    pub(crate) hover_cell: Rc<Cell<bool>>,
+}

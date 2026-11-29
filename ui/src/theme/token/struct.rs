@@ -154,3 +154,20 @@ pub struct ThemeTokens {
     #[get(type(copy))]
     pub(crate) geometry: ThemeGeometry,
 }
+
+/// Paired `(background, foreground, border)` colors resolved for one `SurfaceRole`.
+///
+/// Components that change a container background MUST take the paired foreground from the same `SurfaceColors`
+/// so text can never become invisible against its surface.
+#[derive(Clone, Copy, Data, Debug, Eq, Hash, New, PartialEq)]
+pub struct SurfaceColors {
+    /// Surface fill color.
+    #[get(type(copy))]
+    pub(crate) bg: Color,
+    /// Foreground color guaranteed to reach `>= 4.5:1` contrast against `bg`.
+    #[get(type(copy))]
+    pub(crate) fg: Color,
+    /// Border color for the surface.
+    #[get(type(copy))]
+    pub(crate) border: Color,
+}

@@ -114,6 +114,11 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(pub(crate))]
     pub(crate) last_collect_composite_only: bool,
+    /// Sparse generation-guarded theme ownership and origin snapshots keyed by arena slot index.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) theme_entries: HashMap<u32, ThemeNodeEntry>,
 }
 
 /// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.

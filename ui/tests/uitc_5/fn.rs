@@ -1,0 +1,623 @@
+use super::*;
+
+fn step_close_animation(app: &mut App, frames: usize) {
+    for _ in 0..frames {
+        let _: FrameStats = app.step_game_frame(0.025).unwrap();
+    }
+}
+
+fn find_a11y_btn_center(app: &App, label: &str, ordinal: usize) -> Option<Point> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut seen: usize = 0;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let Some(a11y) = n.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Button
+                    && a11y.get_label() == label
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                {
+                    if seen == ordinal {
+                        return Some(Point::new(
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        ));
+                    }
+                    seen += 1;
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn click_pt(app: &mut App, pt: Point) {
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+fn render_canvas_commands(app: &App, canvas_id: NodeId) -> Vec<DrawCommand> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let Some(node) = tree.get_node(canvas_id) else {
+                return Vec::new();
+            };
+            let bounds: Rect = tree
+                .node_screen_bounds(canvas_id)
+                .unwrap_or_else(|| Rect::new(0.0, 0.0, 200.0, 12.0));
+            let mut dl: DisplayList = DisplayList::default();
+            if let Some(cb) = node.canvas_callback()
+                && let Ok(mut f) = cb.try_borrow_mut()
+            {
+                f(bounds, &mut dl);
+            }
+            dl.get_commands().clone()
+        },
+        Vec::new(),
+    )
+}
+
+#[test]
+fn all_34_themes_display_and_data_display_radii_and_contrast() {
+    let modes: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
+    for scheme in DesignScheme::all().into_iter() {
+        for mode in modes.into_iter() {
+            reset_reactive_runtime();
+            clear_provided_theme();
+            let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let p: ThemePalette = tokens.get_palette();
+            for tone in [
+                EuvTone::Neutral,
+                EuvTone::Primary,
+                EuvTone::Success,
+                EuvTone::Warning,
+                EuvTone::Destructive,
+            ] {
+                let (bg, fg): (Color, Color) = tone.colors(p);
+                let eff_bg: Color = blend_over(bg, p.get_background());
+                assert!(
+                    contrast_ratio(fg, eff_bg) >= CONTRAST_MIN_TEXT,
+                    "tone {tone:?} failed contrast in {scheme:?} {mode:?}"
+                );
+            }
+            let (sel_bg, sel_fg): (Color, Color) = EuvTree::row_colors(p, true);
+            let eff_sel: Color = blend_over(sel_bg, p.get_card());
+            assert!(
+                contrast_ratio(sel_fg, eff_sel) >= CONTRAST_MIN_TEXT,
+                "EuvTree selected fg failed contrast in {scheme:?} {mode:?}"
+            );
+            let mut win: WindowConfig = WindowConfig::default();
+            win.set_size(420, 680).set_render(RenderConfig::software());
+            let mut cfg: AppConfig = AppConfig::default();
+            cfg.set_window(win);
+            let mut app: App = App::headless(cfg).unwrap();
+            let badge_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let tag_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let avatar_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let progress_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let spinner_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let timeline_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let tree_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let b_c: Rc<Cell<NodeId>> = Rc::clone(&badge_slot);
+            let t_c: Rc<Cell<NodeId>> = Rc::clone(&tag_slot);
+            let a_c: Rc<Cell<NodeId>> = Rc::clone(&avatar_slot);
+            let p_c: Rc<Cell<NodeId>> = Rc::clone(&progress_slot);
+            let s_c: Rc<Cell<NodeId>> = Rc::clone(&spinner_slot);
+            let tl_c: Rc<Cell<NodeId>> = Rc::clone(&timeline_slot);
+            let tr_c: Rc<Cell<NodeId>> = Rc::clone(&tree_slot);
+            let sel_sig: Signal<Option<String>> = Signal::new(Some("Alpha".to_string()));
+            let _: NodeId = app.mount(move || {
+                let badge: NodeId =
+                    EuvBadge::new("Live".to_string(), EuvTone::Primary, tokens).mount();
+                let tag: NodeId = EuvTag::new("Rust".to_string(), EuvTone::Success, tokens).mount();
+                let avatar: NodeId = EuvAvatar::new("EV".to_string(), 36.0, tokens).mount();
+                let progress: NodeId = EuvProgress::new(0.5, tokens).height(10.0).mount();
+                let spinner: NodeId = EuvSpinner::new(24.0, tokens).mount();
+                let timeline: NodeId = EuvTimeline::new(
+                    vec![EuvTimelineItem::new(
+                        "Shipped".to_string(),
+                        "now".to_string(),
+                        "Zero stale captures".to_string(),
+                    )],
+                    tokens,
+                )
+                .mount();
+                let tree: NodeId = EuvTree::new(
+                    vec![
+                        EuvTreeNode::new("Alpha".to_string(), Vec::new()),
+                        EuvTreeNode::new("Beta".to_string(), Vec::new()),
+                    ],
+                    tokens,
+                )
+                .selected(sel_sig)
+                .mount();
+                let alert: NodeId = EuvAlert::new(
+                    "Notice".to_string(),
+                    "Contrast checked".to_string(),
+                    EuvTone::Warning,
+                    tokens,
+                )
+                .mount();
+                b_c.set(badge);
+                t_c.set(tag);
+                a_c.set(avatar);
+                p_c.set(progress);
+                s_c.set(spinner);
+                tl_c.set(timeline);
+                tr_c.set(tree);
+                view! {
+                    column {
+                        style: {
+                            width: Length::Px(420.0)
+                            padding: Edges::all(SPACE_MD)
+                            gap: SPACE_SM
+                        }
+                        { badge }
+                        { tag }
+                        { avatar }
+                        { progress }
+                        { spinner }
+                        { timeline }
+                        { tree }
+                        { alert }
+                    }
+                }
+            });
+            let stats: FrameStats = app.step_frame().unwrap();
+            assert_ne!(stats.get_frame_hash(), 0);
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    for pill_id in [
+                        badge_slot.get(),
+                        tag_slot.get(),
+                        avatar_slot.get(),
+                        progress_slot.get(),
+                        spinner_slot.get(),
+                    ] {
+                        let r: CornerRadius = tree
+                            .get_node(pill_id)
+                            .unwrap()
+                            .style_ref()
+                            .get_paint()
+                            .get_radius();
+                        assert_eq!(r, CornerRadius::all(RADIUS_PILL));
+                    }
+                    let tl_row: NodeId = tree.children_iter(timeline_slot.get()).next().unwrap();
+                    let tl_dot: NodeId = tree.children_iter(tl_row).next().unwrap();
+                    assert_eq!(
+                        tree.get_node(tl_dot)
+                            .unwrap()
+                            .style_ref()
+                            .get_paint()
+                            .get_radius(),
+                        CornerRadius::all(RADIUS_PILL)
+                    );
+                    let tr_id: NodeId = tree_slot.get();
+                    let tr_bounds: Rect = tree.node_screen_bounds(tr_id).unwrap();
+                    let tr_children: Vec<NodeId> = tree.children_vec(tr_id);
+                    assert_eq!(tr_children.len(), 2);
+                    let r0: Rect = tree.node_screen_bounds(tr_children[0]).unwrap();
+                    let r1: Rect = tree.node_screen_bounds(tr_children[1]).unwrap();
+                    let inset_left: f32 = r0.get_x() - tr_bounds.get_x();
+                    let inset_right: f32 = tr_bounds.right() - r0.right();
+                    let inset_top: f32 = r0.get_y() - tr_bounds.get_y();
+                    let inset_bottom: f32 = tr_bounds.bottom() - r1.bottom();
+                    let row_gap: f32 = r1.get_y() - r0.bottom();
+                    assert!((inset_left - inset_right).abs() <= 0.5);
+                    assert!((inset_top - inset_bottom).abs() <= 0.5);
+                    assert!((row_gap - CONTROL_INSET).abs() <= 0.5);
+                },
+                (),
+            );
+        }
+    }
+}
+
+#[test]
+fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
+    reset_reactive_runtime();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    provide_theme(theme_state.clone());
+    let init_tokens: ThemeTokens = theme_state.current_tokens();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let p0_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let p50_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let p100_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let spin_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let tree_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let p0_c: Rc<Cell<NodeId>> = Rc::clone(&p0_slot);
+    let p50_c: Rc<Cell<NodeId>> = Rc::clone(&p50_slot);
+    let p100_c: Rc<Cell<NodeId>> = Rc::clone(&p100_slot);
+    let sp_c: Rc<Cell<NodeId>> = Rc::clone(&spin_slot);
+    let tr_c: Rc<Cell<NodeId>> = Rc::clone(&tree_slot);
+    let rt_c: Rc<Cell<NodeId>> = Rc::clone(&root_slot);
+    let tree_sel: Signal<Option<String>> = Signal::new(Some("Core".to_string()));
+    let _: NodeId = app.mount(move || {
+        let p0: NodeId = EuvProgress::new(0.0, init_tokens).height(10.0).mount();
+        let p50: NodeId = EuvProgress::new(0.5, init_tokens).height(10.0).mount();
+        let p100: NodeId = EuvProgress::new(1.0, init_tokens).height(10.0).mount();
+        let spin: NodeId = EuvSpinner::new(28.0, init_tokens).mount();
+        let tree: NodeId = EuvTree::new(
+            vec![
+                EuvTreeNode::new("Core".to_string(), Vec::new()),
+                EuvTreeNode::new("Renderer".to_string(), Vec::new()),
+            ],
+            init_tokens,
+        )
+        .selected(tree_sel)
+        .mount();
+        p0_c.set(p0);
+        p50_c.set(p50);
+        p100_c.set(p100);
+        sp_c.set(spin);
+        tr_c.set(tree);
+        let r: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Px(400.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                }
+                { p0 }
+                { p50 }
+                { p100 }
+                { spin }
+                { tree }
+            }
+        };
+        rt_c.set(r);
+        r
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let init_p: ThemePalette = init_tokens.get_palette();
+    let cmds_0: Vec<DrawCommand> = render_canvas_commands(&app, p0_slot.get());
+    assert_eq!(cmds_0.len(), 1);
+    assert!(matches!(
+        cmds_0[0],
+        DrawCommand::FillRoundedRect { color, radius, .. }
+            if color == init_p.get_secondary() && radius == CornerRadius::all(RADIUS_PILL)
+    ));
+    let cmds_100: Vec<DrawCommand> = render_canvas_commands(&app, p100_slot.get());
+    assert_eq!(cmds_100.len(), 1);
+    assert!(matches!(
+        cmds_100[0],
+        DrawCommand::FillRoundedRect { color, radius, .. }
+            if color == init_p.get_primary() && radius == CornerRadius::all(RADIUS_PILL)
+    ));
+    let cmds_50: Vec<DrawCommand> = render_canvas_commands(&app, p50_slot.get());
+    assert_eq!(cmds_50.len(), 6);
+    assert!(matches!(cmds_50[0], DrawCommand::PushClip(_)));
+    assert!(matches!(
+        cmds_50[1],
+        DrawCommand::FillRoundedRect { color, radius, .. }
+            if color == init_p.get_primary() && radius == CornerRadius::all(RADIUS_PILL)
+    ));
+    assert!(matches!(cmds_50[2], DrawCommand::PopClip));
+    assert!(matches!(cmds_50[3], DrawCommand::PushClip(_)));
+    assert!(matches!(
+        cmds_50[4],
+        DrawCommand::FillRoundedRect { color, radius, .. }
+            if color == init_p.get_secondary() && radius == CornerRadius::all(RADIUS_PILL)
+    ));
+    assert!(matches!(cmds_50[5], DrawCommand::PopClip));
+
+    theme_state.select_scheme(DesignScheme::Supabase);
+    theme_state.toggle_mode();
+    let next_tokens: ThemeTokens = theme_state.current_tokens();
+    let next_p: ThemePalette = next_tokens.get_palette();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            remap_subtree_theme_in_place(tree, root_slot.get(), init_tokens, next_tokens);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+
+    let cmds_50_next: Vec<DrawCommand> = render_canvas_commands(&app, p50_slot.get());
+    assert!(matches!(
+        cmds_50_next[1],
+        DrawCommand::FillRoundedRect { color, .. } if color == next_p.get_primary()
+    ));
+    assert!(matches!(
+        cmds_50_next[4],
+        DrawCommand::FillRoundedRect { color, .. } if color == next_p.get_secondary()
+    ));
+    let spin_cmds: Vec<DrawCommand> = render_canvas_commands(&app, spin_slot.get());
+    assert_eq!(spin_cmds.len(), 8);
+    assert!(matches!(
+        spin_cmds[7],
+        DrawCommand::Line { color, .. } if color == next_p.get_primary()
+    ));
+
+    let _: bool = tree_sel.set(Some("Renderer".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (expected_bg, expected_fg): (Color, Color) = EuvTree::row_colors(next_p, true);
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let rows: Vec<NodeId> = tree.children_vec(tree_slot.get());
+            assert_eq!(rows.len(), 2);
+            let active_row: NodeId = rows[1];
+            let active_lbl: NodeId = tree.children_iter(active_row).next().unwrap();
+            assert!(tree.is_theme_owned(active_row));
+            assert!(tree.is_theme_owned(active_lbl));
+            assert_eq!(
+                tree.get_node(active_row)
+                    .unwrap()
+                    .style_ref()
+                    .get_paint()
+                    .background_color(),
+                Some(expected_bg)
+            );
+            assert_eq!(
+                tree.get_node(active_lbl)
+                    .unwrap()
+                    .style_ref()
+                    .get_text()
+                    .get_color(),
+                expected_fg
+            );
+            assert!(
+                contrast_ratio(expected_fg, blend_over(expected_bg, next_p.get_card()))
+                    >= CONTRAST_MIN_TEXT
+            );
+        },
+        (),
+    );
+    clear_provided_theme();
+}
+
+#[test]
+fn media_players_live_theme_switch_and_interaction_have_zero_stale_colors() {
+    reset_reactive_runtime();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    provide_theme(theme_state.clone());
+    let init_tokens: ThemeTokens = theme_state.current_tokens();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(460, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let audio_sig: Signal<AudioTrack> = Signal::new(AudioTrack::sample_synth_wav());
+    let audio_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let a_c: Rc<Cell<NodeId>> = Rc::clone(&audio_slot);
+    let _: NodeId = app.mount(move || {
+        let player: NodeId = EuvAudioPlayer::new(audio_sig, init_tokens).mount();
+        a_c.set(player);
+        view! {
+            column {
+                style: {
+                    width: Length::Px(460.0)
+                    padding: Edges::all(SPACE_MD)
+                }
+                { player }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    theme_state.select_scheme(DesignScheme::Cupertino);
+    theme_state.toggle_mode();
+    let next_tokens: ThemeTokens = theme_state.current_tokens();
+    let next_p: ThemePalette = next_tokens.get_palette();
+    let _: bool = audio_sig.update(|tr: &mut AudioTrack| {
+        tr.seek(3.0);
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let waveform_canvas: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for cid in tree.children_iter(audio_slot.get()) {
+                if let Some(n) = tree.get_node(cid)
+                    && matches!(n.get_kind(), NodeKind::Canvas(_))
+                    && matches!(n.style_ref().get_layout().get_height(), Length::Px(h) if (h - 56.0).abs() < 0.5)
+                {
+                    return cid;
+                }
+            }
+            NodeId::default()
+        },
+        NodeId::default(),
+    );
+    assert_ne!(waveform_canvas, NodeId::default());
+    let cmds: Vec<DrawCommand> = render_canvas_commands(&app, waveform_canvas);
+    assert!(matches!(
+        cmds[0],
+        DrawCommand::FillRoundedRect { color, .. } if color == next_p.get_muted()
+    ));
+    let has_next_primary: bool = cmds.iter().any(|cmd: &DrawCommand| {
+        matches!(cmd, DrawCommand::FillRoundedRect { color, .. } if *color == next_p.get_primary())
+    });
+    assert!(has_next_primary);
+    clear_provided_theme();
+}
+
+#[test]
+fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
+    let ctrl_sm: f32 = tokens.get_geometry().get_control_sm();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let table_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let code_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let mermaid_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chart_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let t_c: Rc<Cell<NodeId>> = Rc::clone(&table_slot);
+    let c_c: Rc<Cell<NodeId>> = Rc::clone(&code_slot);
+    let m_c: Rc<Cell<NodeId>> = Rc::clone(&mermaid_slot);
+    let ch_c: Rc<Cell<NodeId>> = Rc::clone(&chart_slot);
+    let _: NodeId = app.mount(move || {
+        let tbl: NodeId = EuvTable::new(
+            vec!["Col".to_string()],
+            vec![vec!["Val".to_string()]],
+            tokens,
+        )
+        .mount();
+        let cb: NodeId = EuvCodeBlock::new("fn ok() {}".to_string(), tokens)
+            .language("rust")
+            .mount();
+        let mm: NodeId = EuvMermaid::new("flowchart LR\nA --> B".to_string(), tokens).mount();
+        let opt: EuvChartOption = EuvChartOption::new()
+            .title(EuvChartTitle::new("Bench".to_string()))
+            .toolbox(EuvChartToolbox::full())
+            .x_axis(EuvChartAxis::category(vec![
+                "A".to_string(),
+                "B".to_string(),
+            ]))
+            .y_axis(EuvChartAxis::value())
+            .add_series(EuvChartSeries::new(
+                "S",
+                EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![10.0, 20.0])),
+            ));
+        let ch: NodeId = EuvEChart::new(opt, tokens)
+            .height(Length::Px(140.0))
+            .mount();
+        t_c.set(tbl);
+        c_c.set(cb);
+        m_c.set(mm);
+        ch_c.set(ch);
+        view! {
+            scroll {
+                style: {
+                    Style::default().column()
+                    width: Length::Px(480.0)
+                    height: Length::Px(720.0)
+                    padding: Edges::all(SPACE_SM)
+                    gap: SPACE_SM
+                }
+                { tbl }
+                { cb }
+                { mm }
+                { ch }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for root_id in [
+                table_slot.get(),
+                code_slot.get(),
+                mermaid_slot.get(),
+                chart_slot.get(),
+            ] {
+                let mut stack: Vec<NodeId> = vec![root_id];
+                let mut btn_count: usize = 0;
+                while let Some(nid) = stack.pop() {
+                    if let Some(n) = tree.get_node(nid) {
+                        if let Some(a11y) = n.a11y_props_ref()
+                            && a11y.get_role() == A11yRole::Button
+                        {
+                            assert_eq!(
+                                n.style_ref().get_layout().get_height(),
+                                Length::Px(ctrl_sm)
+                            );
+                            btn_count += 1;
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                assert!(btn_count >= 1);
+            }
+        },
+        (),
+    );
+
+    fn find_fs_portal_of(a: &App, parent_root: NodeId) -> NodeId {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                for cid in tree.children_iter(parent_root) {
+                    if let Some(n) = tree.get_node(cid)
+                        && matches!(n.get_kind(), NodeKind::Portal)
+                    {
+                        return cid;
+                    }
+                }
+                NodeId::default()
+            },
+            NodeId::default(),
+        )
+    }
+
+    for (ord, widget_root) in [
+        (0usize, table_slot.get()),
+        (1usize, code_slot.get()),
+        (2usize, mermaid_slot.get()),
+        (3usize, chart_slot.get()),
+    ] {
+        let portal_id: NodeId = find_fs_portal_of(&app, widget_root);
+        assert_ne!(portal_id, NodeId::default());
+        let fs_pt: Point = find_a11y_btn_center(&app, "Fullscreen", ord).expect("fullscreen btn");
+        click_pt(&mut app, fs_pt);
+        step_close_animation(&mut app, 10);
+        assert!(is_fullscreen_active());
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let st: Style = tree.get_node(portal_id).unwrap().get_style();
+                assert_eq!(st.get_layout().get_display(), Display::Flex);
+                assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::Auto);
+            },
+            (),
+        );
+        let close_pt: Point = find_a11y_btn_center(&app, "Close", 0).expect("close btn");
+        click_pt(&mut app, close_pt);
+        assert!(!is_fullscreen_active());
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let st: Style = tree.get_node(portal_id).unwrap().get_style();
+                assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::None);
+                assert_eq!(st.get_layout().get_display(), Display::Flex);
+            },
+            (),
+        );
+        click_pt(&mut app, fs_pt);
+        assert!(is_fullscreen_active());
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let st: Style = tree.get_node(portal_id).unwrap().get_style();
+                assert_eq!(st.get_layout().get_display(), Display::Flex);
+                assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::Auto);
+            },
+            (),
+        );
+        let close_pt2: Point = find_a11y_btn_center(&app, "Close", 0).expect("close btn 2");
+        click_pt(&mut app, close_pt2);
+        step_close_animation(&mut app, 12);
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let st: Style = tree.get_node(portal_id).unwrap().get_style();
+                assert_eq!(st.get_layout().get_display(), Display::None);
+                assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::None);
+            },
+            (),
+        );
+    }
+    reset_fullscreen_state();
+}
