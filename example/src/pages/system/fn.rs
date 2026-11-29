@@ -198,7 +198,7 @@ pub(crate) fn mount_system_event_card(
                     EuvButton {
                         label: SYSTEM_BTN_SIM_BATTERY.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_sim_battery
                     }

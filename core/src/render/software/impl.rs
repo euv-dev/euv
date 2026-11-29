@@ -8723,20 +8723,24 @@ impl SoftwareRenderer {
                     shaded += 1;
                     continue;
                 }
-                let a_val: u32 = (a0 * iwx + a1 * wx + 128) >> 8;
+                let aw0: u32 = a0 * iwx;
+                let aw1: u32 = a1 * wx;
+                let a_val: u32 = (aw0 + aw1 + 128) >> 8;
                 if a_val == 0 {
                     continue;
                 }
-                let r: u32 =
-                    ((src_bytes[i0] as u32) * iwx + (src_bytes[i1] as u32) * wx + 128) >> 8;
-                let g: u32 =
-                    ((src_bytes[i0 + 1] as u32) * iwx + (src_bytes[i1 + 1] as u32) * wx + 128) >> 8;
-                let b: u32 =
-                    ((src_bytes[i0 + 2] as u32) * iwx + (src_bytes[i1 + 2] as u32) * wx + 128) >> 8;
+                let pr: u32 =
+                    ((src_bytes[i0] as u32) * aw0 + (src_bytes[i1] as u32) * aw1 + 128) >> 8;
+                let pg: u32 =
+                    ((src_bytes[i0 + 1] as u32) * aw0 + (src_bytes[i1 + 1] as u32) * aw1 + 128)
+                        >> 8;
+                let pb: u32 =
+                    ((src_bytes[i0 + 2] as u32) * aw0 + (src_bytes[i1 + 2] as u32) * aw1 + 128)
+                        >> 8;
                 let inv_a: u32 = 255 - a_val;
-                let vr: u32 = r * a_val + (dp[0] as u32) * inv_a + 128;
-                let vg: u32 = g * a_val + (dp[1] as u32) * inv_a + 128;
-                let vb: u32 = b * a_val + (dp[2] as u32) * inv_a + 128;
+                let vr: u32 = pr + (dp[0] as u32) * inv_a + 128;
+                let vg: u32 = pg + (dp[1] as u32) * inv_a + 128;
+                let vb: u32 = pb + (dp[2] as u32) * inv_a + 128;
                 dp[0] = ((vr + (vr >> 8)) >> 8) as u8;
                 dp[1] = ((vg + (vg >> 8)) >> 8) as u8;
                 dp[2] = ((vb + (vb >> 8)) >> 8) as u8;
@@ -8785,32 +8789,36 @@ impl SoftwareRenderer {
                 shaded += 1;
                 continue;
             }
-            let a_val: u32 = (a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11 + 32768) >> 16;
+            let aw00: u64 = (a00 as u64) * (w00 as u64);
+            let aw10: u64 = (a10 as u64) * (w10 as u64);
+            let aw01: u64 = (a01 as u64) * (w01 as u64);
+            let aw11: u64 = (a11 as u64) * (w11 as u64);
+            let a_val: u32 = ((aw00 + aw10 + aw01 + aw11 + 32768) >> 16) as u32;
             if a_val == 0 {
                 continue;
             }
-            let r: u32 = ((src_bytes[i00] as u32) * w00
-                + (src_bytes[i10] as u32) * w10
-                + (src_bytes[i01] as u32) * w01
-                + (src_bytes[i11] as u32) * w11
+            let pr: u32 = (((src_bytes[i00] as u64) * aw00
+                + (src_bytes[i10] as u64) * aw10
+                + (src_bytes[i01] as u64) * aw01
+                + (src_bytes[i11] as u64) * aw11
                 + 32768)
-                >> 16;
-            let g: u32 = ((src_bytes[i00 + 1] as u32) * w00
-                + (src_bytes[i10 + 1] as u32) * w10
-                + (src_bytes[i01 + 1] as u32) * w01
-                + (src_bytes[i11 + 1] as u32) * w11
+                >> 16) as u32;
+            let pg: u32 = (((src_bytes[i00 + 1] as u64) * aw00
+                + (src_bytes[i10 + 1] as u64) * aw10
+                + (src_bytes[i01 + 1] as u64) * aw01
+                + (src_bytes[i11 + 1] as u64) * aw11
                 + 32768)
-                >> 16;
-            let b: u32 = ((src_bytes[i00 + 2] as u32) * w00
-                + (src_bytes[i10 + 2] as u32) * w10
-                + (src_bytes[i01 + 2] as u32) * w01
-                + (src_bytes[i11 + 2] as u32) * w11
+                >> 16) as u32;
+            let pb: u32 = (((src_bytes[i00 + 2] as u64) * aw00
+                + (src_bytes[i10 + 2] as u64) * aw10
+                + (src_bytes[i01 + 2] as u64) * aw01
+                + (src_bytes[i11 + 2] as u64) * aw11
                 + 32768)
-                >> 16;
+                >> 16) as u32;
             let inv_a: u32 = 255 - a_val;
-            let vr: u32 = r * a_val + (dp[0] as u32) * inv_a + 128;
-            let vg: u32 = g * a_val + (dp[1] as u32) * inv_a + 128;
-            let vb: u32 = b * a_val + (dp[2] as u32) * inv_a + 128;
+            let vr: u32 = pr + (dp[0] as u32) * inv_a + 128;
+            let vg: u32 = pg + (dp[1] as u32) * inv_a + 128;
+            let vb: u32 = pb + (dp[2] as u32) * inv_a + 128;
             dp[0] = ((vr + (vr >> 8)) >> 8) as u8;
             dp[1] = ((vg + (vg >> 8)) >> 8) as u8;
             dp[2] = ((vb + (vb >> 8)) >> 8) as u8;
@@ -10073,17 +10081,43 @@ impl SoftwareRenderer {
                     continue;
                 }
                 let iwx: u32 = 256 - wx;
-                let sa_raw: u32 =
-                    ((src_bytes[i0 + 3] as u32) * iwx + (src_bytes[i1 + 3] as u32) * wx + 128) >> 8;
-                if sa_raw == 0 {
-                    continue;
-                }
-                let sr_raw: u32 =
-                    ((src_bytes[i0] as u32) * iwx + (src_bytes[i1] as u32) * wx + 128) >> 8;
-                let sg_raw: u32 =
-                    ((src_bytes[i0 + 1] as u32) * iwx + (src_bytes[i1 + 1] as u32) * wx + 128) >> 8;
-                let sb_raw: u32 =
-                    ((src_bytes[i0 + 2] as u32) * iwx + (src_bytes[i1 + 2] as u32) * wx + 128) >> 8;
+                let a0: u32 = src_bytes[i0 + 3] as u32;
+                let a1: u32 = src_bytes[i1 + 3] as u32;
+                let (sr_raw, sg_raw, sb_raw, sa_raw): (u32, u32, u32, u32) = if (a0 & a1) == 255 {
+                    (
+                        ((src_bytes[i0] as u32) * iwx + (src_bytes[i1] as u32) * wx + 128) >> 8,
+                        ((src_bytes[i0 + 1] as u32) * iwx + (src_bytes[i1 + 1] as u32) * wx + 128)
+                            >> 8,
+                        ((src_bytes[i0 + 2] as u32) * iwx + (src_bytes[i1 + 2] as u32) * wx + 128)
+                            >> 8,
+                        255,
+                    )
+                } else {
+                    let aw0: u32 = a0 * iwx;
+                    let aw1: u32 = a1 * wx;
+                    let a_sum: u32 = aw0 + aw1;
+                    let a_out: u32 = (a_sum + 128) >> 8;
+                    if a_out == 0 || a_sum == 0 {
+                        continue;
+                    }
+                    let half_a: u32 = a_sum >> 1;
+                    (
+                        (((src_bytes[i0] as u32) * aw0 + (src_bytes[i1] as u32) * aw1 + half_a)
+                            / a_sum)
+                            .min(255),
+                        (((src_bytes[i0 + 1] as u32) * aw0
+                            + (src_bytes[i1 + 1] as u32) * aw1
+                            + half_a)
+                            / a_sum)
+                            .min(255),
+                        (((src_bytes[i0 + 2] as u32) * aw0
+                            + (src_bytes[i1 + 2] as u32) * aw1
+                            + half_a)
+                            / a_sum)
+                            .min(255),
+                        a_out,
+                    )
+                };
                 let rr: u32 = sr_raw * tr + 128;
                 let gg: u32 = sg_raw * tg + 128;
                 let bb: u32 = sb_raw * tb + 128;
@@ -10125,33 +10159,69 @@ impl SoftwareRenderer {
             let w10: u32 = wx * iwy;
             let w01: u32 = iwx * wy;
             let w11: u32 = wx * wy;
-            let sa_raw: u32 = ((src_bytes[i00 + 3] as u32) * w00
-                + (src_bytes[i10 + 3] as u32) * w10
-                + (src_bytes[i01 + 3] as u32) * w01
-                + (src_bytes[i11 + 3] as u32) * w11
-                + 32768)
-                >> 16;
-            if sa_raw == 0 {
-                continue;
-            }
-            let sr_raw: u32 = ((src_bytes[i00] as u32) * w00
-                + (src_bytes[i10] as u32) * w10
-                + (src_bytes[i01] as u32) * w01
-                + (src_bytes[i11] as u32) * w11
-                + 32768)
-                >> 16;
-            let sg_raw: u32 = ((src_bytes[i00 + 1] as u32) * w00
-                + (src_bytes[i10 + 1] as u32) * w10
-                + (src_bytes[i01 + 1] as u32) * w01
-                + (src_bytes[i11 + 1] as u32) * w11
-                + 32768)
-                >> 16;
-            let sb_raw: u32 = ((src_bytes[i00 + 2] as u32) * w00
-                + (src_bytes[i10 + 2] as u32) * w10
-                + (src_bytes[i01 + 2] as u32) * w01
-                + (src_bytes[i11 + 2] as u32) * w11
-                + 32768)
-                >> 16;
+            let a00: u32 = src_bytes[i00 + 3] as u32;
+            let a10: u32 = src_bytes[i10 + 3] as u32;
+            let a01: u32 = src_bytes[i01 + 3] as u32;
+            let a11: u32 = src_bytes[i11 + 3] as u32;
+            let (sr_raw, sg_raw, sb_raw, sa_raw): (u32, u32, u32, u32) =
+                if (a00 & a10 & a01 & a11) == 255 {
+                    (
+                        ((src_bytes[i00] as u32) * w00
+                            + (src_bytes[i10] as u32) * w10
+                            + (src_bytes[i01] as u32) * w01
+                            + (src_bytes[i11] as u32) * w11
+                            + 32768)
+                            >> 16,
+                        ((src_bytes[i00 + 1] as u32) * w00
+                            + (src_bytes[i10 + 1] as u32) * w10
+                            + (src_bytes[i01 + 1] as u32) * w01
+                            + (src_bytes[i11 + 1] as u32) * w11
+                            + 32768)
+                            >> 16,
+                        ((src_bytes[i00 + 2] as u32) * w00
+                            + (src_bytes[i10 + 2] as u32) * w10
+                            + (src_bytes[i01 + 2] as u32) * w01
+                            + (src_bytes[i11 + 2] as u32) * w11
+                            + 32768)
+                            >> 16,
+                        255,
+                    )
+                } else {
+                    let aw00: u64 = (a00 as u64) * (w00 as u64);
+                    let aw10: u64 = (a10 as u64) * (w10 as u64);
+                    let aw01: u64 = (a01 as u64) * (w01 as u64);
+                    let aw11: u64 = (a11 as u64) * (w11 as u64);
+                    let a_sum: u64 = aw00 + aw10 + aw01 + aw11;
+                    let a_out: u32 = ((a_sum + 32768) >> 16) as u32;
+                    if a_out == 0 || a_sum == 0 {
+                        continue;
+                    }
+                    let half_a: u64 = a_sum >> 1;
+                    (
+                        ((((src_bytes[i00] as u64) * aw00
+                            + (src_bytes[i10] as u64) * aw10
+                            + (src_bytes[i01] as u64) * aw01
+                            + (src_bytes[i11] as u64) * aw11
+                            + half_a)
+                            / a_sum)
+                            .min(255)) as u32,
+                        ((((src_bytes[i00 + 1] as u64) * aw00
+                            + (src_bytes[i10 + 1] as u64) * aw10
+                            + (src_bytes[i01 + 1] as u64) * aw01
+                            + (src_bytes[i11 + 1] as u64) * aw11
+                            + half_a)
+                            / a_sum)
+                            .min(255)) as u32,
+                        ((((src_bytes[i00 + 2] as u64) * aw00
+                            + (src_bytes[i10 + 2] as u64) * aw10
+                            + (src_bytes[i01 + 2] as u64) * aw01
+                            + (src_bytes[i11 + 2] as u64) * aw11
+                            + half_a)
+                            / a_sum)
+                            .min(255)) as u32,
+                        a_out,
+                    )
+                };
             let rr: u32 = sr_raw * tr + 128;
             let gg: u32 = sg_raw * tg + 128;
             let bb: u32 = sb_raw * tb + 128;

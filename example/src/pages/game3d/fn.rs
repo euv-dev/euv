@@ -130,13 +130,13 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             .color(live.get_palette().get_muted_foreground())
     };
     let ctrl_left: NodeId =
-        mount_game_control_button(BTN_GAME3D_LEFT, &host, KeyCode::ArrowLeft, false, tokens);
+        mount_game_control_button(BTN_GAME3D_LEFT, &host, KeyCode::ArrowLeft, tokens);
     let ctrl_fwd: NodeId =
-        mount_game_control_button(BTN_GAME3D_FWD, &host, KeyCode::ArrowUp, true, tokens);
+        mount_game_control_button(BTN_GAME3D_FWD, &host, KeyCode::ArrowUp, tokens);
     let ctrl_rev: NodeId =
-        mount_game_control_button(BTN_GAME3D_REV, &host, KeyCode::ArrowDown, false, tokens);
+        mount_game_control_button(BTN_GAME3D_REV, &host, KeyCode::ArrowDown, tokens);
     let ctrl_right: NodeId =
-        mount_game_control_button(BTN_GAME3D_RIGHT, &host, KeyCode::ArrowRight, false, tokens);
+        mount_game_control_button(BTN_GAME3D_RIGHT, &host, KeyCode::ArrowRight, tokens);
     let mut sync_host_id: NodeId = NodeId::default();
     let main_card: NodeId = view! {
         EuvCard {
@@ -158,7 +158,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     EuvButton {
                         label: BTN_GAME3D_CAMERA.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_switch_cam
                     }
@@ -223,7 +223,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 EuvButton {
                     label: BTN_GAME3D_IMPORT_OBJ.to_string()
                     tokens: tokens
-                    secondary()
+                    outline()
                     sm()
                     on_click: on_import_obj
                 }

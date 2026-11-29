@@ -389,31 +389,56 @@ fn format_usize_fast(mut n: usize) -> String {
     out
 }
 
-/// Measures the natural horizontal width, line count, and mounts all syntax-highlighted line rows directly into an already-borrowed `SceneTree`.
+/// Computes the tight VS Code-style left line-number gutter width from total line count and code font size.
 ///
 /// # Arguments
 ///
-/// - `&mut SceneTree` - Mutable scene tree.
+/// - `usize` - Total number of lines in the code block.
+/// - `f32` - Monospace code font size in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Tight gutter column width in logical pixels.
+#[must_use]
+pub(crate) fn compute_code_gutter_width(line_count: usize, font_size: f32) -> f32 {
+    let mut n: usize = line_count.max(1);
+    let mut digits: usize = 0;
+    while n > 0 {
+        digits += 1;
+        n /= 10;
+    }
+    let num_font: f32 = (font_size - 1.0).max(10.5);
+    let char_w: f32 = num_font * 0.62;
+    ((digits as f32) * char_w + CODE_GUTTER_PAD_LEFT + CODE_GUTTER_PAD_RIGHT)
+        .ceil()
+        .max(CODE_GUTTER_MIN_WIDTH)
+}
+
+/// Measures natural content width and builds parallel VS Code-style split line-number gutter nodes and horizontally scrollable syntax-highlighted code row nodes inside `tree`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `&str` - Raw source code string.
 /// - `CodeLang` - Pre-resolved syntax highlighting language.
 /// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
 /// - `&[usize]` - 1-based highlighted line numbers.
-/// - `(bool, f32, TextSelectMode)` - Rendering options `(show_nums, code_font_size, text_select)`.
+/// - `(bool, f32, TextSelectMode)` - Tuple of `(show_nums, code_font_size, text_select)`.
 ///
 /// # Returns
 ///
-/// - `(f32, usize, Vec<NodeId>)` - Required natural content width in logical pixels, total line count, and mounted line row handles.
-pub(crate) fn build_code_line_nodes_in_tree(
+/// - `(f32, f32, usize, Vec<NodeId>, Vec<NodeId>)` - Tuple of `(natural_total_w, gutter_w, line_count, gutter_nodes, code_nodes)`.
+pub(crate) fn build_code_split_nodes_in_tree(
     tree: &mut SceneTree,
     code: &str,
     code_lang: CodeLang,
     eva: CodeThemePalette,
     highlight_lines: &[usize],
     opts: (bool, f32, TextSelectMode),
-) -> (f32, usize, Vec<NodeId>) {
+) -> (f32, f32, usize, Vec<NodeId>, Vec<NodeId>) {
     let (show_nums, code_font_size, _text_select): (bool, f32, TextSelectMode) = opts;
     let mono_cell_w: f32 = code_font_size * MONOSPACE_ADVANCE_RATIO;
-    let gutter_w: f32 = if show_nums { CODE_GUTTER_WIDTH } else { 0.0 };
+    let line_h: f32 = (code_font_size * 1.62).max(20.0);
     let has_highlights: bool = !highlight_lines.is_empty();
     let mut base_span_style: Style = Style::default();
     base_span_style.get_mut_layout().set_flex_shrink(0.0);
@@ -422,26 +447,24 @@ pub(crate) fn build_code_line_nodes_in_tree(
         .set_font_size(code_font_size)
         .set_family(FontFamily::Monospace)
         .set_overflow(TextOverflow::Clip);
-    let mut base_row_style: Style = Style::default();
-    base_row_style
+    let mut base_gutter_row_style: Style = Style::default().text_select(TextSelectMode::None);
+    base_gutter_row_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
-        .set_min_width(Length::Percent(100.0))
-        .set_min_height(Length::Px((code_font_size * 1.62).max(20.0)))
-        .set_padding(Edges::symmetric(1.0, SPACE_SM))
-        .set_align_items(AlignItems::Center);
-    base_row_style
-        .get_mut_paint()
-        .set_background(Some(COLOR_TRANSPARENT));
-    let mut gutter_row_style: Style = Style::default().text_select(TextSelectMode::None);
-    gutter_row_style
-        .get_mut_layout()
-        .set_flex_direction(FlexDirection::Row)
-        .set_width(Length::Px(CODE_GUTTER_WIDTH))
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(line_h))
         .set_flex_shrink(0.0)
-        .set_padding(Edges::new(0.0, SPACE_SM, 0.0, 0.0))
+        .set_padding(Edges::new(
+            0.0,
+            CODE_GUTTER_PAD_RIGHT,
+            0.0,
+            CODE_GUTTER_PAD_LEFT,
+        ))
         .set_justify_content(JustifyContent::End)
         .set_align_items(AlignItems::Center);
+    base_gutter_row_style
+        .get_mut_paint()
+        .set_background(Some(COLOR_TRANSPARENT));
     let mut base_gutter_text_style: Style = Style::default().text_select(TextSelectMode::None);
     base_gutter_text_style
         .get_mut_text()
@@ -453,13 +476,23 @@ pub(crate) fn build_code_line_nodes_in_tree(
     base_code_row_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
+        .set_min_width(Length::Percent(100.0))
+        .set_height(Length::Px(line_h))
         .set_flex_shrink(0.0)
         .set_align_items(AlignItems::Center);
+    base_code_row_style
+        .get_mut_paint()
+        .set_background(Some(COLOR_TRANSPARENT));
     let plain_fg: Color = eva.get_foreground();
     let line_hl_bg: Color = eva.get_line_highlight();
     let est_lines: usize = (code.len() / 32).clamp(1, 256);
     let mut max_cols: usize = 0;
-    let mut line_nodes: Vec<NodeId> = Vec::with_capacity(est_lines);
+    let mut gutter_nodes: Vec<NodeId> = if show_nums {
+        Vec::with_capacity(est_lines)
+    } else {
+        Vec::new()
+    };
+    let mut code_nodes: Vec<NodeId> = Vec::with_capacity(est_lines);
     let mut span_nodes: Vec<NodeId> = Vec::with_capacity(16);
     let mut line_no: usize = 0;
     for line_text in code.lines().chain(code.is_empty().then_some("")) {
@@ -537,19 +570,27 @@ pub(crate) fn build_code_line_nodes_in_tree(
                 ));
             }
         }
-        let mut row_style: Style = base_row_style;
-        if is_hl {
-            row_style.get_mut_paint().set_background(Some(line_hl_bg));
-        }
-        let line_row: NodeId = tree.create_node(NodeKind::View, row_style);
         let mut code_row_style: Style = base_code_row_style;
-        code_row_style
-            .get_mut_layout()
-            .set_padding(Edges::new(0.0, SPACE_MD, 0.0, indent_px));
+        if is_hl {
+            code_row_style
+                .get_mut_paint()
+                .set_background(Some(line_hl_bg));
+        }
+        code_row_style.get_mut_layout().set_padding(Edges::new(
+            0.0,
+            CODE_BODY_PAD_X,
+            0.0,
+            CODE_BODY_PAD_X + indent_px,
+        ));
         let code_row: NodeId = tree.create_node(NodeKind::View, code_row_style);
         tree.append_children(code_row, &span_nodes);
+        code_nodes.push(code_row);
         if show_nums {
-            let gutter_row: NodeId = tree.create_node(NodeKind::View, gutter_row_style);
+            let mut g_row_style: Style = base_gutter_row_style;
+            if is_hl {
+                g_row_style.get_mut_paint().set_background(Some(line_hl_bg));
+            }
+            let gutter_row: NodeId = tree.create_node(NodeKind::View, g_row_style);
             let mut num_style: Style = base_gutter_text_style;
             if is_hl {
                 num_style.get_mut_text().set_color(plain_fg);
@@ -557,54 +598,143 @@ pub(crate) fn build_code_line_nodes_in_tree(
             let gutter_text: NodeId =
                 tree.create_node(NodeKind::Text(format_usize_fast(line_no)), num_style);
             tree.append_child(gutter_row, gutter_text);
-            tree.append_children(line_row, &[gutter_row, code_row]);
-        } else {
-            tree.append_child(line_row, code_row);
+            gutter_nodes.push(gutter_row);
         }
-        line_nodes.push(line_row);
     }
-    let line_count: usize = line_nodes.len();
-    let natural_w: f32 = gutter_w + (max_cols as f32) * mono_cell_w + SPACE_MD * 2.0 + 24.0;
-    (natural_w, line_count, line_nodes)
+    let line_count: usize = code_nodes.len();
+    let gutter_w: f32 = if show_nums {
+        compute_code_gutter_width(line_count, code_font_size)
+    } else {
+        0.0
+    };
+    let natural_w: f32 = gutter_w
+        + (if show_nums { 1.0 } else { 0.0 })
+        + (max_cols as f32) * mono_cell_w
+        + CODE_BODY_PAD_X * 2.0;
+    (natural_w, gutter_w, line_count, gutter_nodes, code_nodes)
 }
 
-/// Measures the natural horizontal width, line count, and mounts all syntax-highlighted line rows for `EuvCodeBlock` inside a single `SceneTree` write borrow.
+/// Mounts the VS Code-style split code body (fixed sticky left line-number gutter + 1px divider + horizontally scrollable right code pane) into `tree`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `CodeThemePalette` - Resolved Eva palette.
+/// - `(f32, bool, TextSelectMode)` - Tuple of `(gutter_w, show_nums, select_mode)`.
+/// - `(Vec<NodeId>, Vec<NodeId>)` - Parallel `(gutter_nodes, code_nodes)` lists.
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId, NodeId)` - Mounted `(body_row, code_h_scroll, code_col)` handles.
+pub(crate) fn mount_code_split_body_in_tree(
+    tree: &mut SceneTree,
+    eva: CodeThemePalette,
+    opts: (f32, bool, TextSelectMode),
+    rows: (Vec<NodeId>, Vec<NodeId>),
+) -> (NodeId, NodeId, NodeId) {
+    let (gutter_w, show_nums, select_mode): (f32, bool, TextSelectMode) = opts;
+    let (gutter_nodes, code_nodes): (Vec<NodeId>, Vec<NodeId>) = rows;
+    let mut body_row_st: Style = Style::default();
+    body_row_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_width(Length::Percent(100.0))
+        .set_align_items(AlignItems::Stretch);
+    let body_row: NodeId = tree.create_view(body_row_st);
+    let mut code_h_st: Style = Style::default().text_select(select_mode);
+    code_h_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_flex_grow(1.0)
+        .set_flex_shrink(1.0)
+        .set_min_width(Length::Px(0.0))
+        .set_align_items(AlignItems::Start)
+        .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0));
+    let code_h_scroll: NodeId = tree.create_scroll_view(code_h_st);
+    let mut code_col_st: Style = Style::default().text_select(select_mode);
+    code_col_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_min_width(Length::Percent(100.0))
+        .set_flex_shrink(0.0)
+        .set_row_gap(CODE_LINE_GAP)
+        .set_column_gap(0.0);
+    let code_col: NodeId = tree.create_view(code_col_st);
+    if !code_nodes.is_empty() {
+        tree.append_children(code_col, &code_nodes);
+    }
+    tree.append_child(code_h_scroll, code_col);
+    if show_nums && !gutter_nodes.is_empty() {
+        let mut gutter_col_st: Style = Style::default().text_select(TextSelectMode::None);
+        gutter_col_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Px(gutter_w))
+            .set_flex_shrink(0.0)
+            .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0))
+            .set_row_gap(CODE_LINE_GAP)
+            .set_column_gap(0.0);
+        gutter_col_st
+            .get_mut_paint()
+            .set_background(Some(eva.get_background()));
+        let gutter_col: NodeId = tree.create_view(gutter_col_st);
+        tree.append_children(gutter_col, &gutter_nodes);
+        let mut div_st: Style = Style::default().text_select(TextSelectMode::None);
+        div_st
+            .get_mut_layout()
+            .set_width(Length::Px(1.0))
+            .set_flex_shrink(0.0);
+        div_st
+            .get_mut_paint()
+            .set_background(Some(eva.get_border().with_alpha(140)));
+        let gutter_div: NodeId = tree.create_view(div_st);
+        tree.append_children(body_row, &[gutter_col, gutter_div, code_h_scroll]);
+    } else {
+        tree.append_child(body_row, code_h_scroll);
+    }
+    (body_row, code_h_scroll, code_col)
+}
+
+/// Builds and mounts a complete VS Code-style split code body (sticky left gutter + horizontally scrollable right code pane) inside the current ambient `Context`.
 ///
 /// # Arguments
 ///
 /// - `&str` - Raw source code string.
 /// - `CodeLang` - Pre-resolved syntax highlighting language.
 /// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
-/// - `bool` - Whether the line-number gutter is visible.
 /// - `&[usize]` - 1-based highlighted line numbers.
-/// - `f32` - Monospace font size in logical pixels.
-/// - `TextSelectMode` - Active text selection and copy mode for code lines.
+/// - `(bool, f32, TextSelectMode)` - Tuple of `(show_nums, code_font_size, text_select)`.
 ///
 /// # Returns
 ///
-/// - `(f32, usize, Vec<NodeId>)` - Required natural content width in logical pixels, total line count, and mounted line row handles.
-pub(crate) fn build_code_line_nodes(
+/// - `(NodeId, NodeId)` - Mounted `(body_row, code_col)` handles.
+pub(crate) fn mount_code_split_body(
     code: &str,
     code_lang: CodeLang,
     eva: CodeThemePalette,
-    show_nums: bool,
     highlight_lines: &[usize],
-    code_font_size: f32,
-    text_select: TextSelectMode,
-) -> (f32, usize, Vec<NodeId>) {
+    opts: (bool, f32, TextSelectMode),
+) -> (NodeId, NodeId) {
+    let (show_nums, _code_font_size, text_select): (bool, f32, TextSelectMode) = opts;
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            build_code_line_nodes_in_tree(
+            let (_, gutter_w, _, gutter_nodes, code_nodes): (
+                f32,
+                f32,
+                usize,
+                Vec<NodeId>,
+                Vec<NodeId>,
+            ) = build_code_split_nodes_in_tree(tree, code, code_lang, eva, highlight_lines, opts);
+            let (body_row, _, code_col): (NodeId, NodeId, NodeId) = mount_code_split_body_in_tree(
                 tree,
-                code,
-                code_lang,
                 eva,
-                highlight_lines,
-                (show_nums, code_font_size, text_select),
-            )
+                (gutter_w, show_nums, text_select),
+                (gutter_nodes, code_nodes),
+            );
+            (body_row, code_col)
         },
-        (0.0, 0, Vec::new()),
+        (NodeId::default(), NodeId::default()),
     )
 }
 
@@ -2019,15 +2149,20 @@ fn parse_markdown_inlines_depth(
                             let keep_len: usize = plain_buf.len() - scheme_word.len();
                             if plain_buf.is_char_boundary(keep_len) {
                                 let prefix_orig: String = plain_buf.split_off(keep_len);
-                                flush_plain(&mut plain_buf, &mut out);
-                                let mut full_url: String =
+                                let mut raw_url: String =
                                     String::with_capacity(prefix_orig.len() + url_end);
-                                full_url.push_str(&prefix_orig);
-                                full_url.push_str(&rest[..url_end]);
-                                out.push(EuvMarkdownInline::Link {
-                                    label: full_url.clone(),
-                                    url: full_url,
-                                });
+                                raw_url.push_str(&prefix_orig);
+                                raw_url.push_str(&rest[..url_end]);
+                                let decoded_url: String = decode_html_entities_str(&raw_url);
+                                if decoded_url.contains('<') || decoded_url.contains('>') {
+                                    plain_buf.push_str(&decoded_url);
+                                } else {
+                                    flush_plain(&mut plain_buf, &mut out);
+                                    out.push(EuvMarkdownInline::Link {
+                                        label: decoded_url.clone(),
+                                        url: decoded_url,
+                                    });
+                                }
                                 advanced = url_end;
                             }
                         }
@@ -2049,6 +2184,12 @@ fn parse_markdown_inlines_depth(
                         plain_buf.push_str(glyph);
                         advanced = 2 + end;
                     }
+                }
+            }
+            MD_BYTE_AMP => {
+                if let Some((decoded_ch, consumed)) = decode_html_entity_at(rest) {
+                    plain_buf.push(decoded_ch);
+                    advanced = consumed;
                 }
             }
             _ => {}
@@ -2647,7 +2788,99 @@ fn is_horizontal_rule(trimmed: &str) -> bool {
     count >= 3
 }
 
-/// Parses a VuePress/container callout opening line (`::: tip`, `::: warning`, etc.).
+/// Parses a single named or numeric HTML character entity at the start of `rest` (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&apos;`, `&nbsp;`, `&#39;`, `&#x27;`, etc.).
+///
+/// # Arguments
+///
+/// - `&str` - Input slice starting at `'&'`.
+///
+/// # Returns
+///
+/// - `Option<(char, usize)>` - Decoded Unicode scalar and total bytes consumed including `'&'` and `';'`.
+fn decode_html_entity_at(rest: &str) -> Option<(char, usize)> {
+    let after_amp: &str = rest.strip_prefix('&')?;
+    let semi_pos: usize = after_amp.find(';')?;
+    if semi_pos == 0 || semi_pos > 10 {
+        return None;
+    }
+    let body: &str = &after_amp[..semi_pos];
+    let ch: char = if let Some(num) = body.strip_prefix('#') {
+        let code: u32 = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+            if hex.is_empty() || hex.len() > 6 {
+                return None;
+            }
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            if num.is_empty() || num.len() > 7 {
+                return None;
+            }
+            num.parse::<u32>().ok()?
+        };
+        if code == 0 {
+            return None;
+        }
+        char::from_u32(code)?
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_LT) {
+        '<'
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_GT) {
+        '>'
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_AMP) {
+        '&'
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_QUOT) {
+        '"'
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_APOS) {
+        '\''
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_NBSP) {
+        ' '
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_COPY) {
+        '©'
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_MDASH) {
+        '—'
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_NDASH) {
+        '–'
+    } else if body.eq_ignore_ascii_case(MD_HTML_ENTITY_HELLIP) {
+        '…'
+    } else {
+        return None;
+    };
+    Some((ch, 1 + semi_pos + 1))
+}
+
+/// Decodes all recognized HTML character entities inside a non-code Markdown prose or URL slice.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 string.
+///
+/// # Returns
+///
+/// - `String` - String with recognized HTML entities decoded.
+pub(crate) fn decode_html_entities_str(input: &str) -> String {
+    if !input.as_bytes().contains(&MD_BYTE_AMP) {
+        return input.to_string();
+    }
+    let mut out: String = String::with_capacity(input.len());
+    let mut pos: usize = 0;
+    let bytes: &[u8] = input.as_bytes();
+    while pos < bytes.len() {
+        if bytes[pos] == MD_BYTE_AMP
+            && let Some((ch, consumed)) = decode_html_entity_at(&input[pos..])
+        {
+            out.push(ch);
+            pos += consumed;
+            continue;
+        }
+        if let Some(ch) = input[pos..].chars().next() {
+            out.push(ch);
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Parses a VuePress/VitePress container callout opening line (`::: tip`, `::: warning Custom Title`, `::: info`, etc.).
 ///
 /// # Arguments
 ///
@@ -2655,28 +2888,36 @@ fn is_horizontal_rule(trimmed: &str) -> bool {
 ///
 /// # Returns
 ///
-/// - `Option<EuvMarkdownAlertKind>` - Matching alert kind if this opens a container callout.
-fn parse_container_callout_open(trimmed: &str) -> Option<EuvMarkdownAlertKind> {
+/// - `Option<(EuvMarkdownAlertKind, Option<String>)>` - Matching alert kind and optional custom title if this opens a container callout.
+fn parse_container_callout_open(trimmed: &str) -> Option<(EuvMarkdownAlertKind, Option<String>)> {
     let after: &str = trimmed.strip_prefix(MD_CALLOUT_FENCE)?.trim();
     if after.is_empty() {
         return None;
     }
     let kw: &str = after.split_whitespace().next()?;
-    if kw.eq_ignore_ascii_case(MD_CALLOUT_NOTE) {
-        Some(EuvMarkdownAlertKind::Note)
-    } else if kw.eq_ignore_ascii_case(MD_CALLOUT_TIP) {
-        Some(EuvMarkdownAlertKind::Tip)
-    } else if kw.eq_ignore_ascii_case(MD_CALLOUT_IMPORTANT) {
-        Some(EuvMarkdownAlertKind::Important)
-    } else if kw.eq_ignore_ascii_case(MD_CALLOUT_WARNING) {
-        Some(EuvMarkdownAlertKind::Warning)
-    } else if kw.eq_ignore_ascii_case(MD_CALLOUT_DANGER)
-        || kw.eq_ignore_ascii_case(MD_CALLOUT_CAUTION)
-    {
-        Some(EuvMarkdownAlertKind::Caution)
+    let rest_title: &str = after[kw.len()..].trim();
+    let title: Option<String> = if rest_title.is_empty() {
+        None
     } else {
-        Some(EuvMarkdownAlertKind::Note)
-    }
+        Some(rest_title.to_string())
+    };
+    let kind: EuvMarkdownAlertKind =
+        if kw.eq_ignore_ascii_case(MD_CALLOUT_NOTE) || kw.eq_ignore_ascii_case(MD_CALLOUT_INFO) {
+            EuvMarkdownAlertKind::Note
+        } else if kw.eq_ignore_ascii_case(MD_CALLOUT_TIP) {
+            EuvMarkdownAlertKind::Tip
+        } else if kw.eq_ignore_ascii_case(MD_CALLOUT_IMPORTANT) {
+            EuvMarkdownAlertKind::Important
+        } else if kw.eq_ignore_ascii_case(MD_CALLOUT_WARNING) {
+            EuvMarkdownAlertKind::Warning
+        } else if kw.eq_ignore_ascii_case(MD_CALLOUT_DANGER)
+            || kw.eq_ignore_ascii_case(MD_CALLOUT_CAUTION)
+        {
+            EuvMarkdownAlertKind::Caution
+        } else {
+            EuvMarkdownAlertKind::Note
+        };
+    Some((kind, title))
 }
 
 /// Checks whether a container callout line opens a collapsible `::: details [Title]` disclosure block.
@@ -2768,6 +3009,72 @@ fn is_paragraph_terminator(body_lines: &[&str], idx: usize) -> bool {
         || (idx + 1 < body_lines.len() && body_lines[idx + 1].trim_start().starts_with(": "))
 }
 
+/// Counts leading indentation width of `raw` in spaces (treating one `\t` as 4 spaces).
+///
+/// # Arguments
+///
+/// - `&str` - Raw input line.
+///
+/// # Returns
+///
+/// - `usize` - Leading indentation width in spaces.
+fn count_leading_indent(raw: &str) -> usize {
+    let mut cols: usize = 0;
+    for b in raw.bytes() {
+        if b == CODE_BYTE_SPACE {
+            cols += 1;
+        } else if b == b'\t' {
+            cols += 4;
+        } else {
+            break;
+        }
+    }
+    cols
+}
+
+/// Strips up to `max_cols` columns of leading spaces (or one leading tab) from `raw`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw input line.
+/// - `usize` - Maximum leading space columns to strip.
+///
+/// # Returns
+///
+/// - `&str` - Dedented line slice.
+fn strip_leading_indent(raw: &str, max_cols: usize) -> &str {
+    if max_cols == 0 {
+        return raw;
+    }
+    if let Some(after_tab) = raw.strip_prefix('\t') {
+        return after_tab;
+    }
+    let bytes: &[u8] = raw.as_bytes();
+    let mut pos: usize = 0;
+    while pos < bytes.len() && pos < max_cols && bytes[pos] == CODE_BYTE_SPACE {
+        pos += 1;
+    }
+    &raw[pos..]
+}
+
+/// Recursively parses nested Markdown lines into child `EuvMarkdownBlock` nodes bounded by `MD_MAX_BLOCK_NEST_DEPTH`.
+///
+/// # Arguments
+///
+/// - `&[String]` - Raw inner container lines.
+/// - `usize` - Current recursion depth.
+///
+/// # Returns
+///
+/// - `Vec<EuvMarkdownBlock>` - Parsed child blocks (empty if `depth >= MD_MAX_BLOCK_NEST_DEPTH` or input has no content).
+fn parse_nested_markdown_blocks(lines: &[String], depth: usize) -> Vec<EuvMarkdownBlock> {
+    if depth >= MD_MAX_BLOCK_NEST_DEPTH || lines.iter().all(|l: &String| l.trim().is_empty()) {
+        return Vec::new();
+    }
+    let joined: String = lines.join("\n");
+    parse_markdown_blocks_depth(&joined, depth + 1)
+}
+
 /// Parses a complete GitHub-Flavored & Extended Markdown document into structured `EuvMarkdownBlock` nodes.
 ///
 /// # Arguments
@@ -2779,6 +3086,21 @@ fn is_paragraph_terminator(body_lines: &[&str], idx: usize) -> bool {
 /// - `Vec<EuvMarkdownBlock>` - Ordered block-level Markdown AST.
 #[must_use]
 pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
+    parse_markdown_blocks_depth(source, 0)
+}
+
+/// Parses Markdown blocks recursively with explicit container nesting `depth` bounded by `MD_MAX_BLOCK_NEST_DEPTH`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw Markdown source text.
+/// - `usize` - Current block recursion depth (`0` at document root).
+///
+/// # Returns
+///
+/// - `Vec<EuvMarkdownBlock>` - Ordered block-level Markdown AST.
+#[must_use]
+pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<EuvMarkdownBlock> {
     let raw_lines: Vec<&str> = source.lines().collect();
     let mut refs: HashMap<String, String> = HashMap::new();
     let mut footnotes: Vec<EuvMarkdownFootnote> = Vec::new();
@@ -2862,6 +3184,7 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
             continue;
         }
         if let Some((fb, fl, info)) = parse_code_fence_open(trimmed) {
+            let fence_indent: usize = count_leading_indent(raw);
             let (lang, title, highlight_lines): (String, Option<String>, Vec<usize>) =
                 parse_code_fence_info(info);
             idx += 1;
@@ -2869,7 +3192,15 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
             while idx < total && !is_code_fence_close(body_lines[idx].trim(), fb, fl) {
                 idx += 1;
             }
-            let joined: String = body_lines[code_start..idx].join("\n");
+            let joined: String = if fence_indent > 0 {
+                body_lines[code_start..idx]
+                    .iter()
+                    .map(|l: &&str| strip_leading_indent(l, fence_indent))
+                    .collect::<Vec<&str>>()
+                    .join("\n")
+            } else {
+                body_lines[code_start..idx].join("\n")
+            };
             if idx < total {
                 idx += 1;
             }
@@ -2954,37 +3285,91 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
         if let Some(details_summary) = parse_container_details_open(trimmed) {
             idx += 1;
             let mut body: Vec<String> = Vec::new();
-            while idx < total && body_lines[idx].trim() != MD_CALLOUT_FENCE {
-                body.push(body_lines[idx].to_string());
+            let mut in_fence: Option<(u8, usize)> = None;
+            let mut container_depth: usize = 1;
+            while idx < total {
+                let line_raw: &str = body_lines[idx];
+                let lt: &str = line_raw.trim();
+                if let Some((fb, fl)) = in_fence {
+                    if is_code_fence_close(lt, fb, fl) {
+                        in_fence = None;
+                    }
+                    body.push(line_raw.to_string());
+                    idx += 1;
+                    continue;
+                }
+                if let Some((fb, fl, _)) = parse_code_fence_open(lt) {
+                    in_fence = Some((fb, fl));
+                    body.push(line_raw.to_string());
+                    idx += 1;
+                    continue;
+                }
+                if lt == MD_CALLOUT_FENCE {
+                    container_depth = container_depth.saturating_sub(1);
+                    if container_depth == 0 {
+                        idx += 1;
+                        break;
+                    }
+                } else if parse_container_details_open(lt).is_some()
+                    || parse_container_callout_open(lt).is_some()
+                {
+                    container_depth += 1;
+                }
+                body.push(line_raw.to_string());
                 idx += 1;
             }
-            if idx < total {
-                idx += 1;
-            }
+            let children: Vec<EuvMarkdownBlock> = parse_nested_markdown_blocks(&body, depth);
             blocks.push(EuvMarkdownBlock::Details {
                 summary: details_summary,
                 open: false,
                 body,
+                children,
             });
             continue;
         }
-        if let Some(callout_kind) = parse_container_callout_open(trimmed) {
+        if let Some((callout_kind, callout_title)) = parse_container_callout_open(trimmed) {
             idx += 1;
             let mut c_lines: Vec<String> = Vec::new();
-            while idx < total && body_lines[idx].trim() != MD_CALLOUT_FENCE {
-                let lt: &str = body_lines[idx].trim();
-                if !lt.is_empty() {
-                    c_lines.push(lt.to_string());
+            let mut in_fence: Option<(u8, usize)> = None;
+            let mut container_depth: usize = 1;
+            while idx < total {
+                let line_raw: &str = body_lines[idx];
+                let lt: &str = line_raw.trim();
+                if let Some((fb, fl)) = in_fence {
+                    if is_code_fence_close(lt, fb, fl) {
+                        in_fence = None;
+                    }
+                    c_lines.push(line_raw.to_string());
+                    idx += 1;
+                    continue;
                 }
+                if let Some((fb, fl, _)) = parse_code_fence_open(lt) {
+                    in_fence = Some((fb, fl));
+                    c_lines.push(line_raw.to_string());
+                    idx += 1;
+                    continue;
+                }
+                if lt == MD_CALLOUT_FENCE {
+                    container_depth = container_depth.saturating_sub(1);
+                    if container_depth == 0 {
+                        idx += 1;
+                        break;
+                    }
+                } else if parse_container_details_open(lt).is_some()
+                    || parse_container_callout_open(lt).is_some()
+                {
+                    container_depth += 1;
+                }
+                c_lines.push(line_raw.to_string());
                 idx += 1;
             }
-            if idx < total {
-                idx += 1;
-            }
+            let children: Vec<EuvMarkdownBlock> = parse_nested_markdown_blocks(&c_lines, depth);
             blocks.push(EuvMarkdownBlock::Quote {
                 kind: callout_kind,
-                depth: 1,
+                title: callout_title,
+                depth: depth + 1,
                 lines: c_lines,
+                children,
             });
             continue;
         }
@@ -3009,11 +3394,14 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
                         if !before_close.trim().is_empty() {
                             body.push(before_close.trim().to_string());
                         }
+                        let children: Vec<EuvMarkdownBlock> =
+                            parse_nested_markdown_blocks(&body, depth);
                         idx += 1;
                         blocks.push(EuvMarkdownBlock::Details {
                             summary,
                             open: starts_open,
                             body,
+                            children,
                         });
                         continue;
                     }
@@ -3025,8 +3413,28 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
                 }
             }
             idx += 1;
-            while idx < total && !body_lines[idx].trim().starts_with(MD_DETAILS_CLOSE_TAG) {
-                let lt: &str = body_lines[idx].trim();
+            let mut in_fence: Option<(u8, usize)> = None;
+            while idx < total {
+                let line_raw: &str = body_lines[idx];
+                let lt: &str = line_raw.trim();
+                if let Some((fb, fl)) = in_fence {
+                    if is_code_fence_close(lt, fb, fl) {
+                        in_fence = None;
+                    }
+                    body.push(line_raw.to_string());
+                    idx += 1;
+                    continue;
+                }
+                if let Some((fb, fl, _)) = parse_code_fence_open(lt) {
+                    in_fence = Some((fb, fl));
+                    body.push(line_raw.to_string());
+                    idx += 1;
+                    continue;
+                }
+                if lt.starts_with(MD_DETAILS_CLOSE_TAG) {
+                    idx += 1;
+                    break;
+                }
                 if let Some(after) = lt.strip_prefix(MD_SUMMARY_OPEN_TAG) {
                     summary = after
                         .strip_suffix(MD_SUMMARY_CLOSE_TAG)
@@ -3034,17 +3442,16 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
                         .trim()
                         .to_string();
                 } else {
-                    body.push(body_lines[idx].to_string());
+                    body.push(line_raw.to_string());
                 }
                 idx += 1;
             }
-            if idx < total {
-                idx += 1;
-            }
+            let children: Vec<EuvMarkdownBlock> = parse_nested_markdown_blocks(&body, depth);
             blocks.push(EuvMarkdownBlock::Details {
                 summary,
                 open: starts_open,
                 body,
+                children,
             });
             continue;
         }
@@ -3072,21 +3479,21 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
         }
         if trimmed.starts_with('>') {
             let mut q_lines: Vec<String> = Vec::new();
-            while idx < total && body_lines[idx].trim().starts_with('>') {
-                let inner: &str = body_lines[idx]
-                    .trim()
-                    .strip_prefix('>')
-                    .unwrap_or("")
-                    .trim_start();
-                q_lines.push(inner.to_string());
+            while idx < total && body_lines[idx].trim_start().starts_with('>') {
+                let after_gt: &str = body_lines[idx].trim_start().strip_prefix('>').unwrap_or("");
+                let stripped: &str = after_gt.strip_prefix(' ').unwrap_or(after_gt);
+                q_lines.push(stripped.to_string());
                 idx += 1;
             }
             let (kind, clean_lines): (EuvMarkdownAlertKind, Vec<String>) =
                 classify_quote_alert(q_lines);
+            let children: Vec<EuvMarkdownBlock> = parse_nested_markdown_blocks(&clean_lines, depth);
             blocks.push(EuvMarkdownBlock::Quote {
                 kind,
-                depth: 1,
+                title: None,
+                depth: depth + 1,
                 lines: clean_lines,
+                children,
             });
             continue;
         }
@@ -3121,9 +3528,74 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
                 {
                     items.push(item);
                     idx += 1;
-                } else {
-                    break;
+                    continue;
                 }
+                let mut probe: usize = idx;
+                while probe < total && body_lines[probe].trim().is_empty() {
+                    probe += 1;
+                }
+                if probe < total {
+                    let probe_raw: &str = body_lines[probe];
+                    if let Some((item_ord, _, item)) = parse_list_line(probe_raw)
+                        && (item_ord == ordered || item.get_depth() > 0)
+                    {
+                        items.push(item);
+                        idx = probe + 1;
+                        continue;
+                    }
+                    let cont_indent: usize = count_leading_indent(probe_raw);
+                    if cont_indent >= 2 && !is_list_line(probe_raw) {
+                        let base_indent: usize = cont_indent.min(4);
+                        let mut cont_lines: Vec<String> = Vec::new();
+                        let mut in_fence: Option<(u8, usize)> = None;
+                        idx = probe;
+                        while idx < total {
+                            let lr: &str = body_lines[idx];
+                            let lt: &str = lr.trim();
+                            if let Some((fb, fl)) = in_fence {
+                                if is_code_fence_close(lt, fb, fl) {
+                                    in_fence = None;
+                                }
+                                cont_lines.push(strip_leading_indent(lr, base_indent).to_string());
+                                idx += 1;
+                                continue;
+                            }
+                            if lt.is_empty() {
+                                let mut next_nb: usize = idx + 1;
+                                while next_nb < total && body_lines[next_nb].trim().is_empty() {
+                                    next_nb += 1;
+                                }
+                                if next_nb < total
+                                    && count_leading_indent(body_lines[next_nb]) >= 2
+                                    && !is_list_line(body_lines[next_nb])
+                                {
+                                    cont_lines.push(String::new());
+                                    idx += 1;
+                                    continue;
+                                }
+                                break;
+                            }
+                            if count_leading_indent(lr) < 2 || is_list_line(lr) {
+                                break;
+                            }
+                            let dedented: &str = strip_leading_indent(lr, base_indent);
+                            if let Some((fb, fl, _)) = parse_code_fence_open(dedented.trim()) {
+                                in_fence = Some((fb, fl));
+                            }
+                            cont_lines.push(dedented.to_string());
+                            idx += 1;
+                        }
+                        if !cont_lines.is_empty()
+                            && let Some(last_item) = items.last_mut()
+                        {
+                            let parsed_kids: Vec<EuvMarkdownBlock> =
+                                parse_nested_markdown_blocks(&cont_lines, depth);
+                            last_item.get_mut_children().extend(parsed_kids);
+                        }
+                        continue;
+                    }
+                }
+                break;
             }
             blocks.push(EuvMarkdownBlock::List {
                 ordered,
@@ -3638,4 +4110,878 @@ pub(crate) fn compute_markdown_table_column_widths(
         total += col_w;
     }
     (widths, total)
+}
+
+/// Clamps an interactive image lightbox zoom factor strictly within `[MD_LIGHTBOX_MIN_ZOOM, MD_LIGHTBOX_MAX_ZOOM]`.
+///
+/// # Arguments
+///
+/// - `f32` - Candidate zoom scale factor.
+///
+/// # Returns
+///
+/// - `f32` - Finite zoom factor clamped to `[0.5, 4.0]`.
+#[must_use]
+pub(crate) fn clamp_lightbox_zoom(zoom: f32) -> f32 {
+    if !zoom.is_finite() {
+        return 1.0;
+    }
+    zoom.clamp(MD_LIGHTBOX_MIN_ZOOM, MD_LIGHTBOX_MAX_ZOOM)
+}
+
+/// Computes the fitted `1.0x` display size for an image inside the full-viewport lightbox stage within `90%` width and `82%` height preserving natural aspect ratio.
+///
+/// # Arguments
+///
+/// - `u32` - Natural decoded image width in pixels.
+/// - `u32` - Natural decoded image height in pixels.
+/// - `Size` - Active logical viewport size.
+/// - `SafeAreaInsets` - Active safe-area insets.
+///
+/// # Returns
+///
+/// - `(f32, f32)` - Fitted `(width, height)` in logical pixels at `1.0x` zoom.
+#[must_use]
+pub(crate) fn compute_lightbox_fit_size(
+    nat_w: u32,
+    nat_h: u32,
+    vp: Size,
+    safe: SafeAreaInsets,
+) -> (f32, f32) {
+    let safe_w: f32 = (vp.get_width() - safe.get_left() - safe.get_right()).max(160.0);
+    let safe_h: f32 = (vp.get_height() - safe.get_top() - safe.get_bottom()).max(160.0);
+    let avail_w: f32 = (safe_w * MD_LIGHTBOX_FIT_WIDTH_RATIO).max(1.0);
+    let avail_h: f32 = (safe_h * MD_LIGHTBOX_FIT_HEIGHT_RATIO).max(1.0);
+    let nw: f32 = nat_w.max(1) as f32;
+    let nh: f32 = nat_h.max(1) as f32;
+    let scale: f32 = (avail_w / nw).min(avail_h / nh).min(1.0);
+    ((nw * scale).max(1.0), (nh * scale).max(1.0))
+}
+
+/// Clamps lightbox drag-pan translation so zoomed images remain cleanly inspectable and can never be dragged offscreen.
+///
+/// # Arguments
+///
+/// - `Point` - Candidate pan offset in logical pixels.
+/// - `(f32, f32)` - Fitted `1.0x` image `(width, height)` in logical pixels.
+/// - `f32` - Active zoom factor.
+/// - `Size` - Active logical viewport size.
+///
+/// # Returns
+///
+/// - `Point` - Clamped pan translation (`(0, 0)` whenever `zoom <= 1.0`).
+#[must_use]
+pub(crate) fn clamp_lightbox_pan(pan: Point, fit_size: (f32, f32), zoom: f32, vp: Size) -> Point {
+    let z: f32 = clamp_lightbox_zoom(zoom);
+    if z <= 1.001 || !pan.get_x().is_finite() || !pan.get_y().is_finite() {
+        return Point::default();
+    }
+    let disp_w: f32 = fit_size.0 * z;
+    let disp_h: f32 = fit_size.1 * z;
+    let vp_w: f32 = vp.get_width().max(1.0);
+    let vp_h: f32 = vp.get_height().max(1.0);
+    let max_x: f32 = if disp_w > vp_w {
+        (disp_w - vp_w) * 0.5 + 32.0
+    } else {
+        ((disp_w - fit_size.0) * 0.5)
+            .min((vp_w - disp_w) * 0.5)
+            .max(0.0)
+    };
+    let max_y: f32 = if disp_h > vp_h {
+        (disp_h - vp_h) * 0.5 + 32.0
+    } else {
+        ((disp_h - fit_size.1) * 0.5)
+            .min((vp_h - disp_h) * 0.5)
+            .max(0.0)
+    };
+    Point::new(
+        pan.get_x().clamp(-max_x, max_x),
+        pan.get_y().clamp(-max_y, max_y),
+    )
+}
+
+/// Formats a lightbox zoom factor as a clean integer percentage readout (for example `"100%"`, `"200%"`).
+///
+/// # Arguments
+///
+/// - `f32` - Active zoom factor.
+///
+/// # Returns
+///
+/// - `String` - Formatted percentage string.
+#[must_use]
+pub(crate) fn format_lightbox_zoom_pct(zoom: f32) -> String {
+    let pct: u32 = (clamp_lightbox_zoom(zoom) * 100.0).round().max(1.0) as u32;
+    format!("{pct}%")
+}
+
+/// Paints a crisp centered vector minus (`-`) glyph inside `bounds`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical icon bounds.
+/// - `&mut DisplayList` - Destination vector command list.
+/// - `Color` - Foreground stroke color.
+pub(crate) fn paint_lightbox_minus_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let w: f32 = bounds.get_width().max(6.0);
+    let h: f32 = bounds.get_height().max(6.0);
+    let side: f32 = w.min(h);
+    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
+    let sw: f32 = (side * 0.12).clamp(1.4, 2.2);
+    let cy: f32 = oy + side * 0.5;
+    dl.push(DrawCommand::Line {
+        from: Point::new(ox + side * 0.22, cy),
+        to: Point::new(ox + side * 0.78, cy),
+        color,
+        width: sw,
+    });
+}
+
+/// Paints a crisp centered vector plus (`+`) glyph inside `bounds`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical icon bounds.
+/// - `&mut DisplayList` - Destination vector command list.
+/// - `Color` - Foreground stroke color.
+pub(crate) fn paint_lightbox_plus_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    paint_lightbox_minus_icon(bounds, dl, color);
+    let w: f32 = bounds.get_width().max(6.0);
+    let h: f32 = bounds.get_height().max(6.0);
+    let side: f32 = w.min(h);
+    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
+    let sw: f32 = (side * 0.12).clamp(1.4, 2.2);
+    let cx: f32 = ox + side * 0.5;
+    dl.push(DrawCommand::Line {
+        from: Point::new(cx, oy + side * 0.22),
+        to: Point::new(cx, oy + side * 0.78),
+        color,
+        width: sw,
+    });
+}
+
+/// Creates a lightweight initially hidden full-viewport `NodeKind::Portal` reserved for `EuvMarkdown` image lightbox previews.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted hidden portal node handle.
+pub(crate) fn create_image_lightbox_portal(tree: &mut SceneTree) -> NodeId {
+    let mut portal_st: Style = Style::default();
+    portal_st
+        .get_mut_layout()
+        .set_display(Display::None)
+        .set_flex_direction(FlexDirection::Column)
+        .set_position(Position::Fixed)
+        .set_top(Some(0.0))
+        .set_right(Some(0.0))
+        .set_bottom(Some(0.0))
+        .set_left(Some(0.0))
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Percent(100.0))
+        .set_padding(Edges::all(0.0))
+        .set_margin(Edges::all(0.0))
+        .set_justify_content(JustifyContent::Center)
+        .set_align_items(AlignItems::Center)
+        .set_overflow(Overflow::Hidden)
+        .set_z_index(Z_INDEX_MODAL);
+    portal_st
+        .get_mut_paint()
+        .set_background(Some(
+            Color::hex(MD_LIGHTBOX_SCRIM_RGB).with_alpha(MD_LIGHTBOX_SCRIM_ALPHA),
+        ))
+        .set_border(Border::default())
+        .set_radius(CornerRadius::all(0.0))
+        .set_opacity(0.0)
+        .set_pointer_events(PointerEvents::None)
+        .set_stop_scroll_propagation(true)
+        .set_stop_event_propagation(true);
+    let portal_id: NodeId = tree.create_portal(portal_st);
+    if let Some(node) = tree.get_node_mut(portal_id) {
+        node.get_mut_interaction().set_focusable(true);
+        *node.get_mut_a11y() = Some(A11yProps::new(
+            A11yRole::Dialog,
+            MD_LIGHTBOX_A11Y_PREVIEW.to_string(),
+        ));
+    }
+    portal_id
+}
+
+/// Builds a compact circular high-contrast icon button for the floating image lightbox toolbar.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable scene tree.
+/// - `&str` - Accessible button label.
+/// - `CanvasDrawCallback` - Vector icon draw callback.
+/// - `UiEventHandler` - Click handler.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted toolbar button handle.
+fn build_lightbox_icon_btn(
+    tree: &mut SceneTree,
+    a11y_label: &str,
+    painter: CanvasDrawCallback,
+    on_click: UiEventHandler,
+) -> NodeId {
+    let mut btn_st: Style = Style::default();
+    btn_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_width(Length::Px(MD_LIGHTBOX_BTN_SIZE))
+        .set_height(Length::Px(MD_LIGHTBOX_BTN_SIZE))
+        .set_flex_shrink(0.0)
+        .set_justify_content(JustifyContent::Center)
+        .set_align_items(AlignItems::Center)
+        .set_overflow(Overflow::Hidden);
+    btn_st
+        .get_mut_paint()
+        .set_background(Some(Color::hex(MD_LIGHTBOX_BTN_BG)))
+        .set_border(Border::new(
+            1.0,
+            Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
+        ))
+        .set_radius(CornerRadius::all(RADIUS_PILL))
+        .set_cursor(CursorIcon::Pointer)
+        .set_stop_event_propagation(true);
+    let btn_id: NodeId = tree.create_view(btn_st);
+    if let Some(node) = tree.get_node_mut(btn_id) {
+        node.get_mut_handlers().set_on_click(Some(on_click));
+        node.get_mut_interaction().set_focusable(true);
+        *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Button, a11y_label.to_string()));
+    }
+    let mut icon_st: Style = Style::default();
+    icon_st
+        .get_mut_layout()
+        .set_width(Length::Px(MD_LIGHTBOX_ICON_SIZE))
+        .set_height(Length::Px(MD_LIGHTBOX_ICON_SIZE));
+    let icon_id: NodeId =
+        tree.create_canvas_with_caching(icon_st, CanvasCaching::RetainedStatic, painter);
+    tree.append_child(btn_id, icon_id);
+    btn_id
+}
+
+/// Lazily wires click-to-preview interactive lightbox behavior onto a rendered Markdown `NodeKind::Image`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable scene tree.
+/// - `Context` - Live application context captured during render (safe for async image load callbacks).
+/// - `NodeId` - Clickable rendered image node handle.
+/// - `NodeId` - Associated hidden lightbox `NodeKind::Portal` handle.
+/// - `Rc<RefCell<Option<ImageBuffer>>>` - Shared decoded RGBA8 buffer slot.
+/// - `(String, ThemeTokens)` - Optional accessible alt caption text and fallback theme tokens.
+pub(crate) fn attach_image_lightbox_trigger(
+    tree: &mut SceneTree,
+    ctx_open: Context,
+    clickable_img: NodeId,
+    lb_portal: NodeId,
+    buf_slot: Rc<RefCell<Option<ImageBuffer>>>,
+    meta: (String, ThemeTokens),
+) {
+    let (alt, tokens): (String, ThemeTokens) = meta;
+    if let Some(node) = tree.get_node_mut(clickable_img) {
+        node.get_mut_style()
+            .get_mut_paint()
+            .set_cursor(CursorIcon::Pointer);
+        node.get_mut_interaction().set_focusable(true);
+    }
+    let lb_state_slot: LightboxSignalSlot = Rc::new(Cell::new(None));
+    let on_open_lightbox: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let Some(buf) = buf_slot
+            .try_borrow()
+            .ok()
+            .and_then(|g: Ref<'_, Option<ImageBuffer>>| g.clone())
+        else {
+            return;
+        };
+        if let Some((open_sig, zoom_sig, pan_sig)) = lb_state_slot.get() {
+            let _: bool = zoom_sig.set_if_changed(1.0);
+            let _: bool = pan_sig.set_if_changed(Point::default());
+            let _: bool = open_sig.set_if_changed(true);
+            return;
+        }
+        let open_sig: Signal<bool> = Signal::new(true);
+        let zoom_sig: Signal<f32> = Signal::new(1.0);
+        let pan_sig: Signal<Point> = Signal::new(Point::default());
+        lb_state_slot.set(Some((open_sig, zoom_sig, pan_sig)));
+        let nat_w: u32 = buf.get_width().max(1);
+        let nat_h: u32 = buf.get_height().max(1);
+        let alt_clean: String = alt.trim().to_string();
+        let vp_sig: Signal<Size> = ctx_open.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx_open.get_safe_area();
+        let init_vp: Size = vp_sig.get_untracked();
+        let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+        let (init_fit_w, init_fit_h): (f32, f32) =
+            compute_lightbox_fit_size(nat_w, nat_h, init_vp, init_safe);
+        let live_g: ThemeGeometry = live_tokens_untracked(tokens).get_geometry();
+        let drag_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let drag_moved: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let drag_start_pt: Rc<Cell<Point>> = Rc::new(Cell::new(Point::default()));
+        let drag_start_pan: Rc<Cell<Point>> = Rc::new(Cell::new(Point::default()));
+        let suppress_next_click: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let last_click_info: Rc<Cell<Option<(u64, Point)>>> = Rc::new(Cell::new(None));
+        let fg_col: Color = Color::hex(MD_LIGHTBOX_FG_RGB);
+        let caption_fg: Color = Color::hex(MD_LIGHTBOX_CAPTION_FG_RGB);
+        let on_zoom_out: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            let next_z: f32 = clamp_lightbox_zoom(zoom_sig.get_untracked() - MD_LIGHTBOX_ZOOM_STEP);
+            let _: bool = zoom_sig.set_if_changed(next_z);
+            let vp_now: Size = vp_sig.get_untracked();
+            let fit_now: (f32, f32) =
+                compute_lightbox_fit_size(nat_w, nat_h, vp_now, safe_sig.get_untracked());
+            let clamped: Point =
+                clamp_lightbox_pan(pan_sig.get_untracked(), fit_now, next_z, vp_now);
+            let _: bool = pan_sig.set_if_changed(clamped);
+        }));
+        let on_zoom_in: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            let next_z: f32 = clamp_lightbox_zoom(zoom_sig.get_untracked() + MD_LIGHTBOX_ZOOM_STEP);
+            let _: bool = zoom_sig.set_if_changed(next_z);
+            let vp_now: Size = vp_sig.get_untracked();
+            let fit_now: (f32, f32) =
+                compute_lightbox_fit_size(nat_w, nat_h, vp_now, safe_sig.get_untracked());
+            let clamped: Point =
+                clamp_lightbox_pan(pan_sig.get_untracked(), fit_now, next_z, vp_now);
+            let _: bool = pan_sig.set_if_changed(clamped);
+        }));
+        let on_zoom_reset: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            let _: bool = zoom_sig.set_if_changed(1.0);
+            let _: bool = pan_sig.set_if_changed(Point::default());
+        }));
+        let on_close_btn: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            let _: bool = open_sig.set_if_changed(false);
+        }));
+        let on_wheel_zoom: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+            let UiEventKind::Scroll(delta) = ev.get_kind() else {
+                return;
+            };
+            let dy: f32 = delta.get_y();
+            if dy.abs() <= 0.01 {
+                return;
+            }
+            let factor: f32 = (1.0 - dy * MD_LIGHTBOX_WHEEL_SENSITIVITY).clamp(0.75, 1.35);
+            let next_z: f32 = clamp_lightbox_zoom(zoom_sig.get_untracked() * factor);
+            let _: bool = zoom_sig.set_if_changed(next_z);
+            let vp_now: Size = vp_sig.get_untracked();
+            let fit_now: (f32, f32) =
+                compute_lightbox_fit_size(nat_w, nat_h, vp_now, safe_sig.get_untracked());
+            let clamped: Point =
+                clamp_lightbox_pan(pan_sig.get_untracked(), fit_now, next_z, vp_now);
+            let _: bool = pan_sig.set_if_changed(clamped);
+        }));
+        let da_down: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let dm_down: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let ds_pt_down: Rc<Cell<Point>> = Rc::clone(&drag_start_pt);
+        let ds_pan_down: Rc<Cell<Point>> = Rc::clone(&drag_start_pan);
+        let on_img_down: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+            let UiEventKind::PointerDown(pt) = ev.get_kind() else {
+                return;
+            };
+            if zoom_sig.get_untracked() > 1.001 {
+                da_down.set(true);
+                dm_down.set(false);
+                ds_pt_down.set(*pt);
+                ds_pan_down.set(pan_sig.get_untracked());
+            }
+        }));
+        let da_move: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let dm_move: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let ds_pt_move: Rc<Cell<Point>> = Rc::clone(&drag_start_pt);
+        let ds_pan_move: Rc<Cell<Point>> = Rc::clone(&drag_start_pan);
+        let on_img_move: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+            if !da_move.get() {
+                return;
+            }
+            let UiEventKind::PointerMove(pt) = ev.get_kind() else {
+                return;
+            };
+            let start: Point = ds_pt_move.get();
+            let dx: f32 = pt.get_x() - start.get_x();
+            let dy: f32 = pt.get_y() - start.get_y();
+            if dx.hypot(dy) >= MD_LIGHTBOX_DRAG_THRESHOLD_PX {
+                dm_move.set(true);
+            }
+            if dm_move.get() {
+                let base_pan: Point = ds_pan_move.get();
+                let z: f32 = zoom_sig.get_untracked();
+                let vp_now: Size = vp_sig.get_untracked();
+                let fit_now: (f32, f32) =
+                    compute_lightbox_fit_size(nat_w, nat_h, vp_now, safe_sig.get_untracked());
+                let clamped: Point = clamp_lightbox_pan(
+                    Point::new(base_pan.get_x() + dx, base_pan.get_y() + dy),
+                    fit_now,
+                    z,
+                    vp_now,
+                );
+                let _: bool = pan_sig.set_if_changed(clamped);
+            }
+        }));
+        let da_up: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let dm_up: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let sup_up: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
+        let on_drag_end: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            da_up.set(false);
+            if dm_up.replace(false) {
+                sup_up.set(true);
+            }
+        }));
+        let sup_img_click: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
+        let last_click_img: Rc<Cell<Option<(u64, Point)>>> = Rc::clone(&last_click_info);
+        let ctx_dbl: Context = ctx_open.clone();
+        let on_img_click: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+            if sup_img_click.replace(false) {
+                return;
+            }
+            let pt: Point = match ev.get_kind() {
+                UiEventKind::Click(p) => *p,
+                _ => Point::default(),
+            };
+            let now_ms: u64 = ctx_dbl.elapsed_ms();
+            let is_dbl: bool =
+                last_click_img
+                    .get()
+                    .is_some_and(|(prev_ms, prev_pt): (u64, Point)| {
+                        now_ms.saturating_sub(prev_ms) <= MD_LIGHTBOX_DBLCLICK_MS
+                            && (pt.get_x() - prev_pt.get_x()).hypot(pt.get_y() - prev_pt.get_y())
+                                <= MD_LIGHTBOX_DBLCLICK_DIST_PX
+                    });
+            if is_dbl {
+                last_click_img.set(None);
+                let cur_z: f32 = zoom_sig.get_untracked();
+                if (cur_z - 1.0).abs() < 0.05 {
+                    let _: bool = zoom_sig.set_if_changed(MD_LIGHTBOX_DBLCLICK_ZOOM);
+                } else {
+                    let _: bool = zoom_sig.set_if_changed(1.0);
+                    let _: bool = pan_sig.set_if_changed(Point::default());
+                }
+            } else {
+                last_click_img.set(Some((now_ms, pt)));
+            }
+        }));
+        let on_portal_key: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+            if !open_sig.get_untracked() {
+                return;
+            }
+            let UiEventKind::KeyDown(code, _) = ev.get_kind() else {
+                return;
+            };
+            match code {
+                KeyCode::Escape | KeyCode::Back => {
+                    let _: bool = open_sig.set_if_changed(false);
+                }
+                KeyCode::Character('+' | '=') => {
+                    let next_z: f32 =
+                        clamp_lightbox_zoom(zoom_sig.get_untracked() + MD_LIGHTBOX_ZOOM_STEP);
+                    let _: bool = zoom_sig.set_if_changed(next_z);
+                }
+                KeyCode::Character('-') => {
+                    let next_z: f32 =
+                        clamp_lightbox_zoom(zoom_sig.get_untracked() - MD_LIGHTBOX_ZOOM_STEP);
+                    let _: bool = zoom_sig.set_if_changed(next_z);
+                    if next_z <= 1.001 {
+                        let _: bool = pan_sig.set_if_changed(Point::default());
+                    }
+                }
+                KeyCode::Character('0') => {
+                    let _: bool = zoom_sig.set_if_changed(1.0);
+                    let _: bool = pan_sig.set_if_changed(Point::default());
+                }
+                _ => {}
+            }
+        }));
+        let paint_minus: CanvasDrawCallback =
+            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
+                paint_lightbox_minus_icon(bounds, dl, fg_col);
+            }));
+        let paint_plus: CanvasDrawCallback =
+            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
+                paint_lightbox_plus_icon(bounds, dl, fg_col);
+            }));
+        let paint_close: CanvasDrawCallback =
+            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
+                draw_euv_icon(EuvIconName::Close, bounds, dl, fg_col);
+            }));
+        let scene_build: SceneHandle = ctx_open.get_scene().clone();
+        let (preview_img, zoom_txt_node, chrome_wrap, caption_pill_opt): (
+            NodeId,
+            NodeId,
+            NodeId,
+            Option<NodeId>,
+        ) = scene_build.with_write(
+            |t: &mut SceneTree| {
+                let mut stage_st: Style = Style::default();
+                stage_st
+                    .get_mut_layout()
+                    .set_position(Position::Absolute)
+                    .set_top(Some(0.0))
+                    .set_right(Some(0.0))
+                    .set_bottom(Some(0.0))
+                    .set_left(Some(0.0))
+                    .set_width(Length::Percent(100.0))
+                    .set_height(Length::Percent(100.0))
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_justify_content(JustifyContent::Center)
+                    .set_align_items(AlignItems::Center)
+                    .set_overflow(Overflow::Hidden);
+                stage_st
+                    .get_mut_paint()
+                    .set_stop_scroll_propagation(true)
+                    .set_stop_event_propagation(true);
+                let stage_node: NodeId = t.create_view(stage_st);
+                let mut img_st: Style = Style::default();
+                img_st
+                    .get_mut_layout()
+                    .set_width(Length::Px(init_fit_w))
+                    .set_height(Length::Px(init_fit_h))
+                    .set_flex_shrink(0.0);
+                img_st
+                    .get_mut_paint()
+                    .set_radius(CornerRadius::all(live_g.get_radius_md()))
+                    .set_cursor(CursorIcon::Pointer)
+                    .set_stop_scroll_propagation(true)
+                    .set_stop_event_propagation(true);
+                let preview_id: NodeId = t.create_image(buf, img_st);
+                if let Some(node) = t.get_node_mut(preview_id) {
+                    let h: &mut EventHandlers = node.get_mut_handlers();
+                    h.set_on_click(Some(Rc::clone(&on_img_click)));
+                    h.set_on_pointer_down(Some(Rc::clone(&on_img_down)));
+                    h.set_on_pointer_move(Some(Rc::clone(&on_img_move)));
+                    h.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
+                    h.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
+                    h.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
+                    let label: String = if alt_clean.is_empty() {
+                        MD_LIGHTBOX_A11Y_PREVIEW.to_string()
+                    } else {
+                        alt_clean.clone()
+                    };
+                    *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, label));
+                }
+                t.append_child(stage_node, preview_id);
+                let mut chrome_st: Style = Style::default();
+                chrome_st
+                    .get_mut_layout()
+                    .set_position(Position::Absolute)
+                    .set_bottom(Some(20.0 + init_safe.get_bottom()))
+                    .set_left(Some(0.0))
+                    .set_right(Some(0.0))
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_justify_content(JustifyContent::Center)
+                    .set_align_items(AlignItems::Center)
+                    .set_row_gap(SPACE_SM)
+                    .set_column_gap(SPACE_SM);
+                let chrome_id: NodeId = t.create_view(chrome_st);
+                let sup_scrim: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
+                let on_scrim_click: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+                    let target: NodeId = ev.get_target();
+                    if (target == lb_portal || target == stage_node || target == chrome_id)
+                        && !sup_scrim.replace(false)
+                    {
+                        let _: bool = open_sig.set_if_changed(false);
+                    }
+                }));
+                for scrim_id in [lb_portal, stage_node, chrome_id].into_iter() {
+                    if let Some(node) = t.get_node_mut(scrim_id) {
+                        let h: &mut EventHandlers = node.get_mut_handlers();
+                        h.set_on_click(Some(Rc::clone(&on_scrim_click)));
+                        h.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
+                        h.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
+                        h.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
+                        h.set_on_key_down(Some(Rc::clone(&on_portal_key)));
+                    }
+                }
+                let mut pill_st: Style = Style::default();
+                pill_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Row)
+                    .set_align_items(AlignItems::Center)
+                    .set_justify_content(JustifyContent::Center)
+                    .set_padding(Edges::symmetric(6.0, 10.0))
+                    .set_row_gap(SPACE_XS)
+                    .set_column_gap(SPACE_XS)
+                    .set_overflow(Overflow::Hidden);
+                pill_st
+                    .get_mut_paint()
+                    .set_background(Some(
+                        Color::hex(MD_LIGHTBOX_SURFACE_RGB)
+                            .with_alpha(MD_LIGHTBOX_TOOLBAR_BG_ALPHA),
+                    ))
+                    .set_border(Border::new(
+                        1.0,
+                        Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_BORDER_ALPHA),
+                    ))
+                    .set_radius(CornerRadius::all(RADIUS_PILL))
+                    .set_shadow(Some(live_g.get_shadow_lg()))
+                    .set_pointer_events(PointerEvents::Auto)
+                    .set_stop_event_propagation(true)
+                    .set_stop_scroll_propagation(true);
+                let pill_id: NodeId = t.create_view(pill_st);
+                let zoom_out_btn: NodeId =
+                    build_lightbox_icon_btn(t, MD_LIGHTBOX_A11Y_ZOOM_OUT, paint_minus, on_zoom_out);
+                let mut reset_btn_st: Style = Style::default();
+                reset_btn_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Row)
+                    .set_min_width(Length::Px(56.0))
+                    .set_height(Length::Px(MD_LIGHTBOX_BTN_SIZE))
+                    .set_flex_shrink(0.0)
+                    .set_padding(Edges::symmetric(0.0, 10.0))
+                    .set_justify_content(JustifyContent::Center)
+                    .set_align_items(AlignItems::Center)
+                    .set_overflow(Overflow::Hidden);
+                reset_btn_st
+                    .get_mut_paint()
+                    .set_background(Some(Color::hex(MD_LIGHTBOX_BTN_BG)))
+                    .set_border(Border::new(
+                        1.0,
+                        Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
+                    ))
+                    .set_radius(CornerRadius::all(RADIUS_PILL))
+                    .set_cursor(CursorIcon::Pointer)
+                    .set_stop_event_propagation(true);
+                let reset_btn_id: NodeId = t.create_view(reset_btn_st);
+                if let Some(node) = t.get_node_mut(reset_btn_id) {
+                    node.get_mut_handlers().set_on_click(Some(on_zoom_reset));
+                    node.get_mut_interaction().set_focusable(true);
+                    *node.get_mut_a11y() = Some(A11yProps::new(
+                        A11yRole::Button,
+                        MD_LIGHTBOX_A11Y_RESET_ZOOM.to_string(),
+                    ));
+                }
+                let mut z_txt_st: Style = Style::default();
+                z_txt_st
+                    .get_mut_text()
+                    .set_family(FontFamily::Monospace)
+                    .set_font_size(12.5)
+                    .set_weight(FontWeight::SemiBold)
+                    .set_color(fg_col)
+                    .set_align(TextAlign::Center)
+                    .set_overflow(TextOverflow::Clip);
+                let z_txt_id: NodeId = t.create_text(format_lightbox_zoom_pct(1.0), z_txt_st);
+                t.append_child(reset_btn_id, z_txt_id);
+                let zoom_in_btn: NodeId =
+                    build_lightbox_icon_btn(t, MD_LIGHTBOX_A11Y_ZOOM_IN, paint_plus, on_zoom_in);
+                let mut div_st: Style = Style::default();
+                div_st
+                    .get_mut_layout()
+                    .set_width(Length::Px(1.0))
+                    .set_height(Length::Px(18.0))
+                    .set_margin(Edges::symmetric(0.0, 2.0));
+                div_st.get_mut_paint().set_background(Some(
+                    Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
+                ));
+                let div_id: NodeId = t.create_view(div_st);
+                let close_btn: NodeId =
+                    build_lightbox_icon_btn(t, MD_LIGHTBOX_A11Y_CLOSE, paint_close, on_close_btn);
+                t.append_children(
+                    pill_id,
+                    &[zoom_out_btn, reset_btn_id, zoom_in_btn, div_id, close_btn],
+                );
+                t.append_child(chrome_id, pill_id);
+                let cap_opt: Option<NodeId> = if !alt_clean.is_empty() {
+                    let max_cap_w: f32 = (init_vp.get_width() - 48.0).clamp(200.0, 640.0);
+                    let mut cap_box_st: Style = Style::default();
+                    cap_box_st
+                        .get_mut_layout()
+                        .set_flex_direction(FlexDirection::Row)
+                        .set_max_width(Length::Px(max_cap_w))
+                        .set_padding(Edges::symmetric(4.0, 12.0))
+                        .set_justify_content(JustifyContent::Center)
+                        .set_align_items(AlignItems::Center)
+                        .set_overflow(Overflow::Hidden);
+                    cap_box_st
+                        .get_mut_paint()
+                        .set_background(Some(
+                            Color::hex(MD_LIGHTBOX_SURFACE_RGB)
+                                .with_alpha(MD_LIGHTBOX_CAPTION_BG_ALPHA),
+                        ))
+                        .set_border(Border::new(
+                            1.0,
+                            Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
+                        ))
+                        .set_radius(CornerRadius::all(live_g.get_radius_md()))
+                        .set_pointer_events(PointerEvents::Auto)
+                        .set_stop_event_propagation(true);
+                    let cap_box_id: NodeId = t.create_view(cap_box_st);
+                    let mut cap_txt_st: Style = Style::default();
+                    cap_txt_st
+                        .get_mut_layout()
+                        .set_width(Length::Percent(100.0));
+                    cap_txt_st
+                        .get_mut_text()
+                        .set_font_size(12.5)
+                        .set_color(caption_fg)
+                        .set_align(TextAlign::Center)
+                        .set_overflow(TextOverflow::Wrap);
+                    let cap_txt_id: NodeId = t.create_text(alt_clean.clone(), cap_txt_st);
+                    t.append_child(cap_box_id, cap_txt_id);
+                    t.append_child(chrome_id, cap_box_id);
+                    Some(cap_box_id)
+                } else {
+                    None
+                };
+                t.replace_children(lb_portal, vec![stage_node, chrome_id]);
+                (preview_id, z_txt_id, chrome_id, cap_opt)
+            },
+            (
+                NodeId::default(),
+                NodeId::default(),
+                NodeId::default(),
+                None,
+            ),
+        );
+        let handle_geo: SceneHandle = ctx_open.get_scene().clone();
+        let handle_open: SceneHandle = ctx_open.get_scene().clone();
+        let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let da_close: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let dm_close: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let lc_close: Rc<Cell<Option<(u64, Point)>>> = Rc::clone(&last_click_info);
+        let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = EuvOverlayStack::bind_signal(
+                open_sig,
+                MD_IMAGE_LIGHTBOX_OVERLAY_NAME,
+                Z_INDEX_MODAL,
+            );
+            let _: Effect = Effect::new(move || {
+                let z: f32 = clamp_lightbox_zoom(zoom_sig.get());
+                let raw_pan: Point = pan_sig.get();
+                let vp: Size = vp_sig.get();
+                let safe: SafeAreaInsets = safe_sig.get();
+                let fit: (f32, f32) = compute_lightbox_fit_size(nat_w, nat_h, vp, safe);
+                let pan: Point = clamp_lightbox_pan(raw_pan, fit, z, vp);
+                let disp_w: f32 = (fit.0 * z).max(1.0);
+                let disp_h: f32 = (fit.1 * z).max(1.0);
+                let pct_str: String = format_lightbox_zoom_pct(z);
+                let max_cap_w: f32 = (vp.get_width() - 48.0).clamp(200.0, 640.0);
+                handle_geo.with_write(
+                    |t: &mut SceneTree| {
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        if let Some(n) = t.get_node_mut(preview_img) {
+                            let st: &mut Style = n.get_mut_style();
+                            st.get_mut_layout()
+                                .set_width(Length::Px(disp_w))
+                                .set_height(Length::Px(disp_h));
+                            st.get_mut_paint()
+                                .set_transform(Transform2D::new(
+                                    pan.get_x(),
+                                    pan.get_y(),
+                                    1.0,
+                                    1.0,
+                                    0.0,
+                                ))
+                                .set_cursor(if z > 1.001 {
+                                    CursorIcon::Grab
+                                } else {
+                                    CursorIcon::Pointer
+                                });
+                            t.mark_dirty(preview_img, dirty_l | DIRTY_PAINT);
+                        }
+                        t.set_text(zoom_txt_node, pct_str);
+                        if let Some(n) = t.get_node_mut(chrome_wrap) {
+                            n.get_mut_style()
+                                .get_mut_layout()
+                                .set_bottom(Some(20.0 + safe.get_bottom()));
+                            t.mark_dirty(chrome_wrap, dirty_l | DIRTY_PAINT);
+                        }
+                        if let Some(cap_id) = caption_pill_opt
+                            && let Some(n) = t.get_node_mut(cap_id)
+                        {
+                            n.get_mut_style()
+                                .get_mut_layout()
+                                .set_max_width(Length::Px(max_cap_w));
+                            t.mark_dirty(cap_id, dirty_l | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
+            Effect::new(move || {
+                let is_open: bool = open_sig.get();
+                if is_open == prev_open.replace(is_open) {
+                    return;
+                }
+                if is_open {
+                    handle_open.with_write(
+                        |t: &mut SceneTree| {
+                            let from_op: f32 = t
+                                .get_node(lb_portal)
+                                .filter(|n: &&SceneNode| {
+                                    n.style_ref().get_layout().get_display() != Display::None
+                                })
+                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .unwrap_or(0.0);
+                            t.cancel_subtree_transitions(lb_portal);
+                            if let Some(n) = t.get_node_mut(lb_portal) {
+                                let st: &mut Style = n.get_mut_style();
+                                st.get_mut_layout().set_display(Display::Flex);
+                                st.get_mut_paint()
+                                    .set_pointer_events(PointerEvents::Auto)
+                                    .set_opacity(from_op)
+                                    .set_transform(Transform2D::default());
+                            }
+                            let _: Vec<(UiEventHandler, UiEvent)> = t.update_focus(Some(lb_portal));
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            t.mark_dirty(lb_portal, dirty_l | DIRTY_PAINT);
+                            t.start_transition(
+                                NodeTransition::fade(
+                                    lb_portal,
+                                    from_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
+                        },
+                        (),
+                    );
+                } else {
+                    da_close.set(false);
+                    dm_close.set(false);
+                    lc_close.set(None);
+                    let _: bool = zoom_sig.set_if_changed(1.0);
+                    let _: bool = pan_sig.set_if_changed(Point::default());
+                    handle_open.with_write(
+                        |t: &mut SceneTree| {
+                            let cur_op: f32 = t
+                                .get_node(lb_portal)
+                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .unwrap_or(1.0);
+                            t.cancel_subtree_transitions(lb_portal);
+                            if let Some(n) = t.get_node_mut(lb_portal) {
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_pointer_events(PointerEvents::None);
+                            }
+                            t.mark_dirty(lb_portal, DIRTY_PAINT);
+                            t.start_transition(
+                                NodeTransition::fade(
+                                    lb_portal,
+                                    cur_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
+                        },
+                        (),
+                    );
+                }
+            })
+        });
+        ctx_open.get_scene().with_write(
+            |t: &mut SceneTree| {
+                t.attach_scope(lb_portal, ov_scope);
+            },
+            (),
+        );
+    }));
+    if let Some(node) = tree.get_node_mut(clickable_img) {
+        node.get_mut_handlers().set_on_click(Some(on_open_lightbox));
+    }
 }

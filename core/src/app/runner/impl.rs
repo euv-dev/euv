@@ -2076,7 +2076,7 @@ impl App {
     /// - `f32` - Active display DPI scale factor.
     pub fn set_exact_physical_viewport(&mut self, phys_w: u32, phys_h: u32, scale: f32) {
         let safe_scale: f32 = if scale.is_finite() {
-            scale.clamp(0.5, 4.5)
+            scale.clamp(0.5, 6.0)
         } else {
             1.0
         };

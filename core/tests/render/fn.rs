@@ -4687,3 +4687,80 @@ fn dirty_rect_strategy_and_mobile_telemetry_bridge_into_unified_adaptive_metrics
         AdaptiveSwitchMode::AutoSwitch
     );
 }
+
+#[test]
+fn premultiplied_bilinear_image_filter_avoids_dark_edge_halo() {
+    let src_bytes: Vec<u8> = vec![
+        0, 0, 0, 0, 255, 220, 120, 255, 0, 0, 0, 0, 255, 220, 120, 255,
+    ];
+    let horiz: [u8; 4] = sample_bilinear_fixed(&src_bytes, (0, 2, 0, 256), (0, 1, 128));
+    assert_eq!(horiz[3], 128);
+    assert!(horiz[0] >= 250, "r={}", horiz[0]);
+    assert!(horiz[1] >= 216, "g={}", horiz[1]);
+    assert!(horiz[2] >= 116, "b={}", horiz[2]);
+    let diag_src: Vec<u8> = vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 220, 120, 255];
+    let diag: [u8; 4] = sample_bilinear_fixed(&diag_src, (0, 2, 128, 128), (0, 1, 128));
+    assert!(diag[3] >= 60 && diag[3] <= 68, "a={}", diag[3]);
+    assert!(diag[0] >= 250, "r={}", diag[0]);
+    assert!(diag[1] >= 216, "g={}", diag[1]);
+    assert!(diag[2] >= 116, "b={}", diag[2]);
+    let img: ImageBuffer = ImageBuffer::new(2, 2, src_bytes);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(20.0, 20.0), 2.0);
+    dl.push(DrawCommand::Clear(Color::rgb(255, 255, 255)));
+    dl.push(DrawCommand::Image {
+        rect: Rect::new(2.0, 2.0, 16.0, 16.0),
+        buffer: img,
+        radius: CornerRadius::default(),
+    });
+    let mut renderer: SoftwareRenderer =
+        SoftwareRenderer::with_config(40, 40, RenderConfig::software());
+    let _: (usize, usize) = renderer.render(&dl, DamageRegion::full());
+    let fb: &Framebuffer = renderer.get_framebuffer();
+    let pixels: &[u8] = fb.get_pixels().as_slice();
+    let fb_w: usize = fb.get_width() as usize;
+    for y in 6_u32..34_u32 {
+        for x in 6_u32..34_u32 {
+            let idx: usize = ((y as usize) * fb_w + (x as usize)) * 4;
+            let r: u8 = pixels[idx];
+            let g: u8 = pixels[idx + 1];
+            let b: u8 = pixels[idx + 2];
+            assert!(
+                r >= 250 && g >= 215 && b >= 115,
+                "dark fringe pixel at ({x},{y}): rgba=({r},{g},{b},{})",
+                pixels[idx + 3]
+            );
+        }
+    }
+}
+
+#[test]
+fn exact_physical_viewport_preserves_fractional_and_high_dpr_without_truncation() {
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let cases: [(u32, u32, f32); 7] = [
+        (1280, 800, 1.0),
+        (1600, 1000, 1.25),
+        (1920, 1200, 1.5),
+        (2560, 1600, 2.0),
+        (1080, 2400, 2.625),
+        (1170, 2532, 3.0),
+        (2200, 1650, 5.5),
+    ];
+    for (phys_w, phys_h, dpr) in cases {
+        app.set_exact_physical_viewport(phys_w, phys_h, dpr);
+        let ws: WindowState = app.get_window_state();
+        assert_eq!(ws.get_physical_width(), phys_w);
+        assert_eq!(ws.get_physical_height(), phys_h);
+        assert!((ws.get_scale_factor() - dpr).abs() < 0.001);
+        let _: FrameStats = app.step_frame().unwrap();
+        let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+        assert_eq!(fb.get_width(), phys_w);
+        assert_eq!(fb.get_height(), phys_h);
+    }
+}

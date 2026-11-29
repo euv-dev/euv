@@ -535,6 +535,9 @@ impl GameScene for GyroLiquidGameScene {
         let bounds: Rect = ctx.bounds;
         let vp_w: f32 = bounds.get_width().max(64.0);
         let vp_h: f32 = bounds.get_height().max(64.0);
+        let dpr: f32 = ctx.scale_factor().clamp(1.0, 3.0);
+        let target_phys_w: u32 = (vp_w * dpr).round().max(64.0) as u32;
+        let target_phys_h: u32 = (vp_h * dpr).round().max(64.0) as u32;
         st.set_last_viewport_bounds(bounds);
         st.get_mut_solver().adapt_vessel_aspect(vp_w / vp_h);
         let next_fence: u64 = st.get_frame_fence().saturating_add(1);
@@ -551,8 +554,8 @@ impl GameScene for GyroLiquidGameScene {
             let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
             renderer.render_snapshot_into_pool(
                 snap,
-                vp_w.round() as u32,
-                vp_h.round() as u32,
+                target_phys_w,
+                target_phys_h,
                 frame_pool,
                 next_fence,
             )

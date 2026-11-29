@@ -377,6 +377,119 @@ impl DocPage {
         self.hide_sidebar = hide;
     }
 
+    /// Stores filesystem source path and directory-index metadata on this page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable documentation page reference.
+    /// - `String` - Normalized forward-slash relative path inside the locale root.
+    /// - `bool` - `true` when originated from `README.md` or `index.md`.
+    pub(crate) fn set_source_meta(&mut self, rel_path: String, is_dir_index: bool) {
+        self.source_rel_path = rel_path;
+        self.is_dir_index = is_dir_index;
+    }
+
+    /// Stores directory frontmatter properties (`index`, `expanded`, `dir.*`) on this page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable documentation page reference.
+    /// - `bool` - Whether `index: false` was specified.
+    /// - `Option<bool>` - Optional `expanded:` preference.
+    /// - `Option<i32>` - Optional `dir.order` sort priority.
+    /// - `Option<String>` - Optional `dir.text` display label.
+    /// - `Option<bool>` - Optional `dir.collapsible` preference.
+    pub(crate) fn set_dir_meta(
+        &mut self,
+        index_disabled: bool,
+        dir_expanded: Option<bool>,
+        dir_order: Option<i32>,
+        dir_text: Option<String>,
+        dir_collapsible: Option<bool>,
+    ) {
+        self.index_disabled = index_disabled;
+        self.dir_expanded = dir_expanded;
+        self.dir_order = dir_order;
+        self.dir_text = dir_text;
+        self.dir_collapsible = dir_collapsible;
+    }
+
+    /// Stores page-level password, publication date, and category metadata.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable documentation page reference.
+    /// - `Option<String>` - Optional page or directory password.
+    /// - `Option<String>` - Optional `date:` value.
+    /// - `Vec<String>` - Optional `category:` list.
+    pub(crate) fn set_page_meta(
+        &mut self,
+        password: Option<String>,
+        date: Option<String>,
+        categories: Vec<String>,
+    ) {
+        self.password = password;
+        self.date = date;
+        self.categories = categories;
+    }
+
+    /// Assigns a directory-inherited password onto this page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable documentation page reference.
+    /// - `String` - Inherited password string.
+    pub(crate) fn set_inherited_password(&mut self, pw: String) {
+        self.password = Some(pw);
+    }
+
+    /// Returns `true` when this page contains readable body content (Markdown body, blocks, or home hero/catalog).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation page reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether rendering this page produces visible document content.
+    #[must_use]
+    pub fn has_readable_content(&self) -> bool {
+        self.get_is_home()
+            || !self.get_markdown_body().trim().is_empty()
+            || !self.get_blocks().is_empty()
+    }
+
+    /// Returns the normalized directory path owning this page (`""` for root-level files, `"euv/core"` for `euv/core/README.md` or `euv/core/app.md`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation page reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Forward-slash relative directory path without leading or trailing slashes.
+    #[must_use]
+    pub fn directory_path(&self) -> String {
+        let rel: &str = self.get_source_rel_path().trim();
+        if !rel.is_empty() {
+            return match rel.rsplit_once('/') {
+                Some((dir, _)) => dir.to_string(),
+                None => String::new(),
+            };
+        }
+        let trimmed: &str = self.get_route().trim_matches('/');
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        if self.get_is_dir_index() {
+            return trimmed.to_string();
+        }
+        match trimmed.rsplit_once('/') {
+            Some((dir, _)) => dir.to_string(),
+            None => String::new(),
+        }
+    }
+
     /// Returns the raw Markdown body slice without frontmatter.
     ///
     /// # Arguments
@@ -509,5 +622,425 @@ impl DocPage {
                 }
                 DocBlock::HorizontalRule => false,
             })
+    }
+}
+
+/// Tree traversal and lookup utilities for `DocCatalogNode`.
+impl DocCatalogNode {
+    /// Returns `true` when this node or any descendant owns `target_route`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Catalog node reference.
+    /// - `&str` - Canonical route path to test.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `target_route` matches this node or lies inside its subtree.
+    #[must_use]
+    pub fn contains_route(&self, target_route: &str) -> bool {
+        if self.try_get_route().as_deref() == Some(target_route) {
+            return true;
+        }
+        self.get_children()
+            .iter()
+            .any(|child: &DocCatalogNode| child.contains_route(target_route))
+    }
+
+    /// Resolves the canonical click navigation target for this catalog node (`route` when readable, else `first_child_route`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Catalog node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Destination route to navigate to when activated.
+    #[must_use]
+    pub fn click_target_route(&self) -> Option<&str> {
+        if self.get_has_own_content()
+            && let Some(r) = self.try_get_route().as_deref()
+        {
+            return Some(r);
+        }
+        if !self.get_is_dir() {
+            return self.try_get_route().as_deref();
+        }
+        if !self.get_index_disabled() {
+            return self.try_get_first_child_route().as_deref();
+        }
+        None
+    }
+
+    /// Recursively sorts child nodes by numeric `order`, directory/file priority, title, and key, and populates `first_child_route`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable catalog node reference.
+    pub(crate) fn finalize_recursive(&mut self) {
+        for child in self.get_mut_children().iter_mut() {
+            child.finalize_recursive();
+        }
+        if self.get_is_dir()
+            && self.get_order() == 100
+            && !self.get_has_own_content()
+            && let Some(min_child_order) = self
+                .get_children()
+                .iter()
+                .map(DocCatalogNode::get_order)
+                .min()
+        {
+            let _: &mut Self = self.set_order(min_child_order);
+        }
+        self.get_mut_children()
+            .sort_by(|a: &DocCatalogNode, b: &DocCatalogNode| {
+                let a_root: bool = a.try_get_route().as_deref() == Some("/");
+                let b_root: bool = b.try_get_route().as_deref() == Some("/");
+                if a_root && !b_root {
+                    return Ordering::Less;
+                }
+                if b_root && !a_root {
+                    return Ordering::Greater;
+                }
+                a.get_order()
+                    .cmp(&b.get_order())
+                    .then_with(|| {
+                        a.get_title()
+                            .to_ascii_lowercase()
+                            .cmp(&b.get_title().to_ascii_lowercase())
+                    })
+                    .then_with(|| a.get_key().cmp(b.get_key()))
+            });
+        let first_descendant: Option<String> =
+            self.get_children().iter().find_map(|c: &DocCatalogNode| {
+                if c.get_has_own_content()
+                    && !c.get_index_disabled()
+                    && let Some(r) = c.try_get_route().as_deref()
+                {
+                    return Some(r.to_string());
+                }
+                c.try_get_first_child_route().clone().or_else(|| {
+                    if c.get_has_own_content() {
+                        c.try_get_route().clone()
+                    } else {
+                        None
+                    }
+                })
+            });
+        let _: &mut Self = self.set_first_child_route(first_descendant);
+    }
+
+    /// Appends every readable page route inside this subtree in canonical depth-first catalog order.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Catalog node reference.
+    /// - `&mut Vec<String>` - Output ordered route list.
+    pub(crate) fn collect_readable_routes(&self, out: &mut Vec<String>) {
+        if self.get_has_own_content()
+            && let Some(r) = self.try_get_route().as_deref()
+            && !out.iter().any(|existing: &String| existing.as_str() == r)
+        {
+            out.push(r.to_string());
+        }
+        for child in self.get_children().iter() {
+            child.collect_readable_routes(out);
+        }
+    }
+}
+
+/// Hierarchical tree construction for `DocTocTreeNode`.
+impl DocTocTreeNode {
+    /// Converts a flat heading list into a nested tree matching heading levels (`h1..=h4`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DocTocItem]` - Flat document heading entries in document order.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<Self>` - Top-level tree roots with deeper headings nested under their parent heading.
+    #[must_use]
+    pub fn from_flat(items: &[DocTocItem]) -> Vec<Self> {
+        /// Recursively attaches `incoming` under the deepest trailing node with a shallower heading level.
+        ///
+        /// # Arguments
+        ///
+        /// - `&mut Vec<DocTocTreeNode>` - Mutable sibling node list at the current depth.
+        /// - `DocTocTreeNode` - Incoming heading tree node to insert.
+        fn insert_node(roots: &mut Vec<DocTocTreeNode>, incoming: DocTocTreeNode) {
+            if let Some(last) = roots.last_mut()
+                && incoming.get_item().get_level() > last.get_item().get_level()
+            {
+                insert_node(last.get_mut_children(), incoming);
+                return;
+            }
+            roots.push(incoming);
+        }
+        let mut roots: Vec<Self> = Vec::new();
+        for it in items.iter() {
+            insert_node(
+                &mut roots,
+                Self {
+                    item: it.clone(),
+                    children: Vec::new(),
+                },
+            );
+        }
+        roots
+    }
+
+    /// Returns `true` when this heading node or any nested child matches `slug`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tree node reference.
+    /// - `&str` - Active heading anchor slug.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `slug` appears in this subtree.
+    #[must_use]
+    pub fn contains_slug(&self, slug: &str) -> bool {
+        if !slug.is_empty() && self.get_item().get_slug().as_str() == slug {
+            return true;
+        }
+        self.get_children()
+            .iter()
+            .any(|child: &DocTocTreeNode| child.contains_slug(slug))
+    }
+}
+
+/// Filesystem-mirrored directory catalog tree builder on `DocSite`.
+impl DocSite {
+    /// Formats a raw directory segment name into a readable fallback folder label.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw directory segment name.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Human-readable fallback directory label.
+    fn fallback_dir_label(seg: &str) -> String {
+        let trimmed: &str = seg.trim();
+        if trimmed.is_empty() {
+            return DOCS_DEFAULT_TOC_LABEL.to_string();
+        }
+        trimmed.to_string()
+    }
+
+    /// Builds the recursive filesystem-mirrored directory catalog tree strictly matching the docs hierarchy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<DocCatalogNode>` - Deterministically ordered top-level catalog entries.
+    #[must_use]
+    pub fn catalog_tree(&self) -> Vec<DocCatalogNode> {
+        let mut virtual_root: DocCatalogNode = DocCatalogNode {
+            key: String::new(),
+            title: String::new(),
+            route: None,
+            first_child_route: None,
+            is_dir: true,
+            index_disabled: false,
+            has_own_content: false,
+            expanded_pref: Some(true),
+            collapsible: false,
+            order: 0,
+            locked: false,
+            children: Vec::new(),
+        };
+        let mut dir_index_pages: HashMap<String, &DocPage> = HashMap::new();
+        for page in self.get_pages().iter() {
+            if page.get_hide_sidebar() {
+                continue;
+            }
+            if page.get_is_dir_index() {
+                let dir_key: String = page.directory_path();
+                if !dir_key.is_empty() {
+                    let _: Option<&DocPage> = dir_index_pages.insert(dir_key, page);
+                }
+            }
+        }
+        /// Ensures every directory prefix in `dir_path` exists under `root`, seeding directory metadata from `dir_index_pages`.
+        ///
+        /// # Arguments
+        ///
+        /// - `&mut DocCatalogNode` - Mutable virtual root node.
+        /// - `&str` - Relative slash-separated directory path.
+        /// - `&HashMap<String, &DocPage>` - Pre-indexed directory `README.md` metadata map.
+        fn ensure_dir_chain(
+            root: &mut DocCatalogNode,
+            dir_path: &str,
+            dir_index_pages: &HashMap<String, &DocPage>,
+        ) {
+            if dir_path.is_empty() {
+                return;
+            }
+            let mut cur_node: &mut DocCatalogNode = root;
+            let mut acc_key: String = String::new();
+            for seg in dir_path.split('/') {
+                if seg.is_empty() {
+                    continue;
+                }
+                if !acc_key.is_empty() {
+                    acc_key.push('/');
+                }
+                acc_key.push_str(seg);
+                let pos_opt: Option<usize> = cur_node
+                    .get_children()
+                    .iter()
+                    .position(|c: &DocCatalogNode| c.get_is_dir() && c.get_key() == &acc_key);
+                let idx: usize = match pos_opt {
+                    Some(i) => i,
+                    None => {
+                        let meta_opt: Option<&&DocPage> = dir_index_pages.get(&acc_key);
+                        let (title, route, has_content, idx_dis, exp_pref, coll, order, locked): (
+                            String,
+                            Option<String>,
+                            bool,
+                            bool,
+                            Option<bool>,
+                            bool,
+                            i32,
+                            bool,
+                        ) = if let Some(&dir_page) = meta_opt {
+                            let lbl: String = dir_page
+                                .try_get_dir_text()
+                                .as_deref()
+                                .filter(|s: &&str| !s.trim().is_empty())
+                                .map(|s: &str| s.trim().to_string())
+                                .unwrap_or_else(|| dir_page.get_title().clone());
+                            let readable: bool = dir_page.has_readable_content();
+                            let eff_order: i32 =
+                                dir_page.get_dir_order().unwrap_or(dir_page.get_order());
+                            (
+                                lbl,
+                                Some(dir_page.get_route().clone()),
+                                readable,
+                                dir_page.get_index_disabled(),
+                                dir_page.get_dir_expanded(),
+                                dir_page.get_dir_collapsible().unwrap_or(true),
+                                eff_order,
+                                dir_page.try_get_password().is_some(),
+                            )
+                        } else {
+                            (
+                                DocSite::fallback_dir_label(seg),
+                                None,
+                                false,
+                                false,
+                                None,
+                                true,
+                                100,
+                                false,
+                            )
+                        };
+                        cur_node.get_mut_children().push(DocCatalogNode {
+                            key: acc_key.clone(),
+                            title,
+                            route,
+                            first_child_route: None,
+                            is_dir: true,
+                            index_disabled: idx_dis,
+                            has_own_content: has_content,
+                            expanded_pref: exp_pref,
+                            collapsible: coll,
+                            order,
+                            locked,
+                            children: Vec::new(),
+                        });
+                        cur_node.get_children().len() - 1
+                    }
+                };
+                cur_node = &mut cur_node.get_mut_children()[idx];
+            }
+        }
+        for page in self.get_pages().iter() {
+            if page.get_hide_sidebar() {
+                continue;
+            }
+            let dir_path: String = page.directory_path();
+            if page.get_is_dir_index() && !dir_path.is_empty() {
+                ensure_dir_chain(&mut virtual_root, &dir_path, &dir_index_pages);
+                continue;
+            }
+            ensure_dir_chain(&mut virtual_root, &dir_path, &dir_index_pages);
+            let mut parent: &mut DocCatalogNode = &mut virtual_root;
+            if !dir_path.is_empty() {
+                let mut acc_key: String = String::new();
+                for seg in dir_path.split('/') {
+                    if seg.is_empty() {
+                        continue;
+                    }
+                    if !acc_key.is_empty() {
+                        acc_key.push('/');
+                    }
+                    acc_key.push_str(seg);
+                    if let Some(pos) = parent
+                        .children
+                        .iter()
+                        .position(|c: &DocCatalogNode| c.get_is_dir() && c.get_key() == &acc_key)
+                    {
+                        parent = &mut parent.children[pos];
+                    }
+                }
+            }
+            let readable: bool = page.has_readable_content();
+            let route_str: String = page.get_route().clone();
+            let exists_dir_same_route: bool = parent
+                .children
+                .iter()
+                .any(|c: &DocCatalogNode| c.try_get_route().as_deref() == Some(route_str.as_str()));
+            if !exists_dir_same_route {
+                parent.children.push(DocCatalogNode {
+                    key: route_str.clone(),
+                    title: page.get_title().clone(),
+                    route: Some(route_str),
+                    first_child_route: None,
+                    is_dir: false,
+                    index_disabled: false,
+                    has_own_content: readable,
+                    expanded_pref: None,
+                    collapsible: false,
+                    order: page.get_order(),
+                    locked: page.try_get_password().is_some(),
+                    children: Vec::new(),
+                });
+            }
+        }
+        virtual_root.finalize_recursive();
+        virtual_root.children
+    }
+
+    /// Returns all visible readable routes in canonical depth-first directory catalog order.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Ordered readable canonical routes suitable for swipe routing and prev/next pagination.
+    #[must_use]
+    pub fn catalog_ordered_routes(&self) -> Vec<String> {
+        let tree: Vec<DocCatalogNode> = self.catalog_tree();
+        let mut out: Vec<String> = Vec::with_capacity(self.get_pages().len());
+        for node in tree.iter() {
+            node.collect_readable_routes(&mut out);
+        }
+        if out.is_empty() {
+            for page in self.get_pages().iter() {
+                if !page.get_hide_sidebar() {
+                    out.push(page.get_route().clone());
+                }
+            }
+        }
+        out
     }
 }

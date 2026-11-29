@@ -276,7 +276,6 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     EuvButton {
                         label: MERMAID_BTN_NEXT.to_string()
                         tokens: tokens
-                        secondary()
                         sm()
                         on_click: on_next
                     }

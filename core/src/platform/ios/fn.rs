@@ -319,8 +319,14 @@ pub(crate) fn ios_create_native_handles() -> (usize, usize, usize) {
     let ui_view: *mut c_void = uikit_send_ptr0(uikit_send_ptr0(view_cls, sel_alloc), sel_init);
     let metal_layer: *mut c_void = uikit_send_ptr0(layer_cls, sel_layer);
     if !metal_layer.is_null() {
-        // SAFETY: Configures `CAMetalLayer` with `framebufferOnly = YES` and triple-buffered drawable count.
+        let scale: f64 = ios_screen_scale() as f64;
+        // SAFETY: Configures `CAMetalLayer` with native Retina `contentsScale`, `framebufferOnly = YES`, and triple-buffered drawable count.
         unsafe {
+            let sel_scale: *mut c_void =
+                sel_registerName(UIKIT_SEL_SET_CONTENTS_SCALE.as_ptr().cast::<c_char>());
+            let set_f64: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) =
+                transmute(objc_msgSend as *const ());
+            set_f64(metal_layer, sel_scale, scale);
             let sel_fb_only: *mut c_void =
                 sel_registerName(UIKIT_SEL_SET_FRAMEBUFFER_ONLY.as_ptr().cast::<c_char>());
             let set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =

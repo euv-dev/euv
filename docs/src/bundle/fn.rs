@@ -238,15 +238,18 @@ pub fn render_wasm_locale_shell_html(
     inline_glue: &str,
     wasm_file: &str,
 ) -> String {
+    let safe_title: String = escape_bundle_html(title);
     let mut html: String =
-        String::with_capacity(inline_glue.len() + title.len() + description.len() + 1024);
+        String::with_capacity(inline_glue.len() + safe_title.len() * 2 + description.len() + 4096);
     html.push_str(BUNDLE_HTML_DOCTYPE_OPEN);
     html.push_str(&escape_bundle_html(lang));
     html.push_str(BUNDLE_HTML_HEAD_MID);
     html.push_str(&escape_bundle_html(description));
     html.push_str(BUNDLE_HTML_DESC_END);
-    html.push_str(&escape_bundle_html(title));
+    html.push_str(&safe_title);
     html.push_str(BUNDLE_HTML_STYLE_AND_BODY);
+    html.push_str(&safe_title);
+    html.push_str(BUNDLE_HTML_LOADER_END);
     html.push_str(inline_glue);
     html.push_str(BUNDLE_HTML_BOOT_PREFIX);
     html.push_str(wasm_file);

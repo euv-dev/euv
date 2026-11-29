@@ -391,3 +391,27 @@ fn fluid_steady_state_performance_and_stability() {
     assert!(avg_render_ms.is_finite() && avg_render_ms >= 0.0);
     assert!(scene.stats().get_render_width() <= FLUID_RENDER_MAX_DIM);
 }
+
+#[test]
+fn fluid_optical_renderer_scales_crisply_on_hidpi_viewports() {
+    let (hi_w, hi_h): (u32, u32) = LiquidOpticalRenderer::resolve_render_dimensions(1920, 1080);
+    assert!(hi_w > 640 && hi_w <= FLUID_RENDER_MAX_DIM, "hi_w={hi_w}");
+    assert!(hi_h > 360 && hi_h <= FLUID_RENDER_MAX_DIM, "hi_h={hi_h}");
+    let mut scene_1x: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let mut dl_1x: DisplayList = DisplayList::default();
+    dl_1x.reset(Size::new(360.0, 300.0), 1.0);
+    let mut ctx_1x: GameRenderContext<'_> =
+        GameRenderContext::new(Rect::new(0.0, 0.0, 360.0, 300.0), &mut dl_1x);
+    assert!((ctx_1x.scale_factor() - 1.0).abs() < 0.001);
+    scene_1x.render(1.0, &mut ctx_1x);
+    let w_1x: u32 = scene_1x.stats().get_render_width();
+    let mut scene_3x: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let mut dl_3x: DisplayList = DisplayList::default();
+    dl_3x.reset(Size::new(360.0, 300.0), 3.0);
+    let mut ctx_3x: GameRenderContext<'_> =
+        GameRenderContext::new(Rect::new(0.0, 0.0, 360.0, 300.0), &mut dl_3x);
+    assert!((ctx_3x.scale_factor() - 3.0).abs() < 0.001);
+    scene_3x.render(1.0, &mut ctx_3x);
+    let w_3x: u32 = scene_3x.stats().get_render_width();
+    assert!(w_3x > w_1x, "expected 3x render width {w_3x} > 1x {w_1x}");
+}

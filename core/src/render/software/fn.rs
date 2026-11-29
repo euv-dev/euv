@@ -1151,12 +1151,38 @@ pub(crate) fn sample_bilinear_fixed(
         if i1 + 4 > src_bytes.len() {
             return [0, 0, 0, 0];
         }
-        return [
-            (((src_bytes[i0] as u32) * iwx + (src_bytes[i1] as u32) * wx + 128) >> 8) as u8,
-            (((src_bytes[i0 + 1] as u32) * iwx + (src_bytes[i1 + 1] as u32) * wx + 128) >> 8) as u8,
-            (((src_bytes[i0 + 2] as u32) * iwx + (src_bytes[i1 + 2] as u32) * wx + 128) >> 8) as u8,
-            (((src_bytes[i0 + 3] as u32) * iwx + (src_bytes[i1 + 3] as u32) * wx + 128) >> 8) as u8,
-        ];
+        let a0: u32 = src_bytes[i0 + 3] as u32;
+        let a1: u32 = src_bytes[i1 + 3] as u32;
+        if (a0 & a1) == 255 {
+            return [
+                (((src_bytes[i0] as u32) * iwx + (src_bytes[i1] as u32) * wx + 128) >> 8) as u8,
+                (((src_bytes[i0 + 1] as u32) * iwx + (src_bytes[i1 + 1] as u32) * wx + 128) >> 8)
+                    as u8,
+                (((src_bytes[i0 + 2] as u32) * iwx + (src_bytes[i1 + 2] as u32) * wx + 128) >> 8)
+                    as u8,
+                255,
+            ];
+        }
+        let aw0: u32 = a0 * iwx;
+        let aw1: u32 = a1 * wx;
+        let a_sum: u32 = aw0 + aw1;
+        let a_val: u32 = (a_sum + 128) >> 8;
+        if a_val == 0 || a_sum == 0 {
+            return [0, 0, 0, 0];
+        }
+        let half_a: u32 = a_sum >> 1;
+        let r: u32 = (((src_bytes[i0] as u32) * aw0 + (src_bytes[i1] as u32) * aw1 + half_a)
+            / a_sum)
+            .min(255);
+        let g: u32 =
+            (((src_bytes[i0 + 1] as u32) * aw0 + (src_bytes[i1 + 1] as u32) * aw1 + half_a)
+                / a_sum)
+                .min(255);
+        let b: u32 =
+            (((src_bytes[i0 + 2] as u32) * aw0 + (src_bytes[i1 + 2] as u32) * aw1 + half_a)
+                / a_sum)
+                .min(255);
+        return [r as u8, g as u8, b as u8, a_val as u8];
     }
     let i00: usize = (row0 + sx0) * 4;
     let i10: usize = (row0 + sx1) * 4;
@@ -1169,32 +1195,65 @@ pub(crate) fn sample_bilinear_fixed(
     let w10: u32 = wx * iwy;
     let w01: u32 = iwx * wy;
     let w11: u32 = wx * wy;
-    [
-        (((src_bytes[i00] as u32) * w00
-            + (src_bytes[i10] as u32) * w10
-            + (src_bytes[i01] as u32) * w01
-            + (src_bytes[i11] as u32) * w11
-            + 32768)
-            >> 16) as u8,
-        (((src_bytes[i00 + 1] as u32) * w00
-            + (src_bytes[i10 + 1] as u32) * w10
-            + (src_bytes[i01 + 1] as u32) * w01
-            + (src_bytes[i11 + 1] as u32) * w11
-            + 32768)
-            >> 16) as u8,
-        (((src_bytes[i00 + 2] as u32) * w00
-            + (src_bytes[i10 + 2] as u32) * w10
-            + (src_bytes[i01 + 2] as u32) * w01
-            + (src_bytes[i11 + 2] as u32) * w11
-            + 32768)
-            >> 16) as u8,
-        (((src_bytes[i00 + 3] as u32) * w00
-            + (src_bytes[i10 + 3] as u32) * w10
-            + (src_bytes[i01 + 3] as u32) * w01
-            + (src_bytes[i11 + 3] as u32) * w11
-            + 32768)
-            >> 16) as u8,
-    ]
+    let a00: u32 = src_bytes[i00 + 3] as u32;
+    let a10: u32 = src_bytes[i10 + 3] as u32;
+    let a01: u32 = src_bytes[i01 + 3] as u32;
+    let a11: u32 = src_bytes[i11 + 3] as u32;
+    if (a00 & a10 & a01 & a11) == 255 {
+        return [
+            (((src_bytes[i00] as u32) * w00
+                + (src_bytes[i10] as u32) * w10
+                + (src_bytes[i01] as u32) * w01
+                + (src_bytes[i11] as u32) * w11
+                + 32768)
+                >> 16) as u8,
+            (((src_bytes[i00 + 1] as u32) * w00
+                + (src_bytes[i10 + 1] as u32) * w10
+                + (src_bytes[i01 + 1] as u32) * w01
+                + (src_bytes[i11 + 1] as u32) * w11
+                + 32768)
+                >> 16) as u8,
+            (((src_bytes[i00 + 2] as u32) * w00
+                + (src_bytes[i10 + 2] as u32) * w10
+                + (src_bytes[i01 + 2] as u32) * w01
+                + (src_bytes[i11 + 2] as u32) * w11
+                + 32768)
+                >> 16) as u8,
+            255,
+        ];
+    }
+    let aw00: u64 = (a00 as u64) * (w00 as u64);
+    let aw10: u64 = (a10 as u64) * (w10 as u64);
+    let aw01: u64 = (a01 as u64) * (w01 as u64);
+    let aw11: u64 = (a11 as u64) * (w11 as u64);
+    let a_sum: u64 = aw00 + aw10 + aw01 + aw11;
+    let a_val: u32 = ((a_sum + 32768) >> 16) as u32;
+    if a_val == 0 || a_sum == 0 {
+        return [0, 0, 0, 0];
+    }
+    let half_a: u64 = a_sum >> 1;
+    let r: u64 = (((src_bytes[i00] as u64) * aw00
+        + (src_bytes[i10] as u64) * aw10
+        + (src_bytes[i01] as u64) * aw01
+        + (src_bytes[i11] as u64) * aw11
+        + half_a)
+        / a_sum)
+        .min(255);
+    let g: u64 = (((src_bytes[i00 + 1] as u64) * aw00
+        + (src_bytes[i10 + 1] as u64) * aw10
+        + (src_bytes[i01 + 1] as u64) * aw01
+        + (src_bytes[i11 + 1] as u64) * aw11
+        + half_a)
+        / a_sum)
+        .min(255);
+    let b: u64 = (((src_bytes[i00 + 2] as u64) * aw00
+        + (src_bytes[i10 + 2] as u64) * aw10
+        + (src_bytes[i01 + 2] as u64) * aw01
+        + (src_bytes[i11 + 2] as u64) * aw11
+        + half_a)
+        / a_sum)
+        .min(255);
+    [r as u8, g as u8, b as u8, a_val as u8]
 }
 
 /// Blends a single gradient pixel sample with coverage `cov` and bit-exact IGN dithering into scanline `row`.

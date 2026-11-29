@@ -185,6 +185,10 @@ pub(crate) struct MetalSelectors {
     pub(crate) gpu_end_time: usize,
     /// Cached `nextDrawable` selector address.
     pub(crate) next_drawable: usize,
+    /// Cached `drawableSize` selector address on `CAMetalLayer`.
+    pub(crate) drawable_size: usize,
+    /// Cached `setDrawableSize:` selector address on `CAMetalLayer`.
+    pub(crate) set_drawable_size: usize,
     /// Cached `texture` selector address.
     pub(crate) texture: usize,
     /// Cached `width` selector address.
@@ -233,6 +237,17 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) dummy_r8_tex: usize,
     /// Retained 1x1 fallback RGBA8Unorm `MTLTexture` bound when color/image textures are unbound.
     pub(crate) dummy_rgba8_tex: usize,
+}
+
+/// CoreGraphics `CGSize` 2D extent ABI struct passed to `CAMetalLayer.setDrawableSize:`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MtlCgSize {
+    /// Physical surface width in pixels.
+    pub(crate) width: f64,
+    /// Physical surface height in pixels.
+    pub(crate) height: f64,
 }
 
 /// Metal `MTLOrigin` 3D texel origin ABI struct.

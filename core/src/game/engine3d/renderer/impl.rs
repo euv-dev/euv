@@ -8458,17 +8458,25 @@ impl Renderer3D {
     ) -> (u32, u32) {
         let scale: f32 = quality.get_resolution_scale().clamp(0.40, 4.0);
         #[cfg(target_arch = "wasm32")]
-        let (base_w, base_h): (f32, f32) = {
-            let raw_w: f32 = (viewport_w as f32).max(160.0);
-            let raw_h: f32 = (viewport_h as f32).max(144.0);
-            let max_pixels: f32 = 544.0 * 306.0;
+        let (w, h): (u32, u32) = {
+            let raw_w: f32 = (viewport_w as f32).max(160.0) * scale;
+            let raw_h: f32 = (viewport_h as f32).max(144.0) * scale;
+            let max_pixels: f32 = if scale > 1.05 {
+                960.0 * 540.0
+            } else {
+                720.0 * 405.0
+            };
             let area_scale: f32 = (max_pixels / (raw_w * raw_h).max(1.0)).sqrt().min(1.0);
-            (raw_w * area_scale, raw_h * area_scale)
+            (
+                ((raw_w * area_scale).round() as u32).clamp(240, 960),
+                ((raw_h * area_scale).round() as u32).clamp(144, 540),
+            )
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let (base_w, base_h): (f32, f32) = (viewport_w as f32, viewport_h as f32);
-        let w: u32 = ((base_w * scale).round() as u32).clamp(240, 3840);
-        let h: u32 = ((base_h * scale).round() as u32).clamp(144, 2160);
+        let (w, h): (u32, u32) = (
+            (((viewport_w as f32) * scale).round() as u32).clamp(240, 3840),
+            (((viewport_h as f32) * scale).round() as u32).clamp(144, 2160),
+        );
         let w_usize: usize = w as usize;
         let h_usize: usize = h as usize;
         let pixel_count: usize = w_usize * h_usize;

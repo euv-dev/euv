@@ -303,17 +303,18 @@ impl MacOsPlatform {
         framebuffer: &Framebuffer,
     ) -> Result<MacOsPresentTelemetry, PlatformError> {
         macos_with_autorelease_pool(|| -> Result<MacOsPresentTelemetry, PlatformError> {
-            let (layer_ptr, ns_window, should_reveal): (usize, usize, bool) = self
-                .get_windows()
-                .get(&id)
-                .map(|rec: &MacOsWindowRecord| {
-                    (
-                        rec.get_metal_layer(),
-                        rec.get_ns_window(),
-                        !rec.get_revealed() && rec.get_config().get_visible(),
-                    )
-                })
-                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let (layer_ptr, ns_window, should_reveal, recorded_scale): (usize, usize, bool, f32) =
+                self.get_windows()
+                    .get(&id)
+                    .map(|rec: &MacOsWindowRecord| {
+                        (
+                            rec.get_metal_layer(),
+                            rec.get_ns_window(),
+                            !rec.get_revealed() && rec.get_config().get_visible(),
+                            rec.get_state().get_scale_factor(),
+                        )
+                    })
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
             if layer_ptr == 0 {
                 if let Some(rec) = self.get_mut_windows().get_mut(&id) {
                     let mut failed: MacOsPresentTelemetry = rec.get_last_telemetry();
@@ -327,6 +328,18 @@ impl MacOsPlatform {
                 return Err(PlatformError::SurfaceError(
                     ERR_MACOS_LAYER_MISSING.to_string(),
                 ));
+            }
+            let live_scale: f32 = if ns_window != 0 {
+                macos_window_backing_scale(ns_window as *mut c_void)
+            } else {
+                recorded_scale
+            };
+            if live_scale.is_finite() && live_scale > 0.0 {
+                objc_send_void_f64(
+                    layer_ptr as *mut c_void,
+                    objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
+                    live_scale as f64,
+                );
             }
             let mut color_space: usize = self.get_cached_color_space();
             if color_space == 0 {
@@ -408,17 +421,36 @@ impl WindowController for MacOsPlatform {
                         },
                     );
                 }
-                let scale: f32 = record.get_state().get_scale_factor();
+                let scale: f32 = if record.get_ns_window() != 0 {
+                    macos_window_backing_scale(record.get_ns_window() as *mut c_void)
+                } else {
+                    record.get_state().get_scale_factor()
+                };
+                let phys_w: u32 = ((w as f32) * scale).round().max(1.0) as u32;
+                let phys_h: u32 = ((h as f32) * scale).round().max(1.0) as u32;
+                let layer_ptr: *mut c_void = record.get_metal_layer() as *mut c_void;
+                if !layer_ptr.is_null() {
+                    objc_send_void_f64(
+                        layer_ptr,
+                        objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
+                        scale as f64,
+                    );
+                    objc_send_void_size(
+                        layer_ptr,
+                        objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
+                        CgSize {
+                            width: phys_w as f64,
+                            height: phys_h as f64,
+                        },
+                    );
+                }
                 record.get_mut_config().set_width(w);
                 record.get_mut_config().set_height(h);
                 record.get_mut_state().set_logical_width(w as f32);
                 record.get_mut_state().set_logical_height(h as f32);
-                record
-                    .get_mut_state()
-                    .set_physical_width(((w as f32) * scale).round() as u32);
-                record
-                    .get_mut_state()
-                    .set_physical_height(((h as f32) * scale).round() as u32);
+                record.get_mut_state().set_scale_factor(scale);
+                record.get_mut_state().set_physical_width(phys_w);
+                record.get_mut_state().set_physical_height(phys_h);
                 Ok(())
             }
             WindowCommand::SetAlwaysOnTop(id, on_top) => {
@@ -801,21 +833,29 @@ impl PlatformBackend for MacOsPlatform {
                     let prev_scale: f32 = rec.get_state().get_scale_factor();
                     let scale: f32 = macos_window_backing_scale(win_ptr);
                     if w != prev_w || h != prev_h || (scale - prev_scale).abs() > 0.01 {
+                        let phys_w: u32 = ((w as f32) * scale).round().max(1.0) as u32;
+                        let phys_h: u32 = ((h as f32) * scale).round().max(1.0) as u32;
                         let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
-                        if !layer_ptr.is_null() && (scale - prev_scale).abs() > 0.01 {
+                        if !layer_ptr.is_null() {
                             objc_send_void_f64(
                                 layer_ptr,
                                 objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
                                 scale as f64,
                             );
+                            objc_send_void_size(
+                                layer_ptr,
+                                objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
+                                CgSize {
+                                    width: phys_w as f64,
+                                    height: phys_h as f64,
+                                },
+                            );
                         }
                         rec.get_mut_state().set_logical_width(w as f32);
                         rec.get_mut_state().set_logical_height(h as f32);
                         rec.get_mut_state().set_scale_factor(scale);
-                        rec.get_mut_state()
-                            .set_physical_width(((w as f32) * scale).round() as u32);
-                        rec.get_mut_state()
-                            .set_physical_height(((h as f32) * scale).round() as u32);
+                        rec.get_mut_state().set_physical_width(phys_w);
+                        rec.get_mut_state().set_physical_height(phys_h);
                         resized_events.push((*id, w, h, scale));
                     }
                 }

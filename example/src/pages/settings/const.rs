@@ -7,6 +7,9 @@ pub(crate) const SETTINGS_MODE_SUB: &str =
     "Select light, dark, or automatically follow your operating system preferences.";
 pub(crate) const SETTINGS_SCHEME_HEADING: &str = "Design Scheme Palette";
 pub(crate) const SETTINGS_SCHEME_SUB: &str = "Choose any of the 17 compiled zero-CSS themes. Geometry, spacing, and typography remain strictly identical.";
+pub(crate) const SETTINGS_SCHEME_SELECT_A11Y: &str = "Select design scheme";
+pub(crate) const SETTINGS_SCHEME_OVERLAY_NAME: &str = "SettingsSchemeSelect";
+pub(crate) const SETTINGS_SCHEME_MENU_MAX_H: f32 = 260.0;
 pub(crate) const SETTINGS_CONTRAST_TITLE: &str = "Semantic Contrast & Surface Preview";
 pub(crate) const SETTINGS_CONTRAST_SUB: &str =
     "Real-time contrast validation ensuring AAA/AA compliance across surface roles and inks.";

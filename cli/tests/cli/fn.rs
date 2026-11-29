@@ -91,6 +91,11 @@ fn cli_web_bundler_emits_zero_js_files_and_valid_html_wasm_bundle() {
     assert!(html.contains("<title>Zero &lt;JS&gt; App</title>"));
     assert!(html.contains("https://devhub.vip/pages/docs/img/euv.png"));
     assert!(html.contains("__wbg_init({ module_or_path: './app_bg.wasm' })"));
+    assert!(html.contains("id=\"euv-wasm-loader\""));
+    assert!(html.contains("prefers-color-scheme:light"));
+    assert!(html.contains("resp.body.getReader"));
+    assert!(html.contains("Compiling WebAssembly"));
+    assert!(html.contains("__euvLoader.remove()"));
     assert!(!html.contains("import.meta.url"));
     assert!(!html.contains("export {"));
     let mut files: Vec<String> = Vec::new();

@@ -256,6 +256,18 @@ pub(crate) const WEB_EVENT_ORIENTATION_CHANGE: &str = "orientationchange";
 /// DOM event name for clipboard paste delivery.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_PASTE: &str = "paste";
+/// DOM event name for clipboard copy delivery of selected canvas text.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_COPY: &str = "copy";
+/// HTML attribute marking `euv-core`'s offscreen copy proxy `<textarea>` so native `copy` events pass through.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_ATTR_COPY_PROXY: &str = "data-euv-copy-proxy";
+/// Attribute value identifying the offscreen copy proxy `<textarea>`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_COPY_PROXY_FLAG: &str = "1";
+/// DOM `DataTransfer.setData` method name for writing plain text on `copy` events.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_SET_DATA: &str = "setData";
 /// DOM event name for legacy touch cancellation.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_TOUCH_CANCEL: &str = "touchcancel";
@@ -289,6 +301,21 @@ pub(crate) const WEB_PROP_WIDTH: &str = "width";
 /// DOM `VisualViewport.height` property key.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_HEIGHT: &str = "height";
+/// DOM `VisualViewport.scale` property key guarding pinch-zoom from shrinking the layout canvas.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_SCALE: &str = "scale";
+/// Minimum supported Web `devicePixelRatio` multiplier.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_DPR_MIN: f32 = 1.0;
+/// Maximum supported Web `devicePixelRatio` multiplier covering 3x Retina displays at up to 200% zoom.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_DPR_MAX: f32 = 6.0;
+/// Maximum safe physical Web `<canvas>` dimension per axis preventing GPU allocation failures.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CANVAS_MAX_PHYS_DIM: f64 = 8192.0;
+/// Threshold above `1.0` indicating browser pinch-zoom is active on `window.visualViewport`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PINCH_ZOOM_THRESHOLD: f64 = 1.01;
 /// `window.open` target opening external URLs in a new tab.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_OPEN_TARGET_BLANK: &str = "_blank";
@@ -307,13 +334,12 @@ pub(crate) const WEB_KEYBOARD_MIN_DELTA_PX: f32 = 80.0;
 /// JS parameter list for attaching a `ResizeObserver` onto the showcase `<canvas>`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_ATTACH_RESIZE_ARGS: &str = "el,cb";
-/// JS body attaching a browser `ResizeObserver` to update cached canvas metrics without per-rAF reflows.
+/// JS body attaching a retained `ResizeObserver` preferring `device-pixel-content-box` for exact 1:1 physical canvas pixels across zoom and monitor switches.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str =
-    "if(typeof ResizeObserver!=='undefined'){new ResizeObserver(function(){cb();}).observe(el);}";
+pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str = "if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(entries){var pw=0,ph=0;if(entries&&entries.length>0){var e=entries[entries.length-1];var d=e.devicePixelContentBoxSize;if(d&&d.length>0){pw=Math.round(d[0].inlineSize||0);ph=Math.round(d[0].blockSize||0);}}cb(pw,ph);});el.__euvRo=ro;try{ro.observe(el,{box:'device-pixel-content-box'});}catch(_){ro.observe(el);}}";
 /// JS parameter list for installing a self-rearming `devicePixelRatio` media-query watcher.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_WATCH_DPR_ARGS: &str = "cb";
-/// JS body listening for `devicePixelRatio` transitions via `matchMedia` without per-rAF allocations.
+/// JS body listening for `devicePixelRatio` transitions via a retained `matchMedia` watcher plus a zero-reflow fallback poll catching silent Chromium/Safari DPR transitions on idle pages.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "if(typeof matchMedia==='function'){var w=function(){var q='(resolution: '+window.devicePixelRatio+'dppx)';var m=matchMedia(q);var on=function(){cb();w();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};w();}";
+pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "var lastDpr=window.devicePixelRatio||1;var rearm=function(){if(typeof matchMedia!=='function'){return;}var dpr=window.devicePixelRatio||1;var m=matchMedia('(resolution: '+dpr+'dppx)');window.__euvDprMql=m;var on=function(){if(window.__euvDprMql===m){window.__euvDprMql=null;}lastDpr=window.devicePixelRatio||1;cb();rearm();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};rearm();if(typeof setInterval==='function'){window.__euvDprTimer=setInterval(function(){var cur=window.devicePixelRatio||1;if(Math.abs(cur-lastDpr)>0.005){lastDpr=cur;cb();rearm();}},250);}";

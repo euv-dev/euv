@@ -1565,8 +1565,18 @@ pub(crate) fn macos_create_native_window(
     let layer_cls: *mut c_void = objc_class(OBJC_CLS_CA_METAL_LAYER);
     let metal_layer: *mut c_void = objc_send_ptr0(layer_cls, objc_sel(OBJC_SEL_LAYER));
     if !ns_view.is_null() && !metal_layer.is_null() {
-        let scale: f64 = macos_backing_scale_factor() as f64;
+        let scale: f64 = macos_window_backing_scale(ns_window) as f64;
+        let phys_w: f64 = ((config.get_width() as f64) * scale).round().max(1.0);
+        let phys_h: f64 = ((config.get_height() as f64) * scale).round().max(1.0);
         objc_send_void_f64(metal_layer, objc_sel(OBJC_SEL_SET_CONTENTS_SCALE), scale);
+        objc_send_void_size(
+            metal_layer,
+            objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
+            CgSize {
+                width: phys_w,
+                height: phys_h,
+            },
+        );
         objc_send_void_bool(metal_layer, objc_sel(OBJC_SEL_SET_FRAMEBUFFER_ONLY), true);
         objc_send_void_usize(
             metal_layer,

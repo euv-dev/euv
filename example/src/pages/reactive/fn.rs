@@ -116,7 +116,7 @@ pub(crate) fn mount_reactive_signal_card(state: &ShowcaseState, tokens: ThemeTok
                     EuvButton {
                         label: BTN_BATCH_TEN.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         on_click: on_batch
                     }
                     EuvButton {
@@ -678,7 +678,7 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
                     EuvButton {
                         label: REACTIVE_BTN_SHUFFLE_ITEMS.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_shuffle
                     }

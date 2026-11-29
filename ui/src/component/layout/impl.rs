@@ -967,6 +967,7 @@ impl EuvAppShell {
         let mut drawer_grabber: NodeId = NodeId::default();
         let mut drawer_grabber_pill: NodeId = NodeId::default();
         let mut menu_btn_node: NodeId = NodeId::default();
+        let mut top_brand_row: NodeId = NodeId::default();
         let mut menu_icon_node: NodeId = NodeId::default();
         let init_fps: f32 = fps_sig.get_untracked();
         let init_hz: f32 = refresh_sig.get_untracked().clamp(30.0, 480.0);
@@ -1121,7 +1122,8 @@ impl EuvAppShell {
         let on_toggle_menu_btn = move |_: &UiEvent| {
             let _: bool = menu_open.update(|v: &mut bool| *v = !*v);
         };
-        let show_menu_btn: bool = !has_bottom_nav || has_custom_brand_action;
+        let show_menu_btn: bool =
+            !has_bottom_nav || (has_custom_brand_action && drawer_open_opt.is_none());
         let top_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt.clone();
         let top_brand_url: Option<String> = brand_url_opt.clone();
         let on_top_brand_click = move |ev: &UiEvent| {
@@ -1149,7 +1151,7 @@ impl EuvAppShell {
         let mut euv_brand_badges: Vec<NodeId> = Vec::with_capacity(3);
         let mut initial_brand_badges: Vec<(NodeId, NodeId)> = Vec::with_capacity(3);
         let top_brand_badge: Option<NodeId> = {
-            let badge_a11y: &str = if show_menu_btn {
+            let badge_a11y: &str = if show_menu_btn || has_custom_brand_action {
                 SHELL_BRAND_A11Y_LABEL
             } else {
                 SHELL_MENU_LABEL
@@ -1221,6 +1223,7 @@ impl EuvAppShell {
                             overflow: Overflow::Hidden
                         }
                         row {
+                            node_ref: top_brand_row
                             style: {
                                 flex_grow: 1.0
                                 flex_shrink: 1.0
@@ -1566,6 +1569,20 @@ impl EuvAppShell {
             }
         };
         if has_custom_brand_action {
+            let brand_a11y: String = brand.clone();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    for target_row in [desktop_brand_row, top_brand_row].into_iter() {
+                        if let Some(n) = tree.get_node_mut(target_row) {
+                            let _: &mut SceneNode = n.set_a11y(Some(A11yProps::new(
+                                A11yRole::Button,
+                                brand_a11y.clone(),
+                            )));
+                        }
+                    }
+                },
+                (),
+            );
             ctx.on_click(desktop_brand_row, move |ev: &UiEvent| {
                 if let Some(cb) = desktop_brand_cb.as_ref() {
                     cb(ev);

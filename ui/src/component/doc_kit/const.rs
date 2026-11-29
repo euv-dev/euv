@@ -1,7 +1,10 @@
 pub(crate) const DOC_TOC_DEFAULT_TITLE: &str = "On This Page";
 pub(crate) const DOC_PAGER_PREV_LABEL: &str = "Previous";
 pub(crate) const DOC_PAGER_NEXT_LABEL: &str = "Next";
-pub(crate) const DOC_PAGER_CARD_MIN_WIDTH: f32 = 200.0;
+pub(crate) const DOC_PAGER_WIDE_BREAKPOINT: f32 = 640.0;
+pub(crate) const DOC_PAGER_PAD_V: f32 = 10.0;
+pub(crate) const DOC_PAGER_PAD_H: f32 = 14.0;
+pub(crate) const DOC_PAGER_INNER_GAP: f32 = 3.0;
 pub(crate) const DOC_NAV_ROW_MIN_HEIGHT: f32 = 34.0;
 pub(crate) const DOC_TOC_INDENT_STEP: f32 = 12.0;
 pub(crate) const DOC_META_MIN_READ_SUFFIX: &str = "min read";

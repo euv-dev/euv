@@ -306,7 +306,12 @@ fn redesign_topbar_action_controls_share_uniform_32px_height() {
     let (mut app, _state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
-    let labels: [&str; 3] = [BTN_SEARCH_A11Y, BTN_SETTINGS_A11Y, BTN_MODE_A11Y];
+    let labels: [&str; 4] = [
+        BTN_SEARCH_A11Y,
+        BTN_SCHEME_A11Y,
+        BTN_SETTINGS_A11Y,
+        BTN_MODE_A11Y,
+    ];
     for &(vw, vh) in &[(1280_u32, 800_u32), (390_u32, 844_u32)] {
         app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
         app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
@@ -343,8 +348,8 @@ fn redesign_topbar_action_controls_share_uniform_32px_height() {
         );
         assert_eq!(
             rects.len(),
-            3,
-            "expected 3 visible topbar buttons at {vw}x{vh}"
+            4,
+            "expected 4 visible topbar buttons at {vw}x{vh}"
         );
         let base_y: f32 = rects[0].get_y();
         for r in rects.iter() {
@@ -453,5 +458,205 @@ fn redesign_wcag_contrast_across_all_routes_light_and_dark() {
         all_issues.is_empty(),
         "contrast report:\n{}",
         all_issues.join("\n")
+    );
+}
+
+fn find_button_background_by_label(app: &App, label: &str) -> Color {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt.as_str() == label
+                {
+                    let mut cur: Option<NodeId> = node.parent_id();
+                    while let Some(pid) = cur {
+                        let Some(pnode) = tree.get_node(pid) else {
+                            break;
+                        };
+                        if pnode
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Button)
+                        {
+                            return pnode
+                                .style_ref()
+                                .get_paint()
+                                .background_color()
+                                .unwrap_or_default();
+                        }
+                        cur = pnode.parent_id();
+                    }
+                }
+            }
+            panic!("expected visible button with label `{label}`");
+        },
+        Color::default(),
+    )
+}
+
+fn collect_page_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path: PathBuf = entry.unwrap().path();
+        if path.is_dir() {
+            if path.ends_with("shell") || path.ends_with("settings") {
+                continue;
+            }
+            collect_page_rs_files(&path, out);
+        } else if path.to_string_lossy().ends_with(".rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn redesign_button_color_unity_zero_hardcoded_and_zero_stray_secondary_in_pages() {
+    let pages_dir: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("pages");
+    let mut files: Vec<PathBuf> = Vec::new();
+    collect_page_rs_files(&pages_dir, &mut files);
+    assert!(!files.is_empty(), "expected showcase page source files");
+    let mut violations: Vec<String> = Vec::new();
+    for file in files.iter() {
+        let src: String = fs::read_to_string(file).unwrap();
+        let rel: String = file
+            .strip_prefix(&pages_dir)
+            .unwrap_or(file)
+            .display()
+            .to_string();
+        if src.contains("Color::rgb(") || src.contains("Color::rgba(") {
+            violations.push(format!("{rel}: hardcoded Color::rgb/rgba"));
+        }
+        let secondary_count: usize = src.matches(".secondary()").count();
+        let allowed_secondary: usize = if rel == "controls/fn.rs" || rel == "themes/fn.rs" {
+            1
+        } else {
+            0
+        };
+        if secondary_count > allowed_secondary {
+            violations.push(format!(
+                "{rel}: {secondary_count} `.secondary()` button(s) > allowed {allowed_secondary}"
+            ));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "button color unity violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn redesign_game3d_and_charts_button_variant_hierarchy_and_theme_coherence() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1440, 900));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1440, 900, 1.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = settle_route_frames(&mut app);
+    for &(scheme, mode) in &[
+        (DesignScheme::Shadcn, ThemeMode::Light),
+        (DesignScheme::Stripe, ThemeMode::Dark),
+    ] {
+        state.get_theme().select_scheme(scheme);
+        let _: bool = state.get_theme().get_mode().set_if_changed(mode);
+        let _: FrameStats = settle_route_frames(&mut app);
+        let primary_bg: Color = ThemeTokens::resolve(scheme, mode)
+            .get_palette()
+            .get_primary();
+        let fs_bg: Color = find_button_background_by_label(&app, BTN_GAME3D_FULLSCREEN);
+        assert_eq!(
+            fs_bg, primary_bg,
+            "Fullscreen 3D must be the primary CTA ({scheme:?} {mode:?})"
+        );
+        let left_bg: Color = find_button_background_by_label(&app, BTN_GAME3D_LEFT);
+        assert_ne!(
+            left_bg, primary_bg,
+            "directional controls must use Outline, not Primary ({scheme:?} {mode:?})"
+        );
+        for label in [
+            BTN_GAME3D_FWD,
+            BTN_GAME3D_REV,
+            BTN_GAME3D_RIGHT,
+            BTN_GAME3D_CAMERA,
+            BTN_GAME3D_IMPORT_OBJ,
+            BTN_GAME3D_IMPORT_GLTF,
+        ] {
+            let bg: Color = find_button_background_by_label(&app, label);
+            assert_eq!(
+                bg, left_bg,
+                "3D action button `{label}` must share unified Outline surface ({scheme:?} {mode:?})"
+            );
+        }
+    }
+    state.get_theme().select_scheme(DesignScheme::Shadcn);
+    let _: bool = state
+        .get_theme()
+        .get_mode()
+        .set_if_changed(ThemeMode::Light);
+    let _: bool = state.get_route().set_if_changed(ROUTE_CHARTS.to_string());
+    let _: FrameStats = settle_route_frames(&mut app);
+    let _: FrameStats = scroll_and_click_label(&mut app, CHARTS_CAT_HIERARCHY);
+    let _: FrameStats = settle_route_frames(&mut app);
+    let light_primary: Color = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light)
+        .get_palette()
+        .get_primary();
+    assert_eq!(
+        find_button_background_by_label(&app, BTN_GRAPH_FORCE),
+        light_primary
+    );
+    assert_ne!(
+        find_button_background_by_label(&app, BTN_GRAPH_CIRCULAR),
+        light_primary
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, BTN_GRAPH_CIRCULAR);
+    let _: FrameStats = settle_route_frames(&mut app);
+    assert_eq!(
+        find_button_background_by_label(&app, BTN_GRAPH_CIRCULAR),
+        light_primary
+    );
+    assert_ne!(
+        find_button_background_by_label(&app, BTN_GRAPH_FORCE),
+        light_primary
+    );
+    assert_eq!(
+        find_button_background_by_label(&app, BTN_TREE_ORTHO),
+        light_primary
+    );
+    assert_ne!(
+        find_button_background_by_label(&app, BTN_TREE_RADIAL),
+        light_primary
+    );
+    let _: FrameStats = scroll_and_click_label(&mut app, BTN_TREE_RADIAL);
+    let _: FrameStats = settle_route_frames(&mut app);
+    assert_eq!(
+        find_button_background_by_label(&app, BTN_TREE_RADIAL),
+        light_primary
+    );
+    assert_ne!(
+        find_button_background_by_label(&app, BTN_TREE_ORTHO),
+        light_primary
+    );
+    state.get_theme().select_scheme(DesignScheme::Stripe);
+    let _: bool = state.get_theme().get_mode().set_if_changed(ThemeMode::Dark);
+    let _: FrameStats = settle_route_frames(&mut app);
+    let dark_primary: Color = ThemeTokens::resolve(DesignScheme::Stripe, ThemeMode::Dark)
+        .get_palette()
+        .get_primary();
+    assert_eq!(
+        find_button_background_by_label(&app, BTN_GRAPH_CIRCULAR),
+        dark_primary
+    );
+    assert_eq!(
+        find_button_background_by_label(&app, BTN_TREE_RADIAL),
+        dark_primary
     );
 }

@@ -571,7 +571,7 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     EuvButton {
                         label: OVERLAYS_BTN_CMD_PALETTE.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_open_cmd
                     }
@@ -601,7 +601,7 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     EuvButton {
                         label: OVERLAYS_BTN_TOGGLE_TOAST.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_toggle_toast
                     }

@@ -856,6 +856,7 @@ fn build_static_chart_card(
 fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
     let opt_sig: Signal<EuvChartOption> =
         Signal::new(build_graph_option(EuvChartGraphLayout::Force));
+    let active_idx: Signal<usize> = Signal::new(0);
     let hit_log: Signal<String> = event_log;
     let on_hit: EuvChartHitCallback = Rc::new(move |hit: &EuvChartDatumHit| {
         let msg: String = format!(
@@ -866,34 +867,57 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
         );
         let _: bool = hit_log.set_if_changed(msg);
     });
-    let on_force = move |_: &UiEvent| {
-        let _: bool = opt_sig.set(build_graph_option(EuvChartGraphLayout::Force));
-        let _: bool = event_log.set_if_changed(BTN_GRAPH_FORCE.to_string());
-    };
-    let on_circular = move |_: &UiEvent| {
-        let _: bool = opt_sig.set(build_graph_option(EuvChartGraphLayout::Circular));
-        let _: bool = event_log.set_if_changed(BTN_GRAPH_CIRCULAR.to_string());
+    let build_toggle_bar = move || -> Vec<NodeId> {
+        let cur: usize = active_idx.get();
+        let on_force = move |_: &UiEvent| {
+            let _: bool = active_idx.set_if_changed(0);
+            let _: bool = opt_sig.set(build_graph_option(EuvChartGraphLayout::Force));
+            let _: bool = event_log.set_if_changed(BTN_GRAPH_FORCE.to_string());
+        };
+        let on_circular = move |_: &UiEvent| {
+            let _: bool = active_idx.set_if_changed(1);
+            let _: bool = opt_sig.set(build_graph_option(EuvChartGraphLayout::Circular));
+            let _: bool = event_log.set_if_changed(BTN_GRAPH_CIRCULAR.to_string());
+        };
+        let v_force: EuvButtonVariant = if cur == 0 {
+            EuvButtonVariant::Primary
+        } else {
+            EuvButtonVariant::Outline
+        };
+        let v_circ: EuvButtonVariant = if cur == 1 {
+            EuvButtonVariant::Primary
+        } else {
+            EuvButtonVariant::Outline
+        };
+        vec![view! {
+            EuvActionRow {
+                EuvButton {
+                    label: BTN_GRAPH_FORCE.to_string()
+                    variant: v_force
+                    tokens: tokens
+                    sm()
+                    on_click: on_force
+                }
+                EuvButton {
+                    label: BTN_GRAPH_CIRCULAR.to_string()
+                    variant: v_circ
+                    tokens: tokens
+                    sm()
+                    on_click: on_circular
+                }
+            }
+        }]
     };
     view! {
         EuvCard {
             title: CARD_GRAPH_TITLE.to_string()
             tokens: tokens
             subtitle: CARD_GRAPH_SUB
-            EuvActionRow {
-                EuvButton {
-                    label: BTN_GRAPH_FORCE.to_string()
-                    tokens: tokens
-                    secondary()
-                    sm()
-                    on_click: on_force
+            column {
+                style: {
+                    width: Length::Percent(100.0)
                 }
-                EuvButton {
-                    label: BTN_GRAPH_CIRCULAR.to_string()
-                    tokens: tokens
-                    outline()
-                    sm()
-                    on_click: on_circular
-                }
+                bind_children: build_toggle_bar
             }
             EuvEChart {
                 option_signal: opt_sig
@@ -921,6 +945,7 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
 fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
     let opt_sig: Signal<EuvChartOption> =
         Signal::new(build_tree_option(EuvChartTreeLayout::OrthogonalLeftRight));
+    let active_idx: Signal<usize> = Signal::new(0);
     let hit_log: Signal<String> = event_log;
     let on_hit: EuvChartHitCallback = Rc::new(move |hit: &EuvChartDatumHit| {
         let msg: String = format!(
@@ -931,34 +956,57 @@ fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
         );
         let _: bool = hit_log.set_if_changed(msg);
     });
-    let on_ortho = move |_: &UiEvent| {
-        let _: bool = opt_sig.set(build_tree_option(EuvChartTreeLayout::OrthogonalLeftRight));
-        let _: bool = event_log.set_if_changed(BTN_TREE_ORTHO.to_string());
-    };
-    let on_radial = move |_: &UiEvent| {
-        let _: bool = opt_sig.set(build_tree_option(EuvChartTreeLayout::Radial));
-        let _: bool = event_log.set_if_changed(BTN_TREE_RADIAL.to_string());
+    let build_toggle_bar = move || -> Vec<NodeId> {
+        let cur: usize = active_idx.get();
+        let on_ortho = move |_: &UiEvent| {
+            let _: bool = active_idx.set_if_changed(0);
+            let _: bool = opt_sig.set(build_tree_option(EuvChartTreeLayout::OrthogonalLeftRight));
+            let _: bool = event_log.set_if_changed(BTN_TREE_ORTHO.to_string());
+        };
+        let on_radial = move |_: &UiEvent| {
+            let _: bool = active_idx.set_if_changed(1);
+            let _: bool = opt_sig.set(build_tree_option(EuvChartTreeLayout::Radial));
+            let _: bool = event_log.set_if_changed(BTN_TREE_RADIAL.to_string());
+        };
+        let v_ortho: EuvButtonVariant = if cur == 0 {
+            EuvButtonVariant::Primary
+        } else {
+            EuvButtonVariant::Outline
+        };
+        let v_radial: EuvButtonVariant = if cur == 1 {
+            EuvButtonVariant::Primary
+        } else {
+            EuvButtonVariant::Outline
+        };
+        vec![view! {
+            EuvActionRow {
+                EuvButton {
+                    label: BTN_TREE_ORTHO.to_string()
+                    variant: v_ortho
+                    tokens: tokens
+                    sm()
+                    on_click: on_ortho
+                }
+                EuvButton {
+                    label: BTN_TREE_RADIAL.to_string()
+                    variant: v_radial
+                    tokens: tokens
+                    sm()
+                    on_click: on_radial
+                }
+            }
+        }]
     };
     view! {
         EuvCard {
             title: CARD_TREE_TITLE.to_string()
             tokens: tokens
             subtitle: CARD_TREE_SUB
-            EuvActionRow {
-                EuvButton {
-                    label: BTN_TREE_ORTHO.to_string()
-                    tokens: tokens
-                    secondary()
-                    sm()
-                    on_click: on_ortho
+            column {
+                style: {
+                    width: Length::Percent(100.0)
                 }
-                EuvButton {
-                    label: BTN_TREE_RADIAL.to_string()
-                    tokens: tokens
-                    outline()
-                    sm()
-                    on_click: on_radial
-                }
+                bind_children: build_toggle_bar
             }
             EuvEChart {
                 option_signal: opt_sig

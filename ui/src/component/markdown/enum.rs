@@ -204,14 +204,18 @@ pub enum EuvMarkdownBlock {
     },
     /// Display math block (`$$...$$`).
     MathBlock(String),
-    /// Blockquote or GitHub-flavored Alert callout.
+    /// Blockquote or GitHub-flavored Alert / container callout.
     Quote {
         /// Plain quote or alert kind.
         kind: EuvMarkdownAlertKind,
+        /// Optional custom callout header title (for example from `::: warning Custom Title`).
+        title: Option<String>,
         /// Nesting depth (`1` = top level).
         depth: usize,
-        /// Content lines inside the callout.
+        /// Raw content lines inside the callout.
         lines: Vec<String>,
+        /// Recursively parsed nested Markdown child blocks inside the callout.
+        children: Vec<EuvMarkdownBlock>,
     },
     /// Unordered, ordered, nested, or task-checklist list.
     List {
@@ -250,7 +254,9 @@ pub enum EuvMarkdownBlock {
         summary: String,
         /// Whether the disclosure block starts expanded (`<details open>`).
         open: bool,
-        /// Content lines revealed when expanded.
+        /// Raw content lines revealed when expanded.
         body: Vec<String>,
+        /// Recursively parsed nested Markdown child blocks revealed when expanded.
+        children: Vec<EuvMarkdownBlock>,
     },
 }

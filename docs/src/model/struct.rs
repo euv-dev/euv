@@ -141,6 +141,26 @@ pub struct DocSiteConfig {
     pub(crate) locales: Vec<DocLocaleConfig>,
 }
 
+/// Directory presentation metadata parsed from a VuePress-style `dir:` frontmatter block.
+#[derive(Clone, Debug, Default, Deserialize, Getter, PartialEq, Serialize)]
+pub struct DocDirFrontmatter {
+    /// Explicit sort order for this directory among its sibling entries.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) order: Option<i32>,
+    /// Optional display label override for this directory in the sidebar tree.
+    #[serde(default)]
+    pub(crate) text: Option<String>,
+    /// Optional flag indicating whether clicking the directory links to its README index.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) link: Option<bool>,
+    /// Optional flag indicating whether the directory branch is collapsible.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) collapsible: Option<bool>,
+}
+
 /// Parsed YAML frontmatter metadata attached to a Markdown documentation file.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct DocFrontmatter {
@@ -158,6 +178,27 @@ pub struct DocFrontmatter {
     /// Optional last-updated date or release string.
     #[serde(default)]
     pub(crate) updated: Option<String>,
+    /// Optional publication date string (e.g. `2025-11-23`).
+    #[serde(default)]
+    pub(crate) date: Option<String>,
+    /// Optional category tags attached to the page.
+    #[serde(default)]
+    pub(crate) category: Vec<String>,
+    /// Optional directory index toggle (`Some(false)` marks a directory overview/folder index without duplicating README as a child).
+    #[serde(default)]
+    pub(crate) index: Option<bool>,
+    /// Optional initial sidebar expansion toggle (`Some(false)` starts collapsed unless on the active ancestor path).
+    #[serde(default)]
+    pub(crate) expanded: Option<bool>,
+    /// Optional nested `dir:` frontmatter block controlling folder order, text, link, and collapsibility.
+    #[serde(default)]
+    pub(crate) dir: Option<DocDirFrontmatter>,
+    /// Optional page or directory password protecting content until unlocked.
+    #[serde(default)]
+    pub(crate) password: Option<String>,
+    /// Optional raw HTML `<head>` metadata array preserved transparently during YAML parsing.
+    #[serde(default)]
+    pub(crate) head: Value,
     /// When `true`, renders this page with the hero/actions/stats/features/catalog landing layout.
     #[serde(default)]
     pub(crate) home: bool,
@@ -184,6 +225,53 @@ pub struct DocFrontmatter {
     /// Optional multi-locale configuration block.
     #[serde(default)]
     pub(crate) locales: Vec<DocLocaleConfig>,
+}
+
+/// Recursive filesystem-mirrored catalog tree node powering the left documentation sidebar.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct DocCatalogNode {
+    /// Stable tree key (`"euv/core"` for directories, canonical route for files).
+    pub(crate) key: String,
+    /// Visible sidebar display label.
+    pub(crate) title: String,
+    /// Optional direct document route rendered when activating this node.
+    pub(crate) route: Option<String>,
+    /// First ordered readable descendant document route (used for auto-navigation on empty-README or README-less folders).
+    pub(crate) first_child_route: Option<String>,
+    /// Whether this entry represents a filesystem directory.
+    #[get(type(copy))]
+    pub(crate) is_dir: bool,
+    /// Whether the directory README declared `index: false`.
+    #[get(type(copy))]
+    pub(crate) index_disabled: bool,
+    /// Whether this node owns non-empty document body content.
+    #[get(type(copy))]
+    pub(crate) has_own_content: bool,
+    /// Explicit frontmatter expansion override (`Some(false)` starts collapsed, `Some(true)` starts expanded).
+    #[get(type(copy))]
+    pub(crate) expanded_pref: Option<bool>,
+    /// Whether the directory can be collapsed interactively.
+    #[get(type(copy))]
+    pub(crate) collapsible: bool,
+    /// Effective numeric sort order within its parent directory.
+    #[get(type(copy))]
+    pub(crate) order: i32,
+    /// Whether this node or an ancestor directory requires password unlock.
+    #[get(type(copy))]
+    pub(crate) locked: bool,
+    /// Ordered child entries strictly mirroring the filesystem hierarchy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) children: Vec<DocCatalogNode>,
+}
+
+/// Nested hierarchical table-of-contents tree node derived from flat page headings.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+pub struct DocTocTreeNode {
+    /// Heading item at this tree node.
+    pub(crate) item: DocTocItem,
+    /// Ordered deeper-level child headings nested beneath this heading.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) children: Vec<DocTocTreeNode>,
 }
 
 /// Single published project artifact returned by `/api/page-artifacts` and rendered in Rust.
@@ -287,6 +375,51 @@ pub struct DocPage {
     #[get(type(copy))]
     #[new(skip)]
     pub(crate) hide_sidebar: bool,
+    /// Relative forward-slash filesystem path inside the locale root (e.g. `"euv/core/README.md"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[new(skip)]
+    pub(crate) source_rel_path: String,
+    /// Whether this document originated from a directory `README.md` or `index.md` file.
+    #[serde(default)]
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) is_dir_index: bool,
+    /// Whether directory README indexing is disabled via `index: false` frontmatter.
+    #[serde(default)]
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) index_disabled: bool,
+    /// Optional initial directory expansion override parsed from `expanded: true|false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) dir_expanded: Option<bool>,
+    /// Optional directory sort order parsed from `dir.order`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) dir_order: Option<i32>,
+    /// Optional directory display text override parsed from `dir.text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[new(skip)]
+    pub(crate) dir_text: Option<String>,
+    /// Optional directory collapsible flag parsed from `dir.collapsible`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) dir_collapsible: Option<bool>,
+    /// Optional effective password protecting this page (declared directly or inherited from a parent directory README).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[new(skip)]
+    pub(crate) password: Option<String>,
+    /// Optional publication date string parsed from `date:` frontmatter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[new(skip)]
+    pub(crate) date: Option<String>,
+    /// Optional category tags parsed from `category:` frontmatter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[new(skip)]
+    pub(crate) categories: Vec<String>,
 }
 
 /// Collection of parsed documentation pages forming a complete site or locale bundle.

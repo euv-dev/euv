@@ -169,6 +169,9 @@ pub(crate) const OBJC_SEL_SET_CONTENTS: &str = "setContents:\0";
 /// Objective-C selector for `setContentsScale:`.
 pub(crate) const OBJC_SEL_SET_CONTENTS_SCALE: &str = "setContentsScale:\0";
 
+/// Objective-C selector for `setDrawableSize:` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_SET_DRAWABLE_SIZE: &str = "setDrawableSize:\0";
+
 /// Objective-C selector for `setFramebufferOnly:` on `CAMetalLayer`.
 pub(crate) const OBJC_SEL_SET_FRAMEBUFFER_ONLY: &str = "setFramebufferOnly:\0";
 

@@ -3326,7 +3326,13 @@ fn showcase_dual_pc_mobile_layout_and_topbar_icons_e2e() {
                             .and_then(SceneNode::a11y_props_ref)
                             .is_some_and(|a: &A11yProps| {
                                 let lbl: &str = a.get_label().as_str();
-                                [BTN_SEARCH_A11Y, BTN_MODE_A11Y, BTN_SETTINGS_A11Y].contains(&lbl)
+                                [
+                                    BTN_SEARCH_A11Y,
+                                    BTN_SCHEME_A11Y,
+                                    BTN_MODE_A11Y,
+                                    BTN_SETTINGS_A11Y,
+                                ]
+                                .contains(&lbl)
                             })
                         {
                             icon_cnt += 1;
@@ -3339,7 +3345,7 @@ fn showcase_dual_pc_mobile_layout_and_topbar_icons_e2e() {
         assert!(sidebar_w >= 220.0);
         assert!((sidebar_w - SHELL_DESKTOP_SIDEBAR_WIDTH).abs() <= 0.5);
         assert!(!bottom_vis);
-        assert_eq!(retained_icon_count, 3);
+        assert_eq!(retained_icon_count, 4);
         assert!(find_a11y_center(&app, "Menu").get_x() < 0.0);
     }
     let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_MARKDOWN);
@@ -3415,4 +3421,71 @@ fn showcase_dual_pc_mobile_layout_and_topbar_icons_e2e() {
         ThemeMode::Dark
     );
     assert_ne!(f_light.get_frame_hash(), f_dark.get_frame_hash());
+}
+
+#[test]
+fn showcase_topbar_palette_dropdown_and_settings_scheme_dropdown_pass_auditor() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1440, 900));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1440, 900, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default().with_display_list_z_order(true);
+    let palette_btn: Point = find_a11y_center(&app, BTN_SCHEME_A11Y);
+    assert!(
+        palette_btn.get_x() >= 0.0,
+        "topbar Palette button must be visible"
+    );
+    let _: FrameStats = click_at(&mut app, palette_btn);
+    let open_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert_eq!(
+        open_report.get_error_count(),
+        0,
+        "topbar Palette dropdown failed UiAnomalyAuditor: {:?}",
+        open_report.get_findings()
+    );
+    let material_opt: Point = find_a11y_center(&app, "Material");
+    assert!(
+        material_opt.get_x() >= 0.0,
+        "Material scheme option must be visible"
+    );
+    let _: FrameStats = click_at(&mut app, material_opt);
+    assert_eq!(
+        state.get_theme().get_scheme().get_untracked(),
+        DesignScheme::Material
+    );
+    assert!(
+        find_a11y_center(&app, "Material").get_x() < 0.0,
+        "topbar Palette dropdown must close after selection"
+    );
+    let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let settings_btn: Point = find_a11y_center(&app, SETTINGS_SCHEME_SELECT_A11Y);
+    assert!(
+        settings_btn.get_x() >= 0.0,
+        "/settings scheme dropdown trigger must be visible"
+    );
+    let _: FrameStats = click_at(&mut app, settings_btn);
+    let settings_open_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert_eq!(
+        settings_open_report.get_error_count(),
+        0,
+        "/settings open scheme dropdown failed UiAnomalyAuditor: {:?}",
+        settings_open_report.get_findings()
+    );
+    let ant_opt: Point = find_a11y_center(&app, "Ant Design");
+    assert!(
+        ant_opt.get_x() >= 0.0,
+        "Ant Design option must be visible in /settings dropdown"
+    );
+    let _: FrameStats = click_at(&mut app, ant_opt);
+    assert_eq!(
+        state.get_theme().get_scheme().get_untracked(),
+        DesignScheme::AntDesign
+    );
 }
