@@ -552,21 +552,21 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     EuvButton {
                         label: BTN_OPEN_MARKDOWN.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_open_markdown
                     }
                     EuvButton {
                         label: BTN_OPEN_3D_RT.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_open_3d
                     }
                     EuvButton {
                         label: BTN_OPEN_WATER.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_open_water
                     }

@@ -675,7 +675,7 @@ pub(crate) fn mount_automation_runner_card(
                     EuvButton {
                         label: AUTOMATION_BTN_SANDBOX_CLICK.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_sandbox_click
                     }

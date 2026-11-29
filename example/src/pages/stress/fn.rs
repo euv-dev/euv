@@ -1312,7 +1312,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         EuvButton {
                             label: btn_label
                             tokens: live_tok
-                            secondary()
+                            outline()
                             sm()
                             on_click: on_run_case
                         }
@@ -1348,7 +1348,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     EuvButton {
                         label: STRESS_BTN_RUN_CORE.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_run_core
                     }

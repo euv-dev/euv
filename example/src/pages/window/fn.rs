@@ -471,7 +471,7 @@ pub(crate) fn mount_window_services_card(
                     EuvButton {
                         label: WINDOW_BTN_REGISTER_PROTO.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         on_click: on_register_proto
                     }
                     EuvButton {
@@ -621,7 +621,7 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
                     EuvButton {
                         label: WINDOW_BTN_SILENT_NOTIF.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_silent_notif
                     }

@@ -43,7 +43,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             { viewport }
         }
     };
-    let fs_portal: NodeId = mount_water_fullscreen_portal(state, &scene, viewport);
+    let fs_portal: NodeId = mount_water_fullscreen_portal(state, &scene, viewport, tokens);
     let main_card: NodeId = mount_water_viewport_card(state, viewport_frame, &scene, tokens);
     let sensor_card: NodeId = mount_water_sensor_card(state, &scene, tokens);
     let motion_card: NodeId = mount_water_motion_card(state, &scene, tokens);
@@ -238,7 +238,7 @@ fn mount_water_viewport_card(
                     EuvButton {
                         label: BTN_WATER_ROTATE_90.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_rotate_90
                     }
@@ -496,14 +496,14 @@ fn mount_water_motion_card(
                     EuvButton {
                         label: BTN_WATER_ROT_CW.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_rot_cw
                     }
                     EuvButton {
                         label: BTN_WATER_ROT_CCW.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_rot_ccw
                     }
@@ -739,43 +739,55 @@ fn mount_water_telemetry_card(stats_sig: Signal<GyroLiquidStats>, tokens: ThemeT
     }
 }
 
-/// Mounts a compact high-contrast translucent floating button pill for the edge-to-edge liquid fullscreen overlay.
+/// Mounts a compact dark-theme floating button pill for the edge-to-edge liquid fullscreen overlay.
 ///
 /// # Arguments
 ///
 /// - `&str` - Pill button label.
+/// - `ThemeTokens` - Active design tokens whose scheme drives the dark HUD surface.
 /// - `F` - Click handler closure.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted translucent floating control button handle.
-fn mount_water_fs_pill_button<F>(label: &str, on_click: F) -> NodeId
+fn mount_water_fs_pill_button<F>(label: &str, tokens: ThemeTokens, on_click: F) -> NodeId
 where
     F: Fn(&UiEvent) + 'static,
 {
     let text_str: String = label.to_string();
     let a11y_str: String = label.to_string();
+    let pill_style = move || -> Style {
+        let dark_tok: ThemeTokens =
+            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
+        let dark_p: ThemePalette = dark_tok.get_palette();
+        let dark_g: ThemeGeometry = dark_tok.get_geometry();
+        Style::default()
+            .row()
+            .padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            .radius(WATER_FS_PILL_RADIUS)
+            .background(dark_p.get_card().with_alpha(232))
+            .border(dark_g.get_border_width(), dark_p.get_border())
+            .align(AlignItems::Center)
+            .justify(JustifyContent::Center)
+            .cursor(CursorIcon::Pointer)
+    };
+    let text_style = move || -> Style {
+        let dark_tok: ThemeTokens =
+            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
+        Style::default()
+            .font_size(12.5)
+            .font_weight(FontWeight::SemiBold)
+            .color(dark_tok.get_palette().get_foreground())
+            .text_overflow(TextOverflow::Clip)
+    };
     view! {
         row {
-            style: {
-                padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                radius: WATER_FS_PILL_RADIUS
-                background: Color::rgba(9, 14, 26, 226)
-                border: (1.0, Color::rgba(255, 255, 255, 52))
-                align: AlignItems::Center
-                justify: JustifyContent::Center
-                cursor: CursorIcon::Pointer
-            }
+            bind_style: pill_style
             role: A11yRole::Button
             a11y_label: a11y_str
             on_click: on_click
             text {
-                style: {
-                    font_size: 12.5
-                    font_weight: FontWeight::SemiBold
-                    color: Color::hex(WATER_FS_TEXT_HEX)
-                    text_overflow: TextOverflow::Clip
-                }
+                bind_style: text_style
                 { text_str }
             }
         }
@@ -789,6 +801,7 @@ where
 /// - `&ShowcaseState` - Reactive showcase state.
 /// - `&GyroLiquidGameScene` - Active liquid physics scene handle.
 /// - `NodeId` - Inline viewport node hidden while fullscreen is active.
+/// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
@@ -797,6 +810,7 @@ fn mount_water_fullscreen_portal(
     state: &ShowcaseState,
     scene: &GyroLiquidGameScene,
     inline_viewport: NodeId,
+    tokens: ThemeTokens,
 ) -> NodeId {
     let open: Signal<bool> = state.get_water_fullscreen_open();
     let host: GameEngineHost = state.get_water_host().clone();
@@ -839,20 +853,63 @@ fn mount_water_fullscreen_portal(
     let on_fs_exit_bottom = move |_: &UiEvent| {
         let _: bool = open.set_if_changed(false);
     };
-    let fs_rot_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_ROTATE_90, on_fs_rot);
-    let fs_shake_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_SHAKE, on_fs_shake);
-    let fs_reset_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_FS_RESET, on_fs_reset);
-    let fs_exit_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_EXIT_FS, on_fs_exit_bottom);
+    let fs_rot_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_ROTATE_90, tokens, on_fs_rot);
+    let fs_shake_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_SHAKE, tokens, on_fs_shake);
+    let fs_reset_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_FS_RESET, tokens, on_fs_reset);
+    let fs_exit_btn: NodeId =
+        mount_water_fs_pill_button(BTN_WATER_EXIT_FS, tokens, on_fs_exit_bottom);
     let hud_telemetry = move || -> String {
         let s: GyroLiquidStats = stats_sig.get();
         format!("{} · {:+.1}°", WATER_FS_TITLE, s.get_tilt_angle_deg())
     };
+    let hud_chip_style = move || -> Style {
+        let dark_tok: ThemeTokens =
+            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
+        let dark_p: ThemePalette = dark_tok.get_palette();
+        let dark_g: ThemeGeometry = dark_tok.get_geometry();
+        Style::default()
+            .row()
+            .padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            .radius(WATER_FS_PILL_RADIUS)
+            .background(dark_p.get_card().with_alpha(232))
+            .border(dark_g.get_border_width(), dark_p.get_border())
+            .align(AlignItems::Center)
+            .pointer_events(PointerEvents::Auto)
+    };
+    let hud_chip_text_style = move || -> Style {
+        let dark_tok: ThemeTokens =
+            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
+        Style::default()
+            .font_size(12.5)
+            .font_weight(FontWeight::SemiBold)
+            .color(dark_tok.get_palette().get_foreground())
+            .text_overflow(TextOverflow::Clip)
+    };
+    let hud_exit_icon_btn_style = move || -> Style {
+        let dark_tok: ThemeTokens =
+            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
+        let dark_p: ThemePalette = dark_tok.get_palette();
+        let dark_g: ThemeGeometry = dark_tok.get_geometry();
+        Style::default()
+            .row()
+            .width(Length::Px(FS_EXIT_BTN_SIZE))
+            .height(Length::Px(FS_EXIT_BTN_SIZE))
+            .justify(JustifyContent::Center)
+            .align(AlignItems::Center)
+            .radius(WATER_FS_PILL_RADIUS)
+            .background(dark_p.get_card().with_alpha(232))
+            .border(dark_g.get_border_width(), dark_p.get_border())
+            .cursor(CursorIcon::Pointer)
+            .pointer_events(PointerEvents::Auto)
+    };
     let paint_exit_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let dark_tok: ThemeTokens =
+            ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
         draw_euv_icon(
             EuvIconName::Minimize,
             bounds,
             dl,
-            Color::hex(WATER_FS_TEXT_HEX),
+            dark_tok.get_palette().get_foreground(),
         );
     };
     let mut top_hud_id: NodeId = NodeId::default();
@@ -890,36 +947,14 @@ fn mount_water_fullscreen_portal(
                     pointer_events: PointerEvents::None
                 }
                 row {
-                    style: {
-                        padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                        radius: WATER_FS_PILL_RADIUS
-                        background: Color::rgba(9, 14, 26, 224)
-                        border: (1.0, Color::rgba(255, 255, 255, 48))
-                        align: AlignItems::Center
-                        pointer_events: PointerEvents::Auto
-                    }
+                    bind_style: hud_chip_style
                     text {
-                        style: {
-                            font_size: 12.5
-                            font_weight: FontWeight::SemiBold
-                            color: Color::hex(WATER_FS_TEXT_HEX)
-                            text_overflow: TextOverflow::Clip
-                        }
+                        bind_style: hud_chip_text_style
                         { hud_telemetry }
                     }
                 }
                 row {
-                    style: {
-                        width: Length::Px(FS_EXIT_BTN_SIZE)
-                        height: Length::Px(FS_EXIT_BTN_SIZE)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        radius: WATER_FS_PILL_RADIUS
-                        background: Color::rgba(9, 14, 26, 224)
-                        border: (1.0, Color::rgba(255, 255, 255, 52))
-                        cursor: CursorIcon::Pointer
-                        pointer_events: PointerEvents::Auto
-                    }
+                    bind_style: hud_exit_icon_btn_style
                     role: A11yRole::Button
                     a11y_label: BTN_WATER_EXIT_FS.to_string()
                     on_click: on_fs_exit_top

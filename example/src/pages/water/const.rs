@@ -55,4 +55,3 @@ pub(crate) const WATER_TENSION_HONEY: f32 = 1.15;
 pub(crate) const WATER_FS_EXIT_ICON_SIZE: f32 = 14.0;
 pub(crate) const WATER_FS_PILL_RADIUS: f32 = 999.0;
 pub(crate) const WATER_FS_BG_HEX: u32 = 0x060D1A;
-pub(crate) const WATER_FS_TEXT_HEX: u32 = 0xFAFAFA;

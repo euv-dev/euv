@@ -274,13 +274,13 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
                     EuvButton {
                         label: DYNAMIC_BTN_PARTIAL_V1.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         on_click: on_p1
                     }
                     EuvButton {
                         label: DYNAMIC_BTN_PARTIAL_V2.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         on_click: on_p2
                     }
                     EuvButton {
@@ -425,7 +425,7 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
                     EuvButton {
                         label: DYNAMIC_BTN_GLOBAL_V2.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         on_click: on_g2
                     }
                     EuvButton {
@@ -795,7 +795,7 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
                     EuvButton {
                         label: BTN_PUSH_BANNER_V2.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         on_click: on_push_banner_v2
                     }
                     EuvButton {
@@ -1004,7 +1004,7 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
                     EuvButton {
                         label: BTN_APPLY_BUNDLE.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         on_click: on_apply_bundle
                     }
                     EuvButton {
@@ -1016,7 +1016,7 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
                     EuvButton {
                         label: BTN_INJECT_ROUTE.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         on_click: on_inject_route
                     }
                 }

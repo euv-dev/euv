@@ -69,15 +69,14 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             .color(live.get_palette().get_muted_foreground())
     };
     let ctrl_left: NodeId =
-        mount_game_control_button(BTN_GAME_LEFT, &host, KeyCode::ArrowLeft, false, tokens);
-    let ctrl_up: NodeId =
-        mount_game_control_button(BTN_GAME_UP, &host, KeyCode::ArrowUp, false, tokens);
+        mount_game_control_button(BTN_GAME_LEFT, &host, KeyCode::ArrowLeft, tokens);
+    let ctrl_up: NodeId = mount_game_control_button(BTN_GAME_UP, &host, KeyCode::ArrowUp, tokens);
     let ctrl_down: NodeId =
-        mount_game_control_button(BTN_GAME_DOWN, &host, KeyCode::ArrowDown, false, tokens);
+        mount_game_control_button(BTN_GAME_DOWN, &host, KeyCode::ArrowDown, tokens);
     let ctrl_right: NodeId =
-        mount_game_control_button(BTN_GAME_RIGHT, &host, KeyCode::ArrowRight, false, tokens);
+        mount_game_control_button(BTN_GAME_RIGHT, &host, KeyCode::ArrowRight, tokens);
     let ctrl_dash: NodeId =
-        mount_game_control_button(BTN_GAME_DASH, &host, KeyCode::Character('e'), true, tokens);
+        mount_game_control_button(BTN_GAME_DASH, &host, KeyCode::Character('e'), tokens);
     let arena_card: NodeId = view! {
         EuvCard {
             title: GAME_CARD_TITLE.to_string()
@@ -99,6 +98,7 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 EuvButton {
                     label: BTN_STEP_PHYSICS.to_string()
                     tokens: tokens
+                    outline()
                     sm()
                     on_click: on_step_physics
                 }
@@ -112,7 +112,6 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 EuvButton {
                     label: BTN_GAME_FULLSCREEN.to_string()
                     tokens: tokens
-                    secondary()
                     sm()
                     on_click: on_open_fs
                 }
@@ -190,7 +189,7 @@ pub(crate) fn mount_game_fullscreen_portal(
             .stop_event_propagation(true),
     );
     let ctrl_left: NodeId =
-        mount_game_control_button(FS_CTRL_LEFT, host, KeyCode::ArrowLeft, false, tokens);
+        mount_game_control_button(FS_CTRL_LEFT, host, KeyCode::ArrowLeft, tokens);
     let ctrl_up: NodeId = mount_game_control_button(
         if cam_mode_opt.is_some() {
             FS_CTRL_DRIVE
@@ -199,7 +198,6 @@ pub(crate) fn mount_game_fullscreen_portal(
         },
         host,
         KeyCode::ArrowUp,
-        true,
         tokens,
     );
     let ctrl_down: NodeId = mount_game_control_button(
@@ -210,11 +208,10 @@ pub(crate) fn mount_game_fullscreen_portal(
         },
         host,
         KeyCode::ArrowDown,
-        false,
         tokens,
     );
     let ctrl_right: NodeId =
-        mount_game_control_button(FS_CTRL_RIGHT, host, KeyCode::ArrowRight, false, tokens);
+        mount_game_control_button(FS_CTRL_RIGHT, host, KeyCode::ArrowRight, tokens);
     let extra_ctrl: NodeId = if let Some(cam_sig) = cam_mode_opt {
         let on_cam = move |_: &UiEvent| {
             let next: u8 = (cam_sig.get_untracked() + 1) % 4;
@@ -224,19 +221,46 @@ pub(crate) fn mount_game_fullscreen_portal(
             EuvButton {
                 label: FS_CTRL_CAMERA.to_string()
                 tokens: tokens
-                secondary()
+                outline()
                 sm()
                 on_click: on_cam
             }
         }
     } else {
-        mount_game_control_button(FS_CTRL_DASH, host, KeyCode::Character('e'), false, tokens)
+        mount_game_control_button(FS_CTRL_DASH, host, KeyCode::Character('e'), tokens)
     };
     let on_exit = move |_: &UiEvent| {
         let _: bool = open.set_if_changed(false);
     };
+    let init_dark: ThemeTokens =
+        ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
+    let init_dark_p: ThemePalette = init_dark.get_palette();
+    let init_dark_g: ThemeGeometry = init_dark.get_geometry();
     let paint_exit_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        draw_euv_icon(EuvIconName::Minimize, bounds, dl, Color::hex(0xFAFAFA));
+        let dark_tok: ThemeTokens =
+            ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
+        draw_euv_icon(
+            EuvIconName::Minimize,
+            bounds,
+            dl,
+            dark_tok.get_palette().get_foreground(),
+        );
+    };
+    let exit_btn_style = move || -> Style {
+        let dark_tok: ThemeTokens =
+            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
+        let dark_p: ThemePalette = dark_tok.get_palette();
+        let dark_g: ThemeGeometry = dark_tok.get_geometry();
+        Style::default()
+            .row()
+            .width(Length::Px(FS_EXIT_BTN_SIZE))
+            .height(Length::Px(FS_EXIT_BTN_SIZE))
+            .justify(JustifyContent::Center)
+            .align(AlignItems::Center)
+            .radius(dark_g.get_radius_md())
+            .background(dark_p.get_card())
+            .border(dark_g.get_border_width(), dark_p.get_border())
+            .cursor(CursorIcon::Pointer)
     };
     let title_str: String = title.to_string();
     let mut top_bar_id: NodeId = NodeId::default();
@@ -252,7 +276,7 @@ pub(crate) fn mount_game_fullscreen_portal(
                 height: Length::Percent(100.0)
                 padding: Edges::all(0.0)
                 margin: Edges::all(0.0)
-                background: Color::hex(0x09090B)
+                background: init_dark_p.get_background()
                 border: (0.0, COLOR_TRANSPARENT)
                 radius: 0.0
                 overflow: Overflow::Hidden
@@ -269,7 +293,7 @@ pub(crate) fn mount_game_fullscreen_portal(
                     justify: JustifyContent::SpaceBetween
                     align: AlignItems::Center
                     padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    background: Color::rgba(9, 9, 11, 236)
+                    background: init_dark_p.get_background().with_alpha(236)
                 }
                 text {
                     style: {
@@ -277,22 +301,13 @@ pub(crate) fn mount_game_fullscreen_portal(
                         min_width: Length::Px(0.0)
                         font_size: 14.0
                         font_weight: FontWeight::SemiBold
-                        color: Color::hex(0xFAFAFA)
+                        color: init_dark_p.get_foreground()
                         text_overflow: TextOverflow::Ellipsis
                     }
                     { title_str }
                 }
                 row {
-                    style: {
-                        width: Length::Px(FS_EXIT_BTN_SIZE)
-                        height: Length::Px(FS_EXIT_BTN_SIZE)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        radius: tokens.get_geometry().get_radius_md()
-                        background: Color::rgba(255, 255, 255, 24)
-                        border: (1.0, Color::rgba(255, 255, 255, 44))
-                        cursor: CursorIcon::Pointer
-                    }
+                    bind_style: exit_btn_style
                     role: A11yRole::Button
                     a11y_label: BTN_EXIT_FULLSCREEN.to_string()
                     on_click: on_exit
@@ -313,7 +328,8 @@ pub(crate) fn mount_game_fullscreen_portal(
                     width: Length::Percent(100.0)
                     flex_shrink: 0.0
                     padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    background: Color::rgba(9, 9, 11, 232)
+                    background: init_dark_p.get_background().with_alpha(232)
+                    border: (init_dark_g.get_border_width(), init_dark_p.get_border())
                 }
                 EuvActionRow {
                     { ctrl_left }
@@ -424,7 +440,6 @@ pub(crate) fn mount_game_fullscreen_portal(
 /// - `&str` - Button label.
 /// - `&GameEngineHost` - Target game host.
 /// - `KeyCode` - Virtual key bound to this button.
-/// - `bool` - Whether to style as primary (`true`) or outline (`false`).
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -434,7 +449,6 @@ pub(crate) fn mount_game_control_button(
     label: &str,
     host: &GameEngineHost,
     code: KeyCode,
-    primary: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
     let host_down: GameEngineHost = host.clone();
@@ -443,24 +457,13 @@ pub(crate) fn mount_game_control_button(
     let on_click = move |_: &UiEvent| {
         pulse_game_key(&host_click, code);
     };
-    let node: NodeId = if primary {
-        view! {
-            EuvButton {
-                label: label.to_string()
-                tokens: tokens
-                sm()
-                on_click: on_click
-            }
-        }
-    } else {
-        view! {
-            EuvButton {
-                label: label.to_string()
-                tokens: tokens
-                outline()
-                sm()
-                on_click: on_click
-            }
+    let node: NodeId = view! {
+        EuvButton {
+            label: label.to_string()
+            tokens: tokens
+            outline()
+            sm()
+            on_click: on_click
         }
     };
     let mut ctx: Context = current_context();

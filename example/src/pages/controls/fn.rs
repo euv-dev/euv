@@ -101,7 +101,7 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
                     EuvButton {
                         label: CONTROLS_BTN_DISABLED.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         disabled(true)
                     }
                 }
@@ -126,7 +126,7 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
                     EuvButton {
                         label: CONTROLS_BTN_LOADING_TOGGLE.to_string()
                         tokens: tokens
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_toggle_loading
                     }

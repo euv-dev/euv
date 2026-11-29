@@ -189,7 +189,7 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
                     EuvButton {
                         label: LAB_BTN_INNER_TARGET.to_string()
                         tokens: live_tok
-                        secondary()
+                        outline()
                         sm()
                         on_click: on_inner_click
                     }
