@@ -2768,10 +2768,11 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                 let mut bot_disp: Display = Display::None;
                 let mut bot_pe: PointerEvents = PointerEvents::None;
                 let mut outlet_h: f32 = 0.0;
-                for n in tree.get_nodes().iter() {
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
                     if !n.get_alive() {
                         continue;
                     }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
                     let lay: LayoutStyle = n.style_ref().get_layout();
                     let paint: PaintStyle = n.style_ref().get_paint();
                     if !found_top
@@ -2788,12 +2789,27 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                         bot_pe = paint.get_pointer_events();
                     }
                     if matches!(n.get_kind(), NodeKind::ScrollView)
-                        && lay.get_display() != Display::None
                         && lay.get_z_index() != Z_INDEX_CHROME
+                        && tree.is_node_visible(nid)
                     {
-                        let h: f32 = n.get_layout_box().get_bounds().get_height();
-                        if h > outlet_h {
-                            outlet_h = h;
+                        let mut has_scroll_ancestor: bool = false;
+                        let mut cur: Option<NodeId> = n.parent_id();
+                        while let Some(pid) = cur {
+                            if let Some(pnode) = tree.get_node(pid) {
+                                if matches!(pnode.get_kind(), NodeKind::ScrollView) {
+                                    has_scroll_ancestor = true;
+                                    break;
+                                }
+                                cur = pnode.parent_id();
+                            } else {
+                                break;
+                            }
+                        }
+                        if !has_scroll_ancestor {
+                            let h: f32 = n.get_layout_box().get_bounds().get_height();
+                            if h > outlet_h {
+                                outlet_h = h;
+                            }
                         }
                     }
                 }
