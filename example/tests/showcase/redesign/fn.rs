@@ -379,8 +379,14 @@ fn redesign_overview_and_studios_adapt_to_wide_and_compact_viewports() {
     app.queue_window_command(WindowCommand::SetSize(wid, 1920, 1080));
     app.dispatch_window_event(WindowEvent::Resized(wid, 1920, 1080, 1.0));
     let _: FrameStats = app.step_frame().unwrap();
-    let md_pt: Point = find_text_center(&app, NAV_LABEL_MARKDOWN);
-    let ch_pt: Point = find_text_center(&app, NAV_LABEL_CHARTS);
+    let md_pt: Point = find_text_center_in_x_range(
+        &app,
+        NAV_LABEL_MARKDOWN,
+        SHELL_DESKTOP_SIDEBAR_WIDTH,
+        1920.0,
+    );
+    let ch_pt: Point =
+        find_text_center_in_x_range(&app, NAV_LABEL_CHARTS, SHELL_DESKTOP_SIDEBAR_WIDTH, 1920.0);
     assert!(md_pt.get_x() >= 0.0 && ch_pt.get_x() >= 0.0);
     assert!(
         (md_pt.get_y() - ch_pt.get_y()).abs() <= 4.0,

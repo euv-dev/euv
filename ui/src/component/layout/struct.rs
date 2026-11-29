@@ -1,6 +1,6 @@
 use super::*;
 
-/// Adaptive cross-platform application shell (Desktop sidebar + top context bar, iPadOS rail, Mobile header + drawer).
+/// Dual-mode responsive application shell (Desktop / PC `>= 960px`: full-width topbar + permanent left sidebar + zero bottom nav; Mobile `< 960px`: compact topbar + overlay drawer + mobile-only bottom nav).
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvAppShell {
     /// Application brand title shown in sidebar or mobile top bar.
@@ -38,7 +38,7 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) breadcrumb: Option<Signal<String>>,
-    /// Optional persistent bottom navigation bar activating Twitter/X-style bottom-tab shell layout.
+    /// Optional mobile bottom navigation bar displayed exclusively on Mobile (`< 960px`) and hidden with zero padding reservation on Desktop (`>= 960px`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
@@ -72,7 +72,7 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) page_padding: Option<Signal<Edges>>,
-    /// Whether vertical scrolling auto-hides the top bar and bottom navigation bar in Twitter/X style.
+    /// Whether vertical scrolling auto-hides the top bar (and mobile bottom navigation bar) cleanly during scrolling.
     #[new(skip)]
     #[get(type(copy))]
     #[prop(custom)]
@@ -82,17 +82,27 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) auto_hide_chrome_signal: Option<Signal<bool>>,
-    /// Optional external URL dispatched via `open_url` when clicking the brand header (default opens the left sidebar drawer).
+    /// Optional external URL dispatched via `open_url` when clicking the brand header (default opens the mobile drawer on Mobile).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
     pub(crate) brand_url: Option<String>,
-    /// Optional custom click handler overriding the top-left brand click action (default opens the left sidebar drawer).
+    /// Optional custom click handler overriding the top-left brand click action (default opens the mobile drawer on Mobile).
     #[new(skip)]
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_brand_click: Option<ShellBrandClickHandler>,
+    /// Optional external reactive signal synchronizing the Mobile overlay drawer open state (`false` enforced on Desktop and Fullscreen).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) drawer_open: Option<Signal<bool>>,
+    /// Optional reactive output signal synchronized with the active `EuvShellLayoutMode` (`Desktop` >= 960px, `Mobile` < 960px).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) layout_mode: Option<Signal<EuvShellLayoutMode>>,
 }
 
 /// Hysteresis tracker driving Twitter/X-style top and bottom chrome auto-hide during vertical scrolling.
@@ -161,11 +171,11 @@ pub struct EuvPage {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional maximum content width constraint (`None` renders full fluid width).
+    /// Optional style overrides merged onto the root page column (`None` renders full fluid width).
     #[new(skip)]
     #[get(type(copy))]
     #[prop(custom)]
-    pub(crate) max_width: Option<Length>,
+    pub(crate) style: Option<Style>,
     /// Ordered section children rendered beneath the page header.
     #[new(skip)]
     pub(crate) sections: Vec<NodeId>,

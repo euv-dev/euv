@@ -1,14 +1,26 @@
+/// Viewport logical width threshold in pixels separating Mobile (`< 960px`) from Desktop / PC (`>= 960px`) shell layouts.
+pub const DESKTOP_LAYOUT_BREAKPOINT: f32 = 960.0;
+
+/// Wide Desktop logical width threshold in pixels activating 3-column layouts (e.g. persistent left sidebar + main content + right sticky TOC).
+pub const DESKTOP_WIDE_LAYOUT_BREAKPOINT: f32 = 1200.0;
+
+/// Permanent left navigation sidebar width in logical pixels on Desktop / PC viewports (`>= 960px`).
+pub const SHELL_DESKTOP_SIDEBAR_WIDTH: f32 = 256.0;
+
 /// Shared logical pixel height for uniform top-bar controls (`mobile_fps_pill`, `desktop_fps_pill`, `menu_btn_node`, and brand badge).
 pub const SHELL_TOPBAR_CONTROL_HEIGHT: f32 = 32.0;
 
-/// Desktop top header bar height in logical pixels when `top_inset == 0.0`.
-pub const SHELL_DESKTOP_HEADER_HEIGHT: f32 = 44.0;
+/// Desktop full-width top header bar height in logical pixels when `top_inset == 0.0`.
+pub const SHELL_DESKTOP_HEADER_HEIGHT: f32 = 52.0;
 
 /// Compact clearance in logical pixels between a non-zero top safe-area inset and top-bar controls.
 pub const SHELL_TOPBAR_SAFE_TOP_GAP: f32 = 2.0;
 
 /// Bottom breathing gap in logical pixels below top-bar controls when a non-zero top safe-area inset is active.
 pub const SHELL_TOPBAR_SAFE_BOTTOM_GAP: f32 = 6.0;
+
+/// Separator rendered between the brand title and live route breadcrumb inside the Desktop top header bar.
+pub(crate) const SHELL_BREADCRUMB_SEP: &str = "/";
 
 /// Fallback single-character brand mark when the app brand title is empty.
 pub(crate) const SHELL_DEFAULT_INITIAL: &str = "E";

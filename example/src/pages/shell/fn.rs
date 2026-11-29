@@ -240,7 +240,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     root_node
 }
 
-/// Mounts the native `EuvAppShell` containing the sectioned sidebar drawer, bottom navigation bar, swipe router outlet, and uniform topbar actions.
+/// Mounts the native dual-mode `EuvAppShell` (Desktop `>= 960px`: full-width topbar + permanent left sidebar + zero bottom nav; Mobile `< 960px`: compact topbar + overlay drawer + floating bottom navigation bar).
 ///
 /// # Arguments
 ///
@@ -432,7 +432,221 @@ pub(crate) fn showcase_swipe_order() -> Vec<String> {
     order
 }
 
-/// Renders a crisp native vector gear icon into `dl` for the settings button.
+/// Computes normalized 24x24 viewbox origin, unit scale, and Lucide-grade stroke width centered inside `bounds`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+///
+/// # Returns
+///
+/// - `(f32, f32, f32, f32)` - Tuple `(ox, oy, u, stroke_width)`.
+pub(crate) fn topbar_icon_basis(bounds: Rect) -> (f32, f32, f32, f32) {
+    let w: f32 = bounds.get_width().max(8.0);
+    let h: f32 = bounds.get_height().max(8.0);
+    let side: f32 = w.min(h);
+    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
+    let u: f32 = side / 24.0;
+    let sw: f32 = (1.75 * u).clamp(1.2, 2.0);
+    (ox, oy, u, sw)
+}
+
+/// Emits an anti-aliased line segment with precision rounded endcaps into `dl`.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Point` - Segment start point.
+/// - `Point` - Segment end point.
+/// - `Color` - Stroke color.
+/// - `f32` - Stroke width in logical pixels.
+pub(crate) fn push_rounded_stroke(
+    dl: &mut DisplayList,
+    from: Point,
+    to: Point,
+    color: Color,
+    width: f32,
+) {
+    let cap_r: f32 = (width * 0.48).max(0.45);
+    dl.push(DrawCommand::Line {
+        from,
+        to,
+        color,
+        width,
+    });
+    dl.push(DrawCommand::Circle {
+        center: from,
+        radius: cap_r,
+        color,
+    });
+    dl.push(DrawCommand::Circle {
+        center: to,
+        radius: cap_r,
+        color,
+    });
+}
+
+/// Renders a Lucide-grade 24x24 search magnifying glass icon into `dl`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+pub(crate) fn draw_topbar_search_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let lens_d: f32 = 13.6 * u;
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(ox + 4.2 * u, oy + 4.2 * u, lens_d, lens_d),
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(RADIUS_PILL),
+        border: Border::new(sw, color),
+    });
+    push_rounded_stroke(
+        dl,
+        Point::new(ox + 16.0 * u, oy + 16.0 * u),
+        Point::new(ox + 20.2 * u, oy + 20.2 * u),
+        color,
+        sw,
+    );
+}
+
+/// Renders a Lucide / SF-Symbols grade 24x24 Sun icon (hollow center circle + 8 evenly-spaced rounded rays) into `dl`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+pub(crate) fn draw_theme_sun_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * u;
+    let cy: f32 = oy + 12.0 * u;
+    let core_r: f32 = 4.2 * u;
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(cx - core_r, cy - core_r, core_r * 2.0, core_r * 2.0),
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(RADIUS_PILL),
+        border: Border::new(sw, color),
+    });
+    let r_in: f32 = 7.0 * u;
+    let r_out: f32 = 9.4 * u;
+    for idx in 0..8_u8 {
+        let ang: f32 = (idx as f32) * (PI * 0.25);
+        let (cos_a, sin_a): (f32, f32) = (ang.cos(), ang.sin());
+        push_rounded_stroke(
+            dl,
+            Point::new(cx + r_in * cos_a, cy + r_in * sin_a),
+            Point::new(cx + r_out * cos_a, cy + r_out * sin_a),
+            color,
+            sw,
+        );
+    }
+}
+
+/// Renders a Lucide `MoonStar`-grade 24x24 crescent moon (exact circle-circle analytical arcs + 4-point star sparkle) into `dl`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let c1x: f32 = 11.8;
+    let c1y: f32 = 12.4;
+    let r1: f32 = 8.2;
+    let c2x: f32 = 16.4;
+    let c2y: f32 = 8.2;
+    let r2: f32 = 6.6;
+    let dx: f32 = c2x - c1x;
+    let dy: f32 = c2y - c1y;
+    let dist: f32 = (dx * dx + dy * dy).sqrt();
+    let base_ang: f32 = dy.atan2(dx);
+    let a: f32 = (r1 * r1 - r2 * r2 + dist * dist) / (2.0 * dist);
+    let alpha1: f32 = (a / r1).clamp(-1.0, 1.0).acos();
+    let theta1_top: f32 = base_ang - alpha1;
+    let theta1_bot: f32 = base_ang + alpha1;
+    let theta1_end: f32 = theta1_top + 2.0 * PI;
+    let outer_steps: usize = 28;
+    let mut prev_outer: Point = Point::new(
+        ox + (c1x + r1 * theta1_bot.cos()) * u,
+        oy + (c1y + r1 * theta1_bot.sin()) * u,
+    );
+    for step in 1..=outer_steps {
+        let t: f32 = (step as f32) / (outer_steps as f32);
+        let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * t;
+        let next_pt: Point = Point::new(
+            ox + (c1x + r1 * ang.cos()) * u,
+            oy + (c1y + r1 * ang.sin()) * u,
+        );
+        dl.push(DrawCommand::Line {
+            from: prev_outer,
+            to: next_pt,
+            color,
+            width: sw,
+        });
+        prev_outer = next_pt;
+    }
+    let p_top_x: f32 = c1x + r1 * theta1_top.cos();
+    let p_top_y: f32 = c1y + r1 * theta1_top.sin();
+    let p_bot_x: f32 = c1x + r1 * theta1_bot.cos();
+    let p_bot_y: f32 = c1y + r1 * theta1_bot.sin();
+    let mut theta2_top: f32 = (p_top_y - c2y).atan2(p_top_x - c2x);
+    let theta2_bot: f32 = (p_bot_y - c2y).atan2(p_bot_x - c2x);
+    if theta2_top < theta2_bot {
+        theta2_top += 2.0 * PI;
+    }
+    let inner_steps: usize = 18;
+    let mut prev_inner: Point = Point::new(ox + p_top_x * u, oy + p_top_y * u);
+    for step in 1..=inner_steps {
+        let t: f32 = (step as f32) / (inner_steps as f32);
+        let ang: f32 = theta2_top + (theta2_bot - theta2_top) * t;
+        let next_pt: Point = Point::new(
+            ox + (c2x + r2 * ang.cos()) * u,
+            oy + (c2y + r2 * ang.sin()) * u,
+        );
+        dl.push(DrawCommand::Line {
+            from: prev_inner,
+            to: next_pt,
+            color,
+            width: sw,
+        });
+        prev_inner = next_pt;
+    }
+    let tip_r: f32 = (sw * 0.48).max(0.45);
+    dl.push(DrawCommand::Circle {
+        center: Point::new(ox + p_top_x * u, oy + p_top_y * u),
+        radius: tip_r,
+        color,
+    });
+    dl.push(DrawCommand::Circle {
+        center: Point::new(ox + p_bot_x * u, oy + p_bot_y * u),
+        radius: tip_r,
+        color,
+    });
+    let star_x: f32 = ox + 17.8 * u;
+    let star_y: f32 = oy + 6.4 * u;
+    let star_arm: f32 = 2.1 * u;
+    let star_sw: f32 = (1.45 * u).clamp(1.05, 1.75);
+    push_rounded_stroke(
+        dl,
+        Point::new(star_x, star_y - star_arm),
+        Point::new(star_x, star_y + star_arm),
+        color,
+        star_sw,
+    );
+    push_rounded_stroke(
+        dl,
+        Point::new(star_x - star_arm, star_y),
+        Point::new(star_x + star_arm, star_y),
+        color,
+        star_sw,
+    );
+}
+
+/// Renders a Lucide / SF-Symbols grade 24x24 6-tooth smooth scalloped gear icon with concentric hollow hub into `dl`.
 ///
 /// # Arguments
 ///
@@ -440,36 +654,33 @@ pub(crate) fn showcase_swipe_order() -> Vec<String> {
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
 pub(crate) fn draw_gear_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let w: f32 = bounds.get_width().max(8.0);
-    let h: f32 = bounds.get_height().max(8.0);
-    let side: f32 = w.min(h);
-    let cx: f32 = bounds.get_x() + w * 0.5;
-    let cy: f32 = bounds.get_y() + h * 0.5;
-    let sw: f32 = (side * 0.11).clamp(1.2, 1.8);
-    let tooth_r: f32 = side * 0.44;
-    let inner_r: f32 = side * 0.28;
-    let hole_r: f32 = side * 0.14;
-    let angles: [f32; 4] = [
-        0.0,
-        core::f32::consts::FRAC_PI_4,
-        core::f32::consts::FRAC_PI_2,
-        3.0 * core::f32::consts::FRAC_PI_4,
-    ];
-    for &ang in angles.iter() {
-        let (cos_a, sin_a): (f32, f32) = (ang.cos(), ang.sin());
+    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * u;
+    let cy: f32 = oy + 12.0 * u;
+    let teeth: f32 = 6.0;
+    let r_valley: f32 = 6.7 * u;
+    let r_crown: f32 = 9.4 * u;
+    let steepness: f32 = 2.6;
+    let norm: f32 = steepness.tanh();
+    let steps: usize = 72;
+    let start_ang: f32 = -PI * 0.5;
+    let step_ang: f32 = 2.0 * PI / (steps as f32);
+    let mut prev_pt: Point = Point::new(cx, cy - r_crown);
+    for idx in 1..=steps {
+        let ang: f32 = start_ang + ((idx % steps) as f32) * step_ang;
+        let wave: f32 = (teeth * (ang - start_ang)).cos();
+        let blend: f32 = 0.5 + 0.5 * ((steepness * wave).tanh() / norm);
+        let r: f32 = r_valley + (r_crown - r_valley) * blend;
+        let next_pt: Point = Point::new(cx + r * ang.cos(), cy + r * ang.sin());
         dl.push(DrawCommand::Line {
-            from: Point::new(cx - tooth_r * cos_a, cy - tooth_r * sin_a),
-            to: Point::new(cx + tooth_r * cos_a, cy + tooth_r * sin_a),
+            from: prev_pt,
+            to: next_pt,
             color,
-            width: sw * 1.5,
+            width: sw,
         });
+        prev_pt = next_pt;
     }
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(cx - inner_r, cy - inner_r, inner_r * 2.0, inner_r * 2.0),
-        color: COLOR_TRANSPARENT,
-        radius: CornerRadius::all(RADIUS_PILL),
-        border: Border::new(sw * 1.2, color),
-    });
+    let hole_r: f32 = 3.1 * u;
     dl.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0),
         color: COLOR_TRANSPARENT,
@@ -510,15 +721,15 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
     };
     let paint_search = move |bounds: Rect, dl: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_euv_icon(EuvIconName::Search, bounds, dl, live_p.get_foreground());
+        draw_topbar_search_icon(bounds, dl, live_p.get_foreground());
     };
     let paint_mode = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let glyph: EuvIconName = match live_tok.get_mode() {
-            ThemeMode::Dark => EuvIconName::Sun,
-            ThemeMode::Light => EuvIconName::Moon,
-        };
-        draw_euv_icon(glyph, bounds, dl, live_tok.get_palette().get_foreground());
+        let fg: Color = live_tok.get_palette().get_foreground();
+        match live_tok.get_mode() {
+            ThemeMode::Dark => draw_theme_sun_icon(bounds, dl, fg),
+            ThemeMode::Light => draw_theme_moon_icon(bounds, dl, fg),
+        }
     };
     let paint_settings = move |bounds: Rect, dl: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
@@ -549,6 +760,7 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
                         width: Length::Px(TOPBAR_ICON_SIZE)
                         height: Length::Px(TOPBAR_ICON_SIZE)
                     }
+                    caching: CanvasCaching::RetainedStatic
                     painter: paint_search
                 }
             }
@@ -562,6 +774,7 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
                         width: Length::Px(TOPBAR_ICON_SIZE)
                         height: Length::Px(TOPBAR_ICON_SIZE)
                     }
+                    caching: CanvasCaching::RetainedStatic
                     painter: paint_mode
                 }
             }
@@ -575,6 +788,7 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
                         width: Length::Px(TOPBAR_ICON_SIZE)
                         height: Length::Px(TOPBAR_ICON_SIZE)
                     }
+                    caching: CanvasCaching::RetainedStatic
                     painter: paint_settings
                 }
             }
