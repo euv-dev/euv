@@ -1726,6 +1726,369 @@ pub fn render_docs_app(
     app.run_frames(limit)
 }
 
+/// Resolves a candidate path or locale-prefixed path against `site` pages, normalizing duplicate slashes and `.html` suffixes.
+///
+/// # Arguments
+///
+/// - `&DocSite` - Loaded documentation site.
+/// - `&str` - Raw path fragment or URL pathname candidate.
+///
+/// # Returns
+///
+/// - `Option<String>` - Matching canonical page route when found.
+fn resolve_docs_candidate_path(site: &DocSite, raw_path: &str) -> Option<String> {
+    let without_query: &str = raw_path.split(['?', '#']).next().unwrap_or("").trim();
+    let mut segments: Vec<&str> = without_query
+        .split('/')
+        .filter(|seg: &&str| !seg.is_empty())
+        .collect();
+    if segments
+        .last()
+        .is_some_and(|last: &&str| last.eq_ignore_ascii_case(DOCS_SUFFIX_INDEX_HTML))
+    {
+        let _: Option<&str> = segments.pop();
+    }
+    let normalized_segments: Vec<String> = segments
+        .into_iter()
+        .map(|seg: &str| {
+            seg.strip_suffix(DOCS_SUFFIX_HTML)
+                .unwrap_or(seg)
+                .to_string()
+        })
+        .filter(|seg: &String| !seg.is_empty())
+        .collect();
+    let candidate: String = if normalized_segments.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/{}", normalized_segments.join("/"))
+    };
+    if let Some(found) = site.find_by_route(&candidate) {
+        return Some(found.get_route().clone());
+    }
+    if let Some(first_seg) = normalized_segments.first() {
+        let active_locale: &str = site.get_locale_prefix().trim_matches('/');
+        let matches_builtin: bool = DOCS_KNOWN_LOCALE_SEGMENTS
+            .iter()
+            .any(|loc: &&str| loc.eq_ignore_ascii_case(first_seg));
+        let matches_active: bool =
+            !active_locale.is_empty() && active_locale.eq_ignore_ascii_case(first_seg);
+        let matches_configured: bool = site.get_locales().iter().any(|loc: &DocLocaleConfig| {
+            let dir_match: bool = loc.get_dir().eq_ignore_ascii_case(first_seg);
+            let pref_match: bool = loc
+                .get_prefix()
+                .trim_matches('/')
+                .eq_ignore_ascii_case(first_seg);
+            dir_match || pref_match
+        });
+        let is_known_locale: bool = [matches_builtin, matches_active, matches_configured]
+            .into_iter()
+            .any(|matched: bool| matched);
+        if is_known_locale {
+            let rest: &[String] = &normalized_segments[1..];
+            let stripped: String = if rest.is_empty() {
+                "/".to_string()
+            } else {
+                format!("/{}", rest.join("/"))
+            };
+            if let Some(found) = site.find_by_route(&stripped) {
+                return Some(found.get_route().clone());
+            }
+        }
+    }
+    None
+}
+
+/// Normalizes browser `location.hash` and `location.pathname` into a valid `DocSite` route and optional heading anchor slug.
+///
+/// # Arguments
+///
+/// - `&DocSite` - Loaded documentation site.
+/// - `&str` - Raw `window.location.hash` value.
+/// - `&str` - Raw `window.location.pathname` value.
+///
+/// # Returns
+///
+/// - `(String, Option<String>)` - Resolved canonical route path and optional heading anchor slug.
+#[must_use]
+pub fn normalize_docs_history_target(
+    site: &DocSite,
+    raw_hash: &str,
+    raw_pathname: &str,
+) -> (String, Option<String>) {
+    let default_route: String = site
+        .find_by_route("/")
+        .or_else(|| site.get_pages().first())
+        .map(|p: &DocPage| p.get_route().clone())
+        .unwrap_or_else(|| "/".to_string());
+    let path_fallback: String =
+        resolve_docs_candidate_path(site, raw_pathname).unwrap_or_else(|| default_route.clone());
+    let trimmed_hash: &str = raw_hash.trim().trim_start_matches('#').trim();
+    if trimmed_hash.is_empty() {
+        return (path_fallback, None);
+    }
+    if trimmed_hash.starts_with('/') {
+        let (route_part, anchor_raw): (&str, Option<&str>) = match trimmed_hash.split_once('#') {
+            Some((r, a)) => (r, Some(a)),
+            None => (trimmed_hash, None),
+        };
+        let anchor: Option<String> = anchor_raw
+            .map(str::trim)
+            .filter(|a: &&str| !a.is_empty())
+            .map(str::to_string);
+        if route_part.trim_matches('/').is_empty() {
+            return (path_fallback, anchor);
+        }
+        if let Some(found) = resolve_docs_candidate_path(site, route_part) {
+            return (found, anchor);
+        }
+        return (default_route, None);
+    }
+    let (head_part, anchor_raw): (&str, Option<&str>) = match trimmed_hash.split_once('#') {
+        Some((h, a)) => (h, Some(a)),
+        None => (trimmed_hash, None),
+    };
+    let tail_anchor: Option<String> = anchor_raw
+        .map(str::trim)
+        .filter(|a: &&str| !a.is_empty())
+        .map(str::to_string);
+    if head_part.contains('/') {
+        if let Some(found) = resolve_docs_candidate_path(site, head_part) {
+            return (found, tail_anchor);
+        }
+        return (default_route, None);
+    }
+    (path_fallback, Some(head_part.to_string()))
+}
+
+/// Applies an incoming browser history location (`popstate` / `hashchange`) to `app` and `state`, dismissing overlays and exiting fullscreen first.
+///
+/// # Arguments
+///
+/// - `&mut App` - Running documentation viewer application instance.
+/// - `&DocsViewerState` - Shared reactive documentation viewer state.
+/// - `&str` - Raw `window.location.hash` value.
+/// - `&str` - Raw `window.location.pathname` value.
+///
+/// # Returns
+///
+/// - `String` - Normalized canonical documentation route applied to `state`.
+pub fn apply_docs_history_navigation(
+    app: &mut App,
+    state: &DocsViewerState,
+    raw_hash: &str,
+    raw_pathname: &str,
+) -> String {
+    let (target_route, anchor): (String, Option<String>) =
+        normalize_docs_history_target(state.get_site(), raw_hash, raw_pathname);
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let _: bool = state.get_cmd_open().set_if_changed(false);
+    if app.is_immersive_fullscreen() || is_fullscreen_active() {
+        app.set_immersive_fullscreen(false);
+        while is_fullscreen_active() {
+            exit_fullscreen();
+        }
+    }
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed(target_route.clone());
+    let _: bool = state
+        .get_active_toc_slug()
+        .set_if_changed(anchor.unwrap_or_default());
+    target_route
+}
+
+/// Synchronizes the running WebAssembly documentation viewer from browser `popstate` or `hashchange` and immediately repaints.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_sync_from_browser_history(win: &Window) {
+    let raw_hash: String = win.location().hash().unwrap_or_default();
+    let raw_pathname: String = win.location().pathname().unwrap_or_default();
+    let prev_guard: bool =
+        WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.replace(true));
+    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+        if let Ok(mut borrow) = slot.try_borrow_mut()
+            && let Some((app, state)) = borrow.as_mut()
+        {
+            let _: String = apply_docs_history_navigation(app, state, &raw_hash, &raw_pathname);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+        }
+    });
+    WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev_guard));
+}
+
+/// Extracts plain UTF-8 clipboard text from a browser `paste` DOM event.
+///
+/// # Arguments
+///
+/// - `&web_sys::Event` - Browser DOM `paste` event.
+///
+/// # Returns
+///
+/// - `Option<String>` - Non-empty pasted text when available.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_extract_paste_text(ev: &web_sys::Event) -> Option<String> {
+    let data: JsValue =
+        Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA)).ok()?;
+    if data.is_null() || data.is_undefined() {
+        return None;
+    }
+    let get_fn_val: JsValue = Reflect::get(&data, &JsValue::from_str(WEB_PROP_GET_DATA)).ok()?;
+    let get_fn: Function = get_fn_val.dyn_into::<Function>().ok()?;
+    let result: JsValue = get_fn
+        .call1(&data, &JsValue::from_str(WEB_MIME_TEXT_PLAIN))
+        .ok()?;
+    result.as_string().filter(|s: &String| !s.is_empty())
+}
+
+/// Returns `true` when the browser document currently has a standard or WebKit fullscreen element active.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser `Document`.
+///
+/// # Returns
+///
+/// - `bool` - `true` while browser fullscreen mode is active.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_doc_is_fullscreen(doc: &Document) -> bool {
+    if doc.fullscreen_element().is_some() {
+        return true;
+    }
+    Reflect::get(
+        doc.as_ref(),
+        &JsValue::from_str(WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT),
+    )
+    .ok()
+    .map(|v: JsValue| !v.is_null() && !v.is_undefined())
+    .unwrap_or(false)
+}
+
+/// Attaches browser `popstate`, `hashchange`, `pageshow`, `blur`, `touchcancel`, `paste`, `fullscreenchange`, and color-scheme listeners once for the docs viewer.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_attach_browser_listeners(win: &Window) {
+    let already_attached: bool =
+        WEB_DOCS_LISTENERS_ATTACHED.with(|flag: &Cell<bool>| flag.replace(true));
+    if already_attached {
+        return;
+    }
+    let win_hist: Window = win.clone();
+    let on_history: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_docs_sync_from_browser_history(&win_hist);
+        }) as Box<dyn FnMut(web_sys::Event)>);
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_POP_STATE,
+        on_history.as_ref().unchecked_ref(),
+    ));
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_HASH_CHANGE,
+        on_history.as_ref().unchecked_ref(),
+    ));
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_PAGE_SHOW,
+        on_history.as_ref().unchecked_ref(),
+    ));
+    on_history.forget();
+    let on_cancel: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+                if let Ok(mut borrow) = slot.try_borrow_mut()
+                    && let Some((app, _)) = borrow.as_mut()
+                {
+                    let wid: WindowId = app.get_window_state().get_id();
+                    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
+                    let _: Result<FrameStats, PlatformError> = app.step_frame();
+                }
+            });
+        }) as Box<dyn FnMut(web_sys::Event)>);
+    drop(win.add_event_listener_with_callback(WEB_EVENT_BLUR, on_cancel.as_ref().unchecked_ref()));
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_TOUCH_CANCEL,
+        on_cancel.as_ref().unchecked_ref(),
+    ));
+    on_cancel.forget();
+    let on_paste: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |ev: web_sys::Event| {
+            if let Some(pasted) = web_docs_extract_paste_text(&ev) {
+                ev.prevent_default();
+                WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+                    if let Ok(mut borrow) = slot.try_borrow_mut()
+                        && let Some((app, _)) = borrow.as_mut()
+                    {
+                        let wid: WindowId = app.get_window_state().get_id();
+                        app.dispatch_window_event(WindowEvent::TextInput(wid, pasted));
+                        let _: Result<FrameStats, PlatformError> = app.step_frame();
+                    }
+                });
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
+    drop(win.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
+    on_paste.forget();
+    if let Some(doc) = win.document() {
+        let doc_fs: Document = doc.clone();
+        let on_fs: Closure<dyn FnMut(web_sys::Event)> =
+            Closure::wrap(Box::new(move |_: web_sys::Event| {
+                if !web_docs_doc_is_fullscreen(&doc_fs) {
+                    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+                        if let Ok(mut borrow) = slot.try_borrow_mut()
+                            && let Some((app, _)) = borrow.as_mut()
+                            && (app.is_immersive_fullscreen() || is_fullscreen_active())
+                        {
+                            app.set_immersive_fullscreen(false);
+                            while is_fullscreen_active() {
+                                exit_fullscreen();
+                            }
+                            let _: Result<FrameStats, PlatformError> = app.step_frame();
+                        }
+                    });
+                }
+            }) as Box<dyn FnMut(web_sys::Event)>);
+        drop(doc.add_event_listener_with_callback(
+            WEB_EVENT_FULLSCREEN_CHANGE,
+            on_fs.as_ref().unchecked_ref(),
+        ));
+        drop(doc.add_event_listener_with_callback(
+            WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE,
+            on_fs.as_ref().unchecked_ref(),
+        ));
+        on_fs.forget();
+    }
+    if let Ok(Some(mql)) = win.match_media(WEB_MEDIA_PREFERS_DARK) {
+        let mql_cb: MediaQueryList = mql.clone();
+        let on_theme: Closure<dyn FnMut(web_sys::Event)> =
+            Closure::wrap(Box::new(move |_: web_sys::Event| {
+                let next_theme: ThemeMode = if mql_cb.matches() {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                };
+                WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+                    if let Ok(mut borrow) = slot.try_borrow_mut()
+                        && let Some((app, _)) = borrow.as_mut()
+                    {
+                        let wid: WindowId = app.get_window_state().get_id();
+                        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, next_theme));
+                        let _: Result<FrameStats, PlatformError> = app.step_frame();
+                    }
+                });
+            }) as Box<dyn FnMut(web_sys::Event)>);
+        drop(
+            mql.add_event_listener_with_callback(
+                WEB_EVENT_CHANGE,
+                on_theme.as_ref().unchecked_ref(),
+            ),
+        );
+        on_theme.forget();
+    }
+}
+
 /// Boots the persistent WebAssembly showcase-parity documentation viewer from a serialized `DocSite` JSON bundle.
 ///
 /// # Arguments
@@ -1796,25 +2159,25 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
         Ok(a) => a,
         Err(_) => return 0,
     };
-    let initial_route: String = site
-        .get_pages()
-        .first()
-        .map(|p: &DocPage| p.get_route().clone())
-        .unwrap_or_else(|| "/".to_string());
+    let (initial_route, initial_anchor): (String, Option<String>) = if let Some(win) = window() {
+        let raw_hash: String = win.location().hash().unwrap_or_default();
+        let raw_pathname: String = win.location().pathname().unwrap_or_default();
+        normalize_docs_history_target(&site, &raw_hash, &raw_pathname)
+    } else {
+        let fallback: String = site
+            .get_pages()
+            .first()
+            .map(|p: &DocPage| p.get_route().clone())
+            .unwrap_or_else(|| "/".to_string());
+        (fallback, None)
+    };
     let active_route: Signal<String> = Signal::new(initial_route);
-    if let Some(win) = window()
-        && let Ok(hash_str) = win.location().hash()
-    {
-        let cleaned: &str = hash_str.trim_start_matches('#');
-        if cleaned.starts_with('/')
-            && let Some(found) = site.find_by_route(cleaned)
-        {
-            let _: bool = active_route.set_if_changed(found.get_route().clone());
-        }
-    }
     let search_query: Signal<String> = Signal::new(String::new());
     let tokens: ThemeTokens = ThemeTokens::resolve(active_feature_scheme(), ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
+    if let Some(anchor) = initial_anchor {
+        let _: bool = state.get_active_toc_slug().set_if_changed(anchor);
+    }
     let has_home: bool = state
         .get_site()
         .get_pages()
@@ -1823,12 +2186,20 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
     let route_watch: Signal<String> = state.get_active_route();
+    let site_watch: Rc<DocSite> = state.get_site().clone();
     let (hash_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let r: String = route_watch.get();
+            if WEB_DOCS_SYNCING_FROM_HISTORY.with(Cell::get) {
+                return;
+            }
             if let Some(win) = window() {
-                let target_hash: String = format!("#{r}");
-                if win.location().hash().ok().as_deref() != Some(target_hash.as_str()) {
+                let raw_hash: String = win.location().hash().unwrap_or_default();
+                let raw_pathname: String = win.location().pathname().unwrap_or_default();
+                let (cur_route, _): (String, Option<String>) =
+                    normalize_docs_history_target(&site_watch, &raw_hash, &raw_pathname);
+                if cur_route != r {
+                    let target_hash: String = format!("#{r}");
                     let _: Result<(), JsValue> = win.location().set_hash(&target_hash);
                 }
             }
@@ -1853,6 +2224,9 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
             *borrow = Some((app, state));
         }
     });
+    if let Some(win) = window() {
+        web_docs_attach_browser_listeners(&win);
+    }
     if has_home {
         trigger_wasm_catalog_fetch(&fetch_state);
     }
@@ -1870,24 +2244,28 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_render_route(route: &str) -> u64 {
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
-            Ok(guard) => guard,
-            Err(_) => return 0,
-        };
-        let Some((app, state)) = borrow.as_mut() else {
-            return 0;
-        };
-        let target: String = state
-            .get_site()
-            .find_by_route(route)
-            .map(|p: &DocPage| p.get_route().clone())
-            .unwrap_or_else(|| route.to_string());
-        let _: bool = state.get_active_route().set_if_changed(target);
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+    let prev_guard: bool =
+        WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.replace(true));
+    let raw_pathname: String = window()
+        .and_then(|win: Window| win.location().pathname().ok())
+        .unwrap_or_default();
+    let frame_hash: u64 =
+        WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+            let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut()
+            {
+                Ok(guard) => guard,
+                Err(_) => return 0,
+            };
+            let Some((app, state)) = borrow.as_mut() else {
+                return 0;
+            };
+            let _: String = apply_docs_history_navigation(app, state, route, &raw_pathname);
+            app.step_frame()
+                .map(|stats: FrameStats| stats.get_frame_hash())
+                .unwrap_or(0)
+        });
+    WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev_guard));
+    frame_hash
 }
 
 /// Dispatches a browser pointer move event into the running WebAssembly documentation viewer.

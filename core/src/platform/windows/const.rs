@@ -79,6 +79,12 @@ pub(crate) const WM_SETTINGCHANGE: u32 = 0x001A;
 /// Win32 `WM_ACTIVATEAPP` message constant.
 pub(crate) const WM_ACTIVATEAPP: u32 = 0x001C;
 
+/// Win32 `WM_CANCELMODE` message constant sent when OS dialogs or mode transitions cancel active pointer drags.
+pub(crate) const WM_CANCELMODE: u32 = 0x001F;
+
+/// Win32 `WM_CAPTURECHANGED` message constant sent when mouse capture is lost during a drag.
+pub(crate) const WM_CAPTURECHANGED: u32 = 0x0215;
+
 /// Win32 `WM_POWERBROADCAST` message constant.
 pub(crate) const WM_POWERBROADCAST: u32 = 0x0218;
 

@@ -2518,6 +2518,21 @@ public final class EuvActivity extends Activity {
         if (canvasView == null || cfg == null) return;
         boolean isDark = (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         canvasView.dispatchThemeChanged(isDark);
+        Window win = getWindow();
+        if (win != null) {
+            WindowInsetsController ctrl = win.getInsetsController();
+            if (ctrl != null) {
+                int appearance = isDark
+                    ? 0
+                    : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                ctrl.setSystemBarsAppearance(
+                    appearance,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
+            }
+        }
         String localeTag = Locale.getDefault().toLanguageTag();
         if (localeTag != null && !localeTag.isEmpty()) {
             canvasView.dispatchLocaleChanged(localeTag);
@@ -2760,6 +2775,7 @@ public final class EuvActivity extends Activity {
     @Override
     protected void onStop() {
         if (canvasView != null) {
+            canvasView.cancelAllTouches();
             canvasView.dispatchSystemLifecycle(5);
         }
         super.onStop();
@@ -3249,6 +3265,9 @@ public final class EuvActivity extends Activity {
         }
 
         private boolean handleHardwareKeyDown(int keyCode, KeyEvent event) {
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                return dispatchSystemBack();
+            }
             if (keyCode == KeyEvent.KEYCODE_DEL) {
                 dispatchKeyTag(1);
                 return true;
@@ -3458,7 +3477,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeSystemBack(handle);
-                    scheduleNextFrameOnRenderThread(false);
+                    scheduleNextFrameOnRenderThread(true);
                 }
             });
             return true;
@@ -3627,6 +3646,7 @@ public final class EuvActivity extends Activity {
             synchronized (moveLock) {
                 hasPendingMove = false;
                 pendingMoveCount = 0;
+                pendingMoveMask = 0L;
             }
             renderHandler.post(() -> {
                 if (handle != 0) {

@@ -499,3 +499,80 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
     assert!(prev_y > 60.0);
     reset_reactive_runtime();
 }
+
+#[test]
+fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let cancelled: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let cancelled_cb: Rc<Cell<u32>> = cancelled.clone();
+    let text_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let text_id_cb: Rc<Cell<NodeId>> = text_id_cell.clone();
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Px(480.0))
+                .height(Length::Px(320.0)),
+        );
+        let btn: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(200.0))
+                .height(Length::Px(80.0)),
+        );
+        let cb: Rc<Cell<u32>> = cancelled_cb.clone();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(btn) {
+                    let down_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {}));
+                    let cancel_handler: UiEventHandler =
+                        Rc::new(RefCell::new(move |_: &UiEvent| {
+                            cb.set(cb.get().saturating_add(1));
+                        }));
+                    node.get_mut_handlers()
+                        .set_on_pointer_down(Some(down_handler));
+                    node.get_mut_handlers()
+                        .set_on_pointer_cancel(Some(cancel_handler));
+                }
+            },
+            (),
+        );
+        let txt: NodeId = ctx.text(
+            "Copyable Euv Text".to_string(),
+            Style::default()
+                .width(Length::Px(300.0))
+                .height(Length::Px(40.0))
+                .selectable(true),
+        );
+        text_id_cb.set(txt);
+        ctx.append(root, btn);
+        ctx.append(root, txt);
+        root
+    });
+    let text_id: NodeId = text_id_cell.get();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(40.0, 40.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Focused(wid, false));
+    assert_eq!(cancelled.get(), 1);
+    app.dispatch_window_event(WindowEvent::Focused(wid, true));
+    let selected: bool = app
+        .get_scene()
+        .with_write(|tree: &mut SceneTree| tree.select_all_text(text_id), false);
+    assert!(selected);
+    let ctrl_mods: Modifiers = Modifiers::new(false, true, false, false);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), ctrl_mods, false),
+    ));
+    assert_eq!(app.read_clipboard().as_deref(), Some("Copyable Euv Text"));
+    reset_reactive_runtime();
+}

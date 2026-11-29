@@ -720,6 +720,7 @@ fn linux_x11_keysym_to_keycode(keysym: u64, ch: Option<char>) -> KeyCode {
         0xFF57 => KeyCode::End,
         0xFFFF => KeyCode::Delete,
         0x0020 => KeyCode::Space,
+        0x0021..=0x007E => KeyCode::Character((keysym as u8 as char).to_ascii_lowercase()),
         _ => match ch {
             Some(c) if !c.is_control() => KeyCode::Character(c),
             _ => KeyCode::Unknown,
@@ -822,6 +823,9 @@ unsafe fn linux_x11_handle_raw_event(
                     if let Some(rec) = windows.get_mut(&wid) {
                         rec.get_mut_state().set_focused(focused);
                     }
+                    if !focused {
+                        out_events.push(WindowEvent::PointerCancel(wid, 0));
+                    }
                     out_events.push(WindowEvent::Focused(wid, focused));
                     let lc_ev: SystemEvent = if focused {
                         SystemEvent::Foreground
@@ -834,7 +838,8 @@ unsafe fn linux_x11_handle_raw_event(
             X11_UNMAP_NOTIFY => {
                 let kb: X11KeyOrButtonEvent =
                     *(raw as *const X11EventRaw).cast::<X11KeyOrButtonEvent>();
-                if linux_find_window(kb.window, windows).is_some() {
+                if let Some((wid, _, _)) = linux_find_window(kb.window, windows) {
+                    out_events.push(WindowEvent::PointerCancel(wid, 0));
                     out_events.push(WindowEvent::System(SystemEvent::Background));
                 }
             }
@@ -937,11 +942,13 @@ unsafe fn linux_x11_handle_raw_event(
                     };
                     let first_ch: Option<char> = decoded_str.and_then(|s: &str| s.chars().next());
                     let code: KeyCode = linux_x11_keysym_to_keycode(keysym, first_ch);
-                    let kev: KeyEvent =
-                        KeyEvent::new(code, linux_x11_modifiers(key_ev.state), false);
+                    let mods: Modifiers = linux_x11_modifiers(key_ev.state);
+                    let kev: KeyEvent = KeyEvent::new(code, mods, false);
                     if ev_type == X11_KEY_PRESS {
                         out_events.push(WindowEvent::KeyDown(wid, kev));
-                        if let Some(text) = decoded_str
+                        if !mods.get_ctrl()
+                            && !mods.get_meta()
+                            && let Some(text) = decoded_str
                             && text.chars().all(|c: char| !c.is_control())
                             && !text.is_empty()
                         {

@@ -835,6 +835,9 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
         WM_KILLFOCUS => {
             win32_push_event(hwnd, Win32EventPayload::Focused(false));
         }
+        WM_CANCELMODE | WM_CAPTURECHANGED => {
+            win32_push_event(hwnd, Win32EventPayload::PointerCancel);
+        }
         WM_MOUSEMOVE => {
             let x: i32 = (l_param & 0xFFFF) as i16 as i32;
             let y: i32 = ((l_param >> 16) & 0xFFFF) as i16 as i32;
@@ -1228,7 +1231,13 @@ pub(crate) fn win32_pump_messages(
                 if let Some(rec) = windows.get_mut(&wid) {
                     rec.get_mut_state().set_focused(focused);
                 }
+                if !focused {
+                    events.push(WindowEvent::PointerCancel(wid, 0));
+                }
                 events.push(WindowEvent::Focused(wid, focused));
+            }
+            Win32EventPayload::PointerCancel => {
+                events.push(WindowEvent::PointerCancel(wid, 0));
             }
             Win32EventPayload::PointerMove(px, py, mods) => {
                 let pos: Point = Point::new((px as f32) / scale, (py as f32) / scale);
@@ -1267,6 +1276,9 @@ pub(crate) fn win32_pump_messages(
                 events.push(WindowEvent::TextInput(wid, ch.to_string()));
             }
             Win32EventPayload::Activated(active) => {
+                if !active {
+                    events.push(WindowEvent::PointerCancel(wid, 0));
+                }
                 let ev: SystemEvent = if active {
                     SystemEvent::Foreground
                 } else {
@@ -1275,6 +1287,9 @@ pub(crate) fn win32_pump_messages(
                 events.push(WindowEvent::System(ev));
             }
             Win32EventPayload::Minimized(minimized) => {
+                if minimized {
+                    events.push(WindowEvent::PointerCancel(wid, 0));
+                }
                 let ev: SystemEvent = if minimized {
                     SystemEvent::Background
                 } else {

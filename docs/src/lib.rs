@@ -64,7 +64,7 @@ use {
 #[cfg(target_arch = "wasm32")]
 use {
     js_sys::{Function, Promise, Reflect},
-    wasm_bindgen::{JsCast, JsValue},
+    wasm_bindgen::{JsCast, JsValue, closure::Closure},
     wasm_bindgen_futures::{JsFuture, spawn_local},
-    web_sys::{HtmlCanvasElement, Window, window},
+    web_sys::{Document, HtmlCanvasElement, MediaQueryList, Window, window},
 };

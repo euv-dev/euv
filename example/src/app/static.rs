@@ -29,4 +29,6 @@ thread_local! {
     pub(crate) static WEB_VIEWPORT_DIRTY: Cell<bool> = const { Cell::new(false) };
     /// Lock-free mirror of `App::should_pump_frames()` readable without borrowing `WEB_SHOWCASE_RUNTIME` during re-entrant wakeups.
     pub(crate) static WEB_SHOULD_PUMP: Cell<bool> = const { Cell::new(true) };
+    /// Re-entrancy guard suppressing outbound `location.set_hash` writes while syncing route state from browser `popstate`/`hashchange`.
+    pub(crate) static WEB_SYNCING_FROM_HISTORY: Cell<bool> = const { Cell::new(false) };
 }

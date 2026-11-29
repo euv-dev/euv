@@ -454,6 +454,100 @@ pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformErr
     Ok(count)
 }
 
+/// Normalizes a raw browser URL hash into a valid showcase route, falling back to `"/"` for unknown routes.
+///
+/// # Arguments
+///
+/// - `&str` - Raw `window.location.hash` string (for example `""`, `"#"`, `"#/charts?x=1"`, or `"#//unknown"`).
+///
+/// # Returns
+///
+/// - `String` - Canonical known showcase route path.
+#[must_use]
+pub fn normalize_web_hash_route(raw_hash: &str) -> String {
+    resolve_web_hash_route(raw_hash, None)
+}
+
+/// Normalizes a raw browser URL hash against both static `SHOWCASE_ROUTES` and optional dynamic `DynamicUpdateHub` routes.
+///
+/// # Arguments
+///
+/// - `&str` - Raw `window.location.hash` string.
+/// - `Option<&DynamicUpdateHub>` - Optional live dynamic hub holding OTA-registered routes.
+///
+/// # Returns
+///
+/// - `String` - Canonical known route path, or `"/"` when the target is empty or unknown.
+#[must_use]
+pub fn resolve_web_hash_route(raw_hash: &str, hub: Option<&DynamicUpdateHub>) -> String {
+    let trimmed: &str = raw_hash.trim().trim_start_matches('#');
+    let without_query: &str = trimmed.split(['?', '#']).next().unwrap_or("").trim();
+    let segments: Vec<&str> = without_query
+        .split('/')
+        .filter(|seg: &&str| !seg.is_empty())
+        .collect();
+    if segments.is_empty() {
+        return ROUTE_OVERVIEW.to_string();
+    }
+    let candidate: String = format!("/{}", segments.join("/"));
+    let is_static: bool = SHOWCASE_ROUTES
+        .iter()
+        .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str());
+    let is_dynamic: bool = hub
+        .map(|h: &DynamicUpdateHub| h.has_dynamic_page(&candidate))
+        .unwrap_or(false);
+    if is_static || is_dynamic {
+        candidate
+    } else {
+        ROUTE_OVERVIEW.to_string()
+    }
+}
+
+/// Applies an incoming browser history route (`popstate` / `hashchange`) to `app` and `state`, dismissing overlays and exiting fullscreen first.
+///
+/// # Arguments
+///
+/// - `&mut App` - Live showcase application instance.
+/// - `&ShowcaseState` - Shared reactive showcase state.
+/// - `&str` - Raw `window.location.hash` string from the browser history entry.
+///
+/// # Returns
+///
+/// - `String` - Normalized route path applied to `state`.
+pub fn apply_showcase_history_route(
+    app: &mut App,
+    state: &ShowcaseState,
+    raw_hash: &str,
+) -> String {
+    let next: String = resolve_web_hash_route(raw_hash, Some(state.get_dynamic_hub()));
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let _: bool = state.get_cmd_palette_open().set_if_changed(false);
+    if app.is_immersive_fullscreen() || is_fullscreen_active() {
+        app.set_immersive_fullscreen(false);
+        while is_fullscreen_active() {
+            exit_fullscreen();
+        }
+    }
+    let _: bool = state.get_route().set_if_changed(next.clone());
+    next
+}
+
+/// Returns `true` when a browser `keydown` event should also emit a printable `WindowEvent::TextInput`.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the hidden browser IME proxy `<input>` is currently active.
+/// - `Modifiers` - Active keyboard modifiers on the DOM `KeyboardEvent`.
+/// - `&str` - DOM `KeyboardEvent.key` string.
+///
+/// # Returns
+///
+/// - `bool` - `true` only for unmodified printable single-character keys while IME proxy is inactive.
+#[must_use]
+pub fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &str) -> bool {
+    !ime_active && !mods.get_ctrl() && !mods.get_meta() && key.chars().count() == 1
+}
+
 /// Automatically boots the WebAssembly showcase and attaches all browser canvas, input, resize, and frame listeners in pure Rust.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
@@ -547,13 +641,26 @@ pub fn euv_web_boot() {
         on_win_cancel.as_ref().unchecked_ref(),
     ));
     on_win_cancel.forget();
+    let on_touch_cancel: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        web_queue_pointer_cancel(0);
+    }) as Box<dyn FnMut(Event)>);
+    drop(canvas.add_event_listener_with_callback(
+        WEB_EVENT_TOUCH_CANCEL,
+        on_touch_cancel.as_ref().unchecked_ref(),
+    ));
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_TOUCH_CANCEL,
+        on_touch_cancel.as_ref().unchecked_ref(),
+    ));
+    on_touch_cancel.forget();
     let on_blur: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
         web_queue_pointer_cancel(0);
         web_dispatch_system_event(SystemEvent::FocusChanged(false));
+        web_dispatch_system_event(SystemEvent::Background);
     }) as Box<dyn FnMut(Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_BLUR, on_blur.as_ref().unchecked_ref()));
     on_blur.forget();
-    web_attach_system_event_listeners(&win, &doc);
+    web_attach_system_event_listeners(&win, &doc, &canvas);
     let on_wheel: Closure<dyn FnMut(WheelEvent)> = Closure::wrap(Box::new(move |ev: WheelEvent| {
         ev.prevent_default();
         let (left, top, _, _, _): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
@@ -580,8 +687,13 @@ pub fn euv_web_boot() {
         Closure::wrap(Box::new(move |ev: KeyboardEvent| {
             let key: String = ev.key();
             let code_str: String = ev.code();
+            let mods: Modifiers =
+                Modifiers::new(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key());
             let ime_active: bool = WEB_IME_ACTIVE.with(Cell::get);
-            let should_prevent: bool = if ime_active {
+            let cmd_or_ctrl: bool = mods.get_ctrl() || mods.get_meta();
+            let should_prevent: bool = if cmd_or_ctrl {
+                matches!(code_str.as_str(), WEB_CODE_KEY_K | WEB_CODE_KEY_A)
+            } else if ime_active {
                 matches!(
                     key.as_str(),
                     WEB_KEY_ARROW_UP
@@ -604,7 +716,7 @@ pub fn euv_web_boot() {
             if should_prevent {
                 ev.prevent_default();
             }
-            web_queue_key_down(&key, &code_str);
+            web_queue_key_down(&key, &code_str, mods, ev.repeat());
         }) as Box<dyn FnMut(KeyboardEvent)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_KEY_DOWN, on_key.as_ref().unchecked_ref()));
     on_key.forget();
@@ -612,12 +724,24 @@ pub fn euv_web_boot() {
         Closure::wrap(Box::new(move |ev: KeyboardEvent| {
             let key: String = ev.key();
             let code_str: String = ev.code();
-            web_queue_key_up(&key, &code_str);
+            let mods: Modifiers =
+                Modifiers::new(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key());
+            web_queue_key_up(&key, &code_str, mods);
         }) as Box<dyn FnMut(KeyboardEvent)>);
     drop(
         win.add_event_listener_with_callback(WEB_EVENT_KEY_UP, on_key_up.as_ref().unchecked_ref()),
     );
     on_key_up.forget();
+    let on_paste: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
+        if let Some(pasted) = web_extract_paste_text(&ev)
+            && !pasted.is_empty()
+        {
+            ev.prevent_default();
+            web_queue_text_input(pasted);
+        }
+    }) as Box<dyn FnMut(Event)>);
+    drop(win.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
+    on_paste.forget();
     let win_resize: Window = win.clone();
     let canvas_resize: HtmlCanvasElement = canvas.clone();
     let on_resize: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
@@ -836,19 +960,173 @@ fn web_dispatch_system_event(event: SystemEvent) {
     }
 }
 
-/// Attaches browser DOM lifecycle, focus, connectivity, color-scheme, deep-link, and soft-keyboard listeners onto `win` and `doc`.
+/// Extracts plain UTF-8 text from a DOM `paste` event's `clipboardData.getData("text/plain")`.
+///
+/// # Arguments
+///
+/// - `&Event` - Browser DOM `paste` event.
+///
+/// # Returns
+///
+/// - `Option<String>` - Plain text payload when available and non-empty.
+#[cfg(target_arch = "wasm32")]
+fn web_extract_paste_text(ev: &Event) -> Option<String> {
+    let data: JsValue =
+        Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA)).ok()?;
+    if data.is_null() || data.is_undefined() {
+        return None;
+    }
+    let get_fn_val: JsValue = Reflect::get(&data, &JsValue::from_str(WEB_PROP_GET_DATA)).ok()?;
+    let get_fn: Function = get_fn_val.dyn_into::<Function>().ok()?;
+    let result: JsValue = get_fn
+        .call1(&data, &JsValue::from_str(WEB_MIME_TEXT_PLAIN))
+        .ok()?;
+    result.as_string().filter(|s: &String| !s.is_empty())
+}
+
+/// Synchronizes showcase route state from browser `popstate` or `hashchange` without mutating the browser forward stack.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+#[cfg(target_arch = "wasm32")]
+fn web_sync_route_from_browser_history(win: &Window) {
+    let raw_hash: String = win.location().hash().unwrap_or_default();
+    let prev_guard: bool = WEB_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.replace(true));
+    let mut updated: bool = false;
+    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        if let Ok(mut borrow) = slot.try_borrow_mut()
+            && let Some((app, state)) = borrow.as_mut()
+        {
+            let _: String = apply_showcase_history_route(app, state, &raw_hash);
+            updated = true;
+        }
+    });
+    WEB_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev_guard));
+    if updated {
+        let _: bool = web_sync_safe_area();
+        web_mark_needs_frame();
+        web_start_raf_pump(win);
+    }
+    if let Ok(href) = win.location().href() {
+        web_dispatch_system_event(SystemEvent::DeepLink(href));
+    }
+}
+
+/// Returns `true` when the browser document currently has an active fullscreen element (standard or WebKit-prefixed).
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser `Document`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when browser fullscreen mode is currently active.
+#[cfg(target_arch = "wasm32")]
+fn web_doc_is_fullscreen(doc: &Document) -> bool {
+    if doc.fullscreen_element().is_some() {
+        return true;
+    }
+    Reflect::get(
+        doc.as_ref(),
+        &JsValue::from_str(WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT),
+    )
+    .ok()
+    .map(|v: JsValue| !v.is_null() && !v.is_undefined())
+    .unwrap_or(false)
+}
+
+/// Reconciles `euv` immersive fullscreen state after a browser `fullscreenchange` event (including user `Escape` exit).
 ///
 /// # Arguments
 ///
 /// - `&Window` - Active browser `Window`.
 /// - `&Document` - Active browser `Document`.
+/// - `&HtmlCanvasElement` - Mounted showcase canvas element.
 #[cfg(target_arch = "wasm32")]
-fn web_attach_system_event_listeners(win: &Window, doc: &Document) {
+fn web_sync_fullscreen_from_dom(win: &Window, doc: &Document, canvas: &HtmlCanvasElement) {
+    let dom_fs: bool = web_doc_is_fullscreen(doc);
+    if !dom_fs {
+        WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+            if let Ok(mut borrow) = slot.try_borrow_mut()
+                && let Some((app, _)) = borrow.as_mut()
+                && (app.is_immersive_fullscreen() || is_fullscreen_active())
+            {
+                app.set_immersive_fullscreen(false);
+                while is_fullscreen_active() {
+                    exit_fullscreen();
+                }
+            }
+        });
+    }
+    let _: bool = web_refresh_cached_viewport(win, canvas);
+    let _: bool = web_sync_safe_area();
+    web_mark_needs_frame();
+    web_start_raf_pump(win);
+}
+
+/// Dispatches a `WindowEvent::ThemeChanged` immediately into the active WebAssembly runtime and schedules a repaint.
+///
+/// # Arguments
+///
+/// - `ThemeMode` - Newly active browser color-scheme preference.
+#[cfg(target_arch = "wasm32")]
+fn web_dispatch_theme_changed(mode: ThemeMode) {
+    let mut dispatched: bool = false;
+    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        if let Ok(mut borrow) = slot.try_borrow_mut()
+            && let Some((app, _)) = borrow.as_mut()
+        {
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::ThemeChanged(wid, mode));
+            dispatched = true;
+        }
+    });
+    if dispatched {
+        web_mark_needs_frame();
+    }
+}
+
+/// Refreshes viewport, DPR, safe area, and screen orientation after a browser `orientationchange` event.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&HtmlCanvasElement` - Mounted showcase canvas element.
+#[cfg(target_arch = "wasm32")]
+fn web_handle_orientation_change(win: &Window, canvas: &HtmlCanvasElement) {
+    let _: bool = web_refresh_cached_viewport(win, canvas);
+    let _: bool = web_sync_safe_area();
+    let (_, _, css_w, css_h, _): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
+    let orient: ScreenOrientation = if css_w > css_h {
+        ScreenOrientation::Landscape
+    } else {
+        ScreenOrientation::Portrait
+    };
+    web_dispatch_system_event(SystemEvent::OrientationChanged(orient));
+    web_mark_needs_frame();
+    web_start_raf_pump(win);
+}
+
+/// Attaches browser DOM lifecycle, focus, connectivity, color-scheme, history, fullscreen, orientation, and soft-keyboard listeners onto `win`, `doc`, and `canvas`.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&Document` - Active browser `Document`.
+/// - `&HtmlCanvasElement` - Mounted showcase canvas element.
+#[cfg(target_arch = "wasm32")]
+fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &HtmlCanvasElement) {
     let doc_vis: Document = doc.clone();
+    let win_vis: Window = win.clone();
+    let canvas_vis: HtmlCanvasElement = canvas.clone();
     let on_vis: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
         if doc_vis.hidden() {
+            web_queue_pointer_cancel(0);
             web_dispatch_system_event(SystemEvent::Background);
         } else {
+            let _: bool = web_refresh_cached_viewport(&win_vis, &canvas_vis);
+            let _: bool = web_sync_safe_area();
             web_dispatch_system_event(SystemEvent::Foreground);
         }
     }) as Box<dyn FnMut(Event)>);
@@ -857,12 +1135,22 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document) {
         on_vis.as_ref().unchecked_ref(),
     ));
     on_vis.forget();
+    let win_focus: Window = win.clone();
+    let canvas_focus: HtmlCanvasElement = canvas.clone();
     let on_focus: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        let _: bool = web_refresh_cached_viewport(&win_focus, &canvas_focus);
+        let _: bool = web_sync_safe_area();
+        web_dispatch_system_event(SystemEvent::Foreground);
         web_dispatch_system_event(SystemEvent::FocusChanged(true));
     }) as Box<dyn FnMut(Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_FOCUS, on_focus.as_ref().unchecked_ref()));
     on_focus.forget();
+    let win_ps: Window = win.clone();
+    let canvas_ps: HtmlCanvasElement = canvas.clone();
     let on_pageshow: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        let _: bool = web_refresh_cached_viewport(&win_ps, &canvas_ps);
+        let _: bool = web_sync_safe_area();
+        web_sync_route_from_browser_history(&win_ps);
         web_dispatch_system_event(SystemEvent::Foreground);
     }) as Box<dyn FnMut(Event)>);
     drop(win.add_event_listener_with_callback(
@@ -871,6 +1159,7 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document) {
     ));
     on_pageshow.forget();
     let on_pagehide: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        web_queue_pointer_cancel(0);
         web_dispatch_system_event(SystemEvent::Background);
     }) as Box<dyn FnMut(Event)>);
     drop(win.add_event_listener_with_callback(
@@ -911,7 +1200,7 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document) {
             } else {
                 ThemeMode::Light
             };
-            web_dispatch_system_event(SystemEvent::ThemeChanged(next_theme));
+            web_dispatch_theme_changed(next_theme);
         })
             as Box<dyn FnMut(Event)>);
         drop(
@@ -922,19 +1211,55 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document) {
         );
         on_theme.forget();
     }
-    let win_hash: Window = win.clone();
-    let on_hash: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        if let Ok(href) = win_hash.location().href() {
-            web_dispatch_system_event(SystemEvent::DeepLink(href));
-        }
+    let win_hist: Window = win.clone();
+    let on_history: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        web_sync_route_from_browser_history(&win_hist);
     }) as Box<dyn FnMut(Event)>);
-    drop(
-        win.add_event_listener_with_callback(
-            WEB_EVENT_HASH_CHANGE,
-            on_hash.as_ref().unchecked_ref(),
-        ),
-    );
-    on_hash.forget();
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_HASH_CHANGE,
+        on_history.as_ref().unchecked_ref(),
+    ));
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_POP_STATE,
+        on_history.as_ref().unchecked_ref(),
+    ));
+    on_history.forget();
+    let win_fs: Window = win.clone();
+    let doc_fs: Document = doc.clone();
+    let canvas_fs: HtmlCanvasElement = canvas.clone();
+    let on_fs_change: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        web_sync_fullscreen_from_dom(&win_fs, &doc_fs, &canvas_fs);
+    }) as Box<dyn FnMut(Event)>);
+    drop(doc.add_event_listener_with_callback(
+        WEB_EVENT_FULLSCREEN_CHANGE,
+        on_fs_change.as_ref().unchecked_ref(),
+    ));
+    drop(doc.add_event_listener_with_callback(
+        WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE,
+        on_fs_change.as_ref().unchecked_ref(),
+    ));
+    on_fs_change.forget();
+    let win_orient: Window = win.clone();
+    let canvas_orient: HtmlCanvasElement = canvas.clone();
+    let on_orient: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        web_handle_orientation_change(&win_orient, &canvas_orient);
+    }) as Box<dyn FnMut(Event)>);
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_ORIENTATION_CHANGE,
+        on_orient.as_ref().unchecked_ref(),
+    ));
+    if let Ok(screen_val) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_SCREEN))
+        && !screen_val.is_null()
+        && !screen_val.is_undefined()
+        && let Ok(orient_val) = Reflect::get(&screen_val, &JsValue::from_str(WEB_PROP_ORIENTATION))
+        && let Ok(orient_target) = orient_val.dyn_into::<EventTarget>()
+    {
+        drop(orient_target.add_event_listener_with_callback(
+            WEB_EVENT_CHANGE,
+            on_orient.as_ref().unchecked_ref(),
+        ));
+    }
+    on_orient.forget();
     let vv_key: JsValue = JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT);
     if let Ok(vv_val) = Reflect::get(win.as_ref(), &vv_key)
         && let Ok(vv_target) = vv_val.clone().dyn_into::<EventTarget>()
@@ -982,19 +1307,28 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document) {
 #[cfg(target_arch = "wasm32")]
 fn web_map_key(key: &str, code_str: &str) -> KeyCode {
     match code_str {
-        "KeyW" => return KeyCode::Character('w'),
-        "KeyA" => return KeyCode::Character('a'),
-        "KeyS" => return KeyCode::Character('s'),
-        "KeyD" => return KeyCode::Character('d'),
-        "KeyE" => return KeyCode::Character('e'),
-        "KeyR" => return KeyCode::Character('r'),
-        "KeyP" => return KeyCode::Character('p'),
-        "KeyJ" => return KeyCode::Character('j'),
-        "Space" => return KeyCode::Space,
-        "ArrowLeft" => return KeyCode::ArrowLeft,
-        "ArrowRight" => return KeyCode::ArrowRight,
-        "ArrowUp" => return KeyCode::ArrowUp,
-        "ArrowDown" => return KeyCode::ArrowDown,
+        WEB_CODE_KEY_W => return KeyCode::Character('w'),
+        WEB_CODE_KEY_A => return KeyCode::Character('a'),
+        WEB_CODE_KEY_S => return KeyCode::Character('s'),
+        WEB_CODE_KEY_D => return KeyCode::Character('d'),
+        WEB_CODE_KEY_E => return KeyCode::Character('e'),
+        WEB_CODE_KEY_R => return KeyCode::Character('r'),
+        WEB_CODE_KEY_P => return KeyCode::Character('p'),
+        WEB_CODE_KEY_J => return KeyCode::Character('j'),
+        WEB_CODE_KEY_C => return KeyCode::Character('c'),
+        WEB_CODE_KEY_V => return KeyCode::Character('v'),
+        WEB_CODE_KEY_X => return KeyCode::Character('x'),
+        WEB_CODE_KEY_Z => return KeyCode::Character('z'),
+        WEB_CODE_KEY_K => return KeyCode::Character('k'),
+        WEB_CODE_SPACE => return KeyCode::Space,
+        WEB_KEY_ARROW_LEFT => return KeyCode::ArrowLeft,
+        WEB_KEY_ARROW_RIGHT => return KeyCode::ArrowRight,
+        WEB_KEY_ARROW_UP => return KeyCode::ArrowUp,
+        WEB_KEY_ARROW_DOWN => return KeyCode::ArrowDown,
+        WEB_KEY_HOME => return KeyCode::Home,
+        WEB_KEY_END => return KeyCode::End,
+        WEB_KEY_PAGE_UP => return KeyCode::PageUp,
+        WEB_KEY_PAGE_DOWN => return KeyCode::PageDown,
         _ => {}
     }
     match key {
@@ -1008,6 +1342,10 @@ fn web_map_key(key: &str, code_str: &str) -> KeyCode {
         WEB_KEY_ARROW_RIGHT => KeyCode::ArrowRight,
         WEB_KEY_ARROW_UP => KeyCode::ArrowUp,
         WEB_KEY_ARROW_DOWN => KeyCode::ArrowDown,
+        WEB_KEY_HOME => KeyCode::Home,
+        WEB_KEY_END => KeyCode::End,
+        WEB_KEY_PAGE_UP => KeyCode::PageUp,
+        WEB_KEY_PAGE_DOWN => KeyCode::PageDown,
         other => other
             .chars()
             .next()
@@ -1085,13 +1423,15 @@ fn web_pointer_from_dom(ev: &web_sys::PointerEvent, force_pressed: Option<bool>)
     let is_pressed: bool =
         force_pressed.unwrap_or_else(|| ev.buttons() != 0 || device == PointerDevice::Touch);
     let pressure: f32 = if is_pressed { 1.0 } else { 0.0 };
+    let mods: Modifiers =
+        Modifiers::new(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key());
     PointerEvent::new(
         pid,
         device,
         Point::new(x, y),
         PointerButton::Primary,
         pressure,
-        Modifiers::default(),
+        mods,
     )
 }
 
@@ -1228,8 +1568,10 @@ fn web_queue_scroll_at(x: f32, y: f32, dx: f32, dy: f32) {
 ///
 /// - `&str` - DOM `KeyboardEvent.key` string.
 /// - `&str` - DOM physical `KeyboardEvent.code` string.
+/// - `Modifiers` - Active Shift/Ctrl/Alt/Meta modifier flags from the DOM `KeyboardEvent`.
+/// - `bool` - Whether the DOM `KeyboardEvent` is a key auto-repeat.
 #[cfg(target_arch = "wasm32")]
-fn web_queue_key_down(key: &str, code_str: &str) {
+fn web_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: bool) {
     if WEB_IME_COMPOSING.with(Cell::get) {
         return;
     }
@@ -1241,10 +1583,9 @@ fn web_queue_key_down(key: &str, code_str: &str) {
         {
             let wid: WindowId = app.get_window_state().get_id();
             let code: KeyCode = web_map_key(key, code_str);
-            let key_ev: WindowEvent =
-                WindowEvent::KeyDown(wid, KeyEvent::new(code, Modifiers::default(), false));
+            let key_ev: WindowEvent = WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, repeat));
             app.dispatch_window_event(key_ev);
-            if !ime_active && key.chars().count() == 1 {
+            if web_should_dispatch_text_input(ime_active, mods, key) {
                 app.dispatch_window_event(WindowEvent::TextInput(wid, key.to_string()));
             }
             queued = true;
@@ -1454,18 +1795,16 @@ fn web_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
 ///
 /// - `&str` - DOM `KeyboardEvent.key` string.
 /// - `&str` - DOM physical `KeyboardEvent.code` string.
+/// - `Modifiers` - Active Shift/Ctrl/Alt/Meta modifier flags from the DOM `KeyboardEvent`.
 #[cfg(target_arch = "wasm32")]
-fn web_queue_key_up(key: &str, code_str: &str) {
+fn web_queue_key_up(key: &str, code_str: &str, mods: Modifiers) {
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
             let wid: WindowId = app.get_window_state().get_id();
             let code: KeyCode = web_map_key(key, code_str);
-            app.dispatch_window_event(WindowEvent::KeyUp(
-                wid,
-                KeyEvent::new(code, Modifiers::default(), false),
-            ));
+            app.dispatch_window_event(WindowEvent::KeyUp(wid, KeyEvent::new(code, mods, false)));
         }
     });
 }
@@ -1778,18 +2117,23 @@ pub fn euv_example_web_start() -> u64 {
             if let Some(win) = window()
                 && let Ok(hash_str) = win.location().hash()
             {
-                let cleaned: &str = hash_str.trim_start_matches('#');
-                if cleaned.starts_with('/') {
-                    let _: bool = state.get_route().set_if_changed(cleaned.to_string());
-                }
+                let initial: String =
+                    resolve_web_hash_route(&hash_str, Some(state.get_dynamic_hub()));
+                let _: bool = state.get_route().set_if_changed(initial);
             }
             let route_watch: Signal<String> = state.get_route();
+            let hub_watch: DynamicUpdateHub = state.get_dynamic_hub().clone();
             let (hash_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
                     let r: String = route_watch.get();
+                    if WEB_SYNCING_FROM_HISTORY.with(Cell::get) {
+                        return;
+                    }
                     if let Some(win) = window() {
-                        let target_hash: String = format!("#{r}");
-                        if win.location().hash().ok().as_deref() != Some(target_hash.as_str()) {
+                        let cur_raw: String = win.location().hash().unwrap_or_default();
+                        let cur_norm: String = resolve_web_hash_route(&cur_raw, Some(&hub_watch));
+                        if cur_norm != r {
+                            let target_hash: String = format!("#{r}");
                             let _: Result<(), JsValue> = win.location().set_hash(&target_hash);
                         }
                     }
