@@ -408,6 +408,38 @@ pub struct ChartsSignals {
     pub(crate) charts_event_log: Signal<String>,
 }
 
+/// Lazily initialized signals powering the `/water` gyroscope liquid physics studio page.
+#[derive(Clone, Copy, Debug, Getter)]
+pub struct WaterSignals {
+    /// Liquid tank fill ratio percentage (`25.0..=80.0`).
+    #[get(type(copy))]
+    pub(crate) fill_pct: Signal<f32>,
+    /// Active viscosity preset index (`0 = Water 1.0 mPa·s`, `1 = Light Oil`, `2 = Honey`).
+    #[get(type(copy))]
+    pub(crate) viscosity_idx: Signal<usize>,
+    /// Toggle controlling whether Archimedes buoyant bodies (orb and ice cube) are active.
+    #[get(type(copy))]
+    pub(crate) buoyant_enabled: Signal<bool>,
+    /// Fullscreen portal visibility flag for the liquid tank.
+    #[get(type(copy))]
+    pub(crate) fullscreen_open: Signal<bool>,
+    /// Status message displayed for browser/OS motion sensor permission requests.
+    #[get(type(copy))]
+    pub(crate) sensor_perm_status: Signal<String>,
+    /// Reactive live physics, gravity, and frame-timing telemetry mirrored from `GyroLiquidGameScene`.
+    #[get(type(copy))]
+    pub(crate) stats: Signal<GyroLiquidStats>,
+}
+
+/// Zero-boot-cost lazy `GameScene` wrapper deferring `GyroLiquidGameScene` allocation until `/water` is visited.
+#[derive(Clone, Debug, Getter)]
+pub struct LazyWaterScene {
+    /// Shared lazily allocated liquid scene handle (`None` at boot until `/water` is visited).
+    pub(crate) scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
+    /// Shared lazy cell holding `/water` control and telemetry signals.
+    pub(crate) signals_cell: Rc<Cell<Option<WaterSignals>>>,
+}
+
 /// Reactive application state powering the cross-platform showcase with minimal boot signals and lazy route-scoped signal groups.
 #[derive(Clone, Getter)]
 pub struct ShowcaseState {
@@ -423,6 +455,10 @@ pub struct ShowcaseState {
     pub(crate) game_host: GameEngineHost,
     /// Embedded AAA 3D open-world PBR + BVH ray-tracing game host.
     pub(crate) game3d_host: GameEngineHost,
+    /// Embedded real-time SI PBF gyroscope liquid water host (zero allocation at boot until `/water` is visited).
+    pub(crate) water_host: GameEngineHost,
+    /// Lazily materialized `GyroLiquidGameScene` handle shared between `water_host` and `/water` UI controls.
+    pub(crate) water_scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
     /// Shared hub managing live component-level and page-level dynamic OTA updates.
     pub(crate) dynamic_hub: DynamicUpdateHub,
     /// Cross-platform in-memory WASM CDN registry serving real `.wasm` binaries and fault scenarios.
@@ -473,6 +509,8 @@ pub struct ShowcaseState {
     pub(crate) bg_snap_game2d_running: Rc<Cell<bool>>,
     /// Snapshot of whether the 3D ray-tracing host was running immediately before entering background.
     pub(crate) bg_snap_game3d_running: Rc<Cell<bool>>,
+    /// Snapshot of whether the gyroscope liquid water host was running immediately before entering background.
+    pub(crate) bg_snap_water_running: Rc<Cell<bool>>,
     /// Snapshot of whether Media Studio animated GIF playback was playing before background.
     pub(crate) bg_snap_gif_playing: Rc<Cell<bool>>,
     /// Snapshot of whether Media Studio LIVE Photo motion burst was playing before background.
@@ -517,6 +555,8 @@ pub struct ShowcaseState {
     pub(crate) stress_signals: Rc<Cell<Option<StressSignals>>>,
     /// Lazily materialized `/charts` signals (`None` at boot).
     pub(crate) charts_signals: Rc<Cell<Option<ChartsSignals>>>,
+    /// Lazily materialized `/water` signals (`None` at boot).
+    pub(crate) water_signals: Rc<Cell<Option<WaterSignals>>>,
 }
 
 /// Full-featured 2D arcade arena scene powered by `GameWorld`, `PhysicsWorld2D`, `Camera2D`, `ParticleSystem`, `TileMap`, `ActionMap`, and `AudioBus`.

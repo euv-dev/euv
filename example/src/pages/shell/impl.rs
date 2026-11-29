@@ -45,6 +45,8 @@ impl ShowcasePage {
                 st.get_game_host().set_paused(false);
             } else if route == ROUTE_GAME_3D {
                 st.get_game3d_host().set_paused(false);
+            } else if route == ROUTE_WATER {
+                st.get_water_host().set_paused(false);
             }
         }
     }
@@ -63,6 +65,8 @@ impl ShowcasePage {
                 st.get_game_host().set_paused(false);
             } else if route == ROUTE_GAME_3D {
                 st.get_game3d_host().set_paused(false);
+            } else if route == ROUTE_WATER {
+                st.get_water_host().set_paused(false);
             }
         }
     }
@@ -84,6 +88,8 @@ impl ShowcasePage {
             st.get_game_host().set_paused(true);
         } else if route == ROUTE_GAME_3D {
             st.get_game3d_host().set_paused(true);
+        } else if route == ROUTE_WATER {
+            st.get_water_host().set_paused(true);
         }
     }
 
@@ -105,6 +111,8 @@ impl ShowcasePage {
                 st.get_game_host().set_paused(false);
             } else if route == ROUTE_GAME_3D {
                 st.get_game3d_host().set_paused(false);
+            } else if route == ROUTE_WATER {
+                st.get_water_host().set_paused(false);
             }
         }
     }
@@ -122,6 +130,8 @@ impl ShowcasePage {
             st.get_game_host().set_paused(true);
         } else if route == ROUTE_GAME_3D {
             st.get_game3d_host().set_paused(true);
+        } else if route == ROUTE_WATER {
+            st.get_water_host().set_paused(true);
         }
     }
 

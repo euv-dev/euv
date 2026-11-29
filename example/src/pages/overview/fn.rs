@@ -425,6 +425,9 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let on_open_3d = move |_: &UiEvent| {
         let _: bool = route_sig.set_if_changed(ROUTE_GAME_3D.to_string());
     };
+    let on_open_water = move |_: &UiEvent| {
+        let _: bool = route_sig.set_if_changed(ROUTE_WATER.to_string());
+    };
     let on_open_stress = move |_: &UiEvent| {
         let _: bool = route_sig.set_if_changed(ROUTE_STRESS.to_string());
     };
@@ -519,6 +522,13 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                         secondary()
                         sm()
                         on_click: on_open_3d
+                    }
+                    EuvButton {
+                        label: BTN_OPEN_WATER.to_string()
+                        tokens: tokens
+                        secondary()
+                        sm()
+                        on_click: on_open_water
                     }
                     EuvButton {
                         label: BTN_OPEN_STRESS_LAB.to_string()

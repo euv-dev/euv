@@ -9,6 +9,7 @@ pub(crate) const HERO_HEADLINE: &str = "Native Rust UI, Graphics & Content Showc
 pub(crate) const HERO_DESCRIPTION: &str = "Explore focused, zero-coupling domains covering UI components, rich visualization, core engine internals, and high-refresh 2D/3D engines.";
 pub(crate) const BTN_OPEN_MARKDOWN: &str = "Markdown Studio";
 pub(crate) const BTN_OPEN_3D_RT: &str = "3D Engine (RT)";
+pub(crate) const BTN_OPEN_WATER: &str = "Gyro Liquid Water";
 pub(crate) const BTN_OPEN_STRESS_LAB: &str = "Stress Lab";
 pub(crate) const BTN_OPEN_THEMES: &str = "Design System";
 pub(crate) const KPI_THEME_LABEL: &str = "Active Theme";

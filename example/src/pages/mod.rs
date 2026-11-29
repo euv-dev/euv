@@ -20,12 +20,13 @@ mod shell;
 mod stress;
 mod system;
 mod themes;
+mod water;
 mod window;
 
 pub use {
     automation::*, charts::*, controls::*, data::*, display::*, dynamic::*, forms::*, game::*,
     game3d::*, lab::*, markdown::*, media::*, mermaid::*, overlays::*, overview::*, reactive::*,
-    render::*, shell::*, stress::*, system::*, themes::*, window::*,
+    render::*, shell::*, stress::*, system::*, themes::*, water::*, window::*,
 };
 
 pub(crate) use common::*;

@@ -324,6 +324,102 @@ impl ChartsSignals {
     }
 }
 
+/// Lazy constructor for `WaterSignals`.
+impl WaterSignals {
+    /// Materializes the `/water` liquid physics control and telemetry signals on first access.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized `/water` signal group.
+    #[must_use]
+    pub(crate) fn create() -> Self {
+        Self {
+            fill_pct: Signal::new(FLUID_DEFAULT_FILL_RATIO * 100.0),
+            viscosity_idx: Signal::new(0),
+            buoyant_enabled: Signal::new(true),
+            fullscreen_open: Signal::new(false),
+            sensor_perm_status: Signal::new(WATER_PERM_DESKTOP_STATUS.to_string()),
+            stats: Signal::new(GyroLiquidStats::default()),
+        }
+    }
+}
+
+/// Lazy scene creation and zero-boot-cost handle accessors for `LazyWaterScene`.
+impl LazyWaterScene {
+    /// Creates a zero-allocation lazy placeholder bound to shared `scene_cell` and `signals_cell`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rc<RefCell<Option<GyroLiquidGameScene>>>` - Shared cell lazily storing the active liquid scene.
+    /// - `Rc<Cell<Option<WaterSignals>>>` - Shared cell storing `/water` reactive signals.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Uninitialized lazy liquid scene wrapper.
+    #[must_use]
+    pub(crate) fn create_deferred(
+        scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
+        signals_cell: Rc<Cell<Option<WaterSignals>>>,
+    ) -> Self {
+        Self {
+            scene_cell,
+            signals_cell,
+        }
+    }
+
+    /// Returns the active `GyroLiquidGameScene`, initializing it lazily on first access.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Lazy water scene reference.
+    ///
+    /// # Returns
+    ///
+    /// - `GyroLiquidGameScene` - Active shareable liquid physics scene handle.
+    #[must_use]
+    pub(crate) fn ensure_scene(&self) -> GyroLiquidGameScene {
+        if let Some(existing) = self.get_scene_cell().borrow().as_ref() {
+            return existing.clone();
+        }
+        let created: GyroLiquidGameScene = GyroLiquidGameScene::default();
+        *self.get_scene_cell().borrow_mut() = Some(created.clone());
+        created
+    }
+}
+
+/// `GameScene` delegation forwarding fixed physics steps and zero-copy optical rendering to the lazily initialized `GyroLiquidGameScene`.
+impl GameScene for LazyWaterScene {
+    /// Steps the SI PBF liquid simulation and mirrors live `GyroLiquidStats` into `/water` signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable lazy water scene wrapper.
+    /// - `f32` - Fixed simulation timestep in seconds.
+    /// - `&InputState` - Real-time polled pointer and keyboard input state.
+    fn fixed_update(&mut self, dt: f32, input: &InputState) {
+        let mut scene: GyroLiquidGameScene = self.ensure_scene();
+        scene.fixed_update(dt, input);
+        if let Some(sig) = self.get_signals_cell().get() {
+            let _: bool = sig.get_stats().set_if_changed(scene.stats());
+        }
+    }
+
+    /// Renders the optical liquid frame into `ctx` and mirrors updated frame timings into `/water` signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable lazy water scene wrapper.
+    /// - `f32` - Interpolation alpha in `[0.0, 1.0]`.
+    /// - `&mut GameRenderContext<'_>` - Active viewport draw surface.
+    fn render(&mut self, alpha: f32, ctx: &mut GameRenderContext<'_>) {
+        let mut scene: GyroLiquidGameScene = self.ensure_scene();
+        scene.render(alpha, ctx);
+        if let Some(sig) = self.get_signals_cell().get() {
+            let _: bool = sig.get_stats().set_if_changed(scene.stats());
+        }
+    }
+}
+
 /// Construction, lazy signal accessors, async preloaders, and lifecycle helpers for `ShowcaseState`.
 impl ShowcaseState {
     /// Initializes a minimal-boot `ShowcaseState` using a fresh `DynamicUpdateHub` and synchronous lazy route hydration.
@@ -361,6 +457,13 @@ impl ShowcaseState {
         );
         let game3d_host: GameEngineHost = GameEngineHost::new(scene3d, 1.0 / 60.0);
         game3d_host.set_paused(true);
+        let water_scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>> =
+            Rc::new(RefCell::new(None));
+        let water_signals: Rc<Cell<Option<WaterSignals>>> = Rc::new(Cell::new(None));
+        let lazy_water: LazyWaterScene =
+            LazyWaterScene::create_deferred(water_scene_cell.clone(), water_signals.clone());
+        let water_host: GameEngineHost = GameEngineHost::new(lazy_water, 1.0 / 60.0);
+        water_host.set_paused(true);
         let router: EuvRouter = EuvRouter::new(ROUTE_OVERVIEW)
             .with_default_retention(PageRetention::Freeze)
             .with_dynamic_hub(hub.clone());
@@ -376,6 +479,8 @@ impl ShowcaseState {
             theme: UiThemeState::new(active_feature_scheme(), ThemeMode::Light),
             game_host,
             game3d_host,
+            water_host,
+            water_scene_cell,
             dynamic_hub: hub,
             wasm_registry,
             wasm_manager,
@@ -395,6 +500,7 @@ impl ShowcaseState {
             bg_restore_count: Signal::new(0),
             bg_snap_game2d_running: Rc::new(Cell::new(false)),
             bg_snap_game3d_running: Rc::new(Cell::new(false)),
+            bg_snap_water_running: Rc::new(Cell::new(false)),
             bg_snap_gif_playing: Rc::new(Cell::new(false)),
             bg_snap_live_playing: Rc::new(Cell::new(false)),
             bg_snap_video_playing: Rc::new(Cell::new(false)),
@@ -417,6 +523,7 @@ impl ShowcaseState {
             markdown_signals: Rc::new(Cell::new(None)),
             stress_signals: Rc::new(Cell::new(None)),
             charts_signals: Rc::new(Cell::new(None)),
+            water_signals,
         };
         state.wire_dynamic_hub_actions();
         state
@@ -652,6 +759,145 @@ impl ShowcaseState {
         let created: ChartsSignals = self.get_state_scope().enter(ChartsSignals::create);
         self.get_charts_signals().set(Some(created));
         created
+    }
+
+    /// Returns the lazily initialized `/water` signal group.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `WaterSignals` - Active `/water` signal group.
+    fn water_group(&self) -> WaterSignals {
+        if let Some(existing) = self.get_water_signals().get() {
+            return existing;
+        }
+        let created: WaterSignals = self.get_state_scope().enter(WaterSignals::create);
+        self.get_water_signals().set(Some(created));
+        created
+    }
+
+    /// Returns `true` when the `/water` `GyroLiquidGameScene` has been lazily initialized.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the liquid simulation handle is materialized.
+    #[must_use]
+    pub fn has_water_scene_initialized(&self) -> bool {
+        self.get_water_scene_cell().borrow().is_some()
+    }
+
+    /// Returns the shared `GyroLiquidGameScene`, materializing it lazily on first `/water` visit.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `GyroLiquidGameScene` - Active shareable liquid physics scene handle.
+    #[must_use]
+    pub fn get_or_init_water_scene(&self) -> GyroLiquidGameScene {
+        if let Some(existing) = self.get_water_scene_cell().borrow().as_ref() {
+            return existing.clone();
+        }
+        let created: GyroLiquidGameScene = GyroLiquidGameScene::default();
+        *self.get_water_scene_cell().borrow_mut() = Some(created.clone());
+        let _: bool = self
+            .water_group()
+            .get_stats()
+            .set_if_changed(created.stats());
+        created
+    }
+
+    /// Returns the `/water` liquid fill percentage signal (`25.0..=80.0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<f32>` - Fill level percentage signal handle.
+    #[must_use]
+    pub fn get_water_fill_pct(&self) -> Signal<f32> {
+        self.water_group().get_fill_pct()
+    }
+
+    /// Returns the `/water` viscosity preset index signal (`0=Water`, `1=Light Oil`, `2=Honey`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<usize>` - Viscosity preset index signal handle.
+    #[must_use]
+    pub fn get_water_viscosity_idx(&self) -> Signal<usize> {
+        self.water_group().get_viscosity_idx()
+    }
+
+    /// Returns the `/water` buoyant floating bodies toggle signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Buoyant bodies toggle signal handle.
+    #[must_use]
+    pub fn get_water_buoyant_enabled(&self) -> Signal<bool> {
+        self.water_group().get_buoyant_enabled()
+    }
+
+    /// Returns the `/water` fullscreen portal open signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Fullscreen portal open signal handle.
+    #[must_use]
+    pub fn get_water_fullscreen_open(&self) -> Signal<bool> {
+        self.water_group().get_fullscreen_open()
+    }
+
+    /// Returns the `/water` motion sensor permission status message signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<String>` - Motion sensor status signal handle.
+    #[must_use]
+    pub fn get_water_sensor_perm_status(&self) -> Signal<String> {
+        self.water_group().get_sensor_perm_status()
+    }
+
+    /// Returns the `/water` live physics telemetry snapshot signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<GyroLiquidStats>` - Live liquid physics telemetry signal handle.
+    #[must_use]
+    pub fn get_water_stats(&self) -> Signal<GyroLiquidStats> {
+        self.water_group().get_stats()
     }
 
     /// Returns the interactive counter signal for `/reactive`.
@@ -2803,6 +3049,9 @@ impl ShowcaseState {
         let game3d_running: bool = !self.get_game3d_host().is_paused();
         self.get_bg_snap_game3d_running().set(game3d_running);
         self.get_game3d_host().set_paused(true);
+        let water_running: bool = !self.get_water_host().is_paused();
+        self.get_bg_snap_water_running().set(water_running);
+        self.get_water_host().set_paused(true);
         if self.get_media_loaded().get() {
             let gif_playing: bool = self.get_media_gif().get_untracked().get_playing();
             self.get_bg_snap_gif_playing().set(gif_playing);
@@ -2856,6 +3105,9 @@ impl ShowcaseState {
         }
         if self.get_bg_snap_game3d_running().replace(false) && active_route == ROUTE_GAME_3D {
             self.get_game3d_host().set_paused(false);
+        }
+        if self.get_bg_snap_water_running().replace(false) && active_route == ROUTE_WATER {
+            self.get_water_host().set_paused(false);
         }
         if self.get_bg_snap_gif_playing().replace(false) {
             let _: bool = self.get_media_gif().update(|gif: &mut GifAnimation| {

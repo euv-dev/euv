@@ -118,6 +118,7 @@ pub fn create_showcase_app_with_viewport(
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
+    app.attach_game_host(state.get_water_host().clone());
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     Ok((app, state))
@@ -182,6 +183,7 @@ pub fn create_showcase_app_for_platform(
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
+    app.attach_game_host(state.get_water_host().clone());
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     Ok((app, state))
@@ -274,6 +276,7 @@ pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformErr
     let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
+    app.attach_game_host(state.get_water_host().clone());
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     app.get_mut_renderer()
@@ -696,7 +699,9 @@ pub fn euv_web_boot() {
                         false
                     };
                 let cur_route: String = euv_web_current_route();
-                let on_game: bool = cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D;
+                let on_game: bool = cur_route == ROUTE_GAME
+                    || cur_route == ROUTE_GAME_3D
+                    || cur_route == ROUTE_WATER;
                 let animating: bool = web_has_active_animations();
                 let dirty: bool = WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false));
                 let needs_continuous: bool = resized_or_scaled || on_game;
@@ -1921,7 +1926,8 @@ pub fn euv_web_tick(dt_secs: f32) -> u64 {
             return app.get_renderer().get_last_stats().get_frame_hash();
         }
         let cur_route: String = state.get_route().get_untracked();
-        let on_game: bool = cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D;
+        let on_game: bool =
+            cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D || cur_route == ROUTE_WATER;
         if on_game || app.has_active_animations() {
             return app
                 .step_game_frame(dt_secs)
