@@ -1818,9 +1818,46 @@ impl Bvh4Node {
 
 /// 8-wide SoA AVX2 slab kernels for `Bvh8Node` on `x86_64`.
 #[cfg(target_arch = "x86_64")]
-#[cfg(target_feature = "avx2")]
-#[cfg(target_feature = "fma")]
 impl Bvh8Node {
+    /// Reads extended control register XCR0 via `XGETBV` after CPUID confirms `OSXSAVE`.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - XCR0 OS-enabled vector state mask.
+    #[target_feature(enable = "xsave")]
+    #[must_use]
+    unsafe fn read_xcr0() -> u64 {
+        // SAFETY: Caller verified CPUID leaf 1 ECX bit 27 (`OSXSAVE`) before invoking `XGETBV`.
+        unsafe { core::arch::x86_64::_xgetbv(0) }
+    }
+
+    /// Returns `true` when the active x86_64 CPU and OS kernel both support AVX2 and FMA.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Cached runtime AVX2 + FMA availability flag.
+    #[must_use]
+    pub(crate) fn has_avx2_fma() -> bool {
+        *X86_AVX2_FMA_AVAILABLE.get_or_init(|| -> bool {
+            let max_leaf: u32 = core::arch::x86_64::__cpuid(0).eax;
+            if max_leaf < 7 {
+                return false;
+            }
+            let leaf1: core::arch::x86_64::CpuidResult = core::arch::x86_64::__cpuid(1);
+            let req_ecx: u32 = (1_u32 << 27) | (1_u32 << 28) | (1_u32 << 12);
+            if (leaf1.ecx & req_ecx) != req_ecx {
+                return false;
+            }
+            // SAFETY: CPUID confirmed `OSXSAVE` bit 27, so `XGETBV` is enabled by the OS.
+            let xcr0: u64 = unsafe { Self::read_xcr0() };
+            if (xcr0 & 0x6) != 0x6 {
+                return false;
+            }
+            let leaf7: core::arch::x86_64::CpuidResult = core::arch::x86_64::__cpuid_count(7, 0);
+            (leaf7.ebx & (1_u32 << 5)) != 0
+        })
+    }
+
     /// Creates an empty placeholder `Bvh8Node` with degenerate bounds that never hit.
     ///
     /// # Returns
@@ -1877,63 +1914,82 @@ impl Bvh8Node {
         } = self;
         let valid_mask: u32 = (1_u32 << (*valid_count as u32)) - 1;
         let mut t_out: [f32; 8] = [f32::INFINITY; 8];
-        let ix: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(inv[0]);
-        let iy: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(inv[1]);
-        let iz: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(inv[2]);
-        let nx: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(neg_orig_inv[0]);
-        let ny: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(neg_orig_inv[1]);
-        let nz: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(neg_orig_inv[2]);
-        let tx1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-            core::arch::x86_64::_mm256_load_ps(min_x.as_ptr()),
-            ix,
-            nx,
-        );
-        let tx2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-            core::arch::x86_64::_mm256_load_ps(max_x.as_ptr()),
-            ix,
-            nx,
-        );
-        let mut vmin: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_max_ps(
-            core::arch::x86_64::_mm256_set1_ps(t_min),
-            core::arch::x86_64::_mm256_min_ps(tx1, tx2),
-        );
-        let mut vmax: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_min_ps(
-            core::arch::x86_64::_mm256_set1_ps(t_max),
-            core::arch::x86_64::_mm256_max_ps(tx1, tx2),
-        );
-        let ty1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-            core::arch::x86_64::_mm256_load_ps(min_y.as_ptr()),
-            iy,
-            ny,
-        );
-        let ty2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-            core::arch::x86_64::_mm256_load_ps(max_y.as_ptr()),
-            iy,
-            ny,
-        );
-        vmin = core::arch::x86_64::_mm256_max_ps(vmin, core::arch::x86_64::_mm256_min_ps(ty1, ty2));
-        vmax = core::arch::x86_64::_mm256_min_ps(vmax, core::arch::x86_64::_mm256_max_ps(ty1, ty2));
-        let tz1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-            core::arch::x86_64::_mm256_load_ps(min_z.as_ptr()),
-            iz,
-            nz,
-        );
-        let tz2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-            core::arch::x86_64::_mm256_load_ps(max_z.as_ptr()),
-            iz,
-            nz,
-        );
-        vmin = core::arch::x86_64::_mm256_max_ps(vmin, core::arch::x86_64::_mm256_min_ps(tz1, tz2));
-        vmax = core::arch::x86_64::_mm256_min_ps(vmax, core::arch::x86_64::_mm256_max_ps(tz1, tz2));
-        core::arch::x86_64::_mm256_storeu_ps(t_out.as_mut_ptr(), vmin);
-        let hit_v: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_and_ps(
-            core::arch::x86_64::_mm256_cmp_ps::<{ core::arch::x86_64::_CMP_GE_OQ }>(vmax, vmin),
-            core::arch::x86_64::_mm256_cmp_ps::<{ core::arch::x86_64::_CMP_GE_OQ }>(
+        // SAFETY: `Bvh8Node` is `#[repr(C, align(64))]` so every 8-lane array is 32-byte aligned,
+        // and caller guarantees AVX2 + FMA support via `#[target_feature]`.
+        let mask: u32 = unsafe {
+            let ix: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(inv[0]);
+            let iy: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(inv[1]);
+            let iz: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(inv[2]);
+            let nx: core::arch::x86_64::__m256 =
+                core::arch::x86_64::_mm256_set1_ps(neg_orig_inv[0]);
+            let ny: core::arch::x86_64::__m256 =
+                core::arch::x86_64::_mm256_set1_ps(neg_orig_inv[1]);
+            let nz: core::arch::x86_64::__m256 =
+                core::arch::x86_64::_mm256_set1_ps(neg_orig_inv[2]);
+            let tx1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
+                core::arch::x86_64::_mm256_load_ps(min_x.as_ptr()),
+                ix,
+                nx,
+            );
+            let tx2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
+                core::arch::x86_64::_mm256_load_ps(max_x.as_ptr()),
+                ix,
+                nx,
+            );
+            let mut vmin: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_max_ps(
+                core::arch::x86_64::_mm256_set1_ps(t_min),
+                core::arch::x86_64::_mm256_min_ps(tx1, tx2),
+            );
+            let mut vmax: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_min_ps(
+                core::arch::x86_64::_mm256_set1_ps(t_max),
+                core::arch::x86_64::_mm256_max_ps(tx1, tx2),
+            );
+            let ty1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
+                core::arch::x86_64::_mm256_load_ps(min_y.as_ptr()),
+                iy,
+                ny,
+            );
+            let ty2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
+                core::arch::x86_64::_mm256_load_ps(max_y.as_ptr()),
+                iy,
+                ny,
+            );
+            vmin = core::arch::x86_64::_mm256_max_ps(
+                vmin,
+                core::arch::x86_64::_mm256_min_ps(ty1, ty2),
+            );
+            vmax = core::arch::x86_64::_mm256_min_ps(
                 vmax,
-                core::arch::x86_64::_mm256_setzero_ps(),
-            ),
-        );
-        let mask: u32 = core::arch::x86_64::_mm256_movemask_ps(hit_v) as u32;
+                core::arch::x86_64::_mm256_max_ps(ty1, ty2),
+            );
+            let tz1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
+                core::arch::x86_64::_mm256_load_ps(min_z.as_ptr()),
+                iz,
+                nz,
+            );
+            let tz2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
+                core::arch::x86_64::_mm256_load_ps(max_z.as_ptr()),
+                iz,
+                nz,
+            );
+            vmin = core::arch::x86_64::_mm256_max_ps(
+                vmin,
+                core::arch::x86_64::_mm256_min_ps(tz1, tz2),
+            );
+            vmax = core::arch::x86_64::_mm256_min_ps(
+                vmax,
+                core::arch::x86_64::_mm256_max_ps(tz1, tz2),
+            );
+            core::arch::x86_64::_mm256_storeu_ps(t_out.as_mut_ptr(), vmin);
+            let hit_v: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_and_ps(
+                core::arch::x86_64::_mm256_cmp_ps::<{ core::arch::x86_64::_CMP_GE_OQ }>(vmax, vmin),
+                core::arch::x86_64::_mm256_cmp_ps::<{ core::arch::x86_64::_CMP_GE_OQ }>(
+                    vmax,
+                    core::arch::x86_64::_mm256_setzero_ps(),
+                ),
+            );
+            core::arch::x86_64::_mm256_movemask_ps(hit_v) as u32
+        };
         (t_out, mask & valid_mask)
     }
 }
@@ -2219,8 +2275,6 @@ impl Bvh3D {
     /// - `usize` - Binary source node index.
     /// - `usize` - Reserved destination index in `bvh8_nodes`.
     #[cfg(target_arch = "x86_64")]
-    #[cfg(target_feature = "avx2")]
-    #[cfg(target_feature = "fma")]
     fn collapse_to_bvh8(
         nodes: &[BvhNode3D],
         flat_nodes: &[BvhFlatNode],
@@ -2336,12 +2390,8 @@ impl Bvh3D {
             root_min: [0.0; 3],
             root_max: [0.0; 3],
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             bvh8_nodes: Vec::with_capacity(tri_len.div_ceil(4) + 4),
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             bvh8_src_children: Vec::with_capacity(tri_len.div_ceil(4) + 4),
             orig_indices,
             node_to_flat: Vec::new(),
@@ -2372,12 +2422,8 @@ impl Bvh3D {
             root_min,
             root_max,
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             bvh8_nodes,
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             bvh8_src_children,
             orig_indices,
             node_to_flat,
@@ -2391,8 +2437,6 @@ impl Bvh3D {
         bvh4_nodes.clear();
         bvh4_src_children.clear();
         #[cfg(target_arch = "x86_64")]
-        #[cfg(target_feature = "avx2")]
-        #[cfg(target_feature = "fma")]
         {
             bvh8_nodes.clear();
             bvh8_src_children.clear();
@@ -2461,12 +2505,8 @@ impl Bvh3D {
             root_min,
             root_max,
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             bvh8_nodes,
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             bvh8_src_children,
             node_to_flat,
             build_sah_cost,
@@ -2502,22 +2542,22 @@ impl Bvh3D {
                 0,
             );
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             {
                 bvh8_nodes.clear();
                 bvh8_src_children.clear();
-                bvh8_nodes.push(Bvh8Node::empty());
-                bvh8_src_children.push([u32::MAX; 8]);
-                Self::collapse_to_bvh8(
-                    nodes,
-                    flat_nodes,
-                    node_to_flat,
-                    bvh8_nodes,
-                    bvh8_src_children,
-                    0,
-                    0,
-                );
+                if Bvh8Node::has_avx2_fma() {
+                    bvh8_nodes.push(Bvh8Node::empty());
+                    bvh8_src_children.push([u32::MAX; 8]);
+                    Self::collapse_to_bvh8(
+                        nodes,
+                        flat_nodes,
+                        node_to_flat,
+                        bvh8_nodes,
+                        bvh8_src_children,
+                        0,
+                        0,
+                    );
+                }
             }
             let mut sah_sum: f32 = 0.0;
             for n in nodes.iter() {
@@ -2610,12 +2650,8 @@ impl Bvh3D {
             root_min,
             root_max,
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             bvh8_nodes,
             #[cfg(target_arch = "x86_64")]
-            #[cfg(target_feature = "avx2")]
-            #[cfg(target_feature = "fma")]
             bvh8_src_children,
             orig_indices,
             node_to_flat,
@@ -2700,8 +2736,6 @@ impl Bvh3D {
             }
         }
         #[cfg(target_arch = "x86_64")]
-        #[cfg(target_feature = "avx2")]
-        #[cfg(target_feature = "fma")]
         for (n8, srcs) in bvh8_nodes.iter_mut().zip(bvh8_src_children.iter()) {
             let vcnt: usize = n8.valid_count as usize;
             for lane in 0..vcnt {
@@ -2985,6 +3019,8 @@ impl Bvh3D {
     ) -> bool {
         let Self {
             bvh4_nodes,
+            #[cfg(target_arch = "x86_64")]
+            bvh8_nodes,
             root_min,
             root_max,
             geom,
@@ -3019,18 +3055,15 @@ impl Bvh3D {
             return false;
         }
         #[cfg(target_arch = "x86_64")]
-        #[cfg(target_feature = "avx2")]
-        #[cfg(target_feature = "fma")]
-        {
-            // SAFETY: Compile-time target features guarantee AVX2+FMA support.
+        if !bvh8_nodes.is_empty() && Bvh8Node::has_avx2_fma() {
+            // SAFETY: Runtime CPU feature detection verified AVX2+FMA support.
             return unsafe {
                 self.trace_any_shadow_bvh8_avx2(
                     orig_arr,
                     dir_arr,
                     inv_arr,
                     neg_orig_inv,
-                    t_min,
-                    t_max,
+                    (t_min, t_max),
                     cached_tri,
                 )
             };
@@ -3087,16 +3120,13 @@ impl Bvh3D {
     /// - `[f32; 3]` - Unit ray direction.
     /// - `[f32; 3]` - Safe reciprocal direction.
     /// - `[f32; 3]` - Negated origin times reciprocal direction.
-    /// - `f32` - Minimum valid distance.
-    /// - `f32` - Maximum valid distance.
+    /// - `(f32, f32)` - Minimum and maximum valid ray distance `(t_min, t_max)`.
     /// - `&mut u32` - Cached occluder triangle hint updated on hit.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when occluded.
     #[cfg(target_arch = "x86_64")]
-    #[cfg(target_feature = "avx2")]
-    #[cfg(target_feature = "fma")]
     #[target_feature(enable = "avx2", enable = "fma")]
     #[must_use]
     unsafe fn trace_any_shadow_bvh8_avx2(
@@ -3105,10 +3135,10 @@ impl Bvh3D {
         dir_arr: [f32; 3],
         inv_arr: [f32; 3],
         neg_orig_inv: [f32; 3],
-        t_min: f32,
-        t_max: f32,
+        t_range: (f32, f32),
         cached_tri: &mut u32,
     ) -> bool {
+        let (t_min, t_max): (f32, f32) = t_range;
         let Self {
             bvh8_nodes,
             leaf_packets,
@@ -3121,9 +3151,11 @@ impl Bvh3D {
         let mut sp: usize = 0;
         let mut cur_idx: usize = 0;
         loop {
-            let n: &Bvh8Node = bvh8_nodes.get_unchecked(cur_idx);
+            // SAFETY: Every pushed or root index is a valid index inside `bvh8_nodes`.
+            let n: &Bvh8Node = unsafe { bvh8_nodes.get_unchecked(cur_idx) };
+            // SAFETY: Caller guarantees AVX2 + FMA target features.
             let (_, mut mask): ([f32; 8], u32) =
-                n.intersect_8_avx2(inv_arr, neg_orig_inv, t_min, t_max);
+                unsafe { n.intersect_8_avx2(inv_arr, neg_orig_inv, t_min, t_max) };
             let mut next_interior: u32 = u32::MAX;
             while mask != 0 {
                 let c: usize = mask.trailing_zeros() as usize;
@@ -3132,7 +3164,8 @@ impl Bvh3D {
                 if lc > 0 {
                     let first_pkt: usize = n.child[c] as usize;
                     for pkt_i in first_pkt..(first_pkt + lc) {
-                        let pkt: &BvhTri4 = leaf_packets.get_unchecked(pkt_i);
+                        // SAFETY: Leaf packet ranges are validated during BVH build.
+                        let pkt: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
                         let hit_tri: u32 = pkt.intersect_any_4(orig_arr, dir_arr, t_min, t_max);
                         if hit_tri != u32::MAX {
                             *cached_tri = hit_tri;
@@ -3597,6 +3630,8 @@ impl Bvh3D {
     ) -> Option<(f32, usize)> {
         let Self {
             bvh4_nodes,
+            #[cfg(target_arch = "x86_64")]
+            bvh8_nodes,
             root_min,
             root_max,
             leaf_packets,
@@ -3626,10 +3661,8 @@ impl Bvh3D {
             return None;
         }
         #[cfg(target_arch = "x86_64")]
-        #[cfg(target_feature = "avx2")]
-        #[cfg(target_feature = "fma")]
-        {
-            // SAFETY: Compile-time target features guarantee AVX2+FMA support.
+        if !bvh8_nodes.is_empty() && Bvh8Node::has_avx2_fma() {
+            // SAFETY: Runtime CPU feature detection verified AVX2+FMA support.
             return unsafe {
                 self.trace_closest_bvh8_avx2(orig_arr, dir_arr, inv_arr, neg_orig_inv, t_min, t_max)
             };
@@ -3733,8 +3766,6 @@ impl Bvh3D {
     ///
     /// - `Option<(f32, usize)>` - Closest hit distance and triangle index.
     #[cfg(target_arch = "x86_64")]
-    #[cfg(target_feature = "avx2")]
-    #[cfg(target_feature = "fma")]
     #[target_feature(enable = "avx2", enable = "fma")]
     #[must_use]
     unsafe fn trace_closest_bvh8_avx2(
@@ -3760,9 +3791,11 @@ impl Bvh3D {
         let mut best_t: f32 = t_max;
         let mut best_idx: usize = usize::MAX;
         loop {
-            let n: &Bvh8Node = bvh8_nodes.get_unchecked(cur_idx);
+            // SAFETY: Every root or pushed index lies within `bvh8_nodes`.
+            let n: &Bvh8Node = unsafe { bvh8_nodes.get_unchecked(cur_idx) };
+            // SAFETY: Caller guarantees AVX2 + FMA target features.
             let (t_near, mut mask): ([f32; 8], u32) =
-                n.intersect_8_avx2(inv_arr, neg_orig_inv, t_min, best_t);
+                unsafe { n.intersect_8_avx2(inv_arr, neg_orig_inv, t_min, best_t) };
             let mut hits: [(u32, f32); 8] = [(0, 0.0); 8];
             let mut hit_len: usize = 0;
             while mask != 0 {
@@ -3776,7 +3809,8 @@ impl Bvh3D {
                 if lc > 0 {
                     let first_pkt: usize = n.child[c] as usize;
                     for pkt_i in first_pkt..(first_pkt + lc) {
-                        let pkt: &BvhTri4 = leaf_packets.get_unchecked(pkt_i);
+                        // SAFETY: Leaf packet ranges are validated during BVH build.
+                        let pkt: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
                         pkt.intersect_closest_4(
                             orig_arr,
                             dir_arr,

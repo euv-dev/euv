@@ -232,23 +232,13 @@ pub(crate) fn upload_native_texture_dirty_rect(
     }
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     {
-        let _: (
-            usize,
-            &mut usize,
-            GpuAtlasPixelFormat,
-            (u32, u32),
-            (u32, u32, u32, u32),
-            &[u8],
-            usize,
-        ) = (
-            device_handle,
-            texture_handle,
-            format,
-            tex_dims,
-            dirty_rect,
-            bytes,
-            bytes_per_row,
-        );
+        let _: usize = device_handle;
+        let _: &mut usize = texture_handle;
+        let _: GpuAtlasPixelFormat = format;
+        let _: (u32, u32) = tex_dims;
+        let _: (u32, u32, u32, u32) = dirty_rect;
+        let _: &[u8] = bytes;
+        let _: usize = bytes_per_row;
         false
     }
 }

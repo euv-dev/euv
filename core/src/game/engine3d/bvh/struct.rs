@@ -142,8 +142,6 @@ pub(crate) struct Bvh4Node {
 
 /// Compact 256-byte 8-wide SoA BVH node (`BVH8`) storing eight child AABBs for x86_64 AVX2 8-box SIMD traversal.
 #[cfg(target_arch = "x86_64")]
-#[cfg(target_feature = "avx2")]
-#[cfg(target_feature = "fma")]
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bvh8Node {
@@ -236,16 +234,12 @@ pub struct Bvh3D {
     pub(crate) root_max: [f32; 3],
     /// Compact 8-wide SoA BVH8 tree collapsed from `nodes` for x86_64 AVX2 traversal.
     #[cfg(target_arch = "x86_64")]
-    #[cfg(target_feature = "avx2")]
-    #[cfg(target_feature = "fma")]
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) bvh8_nodes: Vec<Bvh8Node>,
     /// Source binary `nodes` index corresponding to each `(bvh8_node, lane)` slot for zero-alloc O(N) refits.
     #[cfg(target_arch = "x86_64")]
-    #[cfg(target_feature = "avx2")]
-    #[cfg(target_feature = "fma")]
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]

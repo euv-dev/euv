@@ -125,7 +125,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
     App, DeviceMotionSample, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
-    MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, Point, PointerEvent,
+    MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, Point, PointerEvent,
     RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
     register_native_action_bridge, reset_reactive_runtime,
 };

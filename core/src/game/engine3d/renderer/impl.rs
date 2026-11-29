@@ -773,10 +773,9 @@ impl CachedProbeCell {
         }
         #[cfg(not(target_arch = "aarch64"))]
         {
-            for lane in 0..4 {
+            for (lane, &fx) in fx_4.iter().enumerate() {
                 let dst_i: usize = off + lane;
                 let depth_l: f32 = out.depths[dst_i];
-                let fx: f32 = fx_4[lane];
                 let wx0: f32 = 1.0 - fx;
                 let bws: [f32; 4] = [wx0 * wy0, fx * wy0, wx0 * wy1, fx * wy1];
                 let (vm, sh, s_min, s_max, rf, gi, ao): (u32, f32, f32, f32, Vec3, Vec3, f32) =

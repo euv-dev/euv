@@ -530,7 +530,7 @@ fn linux_pack_bgra_subrect(
         let row_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
         let row_end: usize = row_start + (width as usize) * 4;
         if row_end <= src.len() {
-            for px in src[row_start..row_end].chunks_exact(4) {
+            for px in src[row_start..row_end].as_chunks::<4>().0 {
                 bgra.push(px[2]);
                 bgra.push(px[1]);
                 bgra.push(px[0]);
