@@ -583,11 +583,49 @@ impl EuvEChart {
             let on_close_fs = move |_: &UiEvent| {
                 let _: bool = fs_open.set_if_changed(false);
             };
+            let zoom_sig: Signal<f32> = Signal::new(1.0);
+            let on_zoom_out = move |_: &UiEvent| {
+                let _: bool = zoom_sig.update(|z: &mut f32| {
+                    *z = (*z - ECHART_ZOOM_STEP).clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
+                });
+            };
+            let on_zoom_in = move |_: &UiEvent| {
+                let _: bool = zoom_sig.update(|z: &mut f32| {
+                    *z = (*z + ECHART_ZOOM_STEP).clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
+                });
+            };
+            let body_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let body_scroll_reset: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
+            let scene_reset: SceneHandle = local_fs_ctx.get_scene().clone();
+            let on_zoom_reset = move |_: &UiEvent| {
+                let _: bool = zoom_sig.set_if_changed(1.0);
+                let sc: NodeId = body_scroll_reset.get();
+                scene_reset.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_scroll_offset(sc, Point::default());
+                    },
+                    (),
+                );
+            };
             let safe_sig: Signal<SafeAreaInsets> = local_fs_ctx.get_safe_area();
+            let vp_sig: Signal<Size> = local_fs_ctx.get_viewport_size();
             let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+            let init_vp: Size = vp_sig.get_untracked();
+            let init_canvas_w: f32 =
+                (init_vp.get_width() - init_safe.get_left() - init_safe.get_right())
+                    .max(ECHART_MODAL_MIN_WIDTH);
+            let init_canvas_h: f32 =
+                (init_vp.get_height() - 56.0 - init_safe.get_top() - init_safe.get_bottom())
+                    .max(ECHART_MODAL_MIN_HEIGHT);
+            let mut modal_scroll_st: Style = Style::default();
+            modal_scroll_st
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Column)
+                .set_align_items(AlignItems::Start);
             let mut top_bar_node: NodeId = NodeId::default();
             let mut body_host_node: NodeId = NodeId::default();
             let mut modal_canvas: NodeId = NodeId::default();
+            let mut zoom_reset_txt: NodeId = NodeId::default();
             let panel: NodeId = view! {
                 column {
                     style: {
@@ -644,6 +682,80 @@ impl EuvEChart {
                                     align: AlignItems::Center
                                     radius: live_g.get_radius_sm()
                                     cursor: CursorIcon::Pointer
+                                    background: live_p.get_card()
+                                    border: (1.0, live_p.get_border())
+                                }
+                                role: A11yRole::Button
+                                a11y_label: ECHART_BTN_ZOOM_OUT.to_string()
+                                on_click: on_zoom_out
+                                text {
+                                    style: {
+                                        font_size: 14.0
+                                        font_weight: FontWeight::Bold
+                                        color: live_p.get_foreground()
+                                        text_overflow: TextOverflow::Clip
+                                    }
+                                    { ECHART_ZOOM_MINUS }
+                                }
+                            }
+                            row {
+                                style: {
+                                    height: Length::Px(28.0)
+                                    padding: Edges::symmetric(0.0, 8.0)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
+                                    radius: live_g.get_radius_sm()
+                                    cursor: CursorIcon::Pointer
+                                    background: live_p.get_card()
+                                    border: (1.0, live_p.get_border())
+                                }
+                                role: A11yRole::Button
+                                a11y_label: ECHART_BTN_ZOOM_RESET.to_string()
+                                on_click: on_zoom_reset
+                                text {
+                                    node_ref: zoom_reset_txt
+                                    style: {
+                                        font_size: 11.0
+                                        font_family: FontFamily::Monospace
+                                        font_weight: FontWeight::SemiBold
+                                        color: live_p.get_foreground()
+                                        text_overflow: TextOverflow::Clip
+                                    }
+                                    { ECHART_ZOOM_INIT_LABEL }
+                                }
+                            }
+                            row {
+                                style: {
+                                    width: Length::Px(28.0)
+                                    height: Length::Px(28.0)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
+                                    radius: live_g.get_radius_sm()
+                                    cursor: CursorIcon::Pointer
+                                    background: live_p.get_card()
+                                    border: (1.0, live_p.get_border())
+                                }
+                                role: A11yRole::Button
+                                a11y_label: ECHART_BTN_ZOOM_IN.to_string()
+                                on_click: on_zoom_in
+                                text {
+                                    style: {
+                                        font_size: 14.0
+                                        font_weight: FontWeight::Bold
+                                        color: live_p.get_foreground()
+                                        text_overflow: TextOverflow::Clip
+                                    }
+                                    { ECHART_ZOOM_PLUS }
+                                }
+                            }
+                            row {
+                                style: {
+                                    width: Length::Px(28.0)
+                                    height: Length::Px(28.0)
+                                    justify: JustifyContent::Center
+                                    align: AlignItems::Center
+                                    radius: live_g.get_radius_sm()
+                                    cursor: CursorIcon::Pointer
                                     background: live_p.get_primary()
                                 }
                                 role: A11yRole::Button
@@ -666,9 +778,10 @@ impl EuvEChart {
                             background: live_p.get_border()
                         }
                     }
-                    column {
+                    scroll {
                         node_ref: body_host_node
                         style: {
+                            modal_scroll_st
                             flex_grow: 1.0
                             flex_shrink: 1.0
                             min_height: Length::Px(0.0)
@@ -679,15 +792,15 @@ impl EuvEChart {
                                 init_safe.get_bottom(),
                                 init_safe.get_left()
                             )
-                            overflow: Overflow::Hidden
+                            stop_scroll_propagation: true
                         }
                         canvas {
                             node_ref: modal_canvas
                             style: {
-                                width: Length::Percent(100.0)
-                                height: Length::Percent(100.0)
-                                flex_grow: 1.0
-                                cursor: if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
+                                width: Length::Px(init_canvas_w)
+                                height: Length::Px(init_canvas_h)
+                                flex_shrink: 0.0
+                                cursor: if has_data_zoom { CursorIcon::Pointer } else { CursorIcon::Grab }
                                 stop_scroll_propagation: has_data_zoom
                                 stop_event_propagation: has_data_zoom
                             }
@@ -696,6 +809,7 @@ impl EuvEChart {
                     }
                 }
             };
+            body_scroll_cell.set(body_host_node);
             if interactive {
                 wire_chart_pointer_events(
                     &mut local_fs_ctx,
@@ -710,6 +824,7 @@ impl EuvEChart {
                         on_point_click: fs_click_cb.clone(),
                         on_legend_change: fs_legend_cb.clone(),
                         on_zoom_change: fs_zoom_cb.clone(),
+                        enable_drag: has_data_zoom,
                     },
                 );
             }
@@ -735,6 +850,15 @@ impl EuvEChart {
                 }
                 Effect::new(move || {
                     let safe: SafeAreaInsets = safe_sig.get();
+                    let vp: Size = vp_sig.get();
+                    let z: f32 = zoom_sig.get();
+                    let next_w: f32 = (vp.get_width() - safe.get_left() - safe.get_right())
+                        .max(ECHART_MODAL_MIN_WIDTH)
+                        * z;
+                    let next_h: f32 = (vp.get_height() - 56.0 - safe.get_top() - safe.get_bottom())
+                        .max(ECHART_MODAL_MIN_HEIGHT)
+                        * z;
+                    let pct_label: String = format!("{}%", (z * 100.0).round() as u32);
                     handle_safe.with_write(
                         |tree: &mut SceneTree| {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -756,6 +880,13 @@ impl EuvEChart {
                                 ));
                                 tree.mark_dirty(body_host_node, dirty_l | DIRTY_PAINT);
                             }
+                            if let Some(n) = tree.get_node_mut(modal_canvas) {
+                                let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                                lay.set_width(Length::Px(next_w))
+                                    .set_height(Length::Px(next_h));
+                                tree.mark_dirty(modal_canvas, dirty_l | DIRTY_PAINT);
+                            }
+                            tree.set_text(zoom_reset_txt, pct_label);
                         },
                         (),
                     );
@@ -853,6 +984,7 @@ impl EuvEChart {
                     on_point_click: on_point_click.clone(),
                     on_legend_change: on_legend_change.clone(),
                     on_zoom_change: on_zoom_change.clone(),
+                    enable_drag: has_data_zoom,
                 },
             );
         }

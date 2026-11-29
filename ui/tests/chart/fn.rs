@@ -1139,3 +1139,342 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
     assert!(!app.is_immersive_fullscreen());
     assert_eq!(EuvOverlayStack::active_count(), 0);
 }
+
+#[test]
+fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Throughput Telemetry"))
+        .x_axis(EuvChartAxis::category(vec![
+            "Mon".to_string(),
+            "Tue".to_string(),
+            "Wed".to_string(),
+            "Thu".to_string(),
+            "Fri".to_string(),
+            "Sat".to_string(),
+            "Sun".to_string(),
+        ]))
+        .y_axis(EuvChartAxis::value())
+        .toolbox(EuvChartToolbox::full())
+        .add_series(EuvChartSeries::new(
+            "Requests",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                120.0, 185.0, 160.0, 240.0, 290.0, 210.0, 265.0,
+            ])),
+        ));
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
+    let _: NodeId = app.mount(move || {
+        let chart_node: NodeId = EuvEChart::new(opt, tokens)
+            .width(Length::Px(366.0))
+            .height(Length::Px(260.0))
+            .mount();
+        let mut page_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            scroll {
+                node_ref: page_id
+                style: {
+                    Style::default().column()
+                    width: Length::Px(390.0)
+                    height: Length::Px(640.0)
+                    padding: Edges::all(12.0)
+                    gap: 12.0
+                }
+                { chart_node }
+                view {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1200.0)
+                        flex_shrink: 0.0
+                    }
+                }
+            }
+        };
+        page_c.set(page_id);
+        root
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_id: NodeId = page_slot.get();
+    let (inline_canvas_id, inline_center): (NodeId, Point) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found: Option<(NodeId, Point)> = None;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() || !matches!(n.get_kind(), NodeKind::Canvas) {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() >= 200.0
+                    && b.get_height() >= 150.0
+                {
+                    let pt: Point = Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    );
+                    assert!(b.contains(pt));
+                    assert_eq!(hit_test(tree, pt), Some(nid));
+                    found = Some((nid, pt));
+                    break;
+                }
+            }
+            found.expect("inline echart canvas")
+        },
+        (NodeId::default(), Point::default()),
+    );
+    assert!(inline_canvas_id != NodeId::default());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(inline_center.get_x(), inline_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 65.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_wheel: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!(page_y_wheel >= 55.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(10, inline_center.get_x(), inline_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(10, inline_center.get_x(), inline_center.get_y() - 95.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(10, inline_center.get_x(), inline_center.get_y() - 95.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_touch: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!(page_y_touch >= 40.0);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 1.0)));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_btn: Point = find_chart_a11y_center(&app, "Fullscreen").expect("fullscreen btn");
+    click_chart_point(&mut app, fs_btn);
+    assert!(is_fullscreen_active());
+    fn find_fs_scroll_and_canvas(a: &App) -> (NodeId, NodeId, Point) {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut portal_id: Option<NodeId> = None;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    if matches!(n.get_kind(), NodeKind::Portal)
+                        && lay.get_z_index() == Z_INDEX_FULLSCREEN
+                        && lay.get_display() == Display::Flex
+                    {
+                        portal_id = Some(NodeId::new(idx as u32, n.get_generation()));
+                        break;
+                    }
+                }
+                let pid: NodeId = portal_id.expect("open fullscreen portal");
+                let mut stack: Vec<NodeId> = vec![pid];
+                let mut sc_opt: Option<NodeId> = None;
+                let mut cv_opt: Option<NodeId> = None;
+                while let Some(cur) = stack.pop() {
+                    if let Some(node) = tree.get_node(cur) {
+                        if matches!(node.get_kind(), NodeKind::ScrollView) && sc_opt.is_none() {
+                            sc_opt = Some(cur);
+                        }
+                        if matches!(node.get_kind(), NodeKind::Canvas)
+                            && let Some(b) = tree.node_screen_bounds(cur)
+                            && b.get_width() >= 200.0
+                            && b.get_height() >= 200.0
+                        {
+                            cv_opt = Some(cur);
+                        }
+                        for &ch in node.get_children().iter() {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                let sc: NodeId = sc_opt.expect("fullscreen chart scroll");
+                let cv: NodeId = cv_opt.expect("fullscreen chart canvas");
+                let sc_b: Rect = tree.node_screen_bounds(sc).expect("scroll bounds");
+                let cv_b: Rect = tree.node_screen_bounds(cv).expect("canvas bounds");
+                let vis_l: f32 = sc_b.get_x().max(cv_b.get_x());
+                let vis_t: f32 = sc_b.get_y().max(cv_b.get_y());
+                let vis_r: f32 = sc_b.right().min(cv_b.right());
+                let vis_b: f32 = sc_b.bottom().min(cv_b.bottom());
+                let pt: Point = Point::new((vis_l + vis_r) * 0.5, (vis_t + vis_b) * 0.5);
+                assert!(cv_b.contains(pt));
+                assert_eq!(hit_test(tree, pt), Some(cv));
+                (sc, cv, pt)
+            },
+            (NodeId::default(), NodeId::default(), Point::default()),
+        )
+    }
+    let (fs_scroll, _, fs_center_100): (NodeId, NodeId, Point) = find_fs_scroll_and_canvas(&app);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(fs_center_100.get_x(), fs_center_100.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(65.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let off_100_x: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x()
+        },
+        0.0,
+    );
+    assert!(off_100_x > 30.0);
+    let zoom_in_btn: Point = find_chart_a11y_center(&app, "Zoom In").expect("zoom in btn");
+    click_chart_point(&mut app, zoom_in_btn);
+    click_chart_point(&mut app, zoom_in_btn);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(fs_scroll, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let (_, _, fs_center_150): (NodeId, NodeId, Point) = find_fs_scroll_and_canvas(&app);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(fs_center_150.get_x(), fs_center_150.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(56.0, 60.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let off_wheel_2d: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(off_wheel_2d.get_x() > 30.0);
+    assert!(off_wheel_2d.get_y() > 30.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(fs_scroll, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(11, fs_center_150.get_x(), fs_center_150.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(
+            11,
+            fs_center_150.get_x() - 85.0,
+            fs_center_150.get_y() - 80.0,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(
+            11,
+            fs_center_150.get_x() - 85.0,
+            fs_center_150.get_y() - 80.0,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let off_touch_2d: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(off_touch_2d.get_x() > 30.0);
+    assert!(off_touch_2d.get_y() > 30.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(fs_scroll, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(fs_center_150.get_x(), fs_center_150.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(fs_center_150.get_x() - 70.0, fs_center_150.get_y() - 65.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(fs_center_150.get_x() - 70.0, fs_center_150.get_y() - 65.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let off_mouse_2d: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(off_mouse_2d.get_x() > 30.0);
+    assert!(off_mouse_2d.get_y() > 30.0);
+    let reset_btn: Point = find_chart_a11y_center(&app, "Reset Zoom").expect("reset zoom btn");
+    click_chart_point(&mut app, reset_btn);
+    let off_after_reset: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::new(99.0, 99.0),
+    );
+    assert!(off_after_reset.get_x().abs() <= 0.5);
+    assert!(off_after_reset.get_y().abs() <= 0.5);
+    let close_btn: Point = find_chart_a11y_center(&app, "Close").expect("close btn");
+    click_chart_point(&mut app, close_btn);
+    assert!(!is_fullscreen_active());
+}

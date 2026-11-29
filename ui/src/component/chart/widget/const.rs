@@ -21,3 +21,36 @@ pub(crate) const ECHART_DEFAULT_MODAL_TITLE: &str = "Chart Inspector";
 
 /// Inline DataView heading displayed when tabular inspection is active.
 pub(crate) const ECHART_DATA_VIEW_TITLE: &str = "Data View";
+
+/// Accessible label for the fullscreen chart zoom-out button.
+pub(crate) const ECHART_BTN_ZOOM_OUT: &str = "Zoom Out";
+
+/// Accessible label for the fullscreen chart zoom-reset button.
+pub(crate) const ECHART_BTN_ZOOM_RESET: &str = "Reset Zoom";
+
+/// Accessible label for the fullscreen chart zoom-in button.
+pub(crate) const ECHART_BTN_ZOOM_IN: &str = "Zoom In";
+
+/// Symbol displayed on the fullscreen chart zoom-out button.
+pub(crate) const ECHART_ZOOM_MINUS: &str = "-";
+
+/// Symbol displayed on the fullscreen chart zoom-in button.
+pub(crate) const ECHART_ZOOM_PLUS: &str = "+";
+
+/// Initial zoom label displayed on the fullscreen chart reset button.
+pub(crate) const ECHART_ZOOM_INIT_LABEL: &str = "100%";
+
+/// Minimum interactive zoom multiplier in fullscreen chart inspection.
+pub(crate) const ECHART_ZOOM_MIN: f32 = 0.75;
+
+/// Maximum interactive zoom multiplier in fullscreen chart inspection.
+pub(crate) const ECHART_ZOOM_MAX: f32 = 2.5;
+
+/// Zoom multiplier step applied per fullscreen chart zoom click.
+pub(crate) const ECHART_ZOOM_STEP: f32 = 0.25;
+
+/// Minimum logical inspection width in pixels for the fullscreen chart canvas.
+pub(crate) const ECHART_MODAL_MIN_WIDTH: f32 = 640.0;
+
+/// Minimum logical inspection height in pixels for the fullscreen chart canvas.
+pub(crate) const ECHART_MODAL_MIN_HEIGHT: f32 = 460.0;

@@ -1878,6 +1878,7 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
                     filename: "long_scroll.rs"
                     line_numbers: true
                     max_height: 200.0
+                    size_mode: EuvCodeBlockSizeMode::Fixed
                     selectable: true
                     on_copy: move |s: &str| {
                         copied_c.set(s.len());
@@ -4331,4 +4332,973 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
     let _: FrameStats = app.step_frame().unwrap();
     assert!(long_scroll_sig.get_untracked() >= 118.0);
     assert!(page_y(&app, page_id) >= 140.0);
+}
+
+#[test]
+fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fullscreen() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let md_src: String = [
+        "```mermaid",
+        "flowchart TD",
+        "    S0[Client Mobile App Gateway] --> S1[Edge Load Balancer Cluster]",
+        "    S1 --> S2[Auth Token Verification Node]",
+        "    S1 --> S3[Rate Limiter Enforcement Node]",
+        "    S1 --> S4[Realtime Telemetry Collector]",
+        "    S2 --> S5[Primary Order Orchestrator]",
+        "    S3 --> S5",
+        "    S4 --> S6[Metrics Aggregation Pipeline]",
+        "    S5 --> S7[Inventory Reservation Engine]",
+        "    S5 --> S8[Payment Settlement Gateway]",
+        "    S6 --> S9[Observability Alert Dispatcher]",
+        "    S7 --> S10[Warehouse Fulfillment Service]",
+        "    S8 --> S10",
+        "    S10 --> S11[Customer Notification Broker]",
+        "    S9 --> S11",
+        "    S11 --> S12[Audit Ledger Archive Store]",
+        "```",
+        "",
+        "| Service | Region | Latency P50 | Latency P99 | Throughput RPS | Health Status |",
+        "| :--- | :--- | ---: | ---: | ---: | :--- |",
+        "| gateway-api | us-east-1 | 4.2ms | 18.6ms | 48200 | Healthy |",
+        "| order-core | eu-west-1 | 6.8ms | 24.1ms | 31900 | Healthy |",
+        "| ledger-db | ap-east-1 | 9.5ms | 33.4ms | 19400 | Healthy |",
+        "",
+        "```rust",
+        "pub fn compute_wide_pipeline_checksum(alpha_stream: &[u64], beta_stream: &[u64], gamma_seed: u64, delta_mask: u64) -> u64 {",
+        "    let combined_total: u64 = alpha_stream.iter().zip(beta_stream.iter()).fold(gamma_seed, |acc: u64, pair: (&u64, &u64)| (acc ^ pair.0).wrapping_add(*pair.1) & delta_mask);",
+        "    combined_total",
+        "}",
+        "```",
+    ]
+    .join("\n");
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
+    let _: NodeId = app.mount(move || {
+        let mut page_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            scroll {
+                node_ref: page_id
+                style: {
+                    Style::default().column()
+                    width: Length::Px(390.0)
+                    height: Length::Px(640.0)
+                    padding: Edges::all(12.0)
+                    gap: SPACE_MD
+                }
+                EuvMarkdown {
+                    source: md_src
+                    tokens: tokens
+                }
+                view {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1200.0)
+                        flex_shrink: 0.0
+                    }
+                }
+            }
+        };
+        page_c.set(page_id);
+        root
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_id: NodeId = page_slot.get();
+    let (mermaid_scroll_id, mermaid_canvas_id, mermaid_center, mermaid_fs_btn): (
+        NodeId,
+        NodeId,
+        Point,
+        Point,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_sc: Option<NodeId> = None;
+            let mut found_cv: Option<NodeId> = None;
+            let mut fs_pt: Option<Point> = None;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if matches!(n.get_kind(), NodeKind::Canvas)
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() > 380.0
+                    && b.get_height() > 420.0
+                    && let Some(pid) = n.parent_id()
+                    && let Some(pnode) = tree.get_node(pid)
+                    && matches!(pnode.get_kind(), NodeKind::ScrollView)
+                {
+                    found_sc = Some(pid);
+                    found_cv = Some(nid);
+                }
+                if fs_pt.is_none()
+                    && let Some(a11y) = n.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Button
+                    && a11y.get_label() == "Fullscreen"
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_y() < 120.0
+                {
+                    fs_pt = Some(Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    ));
+                }
+            }
+            let sc: NodeId = found_sc.expect("inline mermaid scroll view");
+            let cv: NodeId = found_cv.expect("inline mermaid canvas");
+            let sc_b: Rect = tree.node_screen_bounds(sc).expect("inline scroll bounds");
+            let cv_b: Rect = tree.node_screen_bounds(cv).expect("inline canvas bounds");
+            let vis_l: f32 = sc_b.get_x().max(cv_b.get_x());
+            let vis_t: f32 = sc_b.get_y().max(cv_b.get_y());
+            let vis_r: f32 = sc_b.right().min(cv_b.right());
+            let vis_b: f32 = sc_b.bottom().min(cv_b.bottom());
+            let pt: Point = Point::new((vis_l + vis_r) * 0.5, (vis_t + vis_b) * 0.5);
+            assert!(cv_b.contains(pt));
+            assert_eq!(hit_test(tree, pt), Some(cv));
+            (sc, cv, pt, fs_pt.expect("mermaid fullscreen button"))
+        },
+        (
+            NodeId::default(),
+            NodeId::default(),
+            Point::default(),
+            Point::default(),
+        ),
+    );
+    assert!(mermaid_canvas_id != NodeId::default());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(mermaid_center.get_x(), mermaid_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(72.0, 0.0)));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 68.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let inline_wheel_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(mermaid_scroll_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(inline_wheel_off.get_x() > 30.0);
+    assert!(inline_wheel_off.get_y() > 30.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(mermaid_scroll_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(21, mermaid_center.get_x(), mermaid_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(21, mermaid_center.get_x() - 88.0, mermaid_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(21, mermaid_center.get_x() - 88.0, mermaid_center.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let inline_touch_x: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(mermaid_scroll_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x()
+        },
+        0.0,
+    );
+    assert!(inline_touch_x > 35.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(22, mermaid_center.get_x(), mermaid_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(22, mermaid_center.get_x(), mermaid_center.get_y() - 90.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(22, mermaid_center.get_x(), mermaid_center.get_y() - 90.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let inline_touch_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(mermaid_scroll_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!(inline_touch_y > 35.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(mermaid_scroll_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(mermaid_center.get_x(), mermaid_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(mermaid_center.get_x() - 68.0, mermaid_center.get_y() - 64.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(mermaid_center.get_x() - 68.0, mermaid_center.get_y() - 64.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let inline_mouse_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(mermaid_scroll_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(inline_mouse_off.get_x() > 25.0);
+    assert!(inline_mouse_off.get_y() > 25.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(mermaid_scroll_id, Point::new(0.0, 9999.0));
+            tree.set_scroll_offset(page_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(mermaid_center.get_x(), mermaid_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 80.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_after_wheel_chain: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!(page_y_after_wheel_chain >= 60.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(23, mermaid_center.get_x(), mermaid_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(23, mermaid_center.get_x(), mermaid_center.get_y() - 95.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(23, mermaid_center.get_x(), mermaid_center.get_y() - 95.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_after_touch_chain: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!(page_y_after_touch_chain >= 35.0);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 1.0)));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let extra_h_scroll_ids: Vec<(NodeId, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<(NodeId, f32)> = Vec::new();
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() || !matches!(n.get_kind(), NodeKind::ScrollView) {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if nid == page_id || nid == mermaid_scroll_id || !tree.is_node_visible(nid) {
+                    continue;
+                }
+                let lb: LayoutBox = n.get_layout_box();
+                let mx: f32 = (lb.get_content_size().get_width()
+                    - lb.get_content_bounds().get_width())
+                .max(0.0);
+                if mx > 60.0
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                {
+                    out.push((nid, b.get_y()));
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    assert!(extra_h_scroll_ids.len() >= 2);
+    for (idx, (sc_id, raw_y)) in extra_h_scroll_ids.iter().copied().enumerate() {
+        let target_page_y: f32 = (raw_y - 120.0).max(0.0);
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 1.0)));
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(page_id, Point::new(0.0, target_page_y));
+                tree.set_scroll_offset(sc_id, Point::default());
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().unwrap();
+        let pt: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let b: Rect = tree.node_screen_bounds(sc_id).expect("extra scroll bounds");
+                let vis_t: f32 = b.get_y().max(8.0);
+                let vis_b: f32 = b.bottom().min(632.0);
+                Point::new(b.get_x() + b.get_width() * 0.5, (vis_t + vis_b) * 0.5)
+            },
+            Point::default(),
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(70.0, 0.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let wheel_x: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(sc_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x()
+            },
+            0.0,
+        );
+        assert!(wheel_x > 30.0);
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(sc_id, Point::default());
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().unwrap();
+        let finger: u64 = 30 + (idx as u64);
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::touch(finger, pt.get_x(), pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::touch(finger, pt.get_x() - 85.0, pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::touch(finger, pt.get_x() - 85.0, pt.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let touch_x: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(sc_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+                    .get_x()
+            },
+            0.0,
+        );
+        assert!(touch_x > 30.0);
+    }
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 1.0)));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_id, Point::default());
+            tree.set_scroll_offset(mermaid_scroll_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(mermaid_fs_btn.get_x(), mermaid_fs_btn.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(mermaid_fs_btn.get_x(), mermaid_fs_btn.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(is_fullscreen_active());
+    fn find_fs_mermaid(a: &App) -> (NodeId, NodeId, Point, Size) {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut portal_id: Option<NodeId> = None;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    if matches!(n.get_kind(), NodeKind::Portal)
+                        && lay.get_z_index() == Z_INDEX_FULLSCREEN
+                        && lay.get_display() == Display::Flex
+                    {
+                        portal_id = Some(NodeId::new(idx as u32, n.get_generation()));
+                        break;
+                    }
+                }
+                let pid: NodeId = portal_id.expect("open mermaid fullscreen portal");
+                let mut stack: Vec<NodeId> = vec![pid];
+                let mut sc_opt: Option<NodeId> = None;
+                let mut cv_opt: Option<NodeId> = None;
+                while let Some(cur) = stack.pop() {
+                    if let Some(node) = tree.get_node(cur) {
+                        if matches!(node.get_kind(), NodeKind::ScrollView) && sc_opt.is_none() {
+                            sc_opt = Some(cur);
+                        }
+                        if matches!(node.get_kind(), NodeKind::Canvas)
+                            && let Some(b) = tree.node_screen_bounds(cur)
+                            && b.get_width() > 200.0
+                            && b.get_height() > 200.0
+                        {
+                            cv_opt = Some(cur);
+                        }
+                        for &ch in node.get_children().iter() {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                let sc: NodeId = sc_opt.expect("fullscreen mermaid scroll");
+                let cv: NodeId = cv_opt.expect("fullscreen mermaid canvas");
+                let sc_b: Rect = tree.node_screen_bounds(sc).expect("fs scroll bounds");
+                let cv_b: Rect = tree.node_screen_bounds(cv).expect("fs canvas bounds");
+                let vis_l: f32 = sc_b.get_x().max(cv_b.get_x());
+                let vis_t: f32 = sc_b.get_y().max(cv_b.get_y());
+                let vis_r: f32 = sc_b.right().min(cv_b.right());
+                let vis_b: f32 = sc_b.bottom().min(cv_b.bottom());
+                let pt: Point = Point::new((vis_l + vis_r) * 0.5, (vis_t + vis_b) * 0.5);
+                assert!(cv_b.contains(pt));
+                assert_eq!(hit_test(tree, pt), Some(cv));
+                (sc, cv, pt, Size::new(cv_b.get_width(), cv_b.get_height()))
+            },
+            (
+                NodeId::default(),
+                NodeId::default(),
+                Point::default(),
+                Size::default(),
+            ),
+        )
+    }
+    fn find_fs_btn(a: &App, label: &str) -> Point {
+        a.get_scene()
+            .with_read(
+                |tree: &SceneTree| {
+                    for (idx, n) in tree.get_nodes().iter().enumerate() {
+                        if !n.get_alive() {
+                            continue;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                        if !tree.is_node_visible(nid) {
+                            continue;
+                        }
+                        if let Some(a11y) = n.a11y_props_ref()
+                            && a11y.get_role() == A11yRole::Button
+                            && a11y.get_label() == label
+                            && let Some(b) = tree.node_screen_bounds(nid)
+                        {
+                            return Some(Point::new(
+                                b.get_x() + b.get_width() * 0.5,
+                                b.get_y() + b.get_height() * 0.5,
+                            ));
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+            .expect("fullscreen toolbar button")
+    }
+    let (fs_scroll_id, _, fs_center, base_fs_size): (NodeId, NodeId, Point, Size) =
+        find_fs_mermaid(&app);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(fs_center.get_x(), fs_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(60.0, 64.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_wheel_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(fs_wheel_off.get_x() > 30.0);
+    assert!(fs_wheel_off.get_y() > 30.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(fs_scroll_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(40, fs_center.get_x(), fs_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(40, fs_center.get_x() - 88.0, fs_center.get_y() - 84.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(40, fs_center.get_x() - 88.0, fs_center.get_y() - 84.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_touch_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(fs_touch_off.get_x() > 30.0);
+    assert!(fs_touch_off.get_y() > 30.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(fs_scroll_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(fs_center.get_x(), fs_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(fs_center.get_x() - 74.0, fs_center.get_y() - 70.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(fs_center.get_x() - 74.0, fs_center.get_y() - 70.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_mouse_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(fs_mouse_off.get_x() > 30.0);
+    assert!(fs_mouse_off.get_y() > 30.0);
+    let zoom_in_pt: Point = find_fs_btn(&app, "Zoom In");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(zoom_in_pt.get_x(), zoom_in_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(zoom_in_pt.get_x(), zoom_in_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (_, _, _, zoomed_size): (NodeId, NodeId, Point, Size) = find_fs_mermaid(&app);
+    assert!(zoomed_size.get_width() > base_fs_size.get_width() * 1.2);
+    assert!(zoomed_size.get_height() > base_fs_size.get_height() * 1.2);
+    let reset_pt: Point = find_fs_btn(&app, "Reset Zoom");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(reset_pt.get_x(), reset_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(reset_pt.get_x(), reset_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (_, _, _, reset_size): (NodeId, NodeId, Point, Size) = find_fs_mermaid(&app);
+    assert!((reset_size.get_width() - base_fs_size.get_width()).abs() <= 1.0);
+    let reset_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::new(99.0, 99.0),
+    );
+    assert!(reset_off.get_x().abs() <= 0.5);
+    assert!(reset_off.get_y().abs() <= 0.5);
+    let close_pt: Point = find_fs_btn(&app, "Close");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(close_pt.get_x(), close_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(close_pt.get_x(), close_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!is_fullscreen_active());
+}
+
+#[test]
+fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    assert_eq!(
+        EuvCodeBlockSizeMode::default(),
+        EuvCodeBlockSizeMode::AutoExpand
+    );
+    assert_eq!(
+        EuvCodeBlock::new("let x: i32 = 1;".to_string(), tokens).get_size_mode(),
+        EuvCodeBlockSizeMode::AutoExpand
+    );
+    assert_eq!(
+        EuvMarkdown::new("```rust\nlet x: i32 = 1;\n```".to_string(), tokens)
+            .get_code_block_size_mode(),
+        EuvCodeBlockSizeMode::AutoExpand
+    );
+    let mut lines: Vec<String> = Vec::with_capacity(36);
+    lines.push(
+        "pub fn evaluate_layout_constraints_wide(vp_w: f32, vp_h: f32, dpr: f32, inset_top: f32) -> f32 {"
+            .to_string(),
+    );
+    for idx in 1..35 {
+        lines.push(format!(
+            "    let row_{idx}: f32 = (vp_w + vp_h) * dpr + inset_top + {idx}.0;"
+        ));
+    }
+    lines.push("    row_34".to_string());
+    lines.push("}".to_string());
+    let sample_code: String = lines.join("\n");
+    fn measure_mode(
+        sample_code: &str,
+        tokens: ThemeTokens,
+        vp_w: u32,
+        vp_h: u32,
+        mode: Option<EuvCodeBlockSizeMode>,
+    ) -> (f32, f32, f32, f32, f32, f32, f32, f32) {
+        reset_reactive_runtime();
+        let mut win: WindowConfig = WindowConfig::default();
+        win.set_size(vp_w, vp_h)
+            .set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(win);
+        let mut app: App = App::headless(cfg).unwrap();
+        let code_src: String = sample_code.to_string();
+        let card_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let code_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let card_c: Rc<Cell<NodeId>> = Rc::clone(&card_slot);
+        let code_c: Rc<Cell<NodeId>> = Rc::clone(&code_slot);
+        let _: NodeId = app.mount(move || {
+            let mut cb: EuvCodeBlock = EuvCodeBlock::new(code_src, tokens)
+                .language("rust")
+                .line_numbers(true)
+                .max_height(180.0);
+            if let Some(m) = mode {
+                cb = cb.size_mode(m);
+            }
+            let cb_id: NodeId = cb.mount();
+            let mut card_id: NodeId = NodeId::default();
+            let root: NodeId = view! {
+                scroll {
+                    style: {
+                        Style::default().column()
+                        width: Length::Px(vp_w as f32)
+                        height: Length::Px(vp_h as f32)
+                        padding: Edges::all(12.0)
+                    }
+                    column {
+                        node_ref: card_id
+                        style: {
+                            width: Length::Percent(100.0)
+                            padding: Edges::all(12.0)
+                            overflow: Overflow::Hidden
+                        }
+                        { cb_id }
+                    }
+                }
+            };
+            card_c.set(card_id);
+            code_c.set(cb_id);
+            root
+        });
+        let wid: WindowId = app.get_window_state().get_id();
+        let _: FrameStats = app.step_frame().unwrap();
+        let card_id: NodeId = card_slot.get();
+        let code_id: NodeId = code_slot.get();
+        let (card_inner_w, code_w, code_h, sc_id, max_x, max_y, sc_pt): (
+            f32,
+            f32,
+            f32,
+            NodeId,
+            f32,
+            f32,
+            Point,
+        ) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let card_b: Rect = tree
+                    .get_node(card_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_content_bounds();
+                let code_b: Rect = tree
+                    .get_node(code_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds();
+                let mut found_sc: Option<NodeId> = None;
+                for &ch in tree.get_node(code_id).unwrap().get_children().iter() {
+                    if let Some(n) = tree.get_node(ch)
+                        && matches!(n.get_kind(), NodeKind::ScrollView)
+                    {
+                        found_sc = Some(ch);
+                        break;
+                    }
+                }
+                let sc: NodeId = found_sc.expect("code block scroll view");
+                let lb: LayoutBox = tree.get_node(sc).unwrap().get_layout_box();
+                let mx: f32 = (lb.get_content_size().get_width()
+                    - lb.get_content_bounds().get_width())
+                .max(0.0);
+                let my: f32 = (lb.get_content_size().get_height()
+                    - lb.get_content_bounds().get_height())
+                .max(0.0);
+                let sb: Rect = tree.node_screen_bounds(sc).expect("scroll screen bounds");
+                let vis_b: f32 = sb.bottom().min(vp_h as f32 - 8.0);
+                let vis_r: f32 = sb.right().min(vp_w as f32 - 8.0);
+                let pt: Point = Point::new((sb.get_x() + vis_r) * 0.5, (sb.get_y() + vis_b) * 0.5);
+                (
+                    card_b.get_width(),
+                    code_b.get_width(),
+                    code_b.get_height(),
+                    sc,
+                    mx,
+                    my,
+                    pt,
+                )
+            },
+            (0.0, 0.0, 0.0, NodeId::default(), 0.0, 0.0, Point::default()),
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(sc_pt.get_x(), sc_pt.get_y()),
+        ));
+        if max_x > 10.0 {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(70.0, 0.0)));
+        }
+        if max_y > 10.0 {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 70.0)));
+        }
+        let _: FrameStats = app.step_frame().unwrap();
+        let moved: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(sc_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_scroll_offset()
+            },
+            Point::default(),
+        );
+        (
+            card_inner_w,
+            code_w,
+            code_h,
+            max_x,
+            max_y,
+            moved.get_x(),
+            moved.get_y(),
+            sc_pt.get_x(),
+        )
+    }
+    let (m_card_w, m_def_w, m_def_h, m_def_mx, m_def_my, m_def_sx, _, _): (
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+    ) = measure_mode(&sample_code, tokens, 360, 640, None);
+    assert!(m_def_w <= m_card_w + 1.0);
+    assert!(m_def_h > 500.0);
+    assert!(m_def_my <= 0.5);
+    assert!(m_def_mx > 100.0);
+    assert!(m_def_sx > 30.0);
+    let (d_card_w, d_def_w, d_def_h, d_def_mx, d_def_my, _, _, _): (
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+    ) = measure_mode(&sample_code, tokens, 1280, 800, None);
+    assert!(d_def_w <= d_card_w + 1.0);
+    assert!(d_def_w > 900.0);
+    assert!(d_def_h > 500.0);
+    assert!(d_def_mx <= 0.5);
+    assert!(d_def_my <= 0.5);
+    let (m_ah_card, m_ah_w, m_ah_h, m_ah_mx, m_ah_my, m_ah_sx, _, _): (
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+    ) = measure_mode(
+        &sample_code,
+        tokens,
+        360,
+        640,
+        Some(EuvCodeBlockSizeMode::AutoExpandHeight),
+    );
+    assert!(m_ah_w <= m_ah_card + 1.0);
+    assert!(m_ah_h > 500.0);
+    assert!(m_ah_my <= 0.5);
+    assert!(m_ah_mx > 100.0);
+    assert!(m_ah_sx > 30.0);
+    let (_, m_aw_w, m_aw_h, m_aw_mx, m_aw_my, _, m_aw_sy, _): (
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+    ) = measure_mode(
+        &sample_code,
+        tokens,
+        360,
+        640,
+        Some(EuvCodeBlockSizeMode::AutoExpandWidth),
+    );
+    assert!(m_aw_w > 700.0);
+    assert!(m_aw_mx <= 0.5);
+    assert!(m_aw_h < 260.0);
+    assert!(m_aw_my > 200.0);
+    assert!(m_aw_sy > 30.0);
+    let (m_fx_card, m_fx_w, m_fx_h, m_fx_mx, m_fx_my, m_fx_sx, m_fx_sy, _): (
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+    ) = measure_mode(
+        &sample_code,
+        tokens,
+        360,
+        640,
+        Some(EuvCodeBlockSizeMode::Fixed),
+    );
+    assert!(m_fx_w <= m_fx_card + 1.0);
+    assert!(m_fx_h < 260.0);
+    assert!(m_fx_mx > 100.0);
+    assert!(m_fx_my > 200.0);
+    assert!(m_fx_sx > 30.0);
+    assert!(m_fx_sy > 30.0);
+    let md_doc: String = format!("```rust\n{sample_code}\n```");
+    fn measure_md(
+        md_doc: &str,
+        tokens: ThemeTokens,
+        mode: Option<EuvCodeBlockSizeMode>,
+    ) -> (f32, f32) {
+        reset_reactive_runtime();
+        let mut win: WindowConfig = WindowConfig::default();
+        win.set_size(360, 640).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(win);
+        let mut app: App = App::headless(cfg).unwrap();
+        let doc: String = md_doc.to_string();
+        let _: NodeId = app.mount(move || {
+            let mut md: EuvMarkdown = EuvMarkdown::new(doc, tokens);
+            if let Some(m) = mode {
+                md = md.code_block_size_mode(m);
+            }
+            let md_id: NodeId = md.mount();
+            view! {
+                scroll {
+                    style: {
+                        Style::default().column()
+                        width: Length::Px(360.0)
+                        height: Length::Px(640.0)
+                        padding: Edges::all(12.0)
+                    }
+                    { md_id }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut best_h: f32 = 0.0;
+                let mut best_my: f32 = 0.0;
+                for n in tree.get_nodes().iter() {
+                    if !n.get_alive() || !matches!(n.get_kind(), NodeKind::ScrollView) {
+                        continue;
+                    }
+                    let lb: LayoutBox = n.get_layout_box();
+                    let w: f32 = lb.get_bounds().get_width();
+                    if w < 350.0 {
+                        best_h = best_h.max(lb.get_bounds().get_height());
+                        best_my = best_my.max(
+                            (lb.get_content_size().get_height()
+                                - lb.get_content_bounds().get_height())
+                            .max(0.0),
+                        );
+                    }
+                }
+                (best_h, best_my)
+            },
+            (0.0, 0.0),
+        )
+    }
+    let (md_def_h, md_def_my): (f32, f32) = measure_md(&md_doc, tokens, None);
+    assert!(md_def_h > 500.0);
+    assert!(md_def_my <= 0.5);
+    let (md_fix_h, md_fix_my): (f32, f32) =
+        measure_md(&md_doc, tokens, Some(EuvCodeBlockSizeMode::Fixed));
+    assert!(md_fix_h <= 380.0);
+    assert!(md_fix_my > 100.0);
 }

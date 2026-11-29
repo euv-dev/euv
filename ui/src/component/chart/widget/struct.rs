@@ -66,6 +66,8 @@ pub(crate) struct ChartPointerWiring {
     pub(crate) on_legend_change: Option<EuvChartLegendCallback>,
     /// Optional data-zoom change callback.
     pub(crate) on_zoom_change: Option<EuvChartZoomCallback>,
+    /// Whether `PointerDown` drag handlers should be attached (enabled only when DataZoom is active).
+    pub(crate) enable_drag: bool,
 }
 
 /// Cached vector `DrawCommand` snapshot reused across identical chart frames.
