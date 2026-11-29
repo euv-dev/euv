@@ -1,3 +1,4 @@
+mod components;
 mod content;
 mod e2e;
 mod support;

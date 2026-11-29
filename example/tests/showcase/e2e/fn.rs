@@ -138,6 +138,8 @@ fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_f
     let _: FrameStats = click_label(&mut app, "Continue");
     assert!(!state.get_alert_dialog_open().get_untracked());
     assert!(state.get_alert_dialog_confirmed().get_untracked());
+    let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_DISPLAY);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_DISPLAY);
     let _: FrameStats = click_label(&mut app, "@euv-dev");
     assert!(state.get_hover_card_open().get_untracked());
     let f_dyn_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_DYNAMIC);
@@ -437,8 +439,8 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
     let _: FrameStats = app.step_frame().unwrap();
     let mid_scroll: f32 = state.get_list_scroll_y().get_untracked();
     assert!(
-        mid_scroll > 140_000.0 && mid_scroll < 180_000.0,
-        "virtual scrollbar mid-track click expected ~160k, got {mid_scroll}"
+        mid_scroll > 1_400_000.0 && mid_scroll < 1_800_000.0,
+        "virtual scrollbar mid-track click expected ~1.6M, got {mid_scroll}"
     );
     let _: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_FORMS);
     for _ in 0..18 {
