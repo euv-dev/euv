@@ -389,31 +389,56 @@ fn format_usize_fast(mut n: usize) -> String {
     out
 }
 
-/// Measures the natural horizontal width, line count, and mounts all syntax-highlighted line rows directly into an already-borrowed `SceneTree`.
+/// Computes the tight VS Code-style left line-number gutter width from total line count and code font size.
 ///
 /// # Arguments
 ///
-/// - `&mut SceneTree` - Mutable scene tree.
+/// - `usize` - Total number of lines in the code block.
+/// - `f32` - Monospace code font size in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Tight gutter column width in logical pixels.
+#[must_use]
+pub(crate) fn compute_code_gutter_width(line_count: usize, font_size: f32) -> f32 {
+    let mut n: usize = line_count.max(1);
+    let mut digits: usize = 0;
+    while n > 0 {
+        digits += 1;
+        n /= 10;
+    }
+    let num_font: f32 = (font_size - 1.0).max(10.5);
+    let char_w: f32 = num_font * 0.62;
+    ((digits as f32) * char_w + CODE_GUTTER_PAD_LEFT + CODE_GUTTER_PAD_RIGHT)
+        .ceil()
+        .max(CODE_GUTTER_MIN_WIDTH)
+}
+
+/// Measures natural content width and builds parallel VS Code-style split line-number gutter nodes and horizontally scrollable syntax-highlighted code row nodes inside `tree`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `&str` - Raw source code string.
 /// - `CodeLang` - Pre-resolved syntax highlighting language.
 /// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
 /// - `&[usize]` - 1-based highlighted line numbers.
-/// - `(bool, f32, TextSelectMode)` - Rendering options `(show_nums, code_font_size, text_select)`.
+/// - `(bool, f32, TextSelectMode)` - Tuple of `(show_nums, code_font_size, text_select)`.
 ///
 /// # Returns
 ///
-/// - `(f32, usize, Vec<NodeId>)` - Required natural content width in logical pixels, total line count, and mounted line row handles.
-pub(crate) fn build_code_line_nodes_in_tree(
+/// - `(f32, f32, usize, Vec<NodeId>, Vec<NodeId>)` - Tuple of `(natural_total_w, gutter_w, line_count, gutter_nodes, code_nodes)`.
+pub(crate) fn build_code_split_nodes_in_tree(
     tree: &mut SceneTree,
     code: &str,
     code_lang: CodeLang,
     eva: CodeThemePalette,
     highlight_lines: &[usize],
     opts: (bool, f32, TextSelectMode),
-) -> (f32, usize, Vec<NodeId>) {
+) -> (f32, f32, usize, Vec<NodeId>, Vec<NodeId>) {
     let (show_nums, code_font_size, _text_select): (bool, f32, TextSelectMode) = opts;
     let mono_cell_w: f32 = code_font_size * MONOSPACE_ADVANCE_RATIO;
-    let gutter_w: f32 = if show_nums { CODE_GUTTER_WIDTH } else { 0.0 };
+    let line_h: f32 = (code_font_size * 1.62).max(20.0);
     let has_highlights: bool = !highlight_lines.is_empty();
     let mut base_span_style: Style = Style::default();
     base_span_style.get_mut_layout().set_flex_shrink(0.0);
@@ -422,26 +447,24 @@ pub(crate) fn build_code_line_nodes_in_tree(
         .set_font_size(code_font_size)
         .set_family(FontFamily::Monospace)
         .set_overflow(TextOverflow::Clip);
-    let mut base_row_style: Style = Style::default();
-    base_row_style
+    let mut base_gutter_row_style: Style = Style::default().text_select(TextSelectMode::None);
+    base_gutter_row_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
-        .set_min_width(Length::Percent(100.0))
-        .set_min_height(Length::Px((code_font_size * 1.62).max(20.0)))
-        .set_padding(Edges::symmetric(1.0, SPACE_SM))
-        .set_align_items(AlignItems::Center);
-    base_row_style
-        .get_mut_paint()
-        .set_background(Some(COLOR_TRANSPARENT));
-    let mut gutter_row_style: Style = Style::default().text_select(TextSelectMode::None);
-    gutter_row_style
-        .get_mut_layout()
-        .set_flex_direction(FlexDirection::Row)
-        .set_width(Length::Px(CODE_GUTTER_WIDTH))
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(line_h))
         .set_flex_shrink(0.0)
-        .set_padding(Edges::new(0.0, SPACE_SM, 0.0, 0.0))
+        .set_padding(Edges::new(
+            0.0,
+            CODE_GUTTER_PAD_RIGHT,
+            0.0,
+            CODE_GUTTER_PAD_LEFT,
+        ))
         .set_justify_content(JustifyContent::End)
         .set_align_items(AlignItems::Center);
+    base_gutter_row_style
+        .get_mut_paint()
+        .set_background(Some(COLOR_TRANSPARENT));
     let mut base_gutter_text_style: Style = Style::default().text_select(TextSelectMode::None);
     base_gutter_text_style
         .get_mut_text()
@@ -453,13 +476,23 @@ pub(crate) fn build_code_line_nodes_in_tree(
     base_code_row_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
+        .set_min_width(Length::Percent(100.0))
+        .set_height(Length::Px(line_h))
         .set_flex_shrink(0.0)
         .set_align_items(AlignItems::Center);
+    base_code_row_style
+        .get_mut_paint()
+        .set_background(Some(COLOR_TRANSPARENT));
     let plain_fg: Color = eva.get_foreground();
     let line_hl_bg: Color = eva.get_line_highlight();
     let est_lines: usize = (code.len() / 32).clamp(1, 256);
     let mut max_cols: usize = 0;
-    let mut line_nodes: Vec<NodeId> = Vec::with_capacity(est_lines);
+    let mut gutter_nodes: Vec<NodeId> = if show_nums {
+        Vec::with_capacity(est_lines)
+    } else {
+        Vec::new()
+    };
+    let mut code_nodes: Vec<NodeId> = Vec::with_capacity(est_lines);
     let mut span_nodes: Vec<NodeId> = Vec::with_capacity(16);
     let mut line_no: usize = 0;
     for line_text in code.lines().chain(code.is_empty().then_some("")) {
@@ -537,19 +570,27 @@ pub(crate) fn build_code_line_nodes_in_tree(
                 ));
             }
         }
-        let mut row_style: Style = base_row_style;
-        if is_hl {
-            row_style.get_mut_paint().set_background(Some(line_hl_bg));
-        }
-        let line_row: NodeId = tree.create_node(NodeKind::View, row_style);
         let mut code_row_style: Style = base_code_row_style;
-        code_row_style
-            .get_mut_layout()
-            .set_padding(Edges::new(0.0, SPACE_MD, 0.0, indent_px));
+        if is_hl {
+            code_row_style
+                .get_mut_paint()
+                .set_background(Some(line_hl_bg));
+        }
+        code_row_style.get_mut_layout().set_padding(Edges::new(
+            0.0,
+            CODE_BODY_PAD_X,
+            0.0,
+            CODE_BODY_PAD_X + indent_px,
+        ));
         let code_row: NodeId = tree.create_node(NodeKind::View, code_row_style);
         tree.append_children(code_row, &span_nodes);
+        code_nodes.push(code_row);
         if show_nums {
-            let gutter_row: NodeId = tree.create_node(NodeKind::View, gutter_row_style);
+            let mut g_row_style: Style = base_gutter_row_style;
+            if is_hl {
+                g_row_style.get_mut_paint().set_background(Some(line_hl_bg));
+            }
+            let gutter_row: NodeId = tree.create_node(NodeKind::View, g_row_style);
             let mut num_style: Style = base_gutter_text_style;
             if is_hl {
                 num_style.get_mut_text().set_color(plain_fg);
@@ -557,54 +598,143 @@ pub(crate) fn build_code_line_nodes_in_tree(
             let gutter_text: NodeId =
                 tree.create_node(NodeKind::Text(format_usize_fast(line_no)), num_style);
             tree.append_child(gutter_row, gutter_text);
-            tree.append_children(line_row, &[gutter_row, code_row]);
-        } else {
-            tree.append_child(line_row, code_row);
+            gutter_nodes.push(gutter_row);
         }
-        line_nodes.push(line_row);
     }
-    let line_count: usize = line_nodes.len();
-    let natural_w: f32 = gutter_w + (max_cols as f32) * mono_cell_w + SPACE_MD * 2.0 + 24.0;
-    (natural_w, line_count, line_nodes)
+    let line_count: usize = code_nodes.len();
+    let gutter_w: f32 = if show_nums {
+        compute_code_gutter_width(line_count, code_font_size)
+    } else {
+        0.0
+    };
+    let natural_w: f32 = gutter_w
+        + (if show_nums { 1.0 } else { 0.0 })
+        + (max_cols as f32) * mono_cell_w
+        + CODE_BODY_PAD_X * 2.0;
+    (natural_w, gutter_w, line_count, gutter_nodes, code_nodes)
 }
 
-/// Measures the natural horizontal width, line count, and mounts all syntax-highlighted line rows for `EuvCodeBlock` inside a single `SceneTree` write borrow.
+/// Mounts the VS Code-style split code body (fixed sticky left line-number gutter + 1px divider + horizontally scrollable right code pane) into `tree`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `CodeThemePalette` - Resolved Eva palette.
+/// - `(f32, bool, TextSelectMode)` - Tuple of `(gutter_w, show_nums, select_mode)`.
+/// - `(Vec<NodeId>, Vec<NodeId>)` - Parallel `(gutter_nodes, code_nodes)` lists.
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId, NodeId)` - Mounted `(body_row, code_h_scroll, code_col)` handles.
+pub(crate) fn mount_code_split_body_in_tree(
+    tree: &mut SceneTree,
+    eva: CodeThemePalette,
+    opts: (f32, bool, TextSelectMode),
+    rows: (Vec<NodeId>, Vec<NodeId>),
+) -> (NodeId, NodeId, NodeId) {
+    let (gutter_w, show_nums, select_mode): (f32, bool, TextSelectMode) = opts;
+    let (gutter_nodes, code_nodes): (Vec<NodeId>, Vec<NodeId>) = rows;
+    let mut body_row_st: Style = Style::default();
+    body_row_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_width(Length::Percent(100.0))
+        .set_align_items(AlignItems::Stretch);
+    let body_row: NodeId = tree.create_view(body_row_st);
+    let mut code_h_st: Style = Style::default().text_select(select_mode);
+    code_h_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_flex_grow(1.0)
+        .set_flex_shrink(1.0)
+        .set_min_width(Length::Px(0.0))
+        .set_align_items(AlignItems::Start)
+        .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0));
+    let code_h_scroll: NodeId = tree.create_scroll_view(code_h_st);
+    let mut code_col_st: Style = Style::default().text_select(select_mode);
+    code_col_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_min_width(Length::Percent(100.0))
+        .set_flex_shrink(0.0)
+        .set_row_gap(CODE_LINE_GAP)
+        .set_column_gap(0.0);
+    let code_col: NodeId = tree.create_view(code_col_st);
+    if !code_nodes.is_empty() {
+        tree.append_children(code_col, &code_nodes);
+    }
+    tree.append_child(code_h_scroll, code_col);
+    if show_nums && !gutter_nodes.is_empty() {
+        let mut gutter_col_st: Style = Style::default().text_select(TextSelectMode::None);
+        gutter_col_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Px(gutter_w))
+            .set_flex_shrink(0.0)
+            .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0))
+            .set_row_gap(CODE_LINE_GAP)
+            .set_column_gap(0.0);
+        gutter_col_st
+            .get_mut_paint()
+            .set_background(Some(eva.get_background()));
+        let gutter_col: NodeId = tree.create_view(gutter_col_st);
+        tree.append_children(gutter_col, &gutter_nodes);
+        let mut div_st: Style = Style::default().text_select(TextSelectMode::None);
+        div_st
+            .get_mut_layout()
+            .set_width(Length::Px(1.0))
+            .set_flex_shrink(0.0);
+        div_st
+            .get_mut_paint()
+            .set_background(Some(eva.get_border().with_alpha(140)));
+        let gutter_div: NodeId = tree.create_view(div_st);
+        tree.append_children(body_row, &[gutter_col, gutter_div, code_h_scroll]);
+    } else {
+        tree.append_child(body_row, code_h_scroll);
+    }
+    (body_row, code_h_scroll, code_col)
+}
+
+/// Builds and mounts a complete VS Code-style split code body (sticky left gutter + horizontally scrollable right code pane) inside the current ambient `Context`.
 ///
 /// # Arguments
 ///
 /// - `&str` - Raw source code string.
 /// - `CodeLang` - Pre-resolved syntax highlighting language.
 /// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
-/// - `bool` - Whether the line-number gutter is visible.
 /// - `&[usize]` - 1-based highlighted line numbers.
-/// - `f32` - Monospace font size in logical pixels.
-/// - `TextSelectMode` - Active text selection and copy mode for code lines.
+/// - `(bool, f32, TextSelectMode)` - Tuple of `(show_nums, code_font_size, text_select)`.
 ///
 /// # Returns
 ///
-/// - `(f32, usize, Vec<NodeId>)` - Required natural content width in logical pixels, total line count, and mounted line row handles.
-pub(crate) fn build_code_line_nodes(
+/// - `(NodeId, NodeId)` - Mounted `(body_row, code_col)` handles.
+pub(crate) fn mount_code_split_body(
     code: &str,
     code_lang: CodeLang,
     eva: CodeThemePalette,
-    show_nums: bool,
     highlight_lines: &[usize],
-    code_font_size: f32,
-    text_select: TextSelectMode,
-) -> (f32, usize, Vec<NodeId>) {
+    opts: (bool, f32, TextSelectMode),
+) -> (NodeId, NodeId) {
+    let (show_nums, _code_font_size, text_select): (bool, f32, TextSelectMode) = opts;
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            build_code_line_nodes_in_tree(
+            let (_, gutter_w, _, gutter_nodes, code_nodes): (
+                f32,
+                f32,
+                usize,
+                Vec<NodeId>,
+                Vec<NodeId>,
+            ) = build_code_split_nodes_in_tree(tree, code, code_lang, eva, highlight_lines, opts);
+            let (body_row, _, code_col): (NodeId, NodeId, NodeId) = mount_code_split_body_in_tree(
                 tree,
-                code,
-                code_lang,
                 eva,
-                highlight_lines,
-                (show_nums, code_font_size, text_select),
-            )
+                (gutter_w, show_nums, text_select),
+                (gutter_nodes, code_nodes),
+            );
+            (body_row, code_col)
         },
-        (0.0, 0, Vec::new()),
+        (NodeId::default(), NodeId::default()),
     )
 }
 

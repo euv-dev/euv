@@ -763,3 +763,260 @@ fn markdown_recursive_block_nesting_renders_code_blocks_inside_callouts_alerts_d
         "rendered nested markdown leaked raw code fence: {texts:?}"
     );
 }
+
+#[test]
+fn code_block_fullscreen_fills_viewport_and_restores_chrome_without_dom_fullscreen() {
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(800, 600).clone());
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let code_sample: String =
+        "fn main() {\n    println!(\"hello fullscreen world from euv-ui\");\n}\n".to_string();
+    let _root: NodeId = app.mount(move || {
+        let cb: NodeId = EuvCodeBlock::new(code_sample, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .mount();
+        let sidebar: NodeId = view! {
+            column {
+                text { { "Nav" } }
+            }
+        };
+        EuvAppShell::new("Docs".to_string(), sidebar, cb, tokens).mount()
+    });
+    let _: FrameStats = app.step_frame().expect("init frame");
+    assert!(!is_fullscreen_active());
+    let fs_pt: Point =
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BTN_FULLSCREEN).expect("fs btn");
+    click_in_app(&mut app, fs_pt);
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs open anim");
+    }
+    assert!(is_fullscreen_active());
+    assert_eq!(EuvOverlayStack::active_count(), 1);
+    let (portal_id, portal_rect): (NodeId, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                if matches!(n.get_kind(), NodeKind::Portal)
+                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                    && n.style_ref().get_layout().get_display() == Display::Flex
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    assert_eq!(
+                        n.style_ref().get_paint().get_pointer_events(),
+                        PointerEvents::Auto
+                    );
+                    let r: Rect = tree.node_screen_bounds(nid).expect("portal bounds");
+                    return (nid, r);
+                }
+            }
+            (NodeId::default(), Rect::default())
+        },
+        (NodeId::default(), Rect::default()),
+    );
+    assert_ne!(portal_id, NodeId::default());
+    assert!((portal_rect.get_width() - 800.0).abs() < 1.0);
+    assert!((portal_rect.get_height() - 600.0).abs() < 1.0);
+    app.set_exact_physical_viewport(1024, 768, 1.0);
+    let _: FrameStats = app.step_frame().expect("resize in fs");
+    let resized_rect: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(portal_id).expect("resized portal"),
+        Rect::default(),
+    );
+    assert!((resized_rect.get_width() - 1024.0).abs() < 1.0);
+    assert!((resized_rect.get_height() - 768.0).abs() < 1.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("esc close anim");
+    }
+    assert!(!is_fullscreen_active());
+    assert_eq!(EuvOverlayStack::active_count(), 0);
+    let (portal_hidden, chrome_visible): (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let p_st: Style = tree.get_node(portal_id).expect("portal").get_style();
+            let hidden: bool = p_st.get_layout().get_display() == Display::None
+                && p_st.get_paint().get_pointer_events() == PointerEvents::None;
+            let has_chrome: bool = tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                    && n.style_ref().get_layout().get_display() != Display::None
+            });
+            (hidden, has_chrome)
+        },
+        (false, false),
+    );
+    assert!(portal_hidden);
+    assert!(chrome_visible);
+    reset_fullscreen_state();
+}
+
+#[test]
+fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight_symmetrical_padding()
+ {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(390, 600).clone());
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut lines: Vec<String> = Vec::new();
+    lines.push(
+        "pub fn compute_wide_symmetrical_code_block_layout(alpha_param: f32, beta_param: f32, gamma_param: f32, delta_param: f32) -> f32 {"
+            .to_string(),
+    );
+    for idx in 2..=12usize {
+        lines.push(format!("    let step_{idx}: f32 = alpha_param + {idx}.0;"));
+    }
+    let wide_code: String = lines.join("\n");
+    let cb_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let cb_set: Rc<Cell<NodeId>> = Rc::clone(&cb_slot);
+    let _root: NodeId = app.mount(move || {
+        let cb: NodeId = EuvCodeBlock::new(wide_code, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .mount();
+        cb_set.set(cb);
+        cb
+    });
+    let _: FrameStats = app.step_frame().expect("frame");
+    let cb_id: NodeId = cb_slot.get();
+    let (card_x, gutter_id, gutter_x0, code_h_scroll, code_text_id, code_x0, scroll_pt): (
+        f32,
+        NodeId,
+        f32,
+        NodeId,
+        NodeId,
+        f32,
+        Point,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let card_r: Rect = tree.node_screen_bounds(cb_id).expect("card rect");
+            let mut g_id: NodeId = NodeId::default();
+            let mut h_sc: NodeId = NodeId::default();
+            let mut c_txt: NodeId = NodeId::default();
+            let mut stack: Vec<NodeId> = vec![cb_id];
+            while let Some(cur) = stack.pop() {
+                if let Some(n) = tree.get_node(cur) {
+                    if matches!(n.get_kind(), NodeKind::Portal) {
+                        continue;
+                    }
+                    if matches!(n.get_kind(), NodeKind::ScrollView) {
+                        h_sc = cur;
+                    }
+                    if let NodeKind::Text(t) = n.get_kind() {
+                        if t == "1" && g_id == NodeId::default() {
+                            g_id = cur;
+                        }
+                        if t.contains("compute_wide_symmetrical_code_block_layout")
+                            && c_txt == NodeId::default()
+                        {
+                            c_txt = cur;
+                        }
+                    }
+                    for ch in tree.children_iter(cur).rev() {
+                        stack.push(ch);
+                    }
+                }
+            }
+            let gr: Rect = tree.node_screen_bounds(g_id).expect("gutter 1 rect");
+            let cr: Rect = tree.node_screen_bounds(c_txt).expect("code text rect");
+            let sr: Rect = tree.node_screen_bounds(h_sc).expect("h scroll rect");
+            let pt: Point = Point::new(sr.get_x() + sr.get_width() * 0.5, sr.get_y() + 24.0);
+            (
+                card_r.get_x(),
+                g_id,
+                gr.get_x(),
+                h_sc,
+                c_txt,
+                cr.get_x(),
+                pt,
+            )
+        },
+        (
+            0.0,
+            NodeId::default(),
+            0.0,
+            NodeId::default(),
+            NodeId::default(),
+            0.0,
+            Point::default(),
+        ),
+    );
+    assert!(compute_code_gutter_width(12, CODE_FONT_SIZE) <= 36.0);
+    const {
+        assert!(CODE_GUTTER_PAD_LEFT <= 10.0);
+    }
+    assert!(
+        gutter_x0 - card_x <= 24.0,
+        "line number 1 too far from left edge: {}",
+        gutter_x0 - card_x
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(scroll_pt.get_x(), scroll_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(160.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("h scroll frame");
+    let (gutter_x1, code_x1, scroll_x1): (f32, f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let gx: f32 = tree.node_screen_bounds(gutter_id).expect("g1").get_x();
+            let cx: f32 = tree.node_screen_bounds(code_text_id).expect("c1").get_x();
+            let sx: f32 = tree
+                .get_node(code_h_scroll)
+                .expect("h_sc")
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x();
+            (gx, cx, sx)
+        },
+        (0.0, 0.0, 0.0),
+    );
+    assert!(scroll_x1 > 60.0, "right code pane must scroll horizontally");
+    assert!(
+        (gutter_x1 - gutter_x0).abs() < 0.01,
+        "left line-number gutter must stay fixed while code scrolls: before={gutter_x0}, after={gutter_x1}"
+    );
+    assert!(
+        code_x1 < code_x0 - 50.0,
+        "code text must shift left on horizontal scroll"
+    );
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(5000.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("max right scroll");
+    let (tail_gap_px, max_scroll_x): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let sc_r: Rect = tree.node_screen_bounds(code_h_scroll).expect("sc rect");
+            let lb: LayoutBox = tree.get_node(code_h_scroll).expect("h_sc").get_layout_box();
+            let max_sx: f32 =
+                (lb.get_content_size().get_width() - lb.get_content_bounds().get_width()).max(0.0);
+            let mut max_span_right: f32 = 0.0;
+            let mut stack: Vec<NodeId> = vec![code_h_scroll];
+            while let Some(cur) = stack.pop() {
+                if let Some(n) = tree.get_node(cur) {
+                    if matches!(n.get_kind(), NodeKind::Text(_))
+                        && let Some(r) = tree.node_screen_bounds(cur)
+                    {
+                        max_span_right = max_span_right.max(r.right());
+                    }
+                    for ch in tree.children_iter(cur) {
+                        stack.push(ch);
+                    }
+                }
+            }
+            ((sc_r.right() - max_span_right).max(0.0), max_sx)
+        },
+        (999.0, 0.0),
+    );
+    assert!(max_scroll_x > 100.0);
+    assert!(
+        tail_gap_px <= CODE_BODY_PAD_X + 6.0,
+        "trailing right space must stay tightly symmetrical (~{CODE_BODY_PAD_X}px), got {tail_gap_px}px"
+    );
+}
