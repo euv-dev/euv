@@ -63,9 +63,6 @@ pub const Z_INDEX_TOAST: i32 = 1100;
 /// Z-index layer for true edge-to-edge fullscreen portals above shell chrome, modals, and toasts.
 pub const Z_INDEX_FULLSCREEN: i32 = 1200;
 
-/// Compile-time lookup table of all 17 schemes x 2 modes (`(scheme_idx << 1) | dark_idx`) semantic palettes.
-pub(crate) const THEME_PALETTE_LUT: [ThemePalette; 34] = ThemeTokens::build_palette_lut();
-
 /// Canonical default UI geometry `[radius_sm, radius_md, radius_lg, radius_xl, control_sm, control_md, control_lg]`
 /// shared by every `DesignScheme`: schemes differ only in color palettes, so theme switches never touch layout or radii.
 pub const THEME_CANONICAL_GEOMETRY_METRICS: [f32; 7] = [4.0, 6.0, 8.0, 12.0, 30.0, 36.0, 44.0];
@@ -75,3 +72,6 @@ pub const CONTRAST_MIN_TEXT: f32 = 4.5;
 
 /// Minimum WCAG 2.1 contrast ratio for muted, large, or non-text UI elements.
 pub const CONTRAST_MIN_MUTED: f32 = 3.0;
+
+/// Compile-time lookup table of all 17 schemes x 2 modes (`(scheme_idx << 1) | dark_idx`) semantic palettes.
+pub(crate) const THEME_PALETTE_LUT: [ThemePalette; 34] = ThemeTokens::build_palette_lut();

@@ -324,7 +324,6 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
             if color == init_p.get_secondary() && radius == CornerRadius::all(RADIUS_PILL)
     ));
     assert!(matches!(cmds_50[5], DrawCommand::PopClip));
-
     theme_state.select_scheme(DesignScheme::Supabase);
     theme_state.toggle_mode();
     let next_tokens: ThemeTokens = theme_state.current_tokens();
@@ -336,7 +335,6 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
         (),
     );
     let _: FrameStats = app.step_frame().unwrap();
-
     let cmds_50_next: Vec<DrawCommand> = render_canvas_commands(&app, p50_slot.get());
     assert!(matches!(
         cmds_50_next[1],
@@ -352,7 +350,6 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
         spin_cmds[7],
         DrawCommand::Line { color, .. } if color == next_p.get_primary()
     ));
-
     let _: bool = tree_sel.set(Some("Renderer".to_string()));
     let _: FrameStats = app.step_frame().unwrap();
     let (expected_bg, expected_fg): (Color, Color) = EuvTree::row_colors(next_p, true);
@@ -549,7 +546,6 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
         },
         (),
     );
-
     fn find_fs_portal_of(a: &App, parent_root: NodeId) -> NodeId {
         a.get_scene().with_read(
             |tree: &SceneTree| {
@@ -565,7 +561,6 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
             NodeId::default(),
         )
     }
-
     for (ord, widget_root) in [
         (0usize, table_slot.get()),
         (1usize, code_slot.get()),

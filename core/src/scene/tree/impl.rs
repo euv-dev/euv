@@ -181,7 +181,7 @@ impl SceneTree {
     ///
     /// # Arguments
     ///
-    /// - `&mut Self` - Mutable scene tree.
+    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target node handle.
     /// - `F` - Mutation applied to the fresh or existing entry.
     fn update_theme_entry<F>(&mut self, id: NodeId, apply: F)
@@ -205,7 +205,7 @@ impl SceneTree {
     ///
     /// # Arguments
     ///
-    /// - `&mut Self` - Mutable scene tree.
+    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target node handle.
     /// - `bool` - Whether the component owns the node's themed paint.
     pub fn set_theme_owned(&mut self, id: NodeId, owned: bool) {
@@ -253,7 +253,7 @@ impl SceneTree {
     ///
     /// # Arguments
     ///
-    /// - `&mut Self` - Mutable scene tree.
+    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target node handle.
     /// - `Option<ThemeBaseline>` - Origin snapshot to store, or `None` to clear.
     pub fn set_theme_baseline(&mut self, id: NodeId, baseline: Option<ThemeBaseline>) {

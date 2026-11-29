@@ -89,7 +89,6 @@ fn reentrant_signal_write_during_scene_read_and_write_updates_scene_and_pixels()
     let text_id: NodeId = text_cell.get();
     let before_px: [u8; 4] = pixel_rgba_at(app.get_renderer().framebuffer().unwrap(), 30, 25);
     assert_eq!(before_px, [255, 0, 0, 255]);
-
     app.get_scene().with_read(
         |_: &SceneTree| {
             let _: bool = color_sig.set(Color::hex(0x00CC44));
@@ -116,7 +115,6 @@ fn reentrant_signal_write_during_scene_read_and_write_updates_scene_and_pixels()
     assert_eq!(after_read_text, "ON-READ");
     assert_eq!(after_read_bg, Some(Color::hex(0x00CC44)));
     assert_eq!(after_read_px, [0, 204, 68, 255]);
-
     app.get_scene().with_write(
         |_: &mut SceneTree| {
             let _: bool = color_sig.set(Color::hex(0x2244FF));
@@ -206,7 +204,6 @@ fn retained_static_canvas_mark_dirty_invalidates_paint_fragment_cache_and_update
         pixel_rgba_at(app.get_renderer().framebuffer().unwrap(), cx, cy),
         [0xE1, 0x1D, 0x48, 0xFF]
     );
-
     fill_color.set(Color::hex(0x10B981));
     app.get_scene().mark_dirty(canvas_id, DIRTY_PAINT);
     let _: FrameStats = app.step_frame().unwrap();
@@ -324,14 +321,12 @@ fn switch_justify_toggle_inside_scrolled_view_and_stashed_scroll_updates_pixels_
     let _: FrameStats = app.step_frame().unwrap();
     let track_id: NodeId = track_cell.get();
     let thumb_id: NodeId = thumb_cell.get();
-
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
         PointerEvent::mouse(80.0, 80.0),
     ));
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 200.0)));
     let _: FrameStats = app.step_frame().unwrap();
-
     let track_screen: Rect = app.get_scene().node_screen_bounds(track_id).unwrap();
     let thumb_x_off: f32 = app
         .get_scene()
@@ -340,7 +335,6 @@ fn switch_justify_toggle_inside_scrolled_view_and_stashed_scroll_updates_pixels_
         .get_x();
     let off_rgba: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), track_screen, 1.0);
-
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 4.0)));
     let _: bool = checked.set(true);
     let _: FrameStats = app.step_frame().unwrap();
@@ -360,7 +354,6 @@ fn switch_justify_toggle_inside_scrolled_view_and_stashed_scroll_updates_pixels_
         "thumb should shift right: off={thumb_x_off}, on={thumb_x_on}"
     );
     assert_ne!(off_rgba, on_rgba);
-
     let left_px_on: [u8; 4] = pixel_rgba_at(
         app.get_renderer().framebuffer().unwrap(),
         (track_screen_1.get_x() + 7.0).round() as u32,
@@ -373,7 +366,6 @@ fn switch_justify_toggle_inside_scrolled_view_and_stashed_scroll_updates_pixels_
     );
     assert_eq!(left_px_on, [0x25, 0x63, 0xEB, 0xFF]);
     assert_eq!(right_px_on, [0xFF, 0xFF, 0xFF, 0xFF]);
-
     let _: bool = checked.set(false);
     let _: FrameStats = app.step_frame().unwrap();
     let thumb_x_off_2: f32 = app
@@ -455,7 +447,6 @@ fn hidden_ancestor_with_stale_dirty_bits_still_propagates_layout_and_paint_to_ro
     let wrapper_id: NodeId = wrapper_cell.get();
     let inner_id: NodeId = inner_cell.get();
     let leaf_id: NodeId = leaf_cell.get();
-
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.mark_dirty(leaf_id, DIRTY_LAYOUT);
@@ -463,7 +454,6 @@ fn hidden_ancestor_with_stale_dirty_bits_still_propagates_layout_and_paint_to_ro
         (),
     );
     let _: FrameStats = app.step_frame().unwrap();
-
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(n) = tree.get_node_mut(wrapper_id) {
@@ -599,7 +589,6 @@ fn idle_signal_mutation_triggers_registered_frame_wakeup_hook() {
     register_frame_wakeup(on_test_frame_wakeup);
     let calls_before: usize = WAKEUP_TEST_CALLS.load(Ordering::SeqCst);
     let _: bool = take_frame_needed();
-
     let _: bool = sig.set(42);
     let calls_after: usize = WAKEUP_TEST_CALLS.load(Ordering::SeqCst);
     let needed: bool = is_frame_needed();
@@ -612,7 +601,6 @@ fn idle_signal_mutation_triggers_registered_frame_wakeup_hook() {
         needed,
         "expected FRAME_NEEDED to be set on idle signal mutation"
     );
-
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(sig.get(), 42);
 }

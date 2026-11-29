@@ -94,7 +94,6 @@ fn switch_click_thumb_track_and_label_updates_state_layout_and_pixels() {
     let pixels_off: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), track_rect, 1.0);
     assert!(!checked.get());
-
     click_point(
         &mut app,
         thumb_off_rect.get_x() + thumb_off_rect.get_width() * 0.5,
@@ -113,7 +112,6 @@ fn switch_click_thumb_track_and_label_updates_state_layout_and_pixels() {
     let pixels_on: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), track_rect, 1.0);
     assert_ne!(pixels_off, pixels_on);
-
     click_point(
         &mut app,
         track_rect.get_x() + 8.0,
@@ -127,7 +125,6 @@ fn switch_click_thumb_track_and_label_updates_state_layout_and_pixels() {
     let pixels_back: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), track_rect, 1.0);
     assert_eq!(pixels_back, pixels_off);
-
     click_point(
         &mut app,
         label_rect.get_x() + label_rect.get_width() * 0.5,
@@ -201,7 +198,6 @@ fn switch_inside_scrolled_view_toggles_layout_and_pixels_on_every_click() {
     let scroll_id: NodeId = scroll_cell.get();
     let sw_id: NodeId = switch_cell.get();
     let (track_id, thumb_id, _): (NodeId, NodeId, Option<NodeId>) = switch_parts(&app, sw_id);
-
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.set_scroll_offset(scroll_id, Point::new(0.0, 240.0));
@@ -218,7 +214,6 @@ fn switch_inside_scrolled_view_toggles_layout_and_pixels_on_every_click() {
         .node_screen_bounds(thumb_id)
         .unwrap()
         .get_x();
-
     for step in 1..=5_u32 {
         click_point(
             &mut app,
@@ -325,7 +320,6 @@ fn switch_after_freeze_route_switch_and_multihop_theme_switch_updates_pixels() {
         .node_screen_bounds(thumb_id)
         .unwrap()
         .get_x();
-
     for step in 1..=3_u32 {
         click_point(
             &mut app,
@@ -388,7 +382,6 @@ fn switch_reentrant_signal_update_during_scene_borrow_updates_pixels_and_keeps_c
         .get_x();
     let pixels_off: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), track_rect, 1.0);
-
     app.get_scene().with_read(
         |_: &SceneTree| {
             let _: bool = checked.set(true);
@@ -409,7 +402,6 @@ fn switch_reentrant_signal_update_during_scene_borrow_updates_pixels_and_keeps_c
     let pixels_on: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), track_rect, 1.0);
     assert_ne!(pixels_on, pixels_off);
-
     app.get_scene().with_write(
         |_: &mut SceneTree| {
             let _: bool = checked.set(false);
@@ -427,7 +419,6 @@ fn switch_reentrant_signal_update_during_scene_borrow_updates_pixels_and_keeps_c
     let pixels_back: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), track_rect, 1.0);
     assert_eq!(pixels_back, pixels_off);
-
     click_point(
         &mut app,
         track_rect.get_x() + track_rect.get_width() * 0.5,
@@ -517,7 +508,6 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
         root
     });
     let _: FrameStats = app.step_frame().unwrap();
-
     let cb_rect: Rect = app.get_scene().node_screen_bounds(cb_cell.get()).unwrap();
     let cb_px_before: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), cb_rect, 1.0);
@@ -531,7 +521,6 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
     let cb_px_after: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), cb_rect, 1.0);
     assert_ne!(cb_px_before, cb_px_after);
-
     let radio_rect: Rect = app
         .get_scene()
         .node_screen_bounds(radio_cell.get())
@@ -553,7 +542,6 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
     let radio_px_after: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), radio_rect, 1.0);
     assert_ne!(radio_px_before, radio_px_after);
-
     let tab_rect: Rect = app.get_scene().node_screen_bounds(tab_cell.get()).unwrap();
     let tab_px_before: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), tab_rect, 1.0);
@@ -562,7 +550,6 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
     let tab_px_after: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), tab_rect, 1.0);
     assert_ne!(tab_px_before, tab_px_after);
-
     let slider_rect: Rect = app
         .get_scene()
         .node_screen_bounds(slider_cell.get())
@@ -574,7 +561,6 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
     let slider_px_after: Vec<u8> =
         snapshot_rect_rgba(app.get_renderer().framebuffer().unwrap(), slider_rect, 1.0);
     assert_ne!(slider_px_before, slider_px_after);
-
     let _: bool = status_sig.set("Updated".to_string());
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(status_sig.get(), "Updated");

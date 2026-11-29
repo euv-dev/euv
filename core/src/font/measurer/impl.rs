@@ -186,7 +186,7 @@ impl DeterministicTextMeasurer {
             && char_count > 2
         {
             let dot_w: f32 = Self::ascii_advance(
-                b'.',
+                ASCII_DOT_BYTE,
                 is_mono,
                 font_size,
                 bold_factor,
@@ -783,7 +783,7 @@ impl DeterministicTextMeasurer {
                 f32,
             ) = metrics;
             let dot_w: f32 = Self::ascii_advance(
-                b'.',
+                ASCII_DOT_BYTE,
                 is_mono,
                 font_size,
                 bold_factor,

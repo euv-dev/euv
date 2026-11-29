@@ -786,7 +786,7 @@ impl GlyphAtlas {
         let Self { ascii_tables, .. } = self;
         ascii_tables[table_idx].slots[byte as usize] = slot;
         if byte.is_ascii_digit() {
-            for digit in b'0'..=b'9' {
+            for digit in ASCII_DIGIT_ZERO..=ASCII_DIGIT_NINE {
                 if digit == byte {
                     continue;
                 }

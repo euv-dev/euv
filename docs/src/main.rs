@@ -1,5 +1,7 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::{env, path::PathBuf, process::exit};
 
+#[cfg(not(target_arch = "wasm32"))]
 use euv_docs::{
     DOCS_FLAG_DEBUG, DOCS_FLAG_GENERATE, DOCS_FLAG_HEADLESS, DOCS_FLAG_INTERACTIVE,
     DOCS_FLAG_LOCALE, DOCS_FLAG_RELEASE, DOCS_FLAG_STATIC_HTML, DocSite, DocSiteConfig,
@@ -7,19 +9,35 @@ use euv_docs::{
     load_doc_site_with_options, load_site_config, render_docs_app,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_DOCS_DIR: &str = "docs/docs/en";
+#[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_OUT_DIR: &str = "dist/docs";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_OUT: &str = "--out";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_OUT_PREFIX: &str = "--out=";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_TITLE: &str = "--title";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_BASE: &str = "--base";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_LOCALE_PREFIX: &str = "--locale=";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_HELP_SHORT: &str = "-h";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_HELP_LONG: &str = "--help";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_VERSION_SHORT: &str = "-v";
+#[cfg(not(target_arch = "wasm32"))]
 const FLAG_VERSION_LONG: &str = "--version";
 
+/// Entry point stub when `euv-docs` binary is checked for `wasm32`.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
 /// Entry point for the `euv-docs` multi-locale WASM site builder, static HTML generator, and native documentation viewer.
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut src_dir: Option<PathBuf> = None;
@@ -152,6 +170,7 @@ fn main() {
 }
 
 /// Prints CLI usage instructions for `euv-docs`.
+#[cfg(not(target_arch = "wasm32"))]
 fn print_usage() {
     println!(
         "euv-docs {} - build multi-locale WASM or static HTML documentation sites and native viewer.\n\
@@ -167,6 +186,7 @@ fn print_usage() {
 /// # Arguments
 ///
 /// - `&GeneratedSiteReport` - Shared reference to a `GeneratedSiteReport`.
+#[cfg(not(target_arch = "wasm32"))]
 fn print_report(report: &GeneratedSiteReport) {
     println!(
         "generated_pages={} index={} timestamp={}",

@@ -6,6 +6,4 @@ mod redesign;
 mod support;
 mod water;
 
-pub(crate) use support::*;
-
-use super::*;
+use {super::*, support::r#fn::*};

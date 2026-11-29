@@ -2256,7 +2256,9 @@ impl SoftwareRenderer {
             && root_clip.get_height() >= (phys_h as f32);
         if has_portals && is_full_frame {
             let base_hash: u64 = display_list.base_layer_hash();
-            let fb_len: usize = self.get_framebuffer().get_pixels().len();
+            let fb_len: usize = self
+                .framebuffer_opt()
+                .map_or(0, |fb: &Framebuffer| fb.get_pixels().len());
             let cache_hit: bool = base_hash != 0
                 && self.get_base_cache_hash() == base_hash
                 && self.get_base_cache_width() == phys_w

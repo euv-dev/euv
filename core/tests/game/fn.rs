@@ -1095,7 +1095,7 @@ fn game_engine3d_interpolated_object_space_dynamic_rt_zero_bvh_rebuilds() {
     let lease_mid: PooledFrameLease = renderer
         .render_world_interpolated_into_pool(&mut world, &snaps, 0.5, (240, 144), &cfg, (&pool, 1))
         .unwrap();
-    assert!(!lease_mid.get_pixels().is_empty());
+    assert!(!lease_mid.as_slice().is_empty());
     assert_eq!(world.get_dynamic_bvh_rebuilds(), rebuilds_before);
     assert_eq!(world.get_dynamic_bvh_refits(), refits_before);
     drop(lease_mid);

@@ -289,7 +289,6 @@ fn capture_last_frame_zero_clone_headless_harmony_wearable() {
     let mut fb: Framebuffer = Framebuffer::allocate(16, 16);
     fb.clear(Color::rgba(12, 34, 56, 255));
     let cfg: WindowConfig = WindowConfig::default();
-
     let mut headless_off: HeadlessPlatform = HeadlessPlatform::default();
     assert!(!headless_off.get_capture_last_frame());
     let h_wid: WindowId = headless_off.create_window(&cfg).unwrap().get_id();
@@ -307,7 +306,6 @@ fn capture_last_frame_zero_clone_headless_harmony_wearable() {
             .len(),
         fb.get_pixels().len()
     );
-
     let mut harmony_off: HarmonyPlatform = HarmonyPlatform::default();
     assert!(!harmony_off.get_capture_last_frame());
     let hm_wid: WindowId = harmony_off.create_window(&cfg).unwrap().get_id();
@@ -324,7 +322,6 @@ fn capture_last_frame_zero_clone_headless_harmony_wearable() {
             .as_slice()[0..4],
         [12, 34, 56, 255]
     );
-
     let mut wearable_off: WearablePlatform = WearablePlatform::default();
     assert!(!wearable_off.get_capture_last_frame());
     let w_wid: WindowId = wearable_off.create_window(&cfg).unwrap().get_id();
@@ -359,7 +356,6 @@ fn harmony_strided_copy_and_vsync_refresh_estimation() {
     assert_eq!(&dst[row2_col2..row2_col2 + 4], &[90, 120, 150, 255]);
     let row5_col2: usize = 5 * stride + 2 * 4;
     assert_eq!(dst[row5_col2], 0xAA);
-
     let mut plat: HarmonyPlatform = HarmonyPlatform::default();
     let wid: WindowId = plat
         .create_window(&WindowConfig::default())

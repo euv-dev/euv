@@ -632,7 +632,8 @@ impl PooledFrameLease {
     /// - `&[u8]` - Rendered RGBA8 byte slice.
     #[must_use]
     pub fn as_slice(&self) -> &[u8] {
-        self.get_pixels().as_slice()
+        let Self { pixels, .. } = self;
+        pixels.as_deref().map_or(&[], Vec::as_slice)
     }
 
     /// Updates recorded pixel dimensions after a renderer writes into `get_mut_pixels()`.
@@ -661,7 +662,7 @@ impl PooledFrameLease {
         ImageBuffer::new(
             self.get_width(),
             self.get_height(),
-            self.get_pixels().clone(),
+            self.as_slice().to_vec(),
         )
     }
 

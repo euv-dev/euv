@@ -39,7 +39,7 @@ use std::{
     time::Instant,
 };
 use {
-    euv::*,
+    euv::{PointerEvent, *},
     euv_automation::DevAutomationBridge,
     euv_ui::*,
     lombok_macros::{Data, Getter},

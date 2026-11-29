@@ -30,3 +30,9 @@ pub(crate) const GLYPH_ATLAS_MIN_BUDGET_BYTES: usize = 1024;
 
 /// Fixed per-entry metadata overhead (struct fields, index slot, and LRU tick) counted toward `GlyphAtlas::resident_bytes`.
 pub(crate) const GLYPH_ENTRY_OVERHEAD_BYTES: usize = 64;
+
+/// Lowest ASCII decimal digit byte (`0`) prewarmed in a single batch when any digit glyph is requested.
+pub(crate) const ASCII_DIGIT_ZERO: u8 = b'0';
+
+/// Highest ASCII decimal digit byte (`9`) prewarmed in a single batch when any digit glyph is requested.
+pub(crate) const ASCII_DIGIT_NINE: u8 = b'9';

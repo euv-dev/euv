@@ -2,7 +2,7 @@ use super::*;
 
 /// Win32 `RECT` ABI struct for `AdjustWindowRectEx` and `GetClientRect`.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Win32Rect {
     /// Left X coordinate.
     pub(crate) left: i32,
@@ -54,7 +54,7 @@ pub(crate) struct WndClassExW {
 
 /// Win32 `BITMAPINFOHEADER` ABI struct for `StretchDIBits`.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BitmapInfoHeader {
     /// Header size in bytes (`40`).
     pub(crate) bi_size: u32,
@@ -82,7 +82,7 @@ pub(crate) struct BitmapInfoHeader {
 
 /// Win32 `BITMAPINFO` wrapper struct.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BitmapInfo {
     /// Header specification.
     pub(crate) header: BitmapInfoHeader,
@@ -92,7 +92,7 @@ pub(crate) struct BitmapInfo {
 
 /// Win32 `SYSTEM_POWER_STATUS` ABI struct for `GetSystemPowerStatus`.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Win32SystemPowerStatus {
     /// AC power status (`0` = offline, `1` = online, `255` = unknown).
     pub(crate) ac_line_status: u8,
@@ -110,7 +110,7 @@ pub(crate) struct Win32SystemPowerStatus {
 
 /// Win32 `MSG` ABI struct.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Win32Msg {
     /// Target window handle.
     pub(crate) hwnd: isize,
@@ -223,7 +223,7 @@ pub(crate) struct Win32WindowPlacement {
 }
 
 /// D3D12 / DXGI waitable swapchain configuration descriptor probed for low-latency high-Hz presentation.
-#[derive(Clone, Copy, Data, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
 pub struct Win32DxgiSwapChainConfig {
     /// Whether `dxgi.dll` DXGI 1.6 waitable swapchain creation is available.
     #[get(type(copy))]

@@ -5584,14 +5584,17 @@ fn mermaid_complete_flowchart_and_eleven_diagram_families_parse_and_render() {
                 .iter()
                 .find(|n: &&MermaidFlowNode| n.get_id() == "A")
                 .unwrap();
-            assert_eq!(node_a.get_fill().as_str(), "#7c4dff");
-            assert_eq!(node_a.get_click_url().as_str(), "https://example.com");
+            assert_eq!(node_a.try_get_fill().as_deref(), Some("#7c4dff"));
+            assert_eq!(
+                node_a.try_get_click_url().as_deref(),
+                Some("https://example.com")
+            );
             let node_e: &MermaidFlowNode = fc
                 .get_nodes()
                 .iter()
                 .find(|n: &&MermaidFlowNode| n.get_id() == "E")
                 .unwrap();
-            assert_eq!(node_e.get_fill().as_str(), "#282c34");
+            assert_eq!(node_e.try_get_fill().as_deref(), Some("#282c34"));
         }
         other => panic!("expected Flowchart, got {other:?}"),
     }

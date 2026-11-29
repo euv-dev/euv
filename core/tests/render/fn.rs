@@ -3715,11 +3715,9 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         radius: CornerRadius::all(14.0),
         border: Border::new(1.0, Color::rgba(255, 255, 255, 190)),
     });
-
     let mut sw_full: SoftwareRenderer =
         SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
     let _: (usize, usize) = sw_full.render(&full_dl, DamageRegion::full());
-
     let mut hw_metal: HardwareRenderer = HardwareRenderer::with_backend(
         GraphicsBackend::Metal,
         w,
@@ -3755,7 +3753,6 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
             .get_last_uploaded_instances()
             .saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES)
     );
-
     let mut rounded_count: usize = 0;
     let mut gradient_count: usize = 0;
     let mut shadow_count: usize = 0;
@@ -3775,7 +3772,6 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
     assert_eq!(gradient_count, 1);
     assert_eq!(shadow_count, 1);
     assert_eq!(glyph_count, 2);
-
     let blur_passes: &[GpuBackdropBlurPass] = hw_metal.get_blur_passes();
     assert_eq!(blur_passes.len(), 1);
     let blur_pass: GpuBackdropBlurPass = blur_passes[0];
@@ -3787,7 +3783,6 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         blur_pass.get_input_bounds().get_width()
             >= blur_rect.get_width() + blur_radius_px * 2.0 - 0.01
     );
-
     let ssim_readback: f64 = compute_rgba_ssim(
         sw_full.get_framebuffer().get_pixels(),
         hw_metal.get_readback().get_framebuffer().get_pixels(),
@@ -3802,7 +3797,6 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         sw_full.get_framebuffer().fnv1a_hash(),
         hw_metal.get_readback().get_framebuffer().fnv1a_hash()
     );
-
     let mut shader_dl: DisplayList = DisplayList::default();
     shader_dl.reset(Size::new(w as f32, h as f32), 1.0);
     shader_dl.push(DrawCommand::Clear(clear_color));
@@ -3836,7 +3830,6 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         border: Border::new(1.0, Color::rgb(186, 230, 253)),
     });
     shader_dl.push(DrawCommand::PopClip);
-
     let mut sw_shader: SoftwareRenderer =
         SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
     let _: (usize, usize) = sw_shader.render(&shader_dl, DamageRegion::full());

@@ -215,14 +215,14 @@ unsafe extern "C" {
     ///
     /// # Arguments
     ///
-    /// - `*mut HarmonyPollFd` - Poll descriptor array.
-    /// - `u64` - Entry count.
+    /// - `*mut c_void` - Poll descriptor array.
+    /// - `usize` - Entry count.
     /// - `i32` - Timeout in milliseconds.
     ///
     /// # Returns
     ///
     /// - `i32` - Number of ready descriptors, `0` on timeout, or `-1` on error.
-    fn poll(fds: *mut HarmonyPollFd, nfds: u64, timeout: i32) -> i32;
+    fn poll(fds: *mut c_void, nfds: usize, timeout: i32) -> i32;
     /// Maps a DMA-BUF / shared memory file descriptor into process address space.
     ///
     /// # Arguments
@@ -611,7 +611,11 @@ pub(crate) fn harmony_present_native_window(
                     events: HARMONY_POLLIN,
                     revents: 0,
                 };
-                let _: i32 = poll(&mut pfd, 1, HARMONY_FENCE_POLL_TIMEOUT_MS);
+                let _: i32 = poll(
+                    (&mut pfd as *mut HarmonyPollFd).cast::<c_void>(),
+                    1,
+                    HARMONY_FENCE_POLL_TIMEOUT_MS,
+                );
                 let _: i32 = close(fence_fd);
             }
             if req_rc != 0 || buffer.is_null() {

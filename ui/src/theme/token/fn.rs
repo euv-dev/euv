@@ -119,17 +119,17 @@ pub fn relative_luminance(color: Color) -> f32 {
 #[must_use]
 pub fn blend_over(fg: Color, bg: Color) -> Color {
     let a: f32 = fg.get_a() as f32 / 255.0;
-    let mix = |f: u8, b: u8| -> u8 {
-        (f as f32 * a + b as f32 * (1.0 - a))
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    Color::rgba(
-        mix(fg.get_r(), bg.get_r()),
-        mix(fg.get_g(), bg.get_g()),
-        mix(fg.get_b(), bg.get_b()),
-        255,
-    )
+    let inv_a: f32 = 1.0 - a;
+    let r: u8 = (fg.get_r() as f32 * a + bg.get_r() as f32 * inv_a)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let g: u8 = (fg.get_g() as f32 * a + bg.get_g() as f32 * inv_a)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b: u8 = (fg.get_b() as f32 * a + bg.get_b() as f32 * inv_a)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    Color::rgba(r, g, b, 255)
 }
 
 /// Computes the WCAG 2.1 contrast ratio between two colors (`1.0` = identical, `21.0` = black on white).
