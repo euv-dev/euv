@@ -2264,7 +2264,8 @@ fn bottom_nav_uses_disciplined_radii_and_slides_active_indicator() {
                     }
                     if lay.get_position() == Position::Absolute
                         && lay.get_z_index() == 0
-                        && (b.get_height() - 46.0).abs() < 1.0
+                        && lay.get_height() == Length::Percent(100.0)
+                        && b.get_height() >= 40.0
                     {
                         i_id = NodeId::new(idx as u32, n.get_generation());
                         i_cy = b.get_y() + b.get_height() * 0.5;
@@ -2274,7 +2275,10 @@ fn bottom_nav_uses_disciplined_radii_and_slides_active_indicator() {
                             i_rad = child_n.get_style().get_paint().get_radius().get_top_left();
                         }
                     }
-                    if lay.get_z_index() == 1 && (b.get_height() - 46.0).abs() < 1.0 && t_cy == 0.0
+                    if lay.get_z_index() == 1
+                        && lay.get_height() == Length::Percent(100.0)
+                        && b.get_height() >= 40.0
+                        && t_cy == 0.0
                     {
                         t_cy = b.get_y() + b.get_height() * 0.5;
                     }
@@ -2443,7 +2447,8 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
                     }
                     if lay.get_position() == Position::Absolute
                         && lay.get_z_index() == 0
-                        && (b.get_height() - 46.0).abs() < 1.0
+                        && lay.get_height() == Length::Percent(100.0)
+                        && b.get_height() >= 40.0
                         && let Some(child_id) = tree.first_child(nid)
                         && let Some(child_n) = tree.get_node(child_id)
                     {
@@ -2871,7 +2876,7 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
                         pnode.a11y_props_ref().map(|a: &A11yProps| a.get_label().as_str()),
                         Some("Menu" | "Euv Studio")
                     )
-                    && matches!(pnode.style_ref().get_layout().get_width(), Length::Px(w) if (w - 26.0).abs() < 0.5)
+                    && matches!(pnode.style_ref().get_layout().get_width(), Length::Px(w) if (w - SHELL_TOPBAR_CONTROL_HEIGHT).abs() < 0.5)
                 {
                     let lay: LayoutStyle = pnode.style_ref().get_layout();
                     let rad: f32 = pnode.style_ref().get_paint().get_radius().get_top_left();
@@ -3808,15 +3813,16 @@ fn inspect_bottom_nav_geometry(app: &App) -> (Rect, Option<(Rect, f32, Display)>
                 }
                 if lay.get_position() == Position::Absolute
                     && lay.get_z_index() == 0
-                    && ((b.get_height() - 46.0).abs() < 1.5 || lay.get_display() == Display::None)
-                    && lay.get_height() == Length::Px(46.0)
+                    && lay.get_height() == Length::Percent(100.0)
+                    && (b.get_height() >= 40.0 || lay.get_display() == Display::None)
                 {
                     let tx: f32 = n.style_ref().get_paint().get_transform().get_translate_x();
                     ind_info = Some((b, tx, lay.get_display()));
                 }
                 if lay.get_z_index() == 1
-                    && lay.get_height() == Length::Px(46.0)
+                    && lay.get_height() == Length::Percent(100.0)
                     && b.get_width() > 10.0
+                    && b.get_height() >= 40.0
                 {
                     tabs.push(b);
                 }
@@ -4064,13 +4070,15 @@ fn standalone_bottom_nav_tabs_segmented_drawer_and_sheet_resize_without_drift_or
                         .unwrap_or_else(|| n.get_layout_box().get_bounds());
                     if lay.get_position() == Position::Absolute
                         && lay.get_z_index() == 0
-                        && lay.get_height() == Length::Px(46.0)
+                        && lay.get_height() == Length::Percent(100.0)
+                        && b.get_height() >= 40.0
                     {
                         ind = Some(b);
                     }
                     if lay.get_z_index() == 1
-                        && lay.get_height() == Length::Px(46.0)
+                        && lay.get_height() == Length::Percent(100.0)
                         && b.get_width() > 10.0
+                        && b.get_height() >= 40.0
                     {
                         t_list.push(b);
                     }

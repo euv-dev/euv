@@ -33,9 +33,3 @@ pub(crate) const NAV_INDICATOR_SLIDE_SECS: f32 = 0.24;
 
 /// Monotonic snap-back duration in seconds when an uncommitted swipe drag cancels on `EuvBottomNav`.
 pub(crate) const NAV_INDICATOR_CANCEL_SECS: f32 = 0.20;
-
-/// Minimum allowed corner radius for the `EuvBottomNav` active indicator pill.
-pub(crate) const NAV_INDICATOR_MIN_RADIUS: f32 = 4.0;
-
-/// Maximum allowed corner radius for the `EuvBottomNav` active indicator pill.
-pub(crate) const NAV_INDICATOR_MAX_RADIUS: f32 = 10.0;

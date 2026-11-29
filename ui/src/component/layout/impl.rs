@@ -470,7 +470,8 @@ impl EuvAppShell {
     ) -> (NodeId, Option<NodeId>) {
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
-        let badge_r: f32 = g.get_radius_sm().clamp(6.0, 8.0);
+        let badge_r: f32 = g.get_radius_md();
+        let primary: SurfaceColors = p.surface(SurfaceRole::Primary);
         let is_euv_mark: bool = brand_initial.eq_ignore_ascii_case(SHELL_DEFAULT_INITIAL);
         let initial_owned: String = brand_initial.to_string();
         if let Some(menu_sig) = toggle_menu {
@@ -487,6 +488,9 @@ impl EuvAppShell {
                             width: Length::Px(SHELL_BRAND_BADGE_SIZE)
                             height: Length::Px(SHELL_BRAND_BADGE_SIZE)
                             flex_shrink: 0.0
+                            radius: badge_r
+                            background: p.get_background()
+                            border: (g.get_border_width(), p.get_border())
                             justify: JustifyContent::Center
                             align: AlignItems::Center
                             overflow: Overflow::Hidden
@@ -500,6 +504,7 @@ impl EuvAppShell {
                                 width: Length::Px(SHELL_BRAND_BADGE_SIZE)
                                 height: Length::Px(SHELL_BRAND_BADGE_SIZE)
                             }
+                            caching: CanvasCaching::RetainedStatic
                             painter: paint_emblem
                         }
                     }
@@ -514,7 +519,9 @@ impl EuvAppShell {
                             height: Length::Px(SHELL_BRAND_BADGE_SIZE)
                             flex_shrink: 0.0
                             radius: badge_r
-                            background: p.get_primary()
+                            background: primary.get_bg()
+                            border: (g.get_border_width(), primary.get_border())
+                            overflow: Overflow::Hidden
                             justify: JustifyContent::Center
                             align: AlignItems::Center
                             cursor: CursorIcon::Pointer
@@ -527,7 +534,7 @@ impl EuvAppShell {
                             style: {
                                 font_size: 13.0
                                 font_weight: FontWeight::Bold
-                                color: p.get_primary_foreground()
+                                color: primary.get_fg()
                                 text_align: TextAlign::Center
                                 text_overflow: TextOverflow::Clip
                             }
@@ -547,6 +554,9 @@ impl EuvAppShell {
                         width: Length::Px(SHELL_BRAND_BADGE_SIZE)
                         height: Length::Px(SHELL_BRAND_BADGE_SIZE)
                         flex_shrink: 0.0
+                        radius: badge_r
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
                         justify: JustifyContent::Center
                         align: AlignItems::Center
                         overflow: Overflow::Hidden
@@ -558,6 +568,7 @@ impl EuvAppShell {
                             width: Length::Px(SHELL_BRAND_BADGE_SIZE)
                             height: Length::Px(SHELL_BRAND_BADGE_SIZE)
                         }
+                        caching: CanvasCaching::RetainedStatic
                         painter: paint_emblem
                     }
                 }
@@ -572,7 +583,9 @@ impl EuvAppShell {
                         height: Length::Px(SHELL_BRAND_BADGE_SIZE)
                         flex_shrink: 0.0
                         radius: badge_r
-                        background: p.get_primary()
+                        background: primary.get_bg()
+                        border: (g.get_border_width(), primary.get_border())
+                        overflow: Overflow::Hidden
                         justify: JustifyContent::Center
                         align: AlignItems::Center
                     }
@@ -583,7 +596,7 @@ impl EuvAppShell {
                         style: {
                             font_size: 13.0
                             font_weight: FontWeight::Bold
-                            color: p.get_primary_foreground()
+                            color: primary.get_fg()
                             text_align: TextAlign::Center
                             text_overflow: TextOverflow::Clip
                         }
@@ -672,7 +685,8 @@ impl EuvAppShell {
             false,
         );
         let has_bottom_nav: bool = bottom_nav.is_some();
-        let dock_radius: f32 = g.get_radius_lg().clamp(6.0, 14.0);
+        let dock_radius: f32 = g.get_radius_lg();
+        let dock_host_pad: Edges = Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5);
         let brand_initial: String = brand
             .chars()
             .next()
@@ -726,6 +740,7 @@ impl EuvAppShell {
         } else {
             p.get_destructive()
         };
+        let init_topbar_ctrl_fg: Color = p.surface(SurfaceRole::Background).get_fg();
         let mut mobile_fps_dot: Option<NodeId> = None;
         let mut mobile_fps_txt: Option<NodeId> = None;
         let mobile_fps_pill: Option<NodeId> = if show_fps {
@@ -743,15 +758,16 @@ impl EuvAppShell {
             let pill: NodeId = view! {
                 row {
                     style: {
-                        min_width: Length::Px(46.0)
-                        height: Length::Px(24.0)
-                        padding: Edges::symmetric(0.0, 6.0)
-                        radius: g.get_radius_sm()
+                        min_width: Length::Px(48.0)
+                        height: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
+                        padding: Edges::symmetric(0.0, SPACE_SM)
+                        radius: g.get_radius_md()
                         justify: JustifyContent::Center
                         align: AlignItems::Center
                         gap: SPACE_XS
-                        background: p.get_muted()
+                        background: p.get_background()
                         border: (g.get_border_width(), p.get_border())
+                        overflow: Overflow::Hidden
                     }
                     role: A11yRole::Group
                     a11y_label: SHELL_FPS_A11Y_LABEL.to_string()
@@ -760,18 +776,17 @@ impl EuvAppShell {
                         style: {
                             width: Length::Px(6.0)
                             height: Length::Px(6.0)
-                            radius: 99.0
+                            radius: RADIUS_PILL
                             background: init_dot_col
                         }
                     }
                     text {
                         node_ref: txt_node
                         style: {
-                            height: Length::Px(14.0)
                             font_size: 11.0
                             font_family: FontFamily::Monospace
                             font_weight: FontWeight::Bold
-                            color: p.get_foreground()
+                            color: init_topbar_ctrl_fg
                             text_align: TextAlign::Center
                             text_overflow: TextOverflow::Clip
                         }
@@ -803,15 +818,16 @@ impl EuvAppShell {
             let pill: NodeId = view! {
                 row {
                     style: {
-                        min_width: Length::Px(82.0)
-                        height: Length::Px(24.0)
-                        padding: Edges::symmetric(0.0, 7.0)
-                        radius: g.get_radius_sm()
+                        min_width: Length::Px(84.0)
+                        height: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
+                        padding: Edges::symmetric(0.0, SPACE_SM)
+                        radius: g.get_radius_md()
                         justify: JustifyContent::Center
                         align: AlignItems::Center
                         gap: SPACE_XS
-                        background: p.get_muted()
+                        background: p.get_background()
                         border: (g.get_border_width(), p.get_border())
+                        overflow: Overflow::Hidden
                     }
                     role: A11yRole::Group
                     a11y_label: SHELL_FPS_A11Y_LABEL.to_string()
@@ -820,18 +836,17 @@ impl EuvAppShell {
                         style: {
                             width: Length::Px(6.0)
                             height: Length::Px(6.0)
-                            radius: 99.0
+                            radius: RADIUS_PILL
                             background: init_dot_col
                         }
                     }
                     text {
                         node_ref: txt_node
                         style: {
-                            height: Length::Px(14.0)
                             font_size: 11.0
                             font_family: FontFamily::Monospace
                             font_weight: FontWeight::Bold
-                            color: p.get_foreground()
+                            color: init_topbar_ctrl_fg
                             text_align: TextAlign::Center
                             text_overflow: TextOverflow::Clip
                         }
@@ -847,17 +862,25 @@ impl EuvAppShell {
         };
         let paint_menu_icon = move |bounds: Rect, dl: &mut DisplayList| {
             let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-            draw_euv_icon(EuvIconName::Menu, bounds, dl, live_p.get_foreground());
+            draw_euv_icon(
+                EuvIconName::Menu,
+                bounds,
+                dl,
+                live_p.surface(SurfaceRole::Background).get_fg(),
+            );
         };
         let on_toggle_menu_btn = move |_: &UiEvent| {
             let _: bool = menu_open.update(|v: &mut bool| *v = !*v);
         };
+        let mut euv_brand_badges: Vec<NodeId> = Vec::with_capacity(3);
         let mut initial_brand_badges: Vec<(NodeId, NodeId)> = Vec::with_capacity(3);
         let top_brand_badge: Option<NodeId> = if has_bottom_nav {
             let (badge_id, txt_opt): (NodeId, Option<NodeId>) =
                 Self::mount_brand_logo(&brand_initial, init_tok, Some(menu_open));
             if let Some(tid) = txt_opt {
                 initial_brand_badges.push((badge_id, tid));
+            } else {
+                euv_brand_badges.push(badge_id);
             }
             Some(badge_id)
         } else {
@@ -867,11 +890,15 @@ impl EuvAppShell {
             Self::mount_brand_logo(&brand_initial, init_tok, None);
         if let Some(tid) = nav_badge_txt_opt {
             initial_brand_badges.push((nav_brand_badge, tid));
+        } else {
+            euv_brand_badges.push(nav_brand_badge);
         }
         let (drawer_brand_badge, drawer_badge_txt_opt): (NodeId, Option<NodeId>) =
             Self::mount_brand_logo(&brand_initial, init_tok, None);
         if let Some(tid) = drawer_badge_txt_opt {
             initial_brand_badges.push((drawer_brand_badge, tid));
+        } else {
+            euv_brand_badges.push(drawer_brand_badge);
         }
         let root: NodeId = view! {
             column {
@@ -944,13 +971,14 @@ impl EuvAppShell {
                                 row {
                                     node_ref: menu_btn_node
                                     style: {
-                                        width: Length::Px(30.0)
-                                        height: Length::Px(30.0)
+                                        width: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
+                                        height: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
                                         justify: JustifyContent::Center
                                         align: AlignItems::Center
                                         radius: g.get_radius_md()
                                         background: p.get_background()
                                         border: (g.get_border_width(), p.get_border())
+                                        overflow: Overflow::Hidden
                                         cursor: CursorIcon::Pointer
                                     }
                                     role: A11yRole::Button
@@ -1102,7 +1130,7 @@ impl EuvAppShell {
                         inset: (None, None, Some(SHELL_BOTTOM_NAV_FLOAT_COMPACT), Some(SHELL_BOTTOM_NAV_SIDE_MARGIN))
                         width: Length::Px(340.0)
                         height: Length::Px(SHELL_BOTTOM_NAV_HEIGHT)
-                        padding: Edges::symmetric(0.0, 7.0)
+                        padding: dock_host_pad
                         justify: JustifyContent::Center
                         align: AlignItems::Center
                         background: p.get_card().with_alpha(244)
@@ -1189,7 +1217,7 @@ impl EuvAppShell {
                                 style: {
                                     width: Length::Px(4.0)
                                     height: Length::Px(46.0)
-                                    radius: 99.0
+                                    radius: RADIUS_PILL
                                     background: p.get_muted_foreground().with_alpha(128)
                                 }
                             }
@@ -1316,7 +1344,6 @@ impl EuvAppShell {
                     if is_exp && dx > -140.0 {
                         let _: bool = drawer_expanded.set_if_changed(false);
                     } else {
-                        let _: bool = drawer_expanded.set_if_changed(false);
                         let _: bool = menu_open.set_if_changed(false);
                         return;
                     }
@@ -1871,13 +1898,7 @@ impl EuvAppShell {
                                 ));
                             tree.mark_dirty(nav_rail, mask_all);
                         }
-                        let main_pad: f32 = if bp.is_compact() {
-                            SPACE_MD
-                        } else if bp == Breakpoint::Medium {
-                            SPACE_LG
-                        } else {
-                            SPACE_XL
-                        };
+                        let main_pad: f32 = if bp.is_compact() { SPACE_MD } else { SPACE_LG };
                         let main_bottom_pad: f32 =
                             if has_bottom_nav && !is_fullscreen && !is_chrome_hidden {
                                 main_pad + SHELL_BOTTOM_NAV_HEIGHT + dock_bottom + 12.0
@@ -1948,7 +1969,7 @@ impl EuvAppShell {
                                         .set_bottom(Some(dock_bottom))
                                         .set_right(None)
                                         .set_top(None)
-                                        .set_padding(Edges::symmetric(0.0, 7.0));
+                                        .set_padding(dock_host_pad);
                                     st.get_mut_paint()
                                         .set_pointer_events(PointerEvents::None)
                                         .set_opacity(1.0)
@@ -1979,7 +2000,7 @@ impl EuvAppShell {
                                         .set_bottom(Some(dock_bottom))
                                         .set_right(None)
                                         .set_top(None)
-                                        .set_padding(Edges::symmetric(0.0, 7.0));
+                                        .set_padding(dock_host_pad);
                                     st.get_mut_paint()
                                         .set_pointer_events(PointerEvents::None)
                                         .set_opacity(0.0)
@@ -2005,7 +2026,7 @@ impl EuvAppShell {
                                     .set_bottom(Some(dock_bottom))
                                     .set_right(None)
                                     .set_top(None)
-                                    .set_padding(Edges::symmetric(0.0, 7.0));
+                                    .set_padding(dock_host_pad);
                                 st.get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
                                     .set_opacity(if chrome_toggled { 0.0 } else { 1.0 })
@@ -2043,24 +2064,30 @@ impl EuvAppShell {
                             ));
                             tree.mark_dirty(drawer_scroll, mask_all);
                         }
-                        let drawer_w_len: Length = Length::Px(drawer_target_w);
-                        let drawer_resized: bool = if let Some(n) = tree.get_node_mut(drawer_panel)
-                        {
-                            let changed: bool =
-                                n.style_ref().get_layout().get_width() != drawer_w_len;
-                            n.get_mut_style().get_mut_layout().set_width(drawer_w_len);
-                            if changed {
-                                n.get_mut_style()
-                                    .get_mut_paint()
-                                    .set_transform(Transform2D::default());
+                        let drawer_closing: bool = !menu_open.get_untracked()
+                            && tree.get_node(drawer_portal).is_some_and(|n: &SceneNode| {
+                                n.style_ref().get_layout().get_display() != Display::None
+                            });
+                        if !drawer_closing {
+                            let drawer_w_len: Length = Length::Px(drawer_target_w);
+                            let drawer_resized: bool =
+                                if let Some(n) = tree.get_node_mut(drawer_panel) {
+                                    let changed: bool =
+                                        n.style_ref().get_layout().get_width() != drawer_w_len;
+                                    n.get_mut_style().get_mut_layout().set_width(drawer_w_len);
+                                    if changed {
+                                        n.get_mut_style()
+                                            .get_mut_paint()
+                                            .set_transform(Transform2D::default());
+                                    }
+                                    tree.mark_dirty(drawer_panel, mask_all);
+                                    changed
+                                } else {
+                                    false
+                                };
+                            if drawer_resized {
+                                tree.cancel_subtree_transitions(drawer_panel);
                             }
-                            tree.mark_dirty(drawer_panel, mask_all);
-                            changed
-                        } else {
-                            false
-                        };
-                        if drawer_resized {
-                            tree.cancel_subtree_transitions(drawer_panel);
                         }
                         tree.mark_dirty(root, mask_all);
                     },
@@ -2253,10 +2280,10 @@ impl EuvAppShell {
                 let next_g: ThemeGeometry = next_tok.get_geometry();
                 let next_bw: f32 = next_g.get_border_width();
                 let next_div_h: f32 = next_bw.max(1.0);
-                let next_dock_r: f32 = next_g.get_radius_lg().clamp(6.0, 14.0);
-                let next_badge_r: f32 = next_g.get_radius_sm().clamp(6.0, 8.0);
-                let next_rad_sm: CornerRadius = CornerRadius::all(next_g.get_radius_sm().max(0.0));
-                let next_rad_md: CornerRadius = CornerRadius::all(next_g.get_radius_md().max(0.0));
+                let next_dock_r: f32 = next_g.get_radius_lg();
+                let next_rad_md: CornerRadius = CornerRadius::all(next_g.get_radius_md());
+                let next_topbar_fg: Color = next_p.surface(SurfaceRole::Background).get_fg();
+                let next_primary: SurfaceColors = next_p.surface(SurfaceRole::Primary);
                 handle_theme.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(n) = tree.get_node_mut(root) {
@@ -2312,17 +2339,15 @@ impl EuvAppShell {
                             {
                                 n.get_mut_style()
                                     .get_mut_paint()
-                                    .set_background(Some(next_p.get_muted()))
+                                    .set_background(Some(next_p.get_background()))
                                     .set_border(Border::new(next_bw, next_p.get_border()))
-                                    .set_radius(next_rad_sm);
+                                    .set_radius(next_rad_md);
                                 tree.mark_dirty(pill_id, DIRTY_PAINT);
                             }
                             if let Some(txt_id) = txt_opt
                                 && let Some(n) = tree.get_node_mut(txt_id)
                             {
-                                n.get_mut_style()
-                                    .get_mut_text()
-                                    .set_color(next_p.get_foreground());
+                                n.get_mut_style().get_mut_text().set_color(next_topbar_fg);
                                 tree.mark_dirty(txt_id, DIRTY_PAINT);
                             }
                         }
@@ -2339,18 +2364,29 @@ impl EuvAppShell {
                                 tree.mark_dirty(menu_icon_node, DIRTY_PAINT);
                             }
                         }
+                        for &badge_id in euv_brand_badges.iter() {
+                            if let Some(n) = tree.get_node_mut(badge_id) {
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(next_p.get_background()))
+                                    .set_border(Border::new(next_bw, next_p.get_border()))
+                                    .set_radius(next_rad_md);
+                                tree.mark_dirty(badge_id, DIRTY_PAINT);
+                            }
+                        }
                         for &(badge_id, txt_id) in initial_brand_badges.iter() {
                             if let Some(n) = tree.get_node_mut(badge_id) {
                                 n.get_mut_style()
                                     .get_mut_paint()
-                                    .set_background(Some(next_p.get_primary()))
-                                    .set_radius(CornerRadius::all(next_badge_r));
+                                    .set_background(Some(next_primary.get_bg()))
+                                    .set_border(Border::new(next_bw, next_primary.get_border()))
+                                    .set_radius(next_rad_md);
                                 tree.mark_dirty(badge_id, DIRTY_PAINT);
                             }
                             if let Some(n) = tree.get_node_mut(txt_id) {
                                 n.get_mut_style()
                                     .get_mut_text()
-                                    .set_color(next_p.get_primary_foreground());
+                                    .set_color(next_primary.get_fg());
                                 tree.mark_dirty(txt_id, DIRTY_PAINT);
                             }
                         }
@@ -2524,15 +2560,41 @@ impl EuvAppShell {
                 if is_open == was_open {
                     return;
                 }
+                let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
+                let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
                 if is_open {
                     if auto_hide_enabled {
                         let _: bool = chrome_hidden.set_if_changed(false);
                     }
                     let _: bool = drawer_expanded.set_if_changed(false);
-                    let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                    let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
                     handle.with_write(
                         |tree: &mut SceneTree| {
+                            let was_visible: bool =
+                                tree.get_node(drawer_portal).is_some_and(|n: &SceneNode| {
+                                    n.style_ref().get_layout().get_display() != Display::None
+                                });
+                            let start_opacity: f32 = if was_visible {
+                                tree.get_node(drawer_portal)
+                                    .map(|n: &SceneNode| {
+                                        n.style_ref().get_paint().get_opacity().clamp(0.0, 1.0)
+                                    })
+                                    .unwrap_or(0.0)
+                            } else {
+                                0.0
+                            };
+                            let start_tx: f32 = if was_visible {
+                                tree.get_node(drawer_panel)
+                                    .map(|n: &SceneNode| {
+                                        n.style_ref()
+                                            .get_paint()
+                                            .get_transform()
+                                            .get_translate_x()
+                                            .clamp(-def_w, 0.0)
+                                    })
+                                    .unwrap_or(-def_w)
+                            } else {
+                                -def_w
+                            };
                             tree.cancel_subtree_transitions(drawer_portal);
                             tree.cancel_subtree_transitions(drawer_panel);
                             if let Some(n) = tree.get_node_mut(drawer_portal) {
@@ -2540,6 +2602,7 @@ impl EuvAppShell {
                                 st.get_mut_layout().set_display(Display::Flex);
                                 st.get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
+                                    .set_opacity(start_opacity)
                                     .set_transform(Transform2D::default());
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -2547,7 +2610,9 @@ impl EuvAppShell {
                             if let Some(n) = tree.get_node_mut(drawer_panel) {
                                 let st: &mut Style = n.get_mut_style();
                                 st.get_mut_layout().set_width(Length::Px(def_w));
-                                st.get_mut_paint().set_transform(Transform2D::default());
+                                st.get_mut_paint()
+                                    .set_opacity(1.0)
+                                    .set_transform(Transform2D::new(start_tx, 0.0, 1.0, 1.0, 0.0));
                             }
                             let cur_y: f32 = tree
                                 .get_node(drawer_scroll)
@@ -2556,13 +2621,19 @@ impl EuvAppShell {
                             tree.set_scroll_offset(drawer_scroll, Point::new(0.0, cur_y));
                             drop(tree.update_focus(None));
                             tree.start_transition(
-                                NodeTransition::fade(drawer_portal, 0.0, 1.0, 0.22, false)
-                                    .with_easing(Easing::EaseOutCubic),
+                                NodeTransition::fade(
+                                    drawer_portal,
+                                    start_opacity,
+                                    1.0,
+                                    0.22,
+                                    false,
+                                )
+                                .with_easing(Easing::EaseOutCubic),
                             );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
                                     drawer_panel,
-                                    Point::new(-def_w, 0.0),
+                                    Point::new(start_tx, 0.0),
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
@@ -2577,25 +2648,35 @@ impl EuvAppShell {
                 } else {
                     drawer_da_close.set(false);
                     drawer_dm_close.set(false);
-                    let _: bool = drawer_expanded.set_if_changed(false);
                     handle.with_write(
                         |tree: &mut SceneTree| {
+                            let is_visible: bool =
+                                tree.get_node(drawer_portal).is_some_and(|n: &SceneNode| {
+                                    n.style_ref().get_layout().get_display() != Display::None
+                                });
+                            let cur_opacity: f32 = tree
+                                .get_node(drawer_portal)
+                                .map(|n: &SceneNode| {
+                                    n.style_ref().get_paint().get_opacity().clamp(0.0, 1.0)
+                                })
+                                .unwrap_or(1.0);
+                            let (cur_tx, panel_w): (f32, f32) = tree
+                                .get_node(drawer_panel)
+                                .map(|n: &SceneNode| {
+                                    let tx: f32 =
+                                        n.style_ref().get_paint().get_transform().get_translate_x();
+                                    let layout_w: f32 = n.get_layout_box().get_bounds().get_width();
+                                    let styled_w: f32 = match n.style_ref().get_layout().get_width()
+                                    {
+                                        Length::Px(px) if px > 40.0 => px,
+                                        _ => def_w,
+                                    };
+                                    let w: f32 = if layout_w > 40.0 { layout_w } else { styled_w };
+                                    (tx, w)
+                                })
+                                .unwrap_or((0.0, def_w));
                             tree.cancel_subtree_transitions(drawer_portal);
                             tree.cancel_subtree_transitions(drawer_panel);
-                            if let Some(n) = tree.get_node_mut(drawer_portal) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::None);
-                                st.get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
-                            }
-                            if let Some(n) = tree.get_node_mut(drawer_panel) {
-                                n.get_mut_style()
-                                    .get_mut_paint()
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
-                            }
                             let mut hover_stack: Vec<NodeId> = vec![drawer_portal];
                             while let Some(cur_id) = hover_stack.pop() {
                                 if let Some(cur_n) = tree.get_node_mut(cur_id) {
@@ -2603,8 +2684,52 @@ impl EuvAppShell {
                                     hover_stack.extend(tree.children_iter(cur_id));
                                 }
                             }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(drawer_portal, dirty_l | DIRTY_PAINT);
+                            if let Some(n) = tree.get_node_mut(drawer_portal) {
+                                n.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_pointer_events(PointerEvents::None);
+                            }
+                            if !is_visible {
+                                if let Some(n) = tree.get_node_mut(drawer_portal) {
+                                    let st: &mut Style = n.get_mut_style();
+                                    st.get_mut_layout().set_display(Display::None);
+                                    st.get_mut_paint()
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
+                                }
+                                if let Some(n) = tree.get_node_mut(drawer_panel) {
+                                    n.get_mut_style()
+                                        .get_mut_paint()
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
+                                }
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(drawer_portal, dirty_l | DIRTY_PAINT);
+                                return;
+                            }
+                            tree.mark_dirty(drawer_portal, DIRTY_PAINT);
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    drawer_portal,
+                                    cur_opacity,
+                                    0.0,
+                                    SHELL_DRAWER_SCRIM_EXIT_SECS,
+                                    true,
+                                )
+                                .with_easing(Easing::EaseOutCubic),
+                            );
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    drawer_panel,
+                                    Point::new(cur_tx, 0.0),
+                                    Point::new(-panel_w, 0.0),
+                                    1.0,
+                                    1.0,
+                                    SHELL_DRAWER_PANEL_EXIT_SECS,
+                                    false,
+                                )
+                                .with_easing(Easing::EaseOutQuint),
+                            );
                         },
                         (),
                     );
@@ -2613,6 +2738,16 @@ impl EuvAppShell {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                let mut owned_dots: Vec<NodeId> = Vec::with_capacity(2);
+                if let Some(dot) = mobile_fps_dot {
+                    owned_dots.push(dot);
+                }
+                if let Some(dot) = desktop_fps_dot {
+                    owned_dots.push(dot);
+                }
+                if !owned_dots.is_empty() {
+                    mark_theme_owned(tree, owned_dots.as_slice());
+                }
                 tree.attach_scope(root, scope);
             },
             (),
@@ -2672,13 +2807,15 @@ impl EuvDivider {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let border_color: Color = self.get_tokens().get_palette().get_border();
+        let tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let border_color: Color = tok.get_palette().get_border();
+        let line_w: f32 = tok.get_geometry().get_border_width().max(1.0);
         let is_vert: bool = self.get_vertical();
         view! {
             view {
                 style: {
-                    width: if is_vert { Length::Px(1.0) } else { Length::Percent(100.0) }
-                    height: if is_vert { Length::Percent(100.0) } else { Length::Px(1.0) }
+                    width: if is_vert { Length::Px(line_w) } else { Length::Percent(100.0) }
+                    height: if is_vert { Length::Percent(100.0) } else { Length::Px(line_w) }
                     background: border_color
                 }
             }
@@ -2703,6 +2840,22 @@ impl EuvPage {
         self.get_mut_sections().push(node);
         self
     }
+
+    /// Sets an opt-in maximum width constraint on the page container (default is full fluid width).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source page wrapper.
+    /// - `Length` - Maximum width constraint.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated page wrapper.
+    #[must_use]
+    pub fn max_width(mut self, max_width: Length) -> Self {
+        self.set_max_width(Some(max_width));
+        self
+    }
 }
 
 /// Declarative `#[component]` implementation for `EuvPage`.
@@ -2720,20 +2873,27 @@ impl EuvPage {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let opt_max_w: Option<Length> = self.get_max_width();
         let Self {
             title,
             subtitle,
             sections,
             ..
         } = self;
+        let mut page_style: Style = Style::default();
+        page_style
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Percent(100.0))
+            .set_row_gap(SPACE_LG)
+            .set_column_gap(SPACE_LG);
+        if let Some(mw) = opt_max_w {
+            page_style.get_mut_layout().set_max_width(mw);
+        }
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    max_width: Length::Px(1040.0)
-                    gap: SPACE_LG
-                }
+                style: page_style
                 EuvHeader {
                     title: title.clone()
                     subtitle: subtitle.clone()
