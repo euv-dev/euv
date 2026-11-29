@@ -25,7 +25,7 @@ fn build_line_option() -> EuvChartOption {
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
         .toolbox(EuvChartToolbox::full())
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(0.0, 100.0))
+        .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0))
         .x_axis(EuvChartAxis::category(owned_labels(&DAYS_EIGHT)))
         .y_axis(EuvChartAxis::value().unit_suffix("k"))
         .add_series(EuvChartSeries::new(
@@ -224,7 +224,7 @@ fn build_candlestick_option() -> EuvChartOption {
         .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
         .toolbox(EuvChartToolbox::full().magic_type(false))
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(0.0, 100.0))
+        .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0))
         .x_axis(EuvChartAxis::category(owned_labels(&DAYS_EIGHT)))
         .y_axis(EuvChartAxis::value())
         .add_series(EuvChartSeries::new(
@@ -403,6 +403,7 @@ fn build_radar_option() -> EuvChartOption {
 fn build_gauge_option() -> EuvChartOption {
     EuvChartOption::new()
         .title(EuvChartTitle::new(TITLE_GAUGE_CHART))
+        .tooltip(EuvChartTooltip::item())
         .toolbox(EuvChartToolbox::full().magic_type(false))
         .add_series(EuvChartSeries::new(
             SER_BUDGET,
@@ -853,6 +854,16 @@ fn build_static_chart_card(
 fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
     let opt_sig: Signal<EuvChartOption> =
         Signal::new(build_graph_option(EuvChartGraphLayout::Force));
+    let hit_log: Signal<String> = event_log;
+    let on_hit: EuvChartHitCallback = Rc::new(move |hit: &EuvChartDatumHit| {
+        let msg: String = format!(
+            "Clicked {} [{}] = {:.1}",
+            hit.get_series_name(),
+            hit.get_category_label(),
+            hit.get_value()
+        );
+        let _: bool = hit_log.set_if_changed(msg);
+    });
     let on_force = move |_: &UiEvent| {
         let _: bool = opt_sig.set(build_graph_option(EuvChartGraphLayout::Force));
         let _: bool = event_log.set_if_changed(BTN_GRAPH_FORCE.to_string());
@@ -887,6 +898,7 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
                 tokens: tokens
                 width: Length::Percent(100.0)
                 height: Length::Px(CHART_CARD_TALL_HEIGHT)
+                on_point_click: on_hit
             }
         }
     }
@@ -905,6 +917,16 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
 fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
     let opt_sig: Signal<EuvChartOption> =
         Signal::new(build_tree_option(EuvChartTreeLayout::OrthogonalLeftRight));
+    let hit_log: Signal<String> = event_log;
+    let on_hit: EuvChartHitCallback = Rc::new(move |hit: &EuvChartDatumHit| {
+        let msg: String = format!(
+            "Clicked {} [{}] = {:.1}",
+            hit.get_series_name(),
+            hit.get_category_label(),
+            hit.get_value()
+        );
+        let _: bool = hit_log.set_if_changed(msg);
+    });
     let on_ortho = move |_: &UiEvent| {
         let _: bool = opt_sig.set(build_tree_option(EuvChartTreeLayout::OrthogonalLeftRight));
         let _: bool = event_log.set_if_changed(BTN_TREE_ORTHO.to_string());
@@ -939,6 +961,7 @@ fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
                 tokens: tokens
                 width: Length::Percent(100.0)
                 height: Length::Px(CHART_CARD_TALL_HEIGHT)
+                on_point_click: on_hit
             }
         }
     }

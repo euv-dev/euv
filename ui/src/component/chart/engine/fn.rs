@@ -21,10 +21,53 @@ pub fn render_echart_to_display_list(
     tokens: ThemeTokens,
     dl: &mut DisplayList,
 ) -> EuvChartRenderResult {
+    render_echart_in_viewport(option, state, bounds, bounds, tokens, dl)
+}
+
+/// Renders a complete declarative `EuvChartOption` inside `bounds` while pinning chrome (title, legend, Y-axis strips, DataZoom slider, and floating tooltip) to `visible_viewport`.
+///
+/// # Arguments
+///
+/// - `&EuvChartOption` - Declarative Apache ECharts option document.
+/// - `&EuvChartState` - Active interactive runtime state.
+/// - `Rect` - Full logical canvas bounds (may exceed `visible_viewport` when scrolled).
+/// - `Rect` - Currently visible scroll viewport in canvas coordinates.
+/// - `ThemeTokens` - Active UI theme tokens.
+/// - `&mut DisplayList` - Destination vector draw command buffer.
+///
+/// # Returns
+///
+/// - `EuvChartRenderResult` - Resolved plot geometry, axis scales, datum hits, legend boxes, and slider hit rects.
+#[must_use]
+pub fn render_echart_in_viewport(
+    option: &EuvChartOption,
+    state: &EuvChartState,
+    bounds: Rect,
+    visible_viewport: Rect,
+    tokens: ThemeTokens,
+    dl: &mut DisplayList,
+) -> EuvChartRenderResult {
     let mut result: EuvChartRenderResult = EuvChartRenderResult::default();
     if bounds.get_width() < 16.0 || bounds.get_height() < 16.0 {
         return result;
     }
+    let vis_x: f32 = visible_viewport
+        .get_x()
+        .clamp(bounds.get_x(), bounds.right());
+    let vis_y: f32 = visible_viewport
+        .get_y()
+        .clamp(bounds.get_y(), bounds.bottom());
+    let vis_w: f32 = visible_viewport
+        .get_width()
+        .min(bounds.right() - vis_x)
+        .max(16.0)
+        .min(bounds.get_width());
+    let vis_h: f32 = visible_viewport
+        .get_height()
+        .min(bounds.bottom() - vis_y)
+        .max(16.0)
+        .min(bounds.get_height());
+    let vis: Rect = Rect::new(vis_x, vis_y, vis_w, vis_h);
     let p: ThemePalette = tokens.get_palette();
     let bg: Color = option.background_opt().unwrap_or_else(|| p.get_card());
     dl.push(DrawCommand::FillRoundedRect {
@@ -46,43 +89,26 @@ pub fn render_echart_to_display_list(
         (bounds.get_width() - ENGINE_CANVAS_PAD * 2.0).max(20.0),
         (bounds.get_height() - ENGINE_CANVAS_PAD * 2.0).max(20.0),
     );
+    let chrome_x: f32 = vis.get_x() + ENGINE_CANVAS_PAD;
+    let chrome_w: f32 = (vis.get_width() - ENGINE_CANVAS_PAD * 2.0).max(20.0);
+    let mut title_draw_rect: Option<(Rect, f32, bool)> = None;
     if let Some(title) = option.title_opt()
         && (!title.get_text().is_empty() || !title.get_subtext().is_empty())
     {
-        let align: TextAlign = match title.get_align() {
-            EuvChartAlign::Left => TextAlign::Left,
-            EuvChartAlign::Center => TextAlign::Center,
-            EuvChartAlign::Right => TextAlign::Right,
-        };
         let title_w: f32 = if option.toolbox_opt().is_some_and(EuvChartToolbox::get_show)
             && title.get_align() != EuvChartAlign::Right
         {
-            (content.get_width() - 96.0).max(80.0)
+            (chrome_w - 96.0).max(80.0)
         } else {
-            content.get_width()
+            chrome_w
         };
-        draw_label(
-            dl,
-            Rect::new(content.get_x(), content.get_y(), title_w, 16.0),
-            title.get_text().clone(),
-            13.5,
-            FontWeight::SemiBold,
-            align,
-            p.get_foreground(),
-        );
-        let mut used_h: f32 = 19.0;
-        if !title.get_subtext().is_empty() {
-            draw_label(
-                dl,
-                Rect::new(content.get_x(), content.get_y() + 17.0, title_w, 13.0),
-                title.get_subtext().clone(),
-                10.5,
-                FontWeight::Normal,
-                align,
-                p.get_muted_foreground(),
-            );
-            used_h = 33.0;
-        }
+        let has_sub: bool = !title.get_subtext().is_empty();
+        let used_h: f32 = if has_sub { 33.0 } else { 19.0 };
+        title_draw_rect = Some((
+            Rect::new(chrome_x, content.get_y(), title_w, used_h),
+            used_h,
+            has_sub,
+        ));
         content = Rect::new(
             content.get_x(),
             content.get_y() + used_h,
@@ -90,17 +116,20 @@ pub fn render_echart_to_display_list(
             (content.get_height() - used_h).max(20.0),
         );
     }
+    let mut deferred_legend: Option<(Rect, &EuvChartLegend)> = None;
     if let Some(legend) = option.legend_opt()
         && legend.get_show()
     {
-        content = render_legend_chrome(
-            dl,
+        let leg_probe: Rect = Rect::new(chrome_x, content.get_y(), chrome_w, content.get_height());
+        let (reserved_rect, next_content): (Rect, Rect) = reserve_legend_rect(
             content,
+            leg_probe,
             legend,
             (&effective_series, &visible),
-            (&palette, tokens),
-            result.get_mut_legend_hits(),
+            &palette,
         );
+        deferred_legend = Some((reserved_rect, legend));
+        content = next_content;
     }
     let has_slider: bool = option
         .get_data_zoom()
@@ -108,17 +137,24 @@ pub fn render_echart_to_display_list(
         .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Slider);
     let slider_area: Option<Rect> = if has_slider && content.get_height() > 96.0 {
         let sh: f32 = ENGINE_SLIDER_HEIGHT;
+        let slider_x: f32 = (vis.get_x() + ENGINE_CANVAS_PAD + 8.0).clamp(
+            content.get_x(),
+            (content.right() - 40.0).max(content.get_x()),
+        );
+        let slider_w: f32 = (vis.get_width() - (ENGINE_CANVAS_PAD + 8.0) * 2.0)
+            .min(content.right() - slider_x)
+            .max(40.0);
         let area: Rect = Rect::new(
-            content.get_x() + 12.0,
+            slider_x,
             content.get_y() + content.get_height() - sh,
-            (content.get_width() - 24.0).max(40.0),
+            slider_w,
             sh,
         );
         content = Rect::new(
             content.get_x(),
             content.get_y(),
             content.get_width(),
-            (content.get_height() - sh - 6.0).max(20.0),
+            (content.get_height() - sh - ENGINE_SLIDER_TOP_GAP).max(20.0),
         );
         Some(area)
     } else {
@@ -140,7 +176,14 @@ pub fn render_echart_to_display_list(
         && vm.get_show()
         && let Some(eval) = visual_eval.as_ref()
     {
-        content = render_visual_map_chrome(dl, content, vm, eval, tokens);
+        let vm_area: Rect = Rect::new(chrome_x, content.get_y(), chrome_w, content.get_height());
+        let next_vm: Rect = render_visual_map_chrome(dl, vm_area, vm, eval, tokens);
+        content = Rect::new(
+            content.get_x(),
+            next_vm.get_y(),
+            content.get_width(),
+            next_vm.get_height(),
+        );
     }
     let frame: ChartDrawFrame<'_> = ChartDrawFrame {
         tokens,
@@ -288,10 +331,56 @@ pub fn render_echart_to_display_list(
             state,
             series: &effective_series,
             visible: &visible,
+            visible_viewport: vis,
+            backing_bg: bg,
         };
         plot_rect = render_cartesian_subplots(dl, content, sub_in, &frame, &mut result);
     }
     result.set_plot_rect(plot_rect);
+    if let Some((t_rect, _used_h, has_sub)) = title_draw_rect
+        && let Some(title) = option.title_opt()
+    {
+        let align: TextAlign = match title.get_align() {
+            EuvChartAlign::Left => TextAlign::Left,
+            EuvChartAlign::Center => TextAlign::Center,
+            EuvChartAlign::Right => TextAlign::Right,
+        };
+        draw_label(
+            dl,
+            Rect::new(t_rect.get_x(), t_rect.get_y(), t_rect.get_width(), 16.0),
+            title.get_text().clone(),
+            13.5,
+            FontWeight::SemiBold,
+            align,
+            p.get_foreground(),
+        );
+        if has_sub {
+            draw_label(
+                dl,
+                Rect::new(
+                    t_rect.get_x(),
+                    t_rect.get_y() + 17.0,
+                    t_rect.get_width(),
+                    13.0,
+                ),
+                title.get_subtext().clone(),
+                10.5,
+                FontWeight::Normal,
+                align,
+                p.get_muted_foreground(),
+            );
+        }
+    }
+    if let Some((leg_rect, legend)) = deferred_legend {
+        let _: Rect = render_legend_chrome(
+            dl,
+            leg_rect,
+            legend,
+            (&effective_series, &visible),
+            (&palette, tokens),
+            result.get_mut_legend_hits(),
+        );
+    }
     if let Some(s_rect) = slider_area {
         let preview_vals: Vec<f32> =
             extract_primary_preview_values(&effective_series, &visible, option.dataset_opt());
@@ -299,10 +388,22 @@ pub fn render_echart_to_display_list(
             render_data_zoom_slider(dl, s_rect, state, &preview_vals, tokens);
         result.set_slider_rects(Some(slider_geom));
     }
+    let effective_tip: Option<EuvChartTooltip> = match option.tooltip_opt() {
+        Some(tip) => {
+            if tip.get_show() && tip.get_trigger() != EuvChartTooltipTrigger::None {
+                Some(tip.clone())
+            } else {
+                None
+            }
+        }
+        None => Some(if cartesian_rendered {
+            EuvChartTooltip::axis(EuvChartAxisPointerType::Line)
+        } else {
+            EuvChartTooltip::item()
+        }),
+    };
     if let Some(hover) = state.hover_pos_opt()
-        && let Some(tip) = option.tooltip_opt()
-        && tip.get_show()
-        && tip.get_trigger() != EuvChartTooltipTrigger::None
+        && let Some(tip) = effective_tip.as_ref()
     {
         let matched: Vec<EuvChartDatumHit> =
             hit_test_chart(result.get_hits(), hover, tip.get_trigger());
@@ -317,7 +418,7 @@ pub fn render_echart_to_display_list(
                     tokens,
                 );
             }
-            render_tooltip_card(dl, bounds, hover, &matched, tokens);
+            render_tooltip_card(dl, vis, hover, &matched, tokens);
             result.set_active_tooltip_hits(matched);
         }
     }
@@ -816,6 +917,239 @@ fn compute_visual_data_range(series: &[EuvChartSeries], visible: &[bool]) -> (f3
     }
 }
 
+/// Reserves layout space for legend chrome without emitting draw commands yet so legends can paint at the top Z-layer.
+///
+/// # Arguments
+///
+/// - `Rect` - Full content area whose height or width will be reduced.
+/// - `Rect` - Pinned horizontal chrome probe rectangle inside the visible viewport.
+/// - `&EuvChartLegend` - Legend configuration.
+/// - `(&[EuvChartSeries], &[bool])` - Effective chart series and visibility flags.
+/// - `&[Color]` - Resolved categorical color palette.
+///
+/// # Returns
+///
+/// - `(Rect, Rect)` - Tuple `(legend_draw_rect, remaining_content_rect)`.
+#[must_use]
+fn reserve_legend_rect(
+    content: Rect,
+    chrome_probe: Rect,
+    legend: &EuvChartLegend,
+    series_vis: (&[EuvChartSeries], &[bool]),
+    palette: &[Color],
+) -> (Rect, Rect) {
+    let (series, visible): (&[EuvChartSeries], &[bool]) = series_vis;
+    let entries: Vec<(usize, String, Color, bool)> =
+        build_legend_entries(legend, series, visible, palette);
+    if entries.is_empty() {
+        return (Rect::default(), content);
+    }
+    let pos: EuvChartPosition = legend.get_position();
+    match pos {
+        EuvChartPosition::Top | EuvChartPosition::Bottom => {
+            let mut row_x: f32 = chrome_probe.get_x();
+            let mut rows: usize = 1;
+            for (_, name, _, _) in entries.iter() {
+                let chip_w: f32 = ((name.chars().count() as f32) * 6.5 + 24.0).clamp(44.0, 156.0);
+                if row_x + chip_w > chrome_probe.right() && row_x > chrome_probe.get_x() {
+                    row_x = chrome_probe.get_x();
+                    rows += 1;
+                }
+                row_x += chip_w + 8.0;
+            }
+            let total_h: f32 = (rows as f32) * ENGINE_LEGEND_ROW_H + 4.0;
+            if pos == EuvChartPosition::Top {
+                let leg_rect: Rect = Rect::new(
+                    chrome_probe.get_x(),
+                    content.get_y(),
+                    chrome_probe.get_width(),
+                    total_h,
+                );
+                let rem: Rect = Rect::new(
+                    content.get_x(),
+                    content.get_y() + total_h,
+                    content.get_width(),
+                    (content.get_height() - total_h).max(20.0),
+                );
+                (leg_rect, rem)
+            } else {
+                let leg_rect: Rect = Rect::new(
+                    chrome_probe.get_x(),
+                    content.get_y() + content.get_height() - total_h,
+                    chrome_probe.get_width(),
+                    total_h,
+                );
+                let rem: Rect = Rect::new(
+                    content.get_x(),
+                    content.get_y(),
+                    content.get_width(),
+                    (content.get_height() - total_h).max(20.0),
+                );
+                (leg_rect, rem)
+            }
+        }
+        EuvChartPosition::Left | EuvChartPosition::Right => {
+            let side_w: f32 = ENGINE_LEGEND_SIDE_W.min(chrome_probe.get_width() * 0.34);
+            if pos == EuvChartPosition::Left {
+                let leg_rect: Rect = Rect::new(
+                    chrome_probe.get_x(),
+                    content.get_y(),
+                    side_w,
+                    content.get_height(),
+                );
+                let rem: Rect = Rect::new(
+                    content.get_x() + side_w + 6.0,
+                    content.get_y(),
+                    (content.get_width() - side_w - 6.0).max(20.0),
+                    content.get_height(),
+                );
+                (leg_rect, rem)
+            } else {
+                let leg_rect: Rect = Rect::new(
+                    chrome_probe.right() - side_w,
+                    content.get_y(),
+                    side_w,
+                    content.get_height(),
+                );
+                let rem: Rect = Rect::new(
+                    content.get_x(),
+                    content.get_y(),
+                    (content.get_width() - side_w - 6.0).max(20.0),
+                    content.get_height(),
+                );
+                (leg_rect, rem)
+            }
+        }
+    }
+}
+
+/// Computes the intrinsic minimum logical content `(width, height)` required to display `option` cleanly without crushing labels, bars, or dense layouts.
+///
+/// # Arguments
+///
+/// - `&EuvChartOption` - Declarative chart option document.
+///
+/// # Returns
+///
+/// - `Size` - Intrinsic minimum content dimensions `(min_width, min_height)` in logical pixels.
+#[must_use]
+pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
+    let series: &[EuvChartSeries] = option.get_series().as_slice();
+    let has_zoom: bool = !option.get_data_zoom().is_empty();
+    let has_slider: bool = option
+        .get_data_zoom()
+        .iter()
+        .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Slider);
+    let mut min_w: f32 = 300.0;
+    let mut min_h: f32 = 220.0;
+    let x_cats: usize = option
+        .get_x_axes()
+        .first()
+        .map(|ax: &EuvChartAxis| ax.get_categories().len())
+        .unwrap_or(0)
+        .max(max_series_category_len(series, option.dataset_opt()));
+    let y_cats: usize = option
+        .get_y_axes()
+        .first()
+        .map(|ax: &EuvChartAxis| ax.get_categories().len())
+        .unwrap_or(0);
+    if has_cartesian_series(series) {
+        let mut bar_groups: usize = 0;
+        let mut heatmap_cols: usize = 0;
+        let mut heatmap_rows: usize = 0;
+        for s in series.iter() {
+            match s.get_data() {
+                EuvChartSeriesData::Bar(b)
+                    if b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+                {
+                    bar_groups += 1;
+                }
+                EuvChartSeriesData::Heatmap(hm)
+                    if hm.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+                {
+                    for cell in hm.get_cells().iter() {
+                        heatmap_cols = heatmap_cols.max(cell.get_x_index() + 1);
+                        heatmap_rows = heatmap_rows.max(cell.get_y_index() + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let col_count: usize = x_cats.max(heatmap_cols);
+        if col_count > 0 {
+            let per_col: f32 = if heatmap_cols > 0 {
+                44.0
+            } else if has_zoom && col_count <= 12 {
+                38.0
+            } else if bar_groups >= 2 {
+                54.0
+            } else {
+                46.0
+            };
+            let right_extra: f32 = if option.get_y_axes().len() > 1 {
+                54.0
+            } else {
+                26.0
+            };
+            let cat_w: f32 = (col_count as f32) * per_col + 68.0 + right_extra;
+            min_w = min_w.max(cat_w);
+        }
+        if y_cats > 0 || heatmap_rows > 0 {
+            let rows: usize = y_cats.max(heatmap_rows);
+            let row_h: f32 = (rows as f32) * 32.0 + 96.0;
+            min_h = min_h.max(row_h);
+        }
+        let grid_cnt: usize = option.get_grid().len().max(1);
+        if grid_cnt > 1 {
+            min_h = min_h.max((grid_cnt as f32) * 160.0 + 48.0);
+        }
+    }
+    if let Some(cal) = option.calendar_opt() {
+        let cal_w: f32 = (cal.get_weeks().max(4) as f32) * 18.0 + 60.0;
+        min_w = min_w.max(cal_w);
+    }
+    for s in series.iter() {
+        match s.get_data() {
+            EuvChartSeriesData::Sankey(sk) => {
+                min_w = min_w.max(((sk.get_nodes().len() as f32) * 68.0).clamp(380.0, 760.0));
+            }
+            EuvChartSeriesData::Graph(gr) => {
+                min_w = min_w.max(((gr.get_nodes().len() as f32) * 52.0).clamp(340.0, 680.0));
+            }
+            EuvChartSeriesData::Tree(_) => {
+                min_w = min_w.max(400.0);
+            }
+            EuvChartSeriesData::Parallel(pr) => {
+                let ax_cnt: usize = pr.get_axes().len().max(2);
+                min_w = min_w.max((ax_cnt as f32) * 96.0 + 64.0);
+            }
+            EuvChartSeriesData::GeoMap(_) => {
+                min_w = min_w.max(420.0);
+            }
+            EuvChartSeriesData::Sunburst(_) | EuvChartSeriesData::Pie(_) => {
+                min_w = min_w.max(320.0);
+            }
+            _ => {}
+        }
+    }
+    if let Some(leg) = option.legend_opt()
+        && leg.get_show()
+    {
+        let leg_count: usize = if leg.get_items().is_empty() {
+            series.len()
+        } else {
+            leg.get_items().len()
+        };
+        if leg_count >= 5 {
+            min_w = min_w.max(((leg_count as f32) * 76.0).min(640.0));
+        }
+    }
+    if has_slider {
+        min_h = min_h.max(260.0);
+    }
+    Size::new(min_w.clamp(300.0, 1440.0), min_h.clamp(220.0, 680.0))
+}
+
 /// Renders interactive legend chips along the requested dock edge and returns the remaining inner rect.
 ///
 /// # Arguments
@@ -1242,6 +1576,7 @@ fn render_cartesian_subplots(
         y_scales.push(build_axis_scale(ax, d_min, d_max, anchor_zero, None));
     }
     let mut plot_rects: Vec<Rect> = Vec::with_capacity(grid_count);
+    let mut subplot_bundles: Vec<DeferredSubplotAxes> = Vec::with_capacity(grid_count);
     let band_h: f32 = area.get_height() / (grid_count as f32);
     let has_right_y: bool = y_axes.len() > 1
         || y_axes
@@ -1250,19 +1585,19 @@ fn render_cartesian_subplots(
     for (g_i, g) in grids.iter().enumerate() {
         let sub_y: f32 = area.get_y() + (g_i as f32) * band_h;
         let left_m: f32 = if g.get_contain_label() {
-            g.get_left().max(42.0)
+            g.get_left().max(48.0)
         } else {
             g.get_left()
         }
         .min(area.get_width() * 0.28);
         let right_m: f32 = if has_right_y {
-            g.get_right().max(44.0)
+            g.get_right().max(46.0)
         } else {
             g.get_right()
         }
         .min(area.get_width() * 0.25);
         let top_m: f32 = g.get_top().min(band_h * 0.28);
-        let bot_m: f32 = g.get_bottom().min(band_h * 0.3);
+        let bot_m: f32 = g.get_bottom().max(26.0).min(band_h * 0.34);
         let pr: Rect = Rect::new(
             area.get_x() + left_m,
             sub_y + top_m,
@@ -1299,7 +1634,15 @@ fn render_cartesian_subplots(
             y_scales: &g_y_scales,
             show_border: g.get_show_border(),
         };
-        render_cartesian_axes(dl, pr, &bundle, frame.tokens);
+        render_cartesian_grid_backdrop(dl, pr, &bundle, frame.tokens);
+        subplot_bundles.push(DeferredSubplotAxes {
+            plot_rect: pr,
+            x_axes: g_x_axes,
+            x_scales: g_x_scales,
+            y_axes: g_y_axes,
+            y_scales: g_y_scales,
+            show_border: g.get_show_border(),
+        });
     }
     let mut bar_slots: BarSlotLayout = BarSlotLayout::default();
     for (s_i, s) in series.iter().enumerate() {
@@ -1393,6 +1736,23 @@ fn render_cartesian_subplots(
             }
             _ => {}
         }
+    }
+    for sub in subplot_bundles.iter() {
+        let bundle: CartesianAxesBundle<'_> = CartesianAxesBundle {
+            x_axes: sub.x_axes.as_slice(),
+            x_scales: sub.x_scales.as_slice(),
+            y_axes: sub.y_axes.as_slice(),
+            y_scales: sub.y_scales.as_slice(),
+            show_border: sub.show_border,
+        };
+        render_cartesian_axes_foreground(
+            dl,
+            sub.plot_rect,
+            input.visible_viewport,
+            &bundle,
+            frame.tokens,
+            input.backing_bg,
+        );
     }
     result.set_x_scales(x_scales);
     result.set_y_scales(y_scales);
@@ -1827,41 +2187,61 @@ fn render_data_zoom_slider(
     let win_rect: Rect = Rect::new(sx, track.get_y(), (ex - sx).max(8.0), track.get_height());
     dl.push(DrawCommand::FillRoundedRect {
         rect: win_rect,
-        color: p.get_primary().multiply_alpha(0.22),
-        radius: CornerRadius::all(3.0),
-        border: Border::new(1.2, p.get_primary()),
+        color: p.get_primary().multiply_alpha(0.24),
+        radius: CornerRadius::all(4.0),
+        border: Border::new(1.5, p.get_primary()),
     });
-    let hw: f32 = 10.0;
-    let left_h: Rect = Rect::new(
-        sx - hw * 0.5,
-        area.get_y() + 1.0,
-        hw,
-        area.get_height() - 2.0,
-    );
-    let right_h: Rect = Rect::new(
-        ex - hw * 0.5,
-        area.get_y() + 1.0,
-        hw,
-        area.get_height() - 2.0,
-    );
-    for h_rect in [left_h, right_h].into_iter() {
+    let hw: f32 = ENGINE_SLIDER_HANDLE_W;
+    let max_hx: f32 = (track.right() - hw).max(track.get_x());
+    let left_vis_x: f32 = (sx - hw * 0.5).clamp(track.get_x(), max_hx);
+    let right_vis_x: f32 = (ex - hw * 0.5).clamp(track.get_x(), max_hx);
+    let left_vis: Rect = Rect::new(left_vis_x, area.get_y() + 1.0, hw, area.get_height() - 2.0);
+    let right_vis: Rect = Rect::new(right_vis_x, area.get_y() + 1.0, hw, area.get_height() - 2.0);
+    for h_rect in [left_vis, right_vis].into_iter() {
         dl.push(DrawCommand::FillRoundedRect {
             rect: h_rect,
-            color: p.get_card(),
-            radius: CornerRadius::all(3.0),
-            border: Border::new(1.5, p.get_primary()),
+            color: p.get_primary(),
+            radius: CornerRadius::all(hw * 0.5),
+            border: Border::new(1.5, p.get_card()),
         });
         let gx: f32 = h_rect.get_x() + h_rect.get_width() * 0.5;
-        dl.push(DrawCommand::Line {
-            from: Point::new(gx, h_rect.get_y() + 6.0),
-            to: Point::new(gx, h_rect.get_y() + h_rect.get_height() - 6.0),
-            color: p.get_primary(),
-            width: 1.2,
-        });
+        let grip_col: Color = p.get_primary_foreground();
+        for dx in [-1.8_f32, 1.8_f32].into_iter() {
+            dl.push(DrawCommand::Line {
+                from: Point::new(gx + dx, h_rect.get_y() + 7.0),
+                to: Point::new(gx + dx, h_rect.get_y() + h_rect.get_height() - 7.0),
+                color: grip_col,
+                width: 1.2,
+            });
+        }
     }
+    let hit_w: f32 = ENGINE_SLIDER_HIT_W;
+    let hit_y: f32 = area.get_y() - ENGINE_SLIDER_HIT_PAD_Y;
+    let hit_h: f32 = area.get_height() + ENGINE_SLIDER_HIT_PAD_Y * 2.0;
+    let left_center: f32 = left_vis.get_x() + left_vis.get_width() * 0.5;
+    let right_center: f32 = right_vis.get_x() + right_vis.get_width() * 0.5;
+    let gap_mid: f32 = (left_center + right_center) * 0.5;
+    let left_hit_r: f32 = (left_center + hit_w * 0.5).min(gap_mid);
+    let left_hit_l: f32 = (left_center - hit_w * 0.5).min(left_hit_r - 12.0);
+    let right_hit_l: f32 = (right_center - hit_w * 0.5).max(gap_mid);
+    let right_hit_r: f32 = (right_center + hit_w * 0.5).max(right_hit_l + 12.0);
+    let left_h: Rect = Rect::new(
+        left_hit_l,
+        hit_y,
+        (left_hit_r - left_hit_l).max(hit_w * 0.5),
+        hit_h,
+    );
+    let right_h: Rect = Rect::new(
+        right_hit_l,
+        hit_y,
+        (right_hit_r - right_hit_l).max(hit_w * 0.5),
+        hit_h,
+    );
+    let hit_win: Rect = Rect::new(win_rect.get_x(), hit_y, win_rect.get_width(), hit_h);
+    let hit_track: Rect = Rect::new(track.get_x(), hit_y, track.get_width(), hit_h);
     EuvChartSliderRects {
-        track_rect: track,
-        window_rect: win_rect,
+        track_rect: hit_track,
+        window_rect: hit_win,
         left_handle: left_h,
         right_handle: right_h,
     }

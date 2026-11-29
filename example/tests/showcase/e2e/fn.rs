@@ -1961,7 +1961,10 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
             for (idx, n) in tree.get_nodes().iter().enumerate() {
                 if n.get_alive()
                     && matches!(n.get_kind(), NodeKind::Canvas(_))
-                    && n.style_ref().get_paint().get_stop_scroll_propagation()
+                    && !n.style_ref().get_paint().get_stop_scroll_propagation()
+                    && n.get_handlers()
+                        .handler_for(&UiEventKind::PointerDown(Point::default()))
+                        .is_some()
                     && n.get_layout_box().get_bounds().get_height() >= 240.0
                 {
                     let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
@@ -1970,7 +1973,14 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
                         && b.get_y() >= 52.0
                         && b.bottom() <= 760.0
                     {
-                        return b;
+                        let vis_r: f32 = b.right().min(378.0);
+                        let vis_l: f32 = b.get_x().max(12.0);
+                        return Rect::new(
+                            vis_l,
+                            b.get_y(),
+                            (vis_r - vis_l).max(0.0),
+                            b.get_height(),
+                        );
                     }
                 }
             }
@@ -1982,8 +1992,8 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
         dz_canvas_rect.get_width() > 200.0,
         "expected visible DataZoom chart canvas inside mobile viewport, got {dz_canvas_rect:?}"
     );
-    let drag_x0: f32 = dz_canvas_rect.right() - 22.0;
-    let drag_y: f32 = dz_canvas_rect.bottom() - 22.0;
+    let drag_x0: f32 = dz_canvas_rect.get_x() + 20.0 + (dz_canvas_rect.get_width() - 40.0) * 0.85;
+    let drag_y: f32 = dz_canvas_rect.bottom() - 27.0;
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
         PointerEvent::touch(41, drag_x0, drag_y),

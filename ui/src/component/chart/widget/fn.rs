@@ -106,6 +106,80 @@ pub(crate) fn rect_contains(rect: Rect, pt: Point) -> bool {
         && pt.get_y() <= rect.get_y() + rect.get_height()
 }
 
+/// Computes the currently visible viewport rect inside `bounds` given an optional enclosing scroll container's scroll offset and viewport size.
+///
+/// # Arguments
+///
+/// - `Rect` - Full logical canvas bounds passed to the painter.
+/// - `Option<(Point, Size)>` - Optional `(scroll_offset, viewport_size)` of the enclosing chart `ScrollView`.
+///
+/// # Returns
+///
+/// - `Rect` - Visible viewport rectangle in logical canvas coordinates.
+#[must_use]
+pub(crate) fn compute_visible_chart_viewport(
+    bounds: Rect,
+    scroll_view: Option<(Point, Size)>,
+) -> Rect {
+    let Some((off, vp)) = scroll_view else {
+        return bounds;
+    };
+    let vw: f32 = if vp.get_width() > 16.0 {
+        vp.get_width().min(bounds.get_width())
+    } else {
+        bounds.get_width()
+    };
+    let vh: f32 = if vp.get_height() > 16.0 {
+        vp.get_height().min(bounds.get_height())
+    } else {
+        bounds.get_height()
+    };
+    let max_x: f32 = (bounds.get_width() - vw).max(0.0);
+    let max_y: f32 = (bounds.get_height() - vh).max(0.0);
+    Rect::new(
+        bounds.get_x() + off.get_x().clamp(0.0, max_x),
+        bounds.get_y() + off.get_y().clamp(0.0, max_y),
+        vw,
+        vh,
+    )
+}
+
+/// Computes readable per-column widths and total table width for the inline `DataView` table.
+///
+/// # Arguments
+///
+/// - `&EuvChartDataViewTable` - Extracted headers and rows.
+///
+/// # Returns
+///
+/// - `(Vec<f32>, f32)` - Tuple `(column_widths, total_width)` in logical pixels.
+#[must_use]
+pub(crate) fn compute_data_view_col_widths(table: &EuvChartDataViewTable) -> (Vec<f32>, f32) {
+    let col_count: usize = table.get_headers().len().max(1);
+    let mut widths: Vec<f32> = Vec::with_capacity(col_count);
+    for ci in 0..col_count {
+        let mut max_chars: usize = table
+            .get_headers()
+            .get(ci)
+            .map(|s: &String| s.chars().count())
+            .unwrap_or(6);
+        for r in table.get_rows().iter().take(40) {
+            if let Some(cell) = r.get(ci) {
+                max_chars = max_chars.max(cell.chars().count());
+            }
+        }
+        let col_w: f32 = ((max_chars as f32) * 7.2 + 24.0)
+            .clamp(ECHART_DATA_VIEW_MIN_COL_W, ECHART_DATA_VIEW_MAX_COL_W);
+        widths.push(col_w);
+    }
+    let total_w: f32 = widths
+        .iter()
+        .copied()
+        .sum::<f32>()
+        .max(ECHART_DATA_VIEW_MIN_COL_W);
+    (widths, total_w)
+}
+
 /// Attaches pointer hover, click, drag, and wheel DataZoom listeners onto the `EuvEChart` canvas node.
 ///
 /// # Arguments
@@ -122,6 +196,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
         let b_down: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
         let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
         let opt_down: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
+        let z_cb_down: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change.clone();
         ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
             let UiEventKind::PointerDown(raw_pt) = ev.get_kind() else {
                 return;
@@ -130,51 +205,106 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
                 return;
             };
             let cur_st: EuvChartState = state_sig.get_untracked();
+            let cur_opt: EuvChartOption = match opt_sig {
+                Some(sig) => sig.get_untracked(),
+                None => (*opt_down).clone(),
+            };
+            let min_span: f32 = cur_opt
+                .get_data_zoom()
+                .first()
+                .map(EuvChartDataZoom::get_min_span_pct)
+                .unwrap_or(ECHART_ZOOM_DEFAULT_MIN_SPAN);
+            let mut next_jump: Option<(f32, f32)> = None;
             if let Ok(r_guard) = res_down.try_borrow() {
                 if let Some(sl) = r_guard.slider_rects_opt() {
-                    if rect_contains(sl.get_left_handle(), pt) {
-                        drag_down.set((
-                            ChartDragTarget::SliderLeft,
-                            pt.get_x(),
-                            cur_st.get_zoom_start_pct(),
-                            cur_st.get_zoom_end_pct(),
-                        ));
+                    let s_pct: f32 = cur_st.get_zoom_start_pct();
+                    let e_pct: f32 = cur_st.get_zoom_end_pct();
+                    let span: f32 = e_pct - s_pct;
+                    let in_left: bool = rect_contains(sl.get_left_handle(), pt);
+                    let in_right: bool = rect_contains(sl.get_right_handle(), pt);
+                    if in_left && in_right {
+                        let lc: f32 =
+                            sl.get_left_handle().get_x() + sl.get_left_handle().get_width() * 0.5;
+                        let rc: f32 =
+                            sl.get_right_handle().get_x() + sl.get_right_handle().get_width() * 0.5;
+                        let target: ChartDragTarget =
+                            if (pt.get_x() - lc).abs() <= (pt.get_x() - rc).abs() {
+                                ChartDragTarget::SliderLeft
+                            } else {
+                                ChartDragTarget::SliderRight
+                            };
+                        drag_down.set((target, pt.get_x(), s_pct, e_pct));
                         return;
                     }
-                    if rect_contains(sl.get_right_handle(), pt) {
-                        drag_down.set((
-                            ChartDragTarget::SliderRight,
-                            pt.get_x(),
-                            cur_st.get_zoom_start_pct(),
-                            cur_st.get_zoom_end_pct(),
-                        ));
+                    if in_left {
+                        drag_down.set((ChartDragTarget::SliderLeft, pt.get_x(), s_pct, e_pct));
                         return;
                     }
+                    if in_right {
+                        drag_down.set((ChartDragTarget::SliderRight, pt.get_x(), s_pct, e_pct));
+                        return;
+                    }
+                    let tw: f32 = sl.get_track_rect().get_width().max(1.0);
+                    let click_pct: f32 = (((pt.get_x() - sl.get_track_rect().get_x()) / tw)
+                        * 100.0)
+                        .clamp(0.0, 100.0);
                     if rect_contains(sl.get_window_rect(), pt) {
-                        drag_down.set((
-                            ChartDragTarget::SliderWindow,
-                            pt.get_x(),
-                            cur_st.get_zoom_start_pct(),
-                            cur_st.get_zoom_end_pct(),
-                        ));
+                        if span >= 99.5 {
+                            drag_down.set((ChartDragTarget::SliderBrush, click_pct, s_pct, e_pct));
+                        } else {
+                            drag_down.set((
+                                ChartDragTarget::SliderWindow,
+                                pt.get_x(),
+                                s_pct,
+                                e_pct,
+                            ));
+                        }
                         return;
+                    }
+                    if rect_contains(sl.get_track_rect(), pt) {
+                        if span >= 99.5 {
+                            let (lo, hi): (f32, f32) = if click_pct < 50.0 {
+                                (click_pct.min(100.0 - min_span), 100.0)
+                            } else {
+                                (0.0, click_pct.max(min_span))
+                            };
+                            next_jump = Some((lo, hi));
+                            let target: ChartDragTarget = if click_pct < 50.0 {
+                                ChartDragTarget::SliderLeft
+                            } else {
+                                ChartDragTarget::SliderRight
+                            };
+                            drag_down.set((target, pt.get_x(), lo, hi));
+                        } else {
+                            let lo: f32 = (click_pct - span * 0.5).clamp(0.0, 100.0 - span);
+                            let hi: f32 = lo + span;
+                            next_jump = Some((lo, hi));
+                            drag_down.set((ChartDragTarget::SliderWindow, pt.get_x(), lo, hi));
+                        }
                     }
                 }
-                let cur_opt: EuvChartOption = match opt_sig {
-                    Some(sig) => sig.get_untracked(),
-                    None => (*opt_down).clone(),
-                };
-                let has_inside: bool = cur_opt
-                    .get_data_zoom()
-                    .iter()
-                    .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Inside);
-                if has_inside && rect_contains(r_guard.get_plot_rect(), pt) {
-                    drag_down.set((
-                        ChartDragTarget::InsidePan,
-                        pt.get_x(),
-                        cur_st.get_zoom_start_pct(),
-                        cur_st.get_zoom_end_pct(),
-                    ));
+                if next_jump.is_none() {
+                    let has_inside: bool = cur_opt
+                        .get_data_zoom()
+                        .iter()
+                        .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Inside);
+                    if has_inside && rect_contains(r_guard.get_plot_rect(), pt) {
+                        drag_down.set((
+                            ChartDragTarget::InsidePan,
+                            pt.get_x(),
+                            cur_st.get_zoom_start_pct(),
+                            cur_st.get_zoom_end_pct(),
+                        ));
+                    }
+                }
+            }
+            if let Some((lo, hi)) = next_jump {
+                let _: bool = state_sig.update(|st: &mut EuvChartState| {
+                    st.set_zoom(lo, hi, min_span);
+                });
+                scene_down.mark_dirty(canvas_node, DIRTY_PAINT);
+                if let Some(cb) = z_cb_down.as_ref() {
+                    cb(lo, hi);
                 }
             }
         });
@@ -183,6 +313,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
     let res_move: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
     let b_move: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
     let drag_move: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
+    let opt_move: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
     let z_cb_move: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change.clone();
     ctx.on_pointer_move(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::PointerMove(raw_pt) = ev.get_kind() else {
@@ -195,6 +326,15 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
         if target != ChartDragTarget::None
             && let Ok(r_guard) = res_move.try_borrow()
         {
+            let cur_opt: EuvChartOption = match opt_sig {
+                Some(sig) => sig.get_untracked(),
+                None => (*opt_move).clone(),
+            };
+            let min_span: f32 = cur_opt
+                .get_data_zoom()
+                .first()
+                .map(EuvChartDataZoom::get_min_span_pct)
+                .unwrap_or(ECHART_ZOOM_DEFAULT_MIN_SPAN);
             let mut next_range: Option<(f32, f32)> = None;
             match target {
                 ChartDragTarget::SliderLeft => {
@@ -202,7 +342,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
                         let tw: f32 = sl.get_track_rect().get_width().max(1.0);
                         let frac: f32 =
                             ((pt.get_x() - sl.get_track_rect().get_x()) / tw).clamp(0.0, 1.0);
-                        let lo: f32 = (frac * 100.0).min(orig_e - ECHART_ZOOM_DEFAULT_MIN_SPAN);
+                        let lo: f32 = (frac * 100.0).min(orig_e - min_span);
                         next_range = Some((lo.max(0.0), orig_e));
                     }
                 }
@@ -211,7 +351,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
                         let tw: f32 = sl.get_track_rect().get_width().max(1.0);
                         let frac: f32 =
                             ((pt.get_x() - sl.get_track_rect().get_x()) / tw).clamp(0.0, 1.0);
-                        let hi: f32 = (frac * 100.0).max(orig_s + ECHART_ZOOM_DEFAULT_MIN_SPAN);
+                        let hi: f32 = (frac * 100.0).max(orig_s + min_span);
                         next_range = Some((orig_s, hi.min(100.0)));
                     }
                 }
@@ -222,6 +362,25 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
                         let span: f32 = orig_e - orig_s;
                         let lo: f32 = (orig_s + delta_pct).clamp(0.0, 100.0 - span);
                         next_range = Some((lo, lo + span));
+                    }
+                }
+                ChartDragTarget::SliderBrush => {
+                    if let Some(sl) = r_guard.slider_rects_opt() {
+                        let tw: f32 = sl.get_track_rect().get_width().max(1.0);
+                        let cur_pct: f32 = (((pt.get_x() - sl.get_track_rect().get_x()) / tw)
+                            * 100.0)
+                            .clamp(0.0, 100.0);
+                        if (cur_pct - start_x).abs() >= 1.5 {
+                            let raw_lo: f32 = start_x.min(cur_pct);
+                            let raw_hi: f32 = start_x.max(cur_pct);
+                            let span: f32 = (raw_hi - raw_lo).max(min_span);
+                            let lo: f32 = if raw_lo + span > 100.0 {
+                                (100.0 - span).max(0.0)
+                            } else {
+                                raw_lo
+                            };
+                            next_range = Some((lo, (lo + span).min(100.0)));
+                        }
                     }
                 }
                 ChartDragTarget::InsidePan => {
@@ -235,8 +394,9 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
             }
             if let Some((lo, hi)) = next_range {
                 let _: bool = state_sig.update(|st: &mut EuvChartState| {
-                    st.set_zoom(lo, hi, ECHART_ZOOM_DEFAULT_MIN_SPAN);
+                    st.set_zoom(lo, hi, min_span);
                 });
+                scene_move.mark_dirty(canvas_node, DIRTY_PAINT);
                 if let Some(cb) = z_cb_move.as_ref() {
                     cb(lo, hi);
                 }
@@ -246,6 +406,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
         let _: bool = state_sig.update(|st: &mut EuvChartState| {
             st.set_hover_pos(Some(pt));
         });
+        scene_move.mark_dirty(canvas_node, DIRTY_PAINT);
     });
     let drag_up: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
     ctx.on_pointer_up(canvas_node, move |_: &UiEvent| {
@@ -260,10 +421,11 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
     });
     let drag_leave: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
     ctx.on_pointer_leave(canvas_node, move |_: &UiEvent| {
-        drag_leave.set((ChartDragTarget::None, 0.0, 0.0, 100.0));
-        let _: bool = state_sig.update(|st: &mut EuvChartState| {
-            st.set_hover_pos(None);
-        });
+        if drag_leave.get().0 == ChartDragTarget::None {
+            let _: bool = state_sig.update(|st: &mut EuvChartState| {
+                st.set_hover_pos(None);
+            });
+        }
     });
     let scene_click: SceneHandle = ctx.get_scene().clone();
     let res_click: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
@@ -288,6 +450,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
                 let _: bool = state_sig.update(|st: &mut EuvChartState| {
                     now_vis = st.toggle_series(name.as_str());
                 });
+                scene_click.mark_dirty(canvas_node, DIRTY_PAINT);
                 if let Some(cb) = legend_cb.as_ref() {
                     cb(name.as_str(), now_vis);
                 }
@@ -308,6 +471,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
                 let _: bool = state_sig.update(|st: &mut EuvChartState| {
                     st.toggle_pie_slice(d_idx);
                 });
+                scene_click.mark_dirty(canvas_node, DIRTY_PAINT);
             }
             if let Some(cb) = click_cb.as_ref() {
                 cb(hit);
@@ -316,11 +480,15 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
     });
     let opt_scroll: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
     let res_scroll: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
+    let scene_scroll: SceneHandle = ctx.get_scene().clone();
     let z_cb_scroll: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change;
     ctx.on_scroll(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::Scroll(delta) = ev.get_kind() else {
             return;
         };
+        if delta.get_x().abs() <= delta.get_y().abs() {
+            return;
+        }
         let cur_opt: EuvChartOption = match opt_sig {
             Some(sig) => sig.get_untracked(),
             None => (*opt_scroll).clone(),
@@ -348,14 +516,15 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
             .unwrap_or(0.5);
         let mut out_range: Option<(f32, f32)> = None;
         let _: bool = state_sig.update(|st: &mut EuvChartState| {
-            if st.zoom_by_wheel(delta.get_y(), anchor_frac, min_span) {
+            if st.zoom_by_wheel(delta.get_x(), anchor_frac, min_span) {
                 out_range = Some((st.get_zoom_start_pct(), st.get_zoom_end_pct()));
             }
         });
-        if let Some((lo, hi)) = out_range
-            && let Some(cb) = z_cb_scroll.as_ref()
-        {
-            cb(lo, hi);
+        if let Some((lo, hi)) = out_range {
+            scene_scroll.mark_dirty(canvas_node, DIRTY_PAINT);
+            if let Some(cb) = z_cb_scroll.as_ref() {
+                cb(lo, hi);
+            }
         }
     });
 }
