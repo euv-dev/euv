@@ -109,6 +109,9 @@ pub struct Mesh3D {
     pub(crate) material: PbrMaterial,
     /// Partitioned Nanite-style meshlet clusters for hierarchical culling and LOD streaming.
     pub(crate) meshlets: Vec<Meshlet3D>,
+    /// Whether this mesh is a closed outward-wound volume eligible for screen-space backface and normal-cone culling.
+    #[get(type(copy))]
+    pub(crate) is_closed: bool,
 }
 
 /// Multi-level Level-of-Detail (LOD) mesh chain (`LOD0` full detail through `LOD2` distant proxy).

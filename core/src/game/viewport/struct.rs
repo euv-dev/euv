@@ -26,6 +26,12 @@ pub struct GameEngineHost {
     /// Mounted viewport canvas `(scene, node)` handles used to gate stepping and auto-dirty visible viewports.
     #[debug(skip)]
     pub(crate) viewport_nodes: Rc<RefCell<Vec<(SceneHandle, NodeId)>>>,
+    /// Latest same-device GPU composite descriptor captured during `mount_viewport` rendering for zero-readback compositing.
+    #[debug(skip)]
+    #[get(pub(crate))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_gpu_composite: Rc<RefCell<Option<GpuCompositeDescriptor>>>,
     /// Lifecycle pause flag set when the owning route or component is frozen (`PageRetention::Freeze`).
     #[debug(skip)]
     #[get_mut(skip)]

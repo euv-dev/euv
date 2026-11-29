@@ -1,5 +1,240 @@
 use super::*;
 
+/// Zero-allocation 256-bit keyboard state operations for `KeyBitset`.
+impl KeyBitset {
+    /// Maps a `KeyCode` into a deterministic bit index in `0..256`.
+    ///
+    /// # Arguments
+    ///
+    /// - `KeyCode` - Keyboard key code to encode.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Bit index in `0..256`.
+    #[inline(always)]
+    #[must_use]
+    pub const fn key_bit_index(key: KeyCode) -> usize {
+        match key {
+            KeyCode::Unknown => 0,
+            KeyCode::Enter => 1,
+            KeyCode::Escape => 2,
+            KeyCode::Back => 3,
+            KeyCode::Tab => 4,
+            KeyCode::Backspace => 5,
+            KeyCode::Delete => 6,
+            KeyCode::Space => 7,
+            KeyCode::ArrowUp => 8,
+            KeyCode::ArrowDown => 9,
+            KeyCode::ArrowLeft => 10,
+            KeyCode::ArrowRight => 11,
+            KeyCode::Home => 12,
+            KeyCode::End => 13,
+            KeyCode::PageUp => 14,
+            KeyCode::PageDown => 15,
+            KeyCode::Character(ch) => {
+                let code: u32 = ch as u32;
+                if code < 128 {
+                    32 + (code as usize)
+                } else {
+                    160 + ((code as usize) % 96)
+                }
+            }
+        }
+    }
+
+    /// Clears all recorded key bits in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable key bitset.
+    #[inline(always)]
+    pub fn clear(&mut self) {
+        self.set_words([0; 4]);
+    }
+
+    /// Returns `true` when zero key bits are set.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Key bitset reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when empty.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let w: [u64; 4] = self.get_words();
+        let lo: u64 = w[0] | w[1];
+        let hi: u64 = w[2] | w[3];
+        (lo | hi) == 0
+    }
+
+    /// Sets the bit for `key`, returning `true` if the bit transitioned from `0` to `1`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable key bitset.
+    /// - `KeyCode` - Key code to mark set.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `key` was not already set.
+    #[inline(always)]
+    pub fn insert(&mut self, key: KeyCode) -> bool {
+        let idx: usize = Self::key_bit_index(key);
+        let word_idx: usize = idx >> 6;
+        let bit_mask: u64 = 1_u64 << (idx & 63);
+        let mut w: [u64; 4] = self.get_words();
+        let was_set: bool = (w[word_idx] & bit_mask) != 0;
+        w[word_idx] |= bit_mask;
+        self.set_words(w);
+        !was_set
+    }
+
+    /// Clears the bit for `key`, returning `true` if the bit transitioned from `1` to `0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable key bitset.
+    /// - `&KeyCode` - Key code to clear.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `key` was previously set.
+    #[inline(always)]
+    pub fn remove(&mut self, key: &KeyCode) -> bool {
+        let idx: usize = Self::key_bit_index(*key);
+        let word_idx: usize = idx >> 6;
+        let bit_mask: u64 = 1_u64 << (idx & 63);
+        let mut w: [u64; 4] = self.get_words();
+        let was_set: bool = (w[word_idx] & bit_mask) != 0;
+        w[word_idx] &= !bit_mask;
+        self.set_words(w);
+        was_set
+    }
+
+    /// Returns `true` when the bit for `key` is set.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Key bitset reference.
+    /// - `&KeyCode` - Key code to query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if set.
+    #[inline(always)]
+    #[must_use]
+    pub fn contains(&self, key: &KeyCode) -> bool {
+        let idx: usize = Self::key_bit_index(*key);
+        let word_idx: usize = idx >> 6;
+        let bit_mask: u64 = 1_u64 << (idx & 63);
+        (self.get_words()[word_idx] & bit_mask) != 0
+    }
+}
+
+/// Zero-allocation 16-bit pointer button operations for `ButtonBitset`.
+impl ButtonBitset {
+    /// Maps a `PointerButton` into a deterministic bit mask in `u16`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PointerButton` - Pointer button to encode.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Single-bit mask for the button.
+    #[inline(always)]
+    #[must_use]
+    pub const fn button_mask(button: PointerButton) -> u16 {
+        match button {
+            PointerButton::Primary => 1_u16 << 0,
+            PointerButton::Secondary => 1_u16 << 1,
+            PointerButton::Auxiliary => 1_u16 << 2,
+        }
+    }
+
+    /// Clears all recorded button bits in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable button bitset.
+    #[inline(always)]
+    pub fn clear(&mut self) {
+        self.set_mask(0);
+    }
+
+    /// Returns `true` when zero button bits are set.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Button bitset reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when empty.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.get_mask() == 0
+    }
+
+    /// Sets the bit for `button`, returning `true` if the bit transitioned from `0` to `1`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable button bitset.
+    /// - `PointerButton` - Button to mark set.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `button` was not already set.
+    #[inline(always)]
+    pub fn insert(&mut self, button: PointerButton) -> bool {
+        let bit: u16 = Self::button_mask(button);
+        let cur: u16 = self.get_mask();
+        let was_set: bool = (cur & bit) != 0;
+        self.set_mask(cur | bit);
+        !was_set
+    }
+
+    /// Clears the bit for `button`, returning `true` if the bit transitioned from `1` to `0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable button bitset.
+    /// - `&PointerButton` - Button to clear.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `button` was previously set.
+    #[inline(always)]
+    pub fn remove(&mut self, button: &PointerButton) -> bool {
+        let bit: u16 = Self::button_mask(*button);
+        let cur: u16 = self.get_mask();
+        let was_set: bool = (cur & bit) != 0;
+        self.set_mask(cur & !bit);
+        was_set
+    }
+
+    /// Returns `true` when the bit for `button` is set.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Button bitset reference.
+    /// - `&PointerButton` - Button to query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if set.
+    #[inline(always)]
+    #[must_use]
+    pub fn contains(&self, button: &PointerButton) -> bool {
+        (self.get_mask() & Self::button_mask(*button)) != 0
+    }
+}
+
 /// Per-frame input ingestion and real-time polling helpers for `InputState`.
 impl InputState {
     /// Clears transient per-frame edge states (`just_pressed`, `just_released`, deltas) after a frame step.
@@ -16,7 +251,7 @@ impl InputState {
         self.set_scroll_delta(Point::new(0.0, 0.0));
     }
 
-    /// Returns a cloned snapshot containing held keys/buttons and axes with all transient edge events cleared.
+    /// Returns a zero-allocation `Copy` snapshot containing held keys/buttons and axes with all transient edge events cleared.
     ///
     /// Used when executing subsequent fixed-timestep substeps so press/release edges are consumed exactly once.
     ///
@@ -29,7 +264,7 @@ impl InputState {
     /// - `Self` - Edge-cleared input snapshot preserving held state.
     #[must_use]
     pub fn without_edges(&self) -> Self {
-        let mut copy: Self = self.clone();
+        let mut copy: Self = *self;
         copy.begin_frame();
         copy
     }
@@ -137,6 +372,7 @@ impl InputState {
     /// # Returns
     ///
     /// - `bool` - Whether the key is held.
+    #[inline(always)]
     #[must_use]
     pub fn is_key_down(&self, key: KeyCode) -> bool {
         self.get_keys_down().contains(&key)
@@ -152,6 +388,7 @@ impl InputState {
     /// # Returns
     ///
     /// - `bool` - Whether the key was just pressed.
+    #[inline(always)]
     #[must_use]
     pub fn is_key_just_pressed(&self, key: KeyCode) -> bool {
         self.get_keys_just_pressed().contains(&key)
@@ -167,6 +404,7 @@ impl InputState {
     /// # Returns
     ///
     /// - `bool` - Whether the key was just released.
+    #[inline(always)]
     #[must_use]
     pub fn is_key_just_released(&self, key: KeyCode) -> bool {
         self.get_keys_just_released().contains(&key)
@@ -182,6 +420,7 @@ impl InputState {
     /// # Returns
     ///
     /// - `bool` - Whether the button is held.
+    #[inline(always)]
     #[must_use]
     pub fn is_button_down(&self, button: PointerButton) -> bool {
         self.get_buttons_down().contains(&button)
@@ -197,6 +436,7 @@ impl InputState {
     /// # Returns
     ///
     /// - `bool` - Whether the button was just pressed.
+    #[inline(always)]
     #[must_use]
     pub fn is_button_just_pressed(&self, button: PointerButton) -> bool {
         self.get_buttons_just_pressed().contains(&button)
@@ -212,6 +452,7 @@ impl InputState {
     /// # Returns
     ///
     /// - `bool` - Whether the button was just released.
+    #[inline(always)]
     #[must_use]
     pub fn is_button_just_released(&self, button: PointerButton) -> bool {
         self.get_buttons_just_released().contains(&button)

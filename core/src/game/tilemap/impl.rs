@@ -1,6 +1,6 @@
 use super::*;
 
-/// Tile lookup, mutation, and world-space queries for `TileMap`.
+/// Tile lookup, mutation, static chunk-cache batching, and world-space queries for `TileMap`.
 impl TileMap {
     /// Creates an empty `columns x rows` tilemap with cell size `tile_size`.
     ///
@@ -27,6 +27,9 @@ impl TileMap {
                 COLOR_TRANSPARENT,
                 false,
             )],
+            cached_chunks: Vec::new(),
+            cache_revision: 1,
+            built_revision: 0,
         }
     }
 
@@ -43,6 +46,8 @@ impl TileMap {
     pub fn add_palette_entry(&mut self, entry: TilePaletteEntry) -> u16 {
         let id: u16 = self.get_palette().len() as u16;
         self.get_mut_palette().push(entry);
+        let next_rev: u64 = self.get_cache_revision().wrapping_add(1).max(1);
+        self.set_cache_revision(next_rev);
         id
     }
 
@@ -57,8 +62,120 @@ impl TileMap {
     pub fn set_tile(&mut self, col: usize, row: usize, tile_id: u16) {
         if col < self.get_columns() && row < self.get_rows() {
             let idx: usize = row * self.get_columns() + col;
-            self.get_mut_cells()[idx] = tile_id;
+            if self.get_cells()[idx] != tile_id {
+                self.get_mut_cells()[idx] = tile_id;
+                let next_rev: u64 = self.get_cache_revision().wrapping_add(1).max(1);
+                self.set_cache_revision(next_rev);
+            }
         }
+    }
+
+    /// Returns `true` when the retained 16x16 static chunk cache matches the current tilemap revision.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tilemap reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether cached chunk batches are up to date.
+    #[must_use]
+    pub fn has_fresh_chunk_cache(&self) -> bool {
+        self.get_built_revision() == self.get_cache_revision() && self.get_built_revision() != 0
+    }
+
+    /// Returns the retained cached static chunk batches slice if built.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tilemap reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[TileMapChunkBatch]` - Cached chunk run batches.
+    #[must_use]
+    pub fn cached_chunks(&self) -> &[TileMapChunkBatch] {
+        let Self { cached_chunks, .. } = self;
+        cached_chunks.as_slice()
+    }
+
+    /// Rebuilds the retained 16x16 static chunk run cache merging contiguous same-color horizontal tiles to reduce draw command counts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable tilemap.
+    pub fn rebuild_chunk_cache(&mut self) {
+        let cols: usize = self.get_columns();
+        let rows: usize = self.get_rows();
+        let chunk_dim: usize = 16;
+        let chunk_cols: usize = cols.div_ceil(chunk_dim);
+        let chunk_rows: usize = rows.div_ceil(chunk_dim);
+        let rev: u64 = self.get_cache_revision();
+        let Self {
+            cells,
+            palette,
+            cached_chunks,
+            built_revision,
+            ..
+        } = self;
+        cached_chunks.clear();
+        let total_chunks: usize = chunk_cols.saturating_mul(chunk_rows);
+        if cached_chunks.capacity() < total_chunks {
+            cached_chunks.reserve(total_chunks - cached_chunks.capacity());
+        }
+        for cr in 0..chunk_rows {
+            let min_r: usize = cr * chunk_dim;
+            let max_r: usize = (min_r + chunk_dim).min(rows);
+            for cc in 0..chunk_cols {
+                let min_c: usize = cc * chunk_dim;
+                let max_c: usize = (min_c + chunk_dim).min(cols);
+                let mut runs: Vec<TileRunBatch> = Vec::new();
+                for r in min_r..max_r {
+                    let row_off: usize = r * cols;
+                    let mut c: usize = min_c;
+                    while c < max_c {
+                        let tid: u16 = cells[row_off + c];
+                        if tid == 0 {
+                            c += 1;
+                            continue;
+                        }
+                        let Some(entry) = palette.get(tid as usize) else {
+                            c += 1;
+                            continue;
+                        };
+                        let color: Color = entry.get_color();
+                        let start_c: usize = c;
+                        c += 1;
+                        while c < max_c {
+                            let next_tid: u16 = cells[row_off + c];
+                            if next_tid == 0 {
+                                break;
+                            }
+                            let same_color: bool = palette
+                                .get(next_tid as usize)
+                                .is_some_and(|e: &TilePaletteEntry| e.get_color() == color);
+                            if !same_color {
+                                break;
+                            }
+                            c += 1;
+                        }
+                        runs.push(TileRunBatch::new(start_c, r, c - start_c, color));
+                    }
+                }
+                if !runs.is_empty() {
+                    cached_chunks.push(TileMapChunkBatch {
+                        chunk_col: cc,
+                        chunk_row: cr,
+                        min_col: min_c,
+                        max_col: max_c,
+                        min_row: min_r,
+                        max_row: max_r,
+                        runs,
+                    });
+                }
+            }
+        }
+        *built_revision = rev;
     }
 
     /// Reads the tile identifier at `(col, row)`, returning `0` when out of bounds.
@@ -125,13 +242,13 @@ impl TileMap {
     }
 }
 
-/// Frame slicing helpers for `SpriteSheet`.
+/// Frame slicing and zero-copy `Arc<[u8]>` pixel access helpers for `SpriteSheet`.
 impl SpriteSheet {
     /// Creates a `SpriteSheet` over `texture` with fixed `(frame_width, frame_height)` cells.
     ///
     /// # Arguments
     ///
-    /// - `ImageBuffer` - Backing RGBA8 sprite atlas image.
+    /// - `ImageBuffer` - Backing zero-copy `Arc<[u8]>` RGBA8 sprite atlas image.
     /// - `u32` - Width of each frame in pixels.
     /// - `u32` - Height of each frame in pixels.
     ///
@@ -149,6 +266,20 @@ impl SpriteSheet {
             frame_height: fh,
             columns: cols,
         }
+    }
+
+    /// Returns a zero-copy reference to the backing `Arc<[u8]>` sprite sheet pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Sprite sheet reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Arc<[u8]>` - Shared immutable RGBA8 sprite sheet pixel slice.
+    #[must_use]
+    pub fn shared_pixels(&self) -> &Arc<[u8]> {
+        self.get_texture().pixels_arc()
     }
 
     /// Computes the source pixel sub-rectangle for frame index `frame_index`.

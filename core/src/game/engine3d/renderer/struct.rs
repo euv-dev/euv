@@ -1,5 +1,14 @@
 use super::*;
 
+/// Cache-line-isolated `AtomicUsize` preventing false sharing on 128-byte Apple Silicon and 64-byte x86 cache lines.
+#[cfg(not(target_arch = "wasm32"))]
+#[repr(align(128))]
+#[derive(Debug, Default)]
+pub(crate) struct AlignedAtomicUsize {
+    /// Underlying atomic word occupying its own 128-byte cache line.
+    pub(crate) value: AtomicUsize,
+}
+
 /// Per-worker atomic wakeup epoch and condition variable slot eliminating shared-mutex contention and cache-line false sharing in `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 #[repr(align(128))]
@@ -17,6 +26,7 @@ pub(crate) struct Engine3dWorkerSlot {
 
 /// Shared lock-free dispatch state coordinating caller and persistent 3D background workers.
 #[cfg(not(target_arch = "wasm32"))]
+#[repr(align(128))]
 #[derive(Debug)]
 pub(crate) struct Engine3dPoolShared {
     /// Raw pointer address of the caller-pinned `Engine3dJob` (`0` when idle).
@@ -24,7 +34,7 @@ pub(crate) struct Engine3dPoolShared {
     /// Number of background workers woken for the active dispatch.
     pub(crate) active_workers: AtomicUsize,
     /// Non-zero while the calling thread is parked waiting for workers to complete.
-    pub(crate) caller_parked: AtomicUsize,
+    pub(crate) caller_parked: AlignedAtomicUsize,
     /// Caller sleep mutex paired with `wake_caller`.
     pub(crate) caller_lock: Mutex<()>,
     /// Condition variable waking the calling thread once all active workers finish.
@@ -33,12 +43,13 @@ pub(crate) struct Engine3dPoolShared {
     pub(crate) slots: Vec<Engine3dWorkerSlot>,
 }
 
-/// Active work-stealing range job executed synchronously across caller and persistent 3D worker threads.
+/// Active work-stealing range job executed synchronously across caller and persistent 3D worker threads with 128-byte isolated atomics.
 #[cfg(not(target_arch = "wasm32"))]
+#[repr(align(128))]
 #[derive(Debug)]
 pub(crate) struct Engine3dJob {
     /// Type-erased chunk execution trampoline.
-    pub(crate) trampoline: Engine3dChunkFn,
+    pub(crate) trampoline: fn(usize, usize, usize),
     /// Caller-pinned closure reference encoded as `usize`.
     pub(crate) ctx_ptr: usize,
     /// Total logical items across all chunks.
@@ -47,10 +58,10 @@ pub(crate) struct Engine3dJob {
     pub(crate) chunk_size: usize,
     /// Total chunks to claim (`total_items.div_ceil(chunk_size)`).
     pub(crate) total_chunks: usize,
-    /// Atomic cursor of the next unclaimed chunk index.
-    pub(crate) next_chunk: AtomicUsize,
-    /// Atomic count of background workers finished observing this epoch.
-    pub(crate) workers_done: AtomicUsize,
+    /// Cache-line-isolated atomic cursor of the next unclaimed chunk index.
+    pub(crate) next_chunk: AlignedAtomicUsize,
+    /// Cache-line-isolated atomic count of background workers finished observing this epoch.
+    pub(crate) workers_done: AlignedAtomicUsize,
 }
 
 /// Persistent warm thread pool eliminating per-frame OS thread spawns in `Renderer3D`.
@@ -103,7 +114,7 @@ pub struct RenderStats3D {
     pub(crate) meshlets_culled: usize,
 }
 
-/// Precomputed screen-space triangle rasterization setup record for parallel band G-Buffer rasterization.
+/// Precomputed screen-space triangle rasterization setup record for parallel tiled G-Buffer rasterization.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RasterTri2D {
     /// Inclusive clamped top scanline index.
@@ -161,35 +172,306 @@ pub(crate) struct GShadeTri {
     pub(crate) surface_detail: SurfaceDetailMode,
 }
 
-/// Coarse deferred ray-tracing probe storing soft shadow, multi-bounce reflection, colored Lumen GI, and bilateral edge metadata.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RtProbeSample {
-    /// Sun visibility factor (`1.0` lit, `0.22` shadowed).
-    pub(crate) shadow: f32,
+/// Structure-of-Arrays coarse deferred ray-tracing probe grid enabling contiguous SIMD bilateral denoise and upsampling.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RtProbeGridSoa {
+    /// Sun visibility factor per probe (`1.0` lit, `0.22` shadowed).
+    pub(crate) shadow: Vec<f32>,
     /// Traced reflection linear red radiance.
-    pub(crate) refl_r: f32,
+    pub(crate) refl_r: Vec<f32>,
     /// Traced reflection linear green radiance.
-    pub(crate) refl_g: f32,
+    pub(crate) refl_g: Vec<f32>,
     /// Traced reflection linear blue radiance.
-    pub(crate) refl_b: f32,
-    /// Colored indirect Lumen GI bounce linear radiance (red).
-    pub(crate) gi_r: f32,
-    /// Colored indirect Lumen GI bounce linear radiance (green).
-    pub(crate) gi_g: f32,
-    /// Colored indirect Lumen GI bounce linear radiance (blue).
-    pub(crate) gi_b: f32,
+    pub(crate) refl_b: Vec<f32>,
+    /// Colored indirect Lumen GI bounce red radiance.
+    pub(crate) gi_r: Vec<f32>,
+    /// Colored indirect Lumen GI bounce green radiance.
+    pub(crate) gi_g: Vec<f32>,
+    /// Colored indirect Lumen GI bounce blue radiance.
+    pub(crate) gi_b: Vec<f32>,
     /// Ambient occlusion factor in `[0.42, 1.0]`.
-    pub(crate) ao: f32,
+    pub(crate) ao: Vec<f32>,
     /// Camera-space linear depth at probe center.
-    pub(crate) depth: f32,
+    pub(crate) depth: Vec<f32>,
     /// Surface normal X for bilateral edge stopping.
-    pub(crate) nx: f32,
+    pub(crate) nx: Vec<f32>,
     /// Surface normal Y for bilateral edge stopping.
-    pub(crate) ny: f32,
+    pub(crate) ny: Vec<f32>,
     /// Surface normal Z for bilateral edge stopping.
-    pub(crate) nz: f32,
+    pub(crate) nz: Vec<f32>,
     /// Non-zero when this probe sits on valid scene geometry.
-    pub(crate) valid: u8,
+    pub(crate) valid: Vec<u8>,
+}
+
+/// Fixed-capacity L1-stack single-row SoA probe buffer (`gw <= 256`) enabling zero-allocation streaming bilateral denoising inside `shade_deferred_band`.
+#[derive(Clone, Debug)]
+pub(crate) struct RtProbeRowStack {
+    /// Sun visibility factor across one probe row.
+    pub(crate) shadow: [f32; 256],
+    /// Reflection linear red radiance across one probe row.
+    pub(crate) refl_r: [f32; 256],
+    /// Reflection linear green radiance across one probe row.
+    pub(crate) refl_g: [f32; 256],
+    /// Reflection linear blue radiance across one probe row.
+    pub(crate) refl_b: [f32; 256],
+    /// Colored Lumen GI red radiance across one probe row.
+    pub(crate) gi_r: [f32; 256],
+    /// Colored Lumen GI green radiance across one probe row.
+    pub(crate) gi_g: [f32; 256],
+    /// Colored Lumen GI blue radiance across one probe row.
+    pub(crate) gi_b: [f32; 256],
+    /// Ambient occlusion factor across one probe row.
+    pub(crate) ao: [f32; 256],
+    /// Linear probe depth across one probe row.
+    pub(crate) depth: [f32; 256],
+    /// Surface normal X across one probe row.
+    pub(crate) nx: [f32; 256],
+    /// Surface normal Y across one probe row.
+    pub(crate) ny: [f32; 256],
+    /// Surface normal Z across one probe row.
+    pub(crate) nz: [f32; 256],
+    /// Validity flags (`0` sky, `1` geometry) across one probe row.
+    pub(crate) valid: [u8; 256],
+}
+
+/// Per-thread persistent L1-hot 2-row probe denoise scratch avoiding 25 KB per-band stack zero-initialization and reusing denoised boundary rows across contiguous chunks.
+#[derive(Clone, Debug)]
+pub(crate) struct RtProbeRowScratch {
+    /// Monotonic frame generation tag invalidating cached rows across frames.
+    pub(crate) frame_gen: u64,
+    /// Probe row index cached in `buf_a` (`usize::MAX` if invalid).
+    pub(crate) cached_gy_a: usize,
+    /// Probe row index cached in `buf_b` (`usize::MAX` if invalid).
+    pub(crate) cached_gy_b: usize,
+    /// First L1-hot denoised probe row buffer.
+    pub(crate) buf_a: RtProbeRowStack,
+    /// Second L1-hot denoised probe row buffer.
+    pub(crate) buf_b: RtProbeRowStack,
+}
+
+/// Zero-copy borrowed view over one contiguous row of SoA RT probes (stack-denoised or wide pre-denoised).
+#[derive(Clone, Copy)]
+pub(crate) struct RtProbeRowView<'a> {
+    /// Sun visibility slice for this row.
+    pub(crate) shadow: &'a [f32],
+    /// Reflection red slice.
+    pub(crate) refl_r: &'a [f32],
+    /// Reflection green slice.
+    pub(crate) refl_g: &'a [f32],
+    /// Reflection blue slice.
+    pub(crate) refl_b: &'a [f32],
+    /// Lumen GI red slice.
+    pub(crate) gi_r: &'a [f32],
+    /// Lumen GI green slice.
+    pub(crate) gi_g: &'a [f32],
+    /// Lumen GI blue slice.
+    pub(crate) gi_b: &'a [f32],
+    /// Ambient occlusion slice.
+    pub(crate) ao: &'a [f32],
+    /// Linear depth slice.
+    pub(crate) depth: &'a [f32],
+    /// Normal X slice.
+    pub(crate) nx: &'a [f32],
+    /// Normal Y slice.
+    pub(crate) ny: &'a [f32],
+    /// Normal Z slice.
+    pub(crate) nz: &'a [f32],
+    /// Validity flags slice.
+    pub(crate) valid: &'a [u8],
+}
+
+/// 16-byte-aligned 2x2 bilinear probe cell packed into 4-lane SIMD arrays and cached across consecutive horizontal pixels sharing `(gx0, gx1, tid)`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub(crate) struct CachedProbeCell {
+    /// Four corner linear depths `[p00, p10, p01, p11]`.
+    pub(crate) depth: [f32; 4],
+    /// Four corner sun visibility factors.
+    pub(crate) shadow: [f32; 4],
+    /// Four corner reflection linear red samples.
+    pub(crate) refl_r: [f32; 4],
+    /// Four corner reflection linear green samples.
+    pub(crate) refl_g: [f32; 4],
+    /// Four corner reflection linear blue samples.
+    pub(crate) refl_b: [f32; 4],
+    /// Four corner GI linear red samples.
+    pub(crate) gi_r: [f32; 4],
+    /// Four corner GI linear green samples.
+    pub(crate) gi_g: [f32; 4],
+    /// Four corner GI linear blue samples.
+    pub(crate) gi_b: [f32; 4],
+    /// Four corner ambient occlusion samples.
+    pub(crate) ao: [f32; 4],
+    /// Four corner bilateral depth tolerance scale (`0.58` high-agreement, `0.20` low-agreement).
+    pub(crate) tol_scale: [f32; 4],
+    /// Four corner bilateral depth tolerance bias (`2.4` high-agreement, `0.75` low-agreement).
+    pub(crate) tol_bias: [f32; 4],
+    /// Four corner SIMD validity bitmasks (`0xFFFF_FFFF` when corner passes normal test, else `0`).
+    pub(crate) valid_u32: [u32; 4],
+    /// Compact 4-bit corner validity mask (`0` triggers immediate edge fallback).
+    pub(crate) vmask: u8,
+}
+
+/// 16-byte-aligned 32-pixel L1-hot Structure-of-Arrays run scratch decoupling probe bilateral upsampling from zero-spill specialized PBR shading kernels.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub(crate) struct RunScratch32 {
+    /// Linear camera depth for up to 32 contiguous pixels of one triangle.
+    pub(crate) depths: [f32; 32],
+    /// Interpolated sun shadow factor for up to 32 pixels.
+    pub(crate) shadow: [f32; 32],
+    /// Interpolated reflection linear red for up to 32 pixels.
+    pub(crate) refl_r: [f32; 32],
+    /// Interpolated reflection linear green for up to 32 pixels.
+    pub(crate) refl_g: [f32; 32],
+    /// Interpolated reflection linear blue for up to 32 pixels.
+    pub(crate) refl_b: [f32; 32],
+    /// Interpolated Lumen GI linear red for up to 32 pixels.
+    pub(crate) gi_r: [f32; 32],
+    /// Interpolated Lumen GI linear green for up to 32 pixels.
+    pub(crate) gi_g: [f32; 32],
+    /// Interpolated Lumen GI linear blue for up to 32 pixels.
+    pub(crate) gi_b: [f32; 32],
+    /// Interpolated ambient occlusion for up to 32 pixels.
+    pub(crate) ao: [f32; 32],
+}
+
+/// Writable 4-pixel scanline slice targets and optional quarter-res HDR bloom slot for `shade_span_4x_specialized`.
+pub(crate) struct SpanShadeOut<'a> {
+    /// 16-byte RGBA8 destination span.
+    pub(crate) rgba: &'a mut [u8],
+    /// 4-byte Rec.601 luma destination span.
+    pub(crate) luma: &'a mut [u8],
+    /// Optional `(lane_index, bloom_cell)` HDR excess radiance slot.
+    pub(crate) bloom: Option<(usize, &'a mut [f32; 4])>,
+}
+
+/// Writable full-scanline color, luma, and quarter-res bloom buffers passed to 32-pixel run shaders.
+pub(crate) struct RunRowOut<'a> {
+    /// Full scanline RGBA8 output slice.
+    pub(crate) color: &'a mut [u8],
+    /// Full scanline Rec.601 luma output slice.
+    pub(crate) luma: &'a mut [u8],
+    /// Whether bloom extraction is active on this scanline (`(py & 3) == 0`).
+    pub(crate) write_bloom: bool,
+    /// Starting index of this scanline's bloom row inside `bloom_band`.
+    pub(crate) bloom_off: usize,
+    /// Writable quarter-resolution HDR bloom band slice.
+    pub(crate) bloom_band: &'a mut [[f32; 4]],
+}
+
+/// Shared read-only probe rows and horizontal bilinear stepping context for `upsample_run_probes_32` and `shade_tri_run_4x`.
+#[derive(Clone, Copy)]
+pub(crate) struct ProbeBandCtx<'a> {
+    /// Top denoised probe row view `gy0`.
+    pub(crate) r0: &'a RtProbeRowView<'a>,
+    /// Bottom denoised probe row view `gy1`.
+    pub(crate) r1: &'a RtProbeRowView<'a>,
+    /// Vertical bilinear weight for `r0`.
+    pub(crate) wy0: f32,
+    /// Vertical bilinear weight for `r1`.
+    pub(crate) wy1: f32,
+    /// Maximum valid coarse probe column index `gw - 1`.
+    pub(crate) gw_max: usize,
+    /// Doubled integer probe stride `rt_step * 2`.
+    pub(crate) step2_i32: i32,
+    /// Precomputed fractional horizontal lookup table indexed by `sub_x`.
+    pub(crate) fx_lut: &'a [f32; 16],
+}
+
+/// Raw writable base addresses for lock-free disjoint-tile writes into `RtProbeGridSoa`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RtProbeGridMutPtrs {
+    /// Base pointer for `shadow`.
+    pub(crate) shadow: usize,
+    /// Base pointer for `refl_r`.
+    pub(crate) refl_r: usize,
+    /// Base pointer for `refl_g`.
+    pub(crate) refl_g: usize,
+    /// Base pointer for `refl_b`.
+    pub(crate) refl_b: usize,
+    /// Base pointer for `gi_r`.
+    pub(crate) gi_r: usize,
+    /// Base pointer for `gi_g`.
+    pub(crate) gi_g: usize,
+    /// Base pointer for `gi_b`.
+    pub(crate) gi_b: usize,
+    /// Base pointer for `ao`.
+    pub(crate) ao: usize,
+    /// Base pointer for `depth`.
+    pub(crate) depth: usize,
+    /// Base pointer for `nx`.
+    pub(crate) nx: usize,
+    /// Base pointer for `ny`.
+    pub(crate) ny: usize,
+    /// Base pointer for `nz`.
+    pub(crate) nz: usize,
+    /// Base pointer for `valid`.
+    pub(crate) valid: usize,
+}
+
+/// Shared read-only inputs for fused Barrier 1 tiled rasterization and L1-hot coherent 2x2 probe packet tracing.
+pub(crate) struct TileRasterProbeInputs<'a> {
+    /// Screen-space triangle setup records.
+    pub(crate) raster_tris: &'a [RasterTri2D],
+    /// Flat CSR prefix offsets per tile (`len == total_tiles + 1`).
+    pub(crate) tile_offsets: &'a [u32],
+    /// Binned triangle indices into `raster_tris`.
+    pub(crate) tile_tri_indices: &'a [u32],
+    /// Precomputed GGX triangle shading records.
+    pub(crate) shaded_tris: &'a [GShadeTri],
+    /// Static world BVH4/BVH8 acceleration structure.
+    pub(crate) static_bvh: &'a Bvh3D,
+    /// Active object-space dynamic raytracing instances.
+    pub(crate) dyn_instances: &'a [DynamicRayInstance],
+    /// Local-space BVH4/BVH8 cache indexed by `mesh_id`.
+    pub(crate) local_bvhs: &'a [Option<Bvh3D>],
+    /// Atomic visible-triangle bitset updated when triangles survive depth testing.
+    pub(crate) visible_tri_bits: &'a [AtomicU64],
+    /// Tile edge dimension in pixels (`<= 64`, multiple of `rt_step` when RT active).
+    pub(crate) tile_px: usize,
+    /// Number of tiles horizontally.
+    pub(crate) tiles_x: usize,
+}
+
+/// Shared read-only inputs for fused Barrier 2 streaming bilateral denoise and vectorized deferred PBR shading.
+pub(crate) struct ShadeBandInputs<'a> {
+    /// Reverse-Z `1/w` depth buffer.
+    pub(crate) depth_buf: &'a [f32],
+    /// Deferred G-Buffer triangle IDs.
+    pub(crate) g_tri_idx: &'a [u32],
+    /// Precomputed GGX triangle shading records.
+    pub(crate) shaded_tris: &'a [GShadeTri],
+    /// Raw coarse RT probe SoA grid written by Barrier 1.
+    pub(crate) raw_probes: &'a RtProbeGridSoa,
+    /// Optional pre-denoised full probe grid used only when `gw > 256` (e.g. 4K viewports).
+    pub(crate) wide_denoised_probes: &'a RtProbeGridSoa,
+    /// Whether bilateral 3x3 probe denoising is active during row streaming (`gw <= 256`).
+    pub(crate) denoise_probes: bool,
+    /// Static world BVH4/BVH8 acceleration structure.
+    pub(crate) static_bvh: &'a Bvh3D,
+    /// Active object-space dynamic raytracing instances.
+    pub(crate) dyn_instances: &'a [DynamicRayInstance],
+    /// Local-space BVH4/BVH8 cache indexed by `mesh_id`.
+    pub(crate) local_bvhs: &'a [Option<Bvh3D>],
+    /// Atomic bitset marking quarter-resolution bloom rows that received non-zero HDR radiance (`576` bits -> `bh <= 576`).
+    pub(crate) bloom_row_bits: &'a [AtomicU64; 9],
+}
+
+/// Shared read-only inputs for Barrier 3 vectorized FXAA/MLAA/TAA and bilinear HDR bloom compositing.
+pub(crate) struct PostProcessInputs<'a> {
+    /// Tone-mapped RGBA8 intermediate framebuffer.
+    pub(crate) color_src: &'a [u8],
+    /// Rec.601 luma buffer populated during deferred shading.
+    pub(crate) luma: &'a [u8],
+    /// Deferred G-Buffer triangle IDs for geometry-aware AA edge detection.
+    pub(crate) g_tri_idx: &'a [u32],
+    /// Blurred quarter-resolution HDR bloom buffer (`[r, g, b, 0]`).
+    pub(crate) bloom: &'a [[f32; 4]],
+    /// Active bloom tile mask (`1` where bloom contributes `>= 1` RGB LSB).
+    pub(crate) bloom_tile_active: &'a [u8],
+    /// Previous frame RGBA8 TAA temporal history buffer.
+    pub(crate) taa_history: &'a [u8],
 }
 
 /// Immutable per-frame camera, lighting, volumetric, and ray-tracing configuration shared across worker threads.
@@ -224,7 +506,7 @@ pub(crate) struct DeferredFrameCtx {
     /// Precomputed safe reciprocal sun direction for fast shadow BVH traversal.
     pub(crate) inv_sun_dir: Vec3,
     /// Precomputed 2x2 soft-shadow jittered `(dir, inv_dir)` ray table hoisted once per frame.
-    pub(crate) soft_shadow_rays: GiRayQuad,
+    pub(crate) soft_shadow_rays: [(Vec3, Vec3); 4],
     /// Active ray-tracing quality tier.
     pub(crate) rt_mode: RayTracingMode,
     /// Maximum reflection/GI bounce depth (`0..=3`).
@@ -237,9 +519,11 @@ pub(crate) struct DeferredFrameCtx {
     pub(crate) exposure_scale: f32,
     /// Whether quarter-res emissive/specular bloom extraction is active.
     pub(crate) bloom_on: bool,
+    /// Monotonic frame generation tag for per-thread probe denoise scratch cache invalidation.
+    pub(crate) probe_frame_gen: u64,
 }
 
-/// Zero-allocation UE5-class Deferred GGX PBR + Persistent Multi-Core SAH BVH + Lumen GI + Bloom + Morphological AA/TAA 3D renderer.
+/// Zero-allocation UE5-class Deferred GGX PBR + Persistent Multi-Core SIMD BVH4/BVH8 + Lumen GI + Bloom + Morphological AA/TAA 3D renderer.
 #[derive(Clone, Data, Debug, Default)]
 pub struct Renderer3D {
     /// Pre-allocated RGBA8 tone-mapped intermediate pixel buffer.
@@ -263,36 +547,31 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) shaded_tris: Vec<GShadeTri>,
-    /// Per-triangle precomputed 2x2 Lumen GI/AO `(dir, inv_dir)` ray table hoisted once per frame.
-    #[get(skip)]
-    #[get_mut(skip)]
-    #[set(skip)]
-    pub(crate) gi_rays_scratch: Vec<GiRayQuad>,
     /// Persistent reusable RGBA8 final output buffer eliminating per-frame allocations in `render_world_rgba`.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) rgba_scratch: Vec<u8>,
-    /// Coarse coherent ray-tracing probe grid.
+    /// Structure-of-Arrays coarse coherent ray-tracing probe grid.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) rt_probes: Vec<RtProbeSample>,
-    /// Bilaterally denoised coarse Lumen GI and soft-shadow probe grid.
+    pub(crate) rt_probes: RtProbeGridSoa,
+    /// Fallback full-grid denoised SoA probe buffer used only when `gw > 256` (4K+).
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) rt_probes_denoised: Vec<RtProbeSample>,
-    /// Quarter-res HDR bloom extraction and vertical blur buffer.
+    pub(crate) rt_probes_wide_denoised: RtProbeGridSoa,
+    /// Quarter-res 16-byte-aligned HDR bloom extraction and vertical blur buffer.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) bloom_a: Vec<[f32; 3]>,
-    /// Quarter-res HDR bloom horizontal blur scratch buffer.
+    pub(crate) bloom_a: Vec<[f32; 4]>,
+    /// Quarter-res 16-byte-aligned HDR bloom horizontal blur scratch buffer.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) bloom_b: Vec<[f32; 3]>,
+    pub(crate) bloom_b: Vec<[f32; 4]>,
     /// Quarter-res active-bloom tile mask (`1` when any bilinear corner contributes `>= 1` RGB LSB) skipping dark tiles in post-processing.
     #[get(skip)]
     #[get_mut(skip)]
@@ -323,11 +602,36 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) saved_objs_scratch: Vec<(usize, Transform3D, Aabb3D)>,
-    /// Reusable screen-space triangle setup list for parallel horizontal band rasterization.
+    /// Reusable screen-space triangle setup list for parallel tiled rasterization.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) raster_tris_scratch: Vec<RasterTri2D>,
+    /// Reusable per-tile triangle count array for flat CSR binning.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) tile_counts_scratch: Vec<u32>,
+    /// Reusable flat CSR prefix-sum offset array (`total_tiles + 1`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) tile_offsets_scratch: Vec<u32>,
+    /// Reusable per-tile insertion cursor array for flat CSR binning.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) tile_cursors_scratch: Vec<u32>,
+    /// Reusable flat array of binned triangle indices across all screen tiles.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) tile_tri_indices_scratch: Vec<u32>,
+    /// Optional shared-device GPU composite target for zero-readback single-pass UI+3D compositing.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gpu_target: GpuCompositeTarget,
     /// Whether `aa_buffer` holds a valid previous frame compatible with temporal anti-aliasing.
     #[get(skip)]
     #[get_mut(skip)]

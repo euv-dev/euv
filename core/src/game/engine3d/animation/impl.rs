@@ -61,7 +61,7 @@ impl JointTrack3D {
         }
     }
 
-    /// Samples this track at `time_secs`, linearly interpolating between neighboring keyframes.
+    /// Samples this track at `time_secs` via O(log K) binary search, linearly interpolating between neighboring keyframes.
     ///
     /// # Arguments
     ///
@@ -85,16 +85,13 @@ impl JointTrack3D {
         if time_secs >= last.get_time_secs() {
             return last.get_transform();
         }
-        for i in 0..(keys.len() - 1) {
-            let k0: Keyframe3D = keys[i];
-            let k1: Keyframe3D = keys[i + 1];
-            if time_secs <= k1.get_time_secs() {
-                let span: f32 = (k1.get_time_secs() - k0.get_time_secs()).max(1e-5);
-                let alpha: f32 = ((time_secs - k0.get_time_secs()) / span).clamp(0.0, 1.0);
-                return k0.get_transform().lerp(k1.get_transform(), alpha);
-            }
-        }
-        last.get_transform()
+        let hi: usize = keys.partition_point(|k: &Keyframe3D| k.get_time_secs() <= time_secs);
+        let idx1: usize = hi.clamp(1, keys.len() - 1);
+        let k0: Keyframe3D = keys[idx1 - 1];
+        let k1: Keyframe3D = keys[idx1];
+        let span: f32 = (k1.get_time_secs() - k0.get_time_secs()).max(1e-5);
+        let alpha: f32 = ((time_secs - k0.get_time_secs()) / span).clamp(0.0, 1.0);
+        k0.get_transform().lerp(k1.get_transform(), alpha)
     }
 }
 
@@ -151,7 +148,7 @@ impl AnimationClip3D {
     pub fn normalize_time(&self, time_secs: f32) -> f32 {
         let dur: f32 = self.get_duration_secs().max(1e-4);
         if self.get_looping() {
-            time_secs.rem_euclid(dur)
+            time_secs - (time_secs / dur).floor() * dur
         } else {
             time_secs.clamp(0.0, dur)
         }
@@ -184,6 +181,39 @@ impl SkeletonRig3D {
         idx
     }
 
+    /// Samples normalized local joint transforms at `time_secs` for `clip` into an existing `SkeletonPoseSnapshot` with zero allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Skeleton rig reference.
+    /// - `&AnimationClip3D` - Active animation clip.
+    /// - `f32` - Playback timestamp in seconds.
+    /// - `bool` - Whether this sample represents a discontinuous animation cut.
+    /// - `&mut SkeletonPoseSnapshot` - Reusable destination pose snapshot overwritten in place.
+    pub fn sample_pose_snapshot_into(
+        &self,
+        clip: &AnimationClip3D,
+        time_secs: f32,
+        cut: bool,
+        out: &mut SkeletonPoseSnapshot,
+    ) {
+        let t: f32 = clip.normalize_time(time_secs);
+        let joints: &[SkeletonJoint3D] = self.get_joints().as_slice();
+        let locals: &mut Vec<Transform3D> = out.get_mut_joint_transforms();
+        locals.clear();
+        locals.reserve(joints.len());
+        for joint in joints.iter() {
+            locals.push(joint.get_rest_transform());
+        }
+        for track in clip.get_tracks().iter() {
+            let j: usize = track.get_joint_index();
+            if j < locals.len() {
+                locals[j] = track.sample(t, locals[j]);
+            }
+        }
+        out.set_cut(cut);
+    }
+
     /// Samples normalized local joint transforms at `time_secs` for `clip` into a `SkeletonPoseSnapshot`.
     ///
     /// # Arguments
@@ -203,21 +233,41 @@ impl SkeletonRig3D {
         time_secs: f32,
         cut: bool,
     ) -> SkeletonPoseSnapshot {
-        let t: f32 = clip.normalize_time(time_secs);
+        let mut out: SkeletonPoseSnapshot = SkeletonPoseSnapshot::default();
+        self.sample_pose_snapshot_into(clip, time_secs, cut, &mut out);
+        out
+    }
+
+    /// Evaluates hierarchical world-space `Mat4` joint palettes from `pose` into a reusable caller buffer with zero allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Skeleton rig reference.
+    /// - `&SkeletonPoseSnapshot` - Local joint pose snapshot.
+    /// - `Transform3D` - Root world transform of the animated actor.
+    /// - `&mut Vec<Mat4>` - Reusable output palette buffer cleared and populated in place.
+    pub fn evaluate_world_matrices_into(
+        &self,
+        pose: &SkeletonPoseSnapshot,
+        root_world: Transform3D,
+        out: &mut Vec<Mat4>,
+    ) {
         let joints: &[SkeletonJoint3D] = self.get_joints().as_slice();
-        let mut locals: Vec<Transform3D> = joints
-            .iter()
-            .map(SkeletonJoint3D::get_rest_transform)
-            .collect();
-        for track in clip.get_tracks().iter() {
-            let j: usize = track.get_joint_index();
-            if j < locals.len() {
-                locals[j] = track.sample(t, locals[j]);
-            }
-        }
-        SkeletonPoseSnapshot {
-            joint_transforms: locals,
-            cut,
+        let locals: &[Transform3D] = pose.get_joint_transforms().as_slice();
+        let root_m: Mat4 = root_world.to_mat4();
+        out.clear();
+        out.reserve(joints.len());
+        for (idx, joint) in joints.iter().enumerate() {
+            let local_tr: Transform3D = locals
+                .get(idx)
+                .copied()
+                .unwrap_or_else(|| joint.get_rest_transform());
+            let local_m: Mat4 = local_tr.to_mat4();
+            let parent_m: Mat4 = match joint.parent_index() {
+                Some(p) if p < out.len() => out[p],
+                _ => root_m,
+            };
+            out.push(parent_m.mul(local_m));
         }
     }
 
@@ -238,23 +288,31 @@ impl SkeletonRig3D {
         pose: &SkeletonPoseSnapshot,
         root_world: Transform3D,
     ) -> Vec<Mat4> {
-        let joints: &[SkeletonJoint3D] = self.get_joints().as_slice();
-        let locals: &[Transform3D] = pose.get_joint_transforms().as_slice();
-        let root_m: Mat4 = root_world.to_mat4();
-        let mut world: Vec<Mat4> = Vec::with_capacity(joints.len());
-        for (idx, joint) in joints.iter().enumerate() {
-            let local_tr: Transform3D = locals
-                .get(idx)
-                .copied()
-                .unwrap_or_else(|| joint.get_rest_transform());
-            let local_m: Mat4 = local_tr.to_mat4();
-            let parent_m: Mat4 = match joint.parent_index() {
-                Some(p) if p < world.len() => world[p],
-                _ => root_m,
-            };
-            world.push(parent_m.mul(local_m));
-        }
+        let mut world: Vec<Mat4> = Vec::with_capacity(self.get_joints().len());
+        self.evaluate_world_matrices_into(pose, root_world, &mut world);
         world
+    }
+
+    /// Samples `clip` at `time_secs` and writes world-space `Mat4` joint palettes into reusable scratch buffers with zero allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Skeleton rig reference.
+    /// - `&AnimationClip3D` - Active animation clip.
+    /// - `f32` - Playback timestamp in seconds.
+    /// - `Transform3D` - Root world transform of the animated actor.
+    /// - `&mut SkeletonPoseSnapshot` - Reusable local pose scratch buffer.
+    /// - `&mut Vec<Mat4>` - Reusable world-matrix output buffer.
+    pub fn sample_world_matrices_into(
+        &self,
+        clip: &AnimationClip3D,
+        time_secs: f32,
+        root_world: Transform3D,
+        pose_scratch: &mut SkeletonPoseSnapshot,
+        out_matrices: &mut Vec<Mat4>,
+    ) {
+        self.sample_pose_snapshot_into(clip, time_secs, false, pose_scratch);
+        self.evaluate_world_matrices_into(pose_scratch, root_world, out_matrices);
     }
 
     /// Evaluates hierarchical world-space `Mat4` joint palettes at `time_secs` for `clip`.

@@ -118,6 +118,23 @@ pub struct DirectionalLight3D {
     pub(crate) time_of_day: f32,
 }
 
+/// Object-space raytracing instance descriptor enabling exact interpolated dynamic shadows and reflections with zero BVH rebuilds per VSync.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DynamicRayInstance {
+    /// Owning scene object index in `World3D::objects`.
+    pub(crate) obj_idx: usize,
+    /// Registered mesh index referencing `World3D::mesh_local_bvhs`.
+    pub(crate) mesh_id: usize,
+    /// World-space AABB for O(1) miss rejection before transforming rays into object space.
+    pub(crate) world_bounds: Aabb3D,
+    /// Exact analytical inverse model matrix (`S^-1 * R^T * T^-1`) mapping world rays to local space.
+    pub(crate) inv_model: Mat4,
+    /// Inverse-transpose 3x3 normal basis mapping local hit normals back to world space.
+    pub(crate) normal_basis: [Vec3; 3],
+    /// Surface PBR material override for this instance.
+    pub(crate) material: PbrMaterial,
+}
+
 /// Complete open-world 3D scene graph with mesh instancing library, chunk streaming, and BVH acceleration.
 #[derive(Clone, Data, Debug)]
 pub struct World3D {
@@ -135,6 +152,16 @@ pub struct World3D {
     pub(crate) bvh: Bvh3D,
     /// Separate flat BVH over moving/dynamic ray-trace casters supporting O(N) incremental bottom-up refits.
     pub(crate) dynamic_bvh: Bvh3D,
+    /// Lazily constructed local-space BVH4/BVH8 cache indexed by `mesh_id` for zero-rebuild object-space dynamic raytracing.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) mesh_local_bvhs: Vec<Option<Bvh3D>>,
+    /// Active object-space dynamic raytracing instances updated via inverse interpolated `Mat4` without BVH rebuilds.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dynamic_instances: Vec<DynamicRayInstance>,
     /// Dirty flag triggering static BVH rebuild when static casters are added or modified.
     #[get(type(copy))]
     pub(crate) bvh_dirty: bool,

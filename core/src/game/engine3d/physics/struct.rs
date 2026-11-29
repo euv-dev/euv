@@ -40,7 +40,7 @@ pub struct RayHitPhysics3D {
     pub(crate) point: Vec3,
 }
 
-/// Deterministic 3D rigid-body physics world with gravity, ground plane, impulse resolution, and raycasting.
+/// Deterministic 3D rigid-body physics world with gravity, ground plane, spatial-hash broadphase, impulse resolution, and raycasting.
 #[derive(Clone, Data, Debug)]
 pub struct PhysicsWorld3D {
     /// Uniform gravitational acceleration vector (defaults to `(0.0, -9.81, 0.0)`).
@@ -51,4 +51,29 @@ pub struct PhysicsWorld3D {
     pub(crate) ground_y: f32,
     /// Simulated 3D rigid bodies.
     pub(crate) bodies: Vec<RigidBody3D>,
+    /// Reusable fixed-bucket spatial hash heads (`u32::MAX` = empty bucket) for O(N) 3D broadphase.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hash_heads: Vec<u32>,
+    /// Reusable linked-list next indices for entries inserted into `hash_heads`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hash_next: Vec<u32>,
+    /// Reusable body index payload per hash-grid entry.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hash_body: Vec<u32>,
+    /// Indices of buckets touched during the current step so clearing touches only occupied slots.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) touched_buckets: Vec<usize>,
+    /// Reusable deduplicated candidate pair buffer `(i, j)` with `i < j`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pair_scratch: Vec<(usize, usize)>,
 }

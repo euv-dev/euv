@@ -284,7 +284,7 @@ impl EntityRecord {
     }
 }
 
-/// Entity spawning, recycling, querying, and lifetime ticking for `GameWorld`.
+/// Entity spawning, recycling, Structure-of-Arrays synchronization, querying, and lifetime ticking for `GameWorld`.
 impl GameWorld {
     /// Allocates a `GameWorld` pre-sized for `capacity` entities with zero initial allocations during play.
     ///
@@ -299,9 +299,78 @@ impl GameWorld {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             entities: Vec::with_capacity(capacity),
+            transforms: Vec::with_capacity(capacity),
+            velocities: Vec::with_capacity(capacity),
+            cold_meta: Vec::with_capacity(capacity),
             free_list: Vec::with_capacity(capacity / 4),
             live_count: 0,
             tick: 0,
+        }
+    }
+
+    /// Synchronizes the dense SoA `transforms`, `velocities`, and `cold_meta` arrays from `entities`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable game world.
+    pub fn sync_soa_from_entities(&mut self) {
+        let Self {
+            entities,
+            transforms,
+            velocities,
+            cold_meta,
+            ..
+        } = self;
+        let len: usize = entities.len();
+        transforms.resize(len, EntityTransform::default());
+        velocities.resize(len, Velocity2D::default());
+        cold_meta.resize(
+            len,
+            EntityColdMeta {
+                id: EntityId::default(),
+                alive: false,
+                tag: EntityTag::Generic,
+                health: 0.0,
+                max_health: 0.0,
+                ttl_secs: None,
+                user_data: 0,
+                teleport_epoch: 0,
+                spawn_tick: 0,
+            },
+        );
+        for (idx, ent) in entities.iter().enumerate() {
+            transforms[idx] = ent.get_transform();
+            velocities[idx] = ent.get_velocity();
+            cold_meta[idx] = EntityColdMeta {
+                id: ent.get_id(),
+                alive: ent.get_alive(),
+                tag: ent.get_tag(),
+                health: ent.get_health(),
+                max_health: ent.get_max_health(),
+                ttl_secs: ent.ttl_value(),
+                user_data: ent.get_user_data(),
+                teleport_epoch: ent.get_teleport_epoch(),
+                spawn_tick: ent.get_spawn_tick(),
+            };
+        }
+    }
+
+    /// Writes updated SoA `transforms` and `velocities` back into the `entities` mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable game world.
+    pub fn sync_entities_from_soa(&mut self) {
+        let Self {
+            entities,
+            transforms,
+            velocities,
+            ..
+        } = self;
+        let count: usize = entities.len().min(transforms.len()).min(velocities.len());
+        for idx in 0..count {
+            entities[idx].set_transform(transforms[idx]);
+            entities[idx].set_velocity(velocities[idx]);
         }
     }
 
@@ -320,10 +389,25 @@ impl GameWorld {
         let transform: EntityTransform = EntityTransform::new(position, 0.0, Size::new(1.0, 1.0));
         let spawn_tick: u64 = self.get_tick();
         let id: EntityId = if let Some(index) = self.get_mut_free_list().pop() {
-            let slot: &mut EntityRecord = &mut self.get_mut_entities()[index as usize];
-            let next_gen: u32 = slot.get_id().get_generation().wrapping_add(1).max(1);
+            let slot_idx: usize = index as usize;
+            let next_gen: u32 = self.get_entities()[slot_idx]
+                .get_id()
+                .get_generation()
+                .wrapping_add(1)
+                .max(1);
             let next_id: EntityId = EntityId::new(index, next_gen);
-            *slot = EntityRecord {
+            let meta: EntityColdMeta = EntityColdMeta {
+                id: next_id,
+                alive: true,
+                tag,
+                health: 100.0,
+                max_health: 100.0,
+                ttl_secs: None,
+                user_data: 0,
+                teleport_epoch: 0,
+                spawn_tick,
+            };
+            self.get_mut_entities()[slot_idx] = EntityRecord {
                 id: next_id,
                 alive: true,
                 tag,
@@ -339,10 +423,26 @@ impl GameWorld {
                 teleport_epoch: 0,
                 spawn_tick,
             };
+            if slot_idx < self.get_transforms().len() {
+                self.get_mut_transforms()[slot_idx] = transform;
+                self.get_mut_velocities()[slot_idx] = Velocity2D::default();
+                self.get_mut_cold_meta()[slot_idx] = meta;
+            }
             next_id
         } else {
             let index: u32 = self.get_entities().len() as u32;
             let next_id: EntityId = EntityId::new(index, 1);
+            let meta: EntityColdMeta = EntityColdMeta {
+                id: next_id,
+                alive: true,
+                tag,
+                health: 100.0,
+                max_health: 100.0,
+                ttl_secs: None,
+                user_data: 0,
+                teleport_epoch: 0,
+                spawn_tick,
+            };
             self.get_mut_entities().push(EntityRecord {
                 id: next_id,
                 alive: true,
@@ -359,6 +459,9 @@ impl GameWorld {
                 teleport_epoch: 0,
                 spawn_tick,
             });
+            self.get_mut_transforms().push(transform);
+            self.get_mut_velocities().push(Velocity2D::default());
+            self.get_mut_cold_meta().push(meta);
             next_id
         };
         let next_live: usize = self.get_live_count().saturating_add(1);
@@ -378,6 +481,7 @@ impl GameWorld {
     ///
     /// - `bool` - `true` when the entity was alive and teleported.
     pub fn teleport_entity(&mut self, id: EntityId, position: Point) -> bool {
+        let idx: usize = id.get_index() as usize;
         let Some(ent) = self.get_entity_mut(id) else {
             return false;
         };
@@ -386,6 +490,10 @@ impl GameWorld {
         ent.set_transform(tr);
         let next_epoch: u32 = ent.get_teleport_epoch().wrapping_add(1);
         ent.set_teleport_epoch(next_epoch);
+        if idx < self.get_transforms().len() {
+            self.get_mut_transforms()[idx] = tr;
+            self.get_mut_cold_meta()[idx].set_teleport_epoch(next_epoch);
+        }
         true
     }
 
@@ -409,6 +517,9 @@ impl GameWorld {
             _ => false,
         };
         if removed {
+            if idx < self.get_cold_meta().len() {
+                self.get_mut_cold_meta()[idx].set_alive(false);
+            }
             self.get_mut_free_list().push(id.get_index());
             let next_live: usize = self.get_live_count().saturating_sub(1);
             self.set_live_count(next_live);
@@ -483,6 +594,7 @@ impl GameWorld {
     pub fn tick_lifetimes(&mut self, dt_secs: f32) -> usize {
         let Self {
             entities,
+            cold_meta,
             free_list,
             live_count,
             tick,
@@ -497,10 +609,16 @@ impl GameWorld {
                 let next: f32 = rem - dt_secs;
                 if next <= 0.0 {
                     slot.set_alive(false);
+                    if idx < cold_meta.len() {
+                        cold_meta[idx].set_alive(false);
+                    }
                     free_list.push(idx as u32);
                     removed += 1;
                 } else {
                     slot.set_ttl_secs(Some(next));
+                    if idx < cold_meta.len() {
+                        cold_meta[idx].set_ttl_secs(Some(next));
+                    }
                 }
             }
         }
@@ -516,6 +634,9 @@ impl GameWorld {
     /// - `&Self` - Mutable game world.
     pub fn clear(&mut self) {
         self.get_mut_entities().clear();
+        self.get_mut_transforms().clear();
+        self.get_mut_velocities().clear();
+        self.get_mut_cold_meta().clear();
         self.get_mut_free_list().clear();
         self.set_live_count(0);
     }
@@ -532,9 +653,16 @@ impl GameWorld {
     /// - `usize` - Live entity count matching `tag`.
     #[must_use]
     pub fn count_by_tag(&self, tag: EntityTag) -> usize {
-        self.get_entities()
-            .iter()
-            .filter(|e: &&EntityRecord| e.get_alive() && e.get_tag() == tag)
-            .count()
+        if self.get_cold_meta().len() == self.get_entities().len() {
+            self.get_cold_meta()
+                .iter()
+                .filter(|m: &&EntityColdMeta| m.get_alive() && m.get_tag() == tag)
+                .count()
+        } else {
+            self.get_entities()
+                .iter()
+                .filter(|e: &&EntityRecord| e.get_alive() && e.get_tag() == tag)
+                .count()
+        }
     }
 }

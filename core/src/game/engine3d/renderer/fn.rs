@@ -20,7 +20,7 @@ pub(crate) fn global_engine3d_pool() -> &'static Engine3dWorkerPool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_engine3d_job_loop(job: &Engine3dJob) {
     loop {
-        let chunk_idx: usize = job.next_chunk.fetch_add(1, Ordering::AcqRel);
+        let chunk_idx: usize = job.next_chunk.value.fetch_add(1, Ordering::AcqRel);
         if chunk_idx >= job.total_chunks {
             break;
         }
@@ -52,7 +52,7 @@ where
 ///
 /// # Arguments
 ///
-/// - `usize` - Total item count (e.g., rows).
+/// - `usize` - Total item count (e.g., tiles or rows).
 /// - `usize` - Minimum chunk granularity per worker claim.
 /// - `F` - Thread-safe range worker closure receiving `(start_idx, end_idx)`.
 pub(crate) fn parallel_for_ranges<F>(total_items: usize, chunk_size: usize, work: F)
@@ -86,8 +86,12 @@ where
             total_items,
             chunk_size: grain,
             total_chunks,
-            next_chunk: AtomicUsize::new(0),
-            workers_done: AtomicUsize::new(0),
+            next_chunk: AlignedAtomicUsize {
+                value: AtomicUsize::new(0),
+            },
+            workers_done: AlignedAtomicUsize {
+                value: AtomicUsize::new(0),
+            },
         };
         let shared: &Engine3dPoolShared = &pool.shared;
         shared
@@ -110,21 +114,21 @@ where
         }
         run_engine3d_job_loop(&job);
         let mut caller_spins: u32 = 0;
-        while job.workers_done.load(Ordering::Acquire) < dispatch_workers {
+        while job.workers_done.value.load(Ordering::Acquire) < dispatch_workers {
             if caller_spins < ENGINE3D_CALLER_SPIN_LIMIT {
                 caller_spins += 1;
                 spin_loop();
                 continue;
             }
             if let Ok(mut guard) = shared.caller_lock.lock() {
-                shared.caller_parked.store(1, Ordering::SeqCst);
-                while job.workers_done.load(Ordering::SeqCst) < dispatch_workers {
+                shared.caller_parked.value.store(1, Ordering::SeqCst);
+                while job.workers_done.value.load(Ordering::SeqCst) < dispatch_workers {
                     let Ok(next_guard) = shared.wake_caller.wait(guard) else {
                         break;
                     };
                     guard = next_guard;
                 }
-                shared.caller_parked.store(0, Ordering::SeqCst);
+                shared.caller_parked.value.store(0, Ordering::SeqCst);
             } else {
                 spin_loop();
             }

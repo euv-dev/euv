@@ -2,9 +2,8 @@ use super::*;
 
 /// Persistent work-stealing multi-core thread pool for `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
-/// Inherent implementation of [`Engine3dWorkerPool`].
 impl Engine3dWorkerPool {
-    /// Creates a warm persistent worker pool sized to host CPU cores (`1..=16` total threads including caller) with lock-free spin-before-park dispatch.
+    /// Creates a warm persistent worker pool sized to host CPU cores (`1..=24` total threads including caller) with extended lock-free spin-before-park dispatch.
     ///
     /// # Returns
     ///
@@ -23,7 +22,9 @@ impl Engine3dWorkerPool {
         let shared: Arc<Engine3dPoolShared> = Arc::new(Engine3dPoolShared {
             active_job: AtomicUsize::new(0),
             active_workers: AtomicUsize::new(0),
-            caller_parked: AtomicUsize::new(0),
+            caller_parked: AlignedAtomicUsize {
+                value: AtomicUsize::new(0),
+            },
             caller_lock: Mutex::new(()),
             wake_caller: Condvar::new(),
             slots,
@@ -81,9 +82,10 @@ impl Engine3dWorkerPool {
                         let job: &Engine3dJob = unsafe { &*(job_ptr as *const Engine3dJob) };
                         run_engine3d_job_loop(job);
                         let expected: usize = shared_clone.active_workers.load(Ordering::Acquire);
-                        let finished: usize = job.workers_done.fetch_add(1, Ordering::SeqCst) + 1;
+                        let finished: usize =
+                            job.workers_done.value.fetch_add(1, Ordering::SeqCst) + 1;
                         if finished >= expected
-                            && shared_clone.caller_parked.load(Ordering::SeqCst) != 0
+                            && shared_clone.caller_parked.value.load(Ordering::SeqCst) != 0
                         {
                             let _guard: Result<
                                 MutexGuard<'_, ()>,
@@ -107,7 +109,939 @@ impl Engine3dWorkerPool {
     }
 }
 
-/// High-FPS UE5-class Deferred GGX PBR + Persistent Multi-Core 32B SAH BVH + Lumen GI + Volumetric Fog + Bilinear Bloom + Geometry-Aware Morphological AA/TAA renderer.
+/// Structure-of-Arrays allocation and disjoint raw pointer helpers for `RtProbeGridSoa`.
+impl RtProbeGridSoa {
+    /// Resizes all 13 SoA probe arrays to `len` elements without reallocating once capacity suffices.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable SoA probe grid.
+    /// - `usize` - Total probe count `gw * gh`.
+    pub(crate) fn resize(&mut self, len: usize) {
+        let Self {
+            shadow,
+            refl_r,
+            refl_g,
+            refl_b,
+            gi_r,
+            gi_g,
+            gi_b,
+            ao,
+            depth,
+            nx,
+            ny,
+            nz,
+            valid,
+        } = self;
+        if shadow.len() == len {
+            return;
+        }
+        shadow.resize(len, 1.0);
+        refl_r.resize(len, 0.0);
+        refl_g.resize(len, 0.0);
+        refl_b.resize(len, 0.0);
+        gi_r.resize(len, 0.0);
+        gi_g.resize(len, 0.0);
+        gi_b.resize(len, 0.0);
+        ao.resize(len, 1.0);
+        depth.resize(len, 0.0);
+        nx.resize(len, 0.0);
+        ny.resize(len, 1.0);
+        nz.resize(len, 0.0);
+        valid.resize(len, 0);
+    }
+
+    /// Returns whether this SoA probe grid is empty.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - SoA probe grid reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when zero probes are stored.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        let Self { valid, .. } = self;
+        valid.is_empty()
+    }
+
+    /// Captures base writable addresses for parallel disjoint-tile writes across Barrier 1 workers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable SoA probe grid.
+    ///
+    /// # Returns
+    ///
+    /// - `RtProbeGridMutPtrs` - Raw base pointer bundle for disjoint tile writes.
+    #[must_use]
+    pub(crate) fn mut_ptrs(&mut self) -> RtProbeGridMutPtrs {
+        let Self {
+            shadow,
+            refl_r,
+            refl_g,
+            refl_b,
+            gi_r,
+            gi_g,
+            gi_b,
+            ao,
+            depth,
+            nx,
+            ny,
+            nz,
+            valid,
+        } = self;
+        RtProbeGridMutPtrs {
+            shadow: shadow.as_mut_ptr() as usize,
+            refl_r: refl_r.as_mut_ptr() as usize,
+            refl_g: refl_g.as_mut_ptr() as usize,
+            refl_b: refl_b.as_mut_ptr() as usize,
+            gi_r: gi_r.as_mut_ptr() as usize,
+            gi_g: gi_g.as_mut_ptr() as usize,
+            gi_b: gi_b.as_mut_ptr() as usize,
+            ao: ao.as_mut_ptr() as usize,
+            depth: depth.as_mut_ptr() as usize,
+            nx: nx.as_mut_ptr() as usize,
+            ny: ny.as_mut_ptr() as usize,
+            nz: nz.as_mut_ptr() as usize,
+            valid: valid.as_mut_ptr() as usize,
+        }
+    }
+}
+
+/// Disjoint probe writes into `RtProbeGridSoa` via raw base addresses.
+impl RtProbeGridMutPtrs {
+    /// Marks probe `idx` as invalid sky with zeroed radiance.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Raw pointer bundle.
+    /// - `usize` - Disjoint probe linear index `gy * gw + gx`.
+    #[inline(always)]
+    pub(crate) unsafe fn write_invalid(&self, idx: usize) {
+        let Self { valid, .. } = *self;
+        // SAFETY: Caller guarantees `idx` lies within this tile's strictly disjoint probe rectangle.
+        unsafe {
+            *(valid as *mut u8).add(idx) = 0;
+        }
+    }
+
+    /// Writes a valid traced probe into all 13 SoA arrays at disjoint index `idx`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Raw pointer bundle.
+    /// - `usize` - Disjoint probe linear index `gy * gw + gx`.
+    /// - `(f32, f32, f32)` - Scalar terms `(shadow, ao, depth)`.
+    /// - `(Vec3, Vec3, Vec3)` - Vector terms `(refl, gi, normal)`.
+    #[inline(always)]
+    pub(crate) unsafe fn write_valid(
+        &self,
+        idx: usize,
+        scalars: (f32, f32, f32),
+        vectors: (Vec3, Vec3, Vec3),
+    ) {
+        let Self {
+            shadow: p_shadow,
+            refl_r: p_rr,
+            refl_g: p_rg,
+            refl_b: p_rb,
+            gi_r: p_gr,
+            gi_g: p_gg,
+            gi_b: p_gb,
+            ao: p_ao,
+            depth: p_depth,
+            nx: p_nx,
+            ny: p_ny,
+            nz: p_nz,
+            valid: p_valid,
+        } = *self;
+        let (shadow, ao, depth): (f32, f32, f32) = scalars;
+        let (refl, gi, normal): (Vec3, Vec3, Vec3) = vectors;
+        // SAFETY: Caller guarantees `idx` lies within this tile's strictly disjoint probe rectangle.
+        unsafe {
+            *(p_shadow as *mut f32).add(idx) = shadow;
+            *(p_rr as *mut f32).add(idx) = refl.get_x();
+            *(p_rg as *mut f32).add(idx) = refl.get_y();
+            *(p_rb as *mut f32).add(idx) = refl.get_z();
+            *(p_gr as *mut f32).add(idx) = gi.get_x();
+            *(p_gg as *mut f32).add(idx) = gi.get_y();
+            *(p_gb as *mut f32).add(idx) = gi.get_z();
+            *(p_ao as *mut f32).add(idx) = ao;
+            *(p_depth as *mut f32).add(idx) = depth;
+            *(p_nx as *mut f32).add(idx) = normal.get_x();
+            *(p_ny as *mut f32).add(idx) = normal.get_y();
+            *(p_nz as *mut f32).add(idx) = normal.get_z();
+            *(p_valid as *mut u8).add(idx) = 1;
+        }
+    }
+}
+
+/// Zero-initialized constructor helper for fixed-capacity stack `RtProbeRowStack`.
+impl Default for RtProbeRowStack {
+    /// Returns a zeroed L1-resident single-row probe buffer with `valid = 0` across all 256 lanes.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready stack-allocated probe row buffer.
+    fn default() -> Self {
+        Self {
+            shadow: [1.0; 256],
+            refl_r: [0.0; 256],
+            refl_g: [0.0; 256],
+            refl_b: [0.0; 256],
+            gi_r: [0.0; 256],
+            gi_g: [0.0; 256],
+            gi_b: [0.0; 256],
+            ao: [1.0; 256],
+            depth: [0.0; 256],
+            nx: [0.0; 256],
+            ny: [1.0; 256],
+            nz: [0.0; 256],
+            valid: [0; 256],
+        }
+    }
+}
+
+/// Borrowed row view constructor for `RtProbeRowStack`.
+impl RtProbeRowStack {
+    /// Borrows the active `0..gw` prefix of this stack row as a zero-copy `RtProbeRowView`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Stack probe row reference.
+    /// - `usize` - Active probe grid width `gw <= 256`.
+    ///
+    /// # Returns
+    ///
+    /// - `RtProbeRowView<'_>` - Zero-copy borrowed SoA row view.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn as_view(&self, gw: usize) -> RtProbeRowView<'_> {
+        let Self {
+            shadow,
+            refl_r,
+            refl_g,
+            refl_b,
+            gi_r,
+            gi_g,
+            gi_b,
+            ao,
+            depth,
+            nx,
+            ny,
+            nz,
+            valid,
+        } = self;
+        RtProbeRowView {
+            shadow: &shadow[..gw],
+            refl_r: &refl_r[..gw],
+            refl_g: &refl_g[..gw],
+            refl_b: &refl_b[..gw],
+            gi_r: &gi_r[..gw],
+            gi_g: &gi_g[..gw],
+            gi_b: &gi_b[..gw],
+            ao: &ao[..gw],
+            depth: &depth[..gw],
+            nx: &nx[..gw],
+            ny: &ny[..gw],
+            nz: &nz[..gw],
+            valid: &valid[..gw],
+        }
+    }
+}
+
+/// Default empty per-thread probe row denoise scratch state.
+impl Default for RtProbeRowScratch {
+    /// Creates an empty per-thread 2-row probe denoise scratch cache invalidated at generation `0`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready per-thread probe row scratch state.
+    fn default() -> Self {
+        Self {
+            frame_gen: 0,
+            cached_gy_a: usize::MAX,
+            cached_gy_b: usize::MAX,
+            buf_a: RtProbeRowStack::default(),
+            buf_b: RtProbeRowStack::default(),
+        }
+    }
+}
+
+/// 4-corner SIMD bilateral probe cell loader and vectorized 1x/4x upsampler for `CachedProbeCell`.
+impl CachedProbeCell {
+    /// Returns an empty invalid probe cell sentinel.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Invalid cell with `vmask == 0`.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn empty() -> Self {
+        Self {
+            depth: [0.0; 4],
+            shadow: [0.0; 4],
+            refl_r: [0.0; 4],
+            refl_g: [0.0; 4],
+            refl_b: [0.0; 4],
+            gi_r: [0.0; 4],
+            gi_g: [0.0; 4],
+            gi_b: [0.0; 4],
+            ao: [0.0; 4],
+            tol_scale: [0.0; 4],
+            tol_bias: [0.0; 4],
+            valid_u32: [0; 4],
+            vmask: 0,
+        }
+    }
+
+    /// Loads a single bilinear probe corner `i` into `cell`, returning its bitmask contribution (`1 << i` or `0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Self` - Destination cell updated in-place.
+    /// - `usize` - Corner lane index `0..4`.
+    /// - `&RtProbeRowView<'_>` - Source probe row.
+    /// - `usize` - Column index `gx`.
+    /// - `(f32, f32, f32)` - Surface normal `(snx, sny, snz)`.
+    /// - `(bool, bool)` - `(do_refl, gi_active)` flags.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - `1 << i` when corner passes validity and normal agreement, else `0`.
+    #[inline(always)]
+    fn load_corner(
+        cell: &mut Self,
+        i: usize,
+        row: &RtProbeRowView<'_>,
+        gx: usize,
+        sn: (f32, f32, f32),
+        flags: (bool, bool),
+    ) -> u8 {
+        if row.valid[gx] != 0 {
+            let (snx, sny, snz): (f32, f32, f32) = sn;
+            let ndot: f32 = snx.mul_add(row.nx[gx], sny.mul_add(row.ny[gx], snz * row.nz[gx]));
+            if ndot >= 0.78 {
+                let (do_refl, gi_active): (bool, bool) = flags;
+                cell.valid_u32[i] = u32::MAX;
+                if ndot > 0.95 {
+                    cell.tol_scale[i] = 0.58;
+                    cell.tol_bias[i] = 2.4;
+                } else {
+                    cell.tol_scale[i] = 0.20;
+                    cell.tol_bias[i] = 0.75;
+                }
+                cell.depth[i] = row.depth[gx];
+                cell.shadow[i] = row.shadow[gx];
+                if do_refl {
+                    cell.refl_r[i] = row.refl_r[gx];
+                    cell.refl_g[i] = row.refl_g[gx];
+                    cell.refl_b[i] = row.refl_b[gx];
+                }
+                if gi_active {
+                    cell.gi_r[i] = row.gi_r[gx];
+                    cell.gi_g[i] = row.gi_g[gx];
+                    cell.gi_b[i] = row.gi_b[gx];
+                    cell.ao[i] = row.ao[gx];
+                }
+                return 1_u8 << i;
+            }
+        }
+        cell.valid_u32[i] = 0;
+        0
+    }
+
+    /// Loads and normal-filters the 4 bilinear corner probes `(r0/r1, gx0/gx1)` in-place into `cell` once per `(gx0, gx1, tid)` span without copying or closure calls.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Self` - Destination 16-byte-aligned SIMD probe cell updated in-place.
+    /// - `&RtProbeRowView<'_>` - Top probe row `gy0`.
+    /// - `&RtProbeRowView<'_>` - Bottom probe row `gy1`.
+    /// - `(usize, usize)` - Column indices `(gx0, gx1)`.
+    /// - `Vec3` - Pixel unit shading normal.
+    /// - `(bool, bool)` - `(do_refl, gi_active)` flags to skip unneeded channels.
+    #[inline(always)]
+    pub(crate) fn load_into(
+        cell: &mut Self,
+        r0: &RtProbeRowView<'_>,
+        r1: &RtProbeRowView<'_>,
+        gx_pair: (usize, usize),
+        normal: Vec3,
+        flags: (bool, bool),
+    ) {
+        let (gx0, gx1): (usize, usize) = gx_pair;
+        let sn: (f32, f32, f32) = (normal.get_x(), normal.get_y(), normal.get_z());
+        let mut vmask: u8 = Self::load_corner(cell, 0, r0, gx0, sn, flags);
+        vmask |= Self::load_corner(cell, 1, r0, gx1, sn, flags);
+        vmask |= Self::load_corner(cell, 2, r1, gx0, sn, flags);
+        vmask |= Self::load_corner(cell, 3, r1, gx1, sn, flags);
+        cell.vmask = vmask;
+    }
+
+    /// Shifts a cached `(gx, gx+1)` cell one column right in place for `(gx+1, gx+2)`, reusing corners `1 -> 0` and `3 -> 2` and loading only the 2 new right-hand probes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Self` - Cached cell updated in place.
+    /// - `&RtProbeRowView<'_>` - Top probe row `gy0`.
+    /// - `&RtProbeRowView<'_>` - Bottom probe row `gy1`.
+    /// - `usize` - New right-hand column index `gx + 2`.
+    /// - `Vec3` - Pixel unit shading normal.
+    /// - `(bool, bool)` - `(do_refl, gi_active)` flags.
+    #[inline(always)]
+    pub(crate) fn shift_right_in_place(
+        cell: &mut Self,
+        r0: &RtProbeRowView<'_>,
+        r1: &RtProbeRowView<'_>,
+        gx_new: usize,
+        normal: Vec3,
+        flags: (bool, bool),
+    ) {
+        let (do_refl, gi_active): (bool, bool) = flags;
+        cell.valid_u32[0] = cell.valid_u32[1];
+        cell.valid_u32[2] = cell.valid_u32[3];
+        cell.tol_scale[0] = cell.tol_scale[1];
+        cell.tol_scale[2] = cell.tol_scale[3];
+        cell.tol_bias[0] = cell.tol_bias[1];
+        cell.tol_bias[2] = cell.tol_bias[3];
+        cell.depth[0] = cell.depth[1];
+        cell.depth[2] = cell.depth[3];
+        cell.shadow[0] = cell.shadow[1];
+        cell.shadow[2] = cell.shadow[3];
+        if do_refl {
+            cell.refl_r[0] = cell.refl_r[1];
+            cell.refl_r[2] = cell.refl_r[3];
+            cell.refl_g[0] = cell.refl_g[1];
+            cell.refl_g[2] = cell.refl_g[3];
+            cell.refl_b[0] = cell.refl_b[1];
+            cell.refl_b[2] = cell.refl_b[3];
+        }
+        if gi_active {
+            cell.gi_r[0] = cell.gi_r[1];
+            cell.gi_r[2] = cell.gi_r[3];
+            cell.gi_g[0] = cell.gi_g[1];
+            cell.gi_g[2] = cell.gi_g[3];
+            cell.gi_b[0] = cell.gi_b[1];
+            cell.gi_b[2] = cell.gi_b[3];
+            cell.ao[0] = cell.ao[1];
+            cell.ao[2] = cell.ao[3];
+        }
+        let sn: (f32, f32, f32) = (normal.get_x(), normal.get_y(), normal.get_z());
+        let mut vmask: u8 = ((cell.vmask & 2) >> 1) | ((cell.vmask & 8) >> 1);
+        vmask |= Self::load_corner(cell, 1, r0, gx_new, sn, flags);
+        vmask |= Self::load_corner(cell, 3, r1, gx_new, sn, flags);
+        cell.vmask = vmask;
+    }
+
+    /// Evaluates bilateral probe upsampling for 4 horizontal pixels lying within the same cached `(gx0, gx1)` cell, reading depths from `out.depths[off..off+4]` and writing into `out` at `off <= 28`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Pre-packed 4-corner probe cell.
+    /// - `[f32; 4]` - Horizontal fractional coordinates `fx` of the 4 pixels.
+    /// - `(f32, f32)` - Vertical bilinear weights `(wy0, wy1)`.
+    /// - `(bool, bool, bool)` - `(check_shadow_edge, do_refl, gi_active)`.
+    /// - `(&mut RunScratch32, usize)` - Destination 32-pixel L1 scratch (containing `depths`) and lane offset `off <= 28`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when all 4 pixels succeeded without requiring edge fallback rays.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn sample_4x_same_cell(
+        cell: &Self,
+        fx_4: [f32; 4],
+        wy: (f32, f32),
+        flags: (bool, bool, bool),
+        dst: (&mut RunScratch32, usize),
+    ) -> bool {
+        let vmask: u8 = cell.vmask;
+        if vmask == 0 {
+            return false;
+        }
+        let (out, off): (&mut RunScratch32, usize) = dst;
+        let (wy0, wy1): (f32, f32) = wy;
+        let (check_shadow_edge, do_refl, gi_active): (bool, bool, bool) = flags;
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: `off <= 28` guarantees `off + 4 <= 32` inside `RunScratch32`, and NEON `vld1q_f32`/`vst1q_f32` support arbitrary 4-byte-aligned element offsets.
+            unsafe {
+                let zero: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.0);
+                let one: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1.0);
+                let eps: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1e-4);
+                let d_4: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(out.depths.as_ptr().add(off));
+                let fx_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(fx_4.as_ptr());
+                let wx0_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vsubq_f32(one, fx_v);
+                let wy0_v: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(wy0);
+                let wy1_v: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(wy1);
+                let bw0: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vmulq_f32(wx0_v, wy0_v);
+                let bw1: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vmulq_f32(fx_v, wy0_v);
+                let bw2: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vmulq_f32(wx0_v, wy1_v);
+                let bw3: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vmulq_f32(fx_v, wy1_v);
+                let tol_hi: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(2.4),
+                    d_4,
+                    core::arch::aarch64::vdupq_n_f32(0.58),
+                );
+                let inv_tol_hi: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdivq_f32(one, tol_hi);
+                let mut tol_lo_ready: bool = false;
+                let mut tol_lo: core::arch::aarch64::float32x4_t = zero;
+                let mut inv_tol_lo: core::arch::aarch64::float32x4_t = zero;
+                let mut w_sum: core::arch::aarch64::float32x4_t = zero;
+                let mut s_sum: core::arch::aarch64::float32x4_t = zero;
+                let mut s_min: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(2.0);
+                let mut s_max: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(-1.0);
+                let mut rr_sum: core::arch::aarch64::float32x4_t = zero;
+                let mut rg_sum: core::arch::aarch64::float32x4_t = zero;
+                let mut rb_sum: core::arch::aarch64::float32x4_t = zero;
+                let mut gr_sum: core::arch::aarch64::float32x4_t = zero;
+                let mut gg_sum: core::arch::aarch64::float32x4_t = zero;
+                let mut gb_sum: core::arch::aarch64::float32x4_t = zero;
+                let mut ao_sum: core::arch::aarch64::float32x4_t = zero;
+                for c in 0..4_usize {
+                    if (vmask & (1_u8 << c)) == 0 {
+                        continue;
+                    }
+                    let bw_c: core::arch::aarch64::float32x4_t = match c {
+                        0 => bw0,
+                        1 => bw1,
+                        2 => bw2,
+                        _ => bw3,
+                    };
+                    let (tol_c, inv_tol_c): (
+                        core::arch::aarch64::float32x4_t,
+                        core::arch::aarch64::float32x4_t,
+                    ) = if cell.tol_scale[c] > 0.4 {
+                        (tol_hi, inv_tol_hi)
+                    } else {
+                        if !tol_lo_ready {
+                            tol_lo = core::arch::aarch64::vfmaq_f32(
+                                core::arch::aarch64::vdupq_n_f32(0.75),
+                                d_4,
+                                core::arch::aarch64::vdupq_n_f32(0.20),
+                            );
+                            inv_tol_lo = core::arch::aarch64::vdivq_f32(one, tol_lo);
+                            tol_lo_ready = true;
+                        }
+                        (tol_lo, inv_tol_lo)
+                    };
+                    let d_diff: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vabsq_f32(core::arch::aarch64::vsubq_f32(
+                            d_4,
+                            core::arch::aarch64::vdupq_n_f32(cell.depth[c]),
+                        ));
+                    let in_tol: core::arch::aarch64::uint32x4_t =
+                        core::arch::aarch64::vcleq_f32(d_diff, tol_c);
+                    let wt_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        eps,
+                        bw_c,
+                        core::arch::aarch64::vfmsq_f32(one, d_diff, inv_tol_c),
+                    );
+                    let wt: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vbslq_f32(in_tol, wt_raw, zero);
+                    w_sum = core::arch::aarch64::vaddq_f32(w_sum, wt);
+                    let sh_c: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vdupq_n_f32(cell.shadow[c]);
+                    s_sum = core::arch::aarch64::vfmaq_f32(s_sum, wt, sh_c);
+                    if check_shadow_edge {
+                        s_min = core::arch::aarch64::vminq_f32(
+                            s_min,
+                            core::arch::aarch64::vbslq_f32(
+                                in_tol,
+                                sh_c,
+                                core::arch::aarch64::vdupq_n_f32(2.0),
+                            ),
+                        );
+                        s_max = core::arch::aarch64::vmaxq_f32(
+                            s_max,
+                            core::arch::aarch64::vbslq_f32(
+                                in_tol,
+                                sh_c,
+                                core::arch::aarch64::vdupq_n_f32(-1.0),
+                            ),
+                        );
+                    }
+                    if do_refl {
+                        rr_sum = core::arch::aarch64::vfmaq_f32(
+                            rr_sum,
+                            wt,
+                            core::arch::aarch64::vdupq_n_f32(cell.refl_r[c]),
+                        );
+                        rg_sum = core::arch::aarch64::vfmaq_f32(
+                            rg_sum,
+                            wt,
+                            core::arch::aarch64::vdupq_n_f32(cell.refl_g[c]),
+                        );
+                        rb_sum = core::arch::aarch64::vfmaq_f32(
+                            rb_sum,
+                            wt,
+                            core::arch::aarch64::vdupq_n_f32(cell.refl_b[c]),
+                        );
+                    }
+                    if gi_active {
+                        gr_sum = core::arch::aarch64::vfmaq_f32(
+                            gr_sum,
+                            wt,
+                            core::arch::aarch64::vdupq_n_f32(cell.gi_r[c]),
+                        );
+                        gg_sum = core::arch::aarch64::vfmaq_f32(
+                            gg_sum,
+                            wt,
+                            core::arch::aarch64::vdupq_n_f32(cell.gi_g[c]),
+                        );
+                        gb_sum = core::arch::aarch64::vfmaq_f32(
+                            gb_sum,
+                            wt,
+                            core::arch::aarch64::vdupq_n_f32(cell.gi_b[c]),
+                        );
+                        ao_sum = core::arch::aarch64::vfmaq_f32(
+                            ao_sum,
+                            wt,
+                            core::arch::aarch64::vdupq_n_f32(cell.ao[c]),
+                        );
+                    }
+                }
+                if core::arch::aarch64::vminvq_f32(w_sum) <= 1e-5 {
+                    return false;
+                }
+                if check_shadow_edge {
+                    let near_m: core::arch::aarch64::uint32x4_t =
+                        core::arch::aarch64::vcltq_f32(d_4, core::arch::aarch64::vdupq_n_f32(42.0));
+                    let edge_m: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
+                        near_m,
+                        core::arch::aarch64::vcgtq_f32(
+                            core::arch::aarch64::vsubq_f32(s_max, s_min),
+                            core::arch::aarch64::vdupq_n_f32(0.12),
+                        ),
+                    );
+                    if core::arch::aarch64::vmaxvq_u32(edge_m) != 0 {
+                        return false;
+                    }
+                }
+                let inv_ws: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdivq_f32(one, w_sum);
+                core::arch::aarch64::vst1q_f32(
+                    out.shadow.as_mut_ptr().add(off),
+                    core::arch::aarch64::vmulq_f32(s_sum, inv_ws),
+                );
+                if do_refl {
+                    core::arch::aarch64::vst1q_f32(
+                        out.refl_r.as_mut_ptr().add(off),
+                        core::arch::aarch64::vmulq_f32(rr_sum, inv_ws),
+                    );
+                    core::arch::aarch64::vst1q_f32(
+                        out.refl_g.as_mut_ptr().add(off),
+                        core::arch::aarch64::vmulq_f32(rg_sum, inv_ws),
+                    );
+                    core::arch::aarch64::vst1q_f32(
+                        out.refl_b.as_mut_ptr().add(off),
+                        core::arch::aarch64::vmulq_f32(rb_sum, inv_ws),
+                    );
+                }
+                if gi_active {
+                    core::arch::aarch64::vst1q_f32(
+                        out.gi_r.as_mut_ptr().add(off),
+                        core::arch::aarch64::vmulq_f32(gr_sum, inv_ws),
+                    );
+                    core::arch::aarch64::vst1q_f32(
+                        out.gi_g.as_mut_ptr().add(off),
+                        core::arch::aarch64::vmulq_f32(gg_sum, inv_ws),
+                    );
+                    core::arch::aarch64::vst1q_f32(
+                        out.gi_b.as_mut_ptr().add(off),
+                        core::arch::aarch64::vmulq_f32(gb_sum, inv_ws),
+                    );
+                    core::arch::aarch64::vst1q_f32(
+                        out.ao.as_mut_ptr().add(off),
+                        core::arch::aarch64::vmulq_f32(ao_sum, inv_ws),
+                    );
+                }
+            }
+            true
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            for lane in 0..4 {
+                let dst_i: usize = off + lane;
+                let depth_l: f32 = out.depths[dst_i];
+                let fx: f32 = fx_4[lane];
+                let wx0: f32 = 1.0 - fx;
+                let bws: [f32; 4] = [wx0 * wy0, fx * wy0, wx0 * wy1, fx * wy1];
+                let (vm, sh, s_min, s_max, rf, gi, ao): (u32, f32, f32, f32, Vec3, Vec3, f32) =
+                    Self::sample_1x(cell, bws, depth_l, (do_refl, gi_active));
+                if vm == 0 || (check_shadow_edge && depth_l < 42.0 && (s_max - s_min) > 0.12) {
+                    return false;
+                }
+                out.shadow[dst_i] = sh;
+                if do_refl {
+                    out.refl_r[dst_i] = rf.get_x();
+                    out.refl_g[dst_i] = rf.get_y();
+                    out.refl_b[dst_i] = rf.get_z();
+                }
+                if gi_active {
+                    out.gi_r[dst_i] = gi.get_x();
+                    out.gi_g[dst_i] = gi.get_y();
+                    out.gi_b[dst_i] = gi.get_z();
+                    out.ao[dst_i] = ao;
+                }
+            }
+            true
+        }
+    }
+
+    /// Evaluates bilateral probe upsampling for a single pixel against a cached 4-corner SIMD cell.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Pre-packed 4-corner probe cell.
+    /// - `[f32; 4]` - Bilinear corner weights `[w00, w10, w01, w11]`.
+    /// - `f32` - Pixel linear depth.
+    /// - `(bool, bool)` - `(do_refl, gi_active)` flags.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, f32, f32, f32, Vec3, Vec3, f32)` - `(valid_matches, shadow, s_min, s_max, refl, gi, ao)`.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn sample_1x(
+        cell: &Self,
+        bws: [f32; 4],
+        depth: f32,
+        flags: (bool, bool),
+    ) -> (u32, f32, f32, f32, Vec3, Vec3, f32) {
+        if cell.vmask == 0 {
+            return (0, 1.0, 2.0, -1.0, Vec3::zero(), Vec3::zero(), 1.0);
+        }
+        let (do_refl, gi_active): (bool, bool) = flags;
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: `CachedProbeCell` arrays are 16-byte aligned; NEON is mandatory on `aarch64`.
+            unsafe {
+                let d_v: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(depth);
+                let c_depth: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(cell.depth.as_ptr());
+                let c_tscale: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(cell.tol_scale.as_ptr());
+                let c_tbias: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(cell.tol_bias.as_ptr());
+                let c_vbits: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vld1q_u32(cell.valid_u32.as_ptr());
+                let d_diff: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vabsq_f32(core::arch::aarch64::vsubq_f32(d_v, c_depth));
+                let tol: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vfmaq_f32(c_tbias, d_v, c_tscale);
+                let in_tol: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
+                    c_vbits,
+                    core::arch::aarch64::vcleq_f32(d_diff, tol),
+                );
+                let one: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1.0);
+                let zero: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.0);
+                let bws_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(bws.as_ptr());
+                let wt_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(1e-4),
+                    bws_v,
+                    core::arch::aarch64::vsubq_f32(
+                        one,
+                        core::arch::aarch64::vdivq_f32(d_diff, tol),
+                    ),
+                );
+                let wt: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vbslq_f32(in_tol, wt_raw, zero);
+                let w_sum: f32 = core::arch::aarch64::vaddvq_f32(wt);
+                if w_sum <= 1e-5 {
+                    return (0, 1.0, 2.0, -1.0, Vec3::zero(), Vec3::zero(), 1.0);
+                }
+                let inv_ws: f32 = 1.0 / w_sum;
+                let c_shadow: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(cell.shadow.as_ptr());
+                let sh: f32 =
+                    core::arch::aarch64::vaddvq_f32(core::arch::aarch64::vmulq_f32(wt, c_shadow))
+                        * inv_ws;
+                let (s_min, s_max): (f32, f32) = if gi_active {
+                    (sh, sh)
+                } else {
+                    (
+                        core::arch::aarch64::vminvq_f32(core::arch::aarch64::vbslq_f32(
+                            in_tol,
+                            c_shadow,
+                            core::arch::aarch64::vdupq_n_f32(2.0),
+                        )),
+                        core::arch::aarch64::vmaxvq_f32(core::arch::aarch64::vbslq_f32(
+                            in_tol,
+                            c_shadow,
+                            core::arch::aarch64::vdupq_n_f32(-1.0),
+                        )),
+                    )
+                };
+                let refl: Vec3 = if do_refl {
+                    let rr: f32 = core::arch::aarch64::vaddvq_f32(core::arch::aarch64::vmulq_f32(
+                        wt,
+                        core::arch::aarch64::vld1q_f32(cell.refl_r.as_ptr()),
+                    )) * inv_ws;
+                    let rg: f32 = core::arch::aarch64::vaddvq_f32(core::arch::aarch64::vmulq_f32(
+                        wt,
+                        core::arch::aarch64::vld1q_f32(cell.refl_g.as_ptr()),
+                    )) * inv_ws;
+                    let rb: f32 = core::arch::aarch64::vaddvq_f32(core::arch::aarch64::vmulq_f32(
+                        wt,
+                        core::arch::aarch64::vld1q_f32(cell.refl_b.as_ptr()),
+                    )) * inv_ws;
+                    Vec3::new(rr, rg, rb)
+                } else {
+                    Vec3::zero()
+                };
+                let (gi, ao): (Vec3, f32) = if gi_active {
+                    let gr: f32 = core::arch::aarch64::vaddvq_f32(core::arch::aarch64::vmulq_f32(
+                        wt,
+                        core::arch::aarch64::vld1q_f32(cell.gi_r.as_ptr()),
+                    )) * inv_ws;
+                    let gg: f32 = core::arch::aarch64::vaddvq_f32(core::arch::aarch64::vmulq_f32(
+                        wt,
+                        core::arch::aarch64::vld1q_f32(cell.gi_g.as_ptr()),
+                    )) * inv_ws;
+                    let gb: f32 = core::arch::aarch64::vaddvq_f32(core::arch::aarch64::vmulq_f32(
+                        wt,
+                        core::arch::aarch64::vld1q_f32(cell.gi_b.as_ptr()),
+                    )) * inv_ws;
+                    let ao_v: f32 =
+                        core::arch::aarch64::vaddvq_f32(core::arch::aarch64::vmulq_f32(
+                            wt,
+                            core::arch::aarch64::vld1q_f32(cell.ao.as_ptr()),
+                        )) * inv_ws;
+                    (Vec3::new(gr, gg, gb), ao_v)
+                } else {
+                    (Vec3::zero(), 1.0)
+                };
+                (1, sh, s_min, s_max, refl, gi, ao)
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut w_sum: f32 = 0.0;
+            let mut s_sum: f32 = 0.0;
+            let mut s_min: f32 = 2.0;
+            let mut s_max: f32 = -1.0;
+            let mut rr_sum: f32 = 0.0;
+            let mut rg_sum: f32 = 0.0;
+            let mut rb_sum: f32 = 0.0;
+            let mut gr_sum: f32 = 0.0;
+            let mut gg_sum: f32 = 0.0;
+            let mut gb_sum: f32 = 0.0;
+            let mut ao_sum: f32 = 0.0;
+            let mut valid_matches: u32 = 0;
+            let mut rem: u8 = cell.vmask;
+            while rem != 0 {
+                let i: usize = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let tol: f32 = depth.mul_add(cell.tol_scale[i], cell.tol_bias[i]);
+                let d_diff: f32 = (depth - cell.depth[i]).abs();
+                if d_diff > tol {
+                    continue;
+                }
+                let wt: f32 = bws[i].mul_add(1.0 - d_diff / tol, 1e-4);
+                w_sum += wt;
+                let sh: f32 = cell.shadow[i];
+                s_sum = sh.mul_add(wt, s_sum);
+                s_min = s_min.min(sh);
+                s_max = s_max.max(sh);
+                if do_refl {
+                    rr_sum = cell.refl_r[i].mul_add(wt, rr_sum);
+                    rg_sum = cell.refl_g[i].mul_add(wt, rg_sum);
+                    rb_sum = cell.refl_b[i].mul_add(wt, rb_sum);
+                }
+                if gi_active {
+                    gr_sum = cell.gi_r[i].mul_add(wt, gr_sum);
+                    gg_sum = cell.gi_g[i].mul_add(wt, gg_sum);
+                    gb_sum = cell.gi_b[i].mul_add(wt, gb_sum);
+                    ao_sum = cell.ao[i].mul_add(wt, ao_sum);
+                }
+                valid_matches += 1;
+            }
+            if valid_matches > 0 && w_sum > 1e-5 {
+                let inv_ws: f32 = 1.0 / w_sum;
+                (
+                    valid_matches,
+                    s_sum * inv_ws,
+                    s_min,
+                    s_max,
+                    Vec3::new(rr_sum * inv_ws, rg_sum * inv_ws, rb_sum * inv_ws),
+                    Vec3::new(gr_sum * inv_ws, gg_sum * inv_ws, gb_sum * inv_ws),
+                    ao_sum * inv_ws,
+                )
+            } else {
+                (0, 1.0, 2.0, -1.0, Vec3::zero(), Vec3::zero(), 1.0)
+            }
+        }
+    }
+}
+
+/// Borrowed row view helper for `RtProbeGridSoa`.
+impl RtProbeGridSoa {
+    /// Borrows row `gy` of width `gw` from this full SoA grid as a zero-copy `RtProbeRowView`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Full SoA probe grid reference.
+    /// - `usize` - Coarse probe row index `gy`.
+    /// - `usize` - Coarse probe grid width `gw`.
+    ///
+    /// # Returns
+    ///
+    /// - `RtProbeRowView<'_>` - Zero-copy borrowed SoA row view.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn row_view(&self, gy: usize, gw: usize) -> RtProbeRowView<'_> {
+        let Self {
+            shadow,
+            refl_r,
+            refl_g,
+            refl_b,
+            gi_r,
+            gi_g,
+            gi_b,
+            ao,
+            depth,
+            nx,
+            ny,
+            nz,
+            valid,
+        } = self;
+        let s: usize = gy * gw;
+        let e: usize = s + gw;
+        RtProbeRowView {
+            shadow: &shadow[s..e],
+            refl_r: &refl_r[s..e],
+            refl_g: &refl_g[s..e],
+            refl_b: &refl_b[s..e],
+            gi_r: &gi_r[s..e],
+            gi_g: &gi_g[s..e],
+            gi_b: &gi_b[s..e],
+            ao: &ao[s..e],
+            depth: &depth[s..e],
+            nx: &nx[s..e],
+            ny: &ny[s..e],
+            nz: &nz[s..e],
+            valid: &valid[s..e],
+        }
+    }
+}
+
+/// High-FPS UE5-class Deferred GGX PBR + Persistent Multi-Core Tiled SIMD BVH4/BVH8 + Lumen GI + Volumetric Fog + SIMD Bloom + Morphological AA/TAA renderer.
 impl Renderer3D {
     /// Evaluates physically inspired Rayleigh + Mie atmospheric sky and HDR solar disk radiance along `dir`.
     ///
@@ -153,6 +1087,7 @@ impl Renderer3D {
     /// # Returns
     ///
     /// - `(Vec3, Vec3)` - `(world_pos, unnormalized_view_ray_dir)`.
+    #[inline(always)]
     #[must_use]
     fn pixel_world_pos(fctx: &DeferredFrameCtx, px: usize, py: usize, depth: f32) -> (Vec3, Vec3) {
         let ndc_x: f32 = 2.0 * (((px as f32) + 0.5) * fctx.inv_w_f) - 1.0;
@@ -164,29 +1099,27 @@ impl Renderer3D {
         (fctx.cam_pos.add(ray_vec.scale(depth)), ray_vec)
     }
 
-    /// Shades a single BVH closest-hit surface with multi-bounce sky/emissive radiance for reflections and Lumen GI.
+    /// Shades a single BVH closest-hit surface given its world-space normal and PBR material.
     ///
     /// # Arguments
     ///
-    /// - `&Bvh3D` - Scene BVH holding triangle materials.
-    /// - `usize` - Winning triangle index.
+    /// - `Vec3` - Hit world-space unit surface normal.
+    /// - `PbrMaterial` - Hit surface PBR material.
     /// - `&DirectionalLight3D` - Active directional sun light.
     /// - `bool` - Enables secondary hemisphere sky energy conservation for multi-bounce Lumen GI.
     ///
     /// # Returns
     ///
     /// - `Vec3` - Linear HDR hit radiance.
+    #[inline(always)]
     #[must_use]
-    fn shade_bvh_hit(
-        bvh: &Bvh3D,
-        tri_idx: usize,
+    fn shade_surface_hit(
+        hit_n: Vec3,
+        mat: PbrMaterial,
         sun: &DirectionalLight3D,
         multi_bounce: bool,
     ) -> Vec3 {
-        let hit_tri: &BvhTriangle = &bvh.get_triangles()[tri_idx];
-        let hit_n: Vec3 = hit_tri.get_normal();
         let h_nl: f32 = hit_n.dot(sun.get_direction()).abs().max(0.18);
-        let mat: PbrMaterial = hit_tri.get_material();
         let mut col: Vec3 = mat
             .get_base_color()
             .mul(sun.get_color().scale(h_nl))
@@ -201,305 +1134,935 @@ impl Renderer3D {
         col
     }
 
-    /// Evaluates a band of coarse deferred RT probes `[gy_start..gy_end)` with precomputed soft-shadow and Lumen GI/AO ray tables.
+    /// Computes four hemisphere-jittered Lumen GI/AO `(dir, inv_dir)` rays for a triangle normal.
     ///
     /// # Arguments
     ///
-    /// - `&DeferredFrameCtx` - Shared per-frame camera and RT parameters.
-    /// - `ProbeTraceInputs<'_>` - Read-only depth, G-Buffer IDs, shading records, precomputed GI rays, and SAH BVH.
-    /// - `(usize, &mut [RtProbeSample])` - `(gy_start, mutable probe band slice)`.
+    /// - `Vec3` - Camera-facing unit surface normal.
     ///
     /// # Returns
     ///
-    /// - `usize` - Total BVH rays traced within this band.
-    fn trace_probe_band(
+    /// - `[(Vec3, Vec3); 4]` - Four `(gi_dir, inv_gi_dir)` ray tuples.
+    #[inline(always)]
+    #[must_use]
+    fn compute_gi_ray_quad(n: Vec3) -> [(Vec3, Vec3); 4] {
+        let mut dirs: [(Vec3, Vec3); 4] = [(n, n); 4];
+        for (slot, jit_arr) in dirs.iter_mut().zip(GI_JITTER_4.iter()) {
+            let base_jit: Vec3 = Vec3::new(jit_arr[0], jit_arr[1], jit_arr[2]);
+            let jit: Vec3 = if n.dot(base_jit) < -0.15 {
+                base_jit.scale(-1.0)
+            } else {
+                base_jit
+            };
+            let gi_dir: Vec3 = n.add(jit).normalize();
+            *slot = (gi_dir, Ray3D::safe_inv_vec(gi_dir));
+        }
+        dirs
+    }
+
+    /// Performs branchless 4-wide SIMD reverse-Z depth testing and G-Buffer triangle ID updates across a contiguous horizontal span inside a tile-local L1 buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [f32]` - Contiguous tile-local reverse-Z depth span.
+    /// - `&mut [u32]` - Contiguous tile-local G-Buffer triangle ID span.
+    /// - `f32` - Starting `1/w` depth at the left edge of the span.
+    /// - `f32` - Per-pixel `1/w` derivative `d_inv_w_dx`.
+    /// - `u32` - Triangle ID to write on depth pass.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one pixel in this span passed the depth test.
+    #[inline(always)]
+    fn raster_span_simd(
+        d_span: &mut [f32],
+        g_span: &mut [u32],
+        mut inv_w: f32,
+        d_inv_w_dx: f32,
+        tri_id: u32,
+    ) -> bool {
+        let len: usize = d_span.len();
+        let mut wrote: bool = false;
+        let mut idx: usize = 0;
+        #[cfg(target_arch = "aarch64")]
+        if len >= 4 {
+            // SAFETY: `d_span` and `g_span` share identical length `len`, and `idx + 4 <= len` on every iteration; NEON is mandatory on `aarch64`.
+            unsafe {
+                let d_ptr: *mut f32 = d_span.as_mut_ptr();
+                let g_ptr: *mut u32 = g_span.as_mut_ptr();
+                let init: [f32; 4] = [
+                    inv_w,
+                    inv_w + d_inv_w_dx,
+                    inv_w + d_inv_w_dx * 2.0,
+                    inv_w + d_inv_w_dx * 3.0,
+                ];
+                let mut v_w: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(init.as_ptr());
+                let v_step: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(d_inv_w_dx * 4.0);
+                let v_tid: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vdupq_n_u32(tri_id);
+                let mut any_hit: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vdupq_n_u32(0);
+                while idx + 4 <= len {
+                    let cur_d: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(d_ptr.add(idx));
+                    let cmp: core::arch::aarch64::uint32x4_t =
+                        core::arch::aarch64::vcgtq_f32(v_w, cur_d);
+                    let cur_g: core::arch::aarch64::uint32x4_t =
+                        core::arch::aarch64::vld1q_u32(g_ptr.add(idx));
+                    let next_d: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vbslq_f32(cmp, v_w, cur_d);
+                    let next_g: core::arch::aarch64::uint32x4_t =
+                        core::arch::aarch64::vbslq_u32(cmp, v_tid, cur_g);
+                    core::arch::aarch64::vst1q_f32(d_ptr.add(idx), next_d);
+                    core::arch::aarch64::vst1q_u32(g_ptr.add(idx), next_g);
+                    any_hit = core::arch::aarch64::vorrq_u32(any_hit, cmp);
+                    v_w = core::arch::aarch64::vaddq_f32(v_w, v_step);
+                    idx += 4;
+                }
+                if core::arch::aarch64::vmaxvq_u32(any_hit) != 0 {
+                    wrote = true;
+                }
+                inv_w += d_inv_w_dx * (idx as f32);
+            }
+        }
+        #[cfg(target_arch = "x86_64")]
+        if len >= 4 {
+            // SAFETY: `d_span` and `g_span` share identical length `len`, and `idx + 4 <= len` on every iteration; SSE2 is mandatory on `x86_64`.
+            unsafe {
+                let d_ptr: *mut f32 = d_span.as_mut_ptr();
+                let g_ptr: *mut u32 = g_span.as_mut_ptr();
+                let init: [f32; 4] = [
+                    inv_w,
+                    inv_w + d_inv_w_dx,
+                    inv_w + d_inv_w_dx * 2.0,
+                    inv_w + d_inv_w_dx * 3.0,
+                ];
+                let mut v_w: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(init.as_ptr());
+                let v_step: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_set1_ps(d_inv_w_dx * 4.0);
+                let v_tid: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_set1_epi32(tri_id as i32);
+                let mut any_mask: i32 = 0;
+                while idx + 4 <= len {
+                    let cur_d: core::arch::x86_64::__m128 =
+                        core::arch::x86_64::_mm_loadu_ps(d_ptr.add(idx));
+                    let cmp: core::arch::x86_64::__m128 =
+                        core::arch::x86_64::_mm_cmpgt_ps(v_w, cur_d);
+                    let m: i32 = core::arch::x86_64::_mm_movemask_ps(cmp);
+                    if m != 0 {
+                        any_mask |= m;
+                        let next_d: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_or_ps(
+                            core::arch::x86_64::_mm_and_ps(cmp, v_w),
+                            core::arch::x86_64::_mm_andnot_ps(cmp, cur_d),
+                        );
+                        core::arch::x86_64::_mm_storeu_ps(d_ptr.add(idx), next_d);
+                        let cmp_i: core::arch::x86_64::__m128i =
+                            core::arch::x86_64::_mm_castps_si128(cmp);
+                        let cur_g: core::arch::x86_64::__m128i =
+                            core::arch::x86_64::_mm_loadu_si128(
+                                g_ptr.add(idx).cast::<core::arch::x86_64::__m128i>(),
+                            );
+                        let next_g: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_or_si128(
+                            core::arch::x86_64::_mm_and_si128(cmp_i, v_tid),
+                            core::arch::x86_64::_mm_andnot_si128(cmp_i, cur_g),
+                        );
+                        core::arch::x86_64::_mm_storeu_si128(
+                            g_ptr.add(idx).cast::<core::arch::x86_64::__m128i>(),
+                            next_g,
+                        );
+                    }
+                    v_w = core::arch::x86_64::_mm_add_ps(v_w, v_step);
+                    idx += 4;
+                }
+                if any_mask != 0 {
+                    wrote = true;
+                }
+                inv_w += d_inv_w_dx * (idx as f32);
+            }
+        }
+        while idx < len {
+            if inv_w > d_span[idx] {
+                d_span[idx] = inv_w;
+                g_span[idx] = tri_id;
+                wrote = true;
+            }
+            inv_w += d_inv_w_dx;
+            idx += 1;
+        }
+        wrote
+    }
+
+    /// Fused Barrier 1 worker executing L1-hot `64x64` tiled G-Buffer clear, binned SIMD triangle rasterization, visible-tri bitset marking, and coherent 2x2 probe packet raytracing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameCtx` - Immutable per-frame camera, sun, and RT parameters.
+    /// - `&TileRasterProbeInputs<'_>` - Read-only binned triangles, shading records, BVH4/BVH8, and object-space dynamic instances.
+    /// - `usize` - Inclusive start tile index.
+    /// - `usize` - Exclusive end tile index.
+    /// - `(usize, usize, RtProbeGridMutPtrs)` - Writable base addresses `(depth_base, gtri_base, probe_ptrs)`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total BVH rays traced across all tiles in `[tile_start..tile_end)`.
+    unsafe fn raster_and_trace_tiles(
         fctx: &DeferredFrameCtx,
-        inputs: ProbeTraceInputs<'_>,
-        band: (usize, &mut [RtProbeSample]),
+        inputs: &TileRasterProbeInputs<'_>,
+        tile_start: usize,
+        tile_end: usize,
+        outputs: (usize, usize, RtProbeGridMutPtrs),
     ) -> usize {
-        let (depth_buf, g_tri_idx, shaded_tris, gi_rays, static_bvh, dynamic_bvh): ProbeTraceInputs<
-            '_,
-        > = inputs;
-        let (gy_start, out_probes): (usize, &mut [RtProbeSample]) = band;
+        let (depth_base, gtri_base, probe_ptrs): (usize, usize, RtProbeGridMutPtrs) = outputs;
+        let w: usize = fctx.w;
+        let h: usize = fctx.h;
         let gw: usize = fctx.gw;
+        let gh: usize = fctx.gh;
         let step: usize = fctx.rt_step;
         let half_step: usize = step / 2;
+        let tile_px: usize = inputs.tile_px;
+        let tiles_x: usize = inputs.tiles_x;
+        let use_soft_shadows: bool = fctx.rt_mode == RayTracingMode::FullPathTracedGi;
+        let multi_bounce_refl: bool = fctx.reflection_bounces >= 2;
         let sun_dir: Vec3 = fctx.sun.get_direction();
         let inv_sun: Vec3 = fctx.inv_sun_dir;
         let soft_rays: [(Vec3, Vec3); 4] = fctx.soft_shadow_rays;
-        let use_soft_shadows: bool = fctx.rt_mode == RayTracingMode::FullPathTracedGi;
-        let multi_bounce_refl: bool = fctx.reflection_bounces >= 2;
-        let mut rays: usize = 0;
+        let mut local_depth_uninit: [MaybeUninit<f32>;
+            ENGINE3D_TILE_MAX_PX * ENGINE3D_TILE_MAX_PX] =
+            [const { MaybeUninit::uninit() }; ENGINE3D_TILE_MAX_PX * ENGINE3D_TILE_MAX_PX];
+        let mut local_gtri_uninit: [MaybeUninit<u32>; ENGINE3D_TILE_MAX_PX * ENGINE3D_TILE_MAX_PX] =
+            [const { MaybeUninit::uninit() }; ENGINE3D_TILE_MAX_PX * ENGINE3D_TILE_MAX_PX];
         let mut static_shadow_cache: u32 = u32::MAX;
-        let mut dynamic_shadow_cache: u32 = u32::MAX;
-        let band_rows: usize = out_probes.len() / gw.max(1);
-        for local_gy in 0..band_rows {
-            let gy: usize = gy_start + local_gy;
-            let py: usize = (gy * step + half_step).min(fctx.h - 1);
-            let row_off: usize = py * fctx.w;
-            let probe_row: usize = local_gy * gw;
-            for gx in 0..gw {
-                let px: usize = (gx * step + half_step).min(fctx.w - 1);
-                let pix_idx: usize = row_off + px;
-                let tid: u32 = g_tri_idx[pix_idx];
-                if tid == u32::MAX {
-                    out_probes[probe_row + gx] = RtProbeSample::default();
+        let mut dyn_shadow_cache: u32 = u32::MAX;
+        let mut gi_cache: [(u32, [(Vec3, Vec3); 4]); 4] =
+            [(u32::MAX, [(Vec3::zero(), Vec3::zero()); 4]); 4];
+        let mut gi_cache_cursor: usize = 0;
+        let mut total_rays: usize = 0;
+        for tile_id in tile_start..tile_end {
+            let tx: usize = tile_id % tiles_x;
+            let ty: usize = tile_id / tiles_x;
+            let px0: usize = tx * tile_px;
+            let py0: usize = ty * tile_px;
+            let px1: usize = (px0 + tile_px).min(w);
+            let py1: usize = (py0 + tile_px).min(h);
+            let tw: usize = px1 - px0;
+            let th: usize = py1 - py0;
+            let t_pixels: usize = tw * th;
+            if t_pixels == 0 {
+                continue;
+            }
+            // SAFETY: Immediately fills all `t_pixels` elements with `0.0` / `u32::MAX` before creating initialized slices.
+            let (local_depth, local_gtri): (&mut [f32], &mut [u32]) = unsafe {
+                let dp: *mut f32 = local_depth_uninit.as_mut_ptr().cast::<f32>();
+                let gp: *mut u32 = local_gtri_uninit.as_mut_ptr().cast::<u32>();
+                let ds: &mut [f32] = from_raw_parts_mut(dp, t_pixels);
+                let gs: &mut [u32] = from_raw_parts_mut(gp, t_pixels);
+                ds.fill(0.0);
+                gs.fill(u32::MAX);
+                (ds, gs)
+            };
+            let bin_start: usize = inputs.tile_offsets[tile_id] as usize;
+            let bin_end: usize = inputs.tile_offsets[tile_id + 1] as usize;
+            let px0_i: i32 = px0 as i32;
+            let px1_last_i: i32 = (px1 - 1) as i32;
+            let py0_i: i32 = py0 as i32;
+            let py1_last_i: i32 = (py1 - 1) as i32;
+            for &tri_slot in inputs.tile_tri_indices[bin_start..bin_end].iter() {
+                let tri: &RasterTri2D = &inputs.raster_tris[tri_slot as usize];
+                let py_start: i32 = tri.min_y.max(py0_i);
+                let py_end: i32 = tri.max_y.min(py1_last_i);
+                if py_start > py_end {
                     continue;
                 }
-                let inv_w: f32 = depth_buf[pix_idx];
-                let depth: f32 = 1.0 / inv_w.max(1e-6);
-                let tri_idx: usize = tid as usize;
-                let tri: &GShadeTri = &shaded_tris[tri_idx];
-                let (world_p, ray_vec): (Vec3, Vec3) = Self::pixel_world_pos(fctx, px, py, depth);
-                let origin: Vec3 = world_p.add(tri.shade_n.scale(0.08));
-                let pattern: usize = (gx & 1) | ((gy & 1) << 1);
-                let mut shadow: f32 = 1.0;
-                if tri.n_dot_l > 0.02 {
-                    rays += 1;
-                    let (s_dir, s_inv): (Vec3, Vec3) = if use_soft_shadows {
-                        soft_rays[pattern]
-                    } else {
-                        (sun_dir, inv_sun)
-                    };
-                    if World3D::trace_any_shadow_split(
-                        (static_bvh, dynamic_bvh),
-                        (origin, s_dir, s_inv),
-                        (0.05, 140.0),
-                        (&mut static_shadow_cache, &mut dynamic_shadow_cache),
-                    ) {
-                        shadow = 0.22;
+                let dy: f32 = (py_start - tri.min_y) as f32;
+                let mut w0_row: f32 = tri.dw_dy[0].mul_add(dy, tri.w_start[0]);
+                let mut w1_row: f32 = tri.dw_dy[1].mul_add(dy, tri.w_start[1]);
+                let mut w2_row: f32 = tri.dw_dy[2].mul_add(dy, tri.w_start[2]);
+                let mut inv_w_row: f32 = tri.d_inv_w_dy.mul_add(dy, tri.inv_w_start);
+                let mut row_off: usize = ((py_start - py0_i) as usize) * tw;
+                let min_x: i32 = tri.min_x;
+                let k_tile_min: i32 = (px0_i - min_x).max(0);
+                let k_tile_max: i32 = (px1_last_i - min_x).min(tri.span_max);
+                if k_tile_min > k_tile_max {
+                    continue;
+                }
+                let k_tile_min_f: f32 = k_tile_min as f32;
+                let k_tile_max_f: f32 = k_tile_max as f32;
+                let tri_id: u32 = tri.tri_id;
+                let slopes: [f32; 3] = tri.slopes;
+                let neg_inv_slopes: [f32; 3] = tri.neg_inv_slopes;
+                let d_inv_w_dx: f32 = tri.d_inv_w_dx;
+                let mut wrote_any: bool = false;
+                for _py in py_start..=py_end {
+                    let vals: [f32; 3] = [w0_row + 1e-5, w1_row + 1e-5, w2_row + 1e-5];
+                    let mut k_lo: f32 = k_tile_min_f;
+                    let mut k_hi: f32 = k_tile_max_f;
+                    let mut valid_span: bool = true;
+                    for e in 0..3 {
+                        let slope: f32 = slopes[e];
+                        let val: f32 = vals[e];
+                        if slope > 1e-9 {
+                            k_lo = k_lo.max((val * neg_inv_slopes[e]).ceil());
+                        } else if slope < -1e-9 {
+                            k_hi = k_hi.min((val * neg_inv_slopes[e]).floor());
+                        } else if val < 0.0 {
+                            valid_span = false;
+                            break;
+                        }
+                    }
+                    if valid_span && k_lo <= k_hi {
+                        let start_k: i32 = (k_lo as i32).max(k_tile_min);
+                        let end_k: i32 = (k_hi as i32).min(k_tile_max);
+                        if start_k <= end_k {
+                            let inv_w_start_k: f32 = d_inv_w_dx.mul_add(start_k as f32, inv_w_row);
+                            let lx0: usize = (min_x + start_k - px0_i) as usize;
+                            let lx1: usize = (min_x + end_k - px0_i) as usize;
+                            if Self::raster_span_simd(
+                                &mut local_depth[(row_off + lx0)..=(row_off + lx1)],
+                                &mut local_gtri[(row_off + lx0)..=(row_off + lx1)],
+                                inv_w_start_k,
+                                d_inv_w_dx,
+                                tri_id,
+                            ) {
+                                wrote_any = true;
+                            }
+                        }
+                    }
+                    w0_row += tri.dw_dy[0];
+                    w1_row += tri.dw_dy[1];
+                    w2_row += tri.dw_dy[2];
+                    inv_w_row += tri.d_inv_w_dy;
+                    row_off += tw;
+                }
+                if wrote_any {
+                    let word_idx: usize = (tri_id as usize) >> 6;
+                    if let Some(word) = inputs.visible_tri_bits.get(word_idx) {
+                        let _: u64 = word.fetch_or(1_u64 << (tri_id & 63), Ordering::Relaxed);
                     }
                 }
-                let mut refl: Vec3 = fctx.sun.get_sky_horizon();
-                if tri.do_refl {
-                    let view_in: Vec3 = ray_vec.normalize();
-                    let refl_dir: Vec3 = view_in.reflect(tri.shade_n).normalize();
-                    if depth > 64.0 {
-                        refl = Self::sample_sky(refl_dir, &fctx.sun);
-                    } else {
-                        let inv_refl: Vec3 = Ray3D::safe_inv_vec(refl_dir);
-                        rays += 1;
-                        refl = match World3D::trace_closest_split(
-                            (static_bvh, dynamic_bvh),
-                            (origin, refl_dir, inv_refl),
-                            (0.08, 100.0),
-                        ) {
-                            Some((hit_t, is_dyn, hit_idx)) => {
-                                let hit_bvh: &Bvh3D = if is_dyn { dynamic_bvh } else { static_bvh };
-                                let mut hit_rad: Vec3 = Self::shade_bvh_hit(
-                                    hit_bvh,
-                                    hit_idx,
-                                    &fctx.sun,
-                                    use_soft_shadows,
-                                );
-                                if multi_bounce_refl && hit_t < 30.0 && depth < 32.0 {
-                                    let hit_tri: &BvhTriangle = &hit_bvh.get_triangles()[hit_idx];
-                                    let hit_mat: PbrMaterial = hit_tri.get_material();
-                                    if hit_mat.get_reflectivity() > 0.55 {
-                                        let p2: Vec3 = origin
-                                            .add(refl_dir.scale(hit_t))
-                                            .add(hit_tri.get_normal().scale(0.08));
-                                        let r2: Vec3 =
-                                            refl_dir.reflect(hit_tri.get_normal()).normalize();
+            }
+            for ly in 0..th {
+                let dst_off: usize = (py0 + ly) * w + px0;
+                let src_off: usize = ly * tw;
+                // SAFETY: Tiles cover strictly disjoint `(px0..px1) x (py0..py1)` rectangles inside the global G-Buffer.
+                unsafe {
+                    (depth_base as *mut f32)
+                        .add(dst_off)
+                        .copy_from_nonoverlapping(local_depth.as_ptr().add(src_off), tw);
+                    (gtri_base as *mut u32)
+                        .add(dst_off)
+                        .copy_from_nonoverlapping(local_gtri.as_ptr().add(src_off), tw);
+                }
+            }
+            if step == 0 {
+                continue;
+            }
+            let gx0: usize = px0 / step;
+            let gx1: usize = px1.div_ceil(step).min(gw);
+            let gy0: usize = py0 / step;
+            let gy1: usize = py1.div_ceil(step).min(gh);
+            let mut gy_base: usize = gy0;
+            while gy_base < gy1 {
+                let mut gx_base: usize = gx0;
+                while gx_base < gx1 {
+                    let coords: [(usize, usize); 4] = [
+                        (gx_base, gy_base),
+                        (gx_base + 1, gy_base),
+                        (gx_base, gy_base + 1),
+                        (gx_base + 1, gy_base + 1),
+                    ];
+                    let mut valid_mask: u8 = 0;
+                    let mut shadow_mask: u8 = 0;
+                    let mut refl_mask: u8 = 0;
+                    let mut gi_mask: u8 = 0;
+                    let mut p_idx_4: [usize; 4] = [0; 4];
+                    let mut tid_4: [usize; 4] = [0; 4];
+                    let mut depth_4: [f32; 4] = [0.0; 4];
+                    let mut origin_4: [Vec3; 4] = [Vec3::zero(); 4];
+                    let mut normal_4: [Vec3; 4] = [Vec3::zero(); 4];
+                    let mut ray_vec_4: [Vec3; 4] = [Vec3::zero(); 4];
+                    let mut sh_pkt: RayPacket4 = RayPacket4 {
+                        ox: [0.0; 4],
+                        oy: [0.0; 4],
+                        oz: [0.0; 4],
+                        dx: [sun_dir.get_x(); 4],
+                        dy: [sun_dir.get_y(); 4],
+                        dz: [sun_dir.get_z(); 4],
+                        ix: [inv_sun.get_x(); 4],
+                        iy: [inv_sun.get_y(); 4],
+                        iz: [inv_sun.get_z(); 4],
+                    };
+                    let mut refl_dir_4: [Vec3; 4] = [Vec3::zero(); 4];
+                    let mut refl_pkt: RayPacket4 = sh_pkt;
+                    let mut gi_dir_4: [Vec3; 4] = [Vec3::zero(); 4];
+                    let mut gi_pkt: RayPacket4 = sh_pkt;
+                    let mut out_shadow: [f32; 4] = [1.0; 4];
+                    let mut out_refl: [Vec3; 4] = [fctx.sun.get_sky_horizon(); 4];
+                    let mut out_gi: [Vec3; 4] = [Vec3::zero(); 4];
+                    let mut out_ao: [f32; 4] = [1.0; 4];
+                    for lane in 0..4 {
+                        let (gx, gy): (usize, usize) = coords[lane];
+                        if gx >= gx1 || gy >= gy1 {
+                            continue;
+                        }
+                        let pidx: usize = gy * gw + gx;
+                        p_idx_4[lane] = pidx;
+                        let px: usize = (gx * step + half_step).min(w - 1);
+                        let py: usize = (gy * step + half_step).min(h - 1);
+                        let l_off: usize = (py - py0) * tw + (px - px0);
+                        let tid: u32 = local_gtri[l_off];
+                        if tid == u32::MAX {
+                            // SAFETY: Probe index `(gx, gy)` belongs exclusively to this tile.
+                            unsafe {
+                                probe_ptrs.write_invalid(pidx);
+                            }
+                            continue;
+                        }
+                        let inv_w: f32 = local_depth[l_off];
+                        let depth: f32 = 1.0 / inv_w.max(1e-6);
+                        let tri_idx: usize = tid as usize;
+                        let tri: &GShadeTri = &inputs.shaded_tris[tri_idx];
+                        let (world_p, ray_vec): (Vec3, Vec3) =
+                            Self::pixel_world_pos(fctx, px, py, depth);
+                        let origin: Vec3 = world_p.add(tri.shade_n.scale(0.08));
+                        let bit: u8 = 1_u8 << lane;
+                        valid_mask |= bit;
+                        tid_4[lane] = tri_idx;
+                        depth_4[lane] = depth;
+                        origin_4[lane] = origin;
+                        normal_4[lane] = tri.shade_n;
+                        ray_vec_4[lane] = ray_vec;
+                        let pattern: usize = (gx & 1) | ((gy & 1) << 1);
+                        if tri.n_dot_l > 0.02 {
+                            shadow_mask |= bit;
+                            total_rays += 1;
+                            let (s_dir, s_inv): (Vec3, Vec3) = if use_soft_shadows {
+                                soft_rays[pattern]
+                            } else {
+                                (sun_dir, inv_sun)
+                            };
+                            sh_pkt.ox[lane] = origin.get_x();
+                            sh_pkt.oy[lane] = origin.get_y();
+                            sh_pkt.oz[lane] = origin.get_z();
+                            sh_pkt.dx[lane] = s_dir.get_x();
+                            sh_pkt.dy[lane] = s_dir.get_y();
+                            sh_pkt.dz[lane] = s_dir.get_z();
+                            sh_pkt.ix[lane] = s_inv.get_x();
+                            sh_pkt.iy[lane] = s_inv.get_y();
+                            sh_pkt.iz[lane] = s_inv.get_z();
+                        }
+                        if tri.do_refl {
+                            let view_in: Vec3 = ray_vec.normalize();
+                            let rdir: Vec3 = view_in.reflect(tri.shade_n).normalize();
+                            refl_dir_4[lane] = rdir;
+                            if depth > 64.0 {
+                                out_refl[lane] = Self::sample_sky(rdir, &fctx.sun);
+                            } else {
+                                let rinv: Vec3 = Ray3D::safe_inv_vec(rdir);
+                                refl_mask |= bit;
+                                total_rays += 1;
+                                refl_pkt.ox[lane] = origin.get_x();
+                                refl_pkt.oy[lane] = origin.get_y();
+                                refl_pkt.oz[lane] = origin.get_z();
+                                refl_pkt.dx[lane] = rdir.get_x();
+                                refl_pkt.dy[lane] = rdir.get_y();
+                                refl_pkt.dz[lane] = rdir.get_z();
+                                refl_pkt.ix[lane] = rinv.get_x();
+                                refl_pkt.iy[lane] = rinv.get_y();
+                                refl_pkt.iz[lane] = rinv.get_z();
+                            }
+                        }
+                        if use_soft_shadows {
+                            if depth > 52.0 {
+                                out_gi[lane] = fctx.sun.get_sky_horizon().scale(0.18);
+                                out_ao[lane] = 0.88;
+                            } else {
+                                let quad: [(Vec3, Vec3); 4] = if gi_cache[0].0 == tid {
+                                    gi_cache[0].1
+                                } else if gi_cache[1].0 == tid {
+                                    gi_cache[1].1
+                                } else if gi_cache[2].0 == tid {
+                                    gi_cache[2].1
+                                } else if gi_cache[3].0 == tid {
+                                    gi_cache[3].1
+                                } else {
+                                    let computed: [(Vec3, Vec3); 4] =
+                                        Self::compute_gi_ray_quad(tri.shade_n);
+                                    gi_cache[gi_cache_cursor] = (tid, computed);
+                                    gi_cache_cursor = (gi_cache_cursor + 1) & 3;
+                                    computed
+                                };
+                                let (gdir, ginv): (Vec3, Vec3) = quad[pattern];
+                                gi_dir_4[lane] = gdir;
+                                gi_mask |= bit;
+                                total_rays += 1;
+                                gi_pkt.ox[lane] = origin.get_x();
+                                gi_pkt.oy[lane] = origin.get_y();
+                                gi_pkt.oz[lane] = origin.get_z();
+                                gi_pkt.dx[lane] = gdir.get_x();
+                                gi_pkt.dy[lane] = gdir.get_y();
+                                gi_pkt.dz[lane] = gdir.get_z();
+                                gi_pkt.ix[lane] = ginv.get_x();
+                                gi_pkt.iy[lane] = ginv.get_y();
+                                gi_pkt.iz[lane] = ginv.get_z();
+                            }
+                        }
+                    }
+                    if shadow_mask != 0 {
+                        let occ: u8 = World3D::trace_any_shadow_packet4_with_instances(
+                            inputs.static_bvh,
+                            inputs.dyn_instances,
+                            inputs.local_bvhs,
+                            &sh_pkt,
+                            shadow_mask,
+                            (0.05, 140.0),
+                            (&mut static_shadow_cache, &mut dyn_shadow_cache),
+                        );
+                        let mut m: u8 = occ;
+                        while m != 0 {
+                            let lane: usize = m.trailing_zeros() as usize;
+                            m &= m - 1;
+                            out_shadow[lane] = 0.22;
+                        }
+                    }
+                    if refl_mask != 0 {
+                        let mut rm: u8 = refl_mask;
+                        while rm != 0 {
+                            let lane: usize = rm.trailing_zeros() as usize;
+                            rm &= rm - 1;
+                            let rdir: Vec3 = refl_dir_4[lane];
+                            let rinv: Vec3 =
+                                Vec3::new(refl_pkt.ix[lane], refl_pkt.iy[lane], refl_pkt.iz[lane]);
+                            out_refl[lane] = match World3D::trace_closest_with_instances(
+                                inputs.static_bvh,
+                                inputs.dyn_instances,
+                                inputs.local_bvhs,
+                                (origin_4[lane], rdir, rinv),
+                                (0.08, 100.0),
+                            ) {
+                                Some((hit_t, hit_n, hit_mat)) => {
+                                    let mut hit_rad: Vec3 = Self::shade_surface_hit(
+                                        hit_n,
+                                        hit_mat,
+                                        &fctx.sun,
+                                        use_soft_shadows,
+                                    );
+                                    if multi_bounce_refl
+                                        && hit_t < 30.0
+                                        && depth_4[lane] < 32.0
+                                        && hit_mat.get_reflectivity() > 0.55
+                                    {
+                                        let p2: Vec3 = origin_4[lane]
+                                            .add(rdir.scale(hit_t))
+                                            .add(hit_n.scale(0.08));
+                                        let r2: Vec3 = rdir.reflect(hit_n).normalize();
                                         let inv_r2: Vec3 = Ray3D::safe_inv_vec(r2);
-                                        rays += 1;
-                                        let bounce2: Vec3 = match World3D::trace_closest_split(
-                                            (static_bvh, dynamic_bvh),
-                                            (p2, r2, inv_r2),
-                                            (0.08, 56.0),
-                                        ) {
-                                            Some((_, is_dyn2, idx2)) => {
-                                                let hit_bvh2: &Bvh3D =
-                                                    if is_dyn2 { dynamic_bvh } else { static_bvh };
-                                                Self::shade_bvh_hit(
-                                                    hit_bvh2, idx2, &fctx.sun, false,
-                                                )
-                                            }
-                                            None => Self::sample_sky(r2, &fctx.sun),
-                                        };
+                                        total_rays += 1;
+                                        let bounce2: Vec3 =
+                                            match World3D::trace_closest_with_instances(
+                                                inputs.static_bvh,
+                                                inputs.dyn_instances,
+                                                inputs.local_bvhs,
+                                                (p2, r2, inv_r2),
+                                                (0.08, 56.0),
+                                            ) {
+                                                Some((_, n2, m2)) => Self::shade_surface_hit(
+                                                    n2, m2, &fctx.sun, false,
+                                                ),
+                                                None => Self::sample_sky(r2, &fctx.sun),
+                                            };
                                         hit_rad = hit_rad.lerp(
                                             bounce2,
                                             (hit_mat.get_reflectivity() * 0.45).clamp(0.0, 0.5),
                                         );
                                     }
+                                    hit_rad
                                 }
-                                hit_rad
-                            }
-                            None => Self::sample_sky(refl_dir, &fctx.sun),
-                        };
+                                None => Self::sample_sky(rdir, &fctx.sun),
+                            };
+                        }
                     }
-                }
-                let mut gi_col: Vec3 = Vec3::zero();
-                let mut ao: f32 = 1.0;
-                if use_soft_shadows {
-                    if depth > 52.0 {
-                        gi_col = fctx.sun.get_sky_horizon().scale(0.18);
-                        ao = 0.88;
-                    } else {
-                        let (gi_dir, inv_gi): (Vec3, Vec3) = gi_rays[tri_idx][pattern];
-                        rays += 1;
-                        match World3D::trace_closest_split(
-                            (static_bvh, dynamic_bvh),
-                            (origin, gi_dir, inv_gi),
-                            (0.06, 20.0),
-                        ) {
-                            Some((dist, is_dyn, hit_idx)) => {
-                                let hit_bvh: &Bvh3D = if is_dyn { dynamic_bvh } else { static_bvh };
-                                let bounce: Vec3 =
-                                    Self::shade_bvh_hit(hit_bvh, hit_idx, &fctx.sun, true);
-                                let falloff: f32 = (1.0 - dist / 20.0).clamp(0.14, 1.0);
-                                gi_col = bounce.scale(0.36 * falloff);
-                                ao = 0.42 + 0.58 * (dist / 14.0).clamp(0.0, 1.0);
-                            }
-                            None => {
-                                gi_col = Self::sample_sky(gi_dir, &fctx.sun).scale(0.20);
-                                ao = 1.0;
+                    if gi_mask != 0 {
+                        let mut gm: u8 = gi_mask;
+                        while gm != 0 {
+                            let lane: usize = gm.trailing_zeros() as usize;
+                            gm &= gm - 1;
+                            let gdir: Vec3 = gi_dir_4[lane];
+                            let ginv: Vec3 =
+                                Vec3::new(gi_pkt.ix[lane], gi_pkt.iy[lane], gi_pkt.iz[lane]);
+                            match World3D::trace_closest_with_instances(
+                                inputs.static_bvh,
+                                inputs.dyn_instances,
+                                inputs.local_bvhs,
+                                (origin_4[lane], gdir, ginv),
+                                (0.06, 20.0),
+                            ) {
+                                Some((dist, hit_n, hit_mat)) => {
+                                    let bounce: Vec3 =
+                                        Self::shade_surface_hit(hit_n, hit_mat, &fctx.sun, true);
+                                    let falloff: f32 = (1.0 - dist / 20.0).clamp(0.14, 1.0);
+                                    out_gi[lane] = bounce.scale(0.36 * falloff);
+                                    out_ao[lane] = 0.42 + 0.58 * (dist / 14.0).clamp(0.0, 1.0);
+                                }
+                                None => {
+                                    out_gi[lane] = Self::sample_sky(gdir, &fctx.sun).scale(0.20);
+                                    out_ao[lane] = 1.0;
+                                }
                             }
                         }
                     }
+                    let mut vm: u8 = valid_mask;
+                    while vm != 0 {
+                        let lane: usize = vm.trailing_zeros() as usize;
+                        vm &= vm - 1;
+                        let _: (usize, Vec3) = (tid_4[lane], ray_vec_4[lane]);
+                        // SAFETY: Probe index `p_idx_4[lane]` lies within this tile's strictly disjoint probe rectangle.
+                        unsafe {
+                            probe_ptrs.write_valid(
+                                p_idx_4[lane],
+                                (out_shadow[lane], out_ao[lane], depth_4[lane]),
+                                (out_refl[lane], out_gi[lane], normal_4[lane]),
+                            );
+                        }
+                    }
+                    gx_base += 2;
                 }
-                out_probes[probe_row + gx] = RtProbeSample {
-                    shadow,
-                    refl_r: refl.get_x(),
-                    refl_g: refl.get_y(),
-                    refl_b: refl.get_z(),
-                    gi_r: gi_col.get_x(),
-                    gi_g: gi_col.get_y(),
-                    gi_b: gi_col.get_z(),
-                    ao,
-                    depth,
-                    nx: tri.shade_n.get_x(),
-                    ny: tri.shade_n.get_y(),
-                    nz: tri.shade_n.get_z(),
-                    valid: 1,
-                };
+                gy_base += 2;
             }
         }
-        rays
+        total_rays
     }
 
-    /// Runs a 3x3 depth- and normal-aware joint bilateral denoiser on a horizontal band of coarse Lumen GI probes.
+    /// Populates a single L1-stack SoA probe row `dst` (`gw <= 256`) for probe row `gy` with zero heap allocations, applying a 3x3 joint bilateral denoiser when `denoise` is enabled.
     ///
     /// # Arguments
     ///
-    /// - `usize` - Coarse probe grid width.
-    /// - `usize` - Coarse probe grid height.
-    /// - `&[RtProbeSample]` - Full noisy input probe grid.
-    /// - `usize` - Inclusive starting probe row `gy_start`.
-    /// - `&mut [RtProbeSample]` - Disjoint denoised output band slice.
-    fn denoise_gi_probes_band(
+    /// - `&RtProbeGridSoa` - Full raw probe SoA grid written by Barrier 1.
+    /// - `usize` - Coarse probe grid width `gw <= 256`.
+    /// - `usize` - Coarse probe grid height `gh`.
+    /// - `usize` - Target probe row index `gy`.
+    /// - `bool` - Whether to apply the 3x3 joint bilateral denoiser.
+    /// - `&mut RtProbeRowStack` - Destination L1-stack single-row SoA buffer.
+    fn populate_probe_row_stack(
+        raw: &RtProbeGridSoa,
         gw: usize,
         gh: usize,
-        src: &[RtProbeSample],
-        gy_start: usize,
-        dst_band: &mut [RtProbeSample],
+        gy: usize,
+        denoise: bool,
+        dst: &mut RtProbeRowStack,
     ) {
-        let band_rows: usize = dst_band.len() / gw.max(1);
-        for local_gy in 0..band_rows {
-            let gy: usize = gy_start + local_gy;
-            let y0: usize = gy.saturating_sub(1);
-            let y1: usize = (gy + 1).min(gh - 1);
-            let dst_row: usize = local_gy * gw;
-            for gx in 0..gw {
-                let idx: usize = gy * gw + gx;
-                let center: &RtProbeSample = &src[idx];
-                if center.valid == 0 {
-                    dst_band[dst_row + gx] = *center;
-                    continue;
-                }
-                let x0: usize = gx.saturating_sub(1);
-                let x1: usize = (gx + 1).min(gw - 1);
-                let depth_tol: f32 = center.depth * 0.22 + 0.75;
-                let inv_depth_tol: f32 = 1.0 / depth_tol;
-                let mut w_sum: f32 = 0.0;
-                let mut s_sum: f32 = 0.0;
-                let mut rr_sum: f32 = 0.0;
-                let mut rg_sum: f32 = 0.0;
-                let mut rb_sum: f32 = 0.0;
-                let mut gi_r: f32 = 0.0;
-                let mut gi_g: f32 = 0.0;
-                let mut gi_b: f32 = 0.0;
-                let mut ao_sum: f32 = 0.0;
-                for ny in y0..=y1 {
-                    let row_off: usize = ny * gw;
-                    for nx in x0..=x1 {
-                        let nb: &RtProbeSample = &src[row_off + nx];
-                        if nb.valid == 0 {
-                            continue;
-                        }
-                        let ndot: f32 = center
-                            .nx
-                            .mul_add(nb.nx, center.ny.mul_add(nb.ny, center.nz * nb.nz));
-                        if ndot < 0.75 {
-                            continue;
-                        }
-                        let d_diff: f32 = (center.depth - nb.depth).abs();
-                        if d_diff > depth_tol {
-                            continue;
-                        }
-                        let spatial: f32 = if nx == gx && ny == gy {
-                            1.8
-                        } else if nx == gx || ny == gy {
-                            1.0
-                        } else {
-                            0.6
-                        };
-                        let w: f32 = spatial * (1.0 - d_diff * inv_depth_tol);
-                        w_sum += w;
-                        s_sum = nb.shadow.mul_add(w, s_sum);
-                        rr_sum = nb.refl_r.mul_add(w, rr_sum);
-                        rg_sum = nb.refl_g.mul_add(w, rg_sum);
-                        rb_sum = nb.refl_b.mul_add(w, rb_sum);
-                        gi_r = nb.gi_r.mul_add(w, gi_r);
-                        gi_g = nb.gi_g.mul_add(w, gi_g);
-                        gi_b = nb.gi_b.mul_add(w, gi_b);
-                        ao_sum = nb.ao.mul_add(w, ao_sum);
+        let row_start: usize = gy * gw;
+        let row_end: usize = row_start + gw;
+        if !denoise {
+            dst.shadow[..gw].copy_from_slice(&raw.shadow[row_start..row_end]);
+            dst.refl_r[..gw].copy_from_slice(&raw.refl_r[row_start..row_end]);
+            dst.refl_g[..gw].copy_from_slice(&raw.refl_g[row_start..row_end]);
+            dst.refl_b[..gw].copy_from_slice(&raw.refl_b[row_start..row_end]);
+            dst.gi_r[..gw].copy_from_slice(&raw.gi_r[row_start..row_end]);
+            dst.gi_g[..gw].copy_from_slice(&raw.gi_g[row_start..row_end]);
+            dst.gi_b[..gw].copy_from_slice(&raw.gi_b[row_start..row_end]);
+            dst.ao[..gw].copy_from_slice(&raw.ao[row_start..row_end]);
+            dst.depth[..gw].copy_from_slice(&raw.depth[row_start..row_end]);
+            dst.nx[..gw].copy_from_slice(&raw.nx[row_start..row_end]);
+            dst.ny[..gw].copy_from_slice(&raw.ny[row_start..row_end]);
+            dst.nz[..gw].copy_from_slice(&raw.nz[row_start..row_end]);
+            dst.valid[..gw].copy_from_slice(&raw.valid[row_start..row_end]);
+            return;
+        }
+        let y0: usize = gy.saturating_sub(1);
+        let y1: usize = (gy + 1).min(gh - 1);
+        let raw_valid: &[u8] = raw.valid.as_slice();
+        let raw_depth: &[f32] = raw.depth.as_slice();
+        let raw_nx: &[f32] = raw.nx.as_slice();
+        let raw_ny: &[f32] = raw.ny.as_slice();
+        let raw_nz: &[f32] = raw.nz.as_slice();
+        let raw_shadow: &[f32] = raw.shadow.as_slice();
+        let raw_rr: &[f32] = raw.refl_r.as_slice();
+        let raw_rg: &[f32] = raw.refl_g.as_slice();
+        let raw_rb: &[f32] = raw.refl_b.as_slice();
+        let raw_gr: &[f32] = raw.gi_r.as_slice();
+        let raw_gg: &[f32] = raw.gi_g.as_slice();
+        let raw_gb: &[f32] = raw.gi_b.as_slice();
+        let raw_ao: &[f32] = raw.ao.as_slice();
+        for gx in 0..gw {
+            let idx: usize = row_start + gx;
+            if raw_valid[idx] == 0 {
+                dst.valid[gx] = 0;
+                continue;
+            }
+            let c_depth: f32 = raw_depth[idx];
+            let c_nx: f32 = raw_nx[idx];
+            let c_ny: f32 = raw_ny[idx];
+            let c_nz: f32 = raw_nz[idx];
+            let x0: usize = gx.saturating_sub(1);
+            let x1: usize = (gx + 1).min(gw - 1);
+            let depth_tol: f32 = c_depth.mul_add(0.22, 0.75);
+            let inv_depth_tol: f32 = 1.0 / depth_tol;
+            let mut w_sum: f32 = 0.0;
+            let mut s_sum: f32 = 0.0;
+            let mut rr_sum: f32 = 0.0;
+            let mut rg_sum: f32 = 0.0;
+            let mut rb_sum: f32 = 0.0;
+            let mut gi_r: f32 = 0.0;
+            let mut gi_g: f32 = 0.0;
+            let mut gi_b: f32 = 0.0;
+            let mut ao_sum: f32 = 0.0;
+            for ny in y0..=y1 {
+                let row_off: usize = ny * gw;
+                let row_wt_diag: f32 = if ny == gy { 1.0 } else { 0.6 };
+                let row_wt_center: f32 = if ny == gy { 1.8 } else { 1.0 };
+                for nx in x0..=x1 {
+                    let nb_i: usize = row_off + nx;
+                    if raw_valid[nb_i] == 0 {
+                        continue;
                     }
+                    let ndot: f32 = c_nx.mul_add(
+                        raw_nx[nb_i],
+                        c_ny.mul_add(raw_ny[nb_i], c_nz * raw_nz[nb_i]),
+                    );
+                    if ndot < 0.75 {
+                        continue;
+                    }
+                    let d_diff: f32 = (c_depth - raw_depth[nb_i]).abs();
+                    if d_diff > depth_tol {
+                        continue;
+                    }
+                    let spatial: f32 = if nx == gx { row_wt_center } else { row_wt_diag };
+                    let w: f32 = spatial * (1.0 - d_diff * inv_depth_tol);
+                    w_sum += w;
+                    s_sum = raw_shadow[nb_i].mul_add(w, s_sum);
+                    rr_sum = raw_rr[nb_i].mul_add(w, rr_sum);
+                    rg_sum = raw_rg[nb_i].mul_add(w, rg_sum);
+                    rb_sum = raw_rb[nb_i].mul_add(w, rb_sum);
+                    gi_r = raw_gr[nb_i].mul_add(w, gi_r);
+                    gi_g = raw_gg[nb_i].mul_add(w, gi_g);
+                    gi_b = raw_gb[nb_i].mul_add(w, gi_b);
+                    ao_sum = raw_ao[nb_i].mul_add(w, ao_sum);
                 }
-                let mut out: RtProbeSample = *center;
-                if w_sum > 1e-4 {
-                    let inv_w: f32 = 1.0 / w_sum;
-                    out.shadow = s_sum * inv_w;
-                    out.refl_r = rr_sum * inv_w;
-                    out.refl_g = rg_sum * inv_w;
-                    out.refl_b = rb_sum * inv_w;
-                    out.gi_r = gi_r * inv_w;
-                    out.gi_g = gi_g * inv_w;
-                    out.gi_b = gi_b * inv_w;
-                    out.ao = ao_sum * inv_w;
-                }
-                dst_band[dst_row + gx] = out;
+            }
+            dst.valid[gx] = 1;
+            dst.depth[gx] = c_depth;
+            dst.nx[gx] = c_nx;
+            dst.ny[gx] = c_ny;
+            dst.nz[gx] = c_nz;
+            if w_sum > 1e-4 {
+                let inv_w: f32 = 1.0 / w_sum;
+                dst.shadow[gx] = s_sum * inv_w;
+                dst.refl_r[gx] = rr_sum * inv_w;
+                dst.refl_g[gx] = rg_sum * inv_w;
+                dst.refl_b[gx] = rb_sum * inv_w;
+                dst.gi_r[gx] = gi_r * inv_w;
+                dst.gi_g[gx] = gi_g * inv_w;
+                dst.gi_b[gx] = gi_b * inv_w;
+                dst.ao[gx] = ao_sum * inv_w;
+            } else {
+                dst.shadow[gx] = raw_shadow[idx];
+                dst.refl_r[gx] = raw_rr[idx];
+                dst.refl_g[gx] = raw_rg[idx];
+                dst.refl_b[gx] = raw_rb[idx];
+                dst.gi_r[gx] = raw_gr[idx];
+                dst.gi_g[gx] = raw_gg[idx];
+                dst.gi_b[gx] = raw_gb[idx];
+                dst.ao[gx] = raw_ao[idx];
             }
         }
     }
 
-    /// Evaluates a symmetric 5-tap Gaussian bloom kernel (`0.08, 0.22, 0.40, 0.22, 0.08`) using fused multiply-adds.
+    /// Fallback full-grid bilateral denoiser for ultra-wide viewports (`gw > 256`, e.g. 4K).
     ///
     /// # Arguments
     ///
-    /// - `[f32; 3]` - Tap at offset `-2`.
-    /// - `[f32; 3]` - Tap at offset `-1`.
-    /// - `[f32; 3]` - Center tap `0`.
-    /// - `[f32; 3]` - Tap at offset `+1`.
-    /// - `[f32; 3]` - Tap at offset `+2`.
+    /// - `&RtProbeGridSoa` - Raw input SoA probe grid.
+    /// - `usize` - Coarse grid width `gw`.
+    /// - `usize` - Coarse grid height `gh`.
+    /// - `&mut RtProbeGridSoa` - Pre-allocated denoised output SoA grid.
+    fn denoise_wide_grid(raw: &RtProbeGridSoa, gw: usize, gh: usize, dst: &mut RtProbeGridSoa) {
+        dst.resize(gw * gh);
+        let dst_ptrs: RtProbeGridMutPtrs = dst.mut_ptrs();
+        let grain: usize = (gh / 24).clamp(2, 8);
+        parallel_for_ranges(gh, grain, |gy0: usize, gy1: usize| {
+            let raw_valid: &[u8] = raw.valid.as_slice();
+            let raw_depth: &[f32] = raw.depth.as_slice();
+            let raw_nx: &[f32] = raw.nx.as_slice();
+            let raw_ny: &[f32] = raw.ny.as_slice();
+            let raw_nz: &[f32] = raw.nz.as_slice();
+            let raw_shadow: &[f32] = raw.shadow.as_slice();
+            let raw_rr: &[f32] = raw.refl_r.as_slice();
+            let raw_rg: &[f32] = raw.refl_g.as_slice();
+            let raw_rb: &[f32] = raw.refl_b.as_slice();
+            let raw_gr: &[f32] = raw.gi_r.as_slice();
+            let raw_gg: &[f32] = raw.gi_g.as_slice();
+            let raw_gb: &[f32] = raw.gi_b.as_slice();
+            let raw_ao: &[f32] = raw.ao.as_slice();
+            for gy in gy0..gy1 {
+                let row_start: usize = gy * gw;
+                let y0: usize = gy.saturating_sub(1);
+                let y1: usize = (gy + 1).min(gh - 1);
+                for gx in 0..gw {
+                    let idx: usize = row_start + gx;
+                    if raw_valid[idx] == 0 {
+                        // SAFETY: `parallel_for_ranges` yields strictly disjoint rows `[gy0..gy1)`.
+                        unsafe {
+                            dst_ptrs.write_invalid(idx);
+                        }
+                        continue;
+                    }
+                    let c_depth: f32 = raw_depth[idx];
+                    let c_nx: f32 = raw_nx[idx];
+                    let c_ny: f32 = raw_ny[idx];
+                    let c_nz: f32 = raw_nz[idx];
+                    let x0: usize = gx.saturating_sub(1);
+                    let x1: usize = (gx + 1).min(gw - 1);
+                    let depth_tol: f32 = c_depth.mul_add(0.22, 0.75);
+                    let inv_depth_tol: f32 = 1.0 / depth_tol;
+                    let mut w_sum: f32 = 0.0;
+                    let mut s_sum: f32 = 0.0;
+                    let mut rr_sum: f32 = 0.0;
+                    let mut rg_sum: f32 = 0.0;
+                    let mut rb_sum: f32 = 0.0;
+                    let mut gi_r: f32 = 0.0;
+                    let mut gi_g: f32 = 0.0;
+                    let mut gi_b: f32 = 0.0;
+                    let mut ao_sum: f32 = 0.0;
+                    for ny in y0..=y1 {
+                        let row_off: usize = ny * gw;
+                        let same_y: bool = ny == gy;
+                        for nx in x0..=x1 {
+                            let nb_i: usize = row_off + nx;
+                            if raw_valid[nb_i] == 0 {
+                                continue;
+                            }
+                            let ndot: f32 = c_nx.mul_add(
+                                raw_nx[nb_i],
+                                c_ny.mul_add(raw_ny[nb_i], c_nz * raw_nz[nb_i]),
+                            );
+                            if ndot < 0.75 {
+                                continue;
+                            }
+                            let d_diff: f32 = (c_depth - raw_depth[nb_i]).abs();
+                            if d_diff > depth_tol {
+                                continue;
+                            }
+                            let spatial: f32 = if nx == gx && same_y {
+                                1.8
+                            } else if nx == gx || same_y {
+                                1.0
+                            } else {
+                                0.6
+                            };
+                            let w: f32 = spatial * (1.0 - d_diff * inv_depth_tol);
+                            w_sum += w;
+                            s_sum = raw_shadow[nb_i].mul_add(w, s_sum);
+                            rr_sum = raw_rr[nb_i].mul_add(w, rr_sum);
+                            rg_sum = raw_rg[nb_i].mul_add(w, rg_sum);
+                            rb_sum = raw_rb[nb_i].mul_add(w, rb_sum);
+                            gi_r = raw_gr[nb_i].mul_add(w, gi_r);
+                            gi_g = raw_gg[nb_i].mul_add(w, gi_g);
+                            gi_b = raw_gb[nb_i].mul_add(w, gi_b);
+                            ao_sum = raw_ao[nb_i].mul_add(w, ao_sum);
+                        }
+                    }
+                    let (sh, rr, rg, rb, gr, gg, gb, ao): (f32, f32, f32, f32, f32, f32, f32, f32) =
+                        if w_sum > 1e-4 {
+                            let inv_w: f32 = 1.0 / w_sum;
+                            (
+                                s_sum * inv_w,
+                                rr_sum * inv_w,
+                                rg_sum * inv_w,
+                                rb_sum * inv_w,
+                                gi_r * inv_w,
+                                gi_g * inv_w,
+                                gi_b * inv_w,
+                                ao_sum * inv_w,
+                            )
+                        } else {
+                            (
+                                raw_shadow[idx],
+                                raw_rr[idx],
+                                raw_rg[idx],
+                                raw_rb[idx],
+                                raw_gr[idx],
+                                raw_gg[idx],
+                                raw_gb[idx],
+                                raw_ao[idx],
+                            )
+                        };
+                    // SAFETY: `idx` belongs exclusively to disjoint row `gy` in `[gy0..gy1)`.
+                    unsafe {
+                        dst_ptrs.write_valid(
+                            idx,
+                            (sh, ao, c_depth),
+                            (
+                                Vec3::new(rr, rg, rb),
+                                Vec3::new(gr, gg, gb),
+                                Vec3::new(c_nx, c_ny, c_nz),
+                            ),
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    /// Evaluates a symmetric 5-tap SIMD Gaussian bloom kernel (`0.08, 0.22, 0.40, 0.22, 0.08`) on 16-byte-aligned `[f32; 4]` RGB0 taps.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Tap at offset `-2`.
+    /// - `[f32; 4]` - Tap at offset `-1`.
+    /// - `[f32; 4]` - Center tap `0`.
+    /// - `[f32; 4]` - Tap at offset `+1`.
+    /// - `[f32; 4]` - Tap at offset `+2`.
     ///
     /// # Returns
     ///
-    /// - `[f32; 3]` - Filtered linear HDR bloom RGB triple.
+    /// - `[f32; 4]` - Filtered linear HDR bloom RGB0 vector.
     #[inline(always)]
     #[must_use]
     fn blur_bloom_tap5(
-        c0: [f32; 3],
-        c1: [f32; 3],
-        c2: [f32; 3],
-        c3: [f32; 3],
-        c4: [f32; 3],
-    ) -> [f32; 3] {
-        [
-            (c0[0] + c4[0]).mul_add(0.08, (c1[0] + c3[0]).mul_add(0.22, c2[0] * 0.40)),
-            (c0[1] + c4[1]).mul_add(0.08, (c1[1] + c3[1]).mul_add(0.22, c2[1] * 0.40)),
-            (c0[2] + c4[2]).mul_add(0.08, (c1[2] + c3[2]).mul_add(0.22, c2[2] * 0.40)),
-        ]
+        c0: [f32; 4],
+        c1: [f32; 4],
+        c2: [f32; 4],
+        c3: [f32; 4],
+        c4: [f32; 4],
+    ) -> [f32; 4] {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let mut out: [f32; 4] = [0.0; 4];
+            // SAFETY: Stack `[f32; 4]` arrays are valid 16-byte values; NEON is mandatory on `aarch64`.
+            unsafe {
+                let s04: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vld1q_f32(c0.as_ptr()),
+                    core::arch::aarch64::vld1q_f32(c4.as_ptr()),
+                );
+                let s13: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vld1q_f32(c1.as_ptr()),
+                    core::arch::aarch64::vld1q_f32(c3.as_ptr()),
+                );
+                let v2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                    core::arch::aarch64::vld1q_f32(c2.as_ptr()),
+                    core::arch::aarch64::vdupq_n_f32(0.40),
+                );
+                let acc: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vfmaq_f32(v2, s13, core::arch::aarch64::vdupq_n_f32(0.22)),
+                    s04,
+                    core::arch::aarch64::vdupq_n_f32(0.08),
+                );
+                core::arch::aarch64::vst1q_f32(out.as_mut_ptr(), acc);
+            }
+            out
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            [
+                (c0[0] + c4[0]).mul_add(0.08, (c1[0] + c3[0]).mul_add(0.22, c2[0] * 0.40)),
+                (c0[1] + c4[1]).mul_add(0.08, (c1[1] + c3[1]).mul_add(0.22, c2[1] * 0.40)),
+                (c0[2] + c4[2]).mul_add(0.08, (c1[2] + c3[2]).mul_add(0.22, c2[2] * 0.40)),
+                0.0,
+            ]
+        }
     }
 
     /// Runs the horizontal 5-tap bloom blur pass over a band of rows with branchless interior taps.
@@ -507,22 +2070,22 @@ impl Renderer3D {
     /// # Arguments
     ///
     /// - `usize` - Quarter-res bloom width `bw` (`>= 3`).
-    /// - `&[[f32; 3]]` - Full source bloom buffer.
+    /// - `&[[f32; 4]]` - Full source bloom buffer.
     /// - `usize` - Inclusive starting row `y_start`.
-    /// - `&mut [[f32; 3]]` - Disjoint mutable output row band.
+    /// - `&mut [[f32; 4]]` - Disjoint mutable output row band.
     fn blur_bloom_horiz_band(
         bw: usize,
-        src: &[[f32; 3]],
+        src: &[[f32; 4]],
         y_start: usize,
-        dst_band: &mut [[f32; 3]],
+        dst_band: &mut [[f32; 4]],
     ) {
         let band_rows: usize = dst_band.len() / bw;
         let max_x: usize = bw - 1;
         for local_y in 0..band_rows {
             let src_row_off: usize = (y_start + local_y) * bw;
             let dst_row_off: usize = local_y * bw;
-            let src_row: &[[f32; 3]] = &src[src_row_off..(src_row_off + bw)];
-            let dst_row: &mut [[f32; 3]] = &mut dst_band[dst_row_off..(dst_row_off + bw)];
+            let src_row: &[[f32; 4]] = &src[src_row_off..(src_row_off + bw)];
+            let dst_row: &mut [[f32; 4]] = &mut dst_band[dst_row_off..(dst_row_off + bw)];
             if bw >= 5 {
                 dst_row[0] = Self::blur_bloom_tap5(
                     src_row[0], src_row[0], src_row[0], src_row[1], src_row[2],
@@ -567,15 +2130,15 @@ impl Renderer3D {
     ///
     /// - `usize` - Quarter-res bloom width `bw`.
     /// - `usize` - Quarter-res bloom height `bh`.
-    /// - `&[[f32; 3]]` - Full horizontally blurred bloom buffer.
+    /// - `&[[f32; 4]]` - Full horizontally blurred bloom buffer.
     /// - `usize` - Inclusive starting row `y_start`.
-    /// - `&mut [[f32; 3]]` - Disjoint mutable output row band.
+    /// - `&mut [[f32; 4]]` - Disjoint mutable output row band.
     fn blur_bloom_vert_band(
         bw: usize,
         bh: usize,
-        src: &[[f32; 3]],
+        src: &[[f32; 4]],
         y_start: usize,
-        dst_band: &mut [[f32; 3]],
+        dst_band: &mut [[f32; 4]],
     ) {
         let band_rows: usize = dst_band.len() / bw;
         let max_y: usize = bh - 1;
@@ -586,85 +2149,1828 @@ impl Renderer3D {
             let o2: usize = y * bw;
             let o3: usize = (y + 1).min(max_y) * bw;
             let o4: usize = (y + 2).min(max_y) * bw;
-            let r0: &[[f32; 3]] = &src[o0..(o0 + bw)];
-            let r1: &[[f32; 3]] = &src[o1..(o1 + bw)];
-            let r2: &[[f32; 3]] = &src[o2..(o2 + bw)];
-            let r3: &[[f32; 3]] = &src[o3..(o3 + bw)];
-            let r4: &[[f32; 3]] = &src[o4..(o4 + bw)];
+            let r0: &[[f32; 4]] = &src[o0..(o0 + bw)];
+            let r1: &[[f32; 4]] = &src[o1..(o1 + bw)];
+            let r2: &[[f32; 4]] = &src[o2..(o2 + bw)];
+            let r3: &[[f32; 4]] = &src[o3..(o3 + bw)];
+            let r4: &[[f32; 4]] = &src[o4..(o4 + bw)];
             let dst_off: usize = local_y * bw;
-            let dst_row: &mut [[f32; 3]] = &mut dst_band[dst_off..(dst_off + bw)];
+            let dst_row: &mut [[f32; 4]] = &mut dst_band[dst_off..(dst_off + bw)];
             for x in 0..bw {
                 dst_row[x] = Self::blur_bloom_tap5(r0[x], r1[x], r2[x], r3[x], r4[x]);
             }
         }
     }
 
-    /// Runs a parallel branchless 5-tap separable Gaussian blur over the quarter-resolution HDR bloom buffer.
+    /// Tests whether row `by` is marked active in the 576-bit `bloom_row_bits` mask (or falls past 576 rows).
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u64; 9]` - Snapshot of non-zero bloom row bitmask.
+    /// - `usize` - Quarter-res bloom row index `by`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when row `by` may contain non-zero HDR bloom radiance.
+    #[inline(always)]
+    #[must_use]
+    fn bloom_row_is_active(bits: &[u64; 9], by: usize) -> bool {
+        let word: usize = by >> 6;
+        if word >= bits.len() {
+            return true;
+        }
+        (bits[word] & (1_u64 << (by & 63))) != 0
+    }
+
+    /// Runs a sparse-row SIMD 5-tap separable Gaussian bloom blur fused with `bloom_tile_active` generation, skipping empty rows completely.
     ///
     /// # Arguments
     ///
     /// - `usize` - Quarter-res bloom width.
     /// - `usize` - Quarter-res bloom height.
-    /// - `&mut [[f32; 3]]` - Input bloom buffer (receives final blurred output).
-    /// - `&mut [[f32; 3]]` - Intermediate horizontal scratch buffer.
-    fn blur_bloom_separable(bw: usize, bh: usize, buf_a: &mut [[f32; 3]], buf_b: &mut [[f32; 3]]) {
-        if bw < 3 || bh < 3 {
-            return;
-        }
+    /// - `&mut [[f32; 4]]` - Input bloom buffer (receives final blurred output).
+    /// - `&mut [[f32; 4]]` - Intermediate horizontal scratch buffer.
+    /// - `&mut [u8]` - Output tile-activity mask (`len >= bw * bh`).
+    /// - `&[u64; 9]` - Active input row bitmask populated during Barrier 2.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one bloom tile requires compositing in Barrier 3.
+    #[must_use]
+    fn blur_bloom_and_mask(
+        bw: usize,
+        bh: usize,
+        buf_a: &mut [[f32; 4]],
+        buf_b: &mut [[f32; 4]],
+        tile_active: &mut [u8],
+        row_bits: &[u64; 9],
+    ) -> bool {
         let min_len: usize = bw * bh;
-        if buf_a.len() < min_len || buf_b.len() < min_len {
-            return;
+        if bw < 3
+            || bh < 3
+            || buf_a.len() < min_len
+            || buf_b.len() < min_len
+            || tile_active.len() < min_len
+        {
+            return false;
         }
-        if min_len >= 32_768 && bh >= 32 {
+        if min_len >= 96_000 && bh >= 64 {
             let grain: usize = (bh / 16).clamp(8, 24);
-            let src_a: &[[f32; 3]] = &buf_a[..min_len];
+            let src_a: &[[f32; 4]] = &buf_a[..min_len];
             let dst_b_base: usize = buf_b.as_mut_ptr() as usize;
             parallel_for_ranges(bh, grain, |y0: usize, y1: usize| {
                 // SAFETY: `parallel_for_ranges` partitions `0..bh` into disjoint row bands within `buf_b[..min_len]`.
-                let out_band: &mut [[f32; 3]] = unsafe {
-                    from_raw_parts_mut((dst_b_base as *mut [f32; 3]).add(y0 * bw), (y1 - y0) * bw)
+                let out_band: &mut [[f32; 4]] = unsafe {
+                    from_raw_parts_mut((dst_b_base as *mut [f32; 4]).add(y0 * bw), (y1 - y0) * bw)
                 };
                 Self::blur_bloom_horiz_band(bw, src_a, y0, out_band);
             });
-            let src_b: &[[f32; 3]] = &buf_b[..min_len];
+            let src_b: &[[f32; 4]] = &buf_b[..min_len];
             let dst_a_base: usize = buf_a.as_mut_ptr() as usize;
             parallel_for_ranges(bh, grain, |y0: usize, y1: usize| {
                 // SAFETY: `parallel_for_ranges` partitions `0..bh` into disjoint row bands within `buf_a[..min_len]`.
-                let out_band: &mut [[f32; 3]] = unsafe {
-                    from_raw_parts_mut((dst_a_base as *mut [f32; 3]).add(y0 * bw), (y1 - y0) * bw)
+                let out_band: &mut [[f32; 4]] = unsafe {
+                    from_raw_parts_mut((dst_a_base as *mut [f32; 4]).add(y0 * bw), (y1 - y0) * bw)
                 };
                 Self::blur_bloom_vert_band(bw, bh, src_b, y0, out_band);
             });
+            return Self::build_bloom_tile_mask(bw, bh, &buf_a[..min_len], tile_active);
+        }
+        let max_y: usize = bh - 1;
+        let max_x: usize = bw - 1;
+        for y in 0..bh {
+            let r_off: usize = y * bw;
+            if Self::bloom_row_is_active(row_bits, y) {
+                Self::blur_bloom_horiz_band(
+                    bw,
+                    &buf_a[..min_len],
+                    y,
+                    &mut buf_b[r_off..(r_off + bw)],
+                );
+            } else {
+                let near_active: bool = Self::bloom_row_is_active(row_bits, y.saturating_sub(2))
+                    || Self::bloom_row_is_active(row_bits, y.saturating_sub(1))
+                    || Self::bloom_row_is_active(row_bits, (y + 1).min(max_y))
+                    || Self::bloom_row_is_active(row_bits, (y + 2).min(max_y));
+                if near_active {
+                    buf_b[r_off..(r_off + bw)].fill([0.0; 4]);
+                }
+            }
+        }
+        let mut any_active: bool = false;
+        let mut row_cell_hot: [u8; 1024] = [0; 1024];
+        let mut prev_cell_hot: [u8; 1024] = [0; 1024];
+        let use_fused_mask: bool = bw <= 1024;
+        for y in 0..bh {
+            let y_m2: usize = y.saturating_sub(2);
+            let y_m1: usize = y.saturating_sub(1);
+            let y_p1: usize = (y + 1).min(max_y);
+            let y_p2: usize = (y + 2).min(max_y);
+            let vert_active: bool = Self::bloom_row_is_active(row_bits, y_m2)
+                || Self::bloom_row_is_active(row_bits, y_m1)
+                || Self::bloom_row_is_active(row_bits, y)
+                || Self::bloom_row_is_active(row_bits, y_p1)
+                || Self::bloom_row_is_active(row_bits, y_p2);
+            let dst_off: usize = y * bw;
+            if !vert_active {
+                let adj_active: bool = y > 0
+                    && (Self::bloom_row_is_active(row_bits, y.saturating_sub(3))
+                        || Self::bloom_row_is_active(row_bits, y_m2)
+                        || Self::bloom_row_is_active(row_bits, y_m1));
+                if adj_active || !use_fused_mask {
+                    buf_a[dst_off..(dst_off + bw)].fill([0.0; 4]);
+                }
+                if use_fused_mask {
+                    row_cell_hot[..bw].fill(0);
+                }
+            } else {
+                let r0: &[[f32; 4]] = &buf_b[(y_m2 * bw)..(y_m2 * bw + bw)];
+                let r1: &[[f32; 4]] = &buf_b[(y_m1 * bw)..(y_m1 * bw + bw)];
+                let r2: &[[f32; 4]] = &buf_b[(y * bw)..(y * bw + bw)];
+                let r3: &[[f32; 4]] = &buf_b[(y_p1 * bw)..(y_p1 * bw + bw)];
+                let r4: &[[f32; 4]] = &buf_b[(y_p2 * bw)..(y_p2 * bw + bw)];
+                let dst_row: &mut [[f32; 4]] = &mut buf_a[dst_off..(dst_off + bw)];
+                for x in 0..bw {
+                    let v: [f32; 4] = Self::blur_bloom_tap5(r0[x], r1[x], r2[x], r3[x], r4[x]);
+                    dst_row[x] = v;
+                    if use_fused_mask {
+                        let hot: bool = v[0].max(v[1]).max(v[2]) >= 0.015;
+                        row_cell_hot[x] = u8::from(hot);
+                    }
+                }
+            }
+            if use_fused_mask && y > 0 {
+                let prev_off: usize = (y - 1) * bw;
+                let mask_row: &mut [u8] = &mut tile_active[prev_off..(prev_off + bw)];
+                for bx in 0..bw {
+                    let bx1: usize = (bx + 1).min(max_x);
+                    let active: u8 = prev_cell_hot[bx]
+                        | prev_cell_hot[bx1]
+                        | row_cell_hot[bx]
+                        | row_cell_hot[bx1];
+                    mask_row[bx] = active;
+                    if active != 0 {
+                        any_active = true;
+                    }
+                }
+            }
+            if use_fused_mask {
+                prev_cell_hot[..bw].copy_from_slice(&row_cell_hot[..bw]);
+            }
+        }
+        if use_fused_mask {
+            let last_off: usize = max_y * bw;
+            let mask_row: &mut [u8] = &mut tile_active[last_off..(last_off + bw)];
+            for bx in 0..bw {
+                let bx1: usize = (bx + 1).min(max_x);
+                let active: u8 = prev_cell_hot[bx] | prev_cell_hot[bx1];
+                mask_row[bx] = active;
+                if active != 0 {
+                    any_active = true;
+                }
+            }
+            any_active
         } else {
-            Self::blur_bloom_horiz_band(bw, &buf_a[..min_len], 0, &mut buf_b[..min_len]);
-            Self::blur_bloom_vert_band(bw, bh, &buf_b[..min_len], 0, &mut buf_a[..min_len]);
+            Self::build_bloom_tile_mask(bw, bh, &buf_a[..min_len], tile_active)
         }
     }
 
-    /// Shades a horizontal pixel band with Cook-Torrance GGX PBR, borrowed probe bilateral upsampling, incremental grid stepping, fused specular math, and HDR bloom extraction.
+    /// Computes 4-lane reciprocal square root `1 / sqrt(max(v, 1e-12))` via SSE2/scalar Newton-Raphson refinement.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Four non-negative squared lengths.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 4]` - 23-bit accurate reciprocal square roots.
+    #[cfg(not(target_arch = "aarch64"))]
+    #[inline(always)]
+    #[must_use]
+    fn rsqrt_4x(v: [f32; 4]) -> [f32; 4] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut out: [f32; 4] = [0.0; 4];
+            // SAFETY: Stack `[f32; 4]` arrays are valid 16-byte values; SSE2 is mandatory on `x86_64`.
+            unsafe {
+                let x: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
+                    core::arch::x86_64::_mm_loadu_ps(v.as_ptr()),
+                    core::arch::x86_64::_mm_set1_ps(1e-12),
+                );
+                let est: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_rsqrt_ps(x);
+                let half: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(0.5);
+                let three: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(3.0);
+                let nr: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_mul_ps(
+                    core::arch::x86_64::_mm_mul_ps(half, est),
+                    core::arch::x86_64::_mm_sub_ps(
+                        three,
+                        core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_mul_ps(x, est), est),
+                    ),
+                );
+                core::arch::x86_64::_mm_storeu_ps(out.as_mut_ptr(), nr);
+            }
+            out
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            [
+                1.0 / v[0].max(1e-12).sqrt(),
+                1.0 / v[1].max(1e-12).sqrt(),
+                1.0 / v[2].max(1e-12).sqrt(),
+                1.0 / v[3].max(1e-12).sqrt(),
+            ]
+        }
+    }
+
+    /// Computes 4-lane reciprocal `1.0 / max(v, 1e-6)` using NEON/SSE2 vector division.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Four denominator values.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 4]` - Four reciprocals.
+    #[inline(always)]
+    #[must_use]
+    fn recip_4x(v: [f32; 4]) -> [f32; 4] {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let mut out: [f32; 4] = [0.0; 4];
+            // SAFETY: Stack `[f32; 4]` arrays are valid 16-byte values; NEON is mandatory on `aarch64`.
+            unsafe {
+                let x: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                    core::arch::aarch64::vld1q_f32(v.as_ptr()),
+                    core::arch::aarch64::vdupq_n_f32(1e-6),
+                );
+                let inv: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdivq_f32(core::arch::aarch64::vdupq_n_f32(1.0), x);
+                core::arch::aarch64::vst1q_f32(out.as_mut_ptr(), inv);
+            }
+            out
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut out: [f32; 4] = [0.0; 4];
+            // SAFETY: Stack `[f32; 4]` arrays are valid 16-byte values; SSE2 is mandatory on `x86_64`.
+            unsafe {
+                let x: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
+                    core::arch::x86_64::_mm_loadu_ps(v.as_ptr()),
+                    core::arch::x86_64::_mm_set1_ps(1e-6),
+                );
+                let inv: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_div_ps(core::arch::x86_64::_mm_set1_ps(1.0), x);
+                core::arch::x86_64::_mm_storeu_ps(out.as_mut_ptr(), inv);
+            }
+            out
+        }
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        {
+            [
+                1.0 / v[0].max(1e-6),
+                1.0 / v[1].max(1e-6),
+                1.0 / v[2].max(1e-6),
+                1.0 / v[3].max(1e-6),
+            ]
+        }
+    }
+
+    /// Evaluates clamped cubic Hermite smoothstep `t*t*(3 - 2*t)` across 4 NEON lanes without closures.
+    ///
+    /// # Arguments
+    ///
+    /// - `core::arch::aarch64::float32x4_t` - Input unclamped parameter vector.
+    ///
+    /// # Returns
+    ///
+    /// - `core::arch::aarch64::float32x4_t` - Smoothstepped `[0, 1]` vector.
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    unsafe fn neon_smoothstep_4x(
+        t: core::arch::aarch64::float32x4_t,
+    ) -> core::arch::aarch64::float32x4_t {
+        // SAFETY: Caller guarantees ARM64 NEON execution context.
+        unsafe {
+            let tc: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                core::arch::aarch64::vmaxq_f32(t, core::arch::aarch64::vdupq_n_f32(0.0)),
+                core::arch::aarch64::vdupq_n_f32(1.0),
+            );
+            core::arch::aarch64::vmulq_f32(
+                core::arch::aarch64::vmulq_f32(tc, tc),
+                core::arch::aarch64::vfmsq_f32(
+                    core::arch::aarch64::vdupq_n_f32(3.0),
+                    core::arch::aarch64::vdupq_n_f32(2.0),
+                    tc,
+                ),
+            )
+        }
+    }
+
+    /// Evaluates linear interpolation `a + (b - a) * t` across 4 NEON lanes.
+    ///
+    /// # Arguments
+    ///
+    /// - `core::arch::aarch64::float32x4_t` - Start vector `a`.
+    /// - `core::arch::aarch64::float32x4_t` - End vector `b`.
+    /// - `core::arch::aarch64::float32x4_t` - Blend factor `t`.
+    ///
+    /// # Returns
+    ///
+    /// - `core::arch::aarch64::float32x4_t` - Interpolated vector.
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    unsafe fn neon_lerp_4x(
+        a: core::arch::aarch64::float32x4_t,
+        b: core::arch::aarch64::float32x4_t,
+        t: core::arch::aarch64::float32x4_t,
+    ) -> core::arch::aarch64::float32x4_t {
+        // SAFETY: Caller guarantees ARM64 NEON execution context.
+        unsafe { core::arch::aarch64::vfmaq_f32(a, core::arch::aarch64::vsubq_f32(b, a), t) }
+    }
+
+    /// Const-specialized vectorized 4-pixel Cook-Torrance GGX PBR, procedural surface detail (`0=Plain`, `1=Road`, `2=Facade`), reflection, volumetric fog, and ACES tonemap kernel reading from L1 `RunScratch32` at `off`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameCtx` - Shared per-frame camera, sun, and fog configuration.
+    /// - `&GShadeTri` - Precomputed triangle PBR record shared by the run.
+    /// - `(Vec3, Vec3)` - Starting unnormalized primary ray and horizontal ray step `(raw_ray, ray_dx)`.
+    /// - `(&RunScratch32, usize)` - L1-hot run scratch and 4-pixel-aligned lane offset `off <= 28`.
+    /// - `SpanShadeOut<'_>` - Writable 16-byte RGBA, 4-byte luma, and optional HDR bloom slot.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the optional bloom slot received non-zero HDR excess radiance.
+    #[inline(always)]
+    fn shade_span_4x_specialized<const DETAIL: u8>(
+        fctx: &DeferredFrameCtx,
+        tri: &GShadeTri,
+        rays: (Vec3, Vec3),
+        src_run: (&RunScratch32, usize),
+        dst: SpanShadeOut<'_>,
+    ) -> bool {
+        let (raw_ray, ray_dx): (Vec3, Vec3) = rays;
+        let (run, off): (&RunScratch32, usize) = src_run;
+        let SpanShadeOut {
+            rgba: c_dst,
+            luma: l_dst,
+            bloom: bloom_slot,
+        } = dst;
+        let sun_dir: Vec3 = fctx.sun.get_direction();
+        let sun_col: Vec3 = fctx.sun.get_color();
+        let sky_horizon: Vec3 = fctx.sun.get_sky_horizon();
+        let sn: Vec3 = tri.shade_n;
+        let mut exp_r_arr: [f32; 4] = [0.0; 4];
+        let mut exp_g_arr: [f32; 4] = [0.0; 4];
+        let mut exp_b_arr: [f32; 4] = [0.0; 4];
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: Stack `[f32; 4]` and 16-byte-aligned `RunScratch32` (`off <= 28`) are valid; NEON is mandatory on `aarch64`.
+            unsafe {
+                let zero: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.0);
+                let one: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1.0);
+                let two: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(2.0);
+                let lane_idx_arr: [f32; 4] = [0.0, 1.0, 2.0, 3.0];
+                let lane_idx: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(lane_idx_arr.as_ptr());
+                let rx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(raw_ray.get_x()),
+                    core::arch::aarch64::vdupq_n_f32(ray_dx.get_x()),
+                    lane_idx,
+                );
+                let ry: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(raw_ray.get_y()),
+                    core::arch::aarch64::vdupq_n_f32(ray_dx.get_y()),
+                    lane_idx,
+                );
+                let rz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(raw_ray.get_z()),
+                    core::arch::aarch64::vdupq_n_f32(ray_dx.get_z()),
+                    lane_idx,
+                );
+                let len_sq: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                    core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vfmaq_f32(
+                            core::arch::aarch64::vmulq_f32(rz, rz),
+                            ry,
+                            ry,
+                        ),
+                        rx,
+                        rx,
+                    ),
+                    core::arch::aarch64::vdupq_n_f32(1e-12),
+                );
+                let mut inv_l: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vrsqrteq_f32(len_sq);
+                inv_l = core::arch::aarch64::vmulq_f32(
+                    inv_l,
+                    core::arch::aarch64::vrsqrtsq_f32(
+                        core::arch::aarch64::vmulq_f32(len_sq, inv_l),
+                        inv_l,
+                    ),
+                );
+                let ndv_num: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(-sn.dot(raw_ray)),
+                    core::arch::aarch64::vdupq_n_f32(-sn.dot(ray_dx)),
+                    lane_idx,
+                );
+                let ndv_raw: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vmulq_f32(ndv_num, inv_l);
+                let ndv: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                    core::arch::aarch64::vmaxq_f32(ndv_raw, core::arch::aarch64::vdupq_n_f32(0.02)),
+                    one,
+                );
+                let f_om: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vsubq_f32(one, ndv);
+                let f_om2: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vmulq_f32(f_om, f_om);
+                let fresnel_t: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                    core::arch::aarch64::vmulq_f32(f_om2, f_om2),
+                    f_om,
+                );
+                let vdl_num: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(-sun_dir.dot(raw_ray)),
+                    core::arch::aarch64::vdupq_n_f32(-sun_dir.dot(ray_dx)),
+                    lane_idx,
+                );
+                let vdl: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vmulq_f32(vdl_num, inv_l);
+                let sh_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(run.shadow.as_ptr().add(off));
+                let (spec_r, spec_g, spec_b): (
+                    core::arch::aarch64::float32x4_t,
+                    core::arch::aarch64::float32x4_t,
+                    core::arch::aarch64::float32x4_t,
+                ) = if tri.n_dot_l > 0.0 {
+                    let ndl_v: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vdupq_n_f32(tri.n_dot_l);
+                    let ndh_u: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                        core::arch::aarch64::vaddq_f32(ndl_v, ndv_raw),
+                        zero,
+                    );
+                    let h_lsq: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                        core::arch::aarch64::vfmaq_f32(two, two, vdl),
+                        core::arch::aarch64::vdupq_n_f32(1e-6),
+                    );
+                    let ndh_sq: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdivq_f32(
+                        core::arch::aarch64::vmulq_f32(ndh_u, ndh_u),
+                        h_lsq,
+                    );
+                    let ggx_den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        one,
+                        ndh_sq,
+                        core::arch::aarch64::vdupq_n_f32(tri.alpha2 - 1.0),
+                    );
+                    let ggx_term: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(1e-4),
+                        core::arch::aarch64::vmulq_f32(ggx_den, ggx_den),
+                        core::arch::aarch64::vdupq_n_f32(PI),
+                    );
+                    let vis_den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(0.08),
+                        ndv,
+                        core::arch::aarch64::vdupq_n_f32(tri.n_dot_l.max(0.06)),
+                    );
+                    let spec_num: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vdupq_n_f32(0.25 * tri.alpha2 * tri.n_dot_l),
+                        sh_v,
+                    );
+                    let spec_s: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                        core::arch::aarch64::vdivq_f32(
+                            spec_num,
+                            core::arch::aarch64::vmulq_f32(ggx_term, vis_den),
+                        ),
+                        core::arch::aarch64::vdupq_n_f32(4.5),
+                    );
+                    let fr_r: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(tri.f0.get_x()),
+                        core::arch::aarch64::vdupq_n_f32(1.0 - tri.f0.get_x()),
+                        fresnel_t,
+                    );
+                    let fr_g: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(tri.f0.get_y()),
+                        core::arch::aarch64::vdupq_n_f32(1.0 - tri.f0.get_y()),
+                        fresnel_t,
+                    );
+                    let fr_b: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(tri.f0.get_z()),
+                        core::arch::aarch64::vdupq_n_f32(1.0 - tri.f0.get_z()),
+                        fresnel_t,
+                    );
+                    (
+                        core::arch::aarch64::vmulq_f32(
+                            fr_r,
+                            core::arch::aarch64::vmulq_f32(
+                                core::arch::aarch64::vdupq_n_f32(sun_col.get_x()),
+                                spec_s,
+                            ),
+                        ),
+                        core::arch::aarch64::vmulq_f32(
+                            fr_g,
+                            core::arch::aarch64::vmulq_f32(
+                                core::arch::aarch64::vdupq_n_f32(sun_col.get_y()),
+                                spec_s,
+                            ),
+                        ),
+                        core::arch::aarch64::vmulq_f32(
+                            fr_b,
+                            core::arch::aarch64::vmulq_f32(
+                                core::arch::aarch64::vdupq_n_f32(sun_col.get_z()),
+                                spec_s,
+                            ),
+                        ),
+                    )
+                } else {
+                    (zero, zero, zero)
+                };
+                let d_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(run.depths.as_ptr().add(off));
+                let wpy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vdupq_n_f32(fctx.cam_pos.get_y()),
+                    ry,
+                    d_v,
+                );
+                let mut sb_r: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(tri.mat_base.get_x());
+                let mut sb_g: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(tri.mat_base.get_y());
+                let mut sb_b: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(tri.mat_base.get_z());
+                let mut em_r: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(tri.mat_emissive.get_x());
+                let mut em_g: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(tri.mat_emissive.get_y());
+                let mut em_b: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(tri.mat_emissive.get_z());
+                let mut s_refl: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(tri.mat_refl);
+                if DETAIL == 2 {
+                    let m_y: core::arch::aarch64::uint32x4_t =
+                        core::arch::aarch64::vcgtq_f32(wpy, core::arch::aarch64::vdupq_n_f32(2.4));
+                    if core::arch::aarch64::vmaxvq_u32(m_y) != 0 {
+                        let wpx_sz: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vmulq_f32(
+                                d_v,
+                                core::arch::aarch64::vdupq_n_f32(fctx.inv_h_f * 1.85),
+                            );
+                        let sy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                            wpy,
+                            core::arch::aarch64::vdupq_n_f32(0.32),
+                        );
+                        let sy_fl: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vrndmq_f32(sy);
+                        let fy_win: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vsubq_f32(sy, sy_fl);
+                        let aa_lo: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vdupq_n_f32(0.02);
+                        let aa_hi: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vdupq_n_f32(0.34);
+                        let aa_v: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                            core::arch::aarch64::vmaxq_f32(
+                                core::arch::aarch64::vmulq_f32(
+                                    wpx_sz,
+                                    core::arch::aarch64::vdupq_n_f32(0.32),
+                                ),
+                                aa_lo,
+                            ),
+                            aa_hi,
+                        );
+                        let half: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vdupq_n_f32(0.5);
+                        let inv_2aa_v: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vdivq_f32(half, aa_v);
+                        let s_tv0: core::arch::aarch64::float32x4_t =
+                            Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
+                                core::arch::aarch64::vsubq_f32(
+                                    fy_win,
+                                    core::arch::aarch64::vsubq_f32(
+                                        core::arch::aarch64::vdupq_n_f32(0.20),
+                                        aa_v,
+                                    ),
+                                ),
+                                inv_2aa_v,
+                            ));
+                        let s_tv1: core::arch::aarch64::float32x4_t =
+                            Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
+                                core::arch::aarch64::vsubq_f32(
+                                    fy_win,
+                                    core::arch::aarch64::vsubq_f32(
+                                        core::arch::aarch64::vdupq_n_f32(0.82),
+                                        aa_v,
+                                    ),
+                                ),
+                                inv_2aa_v,
+                            ));
+                        let pane_v: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vmulq_f32(
+                                s_tv0,
+                                core::arch::aarch64::vsubq_f32(one, s_tv1),
+                            );
+                        if core::arch::aarch64::vmaxvq_f32(core::arch::aarch64::vbslq_f32(
+                            m_y, pane_v, zero,
+                        )) <= 0.01
+                        {
+                            let scale_v: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vbslq_f32(
+                                    m_y,
+                                    core::arch::aarch64::vdupq_n_f32(0.84),
+                                    one,
+                                );
+                            sb_r = core::arch::aarch64::vmulq_f32(sb_r, scale_v);
+                            sb_g = core::arch::aarch64::vmulq_f32(sb_g, scale_v);
+                            sb_b = core::arch::aarch64::vmulq_f32(sb_b, scale_v);
+                        } else {
+                            let u_coord: core::arch::aarch64::float32x4_t =
+                                if sn.get_x().abs() > 0.5 {
+                                    core::arch::aarch64::vfmaq_f32(
+                                        core::arch::aarch64::vdupq_n_f32(fctx.cam_pos.get_z()),
+                                        rz,
+                                        d_v,
+                                    )
+                                } else {
+                                    core::arch::aarch64::vfmaq_f32(
+                                        core::arch::aarch64::vdupq_n_f32(fctx.cam_pos.get_x()),
+                                        rx,
+                                        d_v,
+                                    )
+                                };
+                            let su: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vmulq_f32(
+                                    u_coord,
+                                    core::arch::aarch64::vdupq_n_f32(0.45),
+                                );
+                            let su_fl: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vrndmq_f32(su);
+                            let fx_win: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vsubq_f32(su, su_fl);
+                            let aa_u: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vminq_f32(
+                                    core::arch::aarch64::vmaxq_f32(
+                                        core::arch::aarch64::vmulq_f32(
+                                            wpx_sz,
+                                            core::arch::aarch64::vdupq_n_f32(0.45),
+                                        ),
+                                        aa_lo,
+                                    ),
+                                    aa_hi,
+                                );
+                            let inv_2aa_u: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vdivq_f32(half, aa_u);
+                            let s_tu0: core::arch::aarch64::float32x4_t =
+                                Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
+                                    core::arch::aarch64::vsubq_f32(
+                                        fx_win,
+                                        core::arch::aarch64::vsubq_f32(
+                                            core::arch::aarch64::vdupq_n_f32(0.16),
+                                            aa_u,
+                                        ),
+                                    ),
+                                    inv_2aa_u,
+                                ));
+                            let s_tu1: core::arch::aarch64::float32x4_t =
+                                Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
+                                    core::arch::aarch64::vsubq_f32(
+                                        fx_win,
+                                        core::arch::aarch64::vsubq_f32(
+                                            core::arch::aarch64::vdupq_n_f32(0.84),
+                                            aa_u,
+                                        ),
+                                    ),
+                                    inv_2aa_u,
+                                ));
+                            let pane_u: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vmulq_f32(
+                                    s_tu0,
+                                    core::arch::aarch64::vsubq_f32(one, s_tu1),
+                                );
+                            let dist_fade: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vsubq_f32(
+                                    one,
+                                    Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
+                                        core::arch::aarch64::vsubq_f32(
+                                            d_v,
+                                            core::arch::aarch64::vdupq_n_f32(48.0),
+                                        ),
+                                        core::arch::aarch64::vdupq_n_f32(1.0 / 77.0),
+                                    )),
+                                );
+                            let pane_w: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vbslq_f32(
+                                    m_y,
+                                    core::arch::aarch64::vminq_f32(
+                                        core::arch::aarch64::vmaxq_f32(
+                                            core::arch::aarch64::vmulq_f32(
+                                                core::arch::aarch64::vmulq_f32(pane_u, pane_v),
+                                                dist_fade,
+                                            ),
+                                            zero,
+                                        ),
+                                        one,
+                                    ),
+                                    zero,
+                                );
+                            if core::arch::aarch64::vmaxvq_f32(pane_w) <= 0.01 {
+                                let scale_v: core::arch::aarch64::float32x4_t =
+                                    core::arch::aarch64::vbslq_f32(
+                                        m_y,
+                                        core::arch::aarch64::vdupq_n_f32(0.84),
+                                        one,
+                                    );
+                                sb_r = core::arch::aarch64::vmulq_f32(sb_r, scale_v);
+                                sb_g = core::arch::aarch64::vmulq_f32(sb_g, scale_v);
+                                sb_b = core::arch::aarch64::vmulq_f32(sb_b, scale_v);
+                            } else {
+                                let mut pw_a: [f32; 4] = [0.0; 4];
+                                let mut cx_a: [i32; 4] = [0; 4];
+                                let mut cy_a: [i32; 4] = [0; 4];
+                                let mut my_a: [u32; 4] = [0; 4];
+                                core::arch::aarch64::vst1q_f32(pw_a.as_mut_ptr(), pane_w);
+                                core::arch::aarch64::vst1q_s32(
+                                    cx_a.as_mut_ptr(),
+                                    core::arch::aarch64::vcvtq_s32_f32(su_fl),
+                                );
+                                core::arch::aarch64::vst1q_s32(
+                                    cy_a.as_mut_ptr(),
+                                    core::arch::aarch64::vcvtq_s32_f32(sy_fl),
+                                );
+                                core::arch::aarch64::vst1q_u32(my_a.as_mut_ptr(), m_y);
+                                let mut bs_a: [f32; 4] = [0.0; 4];
+                                let mut er_a: [f32; 4] = [0.0; 4];
+                                let mut eg_a: [f32; 4] = [0.0; 4];
+                                let mut eb_a: [f32; 4] = [0.0; 4];
+                                let mut ra_a: [f32; 4] = [0.0; 4];
+                                for lane in 0..4 {
+                                    if my_a[lane] == 0 {
+                                        bs_a[lane] = 1.0;
+                                        continue;
+                                    }
+                                    let pw: f32 = pw_a[lane];
+                                    if pw > 0.01 {
+                                        let h_bits: u32 = ((cx_a[lane].wrapping_mul(73_856_093))
+                                            ^ (cy_a[lane].wrapping_mul(19_349_663)))
+                                            as u32;
+                                        let bucket: u32 = h_bits % 11;
+                                        if bucket == 0 {
+                                            bs_a[lane] = 0.16_f32.mul_add(pw, 0.84);
+                                            er_a[lane] = 1.15 * pw;
+                                            eg_a[lane] = 0.92 * pw;
+                                            eb_a[lane] = 0.48 * pw;
+                                        } else if bucket == 1 {
+                                            bs_a[lane] = 0.16_f32.mul_add(pw, 0.84);
+                                            er_a[lane] = 0.32 * pw;
+                                            eg_a[lane] = 0.85 * pw;
+                                            eb_a[lane] = 1.25 * pw;
+                                        } else {
+                                            bs_a[lane] = (-0.22_f32).mul_add(pw, 0.84);
+                                            ra_a[lane] = 0.22 * pw;
+                                        }
+                                    } else {
+                                        bs_a[lane] = 0.84;
+                                    }
+                                }
+                                let bs_v: core::arch::aarch64::float32x4_t =
+                                    core::arch::aarch64::vld1q_f32(bs_a.as_ptr());
+                                sb_r = core::arch::aarch64::vmulq_f32(sb_r, bs_v);
+                                sb_g = core::arch::aarch64::vmulq_f32(sb_g, bs_v);
+                                sb_b = core::arch::aarch64::vmulq_f32(sb_b, bs_v);
+                                em_r = core::arch::aarch64::vaddq_f32(
+                                    em_r,
+                                    core::arch::aarch64::vld1q_f32(er_a.as_ptr()),
+                                );
+                                em_g = core::arch::aarch64::vaddq_f32(
+                                    em_g,
+                                    core::arch::aarch64::vld1q_f32(eg_a.as_ptr()),
+                                );
+                                em_b = core::arch::aarch64::vaddq_f32(
+                                    em_b,
+                                    core::arch::aarch64::vld1q_f32(eb_a.as_ptr()),
+                                );
+                                s_refl = core::arch::aarch64::vminq_f32(
+                                    core::arch::aarch64::vaddq_f32(
+                                        s_refl,
+                                        core::arch::aarch64::vld1q_f32(ra_a.as_ptr()),
+                                    ),
+                                    core::arch::aarch64::vdupq_n_f32(0.95),
+                                );
+                            }
+                        }
+                    }
+                } else if DETAIL == 1 {
+                    let m_r: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vcltq_f32(
+                        core::arch::aarch64::vabsq_f32(wpy),
+                        core::arch::aarch64::vdupq_n_f32(0.15),
+                    );
+                    if core::arch::aarch64::vmaxvq_u32(m_r) != 0 {
+                        let wpx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                            core::arch::aarch64::vdupq_n_f32(fctx.cam_pos.get_x()),
+                            rx,
+                            d_v,
+                        );
+                        let wpz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                            core::arch::aarch64::vdupq_n_f32(fctx.cam_pos.get_z()),
+                            rz,
+                            d_v,
+                        );
+                        let abs_x: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vabsq_f32(wpx);
+                        let edge_aa: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vminq_f32(
+                                core::arch::aarch64::vmaxq_f32(
+                                    core::arch::aarch64::vmulq_f32(
+                                        d_v,
+                                        core::arch::aarch64::vdupq_n_f32(fctx.inv_h_f * 1.85 * 1.4),
+                                    ),
+                                    core::arch::aarch64::vdupq_n_f32(0.05),
+                                ),
+                                core::arch::aarch64::vdupq_n_f32(0.42),
+                            );
+                        let inv_2edge: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vdivq_f32(
+                                core::arch::aarch64::vdupq_n_f32(0.5),
+                                edge_aa,
+                            );
+                        let curb_w: core::arch::aarch64::float32x4_t =
+                            Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
+                                core::arch::aarch64::vsubq_f32(
+                                    abs_x,
+                                    core::arch::aarch64::vsubq_f32(
+                                        core::arch::aarch64::vdupq_n_f32(9.9),
+                                        edge_aa,
+                                    ),
+                                ),
+                                inv_2edge,
+                            ));
+                        let walk_w: core::arch::aarch64::float32x4_t =
+                            Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
+                                core::arch::aarch64::vsubq_f32(
+                                    abs_x,
+                                    core::arch::aarch64::vsubq_f32(
+                                        core::arch::aarch64::vdupq_n_f32(10.6),
+                                        edge_aa,
+                                    ),
+                                ),
+                                inv_2edge,
+                            ));
+                        let micro_fade: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vsubq_f32(
+                                one,
+                                Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
+                                    core::arch::aarch64::vsubq_f32(
+                                        d_v,
+                                        core::arch::aarch64::vdupq_n_f32(18.0),
+                                    ),
+                                    core::arch::aarch64::vdupq_n_f32(1.0 / 40.0),
+                                )),
+                            );
+                        let k31: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vdupq_n_f32(3.1);
+                        let ix: core::arch::aarch64::int32x4_t =
+                            core::arch::aarch64::vcvtmq_s32_f32(core::arch::aarch64::vmulq_f32(
+                                wpx, k31,
+                            ));
+                        let iz: core::arch::aarch64::int32x4_t =
+                            core::arch::aarch64::vcvtmq_s32_f32(core::arch::aarch64::vmulq_f32(
+                                wpz, k31,
+                            ));
+                        let micro: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vcvtq_f32_s32(core::arch::aarch64::vandq_s32(
+                                core::arch::aarch64::veorq_s32(ix, iz),
+                                core::arch::aarch64::vdupq_n_s32(3),
+                            ));
+                        let r_scale: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vfmaq_f32(
+                                one,
+                                core::arch::aarch64::vfmaq_f32(
+                                    core::arch::aarch64::vdupq_n_f32(-0.045),
+                                    micro,
+                                    core::arch::aarch64::vdupq_n_f32(0.03),
+                                ),
+                                micro_fade,
+                            );
+                        let nr: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
+                            Self::neon_lerp_4x(
+                                core::arch::aarch64::vmulq_f32(sb_r, r_scale),
+                                core::arch::aarch64::vdupq_n_f32(0.55),
+                                curb_w,
+                            ),
+                            core::arch::aarch64::vdupq_n_f32(0.26),
+                            walk_w,
+                        );
+                        let ng: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
+                            Self::neon_lerp_4x(
+                                core::arch::aarch64::vmulq_f32(sb_g, r_scale),
+                                core::arch::aarch64::vdupq_n_f32(0.57),
+                                curb_w,
+                            ),
+                            core::arch::aarch64::vdupq_n_f32(0.28),
+                            walk_w,
+                        );
+                        let nb: core::arch::aarch64::float32x4_t = Self::neon_lerp_4x(
+                            Self::neon_lerp_4x(
+                                core::arch::aarch64::vmulq_f32(sb_b, r_scale),
+                                core::arch::aarch64::vdupq_n_f32(0.60),
+                                curb_w,
+                            ),
+                            core::arch::aarch64::vdupq_n_f32(0.32),
+                            walk_w,
+                        );
+                        let om_curb: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vsubq_f32(one, curb_w);
+                        let om_walk: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vsubq_f32(one, walk_w);
+                        let n_refl: core::arch::aarch64::float32x4_t =
+                            core::arch::aarch64::vfmaq_f32(
+                                core::arch::aarch64::vfmaq_f32(
+                                    core::arch::aarch64::vmulq_f32(s_refl, om_curb),
+                                    core::arch::aarch64::vmulq_f32(curb_w, om_walk),
+                                    core::arch::aarch64::vdupq_n_f32(0.18),
+                                ),
+                                walk_w,
+                                core::arch::aarch64::vdupq_n_f32(0.12),
+                            );
+                        sb_r = core::arch::aarch64::vbslq_f32(m_r, nr, sb_r);
+                        sb_g = core::arch::aarch64::vbslq_f32(m_r, ng, sb_g);
+                        sb_b = core::arch::aarch64::vbslq_f32(m_r, nb, sb_b);
+                        s_refl = core::arch::aarch64::vbslq_f32(m_r, n_refl, s_refl);
+                    }
+                }
+                let kd_scale: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vdupq_n_f32(tri.diffuse_scale),
+                        core::arch::aarch64::vfmsq_f32(
+                            one,
+                            fresnel_t,
+                            core::arch::aarch64::vdupq_n_f32(0.55),
+                        ),
+                    ),
+                    core::arch::aarch64::vdupq_n_f32(0.08),
+                );
+                let dir_s: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vdupq_n_f32(tri.n_dot_l),
+                        sh_v,
+                    ),
+                    kd_scale,
+                );
+                let ao_s: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                    core::arch::aarch64::vld1q_f32(run.ao.as_ptr().add(off)),
+                    core::arch::aarch64::vdupq_n_f32(0.44),
+                );
+                let lit_r: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vld1q_f32(run.gi_r.as_ptr().add(off)),
+                        core::arch::aarch64::vdupq_n_f32(tri.ambient_sky.get_x()),
+                        ao_s,
+                    ),
+                    core::arch::aarch64::vdupq_n_f32(sun_col.get_x()),
+                    dir_s,
+                );
+                let lit_g: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vld1q_f32(run.gi_g.as_ptr().add(off)),
+                        core::arch::aarch64::vdupq_n_f32(tri.ambient_sky.get_y()),
+                        ao_s,
+                    ),
+                    core::arch::aarch64::vdupq_n_f32(sun_col.get_y()),
+                    dir_s,
+                );
+                let lit_b: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vld1q_f32(run.gi_b.as_ptr().add(off)),
+                        core::arch::aarch64::vdupq_n_f32(tri.ambient_sky.get_z()),
+                        ao_s,
+                    ),
+                    core::arch::aarch64::vdupq_n_f32(sun_col.get_z()),
+                    dir_s,
+                );
+                let mut rad_r: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vfmaq_f32(spec_r, sb_r, lit_r),
+                    em_r,
+                );
+                let mut rad_g: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vfmaq_f32(spec_g, sb_g, lit_g),
+                    em_g,
+                );
+                let mut rad_b: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vfmaq_f32(spec_b, sb_b, lit_b),
+                    em_b,
+                );
+                if tri.do_refl {
+                    let refl_f: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                        core::arch::aarch64::vmaxq_f32(
+                            core::arch::aarch64::vfmaq_f32(
+                                core::arch::aarch64::vdupq_n_f32(0.18 + tri.metallic * 0.25),
+                                fresnel_t,
+                                core::arch::aarch64::vdupq_n_f32(0.82),
+                            ),
+                            core::arch::aarch64::vdupq_n_f32(0.18),
+                        ),
+                        core::arch::aarch64::vdupq_n_f32(0.95),
+                    );
+                    let refl_b: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                        core::arch::aarch64::vmaxq_f32(
+                            core::arch::aarch64::vmulq_f32(s_refl, refl_f),
+                            zero,
+                        ),
+                        core::arch::aarch64::vdupq_n_f32(0.82),
+                    );
+                    let rr_v: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(run.refl_r.as_ptr().add(off));
+                    let rg_v: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(run.refl_g.as_ptr().add(off));
+                    let rb_v: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(run.refl_b.as_ptr().add(off));
+                    rad_r = Self::neon_lerp_4x(rad_r, rr_v, refl_b);
+                    rad_g = Self::neon_lerp_4x(rad_g, rg_v, refl_b);
+                    rad_b = Self::neon_lerp_4x(rad_b, rb_v, refl_b);
+                }
+                if fctx.fog_on {
+                    let pos_y: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vmaxq_f32(wpy, zero);
+                    let h_att: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                        core::arch::aarch64::vdivq_f32(
+                            one,
+                            core::arch::aarch64::vfmaq_f32(
+                                one,
+                                pos_y,
+                                core::arch::aarch64::vdupq_n_f32(0.045),
+                            ),
+                        ),
+                        core::arch::aarch64::vdupq_n_f32(0.32),
+                    );
+                    let fd: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vmulq_f32(
+                            d_v,
+                            core::arch::aarch64::vdupq_n_f32(fctx.inv_fog_dist),
+                        ),
+                        h_att,
+                    );
+                    let fog_t: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                        core::arch::aarch64::vmaxq_f32(
+                            core::arch::aarch64::vdivq_f32(
+                                fd,
+                                core::arch::aarch64::vaddq_f32(one, fd),
+                            ),
+                            zero,
+                        ),
+                        core::arch::aarch64::vdupq_n_f32(0.85),
+                    );
+                    let sun_align: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vnegq_f32(vdl), zero);
+                    let sa2: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vmulq_f32(sun_align, sun_align);
+                    let shaft55: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vmulq_f32(
+                            core::arch::aarch64::vmulq_f32(sa2, sa2),
+                            fog_t,
+                        ),
+                        core::arch::aarch64::vfmaq_f32(
+                            core::arch::aarch64::vdupq_n_f32(0.35 * 0.55),
+                            sh_v,
+                            core::arch::aarch64::vdupq_n_f32(0.65 * 0.55),
+                        ),
+                    );
+                    let fog_r: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(sky_horizon.get_x()),
+                        core::arch::aarch64::vdupq_n_f32(sun_col.get_x()),
+                        shaft55,
+                    );
+                    let fog_g: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(sky_horizon.get_y()),
+                        core::arch::aarch64::vdupq_n_f32(sun_col.get_y()),
+                        shaft55,
+                    );
+                    let fog_b: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                        core::arch::aarch64::vdupq_n_f32(sky_horizon.get_z()),
+                        core::arch::aarch64::vdupq_n_f32(sun_col.get_z()),
+                        shaft55,
+                    );
+                    rad_r = Self::neon_lerp_4x(rad_r, fog_r, fog_t);
+                    rad_g = Self::neon_lerp_4x(rad_g, fog_g, fog_t);
+                    rad_b = Self::neon_lerp_4x(rad_b, fog_b, fog_t);
+                }
+                let exp_s: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(fctx.exposure_scale);
+                core::arch::aarch64::vst1q_f32(
+                    exp_r_arr.as_mut_ptr(),
+                    core::arch::aarch64::vmulq_f32(rad_r, exp_s),
+                );
+                core::arch::aarch64::vst1q_f32(
+                    exp_g_arr.as_mut_ptr(),
+                    core::arch::aarch64::vmulq_f32(rad_g, exp_s),
+                );
+                core::arch::aarch64::vst1q_f32(
+                    exp_b_arr.as_mut_ptr(),
+                    core::arch::aarch64::vmulq_f32(rad_b, exp_s),
+                );
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let rx: [f32; 4] = [
+                raw_ray.get_x(),
+                raw_ray.get_x() + ray_dx.get_x(),
+                raw_ray.get_x() + ray_dx.get_x() * 2.0,
+                raw_ray.get_x() + ray_dx.get_x() * 3.0,
+            ];
+            let ry: [f32; 4] = [
+                raw_ray.get_y(),
+                raw_ray.get_y() + ray_dx.get_y(),
+                raw_ray.get_y() + ray_dx.get_y() * 2.0,
+                raw_ray.get_y() + ray_dx.get_y() * 3.0,
+            ];
+            let rz: [f32; 4] = [
+                raw_ray.get_z(),
+                raw_ray.get_z() + ray_dx.get_z(),
+                raw_ray.get_z() + ray_dx.get_z() * 2.0,
+                raw_ray.get_z() + ray_dx.get_z() * 3.0,
+            ];
+            let len_sq: [f32; 4] = [
+                rx[0].mul_add(rx[0], ry[0].mul_add(ry[0], rz[0] * rz[0])),
+                rx[1].mul_add(rx[1], ry[1].mul_add(ry[1], rz[1] * rz[1])),
+                rx[2].mul_add(rx[2], ry[2].mul_add(ry[2], rz[2] * rz[2])),
+                rx[3].mul_add(rx[3], ry[3].mul_add(ry[3], rz[3] * rz[3])),
+            ];
+            let inv_len: [f32; 4] = Self::rsqrt_4x(len_sq);
+            let cpx: f32 = fctx.cam_pos.get_x();
+            let cpy: f32 = fctx.cam_pos.get_y();
+            let cpz: f32 = fctx.cam_pos.get_z();
+            let facade_u_is_z: bool = sn.get_x().abs() > 0.5;
+            for lane in 0..4 {
+                let s_i: usize = off + lane;
+                let inv_l: f32 = inv_len[lane];
+                let vtx: f32 = -rx[lane] * inv_l;
+                let vty: f32 = -ry[lane] * inv_l;
+                let vtz: f32 = -rz[lane] * inv_l;
+                let ndv_raw: f32 = sn
+                    .get_x()
+                    .mul_add(vtx, sn.get_y().mul_add(vty, sn.get_z() * vtz));
+                let ndv: f32 = ndv_raw.clamp(0.02, 1.0);
+                let f_om: f32 = 1.0 - ndv;
+                let f_om2: f32 = f_om * f_om;
+                let fresnel_t: f32 = f_om2 * f_om2 * f_om;
+                let vdl: f32 = sun_dir
+                    .get_x()
+                    .mul_add(vtx, sun_dir.get_y().mul_add(vty, sun_dir.get_z() * vtz));
+                let spec_col: Vec3 = if tri.n_dot_l > 0.0 {
+                    let ndh_unnorm: f32 = (tri.n_dot_l + ndv_raw).max(0.0);
+                    let h_len_sq: f32 = 2.0_f32.mul_add(vdl, 2.0).max(1e-6);
+                    let ndh_sq: f32 = (ndh_unnorm * ndh_unnorm) / h_len_sq;
+                    let ggx_denom: f32 = ndh_sq.mul_add(tri.alpha2 - 1.0, 1.0);
+                    let spec_num: f32 = (0.25 * tri.alpha2 * tri.n_dot_l) * run.shadow[s_i];
+                    let ggx_term: f32 = (ggx_denom * ggx_denom).mul_add(PI, 1e-4);
+                    let vis_den: f32 = ndv.mul_add(tri.n_dot_l.max(0.06), 0.08);
+                    let spec_s: f32 = (spec_num / (ggx_term * vis_den)).min(4.5);
+                    let fresnel_rgb: Vec3 =
+                        tri.f0.add(Vec3::splat(1.0).sub(tri.f0).scale(fresnel_t));
+                    fresnel_rgb.mul(sun_col.scale(spec_s))
+                } else {
+                    Vec3::zero()
+                };
+                let depth: f32 = run.depths[s_i];
+                let wpx: f32 = rx[lane].mul_add(depth, cpx);
+                let wpy: f32 = ry[lane].mul_add(depth, cpy);
+                let wpz: f32 = rz[lane].mul_add(depth, cpz);
+                let mut surf_base: Vec3 = tri.mat_base;
+                let mut surf_emissive: Vec3 = tri.mat_emissive;
+                let mut surf_refl: f32 = tri.mat_refl;
+                if DETAIL == 2 && wpy > 2.4 {
+                    let world_px_size: f32 = depth * fctx.inv_h_f * 1.85;
+                    let u_coord: f32 = if facade_u_is_z { wpz } else { wpx };
+                    let su: f32 = u_coord * 0.45;
+                    let su_fl: f32 = su.floor();
+                    let fx_win: f32 = su - su_fl;
+                    let sy: f32 = wpy * 0.32;
+                    let sy_fl: f32 = sy.floor();
+                    let fy_win: f32 = sy - sy_fl;
+                    let aa_u: f32 = (world_px_size * 0.45).clamp(0.02, 0.34);
+                    let aa_v: f32 = (world_px_size * 0.32).clamp(0.02, 0.34);
+                    let inv_2aa_u: f32 = 0.5 / aa_u;
+                    let inv_2aa_v: f32 = 0.5 / aa_v;
+                    let tu0: f32 = ((fx_win - (0.16 - aa_u)) * inv_2aa_u).clamp(0.0, 1.0);
+                    let tu1: f32 = ((fx_win - (0.84 - aa_u)) * inv_2aa_u).clamp(0.0, 1.0);
+                    let tv0: f32 = ((fy_win - (0.20 - aa_v)) * inv_2aa_v).clamp(0.0, 1.0);
+                    let tv1: f32 = ((fy_win - (0.82 - aa_v)) * inv_2aa_v).clamp(0.0, 1.0);
+                    let pane_u: f32 =
+                        (tu0 * tu0 * (3.0 - 2.0 * tu0)) * (1.0 - (tu1 * tu1 * (3.0 - 2.0 * tu1)));
+                    let pane_v: f32 =
+                        (tv0 * tv0 * (3.0 - 2.0 * tv0)) * (1.0 - (tv1 * tv1 * (3.0 - 2.0 * tv1)));
+                    let td: f32 = ((depth - 48.0) * (1.0 / 77.0)).clamp(0.0, 1.0);
+                    let dist_fade: f32 = 1.0 - (td * td * (3.0 - 2.0 * td));
+                    let pane_w: f32 = (pane_u * pane_v * dist_fade).clamp(0.0, 1.0);
+                    let wall_base: Vec3 = surf_base.scale(0.84);
+                    if pane_w > 0.01 {
+                        let cell_x: i32 = su_fl as i32;
+                        let cell_y: i32 = sy_fl as i32;
+                        let h_bits: u32 = ((cell_x.wrapping_mul(73_856_093))
+                            ^ (cell_y.wrapping_mul(19_349_663)))
+                            as u32;
+                        let lit_bucket: u32 = h_bits % 11;
+                        if lit_bucket == 0 {
+                            surf_base = wall_base.lerp(surf_base, pane_w);
+                            surf_emissive =
+                                surf_emissive.add(Vec3::new(1.15, 0.92, 0.48).scale(pane_w));
+                        } else if lit_bucket == 1 {
+                            surf_base = wall_base.lerp(surf_base, pane_w);
+                            surf_emissive =
+                                surf_emissive.add(Vec3::new(0.32, 0.85, 1.25).scale(pane_w));
+                        } else {
+                            surf_base = wall_base.lerp(surf_base.scale(0.62), pane_w);
+                            surf_refl = (surf_refl + 0.22 * pane_w).min(0.95);
+                        }
+                    } else {
+                        surf_base = wall_base;
+                    }
+                } else if DETAIL == 1 && wpy.abs() < 0.15 {
+                    let world_px_size: f32 = depth * fctx.inv_h_f * 1.85;
+                    let abs_x: f32 = wpx.abs();
+                    let edge_aa: f32 = (world_px_size * 1.4).clamp(0.05, 0.42);
+                    let inv_2edge: f32 = 0.5 / edge_aa;
+                    let tc: f32 = ((abs_x - (9.9 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
+                    let tw_v: f32 = ((abs_x - (10.6 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
+                    let tm: f32 = ((depth - 18.0) * (1.0 / 40.0)).clamp(0.0, 1.0);
+                    let curb_w: f32 = tc * tc * (3.0 - 2.0 * tc);
+                    let walk_w: f32 = tw_v * tw_v * (3.0 - 2.0 * tw_v);
+                    let micro_fade: f32 = 1.0 - (tm * tm * (3.0 - 2.0 * tm));
+                    let micro: f32 =
+                        (((wpx * 3.1).floor() as i32 ^ (wpz * 3.1).floor() as i32) & 3) as f32;
+                    let road_col: Vec3 = surf_base.scale(1.0 + (micro * 0.03 - 0.045) * micro_fade);
+                    let curb_col: Vec3 = Vec3::new(0.55, 0.57, 0.60);
+                    let walk_col: Vec3 = Vec3::new(0.26, 0.28, 0.32);
+                    surf_base = road_col.lerp(curb_col, curb_w).lerp(walk_col, walk_w);
+                    surf_refl =
+                        surf_refl * (1.0 - curb_w) + 0.18 * curb_w * (1.0 - walk_w) + 0.12 * walk_w;
+                }
+                let kd_scale: f32 = (tri.diffuse_scale * (1.0 - fresnel_t * 0.55)).max(0.08);
+                let direct: Vec3 = sun_col.scale(tri.n_dot_l * run.shadow[s_i] * kd_scale);
+                let indirect: Vec3 = tri.ambient_sky.scale(0.44 * run.ao[s_i]).add(Vec3::new(
+                    run.gi_r[s_i],
+                    run.gi_g[s_i],
+                    run.gi_b[s_i],
+                ));
+                let mut radiance: Vec3 = surf_base
+                    .mul(direct.add(indirect))
+                    .add(spec_col)
+                    .add(surf_emissive);
+                if tri.do_refl {
+                    let refl_fresnel: f32 =
+                        (0.18 + 0.82 * fresnel_t + tri.metallic * 0.25).clamp(0.18, 0.95);
+                    let refl_blend: f32 = (surf_refl * refl_fresnel).clamp(0.0, 0.82);
+                    radiance = radiance.lerp(
+                        Vec3::new(run.refl_r[s_i], run.refl_g[s_i], run.refl_b[s_i]),
+                        refl_blend,
+                    );
+                }
+                if fctx.fog_on {
+                    let height_atten: f32 = if wpy > 0.0 {
+                        (1.0 / (1.0 + wpy * 0.045)).max(0.32)
+                    } else {
+                        1.0
+                    };
+                    let fd: f32 = depth * fctx.inv_fog_dist * height_atten;
+                    let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.85);
+                    let sun_align: f32 = (-vdl).max(0.0);
+                    let sa2: f32 = sun_align * sun_align;
+                    let shaft: f32 = sa2 * sa2 * fog_t * (0.35 + 0.65 * run.shadow[s_i]);
+                    let fog_col: Vec3 = sky_horizon.add(sun_col.scale(shaft * 0.55));
+                    radiance = radiance.lerp(fog_col, fog_t);
+                }
+                let exposed: Vec3 = radiance.scale(fctx.exposure_scale);
+                exp_r_arr[lane] = exposed.get_x();
+                exp_g_arr[lane] = exposed.get_y();
+                exp_b_arr[lane] = exposed.get_z();
+            }
+        }
+        let (rgba_4, luma_4): ([[u8; 4]; 4], [u8; 4]) =
+            Vec3::aces_rgba8_luma_4x(exp_r_arr, exp_g_arr, exp_b_arr);
+        c_dst[0..4].copy_from_slice(&rgba_4[0]);
+        c_dst[4..8].copy_from_slice(&rgba_4[1]);
+        c_dst[8..12].copy_from_slice(&rgba_4[2]);
+        c_dst[12..16].copy_from_slice(&rgba_4[3]);
+        l_dst[0..4].copy_from_slice(&luma_4);
+        if let Some((b_lane, b_cell)) = bloom_slot {
+            let er: f32 = (exp_r_arr[b_lane] - 1.05).max(0.0);
+            let eg: f32 = (exp_g_arr[b_lane] - 1.05).max(0.0);
+            let eb: f32 = (exp_b_arr[b_lane] - 1.05).max(0.0);
+            *b_cell = [er, eg, eb, 0.0];
+            let rg_pos: bool = er > 0.0 || eg > 0.0;
+            rg_pos || eb > 0.0
+        } else {
+            false
+        }
+    }
+
+    /// Loops `shade_span_4x_specialized<DETAIL>` across up to 32 pixels of one triangle run with zero probe register pressure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameCtx` - Per-frame shading context.
+    /// - `&GShadeTri` - Precomputed triangle PBR record.
+    /// - `(usize, usize, Vec3, Vec3)` - `(px_start, count, start_raw_ray, ray_dx)`.
+    /// - `&RunScratch32` - Pre-upsampled 32-pixel L1 probe & depth arrays.
+    /// - `&mut RunRowOut<'_>` - Writable scanline color, luma, and bloom outputs.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any pixel in the chunk emitted non-zero HDR bloom.
+    #[inline(always)]
+    fn shade_run_32_loop<const DETAIL: u8>(
+        fctx: &DeferredFrameCtx,
+        tri: &GShadeTri,
+        span: (usize, usize, Vec3, Vec3),
+        run: &RunScratch32,
+        out: &mut RunRowOut<'_>,
+    ) -> bool {
+        let (px_start, count, mut raw_ray, ray_dx): (usize, usize, Vec3, Vec3) = span;
+        let write_bloom_row: bool = out.write_bloom;
+        let bloom_row_off: usize = out.bloom_off;
+        let ray_dx_4: Vec3 = ray_dx.scale(4.0);
+        let b_lane: usize = (4 - (px_start & 3)) & 3;
+        let mut any_bloom: bool = false;
+        let mut off: usize = 0;
+        while off < count {
+            let cur_px: usize = px_start + off;
+            let base_c: usize = cur_px * 4;
+            let bloom_slot: Option<(usize, &mut [f32; 4])> = if write_bloom_row {
+                let bidx: usize = bloom_row_off + ((cur_px + b_lane) >> 2);
+                if bidx < out.bloom_band.len() {
+                    Some((b_lane, &mut out.bloom_band[bidx]))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if Self::shade_span_4x_specialized::<DETAIL>(
+                fctx,
+                tri,
+                (raw_ray, ray_dx),
+                (run, off),
+                SpanShadeOut {
+                    rgba: &mut out.color[base_c..(base_c + 16)],
+                    luma: &mut out.luma[cur_px..(cur_px + 4)],
+                    bloom: bloom_slot,
+                },
+            ) {
+                any_bloom = true;
+            }
+            raw_ray = raw_ray.add(ray_dx_4);
+            off += 4;
+        }
+        any_bloom
+    }
+
+    /// Outlined zero-spill leaf kernel for plain PBR triangles (`DETAIL = 0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameCtx` - Per-frame shading context.
+    /// - `&GShadeTri` - Triangle PBR record.
+    /// - `(usize, usize, Vec3, Vec3)` - `(px_start, count, start_raw_ray, ray_dx)`.
+    /// - `&RunScratch32` - L1-hot run scratch.
+    /// - `&mut RunRowOut<'_>` - Writable scanline output slices.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when bloom radiance was emitted.
+    #[inline(never)]
+    fn shade_run_plain_32(
+        fctx: &DeferredFrameCtx,
+        tri: &GShadeTri,
+        span: (usize, usize, Vec3, Vec3),
+        run: &RunScratch32,
+        out: &mut RunRowOut<'_>,
+    ) -> bool {
+        Self::shade_run_32_loop::<0>(fctx, tri, span, run, out)
+    }
+
+    /// Outlined zero-spill leaf kernel for procedural asphalt road triangles (`DETAIL = 1`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameCtx` - Per-frame shading context.
+    /// - `&GShadeTri` - Triangle PBR record.
+    /// - `(usize, usize, Vec3, Vec3)` - `(px_start, count, start_raw_ray, ray_dx)`.
+    /// - `&RunScratch32` - L1-hot run scratch.
+    /// - `&mut RunRowOut<'_>` - Writable scanline output slices.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when bloom radiance was emitted.
+    #[inline(never)]
+    fn shade_run_road_32(
+        fctx: &DeferredFrameCtx,
+        tri: &GShadeTri,
+        span: (usize, usize, Vec3, Vec3),
+        run: &RunScratch32,
+        out: &mut RunRowOut<'_>,
+    ) -> bool {
+        Self::shade_run_32_loop::<1>(fctx, tri, span, run, out)
+    }
+
+    /// Outlined zero-spill leaf kernel for procedural architectural facade triangles (`DETAIL = 2`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameCtx` - Per-frame shading context.
+    /// - `&GShadeTri` - Triangle PBR record.
+    /// - `(usize, usize, Vec3, Vec3)` - `(px_start, count, start_raw_ray, ray_dx)`.
+    /// - `&RunScratch32` - L1-hot run scratch.
+    /// - `&mut RunRowOut<'_>` - Writable scanline output slices.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when bloom radiance was emitted.
+    #[inline(never)]
+    fn shade_run_facade_32(
+        fctx: &DeferredFrameCtx,
+        tri: &GShadeTri,
+        span: (usize, usize, Vec3, Vec3),
+        run: &RunScratch32,
+        out: &mut RunRowOut<'_>,
+    ) -> bool {
+        Self::shade_run_32_loop::<2>(fctx, tri, span, run, out)
+    }
+
+    /// Stage A probe-only leaf kernel upsampling up to 32 consecutive pixels of `tid` into L1-hot `RunScratch32` with zero PBR register pressure.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&GShadeTri, u32, bool, bool)` - `(tri, tid, rt_active, gi_active)`.
+    /// - `&ProbeBandCtx<'_>` - Probe rows and horizontal bilinear stepping context.
+    /// - `(&mut (usize, u32), &mut CachedProbeCell, &mut RunScratch32)` - Reusable cell and L1 scratch.
+    /// - `(&[u32], &[f32], usize, usize)` - `(g_row, d_row, px_start, w)`.
+    /// - `(&mut usize, &mut i32)` - `(gx_cur, sub_x)` updated for the upsampled count.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of validated pixels (`0, 4, 8, ..., 32`) populated into `RunScratch32`.
+    #[inline(never)]
+    fn upsample_run_probes_32(
+        tri_info: (&GShadeTri, u32, bool, bool),
+        probe_ctx: &ProbeBandCtx<'_>,
+        cache: (&mut (usize, u32), &mut CachedProbeCell, &mut RunScratch32),
+        rows: (&[u32], &[f32], usize, usize),
+        cursor: (&mut usize, &mut i32),
+    ) -> usize {
+        let (tri, tid, rt_active, gi_active): (&GShadeTri, u32, bool, bool) = tri_info;
+        let ProbeBandCtx {
+            r0: probe_r0,
+            r1: probe_r1,
+            wy0,
+            wy1,
+            gw_max,
+            step2_i32,
+            fx_lut,
+        } = *probe_ctx;
+        let (cached_probe_key, cached_cell, run): (
+            &mut (usize, u32),
+            &mut CachedProbeCell,
+            &mut RunScratch32,
+        ) = cache;
+        let (g_row, d_row, px_start, w): (&[u32], &[f32], usize, usize) = rows;
+        let (gx_ref, sub_ref): (&mut usize, &mut i32) = cursor;
+        let check_shadow_edge: bool = !gi_active && tri.n_dot_l > 0.02;
+        let mut run_len: usize = 0;
+        while run_len < 32 {
+            let px: usize = px_start + run_len;
+            if px + 4 > w
+                || g_row[px] != tid
+                || g_row[px + 1] != tid
+                || g_row[px + 2] != tid
+                || g_row[px + 3] != tid
+            {
+                break;
+            }
+            let depths: [f32; 4] =
+                Self::recip_4x([d_row[px], d_row[px + 1], d_row[px + 2], d_row[px + 3]]);
+            run.depths[run_len..(run_len + 4)].copy_from_slice(&depths);
+            run_len += 4;
+        }
+        if run_len == 0 {
+            return 0;
+        }
+        if !rt_active {
+            let mut sub_out: i32 = *sub_ref + ((run_len as i32) * 2);
+            let mut gx_out: usize = *gx_ref;
+            while sub_out >= step2_i32 {
+                sub_out -= step2_i32;
+                gx_out += 1;
+            }
+            *gx_ref = gx_out;
+            *sub_ref = sub_out;
+            return run_len;
+        }
+        let mut gx_cur: usize = *gx_ref;
+        let mut sub_x: i32 = *sub_ref;
+        let mut i: usize = 0;
+        'run: while i < run_len {
+            if sub_x >= 0 && gx_cur < gw_max {
+                let gx0: usize = gx_cur;
+                let gx1: usize = gx_cur + 1;
+                let probe_key: (usize, u32) = ((gx0 << 16) | gx1, tid);
+                if *cached_probe_key != probe_key {
+                    let prev_adj: bool =
+                        gx0 > 0 && *cached_probe_key == ((((gx0 - 1) << 16) | gx0), tid);
+                    *cached_probe_key = probe_key;
+                    if prev_adj {
+                        CachedProbeCell::shift_right_in_place(
+                            cached_cell,
+                            probe_r0,
+                            probe_r1,
+                            gx1,
+                            tri.shade_n,
+                            (tri.do_refl, gi_active),
+                        );
+                    } else {
+                        CachedProbeCell::load_into(
+                            cached_cell,
+                            probe_r0,
+                            probe_r1,
+                            (gx0, gx1),
+                            tri.shade_n,
+                            (tri.do_refl, gi_active),
+                        );
+                    }
+                }
+                let rem_in_cell: usize = (((step2_i32 - 1 - sub_x) >> 1) as usize) + 1;
+                let mut avail: usize = (run_len - i).min(rem_in_cell);
+                let mut ran_4x: bool = false;
+                while avail >= 4 {
+                    let base_s: usize = sub_x as usize;
+                    let fx_4: [f32; 4] = [
+                        fx_lut[base_s.min(15)],
+                        fx_lut[(base_s + 2).min(15)],
+                        fx_lut[(base_s + 4).min(15)],
+                        fx_lut[(base_s + 6).min(15)],
+                    ];
+                    if !CachedProbeCell::sample_4x_same_cell(
+                        cached_cell,
+                        fx_4,
+                        (wy0, wy1),
+                        (check_shadow_edge, tri.do_refl, gi_active),
+                        (run, i),
+                    ) {
+                        break 'run;
+                    }
+                    i += 4;
+                    sub_x += 8;
+                    avail -= 4;
+                    ran_4x = true;
+                }
+                if avail > 0 {
+                    if ran_4x {
+                        let back: usize = 4 - avail;
+                        let off_back: usize = i - back;
+                        let s_back: usize = (sub_x - (back as i32) * 2) as usize;
+                        let fx_4: [f32; 4] = [
+                            fx_lut[s_back.min(15)],
+                            fx_lut[(s_back + 2).min(15)],
+                            fx_lut[(s_back + 4).min(15)],
+                            fx_lut[(s_back + 6).min(15)],
+                        ];
+                        if !CachedProbeCell::sample_4x_same_cell(
+                            cached_cell,
+                            fx_4,
+                            (wy0, wy1),
+                            (check_shadow_edge, tri.do_refl, gi_active),
+                            (run, off_back),
+                        ) {
+                            break 'run;
+                        }
+                        i += avail;
+                        sub_x += (avail as i32) * 2;
+                    } else {
+                        for _ in 0..avail {
+                            let fx: f32 = fx_lut[(sub_x as usize).min(15)];
+                            let wx0: f32 = 1.0 - fx;
+                            let bws: [f32; 4] = [wx0 * wy0, fx * wy0, wx0 * wy1, fx * wy1];
+                            let depth_i: f32 = run.depths[i];
+                            let (vm, sh, s_min, s_max, rf, gi, ao): (
+                                u32,
+                                f32,
+                                f32,
+                                f32,
+                                Vec3,
+                                Vec3,
+                                f32,
+                            ) = CachedProbeCell::sample_1x(
+                                cached_cell,
+                                bws,
+                                depth_i,
+                                (tri.do_refl, gi_active),
+                            );
+                            if vm == 0
+                                || (check_shadow_edge && depth_i < 42.0 && (s_max - s_min) > 0.12)
+                            {
+                                break 'run;
+                            }
+                            run.shadow[i] = sh;
+                            if tri.do_refl {
+                                run.refl_r[i] = rf.get_x();
+                                run.refl_g[i] = rf.get_y();
+                                run.refl_b[i] = rf.get_z();
+                            }
+                            if gi_active {
+                                run.gi_r[i] = gi.get_x();
+                                run.gi_g[i] = gi.get_y();
+                                run.gi_b[i] = gi.get_z();
+                                run.ao[i] = ao;
+                            }
+                            i += 1;
+                            sub_x += 2;
+                        }
+                    }
+                }
+                if sub_x >= step2_i32 {
+                    sub_x -= step2_i32;
+                    gx_cur += 1;
+                }
+            } else {
+                let (gx0, gx1): (usize, usize) = if sub_x <= 0 && gx_cur == 0 {
+                    (0, gw_max.min(1))
+                } else {
+                    (gw_max, gw_max)
+                };
+                let probe_key: (usize, u32) = ((gx0 << 16) | gx1, tid);
+                if *cached_probe_key != probe_key {
+                    *cached_probe_key = probe_key;
+                    CachedProbeCell::load_into(
+                        cached_cell,
+                        probe_r0,
+                        probe_r1,
+                        (gx0, gx1),
+                        tri.shade_n,
+                        (tri.do_refl, gi_active),
+                    );
+                }
+                let bws: [f32; 4] = [wy0, 0.0, wy1, 0.0];
+                let depth_i: f32 = run.depths[i];
+                let (vm, sh, s_min, s_max, rf, gi, ao): (u32, f32, f32, f32, Vec3, Vec3, f32) =
+                    CachedProbeCell::sample_1x(cached_cell, bws, depth_i, (tri.do_refl, gi_active));
+                if vm == 0 || (check_shadow_edge && depth_i < 42.0 && (s_max - s_min) > 0.12) {
+                    break 'run;
+                }
+                run.shadow[i] = sh;
+                if tri.do_refl {
+                    run.refl_r[i] = rf.get_x();
+                    run.refl_g[i] = rf.get_y();
+                    run.refl_b[i] = rf.get_z();
+                }
+                if gi_active {
+                    run.gi_r[i] = gi.get_x();
+                    run.gi_g[i] = gi.get_y();
+                    run.gi_b[i] = gi.get_z();
+                    run.ao[i] = ao;
+                }
+                i += 1;
+                sub_x += 2;
+                if sub_x >= step2_i32 {
+                    sub_x -= step2_i32;
+                    gx_cur += 1;
+                }
+            }
+        }
+        let out_count: usize = i & !3;
+        if out_count == i {
+            *gx_ref = gx_cur;
+            *sub_ref = sub_x;
+        } else {
+            let mut final_sub: i32 = *sub_ref + ((out_count as i32) * 2);
+            let mut final_gx: usize = *gx_ref;
+            while final_sub >= step2_i32 {
+                final_sub -= step2_i32;
+                final_gx += 1;
+            }
+            *gx_ref = final_gx;
+            *sub_ref = final_sub;
+        }
+        out_count
+    }
+
+    /// Shades an entire contiguous horizontal run of 4-pixel spans belonging to triangle `tid` in 32-pixel L1-hot decoupled stages (`upsample_run_probes_32` + const-specialized leaf shader).
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameCtx` - Per-frame camera, sun, and fog configuration.
+    /// - `(&GShadeTri, u32, bool, bool)` - `(tri, tid, rt_active, gi_active)`.
+    /// - `&ProbeBandCtx<'_>` - Probe rows and horizontal bilinear stepping context.
+    /// - `(&mut (usize, u32), &mut CachedProbeCell, &mut RunScratch32)` - Reusable cell and 32-pixel L1 scratch.
+    /// - `(&[u32], &[f32], RunRowOut<'_>)` - Scanline G-Buffer, depth, and writable output buffers.
+    /// - `(&mut usize, &mut Vec3, Vec3, &mut usize, &mut i32)` - Scanline cursor `(px, raw_ray, ray_dx, gx_cur, sub_x)`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any 4-pixel span in the run emitted non-zero HDR bloom radiance.
+    #[inline(always)]
+    fn shade_tri_run_4x(
+        fctx: &DeferredFrameCtx,
+        tri_info: (&GShadeTri, u32, bool, bool),
+        probe_ctx: &ProbeBandCtx<'_>,
+        cache: (&mut (usize, u32), &mut CachedProbeCell, &mut RunScratch32),
+        rows: (&[u32], &[f32], RunRowOut<'_>),
+        state: (&mut usize, &mut Vec3, Vec3, &mut usize, &mut i32),
+    ) -> bool {
+        let (tri, tid, _, _): (&GShadeTri, u32, bool, bool) = tri_info;
+        let (cached_probe_key, cached_cell, run): (
+            &mut (usize, u32),
+            &mut CachedProbeCell,
+            &mut RunScratch32,
+        ) = cache;
+        let (g_row, d_row, mut out_row): (&[u32], &[f32], RunRowOut<'_>) = rows;
+        let (px_ref, raw_ray_ref, ray_dx, gx_ref, sub_ref): (
+            &mut usize,
+            &mut Vec3,
+            Vec3,
+            &mut usize,
+            &mut i32,
+        ) = state;
+        let w: usize = fctx.w;
+        let sn: Vec3 = tri.shade_n;
+        let detail_kind: u8 = if tri.surface_detail == SurfaceDetailMode::ArchitecturalFacade
+            && sn.get_y().abs() < 0.25
+            && tri.mat_emissive.length_sq() < 0.02
+        {
+            2
+        } else if tri.surface_detail == SurfaceDetailMode::RoadSurface && sn.get_y() > 0.92 {
+            1
+        } else {
+            0
+        };
+        let mut any_bloom: bool = false;
+        loop {
+            let px0: usize = *px_ref;
+            let count: usize = Self::upsample_run_probes_32(
+                tri_info,
+                probe_ctx,
+                (cached_probe_key, cached_cell, run),
+                (g_row, d_row, px0, w),
+                (gx_ref, sub_ref),
+            );
+            if count == 0 {
+                break;
+            }
+            let hit: bool = match detail_kind {
+                2 => Self::shade_run_facade_32(
+                    fctx,
+                    tri,
+                    (px0, count, *raw_ray_ref, ray_dx),
+                    run,
+                    &mut out_row,
+                ),
+                1 => Self::shade_run_road_32(
+                    fctx,
+                    tri,
+                    (px0, count, *raw_ray_ref, ray_dx),
+                    run,
+                    &mut out_row,
+                ),
+                _ => Self::shade_run_plain_32(
+                    fctx,
+                    tri,
+                    (px0, count, *raw_ray_ref, ray_dx),
+                    run,
+                    &mut out_row,
+                ),
+            };
+            if hit {
+                any_bloom = true;
+            }
+            *px_ref = px0 + count;
+            *raw_ray_ref = raw_ray_ref.add(ray_dx.scale(count as f32));
+            if count < 32 {
+                break;
+            }
+        }
+        let _: u32 = tid;
+        any_bloom
+    }
+
+    /// Fused Barrier 2 worker running streaming 2-row L1 joint-bilateral probe denoise plus vectorized 4-pixel SIMD Cook-Torrance GGX PBR shading, SIMD ACES tonemap, and bloom extraction.
     ///
     /// # Arguments
     ///
     /// - `&DeferredFrameCtx` - Shared per-frame camera, sun, and RT settings.
-    /// - `ShadeBandInputs<'_>` - Read-only scene, G-Buffer, probe, static BVH, and dynamic BVH slices.
-    /// - `(usize, &mut [u8], &mut [u8], &mut [[f32; 3]])` - `(py_start, color band, luma band, bloom band)`.
+    /// - `&ShadeBandInputs<'_>` - Read-only depth, G-Buffer IDs, shading records, raw SoA probes, static BVH, and dynamic instances.
+    /// - `(usize, &mut [u8], &mut [u8], &mut [[f32; 4]])` - `(py_start, color band, luma band, bloom band)`.
     ///
     /// # Returns
     ///
     /// - `(usize, bool)` - `(edge_rays_traced, band_emitted_nonzero_bloom)`.
     fn shade_deferred_band(
         fctx: &DeferredFrameCtx,
-        inputs: ShadeBandInputs<'_>,
-        outputs: (usize, &mut [u8], &mut [u8], &mut [[f32; 3]]),
+        inputs: &ShadeBandInputs<'_>,
+        outputs: (usize, &mut [u8], &mut [u8], &mut [[f32; 4]]),
     ) -> (usize, bool) {
-        let (depth_buf, g_tri_idx, shaded_tris, probes, static_bvh, dynamic_bvh): ShadeBandInputs<
-            '_,
-        > = inputs;
+        let depth_buf: &[f32] = inputs.depth_buf;
+        let g_tri_idx: &[u32] = inputs.g_tri_idx;
+        let shaded_tris: &[GShadeTri] = inputs.shaded_tris;
+        let raw_probes: &RtProbeGridSoa = inputs.raw_probes;
         let (py_start, color_band, luma_band, bloom_band): (
             usize,
             &mut [u8],
             &mut [u8],
-            &mut [[f32; 3]],
+            &mut [[f32; 4]],
         ) = outputs;
         let w: usize = fctx.w;
         let gw: usize = fctx.gw;
@@ -688,21 +3994,45 @@ impl Renderer3D {
         let sun_col: Vec3 = fctx.sun.get_color();
         let sky_horizon: Vec3 = fctx.sun.get_sky_horizon();
         let sky_zenith: Vec3 = fctx.sun.get_sky_zenith();
-        let rt_active: bool = fctx.rt_mode != RayTracingMode::Off && !probes.is_empty();
+        let rt_active: bool =
+            fctx.rt_mode != RayTracingMode::Off && fctx.rt_step > 0 && !raw_probes.is_empty();
         let gi_active: bool = fctx.rt_mode == RayTracingMode::FullPathTracedGi && rt_active;
         let band_rows: usize = luma_band.len() / w.max(1);
         let ray_dx: Vec3 = fctx.cam_right_scaled.scale(2.0 * fctx.inv_w_f);
+        let ray_dx_8: Vec3 = ray_dx.scale(8.0);
         let ndc_x0: f32 = fctx.inv_w_f - 1.0;
         let mut edge_rays: usize = 0;
         let mut bloom_emitted: bool = false;
         let mut static_shadow_cache: u32 = u32::MAX;
-        let mut dynamic_shadow_cache: u32 = u32::MAX;
-        for local_y in 0..band_rows {
+        let mut dyn_shadow_cache: u32 = u32::MAX;
+        let use_stack_denoise: bool = rt_active && gw <= 256;
+        let mut a_is_r0: bool = true;
+        let mut run_scratch: RunScratch32 = RunScratch32 {
+            depths: [1.0; 32],
+            shadow: [1.0; 32],
+            refl_r: [sky_horizon.get_x(); 32],
+            refl_g: [sky_horizon.get_y(); 32],
+            refl_b: [sky_horizon.get_z(); 32],
+            gi_r: [0.0; 32],
+            gi_g: [0.0; 32],
+            gi_b: [0.0; 32],
+            ao: [1.0; 32],
+        };
+        PROBE_ROW_SCRATCH.with(|cell: &RefCell<Box<RtProbeRowScratch>>| {
+            let mut guard: RefMut<'_, Box<RtProbeRowScratch>> = cell.borrow_mut();
+            let scratch: &mut RtProbeRowScratch = guard.as_mut();
+            if scratch.frame_gen != fctx.probe_frame_gen {
+                scratch.frame_gen = fctx.probe_frame_gen;
+                scratch.cached_gy_a = usize::MAX;
+                scratch.cached_gy_b = usize::MAX;
+            }
+            for local_y in 0..band_rows {
             let py: usize = py_start + local_y;
             let row_off: usize = py * w;
             let out_row_luma: usize = local_y * w;
             let out_row_rgba: usize = out_row_luma * 4;
             let write_bloom_row: bool = fctx.bloom_on && (py & 3) == 0 && bw > 0;
+            let mut row_bloom_hit: bool = false;
             let bloom_row_off: usize = if write_bloom_row {
                 (local_y / 4) * bw
             } else {
@@ -719,10 +4049,11 @@ impl Renderer3D {
                 + (base_sky_rgba[1] as u32) * 150
                 + (base_sky_rgba[2] as u32) * 29)
                 >> 8) as u8;
-            let base_sky_bloom: [f32; 3] = [
+            let base_sky_bloom: [f32; 4] = [
                 (base_sky.get_x() - 1.15).max(0.0),
                 (base_sky.get_y() - 1.15).max(0.0),
                 (base_sky.get_z() - 1.15).max(0.0),
+                0.0,
             ];
             let base_sky_bloom_rg: bool = base_sky_bloom[0] > 0.0 || base_sky_bloom[1] > 0.0;
             let base_sky_bloom_on: bool = base_sky_bloom_rg || base_sky_bloom[2] > 0.0;
@@ -733,8 +4064,67 @@ impl Renderer3D {
             let fy: f32 = gy_f - (gy0 as f32);
             let wy0: f32 = 1.0 - fy;
             let wy1: f32 = fy;
-            let p_row0: usize = gy0 * gw;
-            let p_row1: usize = gy1 * gw;
+            if use_stack_denoise {
+                if gy0 == scratch.cached_gy_a {
+                    a_is_r0 = true;
+                } else if gy0 == scratch.cached_gy_b {
+                    a_is_r0 = false;
+                } else {
+                    a_is_r0 = true;
+                    Self::populate_probe_row_stack(
+                        raw_probes,
+                        gw,
+                        gh,
+                        gy0,
+                        inputs.denoise_probes,
+                        &mut scratch.buf_a,
+                    );
+                    scratch.cached_gy_a = gy0;
+                }
+                if gy1 != gy0 {
+                    if a_is_r0 && gy1 != scratch.cached_gy_b {
+                        Self::populate_probe_row_stack(
+                            raw_probes,
+                            gw,
+                            gh,
+                            gy1,
+                            inputs.denoise_probes,
+                            &mut scratch.buf_b,
+                        );
+                        scratch.cached_gy_b = gy1;
+                    } else if !a_is_r0 && gy1 != scratch.cached_gy_a {
+                        Self::populate_probe_row_stack(
+                            raw_probes,
+                            gw,
+                            gh,
+                            gy1,
+                            inputs.denoise_probes,
+                            &mut scratch.buf_a,
+                        );
+                        scratch.cached_gy_a = gy1;
+                    }
+                }
+            }
+            let (probe_r0, probe_r1): (RtProbeRowView<'_>, RtProbeRowView<'_>) =
+                if use_stack_denoise {
+                    let (v0, v_other): (RtProbeRowView<'_>, RtProbeRowView<'_>) = if a_is_r0 {
+                        (scratch.buf_a.as_view(gw), scratch.buf_b.as_view(gw))
+                    } else {
+                        (scratch.buf_b.as_view(gw), scratch.buf_a.as_view(gw))
+                    };
+                    if gy1 == gy0 { (v0, v0) } else { (v0, v_other) }
+                } else if rt_active {
+                    let grid: &RtProbeGridSoa = if !inputs.wide_denoised_probes.is_empty() {
+                        inputs.wide_denoised_probes
+                    } else {
+                        raw_probes
+                    };
+                    (grid.row_view(gy0, gw), grid.row_view(gy1, gw))
+                } else {
+                    (scratch.buf_a.as_view(0), scratch.buf_a.as_view(0))
+                };
+            let mut cached_probe_key: (usize, u32) = (usize::MAX, u32::MAX);
+            let mut cached_cell: CachedProbeCell = CachedProbeCell::empty();
             let mut raw_ray: Vec3 = row_base_dir.add(fctx.cam_right_scaled.scale(ndc_x0));
             let mut gx_cur: usize = 0;
             let mut sub_x: i32 = init_sub_x;
@@ -742,12 +4132,92 @@ impl Renderer3D {
             let d_row: &[f32] = &depth_buf[row_off..(row_off + w)];
             let c_row: &mut [u8] = &mut color_band[out_row_rgba..(out_row_rgba + w * 4)];
             let l_row: &mut [u8] = &mut luma_band[out_row_luma..(out_row_luma + w)];
-            let mut cached_probe_key: (usize, u32) = (usize::MAX, u32::MAX);
-            let mut cached_taps: [usize; 4] = [0; 4];
-            let mut cached_tap_mask: u8 = 0;
-            let mut cached_tol_hi_mask: u8 = 0;
-            for px in 0..w {
+            let mut px: usize = 0;
+            while px < w {
                 let tid: u32 = g_row[px];
+                if tid == u32::MAX && !row_has_sun && px + 8 <= w {
+                    let all_sky: bool = g_row[px + 1] == u32::MAX
+                        && g_row[px + 2] == u32::MAX
+                        && g_row[px + 3] == u32::MAX
+                        && g_row[px + 4] == u32::MAX
+                        && g_row[px + 5] == u32::MAX
+                        && g_row[px + 6] == u32::MAX
+                        && g_row[px + 7] == u32::MAX;
+                    if all_sky {
+                        let base_c: usize = px * 4;
+                        for k in 0..8 {
+                            let off: usize = base_c + k * 4;
+                            c_row[off..(off + 4)].copy_from_slice(&base_sky_rgba);
+                        }
+                        l_row[px..(px + 8)].fill(base_sky_luma);
+                        if write_bloom_row {
+                            for k in 0..8 {
+                                let cur_px: usize = px + k;
+                                if (cur_px & 3) == 0 {
+                                    let bidx: usize = bloom_row_off + (cur_px >> 2);
+                                    if bidx < bloom_band.len() {
+                                        bloom_band[bidx] = base_sky_bloom;
+                                        if base_sky_bloom_on {
+                                            bloom_emitted = true;
+                                            row_bloom_hit = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        raw_ray = raw_ray.add(ray_dx_8);
+                        sub_x += 16;
+                        while sub_x >= step2_i32 {
+                            sub_x -= step2_i32;
+                            gx_cur += 1;
+                        }
+                        px += 8;
+                        continue;
+                    }
+                }
+                if tid != u32::MAX
+                    && px + 4 <= w
+                    && g_row[px + 1] == tid
+                    && g_row[px + 2] == tid
+                    && g_row[px + 3] == tid
+                {
+                    let tri: &GShadeTri = &shaded_tris[tid as usize];
+                    let prev_px: usize = px;
+                    let probe_band: ProbeBandCtx<'_> = ProbeBandCtx {
+                        r0: &probe_r0,
+                        r1: &probe_r1,
+                        wy0,
+                        wy1,
+                        gw_max,
+                        step2_i32,
+                        fx_lut: &fx_lut,
+                    };
+                    let hit_b: bool = Self::shade_tri_run_4x(
+                        fctx,
+                        (tri, tid, rt_active, gi_active),
+                        &probe_band,
+                        (&mut cached_probe_key, &mut cached_cell, &mut run_scratch),
+                        (
+                            g_row,
+                            d_row,
+                            RunRowOut {
+                                color: c_row,
+                                luma: l_row,
+                                write_bloom: write_bloom_row,
+                                bloom_off: bloom_row_off,
+                                bloom_band,
+                            },
+                        ),
+                        (&mut px, &mut raw_ray, ray_dx, &mut gx_cur, &mut sub_x),
+                    );
+                    if hit_b {
+                        bloom_emitted = true;
+                        row_bloom_hit = true;
+                    }
+                    if px != prev_px {
+                        continue;
+                    }
+                }
                 let cidx: usize = px * 4;
                 if tid == u32::MAX {
                     if !row_has_sun {
@@ -757,6 +4227,7 @@ impl Renderer3D {
                                 bloom_band[bidx] = base_sky_bloom;
                                 if base_sky_bloom_on {
                                     bloom_emitted = true;
+                                    row_bloom_hit = true;
                                 }
                             }
                         }
@@ -768,9 +4239,10 @@ impl Renderer3D {
                             sub_x -= step2_i32;
                             gx_cur += 1;
                         }
+                        px += 1;
                         continue;
                     }
-                    let (rgba, luma, sky_bloom, has_sky_bloom): ([u8; 4], u8, [f32; 3], bool) = {
+                    let (rgba, luma, sky_bloom, has_sky_bloom): ([u8; 4], u8, [f32; 4], bool) = {
                         let raw_sdot: f32 = raw_ray.dot(sun_dir);
                         let dir_sdot: f32 = if raw_sdot > 0.0 {
                             raw_sdot / raw_ray.length().max(1e-6)
@@ -797,7 +4269,7 @@ impl Renderer3D {
                             let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
                             let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
                             let rg_pos: bool = er > 0.0 || eg > 0.0;
-                            (px_rgba, px_luma, [er, eg, eb], rg_pos || eb > 0.0)
+                            (px_rgba, px_luma, [er, eg, eb, 0.0], rg_pos || eb > 0.0)
                         } else {
                             (
                                 base_sky_rgba,
@@ -813,6 +4285,7 @@ impl Renderer3D {
                             bloom_band[bidx] = sky_bloom;
                             if has_sky_bloom {
                                 bloom_emitted = true;
+                                row_bloom_hit = true;
                             }
                         }
                     }
@@ -824,6 +4297,7 @@ impl Renderer3D {
                         sub_x -= step2_i32;
                         gx_cur += 1;
                     }
+                    px += 1;
                     continue;
                 }
                 let tri: &GShadeTri = &shaded_tris[tid as usize];
@@ -839,130 +4313,76 @@ impl Renderer3D {
                     } else if gx_cur >= gw_max {
                         (gw_max, gw_max, 0.0)
                     } else {
-                        let lut_idx: usize = (sub_x as usize).min(15);
-                        (gx_cur, gx_cur + 1, fx_lut[lut_idx])
+                        (gx_cur, gx_cur + 1, fx_lut[(sub_x as usize).min(15)])
                     };
                     let probe_key: (usize, u32) = ((gx0 << 16) | gx1, tid);
                     if cached_probe_key != probe_key {
                         cached_probe_key = probe_key;
-                        cached_taps = [p_row0 + gx0, p_row0 + gx1, p_row1 + gx0, p_row1 + gx1];
-                        let snx: f32 = tri.shade_n.get_x();
-                        let sny: f32 = tri.shade_n.get_y();
-                        let snz: f32 = tri.shade_n.get_z();
-                        let mut vmask: u8 = 0;
-                        let mut hmask: u8 = 0;
-                        for (t_i, &p_idx) in cached_taps.iter().enumerate() {
-                            let pr: &RtProbeSample = &probes[p_idx];
-                            if pr.valid != 0 {
-                                let ndot: f32 = snx.mul_add(pr.nx, sny.mul_add(pr.ny, snz * pr.nz));
-                                if ndot >= 0.78 {
-                                    vmask |= 1_u8 << t_i;
-                                    if ndot > 0.95 {
-                                        hmask |= 1_u8 << t_i;
-                                    }
-                                }
-                            }
-                        }
-                        cached_tap_mask = vmask;
-                        cached_tol_hi_mask = hmask;
+                        CachedProbeCell::load_into(
+                            &mut cached_cell,
+                            &probe_r0,
+                            &probe_r1,
+                            (gx0, gx1),
+                            tri.shade_n,
+                            (tri.do_refl, gi_active),
+                        );
                     }
                     let wx0: f32 = 1.0 - fx;
                     let wx1: f32 = fx;
                     let bws: [f32; 4] = [wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1];
-                    let do_refl_tri: bool = tri.do_refl;
-                    let mut w_sum: f32 = 0.0;
-                    let mut s_sum: f32 = 0.0;
-                    let mut s_min: f32 = 2.0;
-                    let mut s_max: f32 = -1.0;
-                    let mut rr_sum: f32 = 0.0;
-                    let mut rg_sum: f32 = 0.0;
-                    let mut rb_sum: f32 = 0.0;
-                    let mut gr_sum: f32 = 0.0;
-                    let mut gg_sum: f32 = 0.0;
-                    let mut gb_sum: f32 = 0.0;
-                    let mut ao_sum: f32 = 0.0;
-                    let mut valid_matches: u32 = 0;
-                    if cached_tap_mask != 0 {
-                        let tol_hi: f32 = depth.mul_add(0.58, 2.4);
-                        let inv_tol_hi: f32 = 1.0 / tol_hi;
-                        let tol_lo: f32 = depth.mul_add(0.20, 0.75);
-                        let mut inv_tol_lo: f32 = 0.0;
-                        for t_i in 0..4usize {
-                            let bit: u8 = 1_u8 << t_i;
-                            if (cached_tap_mask & bit) == 0 {
-                                continue;
-                            }
-                            let pr: &RtProbeSample = &probes[cached_taps[t_i]];
-                            let (depth_tol, inv_tol): (f32, f32) =
-                                if (cached_tol_hi_mask & bit) != 0 {
-                                    (tol_hi, inv_tol_hi)
-                                } else {
-                                    if inv_tol_lo == 0.0 {
-                                        inv_tol_lo = 1.0 / tol_lo;
-                                    }
-                                    (tol_lo, inv_tol_lo)
-                                };
-                            let d_diff: f32 = (depth - pr.depth).abs();
-                            if d_diff > depth_tol {
-                                continue;
-                            }
-                            let wt: f32 = bws[t_i].mul_add(1.0 - d_diff * inv_tol, 1e-4);
-                            w_sum += wt;
-                            s_sum = pr.shadow.mul_add(wt, s_sum);
-                            s_min = s_min.min(pr.shadow);
-                            s_max = s_max.max(pr.shadow);
-                            if do_refl_tri {
-                                rr_sum = pr.refl_r.mul_add(wt, rr_sum);
-                                rg_sum = pr.refl_g.mul_add(wt, rg_sum);
-                                rb_sum = pr.refl_b.mul_add(wt, rb_sum);
-                            }
-                            if gi_active {
-                                gr_sum = pr.gi_r.mul_add(wt, gr_sum);
-                                gg_sum = pr.gi_g.mul_add(wt, gg_sum);
-                                gb_sum = pr.gi_b.mul_add(wt, gb_sum);
-                                ao_sum = pr.ao.mul_add(wt, ao_sum);
-                            }
-                            valid_matches += 1;
-                        }
-                    }
-                    let inv_ws: f32 = if w_sum > 1e-5 { 1.0 / w_sum } else { 0.0 };
+                    let (valid_matches, sh_b, s_min, s_max, rf_b, gi_b, ao_b): (
+                        u32,
+                        f32,
+                        f32,
+                        f32,
+                        Vec3,
+                        Vec3,
+                        f32,
+                    ) = CachedProbeCell::sample_1x(
+                        &cached_cell,
+                        bws,
+                        depth,
+                        (tri.do_refl, gi_active),
+                    );
                     let need_exact_shadow: bool = tri.n_dot_l > 0.02
                         && depth < 42.0
                         && (valid_matches == 0 || (!gi_active && (s_max - s_min) > 0.12));
                     if need_exact_shadow {
                         let origin: Vec3 = world_p_px.add(tri.shade_n.scale(0.08));
                         edge_rays += 1;
-                        shadow = if World3D::trace_any_shadow_split(
-                            (static_bvh, dynamic_bvh),
+                        shadow = if World3D::trace_any_shadow_with_instances(
+                            inputs.static_bvh,
+                            inputs.dyn_instances,
+                            inputs.local_bvhs,
                             (origin, sun_dir, inv_sun),
                             (0.05, 140.0),
-                            (&mut static_shadow_cache, &mut dynamic_shadow_cache),
+                            (&mut static_shadow_cache, &mut dyn_shadow_cache),
                         ) {
                             0.22
                         } else {
                             1.0
                         };
                     } else if valid_matches > 0 {
-                        shadow = s_sum * inv_ws;
+                        shadow = sh_b;
                     }
-                    if do_refl_tri {
+                    if tri.do_refl {
                         if valid_matches > 0 {
-                            refl = Vec3::new(rr_sum * inv_ws, rg_sum * inv_ws, rb_sum * inv_ws);
+                            refl = rf_b;
                         } else if depth < 32.0 {
                             let origin: Vec3 = world_p_px.add(tri.shade_n.scale(0.08));
                             let refl_dir: Vec3 =
                                 raw_ray.normalize().reflect(tri.shade_n).normalize();
                             let inv_refl: Vec3 = Ray3D::safe_inv_vec(refl_dir);
                             edge_rays += 1;
-                            refl = match World3D::trace_closest_split(
-                                (static_bvh, dynamic_bvh),
+                            refl = match World3D::trace_closest_with_instances(
+                                inputs.static_bvh,
+                                inputs.dyn_instances,
+                                inputs.local_bvhs,
                                 (origin, refl_dir, inv_refl),
                                 (0.08, 96.0),
                             ) {
-                                Some((_, is_dyn, hit_idx)) => {
-                                    let hit_bvh: &Bvh3D =
-                                        if is_dyn { dynamic_bvh } else { static_bvh };
-                                    Self::shade_bvh_hit(hit_bvh, hit_idx, &fctx.sun, gi_active)
+                                Some((_, hit_n, hit_mat)) => {
+                                    Self::shade_surface_hit(hit_n, hit_mat, &fctx.sun, gi_active)
                                 }
                                 None => Self::sample_sky(refl_dir, &fctx.sun),
                             };
@@ -973,8 +4393,8 @@ impl Renderer3D {
                         }
                     }
                     if gi_active && valid_matches > 0 {
-                        gi_col = Vec3::new(gr_sum * inv_ws, gg_sum * inv_ws, gb_sum * inv_ws);
-                        ao = ao_sum * inv_ws;
+                        gi_col = gi_b;
+                        ao = ao_b;
                     }
                 }
                 let view_in: Vec3 = raw_ray.normalize();
@@ -1040,8 +4460,8 @@ impl Renderer3D {
                         if pane_w > 0.01 {
                             let cell_x: i32 = su_fl as i32;
                             let cell_y: i32 = sy_fl as i32;
-                            let h_bits: u32 = ((cell_x.wrapping_mul(73856093))
-                                ^ (cell_y.wrapping_mul(19349663)))
+                            let h_bits: u32 = ((cell_x.wrapping_mul(73_856_093))
+                                ^ (cell_y.wrapping_mul(19_349_663)))
                                 as u32;
                             let lit_bucket: u32 = h_bits % 11;
                             if lit_bucket == 0 {
@@ -1067,10 +4487,10 @@ impl Renderer3D {
                         let edge_aa: f32 = (world_px_size * 1.4).clamp(0.05, 0.42);
                         let inv_2edge: f32 = 0.5 / edge_aa;
                         let tc: f32 = ((abs_x - (9.9 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
-                        let tw: f32 = ((abs_x - (10.6 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
+                        let tw_v: f32 = ((abs_x - (10.6 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
                         let tm: f32 = ((depth - 18.0) * (1.0 / 40.0)).clamp(0.0, 1.0);
                         let curb_w: f32 = tc * tc * (3.0 - 2.0 * tc);
-                        let walk_w: f32 = tw * tw * (3.0 - 2.0 * tw);
+                        let walk_w: f32 = tw_v * tw_v * (3.0 - 2.0 * tw_v);
                         let micro_fade: f32 = 1.0 - (tm * tm * (3.0 - 2.0 * tm));
                         let micro: f32 = (((world_p_px.get_x() * 3.1).floor() as i32
                             ^ (world_p_px.get_z() * 3.1).floor() as i32)
@@ -1121,10 +4541,11 @@ impl Renderer3D {
                         let er: f32 = (exposed.get_x() - 1.05).max(0.0);
                         let eg: f32 = (exposed.get_y() - 1.05).max(0.0);
                         let eb: f32 = (exposed.get_z() - 1.05).max(0.0);
-                        bloom_band[bidx] = [er, eg, eb];
+                        bloom_band[bidx] = [er, eg, eb, 0.0];
                         let rg_pos: bool = er > 0.0 || eg > 0.0;
                         if rg_pos || eb > 0.0 {
                             bloom_emitted = true;
+                            row_bloom_hit = true;
                         }
                     }
                 }
@@ -1139,8 +4560,18 @@ impl Renderer3D {
                     sub_x -= step2_i32;
                     gx_cur += 1;
                 }
+                px += 1;
             }
-        }
+            if row_bloom_hit {
+                let by: usize = py >> 2;
+                let word: usize = by >> 6;
+                if word < inputs.bloom_row_bits.len() {
+                    let _: u64 = inputs.bloom_row_bits[word]
+                        .fetch_or(1_u64 << (by & 63), Ordering::Relaxed);
+                }
+            }
+            }
+        });
         (edge_rays, bloom_emitted)
     }
 
@@ -1148,7 +4579,7 @@ impl Renderer3D {
     ///
     /// # Arguments
     ///
-    /// - `&[[f32; 3]]` - Blurred quarter-resolution HDR bloom slice.
+    /// - `&[[f32; 4]]` - Blurred quarter-resolution HDR bloom slice.
     /// - `(usize, usize, usize)` - Row offsets and max X `(bloom_r0, bloom_r1, bw_max)`.
     /// - `(usize, f32, f32)` - Tile column and fractional weights `(bx0, tx, ty)`.
     ///
@@ -1158,17 +4589,17 @@ impl Renderer3D {
     #[inline(always)]
     #[must_use]
     fn sample_bloom_bilinear_row(
-        bloom: &[[f32; 3]],
+        bloom: &[[f32; 4]],
         row_info: (usize, usize, usize),
         tap: (usize, f32, f32),
     ) -> [f32; 3] {
         let (r0, r1, bw_max): (usize, usize, usize) = row_info;
         let (bx0, tx, ty): (usize, f32, f32) = tap;
         let bx1: usize = (bx0 + 1).min(bw_max);
-        let c00: [f32; 3] = bloom[r0 + bx0];
-        let c10: [f32; 3] = bloom[r0 + bx1];
-        let c01: [f32; 3] = bloom[r1 + bx0];
-        let c11: [f32; 3] = bloom[r1 + bx1];
+        let c00: [f32; 4] = bloom[r0 + bx0];
+        let c10: [f32; 4] = bloom[r0 + bx1];
+        let c01: [f32; 4] = bloom[r1 + bx0];
+        let c11: [f32; 4] = bloom[r1 + bx1];
         let omt_x: f32 = 1.0 - tx;
         let omt_y: f32 = 1.0 - ty;
         let w00: f32 = omt_x * omt_y;
@@ -1188,7 +4619,7 @@ impl Renderer3D {
     ///
     /// - `usize` - Quarter-resolution bloom grid width.
     /// - `usize` - Quarter-resolution bloom grid height.
-    /// - `&[[f32; 3]]` - Blurred quarter-resolution HDR bloom buffer.
+    /// - `&[[f32; 4]]` - Blurred quarter-resolution HDR bloom buffer.
     /// - `&mut [u8]` - Output tile-activity mask slice (`len >= bw * bh`).
     ///
     /// # Returns
@@ -1198,7 +4629,7 @@ impl Renderer3D {
     fn build_bloom_tile_mask(
         bw: usize,
         bh: usize,
-        bloom: &[[f32; 3]],
+        bloom: &[[f32; 4]],
         tile_active: &mut [u8],
     ) -> bool {
         let len: usize = bw * bh;
@@ -1213,10 +4644,10 @@ impl Renderer3D {
             let r1: usize = (by + 1).min(bh_max) * bw;
             for bx in 0..bw {
                 let bx1: usize = (bx + 1).min(bw_max);
-                let c00: [f32; 3] = bloom[r0 + bx];
-                let c10: [f32; 3] = bloom[r0 + bx1];
-                let c01: [f32; 3] = bloom[r1 + bx];
-                let c11: [f32; 3] = bloom[r1 + bx1];
+                let c00: [f32; 4] = bloom[r0 + bx];
+                let c10: [f32; 4] = bloom[r0 + bx1];
+                let c01: [f32; 4] = bloom[r1 + bx];
+                let c11: [f32; 4] = bloom[r1 + bx1];
                 let max_r: f32 = c00[0].max(c10[0]).max(c01[0]).max(c11[0]);
                 let max_g: f32 = c00[1].max(c10[1]).max(c01[1]).max(c11[1]);
                 let max_b: f32 = c00[2].max(c10[2]).max(c01[2]).max(c11[2]);
@@ -1230,22 +4661,47 @@ impl Renderer3D {
         any_active
     }
 
-    /// Fused post-process pass applying Geometry-Aware FXAA 3.11 + 8-step Morphological Silhouette Edge-Walking AA, 9-tap variance-clamped TAA, and active-tile bilinear HDR Bloom directly into uninitialized output memory.
+    /// Loads one 4-byte RGBA pixel at `idx` from `src` into an ARM64 NEON `uint8x8_t` duplicated vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source RGBA8 pixel buffer.
+    /// - `usize` - Byte offset (`idx + 4 <= src.len()`).
+    ///
+    /// # Returns
+    ///
+    /// - `core::arch::aarch64::uint8x8_t` - Replicated RGBA byte vector.
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    unsafe fn neon_load_px_u8(src: &[u8], idx: usize) -> core::arch::aarch64::uint8x8_t {
+        // SAFETY: Caller guarantees `idx + 4 <= src.len()` and ARM64 NEON execution context.
+        unsafe {
+            let word: u32 = src.as_ptr().add(idx).cast::<u32>().read_unaligned();
+            core::arch::aarch64::vreinterpret_u8_u32(core::arch::aarch64::vdup_n_u32(word))
+        }
+    }
+
+    /// Fused Barrier 3 post-process pass applying 16-pixel SIMD flat-span copy, Geometry-Aware FXAA 3.11 + 8-step Morphological AA, 9-tap variance-clamped TAA, and active-tile bilinear HDR Bloom directly into output memory.
     ///
     /// # Arguments
     ///
     /// - `(usize, usize, usize, usize)` - Dimensions `(w, h, bloom_w, bloom_h)`.
-    /// - `PostProcessInputs<'_>` - Read-only `(color_src, luma, g_tri_idx, bloom, bloom_tile_active, taa_history)`.
+    /// - `&PostProcessInputs<'_>` - Read-only color, luma, G-Buffer IDs, bloom, bloom mask, and TAA history.
     /// - `(bool, bool, bool)` - Flags `(use_fxaa, use_taa, use_bloom)`.
     /// - `(usize, *mut u8, usize)` - `(y_start, writable band RGBA base pointer, band row count)`.
     unsafe fn post_process_band(
         dims: (usize, usize, usize, usize),
-        inputs: PostProcessInputs<'_>,
+        inputs: &PostProcessInputs<'_>,
         flags: (bool, bool, bool),
         band: (usize, *mut u8, usize),
     ) {
         let (w, h, bw, bh): (usize, usize, usize, usize) = dims;
-        let (src, luma, g_tri_idx, bloom, bloom_active, history): PostProcessInputs<'_> = inputs;
+        let src: &[u8] = inputs.color_src;
+        let luma: &[u8] = inputs.luma;
+        let g_tri_idx: &[u32] = inputs.g_tri_idx;
+        let bloom: &[[f32; 4]] = inputs.bloom;
+        let bloom_active: &[u8] = inputs.bloom_tile_active;
+        let history: &[u8] = inputs.taa_history;
         let (use_fxaa, use_taa, use_bloom): (bool, bool, bool) = flags;
         let (y_start, dst_ptr, band_rows): (usize, *mut u8, usize) = band;
         let row_bytes: usize = w * 4;
@@ -1338,6 +4794,63 @@ impl Renderer3D {
             let mut x: usize = 1;
             let x_end: usize = w - 1;
             while x < x_end {
+                #[cfg(target_arch = "aarch64")]
+                if x + 16 <= x_end {
+                    let no_bloom_16: bool = !row_has_bloom || {
+                        let t0: usize = (x >> 2).min(bw_max);
+                        let t1: usize = (t0 + 1).min(bw_max);
+                        let t2: usize = (t0 + 2).min(bw_max);
+                        let t3: usize = (t0 + 3).min(bw_max);
+                        let t4: usize = ((x + 15) >> 2).min(bw_max);
+                        (bloom_row_mask[t0]
+                            | bloom_row_mask[t1]
+                            | bloom_row_mask[t2]
+                            | bloom_row_mask[t3]
+                            | bloom_row_mask[t4])
+                            == 0
+                    };
+                    if no_bloom_16 {
+                        let lc_u8: u8 = luma_c[x];
+                        // SAFETY: `x >= 1` and `x + 16 <= w - 1`, so all 16-byte loads and 1-byte boundaries are in bounds.
+                        let flat_16: bool = unsafe {
+                            let splat: core::arch::aarch64::uint8x16_t =
+                                core::arch::aarch64::vdupq_n_u8(lc_u8);
+                            let c16: core::arch::aarch64::uint8x16_t =
+                                core::arch::aarch64::vld1q_u8(luma_c.as_ptr().add(x));
+                            let u16_v: core::arch::aarch64::uint8x16_t =
+                                core::arch::aarch64::vld1q_u8(luma_u.as_ptr().add(x));
+                            let d16: core::arch::aarch64::uint8x16_t =
+                                core::arch::aarch64::vld1q_u8(luma_d.as_ptr().add(x));
+                            let eq_all: core::arch::aarch64::uint8x16_t =
+                                core::arch::aarch64::vandq_u8(
+                                    core::arch::aarch64::vandq_u8(
+                                        core::arch::aarch64::vceqq_u8(c16, splat),
+                                        core::arch::aarch64::vceqq_u8(u16_v, splat),
+                                    ),
+                                    core::arch::aarch64::vceqq_u8(d16, splat),
+                                );
+                            core::arch::aarch64::vminvq_u8(eq_all) == 0xFF
+                                && luma_c[x - 1] == lc_u8
+                                && luma_c[x + 16] == lc_u8
+                                && luma_u[x - 1] == lc_u8
+                                && luma_u[x + 16] == lc_u8
+                                && luma_d[x - 1] == lc_u8
+                                && luma_d[x + 16] == lc_u8
+                        };
+                        if flat_16 {
+                            let sc16: usize = (row + x) * 4;
+                            let dc16: usize = dst_off + x * 4;
+                            // SAFETY: 64-byte range `[dc16..dc16+64]` lies strictly within this band row.
+                            unsafe {
+                                dst_ptr
+                                    .add(dc16)
+                                    .copy_from_nonoverlapping(src.as_ptr().add(sc16), 64);
+                            }
+                            x += 16;
+                            continue;
+                        }
+                    }
+                }
                 let no_bloom_8: bool = x + 8 <= x_end
                     && (!row_has_bloom
                         || (bloom_row_mask[(x >> 2).min(bw_max)] == 0
@@ -1372,6 +4885,178 @@ impl Renderer3D {
                         }
                         x += 8;
                         continue;
+                    }
+                }
+                #[cfg(target_arch = "aarch64")]
+                if x + 6 <= x_end {
+                    let no_bloom_4: bool = !row_has_bloom
+                        || (bloom_row_mask[(x >> 2).min(bw_max)]
+                            | bloom_row_mask[((x + 3) >> 2).min(bw_max)])
+                            == 0;
+                    if no_bloom_4 {
+                        // SAFETY: `x >= 1` and `x + 6 <= w - 1`, so 8-byte luma loads at `x - 1` and 16-byte RGBA loads at `x - 1` and `x + 1` stay strictly within row bounds.
+                        let handled_4: bool = unsafe {
+                            let lc_w: core::arch::aarch64::uint8x8_t =
+                                core::arch::aarch64::vld1_u8(luma_c.as_ptr().add(x - 1));
+                            let lu_w: core::arch::aarch64::uint8x8_t =
+                                core::arch::aarch64::vld1_u8(luma_u.as_ptr().add(x - 1));
+                            let ld_w: core::arch::aarch64::uint8x8_t =
+                                core::arch::aarch64::vld1_u8(luma_d.as_ptr().add(x - 1));
+                            let c_mid: core::arch::aarch64::uint8x8_t =
+                                core::arch::aarch64::vext_u8::<1>(lc_w, lc_w);
+                            let c_east: core::arch::aarch64::uint8x8_t =
+                                core::arch::aarch64::vext_u8::<2>(lc_w, lc_w);
+                            let u_mid: core::arch::aarch64::uint8x8_t =
+                                core::arch::aarch64::vext_u8::<1>(lu_w, lu_w);
+                            let d_mid: core::arch::aarch64::uint8x8_t =
+                                core::arch::aarch64::vext_u8::<1>(ld_w, ld_w);
+                            let lmax: core::arch::aarch64::uint8x8_t = core::arch::aarch64::vmax_u8(
+                                core::arch::aarch64::vmax_u8(
+                                    core::arch::aarch64::vmax_u8(c_mid, u_mid),
+                                    core::arch::aarch64::vmax_u8(d_mid, c_east),
+                                ),
+                                lc_w,
+                            );
+                            let lmin: core::arch::aarch64::uint8x8_t = core::arch::aarch64::vmin_u8(
+                                core::arch::aarch64::vmin_u8(
+                                    core::arch::aarch64::vmin_u8(c_mid, u_mid),
+                                    core::arch::aarch64::vmin_u8(d_mid, c_east),
+                                ),
+                                lc_w,
+                            );
+                            let contrast_v: core::arch::aarch64::uint8x8_t =
+                                core::arch::aarch64::vsub_u8(lmax, lmin);
+                            let ge3_mask: u32 = core::arch::aarch64::vget_lane_u32::<0>(
+                                core::arch::aarch64::vreinterpret_u32_u8(
+                                    core::arch::aarch64::vcge_u8(
+                                        contrast_v,
+                                        core::arch::aarch64::vdup_n_u8(3),
+                                    ),
+                                ),
+                            );
+                            if ge3_mask == 0 {
+                                let sc4: usize = (row + x) * 4;
+                                let dc4: usize = dst_off + x * 4;
+                                if !has_taa {
+                                    let px4: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vld1q_u8(src.as_ptr().add(sc4));
+                                    core::arch::aarch64::vst1q_u8(dst_ptr.add(dc4), px4);
+                                } else {
+                                    let su_a: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vld1q_u8(
+                                            src.as_ptr().add((row_up + x - 1) * 4),
+                                        );
+                                    let su_b: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vld1q_u8(
+                                            src.as_ptr().add((row_up + x + 1) * 4),
+                                        );
+                                    let su_m: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vextq_u8::<4>(su_a, su_b);
+                                    let sc_a: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vld1q_u8(
+                                            src.as_ptr().add((row + x - 1) * 4),
+                                        );
+                                    let sc_b: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vld1q_u8(
+                                            src.as_ptr().add((row + x + 1) * 4),
+                                        );
+                                    let sc_m: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vextq_u8::<4>(sc_a, sc_b);
+                                    let sd_a: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vld1q_u8(
+                                            src.as_ptr().add((row_dn + x - 1) * 4),
+                                        );
+                                    let sd_b: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vld1q_u8(
+                                            src.as_ptr().add((row_dn + x + 1) * 4),
+                                        );
+                                    let sd_m: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vextq_u8::<4>(sd_a, sd_b);
+                                    let min_u: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vminq_u8(
+                                            core::arch::aarch64::vminq_u8(su_a, su_m),
+                                            su_b,
+                                        );
+                                    let max_u: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vmaxq_u8(
+                                            core::arch::aarch64::vmaxq_u8(su_a, su_m),
+                                            su_b,
+                                        );
+                                    let min_c: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vminq_u8(
+                                            core::arch::aarch64::vminq_u8(sc_a, sc_m),
+                                            sc_b,
+                                        );
+                                    let max_c: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vmaxq_u8(
+                                            core::arch::aarch64::vmaxq_u8(sc_a, sc_m),
+                                            sc_b,
+                                        );
+                                    let min_d: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vminq_u8(
+                                            core::arch::aarch64::vminq_u8(sd_a, sd_m),
+                                            sd_b,
+                                        );
+                                    let max_d: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vmaxq_u8(
+                                            core::arch::aarch64::vmaxq_u8(sd_a, sd_m),
+                                            sd_b,
+                                        );
+                                    let box_min: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vminq_u8(
+                                            core::arch::aarch64::vminq_u8(min_u, min_c),
+                                            min_d,
+                                        );
+                                    let box_max: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vmaxq_u8(
+                                            core::arch::aarch64::vmaxq_u8(max_u, max_c),
+                                            max_d,
+                                        );
+                                    let hist_v: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vld1q_u8(history.as_ptr().add(sc4));
+                                    let hist_c: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vminq_u8(
+                                            core::arch::aarch64::vmaxq_u8(hist_v, box_min),
+                                            box_max,
+                                        );
+                                    let w_cur: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vdup_n_u8(164);
+                                    let w_his: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vdup_n_u8(92);
+                                    let lo_sum: core::arch::aarch64::uint16x8_t =
+                                        core::arch::aarch64::vmlal_u8(
+                                            core::arch::aarch64::vmull_u8(
+                                                core::arch::aarch64::vget_low_u8(sc_m),
+                                                w_cur,
+                                            ),
+                                            core::arch::aarch64::vget_low_u8(hist_c),
+                                            w_his,
+                                        );
+                                    let hi_sum: core::arch::aarch64::uint16x8_t =
+                                        core::arch::aarch64::vmlal_u8(
+                                            core::arch::aarch64::vmull_u8(
+                                                core::arch::aarch64::vget_high_u8(sc_m),
+                                                w_cur,
+                                            ),
+                                            core::arch::aarch64::vget_high_u8(hist_c),
+                                            w_his,
+                                        );
+                                    let blended: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vcombine_u8(
+                                            core::arch::aarch64::vrshrn_n_u16::<8>(lo_sum),
+                                            core::arch::aarch64::vrshrn_n_u16::<8>(hi_sum),
+                                        );
+                                    core::arch::aarch64::vst1q_u8(dst_ptr.add(dc4), blended);
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if handled_4 {
+                            x += 4;
+                            continue;
+                        }
                     }
                 }
                 let lc: i32 = luma_c[x] as i32;
@@ -1462,12 +5147,12 @@ impl Renderer3D {
                         let sy: i32 = y_i32 - tan_dy * s;
                         let ox: i32 = sx + perp_dx;
                         let oy: i32 = sy + perp_dy;
-                        let oob_s: bool = sx < 0 || sx >= w_i32;
+                        let oob_sx: bool = sx < 0 || sx >= w_i32;
                         let oob_sy: bool = sy < 0 || sy >= h_i32;
-                        let oob_o: bool = ox < 0 || ox >= w_i32;
+                        let oob_ox: bool = ox < 0 || ox >= w_i32;
                         let oob_oy: bool = oy < 0 || oy >= h_i32;
-                        let oob_a: bool = oob_s || oob_sy;
-                        let oob_b: bool = oob_o || oob_oy;
+                        let oob_a: bool = oob_sx || oob_sy;
+                        let oob_b: bool = oob_ox || oob_oy;
                         if oob_a || oob_b {
                             dist_neg = s;
                             break;
@@ -1488,12 +5173,12 @@ impl Renderer3D {
                         let sy: i32 = y_i32 + tan_dy * s;
                         let ox: i32 = sx + perp_dx;
                         let oy: i32 = sy + perp_dy;
-                        let oob_s: bool = sx < 0 || sx >= w_i32;
+                        let oob_sx: bool = sx < 0 || sx >= w_i32;
                         let oob_sy: bool = sy < 0 || sy >= h_i32;
-                        let oob_o: bool = ox < 0 || ox >= w_i32;
+                        let oob_ox: bool = ox < 0 || ox >= w_i32;
                         let oob_oy: bool = oy < 0 || oy >= h_i32;
-                        let oob_a: bool = oob_s || oob_sy;
-                        let oob_b: bool = oob_o || oob_oy;
+                        let oob_a: bool = oob_sx || oob_sy;
+                        let oob_b: bool = oob_ox || oob_oy;
                         if oob_a || oob_b {
                             dist_pos = s;
                             break;
@@ -1558,33 +5243,129 @@ impl Renderer3D {
                         let hb: i32 = history[sc + 2] as i32;
                         let diff_rg: bool = hr != rgb[0] || hg != rgb[1];
                         if diff_rg || hb != rgb[2] {
-                            let offsets: [usize; 8] = [
-                                (row_up + x - 1) * 4,
-                                (row_up + x) * 4,
-                                (row_up + x + 1) * 4,
-                                (row + x - 1) * 4,
-                                (row + x + 1) * 4,
-                                (row_dn + x - 1) * 4,
-                                (row_dn + x) * 4,
-                                (row_dn + x + 1) * 4,
-                            ];
-                            let mut r_min: i32 = rgb[0];
-                            let mut r_max: i32 = rgb[0];
-                            let mut g_min: i32 = rgb[1];
-                            let mut g_max: i32 = rgb[1];
-                            let mut b_min: i32 = rgb[2];
-                            let mut b_max: i32 = rgb[2];
-                            for off in offsets.into_iter() {
-                                let vr: i32 = src[off] as i32;
-                                let vg: i32 = src[off + 1] as i32;
-                                let vb: i32 = src[off + 2] as i32;
-                                r_min = r_min.min(vr);
-                                r_max = r_max.max(vr);
-                                g_min = g_min.min(vg);
-                                g_max = g_max.max(vg);
-                                b_min = b_min.min(vb);
-                                b_max = b_max.max(vb);
-                            }
+                            #[cfg(target_arch = "aarch64")]
+                            let (r_min, r_max, g_min, g_max, b_min, b_max): (
+                                i32,
+                                i32,
+                                i32,
+                                i32,
+                                i32,
+                                i32,
+                            ) = {
+                                // SAFETY: `x >= 1`, `x + 1 < w`, `y >= 1`, `y + 1 < h`, so every 4-byte pixel offset lies inside `src`.
+                                unsafe {
+                                    let c_word: u32 = u32::from_le_bytes([
+                                        rgb[0] as u8,
+                                        rgb[1] as u8,
+                                        rgb[2] as u8,
+                                        255,
+                                    ]);
+                                    let c_v: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vreinterpret_u8_u32(
+                                            core::arch::aarch64::vdup_n_u32(c_word),
+                                        );
+                                    let p0: core::arch::aarch64::uint8x8_t =
+                                        Self::neon_load_px_u8(src, (row_up + x - 1) * 4);
+                                    let p1: core::arch::aarch64::uint8x8_t =
+                                        Self::neon_load_px_u8(src, (row_up + x) * 4);
+                                    let p2: core::arch::aarch64::uint8x8_t =
+                                        Self::neon_load_px_u8(src, (row_up + x + 1) * 4);
+                                    let p3: core::arch::aarch64::uint8x8_t =
+                                        Self::neon_load_px_u8(src, (row + x - 1) * 4);
+                                    let p4: core::arch::aarch64::uint8x8_t =
+                                        Self::neon_load_px_u8(src, (row + x + 1) * 4);
+                                    let p5: core::arch::aarch64::uint8x8_t =
+                                        Self::neon_load_px_u8(src, (row_dn + x - 1) * 4);
+                                    let p6: core::arch::aarch64::uint8x8_t =
+                                        Self::neon_load_px_u8(src, (row_dn + x) * 4);
+                                    let p7: core::arch::aarch64::uint8x8_t =
+                                        Self::neon_load_px_u8(src, (row_dn + x + 1) * 4);
+                                    let lo_a: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vmin_u8(
+                                            core::arch::aarch64::vmin_u8(p0, p1),
+                                            core::arch::aarch64::vmin_u8(p2, p3),
+                                        );
+                                    let lo_b: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vmin_u8(
+                                            core::arch::aarch64::vmin_u8(p4, p5),
+                                            core::arch::aarch64::vmin_u8(p6, p7),
+                                        );
+                                    let v_min: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vmin_u8(
+                                            core::arch::aarch64::vmin_u8(lo_a, lo_b),
+                                            c_v,
+                                        );
+                                    let hi_a: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vmax_u8(
+                                            core::arch::aarch64::vmax_u8(p0, p1),
+                                            core::arch::aarch64::vmax_u8(p2, p3),
+                                        );
+                                    let hi_b: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vmax_u8(
+                                            core::arch::aarch64::vmax_u8(p4, p5),
+                                            core::arch::aarch64::vmax_u8(p6, p7),
+                                        );
+                                    let v_max: core::arch::aarch64::uint8x8_t =
+                                        core::arch::aarch64::vmax_u8(
+                                            core::arch::aarch64::vmax_u8(hi_a, hi_b),
+                                            c_v,
+                                        );
+                                    let min_u32: u32 = core::arch::aarch64::vget_lane_u32::<0>(
+                                        core::arch::aarch64::vreinterpret_u32_u8(v_min),
+                                    );
+                                    let max_u32: u32 = core::arch::aarch64::vget_lane_u32::<0>(
+                                        core::arch::aarch64::vreinterpret_u32_u8(v_max),
+                                    );
+                                    let min_b: [u8; 4] = min_u32.to_le_bytes();
+                                    let max_b: [u8; 4] = max_u32.to_le_bytes();
+                                    (
+                                        min_b[0] as i32,
+                                        max_b[0] as i32,
+                                        min_b[1] as i32,
+                                        max_b[1] as i32,
+                                        min_b[2] as i32,
+                                        max_b[2] as i32,
+                                    )
+                                }
+                            };
+                            #[cfg(not(target_arch = "aarch64"))]
+                            let (r_min, r_max, g_min, g_max, b_min, b_max): (
+                                i32,
+                                i32,
+                                i32,
+                                i32,
+                                i32,
+                                i32,
+                            ) = {
+                                let offsets: [usize; 8] = [
+                                    (row_up + x - 1) * 4,
+                                    (row_up + x) * 4,
+                                    (row_up + x + 1) * 4,
+                                    (row + x - 1) * 4,
+                                    (row + x + 1) * 4,
+                                    (row_dn + x - 1) * 4,
+                                    (row_dn + x) * 4,
+                                    (row_dn + x + 1) * 4,
+                                ];
+                                let mut r_lo: i32 = rgb[0];
+                                let mut r_hi: i32 = rgb[0];
+                                let mut g_lo: i32 = rgb[1];
+                                let mut g_hi: i32 = rgb[1];
+                                let mut b_lo: i32 = rgb[2];
+                                let mut b_hi: i32 = rgb[2];
+                                for off in offsets.into_iter() {
+                                    let vr: i32 = src[off] as i32;
+                                    let vg: i32 = src[off + 1] as i32;
+                                    let vb: i32 = src[off + 2] as i32;
+                                    r_lo = r_lo.min(vr);
+                                    r_hi = r_hi.max(vr);
+                                    g_lo = g_lo.min(vg);
+                                    g_hi = g_hi.max(vg);
+                                    b_lo = b_lo.min(vb);
+                                    b_hi = b_hi.max(vb);
+                                }
+                                (r_lo, r_hi, g_lo, g_hi, b_lo, b_hi)
+                            };
                             let hr_c: i32 = hr.clamp(r_min, r_max);
                             let hg_c: i32 = hg.clamp(g_min, g_max);
                             let hb_c: i32 = hb.clamp(b_min, b_max);
@@ -1618,94 +5399,6 @@ impl Renderer3D {
                     ]);
                 }
                 x += 1;
-            }
-        }
-    }
-
-    /// Clears and rasterizes a disjoint horizontal G-Buffer band `[y0, y1)` across pre-clipped screen-space triangles.
-    ///
-    /// # Arguments
-    ///
-    /// - `usize` - Framebuffer width in pixels.
-    /// - `usize` - Inclusive starting scanline `y0`.
-    /// - `&[RasterTri2D]` - Ordered precomputed screen-space triangles.
-    /// - `&mut [f32]` - Disjoint reverse-Z depth band slice.
-    /// - `&mut [u32]` - Disjoint G-Buffer triangle index band slice.
-    fn rasterize_gbuffer_band(
-        w_usize: usize,
-        y0: usize,
-        tris: &[RasterTri2D],
-        depth_band: &mut [f32],
-        g_tri_band: &mut [u32],
-    ) {
-        depth_band.fill(0.0);
-        g_tri_band.fill(u32::MAX);
-        let band_rows: usize = depth_band.len() / w_usize.max(1);
-        if band_rows == 0 {
-            return;
-        }
-        let y0_i: i32 = y0 as i32;
-        let y1_last_i: i32 = (y0 + band_rows - 1) as i32;
-        for tri in tris.iter() {
-            if tri.max_y < y0_i || tri.min_y > y1_last_i {
-                continue;
-            }
-            let py_start: i32 = tri.min_y.max(y0_i);
-            let py_end: i32 = tri.max_y.min(y1_last_i);
-            let dy: f32 = (py_start - tri.min_y) as f32;
-            let mut w0_row: f32 = tri.dw_dy[0].mul_add(dy, tri.w_start[0]);
-            let mut w1_row: f32 = tri.dw_dy[1].mul_add(dy, tri.w_start[1]);
-            let mut w2_row: f32 = tri.dw_dy[2].mul_add(dy, tri.w_start[2]);
-            let mut inv_w_row: f32 = tri.d_inv_w_dy.mul_add(dy, tri.inv_w_start);
-            let mut row_off: usize = ((py_start - y0_i) as usize) * w_usize;
-            let span_max: i32 = tri.span_max;
-            let span_max_f: f32 = span_max as f32;
-            let min_x: i32 = tri.min_x;
-            let tri_id: u32 = tri.tri_id;
-            let slopes: [f32; 3] = tri.slopes;
-            let neg_inv_slopes: [f32; 3] = tri.neg_inv_slopes;
-            let d_inv_w_dx: f32 = tri.d_inv_w_dx;
-            for _py in py_start..=py_end {
-                let vals: [f32; 3] = [w0_row + 1e-5, w1_row + 1e-5, w2_row + 1e-5];
-                let mut k_lo: f32 = 0.0;
-                let mut k_hi: f32 = span_max_f;
-                let mut valid_span: bool = true;
-                for e in 0..3 {
-                    let slope: f32 = slopes[e];
-                    let val: f32 = vals[e];
-                    if slope > 1e-9 {
-                        k_lo = k_lo.max((val * neg_inv_slopes[e]).ceil());
-                    } else if slope < -1e-9 {
-                        k_hi = k_hi.min((val * neg_inv_slopes[e]).floor());
-                    } else if val < 0.0 {
-                        valid_span = false;
-                        break;
-                    }
-                }
-                if valid_span && k_lo <= k_hi {
-                    let start_k: i32 = (k_lo as i32).max(0);
-                    let end_k: i32 = (k_hi as i32).min(span_max);
-                    if start_k <= end_k {
-                        let mut inv_w: f32 = d_inv_w_dx.mul_add(start_k as f32, inv_w_row);
-                        let px0: usize = row_off + ((min_x + start_k) as usize);
-                        let px1: usize = row_off + ((min_x + end_k) as usize);
-                        for (d_slot, g_slot) in depth_band[px0..=px1]
-                            .iter_mut()
-                            .zip(g_tri_band[px0..=px1].iter_mut())
-                        {
-                            if inv_w > *d_slot {
-                                *d_slot = inv_w;
-                                *g_slot = tri_id;
-                            }
-                            inv_w += d_inv_w_dx;
-                        }
-                    }
-                }
-                w0_row += tri.dw_dy[0];
-                w1_row += tri.dw_dy[1];
-                w2_row += tri.dw_dy[2];
-                inv_w_row += tri.d_inv_w_dy;
-                row_off += w_usize;
             }
         }
     }
@@ -1758,7 +5451,11 @@ impl Renderer3D {
             *has_taa_history = false;
         }
         let rt_mode: RayTracingMode = quality.get_ray_tracing();
-        if rt_mode != RayTracingMode::Off {
+        if rt_mode != RayTracingMode::Off
+            && (world.get_bvh_dirty()
+                || world.get_dynamic_bvh_dirty()
+                || (world.get_bvh().is_empty() && !world.get_objects().is_empty()))
+        {
             world.ensure_bvh();
         }
         let sun: DirectionalLight3D = world.get_sun();
@@ -1784,7 +5481,8 @@ impl Renderer3D {
         let mut meshlets_drawn: usize = 0;
         let mut meshlets_culled: usize = 0;
         let static_bvh: &Bvh3D = world.get_bvh();
-        let dynamic_bvh: &Bvh3D = world.get_dynamic_bvh();
+        let dyn_instances: &[DynamicRayInstance] = world.dynamic_instances.as_slice();
+        let local_bvhs: &[Option<Bvh3D>] = world.mesh_local_bvhs.as_slice();
         let total_bvh_nodes: usize = world.total_bvh_nodes();
         let world_rev: u64 = world.get_world_revision();
         let quality_fp: u64 = Self::quality_fingerprint(viewport_w, viewport_h, quality);
@@ -1798,6 +5496,33 @@ impl Renderer3D {
             rt_mode,
             RayTracingMode::ShadowsAndReflections | RayTracingMode::FullPathTracedGi
         );
+        let rt_step: usize = if rt_mode == RayTracingMode::Off {
+            0
+        } else if w_usize >= 780 {
+            6
+        } else if w_usize >= 460 {
+            5
+        } else if w_usize >= 300 {
+            4
+        } else {
+            2
+        };
+        let gw: usize = if rt_step > 0 {
+            w_usize.div_ceil(rt_step)
+        } else {
+            0
+        };
+        let gh: usize = if rt_step > 0 {
+            h_usize.div_ceil(rt_step)
+        } else {
+            0
+        };
+        let tile_px: usize = ENGINE3D_TILE_MAX_PX
+            .checked_div(rt_step)
+            .map_or(ENGINE3D_TILE_MAX_PX, |k: usize| k.max(1) * rt_step);
+        let tiles_x: usize = w_usize.div_ceil(tile_px);
+        let tiles_y: usize = h_usize.div_ceil(tile_px);
+        let total_tiles: usize = tiles_x * tiles_y;
         let Self {
             color_buffer,
             aa_buffer,
@@ -1805,9 +5530,8 @@ impl Renderer3D {
             g_tri_idx,
             luma_buffer,
             shaded_tris,
-            gi_rays_scratch,
             rt_probes,
-            rt_probes_denoised,
+            rt_probes_wide_denoised,
             bloom_a,
             bloom_b,
             bloom_tile_active,
@@ -1816,6 +5540,10 @@ impl Renderer3D {
             projected_verts_scratch,
             unique_meshes_scratch,
             raster_tris_scratch,
+            tile_counts_scratch,
+            tile_offsets_scratch,
+            tile_cursors_scratch,
+            tile_tri_indices_scratch,
             has_taa_history,
             prev_vp_m0,
             frame_index,
@@ -1845,6 +5573,11 @@ impl Renderer3D {
         visible_scratch.sort_unstable_by(|a: &(f32, usize), b: &(f32, usize)| a.0.total_cmp(&b.0));
         shaded_tris.clear();
         raster_tris_scratch.clear();
+        let near_plane: f32 = cam.get_near().max(0.15);
+        let w_f: f32 = w as f32;
+        let h_f: f32 = h as f32;
+        let w_max_i: i32 = (w as i32) - 1;
+        let h_max_i: i32 = (h as i32) - 1;
         for &(dist_sq, obj_idx) in visible_scratch.iter() {
             let obj: &SceneObject3D = &objects[obj_idx];
             let Some(chain) = mesh_lib.get(obj.get_mesh_id()) else {
@@ -1860,6 +5593,12 @@ impl Renderer3D {
                 lod_simplified_objects += 1;
             }
             let tr: Transform3D = obj.get_transform();
+            let model_mat4: Mat4 = tr.to_mat4();
+            let mvp_mat4: Mat4 = vp.mul(model_mat4);
+            let normal_mat3: [Vec3; 3] = tr.normal_mat3();
+            let tr_scale: Vec3 = tr.get_scale();
+            let det_scale: f32 = tr_scale.get_x() * tr_scale.get_y() * tr_scale.get_z();
+            let cull_backface: bool = mesh.get_is_closed() && det_scale > 0.0;
             let mat: PbrMaterial = obj.get_material();
             let mat_base: Vec3 = mat.get_base_color();
             let mat_emissive: Vec3 = mat.get_emissive();
@@ -1877,10 +5616,22 @@ impl Renderer3D {
             cluster_ranges_scratch.clear();
             if meshlets.len() > 1 && frustum_on {
                 for mlet in meshlets.iter() {
-                    let wb: Aabb3D = tr.transform_aabb(mlet.get_bounds());
+                    let wb: Aabb3D = model_mat4.transform_aabb(mlet.get_bounds());
                     if !frustum.intersects_aabb(&wb) {
                         meshlets_culled += 1;
                         continue;
+                    }
+                    let cutoff: f32 = mlet.get_cone_cutoff();
+                    if cull_backface && cutoff > 0.05 {
+                        let world_axis: Vec3 =
+                            Mat4::transform_normal_with_basis(mlet.get_cone_axis(), normal_mat3);
+                        let v_cam: Vec3 = wb.center().sub(cam_pos);
+                        let v_len: f32 = v_cam.length();
+                        let sin_alpha: f32 = (1.0 - cutoff * cutoff).max(0.0).sqrt();
+                        if v_cam.dot(world_axis) > v_len * sin_alpha + wb.radius() {
+                            meshlets_culled += 1;
+                            continue;
+                        }
                     }
                     meshlets_drawn += 1;
                     let s0: usize = mlet.get_first_tri() as usize;
@@ -1894,27 +5645,14 @@ impl Renderer3D {
             if cluster_ranges_scratch.is_empty() {
                 continue;
             }
-            let rot_basis: (Vec3, Vec3, Vec3) = tr.rotation_basis();
-            let tr_scale: Vec3 = tr.get_scale();
-            let tr_pos: Vec3 = tr.get_position();
             projected_verts_scratch.clear();
             projected_verts_scratch.reserve(verts.len());
             for v in verts.iter() {
                 let lp: Vec3 = v.get_position();
-                let scaled: Vec3 = Vec3::new(
-                    lp.get_x() * tr_scale.get_x(),
-                    lp.get_y() * tr_scale.get_y(),
-                    lp.get_z() * tr_scale.get_z(),
-                );
-                let wp: Vec3 = Transform3D::rotate_with_basis(scaled, rot_basis).add(tr_pos);
-                let cp: [f32; 4] = vp.mul_point4(wp);
+                let cp: [f32; 4] = mvp_mat4.mul_point4(lp);
+                let wp: Vec3 = model_mat4.mul_point3(lp);
                 projected_verts_scratch.push((cp, wp));
             }
-            let near_plane: f32 = cam.get_near().max(0.15);
-            let w_f: f32 = w as f32;
-            let h_f: f32 = h as f32;
-            let w_max_i: i32 = (w as i32) - 1;
-            let h_max_i: i32 = (h as i32) - 1;
             let vert_count: usize = projected_verts_scratch.len();
             for &(tri_start, tri_end) in cluster_ranges_scratch.iter() {
                 for tri in indices[tri_start..tri_end].iter() {
@@ -1934,19 +5672,36 @@ impl Renderer3D {
                     let out_r: bool = c0[0] > c0[3] && c1[0] > c1[3] && c2[0] > c2[3];
                     let out_b: bool = c0[1] < -c0[3] && c1[1] < -c1[3] && c2[1] < -c2[3];
                     let out_t: bool = c0[1] > c0[3] && c1[1] > c1[3] && c2[1] > c2[3];
-                    let out_lr: bool = out_l || out_r;
-                    let out_bt: bool = out_b || out_t;
-                    if out_lr || out_bt {
+                    let out_x: bool = out_l || out_r;
+                    let out_y: bool = out_b || out_t;
+                    if out_x || out_y {
                         continue;
                     }
-                    let (clipped_tris, clipped_count): ([ClippedTriangle3D; 2], usize) =
-                        Self::clip_triangle_near((c0, wp0), (c1, wp1), (c2, wp2), near_plane);
+                    let (clipped_tris, clipped_count): ([([f32; 4], Vec3); 6], usize) =
+                        if c0[3] >= near_plane && c1[3] >= near_plane && c2[3] >= near_plane {
+                            (
+                                [
+                                    (c0, wp0),
+                                    (c1, wp1),
+                                    (c2, wp2),
+                                    ([0.0; 4], Vec3::zero()),
+                                    ([0.0; 4], Vec3::zero()),
+                                    ([0.0; 4], Vec3::zero()),
+                                ],
+                                1,
+                            )
+                        } else {
+                            Self::clip_triangle_near((c0, wp0), (c1, wp1), (c2, wp2), near_plane)
+                        };
                     if clipped_count == 0 {
                         continue;
                     }
                     let mut cached_wn: Option<Vec3> = None;
-                    for clipped in clipped_tris.iter().take(clipped_count) {
-                        let [(tc0, tw0), (tc1, tw1), (tc2, tw2)]: ClippedTriangle3D = *clipped;
+                    for ci in 0..clipped_count {
+                        let base_ci: usize = ci * 3;
+                        let (tc0, tw0): ([f32; 4], Vec3) = clipped_tris[base_ci];
+                        let (tc1, tw1): ([f32; 4], Vec3) = clipped_tris[base_ci + 1];
+                        let (tc2, tw2): ([f32; 4], Vec3) = clipped_tris[base_ci + 2];
                         let inv_w0: f32 = 1.0 / tc0[3];
                         let inv_w1: f32 = 1.0 / tc1[3];
                         let inv_w2: f32 = 1.0 / tc2[3];
@@ -1957,7 +5712,11 @@ impl Renderer3D {
                         let sx2: f32 = (tc2[0] * inv_w2 * 0.5 + 0.5) * w_f + jitter_x;
                         let sy2: f32 = (0.5 - tc2[1] * inv_w2 * 0.5) * h_f + jitter_y;
                         let area: f32 = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-                        if area.abs() < 0.25 {
+                        if cull_backface {
+                            if area >= -0.25 {
+                                continue;
+                            }
+                        } else if area.abs() < 0.25 {
                             continue;
                         }
                         let min_x: i32 = (sx0.min(sx1).min(sx2).floor() as i32).max(0);
@@ -1970,23 +5729,26 @@ impl Renderer3D {
                         let wn: Vec3 = match cached_wn {
                             Some(n) => n,
                             None => {
-                                let computed: Vec3 = Transform3D::rotate_with_basis(
+                                let computed: Vec3 = Mat4::transform_normal_with_basis(
                                     verts[i0].get_normal(),
-                                    rot_basis,
-                                )
-                                .normalize();
+                                    normal_mat3,
+                                );
                                 cached_wn = Some(computed);
                                 computed
                             }
                         };
                         triangles_drawn += 1;
                         let tri_id: u32 = shaded_tris.len() as u32;
-                        let tri_center: Vec3 = tw0.add(tw1).add(tw2).scale(1.0 / 3.0);
-                        let tri_view: Vec3 = cam_pos.sub(tri_center).normalize();
-                        let shade_n: Vec3 = if wn.dot(tri_view) < 0.0 {
-                            wn.scale(-1.0)
-                        } else {
+                        let shade_n: Vec3 = if cull_backface {
                             wn
+                        } else {
+                            let tri_center: Vec3 = tw0.add(tw1).add(tw2).scale(1.0 / 3.0);
+                            let tri_view: Vec3 = cam_pos.sub(tri_center);
+                            if wn.dot(tri_view) < 0.0 {
+                                wn.scale(-1.0)
+                            } else {
+                                wn
+                            }
                         };
                         let n_dot_l: f32 = shade_n.dot(sun_dir).max(0.0);
                         let ambient_sky: Vec3 = sky_horizon
@@ -2061,45 +5823,50 @@ impl Renderer3D {
                 }
             }
         }
-        {
-            let tris_ref: &[RasterTri2D] = raster_tris_scratch.as_slice();
-            let depth_base: usize = depth_buffer.as_mut_ptr() as usize;
-            let gtri_base: usize = g_tri_idx.as_mut_ptr() as usize;
-            let raster_grain: usize = (h_usize / 24).clamp(16, 32);
-            parallel_for_ranges(h_usize, raster_grain, |y0: usize, y1: usize| {
-                let rows: usize = y1 - y0;
-                // SAFETY: `parallel_for_ranges` partitions `0..h_usize` into disjoint row bands.
-                let d_band: &mut [f32] = unsafe {
-                    from_raw_parts_mut((depth_base as *mut f32).add(y0 * w_usize), rows * w_usize)
-                };
-                // SAFETY: Disjoint G-Buffer index row band for `[y0, y1)`.
-                let g_band: &mut [u32] = unsafe {
-                    from_raw_parts_mut((gtri_base as *mut u32).add(y0 * w_usize), rows * w_usize)
-                };
-                Self::rasterize_gbuffer_band(w_usize, y0, tris_ref, d_band, g_band);
-            });
+        tile_counts_scratch.clear();
+        tile_counts_scratch.resize(total_tiles, 0);
+        let tile_px_i: i32 = tile_px as i32;
+        let tiles_x_max: usize = tiles_x.saturating_sub(1);
+        let tiles_y_max: usize = tiles_y.saturating_sub(1);
+        for tri in raster_tris_scratch.iter() {
+            let tx0: usize = (tri.min_x / tile_px_i) as usize;
+            let tx1: usize = (((tri.min_x + tri.span_max) / tile_px_i) as usize).min(tiles_x_max);
+            let ty0: usize = (tri.min_y / tile_px_i) as usize;
+            let ty1: usize = ((tri.max_y / tile_px_i) as usize).min(tiles_y_max);
+            for ty in ty0..=ty1 {
+                let row_t: usize = ty * tiles_x;
+                for tx in tx0..=tx1 {
+                    tile_counts_scratch[row_t + tx] += 1;
+                }
+            }
         }
-        let rt_step: usize = if rt_mode == RayTracingMode::Off {
-            0
-        } else if w_usize >= 780 {
-            6
-        } else if w_usize >= 460 {
-            5
-        } else if w_usize >= 300 {
-            4
-        } else {
-            2
-        };
-        let gw: usize = if rt_step > 0 {
-            w_usize.div_ceil(rt_step)
-        } else {
-            0
-        };
-        let gh: usize = if rt_step > 0 {
-            h_usize.div_ceil(rt_step)
-        } else {
-            0
-        };
+        tile_offsets_scratch.clear();
+        tile_offsets_scratch.reserve(total_tiles + 1);
+        let mut prefix_sum: u32 = 0;
+        tile_offsets_scratch.push(0);
+        for &cnt in tile_counts_scratch.iter() {
+            prefix_sum += cnt;
+            tile_offsets_scratch.push(prefix_sum);
+        }
+        tile_cursors_scratch.clear();
+        tile_cursors_scratch.extend_from_slice(&tile_offsets_scratch[..total_tiles]);
+        tile_tri_indices_scratch.resize(prefix_sum as usize, 0);
+        for (slot, tri) in raster_tris_scratch.iter().enumerate() {
+            let slot_u32: u32 = slot as u32;
+            let tx0: usize = (tri.min_x / tile_px_i) as usize;
+            let tx1: usize = (((tri.min_x + tri.span_max) / tile_px_i) as usize).min(tiles_x_max);
+            let ty0: usize = (tri.min_y / tile_px_i) as usize;
+            let ty1: usize = ((tri.max_y / tile_px_i) as usize).min(tiles_y_max);
+            for ty in ty0..=ty1 {
+                let row_t: usize = ty * tiles_x;
+                for tx in tx0..=tx1 {
+                    let t_idx: usize = row_t + tx;
+                    let dst_pos: usize = tile_cursors_scratch[t_idx] as usize;
+                    tile_cursors_scratch[t_idx] = (dst_pos as u32) + 1;
+                    tile_tri_indices_scratch[dst_pos] = slot_u32;
+                }
+            }
+        }
         let bloom_on: bool = matches!(
             quality.get_preset(),
             QualityPreset::High | QualityPreset::Ultra | QualityPreset::Cinematic
@@ -2107,16 +5874,16 @@ impl Renderer3D {
         if bloom_on {
             let bloom_cells: usize = bw * bh;
             if bloom_a.len() != bloom_cells {
-                bloom_a.resize(bloom_cells, [0.0; 3]);
-                bloom_b.resize(bloom_cells, [0.0; 3]);
+                bloom_a.resize(bloom_cells, [0.0; 4]);
+                bloom_b.resize(bloom_cells, [0.0; 4]);
                 bloom_tile_active.resize(bloom_cells, 0);
             }
         }
         let sun_inv_dir: Vec3 = Ray3D::safe_inv_vec(sun_dir);
-        let soft_shadow_rays: GiRayQuad = if rt_mode == RayTracingMode::FullPathTracedGi {
+        let soft_shadow_rays: [(Vec3, Vec3); 4] = if rt_mode == RayTracingMode::FullPathTracedGi {
             let sun_t1: Vec3 = sun_dir.cross(Vec3::new(0.0, 1.0, 0.0)).normalize();
             let sun_t2: Vec3 = sun_dir.cross(sun_t1).normalize();
-            let mut table: GiRayQuad = [(sun_dir, sun_inv_dir); 4];
+            let mut table: [(Vec3, Vec3); 4] = [(sun_dir, sun_inv_dir); 4];
             for (slot, &(ox, oy)) in table.iter_mut().zip(SOFT_SHADOW_OFFSETS_4.iter()) {
                 let jittered: Vec3 = sun_dir
                     .add(sun_t1.scale(ox))
@@ -2150,108 +5917,74 @@ impl Renderer3D {
             inv_fog_dist: 1.45 / quality.get_draw_distance().max(40.0),
             exposure_scale: 1.0,
             bloom_on,
+            probe_frame_gen: PROBE_SCRATCH_FRAME_GEN.fetch_add(1, Ordering::Relaxed),
         };
-        let rays_atom: AtomicUsize = AtomicUsize::new(0);
         if rt_step > 0 {
-            let probe_count: usize = gw * gh;
-            if rt_probes.len() != probe_count {
-                rt_probes.resize(probe_count, RtProbeSample::default());
-            }
-            gi_rays_scratch.clear();
-            if rt_mode == RayTracingMode::FullPathTracedGi {
-                gi_rays_scratch.reserve(shaded_tris.len());
-                let j0: Vec3 = Vec3::new(GI_JITTER_4[0][0], GI_JITTER_4[0][1], GI_JITTER_4[0][2]);
-                let j1: Vec3 = Vec3::new(GI_JITTER_4[1][0], GI_JITTER_4[1][1], GI_JITTER_4[1][2]);
-                let j2: Vec3 = Vec3::new(GI_JITTER_4[2][0], GI_JITTER_4[2][1], GI_JITTER_4[2][2]);
-                let j3: Vec3 = Vec3::new(GI_JITTER_4[3][0], GI_JITTER_4[3][1], GI_JITTER_4[3][2]);
-                let jits: [Vec3; 4] = [j0, j1, j2, j3];
-                for tri in shaded_tris.iter() {
-                    let n: Vec3 = tri.shade_n;
-                    let mut dirs: [(Vec3, Vec3); 4] = [(n, n); 4];
-                    for (slot, &base_jit) in dirs.iter_mut().zip(jits.iter()) {
-                        let jit: Vec3 = if n.dot(base_jit) < -0.15 {
-                            base_jit.scale(-1.0)
-                        } else {
-                            base_jit
-                        };
-                        let gi_dir: Vec3 = n.add(jit).normalize();
-                        *slot = (gi_dir, Ray3D::safe_inv_vec(gi_dir));
-                    }
-                    gi_rays_scratch.push(dirs);
-                }
-            }
-            let depth_ref: &[f32] = depth_buffer.as_slice();
-            let gtri_ref: &[u32] = g_tri_idx.as_slice();
-            let stri_ref: &[GShadeTri] = shaded_tris.as_slice();
-            let gi_rays_ref: &[GiRayQuad] = gi_rays_scratch.as_slice();
-            let probes_base: usize = rt_probes.as_mut_ptr() as usize;
-            let probe_grain: usize = (gh / 32).clamp(2, 8);
-            parallel_for_ranges(gh, probe_grain, |gy0: usize, gy1: usize| {
-                // SAFETY: `parallel_for_ranges` partitions `0..gh` into disjoint row bands within `rt_probes`.
-                let slice: &mut [RtProbeSample] = unsafe {
-                    from_raw_parts_mut(
-                        (probes_base as *mut RtProbeSample).add(gy0 * gw),
-                        (gy1 - gy0) * gw,
+            rt_probes.resize(gw * gh);
+        }
+        let rays_atom: AtomicUsize = AtomicUsize::new(0);
+        let visible_tri_bits: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
+        {
+            let tile_inputs: TileRasterProbeInputs<'_> = TileRasterProbeInputs {
+                raster_tris: raster_tris_scratch.as_slice(),
+                tile_offsets: tile_offsets_scratch.as_slice(),
+                tile_tri_indices: tile_tri_indices_scratch.as_slice(),
+                shaded_tris: shaded_tris.as_slice(),
+                static_bvh,
+                dyn_instances,
+                local_bvhs,
+                visible_tri_bits: &visible_tri_bits,
+                tile_px,
+                tiles_x,
+            };
+            let depth_base: usize = depth_buffer.as_mut_ptr() as usize;
+            let gtri_base: usize = g_tri_idx.as_mut_ptr() as usize;
+            let probe_ptrs: RtProbeGridMutPtrs = rt_probes.mut_ptrs();
+            let tile_grain: usize = (total_tiles / 96).clamp(1, 2);
+            parallel_for_ranges(total_tiles, tile_grain, |t0: usize, t1: usize| {
+                // SAFETY: `parallel_for_ranges` partitions `0..total_tiles` into strictly disjoint screen tiles and probe blocks.
+                let r: usize = unsafe {
+                    Self::raster_and_trace_tiles(
+                        &fctx,
+                        &tile_inputs,
+                        t0,
+                        t1,
+                        (depth_base, gtri_base, probe_ptrs),
                     )
                 };
-                let r: usize = Self::trace_probe_band(
-                    &fctx,
-                    (
-                        depth_ref,
-                        gtri_ref,
-                        stri_ref,
-                        gi_rays_ref,
-                        static_bvh,
-                        dynamic_bvh,
-                    ),
-                    (gy0, slice),
-                );
                 if r > 0 {
                     let _: usize = rays_atom.fetch_add(r, Ordering::Relaxed);
                 }
             });
-            let need_denoise: bool = matches!(
+        }
+        let denoise_probes: bool = rt_step > 0
+            && matches!(
                 rt_mode,
                 RayTracingMode::ShadowsAndReflections | RayTracingMode::FullPathTracedGi
             );
-            if need_denoise {
-                if rt_probes_denoised.len() != probe_count {
-                    rt_probes_denoised.resize(probe_count, RtProbeSample::default());
-                }
-                let src_probes: &[RtProbeSample] = rt_probes.as_slice();
-                let dst_base: usize = rt_probes_denoised.as_mut_ptr() as usize;
-                parallel_for_ranges(gh, probe_grain, |gy0: usize, gy1: usize| {
-                    // SAFETY: Disjoint row bands within `rt_probes_denoised`.
-                    let dst_slice: &mut [RtProbeSample] = unsafe {
-                        from_raw_parts_mut(
-                            (dst_base as *mut RtProbeSample).add(gy0 * gw),
-                            (gy1 - gy0) * gw,
-                        )
-                    };
-                    Self::denoise_gi_probes_band(gw, gh, src_probes, gy0, dst_slice);
-                });
-            }
+        if denoise_probes && gw > 256 {
+            Self::denoise_wide_grid(rt_probes, gw, gh, rt_probes_wide_denoised);
         }
-        let active_probes: &[RtProbeSample] = if rt_step == 0 {
-            &[]
-        } else if matches!(
-            rt_mode,
-            RayTracingMode::ShadowsAndReflections | RayTracingMode::FullPathTracedGi
-        ) {
-            rt_probes_denoised.as_slice()
-        } else {
-            rt_probes.as_slice()
-        };
         let bloom_any_atom: AtomicUsize = AtomicUsize::new(0);
+        let bloom_row_bits: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
         {
-            let depth_ref: &[f32] = depth_buffer.as_slice();
-            let gtri_ref: &[u32] = g_tri_idx.as_slice();
-            let stri_ref: &[GShadeTri] = shaded_tris.as_slice();
+            let shade_inputs: ShadeBandInputs<'_> = ShadeBandInputs {
+                depth_buf: depth_buffer.as_slice(),
+                g_tri_idx: g_tri_idx.as_slice(),
+                shaded_tris: shaded_tris.as_slice(),
+                raw_probes: rt_probes,
+                wide_denoised_probes: rt_probes_wide_denoised,
+                denoise_probes,
+                static_bvh,
+                dyn_instances,
+                local_bvhs,
+                bloom_row_bits: &bloom_row_bits,
+            };
             let color_base: usize = color_buffer.as_mut_ptr() as usize;
             let luma_base: usize = luma_buffer.as_mut_ptr() as usize;
             let bloom_base: usize = bloom_a.as_mut_ptr() as usize;
             let bloom_total_len: usize = bloom_a.len();
-            let shade_grain: usize = 8;
+            let shade_grain: usize = 12;
             parallel_for_ranges(h_usize, shade_grain, |y0: usize, y1: usize| {
                 let rows: usize = y1 - y0;
                 // SAFETY: `shade_grain` is a multiple of 4 and `parallel_for_ranges` yields disjoint row bands.
@@ -2267,29 +6000,19 @@ impl Renderer3D {
                 };
                 let b_start: usize = (y0 / 4) * bw;
                 let b_end: usize = ((y1.div_ceil(4)) * bw).min(bloom_total_len);
-                let b_band: &mut [[f32; 3]] = if b_start < b_end {
+                let b_band: &mut [[f32; 4]] = if b_start < b_end {
                     // SAFETY: Since `y0` and non-final `y1` are multiples of 4, `[b_start, b_end)` ranges are disjoint.
                     unsafe {
                         from_raw_parts_mut(
-                            (bloom_base as *mut [f32; 3]).add(b_start),
+                            (bloom_base as *mut [f32; 4]).add(b_start),
                             b_end - b_start,
                         )
                     }
                 } else {
                     &mut []
                 };
-                let (r, has_bloom_band): (usize, bool) = Self::shade_deferred_band(
-                    &fctx,
-                    (
-                        depth_ref,
-                        gtri_ref,
-                        stri_ref,
-                        active_probes,
-                        static_bvh,
-                        dynamic_bvh,
-                    ),
-                    (y0, c_band, l_band, b_band),
-                );
+                let (r, has_bloom_band): (usize, bool) =
+                    Self::shade_deferred_band(&fctx, &shade_inputs, (y0, c_band, l_band, b_band));
                 if r > 0 {
                     let _: usize = rays_atom.fetch_add(r, Ordering::Relaxed);
                 }
@@ -2300,12 +6023,17 @@ impl Renderer3D {
         }
         let rays_traced: usize = rays_atom.load(Ordering::Relaxed);
         let bloom_effective: bool = if bloom_on && bloom_any_atom.load(Ordering::Relaxed) != 0 {
-            Self::blur_bloom_separable(bw, bh, bloom_a.as_mut_slice(), bloom_b.as_mut_slice());
-            Self::build_bloom_tile_mask(
+            let mut row_bits_snap: [u64; 9] = [0; 9];
+            for (dst, src_atom) in row_bits_snap.iter_mut().zip(bloom_row_bits.iter()) {
+                *dst = src_atom.load(Ordering::Relaxed);
+            }
+            Self::blur_bloom_and_mask(
                 bw,
                 bh,
-                bloom_a.as_slice(),
+                bloom_a.as_mut_slice(),
+                bloom_b.as_mut_slice(),
                 bloom_tile_active.as_mut_slice(),
+                &row_bits_snap,
             )
         } else {
             false
@@ -2320,12 +6048,14 @@ impl Renderer3D {
             out_pixels.reserve_exact(byte_len);
         }
         {
-            let src_ref: &[u8] = color_buffer.as_slice();
-            let luma_ref: &[u8] = luma_buffer.as_slice();
-            let gtri_ref: &[u32] = g_tri_idx.as_slice();
-            let bloom_ref: &[[f32; 3]] = bloom_a.as_slice();
-            let bloom_mask_ref: &[u8] = bloom_tile_active.as_slice();
-            let hist_ref: &[u8] = aa_buffer.as_slice();
+            let post_inputs: PostProcessInputs<'_> = PostProcessInputs {
+                color_src: color_buffer.as_slice(),
+                luma: luma_buffer.as_slice(),
+                g_tri_idx: g_tri_idx.as_slice(),
+                bloom: bloom_a.as_slice(),
+                bloom_tile_active: bloom_tile_active.as_slice(),
+                taa_history: aa_buffer.as_slice(),
+            };
             let out_base: usize = out_pixels.as_mut_ptr() as usize;
             let post_grain: usize = 8;
             parallel_for_ranges(h_usize, post_grain, |y0: usize, y1: usize| {
@@ -2335,14 +6065,7 @@ impl Renderer3D {
                     let band_ptr: *mut u8 = (out_base as *mut u8).add(y0 * w_usize * 4);
                     Self::post_process_band(
                         (w_usize, h_usize, bw, bh),
-                        (
-                            src_ref,
-                            luma_ref,
-                            gtri_ref,
-                            bloom_ref,
-                            bloom_mask_ref,
-                            hist_ref,
-                        ),
+                        &post_inputs,
                         (use_fxaa, use_taa, bloom_effective),
                         (y0, band_ptr, y1 - y0),
                     );
@@ -2441,6 +6164,37 @@ impl Renderer3D {
             h = h.wrapping_mul(0x0100_0000_01B3);
         }
         h
+    }
+
+    /// Attaches a shared-device GPU 3D render target texture handle for zero-readback single-pass UI+3D compositing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D renderer.
+    /// - `GpuTextureHandle` - Shared-device GPU texture backing the 3D render target.
+    /// - `Rect` - Viewport rectangle in logical UI pixels.
+    pub fn attach_gpu_target(&mut self, handle: GpuTextureHandle, rect: Rect) {
+        let Self { gpu_target, .. } = self;
+        gpu_target.attach_handle(handle, rect);
+    }
+
+    /// Prepares a `GpuCompositeDescriptor` referencing the attached shared-device GPU 3D render target for single-pass UI+3D compositing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D renderer.
+    /// - `u64` - Monotonic compositor frame index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GpuCompositeDescriptor>` - Single-pass composite descriptor when a GPU target is attached.
+    #[must_use]
+    pub fn prepare_gpu_composite_descriptor(
+        &mut self,
+        frame_index: u64,
+    ) -> Option<GpuCompositeDescriptor> {
+        let Self { gpu_target, .. } = self;
+        gpu_target.record_composite_present(frame_index)
     }
 
     /// Explicitly resets temporal anti-aliasing history on camera cuts or world teleports without touching unrelated HUD state.
@@ -2569,7 +6323,7 @@ impl Renderer3D {
         Some(lease)
     }
 
-    /// Renders `world` using a discontinuity-safe interpolated `World3DSnapshot` sampled at `alpha` without mutating authoritative simulation transforms.
+    /// Renders `world` using a discontinuity-safe interpolated `World3DSnapshot` sampled at `alpha` with object-space inverse-interpolated dynamic RT (zero `dynamic_bvh` rebuilds per VSync).
     ///
     /// # Arguments
     ///
@@ -2596,6 +6350,11 @@ impl Renderer3D {
     ) -> Option<PooledFrameLease> {
         let (viewport_w, viewport_h): (u32, u32) = viewport;
         let (pool, fence_id): (&RenderBufferPool, u64) = target_pool;
+        if quality.get_ray_tracing() != RayTracingMode::Off
+            && (world.get_bvh_dirty() || world.get_dynamic_bvh_dirty())
+        {
+            world.ensure_bvh();
+        }
         let k: f32 = alpha.clamp(0.0, 1.0);
         let prev_snap: &World3DSnapshot = snapshots.get_prev_state();
         let curr_snap: &World3DSnapshot = snapshots.get_curr_state();
@@ -2634,9 +6393,14 @@ impl Renderer3D {
                         .lerp_shortest_angle(curr.get_transform(), k);
                 }
             }
-            let Some((orig_tr, orig_wb, mesh_id)) =
+            let Some((orig_tr, orig_wb, mesh_id, is_dyn)) =
                 world.get_objects().get(obj_idx).map(|o: &SceneObject3D| {
-                    (o.get_transform(), o.get_world_bounds(), o.get_mesh_id())
+                    (
+                        o.get_transform(),
+                        o.get_world_bounds(),
+                        o.get_mesh_id(),
+                        o.get_is_dynamic(),
+                    )
                 })
             else {
                 continue;
@@ -2656,14 +6420,24 @@ impl Renderer3D {
                 obj_mut.set_transform(blended_tr);
                 obj_mut.set_world_bounds(world_b);
             }
+            if is_dyn {
+                world.override_dynamic_instance_pose(obj_idx, blended_tr, world_b);
+            }
         }
         let result: Option<PooledFrameLease> =
             self.render_world_into_pool(world, viewport_w, viewport_h, quality, pool, fence_id);
         world.set_camera(saved_cam);
         for &(idx, tr, wb) in saved_objs.iter() {
+            let is_dyn: bool = world
+                .get_objects()
+                .get(idx)
+                .is_some_and(SceneObject3D::get_is_dynamic);
             if let Some(obj_mut) = world.get_mut_objects().get_mut(idx) {
                 obj_mut.set_transform(tr);
                 obj_mut.set_world_bounds(wb);
+            }
+            if is_dyn {
+                world.override_dynamic_instance_pose(idx, tr, wb);
             }
         }
         saved_objs.clear();
@@ -2732,33 +6506,33 @@ impl Renderer3D {
         rgba_scratch.as_slice()
     }
 
-    /// Clips a triangle against the camera near plane `w >= near_w` (Sutherland-Hodgman), returning 0, 1, or 2 triangles.
+    /// Clips a triangle against the camera near plane `w >= near_w` (Sutherland-Hodgman), returning 0, 1, or 2 triangles packed into 6 clip vertices.
     ///
     /// # Arguments
     ///
-    /// - `ClipVertex3D` - First clip-space and world-space vertex.
-    /// - `ClipVertex3D` - Second clip-space and world-space vertex.
-    /// - `ClipVertex3D` - Third clip-space and world-space vertex.
+    /// - `([f32; 4], Vec3)` - First clip-space and world-space vertex.
+    /// - `([f32; 4], Vec3)` - Second clip-space and world-space vertex.
+    /// - `([f32; 4], Vec3)` - Third clip-space and world-space vertex.
     /// - `f32` - Positive near-plane clip `w` threshold.
     ///
     /// # Returns
     ///
-    /// - `([ClippedTriangle3D; 2], usize)` - Output clipped triangles and valid count.
+    /// - `([([f32; 4], Vec3); 6], usize)` - Packed output triangles (`0..3`, `3..6`) and valid triangle count (`0..=2`).
     #[must_use]
     fn clip_triangle_near(
-        v0: ClipVertex3D,
-        v1: ClipVertex3D,
-        v2: ClipVertex3D,
+        v0: ([f32; 4], Vec3),
+        v1: ([f32; 4], Vec3),
+        v2: ([f32; 4], Vec3),
         near_w: f32,
-    ) -> ([ClippedTriangle3D; 2], usize) {
-        let zero_v: ClipVertex3D = ([0.0; 4], Vec3::zero());
-        let mut out_tris: [ClippedTriangle3D; 2] = [[zero_v; 3]; 2];
-        let input: [ClipVertex3D; 3] = [v0, v1, v2];
-        let mut poly: [ClipVertex3D; 4] = [zero_v; 4];
+    ) -> ([([f32; 4], Vec3); 6], usize) {
+        let zero_v: ([f32; 4], Vec3) = ([0.0; 4], Vec3::zero());
+        let mut out_tris: [([f32; 4], Vec3); 6] = [zero_v; 6];
+        let input: [([f32; 4], Vec3); 3] = [v0, v1, v2];
+        let mut poly: [([f32; 4], Vec3); 4] = [zero_v; 4];
         let mut count: usize = 0;
         for i in 0..3 {
-            let cur: ClipVertex3D = input[i];
-            let nxt: ClipVertex3D = input[(i + 1) % 3];
+            let cur: ([f32; 4], Vec3) = input[i];
+            let nxt: ([f32; 4], Vec3) = input[(i + 1) % 3];
             let cur_in: bool = cur.0[3] >= near_w;
             let nxt_in: bool = nxt.0[3] >= near_w;
             if cur_in && count < 4 {
@@ -2786,9 +6560,13 @@ impl Renderer3D {
         if count < 3 {
             return (out_tris, 0);
         }
-        out_tris[0] = [poly[0], poly[1], poly[2]];
+        out_tris[0] = poly[0];
+        out_tris[1] = poly[1];
+        out_tris[2] = poly[2];
         if count == 4 {
-            out_tris[1] = [poly[0], poly[2], poly[3]];
+            out_tris[3] = poly[0];
+            out_tris[4] = poly[2];
+            out_tris[5] = poly[3];
             (out_tris, 2)
         } else {
             (out_tris, 1)
