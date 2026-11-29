@@ -432,7 +432,7 @@ where
             with_runtime(
                 |rt: &mut ReactiveRuntime| {
                     for sig in signals.into_iter() {
-                        rt.dispose_signal(sig.id());
+                        let _: SignalSlot = rt.dispose_signal(sig.id());
                     }
                 },
                 (),
