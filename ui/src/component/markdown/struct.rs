@@ -92,7 +92,7 @@ pub struct CodeSpan {
     pub(crate) kind: CodeTokenKind,
 }
 
-/// Single item inside an `EuvMarkdownList` supporting nesting and interactive GFM checkboxes.
+/// Single item inside an `EuvMarkdownList` supporting nesting, child Markdown blocks, and interactive GFM checkboxes.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct EuvMarkdownListItem {
     /// Item text (may include inline Markdown syntax).
@@ -103,6 +103,9 @@ pub struct EuvMarkdownListItem {
     /// Optional GFM task checklist state (`Some(true)` checked, `Some(false)` unchecked, `None` normal item).
     #[get(skip)]
     pub(crate) checked: Option<bool>,
+    /// Optional recursively parsed child Markdown blocks (for example indented fenced code blocks or nested callouts).
+    #[new(skip)]
+    pub(crate) children: Vec<EuvMarkdownBlock>,
 }
 
 /// Single term and definition entry inside an `EuvMarkdownDefList`.
@@ -250,6 +253,20 @@ pub struct EuvMarkdownQuote {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional custom callout header title (for example from `::: warning Title`).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) title: Option<String>,
+    /// Pre-parsed nested child Markdown blocks rendered inside the callout body.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) children: Vec<EuvMarkdownBlock>,
+    /// Inline sizing mode forwarded to nested `EuvCodeBlock` blocks inside the callout.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_block_size_mode: EuvCodeBlockSizeMode,
     /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
@@ -265,6 +282,18 @@ pub struct EuvMarkdownQuote {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_link: Option<MarkdownStrCallback>,
+    /// Optional copy callback propagated to nested `EuvCodeBlock` blocks inside the callout.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_copy: Option<MarkdownStrCallback>,
+    /// Optional task-toggle callback propagated to nested checklists inside the callout.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
 }
 
 /// Native Markdown unordered, ordered, nested, and interactive GFM task-checklist component.
@@ -283,6 +312,11 @@ pub struct EuvMarkdownList {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) start: usize,
+    /// Inline sizing mode forwarded to nested `EuvCodeBlock` blocks inside list items.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_block_size_mode: EuvCodeBlockSizeMode,
     /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
@@ -298,6 +332,12 @@ pub struct EuvMarkdownList {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_link: Option<MarkdownStrCallback>,
+    /// Optional copy callback propagated to nested `EuvCodeBlock` blocks inside list items.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_copy: Option<MarkdownStrCallback>,
     /// Optional callback invoked with `(item_index, next_checked)` when toggling a task item.
     #[new(skip)]
     #[debug(skip)]

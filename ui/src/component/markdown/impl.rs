@@ -1932,8 +1932,8 @@ impl EuvMarkdownParagraph {
     /// - `&str` - Accessible alt caption.
     /// - `&str` - Raw Markdown image URI.
     /// - `&str` - Relative asset base prefix.
-    /// - `ThemeTokens` - Active theme tokens.
-    /// - `CodeThemePalette` - Resolved Eva palette.
+    /// - `(ThemeTokens, CodeThemePalette)` - Active theme tokens and Eva palette.
+    /// - `bool` - Whether clicking the rendered image opens the interactive lightbox preview portal.
     ///
     /// # Returns
     ///
@@ -1943,11 +1943,13 @@ impl EuvMarkdownParagraph {
         alt: &str,
         raw_url: &str,
         asset_base: &str,
-        tokens: ThemeTokens,
-        eva: CodeThemePalette,
+        theme: (ThemeTokens, CodeThemePalette),
+        enable_lightbox: bool,
     ) -> NodeId {
+        let (tokens, eva): (ThemeTokens, CodeThemePalette) = theme;
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
+        let ctx: Context = current_context();
         let resolved: String = resolve_markdown_asset_url(raw_url, asset_base);
         let mut host_st: Style = Style::default();
         host_st
@@ -1957,6 +1959,11 @@ impl EuvMarkdownParagraph {
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden);
         let host_id: NodeId = tree.create_view(host_st);
+        let lb_portal_opt: Option<NodeId> = if enable_lightbox {
+            Some(create_image_lightbox_portal(tree))
+        } else {
+            None
+        };
         if let Some(buf) = cached_network_image(&resolved) {
             let (dw, dh): (f32, f32) = Self::fit_image_dims(
                 buf.get_width(),
@@ -1973,13 +1980,27 @@ impl EuvMarkdownParagraph {
             img_st
                 .get_mut_paint()
                 .set_radius(CornerRadius::all(g.get_radius_sm()));
+            let buf_slot: Rc<RefCell<Option<ImageBuffer>>> =
+                Rc::new(RefCell::new(Some(buf.clone())));
             let img_node: NodeId = tree.create_image(buf, img_st);
             if !alt.is_empty()
                 && let Some(node) = tree.get_node_mut(img_node)
             {
                 *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt.to_string()));
             }
-            tree.append_child(host_id, img_node);
+            if let Some(lb_portal) = lb_portal_opt {
+                attach_image_lightbox_trigger(
+                    tree,
+                    ctx,
+                    img_node,
+                    lb_portal,
+                    buf_slot,
+                    (alt.to_string(), tokens),
+                );
+                tree.append_children(host_id, &[img_node, lb_portal]);
+            } else {
+                tree.append_child(host_id, img_node);
+            }
             return host_id;
         }
         let fallback_label: String = if alt.is_empty() {
@@ -2011,10 +2032,15 @@ impl EuvMarkdownParagraph {
         let chip_id: NodeId = tree.create_view(chip_st);
         let cap_id: NodeId = tree.create_text(fallback_label, cap_st);
         tree.append_child(chip_id, cap_id);
-        tree.append_child(host_id, chip_id);
-        let scene: SceneHandle = current_context().get_scene().clone();
+        if let Some(lb_portal) = lb_portal_opt {
+            tree.append_children(host_id, &[chip_id, lb_portal]);
+        } else {
+            tree.append_child(host_id, chip_id);
+        }
+        let scene: SceneHandle = ctx.get_scene().clone();
         let alt_owned: String = alt.to_string();
         let radius_sm: f32 = g.get_radius_sm();
+        let ctx_cb: Context = ctx;
         request_network_image(
             &resolved,
             Rc::new(move |loaded: Option<ImageBuffer>| {
@@ -2026,6 +2052,7 @@ impl EuvMarkdownParagraph {
                         MD_IMAGE_INLINE_MAX_HEIGHT,
                     );
                     let alt_c: String = alt_owned.clone();
+                    let ctx_inner: Context = ctx_cb.clone();
                     scene.with_write(
                         |t: &mut SceneTree| {
                             if t.get_node(host_id).is_none() {
@@ -2040,13 +2067,30 @@ impl EuvMarkdownParagraph {
                             img_st
                                 .get_mut_paint()
                                 .set_radius(CornerRadius::all(radius_sm));
+                            let buf_slot: Rc<RefCell<Option<ImageBuffer>>> =
+                                Rc::new(RefCell::new(Some(buf.clone())));
                             let img_node: NodeId = t.create_image(buf, img_st);
                             if !alt_c.is_empty()
                                 && let Some(node) = t.get_node_mut(img_node)
                             {
-                                *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt_c));
+                                *node.get_mut_a11y() =
+                                    Some(A11yProps::new(A11yRole::Image, alt_c.clone()));
                             }
-                            t.replace_children(host_id, vec![img_node]);
+                            if let Some(lb_portal) = lb_portal_opt
+                                && t.get_node(lb_portal).is_some()
+                            {
+                                attach_image_lightbox_trigger(
+                                    t,
+                                    ctx_inner,
+                                    img_node,
+                                    lb_portal,
+                                    buf_slot,
+                                    (alt_c, tokens),
+                                );
+                                t.replace_children(host_id, vec![img_node, lb_portal]);
+                            } else {
+                                t.replace_children(host_id, vec![img_node]);
+                            }
                             notify_frame_needed();
                         },
                         (),
@@ -2309,8 +2353,8 @@ impl EuvMarkdownParagraph {
                 alt.as_str(),
                 url.as_str(),
                 asset_base,
-                tokens,
-                eva,
+                (tokens, eva),
+                true,
             ),
             EuvMarkdownInline::LinkedImage {
                 alt,
@@ -2345,8 +2389,8 @@ impl EuvMarkdownParagraph {
                     alt.as_str(),
                     image_url.as_str(),
                     asset_base,
-                    tokens,
-                    eva,
+                    (tokens, eva),
+                    false,
                 );
                 tree.append_child(row_id, img_host);
                 row_id
@@ -2476,8 +2520,8 @@ impl EuvMarkdownParagraph {
                                     alt.as_str(),
                                     img_u.as_str(),
                                     asset_base,
-                                    tokens,
-                                    eva,
+                                    (tokens, eva),
+                                    false,
                                 )
                             }
                             _ => continue,
@@ -2892,7 +2936,7 @@ impl EuvMarkdownQuote {
 #[component]
 /// Inherent implementation of [`EuvMarkdownQuote`].
 impl EuvMarkdownQuote {
-    /// Renders a Markdown blockquote (including nested `> >` quotes) or GitHub Alert callout card with Eva-aligned border and tint.
+    /// Renders a Markdown blockquote (including nested `> >` quotes) or GitHub/container Alert callout card with full recursive child block support (`EuvCodeBlock`, lists, tables, images, and nested callouts).
     ///
     /// # Arguments
     ///
@@ -2903,8 +2947,159 @@ impl EuvMarkdownQuote {
     /// - `NodeId` - Mounted callout node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let p: ThemePalette = tokens.get_palette();
+        let g: ThemeGeometry = tokens.get_geometry();
+        let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
+        let kind: EuvMarkdownAlertKind = self.get_kind();
+        let Self {
+            title,
+            lines,
+            children,
+            code_block_size_mode,
+            text_select,
+            asset_base,
+            on_link,
+            on_copy,
+            on_toggle_task,
+            ..
+        } = self;
+        let resolved_children: Vec<EuvMarkdownBlock> = if !children.is_empty() {
+            children.clone()
+        } else if lines.iter().any(|l: &String| {
+            let lt: &str = l.trim_start();
+            lt.starts_with("```")
+                || lt.starts_with("~~~")
+                || lt.starts_with(MD_CALLOUT_FENCE)
+                || lt.starts_with(MD_DETAILS_OPEN_TAG)
+                || lt.starts_with("![")
+        }) {
+            parse_markdown_blocks(&lines.join("\n"))
+        } else {
+            Vec::new()
+        };
+        if resolved_children.is_empty() && title.is_none() {
+            return ctx.get_scene().with_write(
+                |tree: &mut SceneTree| self.mount_in_tree(tree),
+                NodeId::default(),
+            );
+        }
+        let quote_select: Option<TextSelectMode> = *text_select;
+        let mounted_children: Vec<NodeId> = EuvMarkdown::mount_block_list(
+            resolved_children,
+            tokens,
+            (quote_select, *code_block_size_mode, asset_base.as_str()),
+            (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
+        );
+        let (accent, default_tag): (Color, Option<&str>) = match kind {
+            EuvMarkdownAlertKind::Quote => (eva.get_quote_border(), None),
+            EuvMarkdownAlertKind::Note => (eva.get_link(), Some(MD_ALERT_LABEL_NOTE)),
+            EuvMarkdownAlertKind::Tip => (eva.get_diff_add(), Some(MD_ALERT_LABEL_TIP)),
+            EuvMarkdownAlertKind::Important => (eva.get_keyword(), Some(MD_ALERT_LABEL_IMPORTANT)),
+            EuvMarkdownAlertKind::Warning => (p.get_warning(), Some(MD_ALERT_LABEL_WARNING)),
+            EuvMarkdownAlertKind::Caution => (eva.get_diff_del(), Some(MD_ALERT_LABEL_CAUTION)),
+        };
+        let bg: Color = if kind == EuvMarkdownAlertKind::Quote {
+            eva.get_quote_bg()
+        } else {
+            accent.with_alpha(26)
+        };
+        let badge_fg: Color =
+            p.readable_foreground_with(accent, blend_over(bg, p.get_background()));
+        let custom_title_opt: Option<&str> = title.as_deref();
+        let asset_base_str: &str = asset_base.as_str();
         ctx.get_scene().with_write(
-            |tree: &mut SceneTree| self.mount_in_tree(tree),
+            |tree: &mut SceneTree| {
+                let mut body_nodes: Vec<NodeId> = Vec::with_capacity(mounted_children.len() + 1);
+                if let Some(hdr_title) = custom_title_opt.or(default_tag) {
+                    let mut tag_row_st: Style = Style::default();
+                    tag_row_st
+                        .get_mut_layout()
+                        .set_flex_direction(FlexDirection::Row)
+                        .set_align_items(AlignItems::Center)
+                        .set_width(Length::Percent(100.0))
+                        .set_row_gap(6.0)
+                        .set_column_gap(6.0);
+                    let mut dot_st: Style = Style::default();
+                    dot_st
+                        .get_mut_layout()
+                        .set_width(Length::Px(7.0))
+                        .set_height(Length::Px(7.0))
+                        .set_flex_shrink(0.0);
+                    dot_st
+                        .get_mut_paint()
+                        .set_radius(CornerRadius::all(RADIUS_PILL))
+                        .set_background(Some(accent));
+                    let tag_row: NodeId = tree.create_view(tag_row_st);
+                    let dot_id: NodeId = tree.create_view(dot_st);
+                    let hdr_node: NodeId = if has_inline_markdown_trigger(hdr_title) {
+                        let mut title_para: EuvMarkdownParagraph =
+                            EuvMarkdownParagraph::new(parse_markdown_inlines(hdr_title), tokens)
+                                .asset_base(asset_base_str);
+                        if let Some(mode) = quote_select {
+                            title_para = title_para.text_select(mode);
+                        }
+                        if let Some(cb) = on_link.clone() {
+                            title_para.set_on_link(Some(cb));
+                        }
+                        title_para.mount_in_tree(tree)
+                    } else {
+                        let mut tag_txt_st: Style = Style::default();
+                        tag_txt_st
+                            .get_mut_text()
+                            .set_font_size(if custom_title_opt.is_some() {
+                                13.0
+                            } else {
+                                11.5
+                            })
+                            .set_weight(FontWeight::Bold)
+                            .set_color(badge_fg);
+                        tree.create_text(hdr_title.to_string(), tag_txt_st)
+                    };
+                    tree.append_children(tag_row, &[dot_id, hdr_node]);
+                    body_nodes.push(tag_row);
+                }
+                body_nodes.extend(mounted_children.iter().copied());
+                let mut root_st: Style = match quote_select {
+                    Some(mode) => Style::default().text_select(mode),
+                    None => Style::default(),
+                };
+                root_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Row)
+                    .set_width(Length::Percent(100.0))
+                    .set_overflow(Overflow::Hidden);
+                root_st
+                    .get_mut_paint()
+                    .set_background(Some(bg))
+                    .set_border(Border::new(1.0, accent.with_alpha(96)))
+                    .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)));
+                let mut bar_st: Style = Style::default();
+                bar_st
+                    .get_mut_layout()
+                    .set_width(Length::Px(4.0))
+                    .set_flex_shrink(0.0);
+                bar_st.get_mut_paint().set_background(Some(accent));
+                let mut col_st: Style = Style::default();
+                col_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_flex_grow(1.0)
+                    .set_flex_shrink(1.0)
+                    .set_min_width(Length::Px(0.0))
+                    .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    .set_row_gap(SPACE_SM)
+                    .set_column_gap(SPACE_SM)
+                    .set_overflow(Overflow::Hidden);
+                let root: NodeId = tree.create_view(root_st);
+                let bar_id: NodeId = tree.create_view(bar_st);
+                let col_id: NodeId = tree.create_view(col_st);
+                if !body_nodes.is_empty() {
+                    tree.append_children(col_id, &body_nodes);
+                }
+                tree.append_children(root, &[bar_id, col_id]);
+                root
+            },
             NodeId::default(),
         )
     }
@@ -3177,7 +3372,7 @@ impl EuvMarkdownList {
 #[component]
 /// Inherent implementation of [`EuvMarkdownList`].
 impl EuvMarkdownList {
-    /// Renders unordered, ordered, nested, or interactive task-checklist Markdown items.
+    /// Renders unordered, ordered, nested, or interactive task-checklist Markdown items, including recursively nested child blocks (`EuvCodeBlock`, nested callouts, etc.).
     ///
     /// # Arguments
     ///
@@ -3189,8 +3384,55 @@ impl EuvMarkdownList {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let scene: SceneHandle = ctx.get_scene().clone();
+        let has_children: bool = self
+            .get_items()
+            .iter()
+            .any(|it: &EuvMarkdownListItem| !it.get_children().is_empty());
+        if !has_children {
+            return scene.with_write(
+                |tree: &mut SceneTree| self.mount_in_tree(tree, &scene),
+                NodeId::default(),
+            );
+        }
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let Self {
+            items,
+            code_block_size_mode,
+            text_select,
+            asset_base,
+            on_link,
+            on_copy,
+            on_toggle_task,
+            ..
+        } = self;
+        let mut mounted_per_item: Vec<Vec<NodeId>> = Vec::with_capacity(items.len());
+        for item in items.iter() {
+            if item.get_children().is_empty() {
+                mounted_per_item.push(Vec::new());
+            } else {
+                mounted_per_item.push(EuvMarkdown::mount_block_list(
+                    item.get_children().clone(),
+                    tokens,
+                    (*text_select, *code_block_size_mode, asset_base.as_str()),
+                    (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
+                ));
+            }
+        }
         scene.with_write(
-            |tree: &mut SceneTree| self.mount_in_tree(tree, &scene),
+            |tree: &mut SceneTree| {
+                let root: NodeId = self.mount_in_tree(tree, &scene);
+                let row_ids: Vec<NodeId> = tree.children_iter(root).collect();
+                for (row_id, extra_nodes) in row_ids.into_iter().zip(mounted_per_item) {
+                    if extra_nodes.is_empty() {
+                        continue;
+                    }
+                    let row_kids: Vec<NodeId> = tree.children_iter(row_id).collect();
+                    if let Some(&para_col) = row_kids.get(1) {
+                        tree.append_children(para_col, &extra_nodes);
+                    }
+                }
+                root
+            },
             NodeId::default(),
         )
     }
@@ -4445,23 +4687,27 @@ impl EuvMarkdownImage {
         self
     }
 
-    /// Mounts a decoded `NodeKind::Image` plus optional accessible alt caption inside `tree`.
+    /// Mounts a decoded `NodeKind::Image` wired for click-to-preview lightbox plus optional accessible alt caption inside `tree`.
     ///
     /// # Arguments
     ///
     /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `Context` - Live application context captured during render.
     /// - `ImageBuffer` - Decoded RGBA8 image buffer.
     /// - `&str` - Accessible alt caption (omitted when empty).
     /// - `ThemeTokens` - Active theme tokens.
+    /// - `NodeId` - Associated hidden lightbox portal handle.
     ///
     /// # Returns
     ///
-    /// - `Vec<NodeId>` - Mounted image (and optional caption) child nodes.
+    /// - `Vec<NodeId>` - Mounted image, optional caption, and lightbox portal child nodes.
     fn build_loaded_figure_children(
         tree: &mut SceneTree,
+        ctx: Context,
         buf: ImageBuffer,
         alt: &str,
         tokens: ThemeTokens,
+        lb_portal: NodeId,
     ) -> Vec<NodeId> {
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
@@ -4479,14 +4725,24 @@ impl EuvMarkdownImage {
             .set_max_width(Length::Percent(100.0));
         img_st
             .get_mut_paint()
-            .set_radius(CornerRadius::all(g.get_radius_md()));
+            .set_radius(CornerRadius::all(g.get_radius_md()))
+            .set_cursor(CursorIcon::Pointer);
+        let buf_slot: Rc<RefCell<Option<ImageBuffer>>> = Rc::new(RefCell::new(Some(buf.clone())));
         let img_node: NodeId = tree.create_image(buf, img_st);
         if !alt.is_empty()
             && let Some(node) = tree.get_node_mut(img_node)
         {
             *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt.to_string()));
         }
-        let mut out: Vec<NodeId> = Vec::with_capacity(2);
+        attach_image_lightbox_trigger(
+            tree,
+            ctx,
+            img_node,
+            lb_portal,
+            buf_slot,
+            (alt.to_string(), tokens),
+        );
+        let mut out: Vec<NodeId> = Vec::with_capacity(3);
         out.push(img_node);
         if !alt.trim().is_empty() {
             let mut cap_st: Style = Style::default();
@@ -4497,6 +4753,7 @@ impl EuvMarkdownImage {
                 .set_color(p.get_muted_foreground());
             out.push(tree.create_text(alt.trim().to_string(), cap_st));
         }
+        out.push(lb_portal);
         out
     }
 }
@@ -4505,7 +4762,7 @@ impl EuvMarkdownImage {
 #[component]
 /// Inherent implementation of [`EuvMarkdownImage`].
 impl EuvMarkdownImage {
-    /// Loads and renders a Markdown image figure natively as decoded RGBA8 pixels with aspect-ratio scaling and optional alt caption.
+    /// Loads and renders a Markdown image figure natively as decoded RGBA8 pixels with aspect-ratio scaling, click-to-preview lightbox, and optional alt caption.
     ///
     /// # Arguments
     ///
@@ -4534,11 +4791,19 @@ impl EuvMarkdownImage {
             .set_overflow(Overflow::Hidden);
         let scene: SceneHandle = ctx.get_scene().clone();
         if let Some(buf) = cached_network_image(&resolved) {
+            let ctx_cached: Context = ctx;
             return scene.with_write(
                 |tree: &mut SceneTree| {
                     let root: NodeId = tree.create_view(fig_st);
-                    let kids: Vec<NodeId> =
-                        Self::build_loaded_figure_children(tree, buf, alt.as_str(), tokens);
+                    let lb_portal: NodeId = create_image_lightbox_portal(tree);
+                    let kids: Vec<NodeId> = Self::build_loaded_figure_children(
+                        tree,
+                        ctx_cached,
+                        buf,
+                        alt.as_str(),
+                        tokens,
+                        lb_portal,
+                    );
                     tree.append_children(root, &kids);
                     root
                 },
@@ -4550,9 +4815,10 @@ impl EuvMarkdownImage {
         } else {
             MD_IMAGE_LOADING_LABEL.to_string()
         };
-        let root: NodeId = scene.with_write(
+        let (root, lb_portal): (NodeId, NodeId) = scene.with_write(
             |tree: &mut SceneTree| {
                 let root_id: NodeId = tree.create_view(fig_st);
+                let portal_id: NodeId = create_image_lightbox_portal(tree);
                 let mut ph_st: Style = Style::default();
                 ph_st
                     .get_mut_layout()
@@ -4576,28 +4842,32 @@ impl EuvMarkdownImage {
                 let ph_id: NodeId = tree.create_view(ph_st);
                 let txt_id: NodeId = tree.create_text(placeholder_label.clone(), txt_st);
                 tree.append_child(ph_id, txt_id);
-                tree.append_child(root_id, ph_id);
-                root_id
+                tree.append_children(root_id, &[ph_id, portal_id]);
+                (root_id, portal_id)
             },
-            NodeId::default(),
+            (NodeId::default(), NodeId::default()),
         );
         let alt_cb: String = alt;
         let scene_cb: SceneHandle = scene;
+        let ctx_cb: Context = ctx;
         request_network_image(
             &resolved,
             Rc::new(move |loaded: Option<ImageBuffer>| {
                 if let Some(buf) = loaded {
                     let alt_inner: String = alt_cb.clone();
+                    let ctx_inner: Context = ctx_cb.clone();
                     scene_cb.with_write(
                         |tree: &mut SceneTree| {
-                            if tree.get_node(root).is_none() {
+                            if tree.get_node(root).is_none() || tree.get_node(lb_portal).is_none() {
                                 return;
                             }
                             let kids: Vec<NodeId> = Self::build_loaded_figure_children(
                                 tree,
+                                ctx_inner,
                                 buf,
                                 alt_inner.as_str(),
                                 tokens,
+                                lb_portal,
                             );
                             tree.replace_children(root, kids);
                             notify_frame_needed();
@@ -4967,17 +5237,31 @@ impl EuvMarkdown {
         let md_asset_base: &str = asset_base.as_str();
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(source);
-        let all_pure: bool = blocks.iter().all(|blk: &EuvMarkdownBlock| {
-            matches!(
-                blk,
-                EuvMarkdownBlock::Heading { .. }
-                    | EuvMarkdownBlock::Paragraph(_)
-                    | EuvMarkdownBlock::CodeBlock { .. }
-                    | EuvMarkdownBlock::Quote { .. }
-                    | EuvMarkdownBlock::List { .. }
-                    | EuvMarkdownBlock::Table { .. }
-                    | EuvMarkdownBlock::Divider
-            )
+        let all_pure: bool = blocks.iter().all(|blk: &EuvMarkdownBlock| match blk {
+            EuvMarkdownBlock::Heading { .. }
+            | EuvMarkdownBlock::Paragraph(_)
+            | EuvMarkdownBlock::CodeBlock { .. }
+            | EuvMarkdownBlock::Table { .. }
+            | EuvMarkdownBlock::Divider => true,
+            EuvMarkdownBlock::Quote {
+                title,
+                children,
+                lines,
+                ..
+            } => {
+                title.is_none()
+                    && children.is_empty()
+                    && !lines.iter().any(|l: &String| {
+                        let lt: &str = l.trim_start();
+                        lt.starts_with("```")
+                            || lt.starts_with("~~~")
+                            || lt.starts_with(MD_CALLOUT_FENCE)
+                    })
+            }
+            EuvMarkdownBlock::List { items, .. } => items
+                .iter()
+                .all(|it: &EuvMarkdownListItem| it.get_children().is_empty()),
+            _ => false,
         });
         let mut col_st: Style = match md_select {
             Some(mode) => Style::default().text_select(mode),
@@ -5102,7 +5386,52 @@ impl EuvMarkdown {
                 NodeId::default(),
             );
         }
-        let children: Vec<NodeId> = blocks
+        let children: Vec<NodeId> = Self::mount_block_list(
+            blocks,
+            tokens,
+            (md_select, active_cb_mode, md_asset_base),
+            (on_link.as_ref(), on_copy.as_ref(), on_toggle_task.as_ref()),
+        );
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let root: NodeId = tree.create_view(col_st);
+                if !children.is_empty() {
+                    tree.append_children(root, &children);
+                }
+                root
+            },
+            NodeId::default(),
+        )
+    }
+}
+
+/// Recursive block-list mounting helper for `EuvMarkdown` and nested block containers (`Quote`, `List`, `Details`).
+impl EuvMarkdown {
+    /// Mounts a list of parsed `EuvMarkdownBlock` nodes into native `euv-ui` component handles.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<EuvMarkdownBlock>` - Ordered block-level Markdown AST nodes.
+    /// - `ThemeTokens` - Active design tokens.
+    /// - `(Option<TextSelectMode>, EuvCodeBlockSizeMode, &str)` - Tuple of `(text_select, code_block_size_mode, asset_base)`.
+    /// - `MarkdownBlockCallbacks<'_>` - Optional `(on_link, on_copy, on_toggle_task)` callbacks.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<NodeId>` - Mounted scene node handles in block order.
+    pub(crate) fn mount_block_list(
+        blocks: Vec<EuvMarkdownBlock>,
+        tokens: ThemeTokens,
+        opts: (Option<TextSelectMode>, EuvCodeBlockSizeMode, &str),
+        callbacks: MarkdownBlockCallbacks<'_>,
+    ) -> Vec<NodeId> {
+        let (md_select, active_cb_mode, md_asset_base): (
+            Option<TextSelectMode>,
+            EuvCodeBlockSizeMode,
+            &str,
+        ) = opts;
+        let (on_link, on_copy, on_toggle_task): MarkdownBlockCallbacks<'_> = callbacks;
+        blocks
             .into_iter()
             .map(|blk: EuvMarkdownBlock| match blk {
                 EuvMarkdownBlock::Heading { level, text } => {
@@ -5119,8 +5448,8 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         para = para.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        para.set_on_link(Some(cb));
+                    if let Some(cb) = on_link {
+                        para.set_on_link(Some(Rc::clone(cb)));
                     }
                     para.mount()
                 }
@@ -5143,15 +5472,15 @@ impl EuvMarkdown {
                     if !highlight_lines.is_empty() {
                         cb_block = cb_block.highlight_lines(highlight_lines);
                     }
-                    if let Some(cb) = on_copy.clone() {
-                        cb_block.set_on_copy(Some(cb));
+                    if let Some(cb) = on_copy {
+                        cb_block.set_on_copy(Some(Rc::clone(cb)));
                     }
                     cb_block.mount()
                 }
                 EuvMarkdownBlock::Mermaid { source: diag_src } => {
                     let mut diagram: EuvMermaid = EuvMermaid::new(diag_src, tokens);
-                    if let Some(cb) = on_copy.clone() {
-                        diagram.set_on_copy(Some(cb));
+                    if let Some(cb) = on_copy {
+                        diagram.set_on_copy(Some(Rc::clone(cb)));
                     }
                     diagram.mount()
                 }
@@ -5170,14 +5499,29 @@ impl EuvMarkdown {
                     }
                     math.mount()
                 }
-                EuvMarkdownBlock::Quote { kind, lines, .. } => {
+                EuvMarkdownBlock::Quote {
+                    kind,
+                    title,
+                    lines,
+                    children,
+                    ..
+                } => {
                     let mut quote: EuvMarkdownQuote = EuvMarkdownQuote::new(kind, lines, tokens);
+                    quote.set_title(title);
+                    quote.set_children(children);
+                    quote.set_code_block_size_mode(active_cb_mode);
                     quote.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         quote = quote.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        quote.set_on_link(Some(cb));
+                    if let Some(cb) = on_link {
+                        quote.set_on_link(Some(Rc::clone(cb)));
+                    }
+                    if let Some(cb) = on_copy {
+                        quote.set_on_copy(Some(Rc::clone(cb)));
+                    }
+                    if let Some(cb) = on_toggle_task {
+                        quote.set_on_toggle_task(Some(Rc::clone(cb)));
                     }
                     quote.mount()
                 }
@@ -5188,15 +5532,19 @@ impl EuvMarkdown {
                 } => {
                     let mut list: EuvMarkdownList =
                         EuvMarkdownList::new(ordered, items, tokens).start(start);
+                    list.set_code_block_size_mode(active_cb_mode);
                     list.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         list = list.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        list.set_on_link(Some(cb));
+                    if let Some(cb) = on_link {
+                        list.set_on_link(Some(Rc::clone(cb)));
                     }
-                    if let Some(cb) = on_toggle_task.clone() {
-                        list.set_on_toggle_task(Some(cb));
+                    if let Some(cb) = on_copy {
+                        list.set_on_copy(Some(Rc::clone(cb)));
+                    }
+                    if let Some(cb) = on_toggle_task {
+                        list.set_on_toggle_task(Some(Rc::clone(cb)));
                     }
                     list.mount()
                 }
@@ -5210,8 +5558,8 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         tbl = tbl.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        tbl.set_on_link(Some(cb));
+                    if let Some(cb) = on_link {
+                        tbl.set_on_link(Some(Rc::clone(cb)));
                     }
                     tbl.mount()
                 }
@@ -5220,8 +5568,8 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         def_list = def_list.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        def_list.set_on_link(Some(cb));
+                    if let Some(cb) = on_link {
+                        def_list.set_on_link(Some(Rc::clone(cb)));
                     }
                     def_list.mount()
                 }
@@ -5231,8 +5579,8 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         fn_sec = fn_sec.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        fn_sec.set_on_link(Some(cb));
+                    if let Some(cb) = on_link {
+                        fn_sec.set_on_link(Some(Rc::clone(cb)));
                     }
                     fn_sec.mount()
                 }
@@ -5248,6 +5596,7 @@ impl EuvMarkdown {
                     summary,
                     open,
                     body,
+                    ..
                 } => {
                     let open_sig: Signal<bool> = Signal::new(open);
                     let mut details: EuvMarkdownDetails =
@@ -5257,28 +5606,18 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         details = details.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        details.set_on_link(Some(cb));
+                    if let Some(cb) = on_link {
+                        details.set_on_link(Some(Rc::clone(cb)));
                     }
-                    if let Some(cb) = on_copy.clone() {
-                        details.set_on_copy(Some(cb));
+                    if let Some(cb) = on_copy {
+                        details.set_on_copy(Some(Rc::clone(cb)));
                     }
-                    if let Some(cb) = on_toggle_task.clone() {
-                        details.set_on_toggle_task(Some(cb));
+                    if let Some(cb) = on_toggle_task {
+                        details.set_on_toggle_task(Some(Rc::clone(cb)));
                     }
                     details.mount()
                 }
             })
-            .collect();
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                let root: NodeId = tree.create_view(col_st);
-                if !children.is_empty() {
-                    tree.append_children(root, &children);
-                }
-                root
-            },
-            NodeId::default(),
-        )
+            .collect()
     }
 }
