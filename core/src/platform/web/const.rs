@@ -329,9 +329,6 @@ pub(crate) const WEB_CSS_PADDING_BOTTOM: &str = "padding-bottom";
 /// CSS computed property name for left padding on the hidden safe-area probe.
 pub(crate) const WEB_CSS_PADDING_LEFT: &str = "padding-left";
 
-/// HTML attribute name for DOM element IDs.
-pub(crate) const WEB_ATTR_ID: &str = "id";
-
 /// DOM `HTMLImageElement.crossOrigin` property name.
 pub(crate) const WEB_PROP_CROSS_ORIGIN: &str = "crossOrigin";
 

@@ -2058,62 +2058,6 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             }
         })
     });
-    let drawer_state: DocsViewerState = state.clone();
-    let build_drawer_nav = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let q: String = search_query.get();
-        let (_, groups): (usize, Vec<EuvDocSectionGroup>) =
-            drawer_state.filtered_section_groups(&q);
-        if groups.is_empty() {
-            vec![view! {
-                EuvEmpty {
-                    title: EMPTY_SEARCH_TITLE.to_string()
-                    description: EMPTY_SEARCH_DESC.to_string()
-                    tokens: live_tok
-                }
-            }]
-        } else {
-            vec![view! {
-                EuvDocSectionNav {
-                    groups: groups
-                    active_route: active_route
-                    tokens: live_tok
-                }
-            }]
-        }
-    };
-    let catalog_drawer_body: NodeId = view! {
-        column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-            }
-            EuvInput {
-                value: search_query
-                placeholder: SEARCH_PLACEHOLDER.to_string()
-                tokens: tokens
-            }
-            column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
-                bind_children: build_drawer_nav
-            }
-        }
-    };
-    let catalog_title: String = bottom_items
-        .get(1)
-        .map(|it: &EuvNavItem| it.get_label().clone())
-        .unwrap_or_else(|| DOCS_BNAV_CATALOG_EN.to_string());
-    let catalog_drawer: NodeId = view! {
-        EuvDrawer {
-            open: catalog_open
-            title: catalog_title
-            body: catalog_drawer_body
-            tokens: tokens
-        }
-    };
     let bottom_nav_opt: Option<NodeId> = if bottom_items.len() >= 2 {
         Some(view! {
             EuvBottomNav {
@@ -2132,6 +2076,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         tokens,
     )
     .route(active_route)
+    .drawer_open(catalog_open)
     .top_bar_actions(top_actions)
     .mobile_header_actions(mobile_actions)
     .breadcrumb(breadcrumb_sig)
@@ -2156,7 +2101,6 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             }
             { shell_node }
             { cmd_modal }
-            { catalog_drawer }
         }
     }
 }
@@ -2406,11 +2350,10 @@ pub fn apply_docs_history_navigation(
         normalize_docs_history_target(state.get_site(), raw_hash, raw_pathname);
     let _: usize = EuvOverlayStack::dismiss_all();
     let _: bool = state.get_cmd_open().set_if_changed(false);
-    if app.is_immersive_fullscreen() || is_fullscreen_active() {
+    if app.is_immersive_fullscreen() || is_fullscreen_active() || EuvOverlayStack::has_fullscreen()
+    {
+        let _: usize = sync_external_fullscreen_exit();
         app.set_immersive_fullscreen(false);
-        while is_fullscreen_active() {
-            exit_fullscreen();
-        }
     }
     let _: bool = state
         .get_active_route()
@@ -2563,13 +2506,12 @@ fn web_docs_attach_browser_listeners(win: &Window) {
                     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
                         if let Ok(mut borrow) = slot.try_borrow_mut()
                             && let Some((app, _)) = borrow.as_mut()
-                            && (app.is_immersive_fullscreen() || is_fullscreen_active())
+                            && (app.is_immersive_fullscreen()
+                                || is_fullscreen_active()
+                                || EuvOverlayStack::has_fullscreen())
                         {
-                            let _: usize = EuvOverlayStack::dismiss_all();
+                            let _: usize = sync_external_fullscreen_exit();
                             app.set_immersive_fullscreen(false);
-                            while is_fullscreen_active() {
-                                exit_fullscreen();
-                            }
                             let wid: WindowId = app.get_window_state().get_id();
                             let measured: SafeAreaInsets = web_query_safe_area_insets();
                             app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, measured));
