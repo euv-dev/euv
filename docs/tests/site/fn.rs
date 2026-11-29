@@ -518,4 +518,9 @@ fn docs_wasm_boot_shim_watches_dpr_and_guards_pinch_zoom() {
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("__euvDocsDprMql"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("vvScale<=1.01"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("Math.abs(curDpr-lastDpr)"));
+    assert!(BUNDLE_HTML_STYLE_AND_BODY.contains("id=\"euv-wasm-loader\""));
+    assert!(BUNDLE_HTML_STYLE_AND_BODY.contains("prefers-color-scheme:light"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("resp.body.getReader"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("Compiling WebAssembly"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("__euvLoader.remove()"));
 }

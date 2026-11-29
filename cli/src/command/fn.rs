@@ -727,9 +727,19 @@ pub fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Result<Pat
         .collect();
     let cleaned_loader: String = cleaned_lines.join("\n");
     let safe_title: String = escape_html_text(title);
-    let html: String = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"/>\n<link rel=\"icon\" type=\"image/png\" href=\"{EUV_BRAND_LOGO_URL}\"/>\n<link rel=\"apple-touch-icon\" href=\"{EUV_BRAND_LOGO_URL}\"/>\n<title>{safe_title}</title>\n<style>html,body{{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:#09090b;touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;outline:none;}}canvas{{display:block;touch-action:none;outline:none;-webkit-tap-highlight-color:transparent;}}canvas:focus,canvas:focus-visible{{outline:none;}}</style>\n</head>\n<body>\n<script type=\"module\">\n{cleaned_loader}\n__wbg_init({{ module_or_path: './{wasm_file}' }});\n</script>\n</body>\n</html>\n"
-    );
+    let mut html: String =
+        String::with_capacity(cleaned_loader.len() + safe_title.len() * 2 + 4096);
+    html.push_str(WEB_HTML_HEAD_OPEN);
+    html.push_str(&safe_title);
+    html.push_str(WEB_HTML_STYLE_AND_LOADER_OPEN);
+    html.push_str(&safe_title);
+    html.push_str(WEB_HTML_LOADER_CLOSE_SCRIPT_OPEN);
+    html.push_str(&cleaned_loader);
+    html.push_str(WEB_HTML_BOOT_PREFIX);
+    html.push_str(&wasm_file);
+    html.push_str(WEB_HTML_BOOT_MID);
+    html.push_str(&wasm_file);
+    html.push_str(WEB_HTML_BOOT_SUFFIX);
     let index_path: PathBuf = out_dir.join(INDEX_HTML_NAME);
     fs::write(&index_path, html)?;
     for path in removable.into_iter() {
