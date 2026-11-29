@@ -326,11 +326,11 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                             let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                                 let _: Effect = Effect::new(move || {
                                     let target: String = route_sig.get();
-                                    let _: bool = breadcrumb_sig
-                                    .set_if_changed(ShowcaseState::breadcrumb_for_route(&target));
                                     if router_sync_in.get_current_path().get_untracked() != target {
                                         router_sync_in.push(&target);
                                     }
+                                    let _: bool = breadcrumb_sig
+                                    .set_if_changed(ShowcaseState::breadcrumb_for_route(&target));
                                 });
                                 Effect::new(move || {
                                     let rp: String = router_path_sig.get();
@@ -361,7 +361,6 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                             let st_scheme_top: ShowcaseState = state_shell.clone();
                             let st_dark_mobile: ShowcaseState = state_shell.clone();
                             let st_scheme_mobile: ShowcaseState = state_shell.clone();
-                            let theme_mode_sig: Signal<ThemeMode> = state_shell.get_theme().get_mode();
                             let icon_btn_style_desk = move || -> Style {
                                 let live_tok: ThemeTokens = use_live_tokens(tokens);
                                 let live_p: ThemePalette = live_tok.get_palette();
@@ -409,16 +408,18 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                                 draw_euv_icon(EuvIconName::Palette, bounds, dl, live_p.get_primary());
                             };
                             let paint_mode_desk = move |bounds: Rect, dl: &mut DisplayList| {
-                                let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                                let glyph: EuvIconName = match theme_mode_sig.get_untracked() {
+                                let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+                                let live_p: ThemePalette = live_tok.get_palette();
+                                let glyph: EuvIconName = match live_tok.get_mode() {
                                     ThemeMode::Dark => EuvIconName::Sun,
                                     ThemeMode::Light => EuvIconName::Moon,
                                 };
                                 draw_euv_icon(glyph, bounds, dl, live_p.get_foreground());
                             };
                             let paint_mode_mob = move |bounds: Rect, dl: &mut DisplayList| {
-                                let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                                let glyph: EuvIconName = match theme_mode_sig.get_untracked() {
+                                let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+                                let live_p: ThemePalette = live_tok.get_palette();
+                                let glyph: EuvIconName = match live_tok.get_mode() {
                                     ThemeMode::Dark => EuvIconName::Sun,
                                     ThemeMode::Light => EuvIconName::Moon,
                                 };
@@ -551,6 +552,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                                     bottom_nav: bottom_nav
                                     swipe_routes: swipe_order
                                     show_fps: true
+                                    auto_hide_chrome_on_scroll: true
                                 }
                             }
                         }
@@ -792,7 +794,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                                 flex_grow: 1.0
                                 flex_shrink: 1.0
                                 min_width: Length::Px(0.0)
-                                gap: 2.0
+                                gap: SPACE_XS
                                 overflow: Overflow::Hidden
                             }
                             text {
@@ -1752,7 +1754,7 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     style: {
                         width: Length::Percent(100.0)
                         padding: Edges::all(SPACE_SM)
-                        gap: 4.0
+                        gap: SPACE_XS
                         background: p.get_muted()
                         radius: tokens.get_geometry().get_radius_md()
                         overflow: Overflow::Hidden
@@ -2082,7 +2084,7 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 column {
                     style: {
                         width: Length::Percent(100.0)
-                        gap: SPACE_XS
+                        gap: SPACE_SM
                     }
                     bind_children: move || {
                         let tp: PlatformKind = all_platforms[target_plat_idx.get() % 7];
@@ -2102,8 +2104,8 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                                 column {
                                     style: {
                                         width: Length::Percent(100.0)
-                                        padding: Edges::symmetric(SPACE_SM, SPACE_SM)
-                                        gap: SPACE_XS
+                                        padding: Edges::all(SPACE_MD)
+                                        gap: SPACE_SM
                                         background: p.get_card()
                                         border: (g.get_border_width(), p.get_border())
                                         radius: g.get_radius_sm()
@@ -2611,7 +2613,7 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 column {
                     style: {
                         width: Length::Percent(100.0)
-                        gap: SPACE_SM
+                        gap: SPACE_MD
                     }
                     EuvBreadcrumb {
                         segments: vec!["Euv Studio".to_string(), "Design System".to_string(), "Components".to_string()]
@@ -2673,7 +2675,7 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 column {
                     style: {
                         width: Length::Percent(100.0)
-                        gap: SPACE_XS
+                        gap: SPACE_SM
                     }
                     EuvSwitch {
                         checked: block_scroll
@@ -4823,8 +4825,8 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
                                 box_spec
                                 .get_mut_style()
                                 .set_full_width(true)
-                                .set_padding(Some(12.0))
-                                .set_radius(Some(8.0))
+                                .set_padding(Some(SPACE_MD))
+                                .set_radius(Some(SPACE_SM))
                                 .set_background_hex(Some(0xEFF6FF))
                                 .set_border_width(Some(1.0))
                                 .set_border_hex(Some(0x93C5FD));

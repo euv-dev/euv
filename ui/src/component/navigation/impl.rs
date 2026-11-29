@@ -40,7 +40,7 @@ impl EuvSidebarNav {
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let active_route: Signal<String> = self.get_active_route();
         let Self { items, .. } = self;
-        let route_paths: RoutePathList = items
+        let route_paths: Rc<[String]> = items
             .iter()
             .map(|item: &EuvNavItem| item.get_path().clone())
             .collect();
@@ -506,7 +506,7 @@ impl EuvBottomNav {
         let Self { items, .. } = self;
         let item_count: usize = items.len().max(1);
         let slot_pct: f32 = 100.0 / (item_count as f32);
-        let route_paths: RoutePathList = items
+        let route_paths: Rc<[String]> = items
             .iter()
             .map(|item: &EuvNavItem| item.get_path().clone())
             .collect();
@@ -692,7 +692,7 @@ impl EuvBottomNav {
             }
         };
         let scene_tabs: SceneHandle = ctx.get_scene().clone();
-        let paths_for_pill: RoutePathList = Rc::clone(&route_paths);
+        let paths_for_pill: Rc<[String]> = Rc::clone(&route_paths);
         let tab_nodes_theme: Rc<[NodeId]> = Rc::clone(&tab_nodes_rc);
         let (tabs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let mut prev_under: Option<usize> = initial_idx;
@@ -796,7 +796,7 @@ impl EuvBottomNav {
         });
         let last_idx: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(initial_idx));
         let last_drag_tx: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
-        let route_paths_anim: RoutePathList = Rc::clone(&route_paths);
+        let route_paths_anim: Rc<[String]> = Rc::clone(&route_paths);
         let ctx_anim: Context = ctx.clone();
         let last_idx_route: Rc<Cell<Option<usize>>> = Rc::clone(&last_idx);
         let last_drag_route: Rc<Cell<f32>> = Rc::clone(&last_drag_tx);

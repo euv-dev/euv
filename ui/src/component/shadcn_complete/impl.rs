@@ -298,7 +298,7 @@ impl EuvCombobox {
             column {
                 style: {
                     width: Length::Percent(100.0)
-                    gap: SPACE_XS
+                    gap: SPACE_SM
                 }
                 row {
                     style: {
@@ -341,7 +341,7 @@ impl EuvCombobox {
                         display: if init_open { Display::Flex } else { Display::None }
                         width: Length::Percent(100.0)
                         padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
+                        gap: SPACE_SM
                         background: p.get_card()
                         border: (g.get_border_width(), p.get_border())
                         radius: g.get_radius_md()
@@ -356,7 +356,7 @@ impl EuvCombobox {
                     column {
                         style: {
                             width: Length::Percent(100.0)
-                            gap: 2.0
+                            gap: SPACE_XS
                         }
                         bind_children: build_filtered
                     }
@@ -514,6 +514,10 @@ impl EuvDataTable {
             }
             row_offsets.push(search_arena.len());
         }
+        let (col_widths, total_w): (Vec<f32>, f32) =
+            compute_data_table_column_widths(headers, rows);
+        let col_count: usize = col_widths.len();
+        let safe_total_w: f32 = total_w.max(1.0);
         let mut sort_btn: NodeId = NodeId::default();
         let mut table_box: NodeId = NodeId::default();
         let on_toggle_sort = move |_: &UiEvent| {
@@ -547,13 +551,22 @@ impl EuvDataTable {
                         on_click: on_toggle_sort
                     }
                 }
-                column {
-                    node_ref: table_box
+                scroll {
                     style: {
+                        Style::default().column()
+                        align: AlignItems::Start
                         width: Length::Percent(100.0)
                         border: (g.get_border_width(), p.get_border())
                         radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
+                    }
+                    column {
+                        node_ref: table_box
+                        style: {
+                            min_width: Length::Px(safe_total_w)
+                            width: Length::Percent(100.0)
+                            flex_shrink: 0.0
+                            overflow: Overflow::Hidden
+                        }
                     }
                 }
             }
@@ -565,19 +578,25 @@ impl EuvDataTable {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
-            .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            .set_row_gap(SPACE_SM)
-            .set_column_gap(SPACE_SM)
+            .set_align_items(AlignItems::Stretch)
             .set_overflow(Overflow::Hidden);
         header_row_style
             .get_mut_paint()
             .set_background(Some(p.get_muted()));
-        let mut cell_wrap_style: Style = Style::default();
-        cell_wrap_style
-            .get_mut_layout()
-            .set_flex_grow(1.0)
-            .set_min_width(Length::Px(0.0))
-            .set_overflow(Overflow::Hidden);
+        let mut cell_styles: Vec<Style> = Vec::with_capacity(col_count);
+        for &cw in col_widths.iter() {
+            let pct: f32 = (cw / safe_total_w) * 100.0;
+            let mut st: Style = Style::default();
+            st.get_mut_layout()
+                .set_flex_direction(FlexDirection::Row)
+                .set_width(Length::Percent(pct))
+                .set_min_width(Length::Px(cw))
+                .set_flex_shrink(0.0)
+                .set_align_items(AlignItems::Center)
+                .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                .set_overflow(Overflow::Hidden);
+            cell_styles.push(st);
+        }
         let mut header_text_style: Style = Style::default();
         header_text_style
             .get_mut_layout()
@@ -587,15 +606,13 @@ impl EuvDataTable {
             .set_font_size(12.0)
             .set_weight(FontWeight::SemiBold)
             .set_color(p.get_muted_foreground())
-            .set_overflow(TextOverflow::Ellipsis);
+            .set_overflow(TextOverflow::Wrap);
         let mut data_row_style: Style = Style::default();
         data_row_style
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
-            .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            .set_row_gap(SPACE_SM)
-            .set_column_gap(SPACE_SM)
+            .set_align_items(AlignItems::Stretch)
             .set_overflow(Overflow::Hidden);
         data_row_style
             .get_mut_paint()
@@ -609,7 +626,7 @@ impl EuvDataTable {
             .get_mut_text()
             .set_font_size(13.0)
             .set_color(p.get_foreground())
-            .set_overflow(TextOverflow::Ellipsis);
+            .set_overflow(TextOverflow::Wrap);
         let handle: SceneHandle = ctx.get_scene().clone();
         let (header_row, row_nodes_vec): (NodeId, Vec<NodeId>) = handle.with_write(
             |tree: &mut SceneTree| {
@@ -619,10 +636,11 @@ impl EuvDataTable {
                         .set_width(Length::Percent(100.0));
                 }
                 let header_id: NodeId = tree.create_view(header_row_style);
-                let mut cell_buf: Vec<NodeId> = Vec::with_capacity(headers.len());
-                for h in headers.iter() {
-                    let cell_id: NodeId = tree.create_view(cell_wrap_style);
-                    let txt_id: NodeId = tree.create_text(h.clone(), header_text_style);
+                let mut cell_buf: Vec<NodeId> = Vec::with_capacity(col_count);
+                for (ci, &cell_style) in cell_styles.iter().enumerate() {
+                    let h: &str = headers.get(ci).map(String::as_str).unwrap_or("");
+                    let cell_id: NodeId = tree.create_view(cell_style);
+                    let txt_id: NodeId = tree.create_text(h.to_string(), header_text_style);
                     tree.append_child(cell_id, txt_id);
                     cell_buf.push(cell_id);
                 }
@@ -642,9 +660,11 @@ impl EuvDataTable {
                         row_node.get_mut_interaction().set_focusable(true);
                     }
                     cell_buf.clear();
-                    for cell_txt in r.iter() {
-                        let cell_id: NodeId = tree.create_view(cell_wrap_style);
-                        let txt_id: NodeId = tree.create_text(cell_txt.clone(), data_text_style);
+                    for (ci, &cell_style) in cell_styles.iter().enumerate() {
+                        let cell_txt: &str = r.get(ci).map(String::as_str).unwrap_or("");
+                        let cell_id: NodeId = tree.create_view(cell_style);
+                        let txt_id: NodeId =
+                            tree.create_text(cell_txt.to_string(), data_text_style);
                         tree.append_child(cell_id, txt_id);
                         cell_buf.push(cell_id);
                     }
@@ -883,7 +903,7 @@ impl EuvDatePicker {
             column {
                 style: {
                     width: Length::Percent(100.0)
-                    gap: SPACE_XS
+                    gap: SPACE_SM
                 }
                 row {
                     style: {
@@ -1247,7 +1267,7 @@ impl EuvItem {
                     style: {
                         flex_grow: 1.0
                         min_width: Length::Px(0.0)
-                        gap: 2.0
+                        gap: SPACE_XS
                         overflow: Overflow::Hidden
                     }
                     text {
@@ -1395,7 +1415,7 @@ impl EuvNativeSelect {
 #[component]
 /// Inherent implementation of [`EuvNavigationMenu`].
 impl EuvNavigationMenu {
-    /// Renders `EuvNavigationMenu` into the ambient framework-managed `Context`.
+    /// Renders `EuvNavigationMenu` into the ambient framework-managed `Context` with persistent active tab highlighting, live theme reactivity, and uniform Design Token spacing.
     ///
     /// # Arguments
     ///
@@ -1405,73 +1425,271 @@ impl EuvNavigationMenu {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let tokens: ThemeTokens = self.get_tokens();
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let ctx: Context = current_context();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        let init_p: ThemePalette = init_tok.get_palette();
+        let init_g: ThemeGeometry = init_tok.get_geometry();
         let active: Signal<Option<usize>> = self.get_active();
+        let init_active: Option<usize> = active.get_untracked();
         let Self { items, .. } = self.clone();
-        let summaries: Vec<String> = items
-            .iter()
-            .map(|(_, s): &(String, String)| s.clone())
-            .collect();
-        view! {
-            column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
-                }
-                row {
-                    style: {
-                        flex_wrap: FlexWrap::Wrap
-                        width: Length::Percent(100.0)
-                        gap: SPACE_XS
+        let summaries: Rc<[String]> = Rc::from(
+            items
+                .iter()
+                .map(|(_, s): &(String, String)| s.clone())
+                .collect::<Vec<String>>()
+                .as_slice(),
+        );
+        let init_bw: f32 = init_g.get_border_width().max(1.0);
+        let init_rad_sm: CornerRadius = CornerRadius::all(init_g.get_radius_sm().max(0.0));
+        let init_rad_md: CornerRadius = CornerRadius::all(init_g.get_radius_md().max(0.0));
+        let init_ctrl_h: f32 = init_g.get_control_sm();
+        let init_shadow_xs: Shadow = init_g.get_shadow_xs();
+        let init_summary: String = init_active
+            .and_then(|i: usize| summaries.get(i).cloned())
+            .unwrap_or_default();
+        let scene: SceneHandle = ctx.get_scene().clone();
+        let (root_id, bound_tabs, panel_id, panel_txt_id): (
+            NodeId,
+            Vec<(NodeId, NodeId, String)>,
+            NodeId,
+            NodeId,
+        ) = scene.with_write(
+            |tree: &mut SceneTree| {
+                let mut root_st: Style = Style::default();
+                root_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_width(Length::Percent(100.0))
+                    .set_row_gap(SPACE_MD)
+                    .set_column_gap(SPACE_MD);
+                let root: NodeId = tree.create_view(root_st);
+                let mut row_st: Style = Style::default();
+                row_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Row)
+                    .set_flex_wrap(FlexWrap::Wrap)
+                    .set_width(Length::Percent(100.0))
+                    .set_align_items(AlignItems::Center)
+                    .set_row_gap(SPACE_SM)
+                    .set_column_gap(SPACE_SM);
+                let trigger_row: NodeId = tree.create_view(row_st);
+                let mut tab_nodes: Vec<NodeId> = Vec::with_capacity(items.len());
+                let mut bound: Vec<(NodeId, NodeId, String)> = Vec::with_capacity(items.len());
+                for (idx, (label, _)) in items.into_iter().enumerate() {
+                    let is_active: bool = init_active == Some(idx);
+                    let mut tab_st: Style = Style::default();
+                    tab_st
+                        .get_mut_layout()
+                        .set_flex_direction(FlexDirection::Row)
+                        .set_height(Length::Px(init_ctrl_h))
+                        .set_justify_content(JustifyContent::Center)
+                        .set_align_items(AlignItems::Center)
+                        .set_padding(Edges::symmetric(0.0, SPACE_MD))
+                        .set_overflow(Overflow::Hidden);
+                    tab_st
+                        .get_mut_paint()
+                        .set_background(Some(if is_active {
+                            init_p.get_primary()
+                        } else {
+                            init_p.get_muted()
+                        }))
+                        .set_border(Border::new(
+                            init_bw,
+                            if is_active {
+                                init_p.get_primary()
+                            } else {
+                                init_p.get_border()
+                            },
+                        ))
+                        .set_radius(init_rad_sm)
+                        .set_shadow(if is_active {
+                            Some(init_shadow_xs)
+                        } else {
+                            None
+                        })
+                        .set_cursor(CursorIcon::Pointer);
+                    let tab_id: NodeId = tree.create_view(tab_st);
+                    let click_cb: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                        let cur: Option<usize> = active.get_untracked();
+                        let next: Option<usize> = if cur == Some(idx) { None } else { Some(idx) };
+                        let _: bool = active.set_if_changed(next);
+                    }));
+                    let mut tab_a11y: A11yProps = A11yProps::new(A11yRole::Tab, label.clone());
+                    tab_a11y.set_checked(Some(is_active));
+                    if let Some(node) = tree.get_node_mut(tab_id) {
+                        node.get_mut_handlers().set_on_click(Some(click_cb));
+                        node.get_mut_interaction().set_focusable(true);
+                        node.set_a11y(Some(tab_a11y));
                     }
-                    for (idx, (label, _)) in items.into_iter().enumerate() {
-                        EuvButton {
-                            label: label
-                            tokens: tokens
-                            ghost()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                let cur: Option<usize> = active.get_untracked();
-                                let next: Option<usize> = if cur == Some(idx) { None } else { Some(idx) };
-                                let _: bool = active.set_if_changed(next);
+                    let mut lbl_st: Style = Style::default();
+                    lbl_st
+                        .get_mut_text()
+                        .set_font_size(13.0)
+                        .set_weight(if is_active {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Medium
+                        })
+                        .set_color(if is_active {
+                            init_p.get_primary_foreground()
+                        } else {
+                            init_p.get_foreground()
+                        })
+                        .set_align(TextAlign::Center)
+                        .set_overflow(TextOverflow::Clip);
+                    let lbl_id: NodeId = tree.create_text(label.clone(), lbl_st);
+                    tree.append_child(tab_id, lbl_id);
+                    tab_nodes.push(tab_id);
+                    bound.push((tab_id, lbl_id, label));
+                }
+                if !tab_nodes.is_empty() {
+                    tree.append_children(trigger_row, &tab_nodes);
+                }
+                let mut panel_st: Style = Style::default();
+                panel_st
+                    .get_mut_layout()
+                    .set_display(if init_active.is_some() {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    })
+                    .set_flex_direction(FlexDirection::Column)
+                    .set_width(Length::Percent(100.0))
+                    .set_padding(Edges::all(SPACE_MD))
+                    .set_overflow(Overflow::Hidden);
+                panel_st
+                    .get_mut_paint()
+                    .set_background(Some(init_p.get_muted()))
+                    .set_border(Border::new(init_bw, init_p.get_border()))
+                    .set_radius(init_rad_md);
+                let panel: NodeId = tree.create_view(panel_st);
+                let mut panel_txt_st: Style = Style::default();
+                panel_txt_st
+                    .get_mut_layout()
+                    .set_width(Length::Percent(100.0));
+                panel_txt_st
+                    .get_mut_text()
+                    .set_font_size(13.0)
+                    .set_color(init_p.get_foreground())
+                    .set_overflow(TextOverflow::Wrap);
+                let panel_txt: NodeId = tree.create_text(init_summary, panel_txt_st);
+                tree.append_child(panel, panel_txt);
+                tree.append_children(root, &[trigger_row, panel]);
+                (root, bound, panel, panel_txt)
+            },
+            (
+                NodeId::default(),
+                Vec::new(),
+                NodeId::default(),
+                NodeId::default(),
+            ),
+        );
+        let scene_eff: SceneHandle = scene.clone();
+        let (nav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let mut prev_active: Option<usize> = init_active;
+            let mut prev_tok: ThemeTokens = init_tok;
+            Effect::new(move || {
+                let next_active: Option<usize> = active.get();
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let active_changed: bool = next_active != prev_active;
+                let theme_changed: bool = live_tok != prev_tok;
+                if !active_changed && !theme_changed {
+                    return;
+                }
+                prev_active = next_active;
+                prev_tok = live_tok;
+                let live_p: ThemePalette = live_tok.get_palette();
+                let live_g: ThemeGeometry = live_tok.get_geometry();
+                let bw: f32 = live_g.get_border_width().max(1.0);
+                let rad_sm: CornerRadius = CornerRadius::all(live_g.get_radius_sm().max(0.0));
+                let rad_md: CornerRadius = CornerRadius::all(live_g.get_radius_md().max(0.0));
+                let ctrl_h: Length = Length::Px(live_g.get_control_sm());
+                let shadow_xs: Shadow = live_g.get_shadow_xs();
+                let summary_str: String = next_active
+                    .and_then(|i: usize| summaries.get(i).cloned())
+                    .unwrap_or_default();
+                let panel_disp: Display = if next_active.is_some() {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                scene_eff.with_write(
+                    |tree: &mut SceneTree| {
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        let dirty_all: u16 = dirty_l | DIRTY_PAINT;
+                        for (idx, (tab_id, lbl_id, label)) in bound_tabs.iter().enumerate() {
+                            let is_active: bool = next_active == Some(idx);
+                            if let Some(node) = tree.get_node_mut(*tab_id) {
+                                let st: &mut Style = node.get_mut_style();
+                                st.get_mut_layout().set_height(ctrl_h);
+                                st.get_mut_paint()
+                                    .set_background(Some(if is_active {
+                                        live_p.get_primary()
+                                    } else {
+                                        live_p.get_muted()
+                                    }))
+                                    .set_border(Border::new(
+                                        bw,
+                                        if is_active {
+                                            live_p.get_primary()
+                                        } else {
+                                            live_p.get_border()
+                                        },
+                                    ))
+                                    .set_radius(rad_sm)
+                                    .set_shadow(if is_active { Some(shadow_xs) } else { None });
+                                let mut a11y: A11yProps =
+                                    A11yProps::new(A11yRole::Tab, label.clone());
+                                a11y.set_checked(Some(is_active));
+                                node.set_a11y(Some(a11y));
+                                tree.mark_dirty(*tab_id, dirty_all);
+                            }
+                            if let Some(node) = tree.get_node_mut(*lbl_id) {
+                                node.get_mut_style()
+                                    .get_mut_text()
+                                    .set_weight(if is_active {
+                                        FontWeight::SemiBold
+                                    } else {
+                                        FontWeight::Medium
+                                    })
+                                    .set_color(if is_active {
+                                        live_p.get_primary_foreground()
+                                    } else {
+                                        live_p.get_foreground()
+                                    });
+                                tree.mark_dirty(*lbl_id, DIRTY_LAYOUT | DIRTY_PAINT);
                             }
                         }
-                    }
-                }
-                column {
-                    bind_style: move || {
-                        Style::default()
-                        .column()
-                        .display(if active.get().is_some() {
-                            Display::Flex
-                            } else {
-                                Display::None
-                        })
-                        .width(Length::Percent(100.0))
-                        .padding(Edges::all(SPACE_MD))
-                        .background(p.get_card())
-                        .border(g.get_border_width(), p.get_border())
-                        .radius(g.get_radius_md())
-                        .overflow(Overflow::Hidden)
-                    }
-                    text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            color: p.get_muted_foreground()
+                        if let Some(node) = tree.get_node_mut(panel_id) {
+                            let st: &mut Style = node.get_mut_style();
+                            st.get_mut_layout().set_display(panel_disp);
+                            st.get_mut_paint()
+                                .set_background(Some(live_p.get_muted()))
+                                .set_border(Border::new(bw, live_p.get_border()))
+                                .set_radius(rad_md);
+                            tree.mark_dirty(panel_id, dirty_all);
                         }
-                        { move || {
-                            active
-                            .get()
-                            .and_then(|i: usize| summaries.get(i).cloned())
-                            .unwrap_or_default()
-                        } }
-                    }
-                }
-            }
-        }
+                        if let Some(node) = tree.get_node_mut(panel_txt_id) {
+                            node.get_mut_style()
+                                .get_mut_text()
+                                .set_color(live_p.get_foreground());
+                            tree.mark_dirty(panel_txt_id, DIRTY_PAINT);
+                        }
+                        tree.set_text(panel_txt_id, summary_str);
+                        tree.mark_dirty(root_id, dirty_all);
+                    },
+                    (),
+                );
+            })
+        });
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root_id, nav_scope);
+            },
+            (),
+        );
+        root_id
     }
 }
 
@@ -1649,78 +1867,93 @@ impl EuvSonner {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = self.get_tokens();
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
         let messages: Signal<Vec<(String, String)>> = self.get_messages();
-        view! {
-            column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
-                }
-                bind_children: move || {
-                    messages
-                    .get()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, (title, desc)): (usize, (String, String))| {
-                        view! {
-                            row {
+        let sonner_style = move || -> Style {
+            let has_items: bool = messages
+                .with(|items: &Vec<(String, String)>| !items.is_empty())
+                .unwrap_or(false);
+            Style::default()
+                .column()
+                .display(if has_items {
+                    Display::Flex
+                } else {
+                    Display::None
+                })
+                .width(Length::Percent(100.0))
+                .gap(SPACE_SM)
+        };
+        let build_sonner_items = move || -> Vec<NodeId> {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_p: ThemePalette = live_tok.get_palette();
+            let live_g: ThemeGeometry = live_tok.get_geometry();
+            messages
+                .get()
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (title, desc)): (usize, (String, String))| {
+                    let on_dismiss = move |_: &UiEvent| {
+                        let _: bool = messages.update(|v: &mut Vec<(String, String)>| {
+                            if idx < v.len() {
+                                let _: (String, String) = v.remove(idx);
+                            }
+                        });
+                    };
+                    view! {
+                        row {
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                                justify: JustifyContent::SpaceBetween
+                                align: AlignItems::Center
+                                gap: SPACE_SM
+                                background: live_p.get_card()
+                                border: (live_g.get_border_width(), live_p.get_border())
+                                radius: live_g.get_radius_md()
+                                shadow: live_g.get_shadow_md()
+                                overflow: Overflow::Hidden
+                            }
+                            column {
                                 style: {
-                                    width: Length::Percent(100.0)
-                                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                                    justify: JustifyContent::SpaceBetween
-                                    align: AlignItems::Center
-                                    gap: SPACE_SM
-                                    background: p.get_card()
-                                    border: (g.get_border_width(), p.get_border())
-                                    radius: g.get_radius_md()
-                                    shadow: g.get_shadow_md()
+                                    flex_grow: 1.0
+                                    flex_shrink: 1.0
+                                    min_width: Length::Px(0.0)
+                                    gap: SPACE_XS
                                     overflow: Overflow::Hidden
                                 }
-                                column {
+                                text {
                                     style: {
-                                        flex_grow: 1.0
-                                        gap: 2.0
-                                        overflow: Overflow::Hidden
+                                        width: Length::Percent(100.0)
+                                        font_size: 13.0
+                                        font_weight: FontWeight::SemiBold
+                                        color: live_p.get_card_foreground()
                                     }
-                                    text {
-                                        style: {
-                                            width: Length::Percent(100.0)
-                                            font_size: 13.0
-                                            font_weight: FontWeight::SemiBold
-                                            color: p.get_card_foreground()
-                                        }
-                                        { title }
-                                    }
-                                    text {
-                                        style: {
-                                            width: Length::Percent(100.0)
-                                            font_size: 12.0
-                                            color: p.get_muted_foreground()
-                                        }
-                                        { desc }
-                                    }
+                                    { title }
                                 }
-                                EuvButton {
-                                    label: SONNER_DISMISS_LABEL.to_string()
-                                    tokens: tokens
-                                    ghost()
-                                    sm()
-                                    on_click: move |_: &UiEvent| {
-                                        let _: bool =
-                                        messages.update(|v: &mut Vec<(String, String)>| {
-                                            if idx < v.len() {
-                                                let _: (String, String) = v.remove(idx);
-                                            }
-                                        });
+                                text {
+                                    style: {
+                                        width: Length::Percent(100.0)
+                                        font_size: 12.0
+                                        color: live_p.get_muted_foreground()
                                     }
+                                    { desc }
                                 }
                             }
+                            EuvButton {
+                                label: SONNER_DISMISS_LABEL.to_string()
+                                tokens: live_tok
+                                ghost()
+                                sm()
+                                on_click: on_dismiss
+                            }
                         }
-                    })
-                    .collect()
-                }
+                    }
+                })
+                .collect()
+        };
+        view! {
+            column {
+                bind_style: sonner_style
+                bind_children: build_sonner_items
             }
         }
     }
@@ -1814,7 +2047,7 @@ impl EuvTrace {
                     column {
                         style: {
                             width: Length::Percent(100.0)
-                            gap: 4.0
+                            gap: SPACE_XS
                         }
                         row {
                             style: {
@@ -1886,34 +2119,40 @@ impl EuvAttachment {
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = self.get_tokens();
         let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
         let visible: Signal<bool> = self.get_visible();
         let Self { filename, meta, .. } = self.clone();
+        let attach_style = move || -> Style {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_p: ThemePalette = live_tok.get_palette();
+            let live_g: ThemeGeometry = live_tok.get_geometry();
+            Style::default()
+                .row()
+                .display(if visible.get() {
+                    Display::Flex
+                } else {
+                    Display::None
+                })
+                .width(Length::Percent(100.0))
+                .justify(JustifyContent::SpaceBetween)
+                .align(AlignItems::Center)
+                .padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                .gap(SPACE_SM)
+                .background(live_p.get_muted())
+                .border(live_g.get_border_width(), live_p.get_border())
+                .radius(live_g.get_radius_md())
+        };
+        let on_remove_attach = move |_: &UiEvent| {
+            let _: bool = visible.set_if_changed(false);
+        };
         view! {
             row {
-                bind_style: move || {
-                    Style::default()
-                    .row()
-                    .display(if visible.get() {
-                        Display::Flex
-                        } else {
-                            Display::None
-                    })
-                    .width(Length::Percent(100.0))
-                    .justify(JustifyContent::SpaceBetween)
-                    .align(AlignItems::Center)
-                    .padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-                    .gap(SPACE_SM)
-                    .background(p.get_muted())
-                    .border(g.get_border_width(), p.get_border())
-                    .radius(g.get_radius_md())
-                }
+                bind_style: attach_style
                 column {
                     style: {
                         flex_grow: 1.0
                         flex_shrink: 1.0
                         min_width: Length::Px(0.0)
-                        gap: 2.0
+                        gap: SPACE_XS
                         overflow: Overflow::Hidden
                     }
                     text {
@@ -1939,9 +2178,7 @@ impl EuvAttachment {
                     tokens: tokens
                     outline()
                     sm()
-                    on_click: move |_: &UiEvent| {
-                        let _: bool = visible.set_if_changed(false);
-                    }
+                    on_click: on_remove_attach
                 }
             }
         }
@@ -2037,7 +2274,7 @@ impl EuvBubble {
                         min_width: Length::Px(0.0)
                         flex_shrink: 1.0
                         padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                        gap: 4.0
+                        gap: SPACE_XS
                         background: if outgoing { p.get_primary() } else { p.get_muted() }
                         border: (
                             if outgoing { 0.0 } else { g.get_border_width() },
@@ -2284,7 +2521,7 @@ impl EuvContextMenu {
             column {
                 style: {
                     width: Length::Percent(100.0)
-                    gap: SPACE_XS
+                    gap: SPACE_SM
                 }
                 column {
                     node_ref: trigger
@@ -2328,7 +2565,7 @@ impl EuvContextMenu {
                         display: if init_open { Display::Flex } else { Display::None }
                         width: Length::Percent(100.0)
                         padding: Edges::all(SPACE_XS)
-                        gap: 2.0
+                        gap: SPACE_XS
                         background: p.get_card()
                         border: (g.get_border_width(), p.get_border())
                         radius: g.get_radius_md()

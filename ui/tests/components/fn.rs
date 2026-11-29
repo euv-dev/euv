@@ -4362,3 +4362,716 @@ fn canonical_euv_brand_logo_image_decodes_valid_rgba_dimensions_and_pixels() {
     assert!(transparent_count > 1000);
     assert!(colorful_count > 500);
 }
+
+#[test]
+fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let table_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let md_table_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let table_c: Rc<Cell<NodeId>> = Rc::clone(&table_ref);
+    let md_c: Rc<Cell<NodeId>> = Rc::clone(&md_table_ref);
+    let _: NodeId = app.mount(move || {
+        let headers: Vec<String> = vec![
+            "Architecture Module".to_string(),
+            "Layout Strategy".to_string(),
+            "Throughput Budget".to_string(),
+            "Zero Ellipsis Policy".to_string(),
+            "Platform Coverage".to_string(),
+        ];
+        let mut rows: Vec<Vec<String>> = Vec::with_capacity(18);
+        for idx in 0..18 {
+            rows.push(vec![
+                format!("Deterministic Subtree Cache Module {idx}"),
+                format!("Surgical Partial Damage Pipeline Stage {idx}"),
+                format!("240Hz Native Frame Budget Target {idx}"),
+                format!("Unclipped Complete Cell Content String {idx}"),
+                format!("Web Android iOS macOS Windows Linux Row {idx}"),
+            ]);
+        }
+        let table_node: NodeId = EuvTable::new(headers.clone(), rows.clone(), tokens).mount();
+        let md_headers: Vec<String> = vec![
+            "**Component**".to_string(),
+            "`Pipeline`".to_string(),
+            "Verification Policy".to_string(),
+            "Unclipped Description".to_string(),
+            "Supported Targets".to_string(),
+        ];
+        let mut md_rows: Vec<Vec<String>> = Vec::with_capacity(18);
+        for idx in 0..18 {
+            md_rows.push(vec![
+                format!("**EuvMarkdownTable** Entry {idx}"),
+                format!("`scroll_chain_v2_{idx}`"),
+                format!("Complete Unclipped Cell Text Value {idx}"),
+                format!("Dynamic column width without any ellipsis truncation {idx}"),
+                format!("Desktop Mobile Web HarmonyOS Wearable {idx}"),
+            ]);
+        }
+        let md_node: NodeId =
+            EuvMarkdownTable::new(md_headers, vec![EuvMarkdownAlign::Left; 5], md_rows, tokens)
+                .mount();
+        table_c.set(table_node);
+        md_c.set(md_node);
+        view! {
+            scroll {
+                style: {
+                    Style::default().column()
+                    width: Length::Px(390.0)
+                    height: Length::Px(640.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_MD
+                }
+                { table_node }
+                { md_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    fn assert_table_cells_zero_ellipsis(a: &App, table_root: NodeId, expected_cell_prefix: &str) {
+        let (cell_count, ellipsis_count): (usize, usize) = a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut scroll_id_opt: Option<NodeId> = None;
+                if let Some(root_n) = tree.get_node(table_root) {
+                    for &cid in root_n.get_children().iter() {
+                        if let Some(cn) = tree.get_node(cid)
+                            && matches!(cn.get_kind(), NodeKind::ScrollView)
+                        {
+                            scroll_id_opt = Some(cid);
+                            break;
+                        }
+                    }
+                }
+                let scroll_id: NodeId = scroll_id_opt.expect("table must contain body ScrollView");
+                let mut stack: Vec<NodeId> = vec![scroll_id];
+                let mut cells: usize = 0;
+                let mut ellipsized: usize = 0;
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if let NodeKind::Text(t) = node.get_kind() {
+                            if t.contains(expected_cell_prefix) {
+                                cells += 1;
+                            }
+                            if node.style_ref().get_text().get_overflow() == TextOverflow::Ellipsis
+                            {
+                                ellipsized += 1;
+                            }
+                        }
+                        for &kid in node.get_children().iter() {
+                            stack.push(kid);
+                        }
+                    }
+                }
+                (cells, ellipsized)
+            },
+            (0, 0),
+        );
+        assert!(cell_count >= 18);
+        assert_eq!(ellipsis_count, 0);
+    }
+    fn find_table_body_scroll(a: &App, table_root: NodeId) -> (NodeId, Rect) {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                if let Some(root_n) = tree.get_node(table_root) {
+                    for &cid in root_n.get_children().iter() {
+                        if let Some(cn) = tree.get_node(cid)
+                            && matches!(cn.get_kind(), NodeKind::ScrollView)
+                        {
+                            let b: Rect = tree.node_screen_bounds(cid).unwrap_or_default();
+                            return (cid, b);
+                        }
+                    }
+                }
+                (NodeId::default(), Rect::default())
+            },
+            (NodeId::default(), Rect::default()),
+        )
+    }
+    fn scroll_offset_of(a: &App, nid: NodeId) -> Point {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(nid)
+                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                    .unwrap_or_default()
+            },
+            Point::default(),
+        )
+    }
+    let table_id: NodeId = table_ref.get();
+    let md_id: NodeId = md_table_ref.get();
+    assert_table_cells_zero_ellipsis(&app, table_id, "Deterministic Subtree Cache Module");
+    assert_table_cells_zero_ellipsis(&app, md_id, "Complete Unclipped Cell Text Value");
+    let (inline_scroll, inline_rect): (NodeId, Rect) = find_table_body_scroll(&app, table_id);
+    assert!(inline_rect.get_width() > 200.0 && inline_rect.get_height() > 100.0);
+    let inline_center: Point = Point::new(
+        inline_rect.get_x() + inline_rect.get_width() * 0.5,
+        inline_rect.get_y() + inline_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(inline_center.get_x(), inline_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(140.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let inline_off: Point = scroll_offset_of(&app, inline_scroll);
+    assert!(inline_off.get_x() > 40.0);
+    assert!(inline_off.get_y() > 40.0);
+    for table_idx in 0..2 {
+        let fs_btn: Point = find_a11y_button_center(&app, "Fullscreen", table_idx)
+            .expect("table toolbar must expose visible Fullscreen button");
+        click_point_in_ui(&mut app, fs_btn);
+        assert!(is_fullscreen_active());
+        assert_eq!(EuvOverlayStack::active_count(), 1);
+        let (portal_rect, fs_scroll_opt, fs_ellipsis): (
+            Option<Rect>,
+            Option<(NodeId, Rect)>,
+            usize,
+        ) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut p_rect: Option<Rect> = None;
+                let mut fs_sv: Option<(NodeId, Rect)> = None;
+                let mut ellip: usize = 0;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    if matches!(n.get_kind(), NodeKind::Portal)
+                        && n.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                        && n.style_ref().get_layout().get_display() == Display::Flex
+                    {
+                        let pid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                        p_rect = tree.node_screen_bounds(pid);
+                        let mut stack: Vec<NodeId> = vec![pid];
+                        while let Some(cur) = stack.pop() {
+                            if let Some(cn) = tree.get_node(cur) {
+                                if matches!(cn.get_kind(), NodeKind::ScrollView) {
+                                    if let Some(sb) = tree.node_screen_bounds(cur) {
+                                        fs_sv = Some((cur, sb));
+                                    }
+                                    let mut sv_stack: Vec<NodeId> = cn.get_children().clone();
+                                    while let Some(sn) = sv_stack.pop() {
+                                        if let Some(tn) = tree.get_node(sn) {
+                                            if matches!(tn.get_kind(), NodeKind::Text(_))
+                                                && tn.style_ref().get_text().get_overflow()
+                                                    == TextOverflow::Ellipsis
+                                            {
+                                                ellip += 1;
+                                            }
+                                            sv_stack
+                                                .extend_from_slice(tn.get_children().as_slice());
+                                        }
+                                    }
+                                }
+                                stack.extend_from_slice(cn.get_children().as_slice());
+                            }
+                        }
+                    }
+                }
+                (p_rect, fs_sv, ellip)
+            },
+            (None, None, 0),
+        );
+        let pr: Rect = portal_rect.expect("fullscreen table portal must fill viewport");
+        assert!((pr.get_width() - 390.0).abs() <= 0.5);
+        assert!((pr.get_height() - 640.0).abs() <= 0.5);
+        assert_eq!(fs_ellipsis, 0);
+        let (fs_sv_id, fs_sv_rect): (NodeId, Rect) =
+            fs_scroll_opt.expect("fullscreen table modal must contain 2D ScrollView");
+        let fs_pt: Point = Point::new(
+            fs_sv_rect.get_x() + fs_sv_rect.get_width() * 0.5,
+            fs_sv_rect.get_y() + fs_sv_rect.get_height() * 0.5,
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(fs_pt.get_x(), fs_pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(160.0, 0.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 160.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let fs_off: Point = scroll_offset_of(&app, fs_sv_id);
+        assert!(fs_off.get_x() > 40.0);
+        assert!(fs_off.get_y() > 40.0);
+        let close_btn: Point = find_a11y_button_center(&app, "Close", 0)
+            .expect("fullscreen table modal must expose Close button");
+        click_point_in_ui(&mut app, close_btn);
+        assert!(!is_fullscreen_active());
+        assert_eq!(EuvOverlayStack::active_count(), 0);
+    }
+}
+
+#[test]
+fn navigation_menu_active_highlight_uniform_spacing_and_sonner_no_double_gap() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let p: ThemePalette = tokens.get_palette();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let active_sig: Signal<Option<usize>> = Signal::new(None);
+    let messages_sig: Signal<Vec<(String, String)>> = Signal::new(Vec::new());
+    let nav_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let below_nav_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let above_sonner_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sonner_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let below_sonner_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let nav_c: Rc<Cell<NodeId>> = Rc::clone(&nav_ref);
+    let bnav_c: Rc<Cell<NodeId>> = Rc::clone(&below_nav_ref);
+    let ason_c: Rc<Cell<NodeId>> = Rc::clone(&above_sonner_ref);
+    let son_c: Rc<Cell<NodeId>> = Rc::clone(&sonner_ref);
+    let bson_c: Rc<Cell<NodeId>> = Rc::clone(&below_sonner_ref);
+    let _: NodeId = app.mount(move || {
+        let nav_node: NodeId = EuvNavigationMenu::new(
+            vec![
+                (
+                    "Architecture".to_string(),
+                    "Arena signals + scene graph.".to_string(),
+                ),
+                (
+                    "3D Engine".to_string(),
+                    "PBR + BVH ray tracing.".to_string(),
+                ),
+            ],
+            active_sig,
+            tokens,
+        )
+        .mount();
+        let sonner_node: NodeId = EuvSonner::new(messages_sig, tokens).mount();
+        let mut below_nav: NodeId = NodeId::default();
+        let mut above_sonner: NodeId = NodeId::default();
+        let mut below_sonner: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Px(480.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_MD
+                }
+                { nav_node }
+                view {
+                    node_ref: below_nav
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(32.0)
+                    }
+                    text { "Below Nav" }
+                }
+                view {
+                    node_ref: above_sonner
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(24.0)
+                    }
+                    text { "Above Sonner" }
+                }
+                { sonner_node }
+                view {
+                    node_ref: below_sonner
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(24.0)
+                    }
+                    text { "Below Sonner" }
+                }
+            }
+        };
+        nav_c.set(nav_node);
+        bnav_c.set(below_nav);
+        ason_c.set(above_sonner);
+        son_c.set(sonner_node);
+        bson_c.set(below_sonner);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    fn bounds_of(a: &App, nid: NodeId) -> Rect {
+        a.get_scene().with_read(
+            |tree: &SceneTree| tree.node_screen_bounds(nid).unwrap_or_default(),
+            Rect::default(),
+        )
+    }
+    let nav_b0: Rect = bounds_of(&app, nav_ref.get());
+    let below_b0: Rect = bounds_of(&app, below_nav_ref.get());
+    assert!(((below_b0.get_y() - nav_b0.bottom()) - SPACE_MD).abs() <= 0.5);
+    let sonner_disp0: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(sonner_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::Flex,
+    );
+    assert_eq!(sonner_disp0, Display::None);
+    let as_b0: Rect = bounds_of(&app, above_sonner_ref.get());
+    let bs_b0: Rect = bounds_of(&app, below_sonner_ref.get());
+    assert!(((bs_b0.get_y() - as_b0.bottom()) - SPACE_MD).abs() <= 0.5);
+    let arch_pt: Point =
+        find_a11y_button_center(&app, "Architecture", 0).expect("Architecture tab must be visible");
+    click_point_in_ui(&mut app, arch_pt);
+    assert_eq!(active_sig.get_untracked(), Some(0));
+    let (tab_row_b, panel_b, active_bg, active_checked, inactive_bg, inactive_checked): (
+        Rect,
+        Rect,
+        Option<Color>,
+        Option<bool>,
+        Option<Color>,
+        Option<bool>,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let nav_n: &SceneNode = tree.get_node(nav_ref.get()).unwrap();
+            let row_id: NodeId = nav_n.get_children()[0];
+            let panel_id: NodeId = nav_n.get_children()[1];
+            let row_n: &SceneNode = tree.get_node(row_id).unwrap();
+            let t0: &SceneNode = tree.get_node(row_n.get_children()[0]).unwrap();
+            let t1: &SceneNode = tree.get_node(row_n.get_children()[1]).unwrap();
+            (
+                tree.node_screen_bounds(row_id).unwrap_or_default(),
+                tree.node_screen_bounds(panel_id).unwrap_or_default(),
+                t0.style_ref().get_paint().background_color(),
+                t0.a11y_props().and_then(|a: A11yProps| a.checked_state()),
+                t1.style_ref().get_paint().background_color(),
+                t1.a11y_props().and_then(|a: A11yProps| a.checked_state()),
+            )
+        },
+        (Rect::default(), Rect::default(), None, None, None, None),
+    );
+    assert_eq!(active_bg, Some(p.get_primary()));
+    assert_eq!(active_checked, Some(true));
+    assert_eq!(inactive_bg, Some(p.get_muted()));
+    assert_eq!(inactive_checked, Some(false));
+    let below_b1: Rect = bounds_of(&app, below_nav_ref.get());
+    assert!(((panel_b.get_y() - tab_row_b.bottom()) - SPACE_MD).abs() <= 0.5);
+    assert!(((below_b1.get_y() - panel_b.bottom()) - SPACE_MD).abs() <= 0.5);
+    let _: bool = messages_sig.set_if_changed(vec![(
+        "Saved".to_string(),
+        "Saved successfully".to_string(),
+    )]);
+    let _: FrameStats = app.step_frame().unwrap();
+    let sonner_disp1: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(sonner_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(sonner_disp1, Display::Flex);
+    let _: bool = messages_sig.set_if_changed(Vec::new());
+    let _: FrameStats = app.step_frame().unwrap();
+    let as_b2: Rect = bounds_of(&app, above_sonner_ref.get());
+    let bs_b2: Rect = bounds_of(&app, below_sonner_ref.get());
+    assert!(((bs_b2.get_y() - as_b2.bottom()) - SPACE_MD).abs() <= 0.5);
+}
+
+#[test]
+fn app_shell_topbar_reacts_to_theme_mode_and_design_scheme_switches() {
+    for use_explicit_theme in [true, false] {
+        reset_reactive_runtime();
+        let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Dark);
+        let init_tokens: ThemeTokens = theme_state.current_tokens();
+        let mut win: WindowConfig = WindowConfig::default();
+        win.set_size(390, 844).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(win);
+        let mut app: App = App::headless(cfg).unwrap();
+        let action_btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let action_btn_c: Rc<Cell<NodeId>> = Rc::clone(&action_btn_ref);
+        let ts_mount: UiThemeState = theme_state.clone();
+        let _: NodeId = app.mount(move || {
+            provide_theme(ts_mount.clone());
+            let btn_style = move || -> Style {
+                let tok: ThemeTokens = use_live_tokens(init_tokens);
+                let pal: ThemePalette = tok.get_palette();
+                let geo: ThemeGeometry = tok.get_geometry();
+                Style::default()
+                    .row()
+                    .width(Length::Px(28.0))
+                    .height(Length::Px(28.0))
+                    .background(pal.get_background())
+                    .border(geo.get_border_width(), pal.get_border())
+                    .radius(geo.get_radius_md())
+            };
+            let mut action_id: NodeId = NodeId::default();
+            let mob_actions: NodeId = view! {
+                row {
+                    node_ref: action_id
+                    bind_style: btn_style
+                    role: A11yRole::Button
+                    a11y_label: "ThemeAction".to_string()
+                }
+            };
+            action_btn_c.set(action_id);
+            let sidebar: NodeId = view! { column { text { "Sidebar" } } };
+            let content: NodeId = view! { column { text { "Body" } } };
+            let mut shell: EuvAppShell =
+                EuvAppShell::new("Acme".to_string(), sidebar, content, init_tokens)
+                    .mobile_header_actions(mob_actions)
+                    .show_fps(true);
+            if use_explicit_theme {
+                shell = shell.theme(ts_mount);
+            }
+            shell.mount()
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        fn read_topbar_colors(
+            a: &App,
+            action_id: NodeId,
+        ) -> (Option<Color>, Option<Color>, Color, Option<Color>, Color) {
+            a.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut bar_bg: Option<Color> = None;
+                    let mut div_bg: Option<Color> = None;
+                    let mut title_fg: Color = Color::rgba(0, 0, 0, 0);
+                    for n in tree.get_nodes().iter() {
+                        if !n.get_alive() {
+                            continue;
+                        }
+                        if n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                            && n.style_ref().get_layout().get_display() == Display::Flex
+                            && n.get_children().len() == 2
+                        {
+                            let c0: NodeId = n.get_children()[0];
+                            let c1: NodeId = n.get_children()[1];
+                            if let Some(bar_n) = tree.get_node(c0) {
+                                bar_bg = bar_n.style_ref().get_paint().background_color();
+                            }
+                            if let Some(div_n) = tree.get_node(c1) {
+                                div_bg = div_n.style_ref().get_paint().background_color();
+                            }
+                            let mut stack: Vec<NodeId> = vec![c0];
+                            while let Some(cur) = stack.pop() {
+                                if let Some(tn) = tree.get_node(cur) {
+                                    if let NodeKind::Text(t) = tn.get_kind()
+                                        && t.as_str() == "Acme"
+                                    {
+                                        title_fg = tn.style_ref().get_text().get_color();
+                                        break;
+                                    }
+                                    stack.extend_from_slice(tn.get_children().as_slice());
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    let act_n: &SceneNode = tree.get_node(action_id).unwrap();
+                    let act_bg: Option<Color> = act_n.style_ref().get_paint().background_color();
+                    let act_border: Color = act_n.style_ref().get_paint().get_border().get_color();
+                    (bar_bg, div_bg, title_fg, act_bg, act_border)
+                },
+                (
+                    None,
+                    None,
+                    Color::rgba(0, 0, 0, 0),
+                    None,
+                    Color::rgba(0, 0, 0, 0),
+                ),
+            )
+        }
+        let targets: [(DesignScheme, ThemeMode); 4] = [
+            (DesignScheme::Shadcn, ThemeMode::Dark),
+            (DesignScheme::Stripe, ThemeMode::Dark),
+            (DesignScheme::Stripe, ThemeMode::Light),
+            (DesignScheme::Material, ThemeMode::Light),
+        ];
+        for (scheme, mode) in targets.into_iter() {
+            theme_state.select_scheme(scheme);
+            let _: bool = theme_state.get_mode().set_if_changed(mode);
+            let _: FrameStats = app.step_frame().unwrap();
+            let expected: ThemePalette = ThemeTokens::resolve(scheme, mode).get_palette();
+            let (bar_bg, div_bg, title_fg, act_bg, act_border): (
+                Option<Color>,
+                Option<Color>,
+                Color,
+                Option<Color>,
+                Color,
+            ) = read_topbar_colors(&app, action_btn_ref.get());
+            assert_eq!(bar_bg, Some(expected.get_card()));
+            assert_eq!(div_bg, Some(expected.get_border()));
+            assert_eq!(title_fg, expected.get_foreground());
+            assert_eq!(act_bg, Some(expected.get_background()));
+            assert_eq!(act_border, expected.get_border());
+        }
+    }
+}
+
+#[test]
+fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let nav_items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+            EuvNavItem::new("/cases".to_string(), "Cases".to_string()),
+            EuvNavItem::new("/stress".to_string(), "Stress".to_string()),
+            EuvNavItem::new("/lab".to_string(), "Lab".to_string()),
+        ];
+        let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route_sig, tokens).mount();
+        let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
+        let body: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(2400.0)
+                    gap: SPACE_MD
+                }
+                text { "Scrollable Feed Top" }
+            }
+        };
+        EuvAppShell::new("Feed".to_string(), sidebar, body, tokens)
+            .route(route_sig)
+            .bottom_nav(bottom)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    fn read_chrome_and_viewport(a: &App) -> (Display, PointerEvents, Display, PointerEvents, f32) {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut found_top: bool = false;
+                let mut top_disp: Display = Display::None;
+                let mut top_pe: PointerEvents = PointerEvents::None;
+                let mut bot_disp: Display = Display::None;
+                let mut bot_pe: PointerEvents = PointerEvents::None;
+                let mut main_h: f32 = 0.0;
+                for n in tree.get_nodes().iter() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    let paint: PaintStyle = n.style_ref().get_paint();
+                    if !found_top
+                        && lay.get_z_index() == Z_INDEX_CHROME
+                        && n.get_children().len() == 2
+                    {
+                        found_top = true;
+                        top_disp = lay.get_display();
+                        top_pe = paint.get_pointer_events();
+                    }
+                    if lay.get_z_index() == Z_INDEX_CHROME && lay.get_position() == Position::Fixed
+                    {
+                        bot_disp = lay.get_display();
+                        bot_pe = paint.get_pointer_events();
+                    }
+                    if matches!(n.get_kind(), NodeKind::ScrollView)
+                        && lay.get_z_index() != Z_INDEX_CHROME
+                    {
+                        let h: f32 = n.get_layout_box().get_bounds().get_height();
+                        if h > main_h {
+                            main_h = h;
+                        }
+                    }
+                }
+                (top_disp, top_pe, bot_disp, bot_pe, main_h)
+            },
+            (
+                Display::None,
+                PointerEvents::None,
+                Display::None,
+                PointerEvents::None,
+                0.0,
+            ),
+        )
+    }
+    let (td0, tp0, bd0, bp0, h0): (Display, PointerEvents, Display, PointerEvents, f32) =
+        read_chrome_and_viewport(&app);
+    assert_eq!(td0, Display::Flex);
+    assert_eq!(tp0, PointerEvents::Auto);
+    assert_eq!(bd0, Display::Flex);
+    assert_eq!(bp0, PointerEvents::Auto);
+    assert!(h0 < 800.0);
+    assert_pill_aligned_to_tab(&app, 0, 390.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 10.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (td_j, tp_j, bd_j, bp_j, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+        read_chrome_and_viewport(&app);
+    assert_eq!(td_j, Display::Flex);
+    assert_eq!(tp_j, PointerEvents::Auto);
+    assert_eq!(bd_j, Display::Flex);
+    assert_eq!(bp_j, PointerEvents::Auto);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (_, tp_mid, _, bp_mid, h_expanded): (Display, PointerEvents, Display, PointerEvents, f32) =
+        read_chrome_and_viewport(&app);
+    assert_eq!(tp_mid, PointerEvents::None);
+    assert_eq!(bp_mid, PointerEvents::None);
+    assert!((h_expanded - 844.0).abs() <= 1.0);
+    assert!(h_expanded > h0 + 40.0);
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_hid, tp_hid, bd_hid, bp_hid, h_hid): (
+        Display,
+        PointerEvents,
+        Display,
+        PointerEvents,
+        f32,
+    ) = read_chrome_and_viewport(&app);
+    assert_eq!(td_hid, Display::None);
+    assert_eq!(tp_hid, PointerEvents::None);
+    assert_eq!(bd_hid, Display::None);
+    assert_eq!(bp_hid, PointerEvents::None);
+    assert!((h_hid - 844.0).abs() <= 1.0);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -36.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_rev, tp_rev, bd_rev, bp_rev, h_rev): (
+        Display,
+        PointerEvents,
+        Display,
+        PointerEvents,
+        f32,
+    ) = read_chrome_and_viewport(&app);
+    assert_eq!(td_rev, Display::Flex);
+    assert_eq!(tp_rev, PointerEvents::Auto);
+    assert_eq!(bd_rev, Display::Flex);
+    assert_eq!(bp_rev, PointerEvents::Auto);
+    assert!((h_rev - h0).abs() <= 1.0);
+    assert_pill_aligned_to_tab(&app, 0, 390.0);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_hid2, _, bd_hid2, _, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+        read_chrome_and_viewport(&app);
+    assert_eq!(td_hid2, Display::None);
+    assert_eq!(bd_hid2, Display::None);
+    let _: bool = route_sig.set_if_changed("/lab".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_rt, tp_rt, bd_rt, bp_rt, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+        read_chrome_and_viewport(&app);
+    assert_eq!(td_rt, Display::Flex);
+    assert_eq!(tp_rt, PointerEvents::Auto);
+    assert_eq!(bd_rt, Display::Flex);
+    assert_eq!(bp_rt, PointerEvents::Auto);
+    assert_pill_aligned_to_tab(&app, 4, 390.0);
+}

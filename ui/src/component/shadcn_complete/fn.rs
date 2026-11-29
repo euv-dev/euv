@@ -65,3 +65,88 @@ pub(crate) fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
     }
     false
 }
+
+/// Computes dynamic per-column natural widths and total width for `EuvDataTable` so cells render without ellipsis truncation.
+///
+/// # Arguments
+///
+/// - `&[String]` - Table column header labels.
+/// - `&[Vec<String>]` - Table row cell matrix.
+///
+/// # Returns
+///
+/// - `(Vec<f32>, f32)` - Per-column widths in logical pixels and their sum.
+#[must_use]
+pub(crate) fn compute_data_table_column_widths(
+    headers: &[String],
+    rows: &[Vec<String>],
+) -> (Vec<f32>, f32) {
+    let mut col_count: usize = headers.len();
+    for row in rows.iter() {
+        if row.len() > col_count {
+            col_count = row.len();
+        }
+    }
+    if col_count == 0 {
+        return (Vec::new(), 0.0);
+    }
+    let mut widths: Vec<f32> = Vec::with_capacity(col_count);
+    let mut total: f32 = 0.0;
+    for ci in 0..col_count {
+        let mut max_w: f32 = headers
+            .get(ci)
+            .map(|h: &String| estimate_data_cell_width(h.as_str(), 12.0, true))
+            .unwrap_or(0.0);
+        for row in rows.iter() {
+            if let Some(cell) = row.get(ci) {
+                let cw: f32 = estimate_data_cell_width(cell.as_str(), 13.0, false);
+                if cw > max_w {
+                    max_w = cw;
+                }
+            }
+        }
+        let col_w: f32 = (max_w + 38.0).clamp(96.0, 460.0);
+        widths.push(col_w);
+        total += col_w;
+    }
+    (widths, total)
+}
+
+/// Estimates single-line horizontal width of a `EuvDataTable` cell string in logical pixels.
+///
+/// # Arguments
+///
+/// - `&str` - Cell text content.
+/// - `f32` - Font size in logical pixels.
+/// - `bool` - Whether bold/semi-bold weight is used.
+///
+/// # Returns
+///
+/// - `f32` - Estimated single-line width in logical pixels.
+#[must_use]
+fn estimate_data_cell_width(text: &str, font_size: f32, is_bold: bool) -> f32 {
+    let weight_scale: f32 = if is_bold { 1.08 } else { 1.0 };
+    let mut best_w: f32 = 0.0;
+    for line in text.split('\n') {
+        let mut w: f32 = 0.0;
+        for ch in line.chars() {
+            let factor: f32 = if !ch.is_ascii() {
+                1.15
+            } else if matches!(
+                ch,
+                'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' | ' '
+            ) {
+                0.38
+            } else if ch.is_ascii_uppercase() || matches!(ch, 'w' | 'm' | '@' | '%' | '#' | '&') {
+                0.76
+            } else {
+                0.60
+            };
+            w += font_size * factor * weight_scale;
+        }
+        if w > best_w {
+            best_w = w;
+        }
+    }
+    best_w
+}
