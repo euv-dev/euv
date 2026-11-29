@@ -8,7 +8,7 @@ import re
 import subprocess
 
 NAME = "euv-release.json"
-RESERVED = {NAME, "__euv_local_bundle__.json", "_manifest.json", ".empty", "active"}
+RESERVED = {NAME, "__euv_local_bundle__.json", "_manifest.json", ".empty", ".nojekyll", "active"}
 
 
 def safe_path(value):
