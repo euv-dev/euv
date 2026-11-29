@@ -36,8 +36,6 @@ use std::ffi::CString;
 use std::ffi::c_char;
 #[cfg(any(unix, windows))]
 use std::ffi::c_void;
-#[cfg(target_os = "windows")]
-use std::mem::size_of;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::mem::size_of_val;
 #[cfg(unix)]
@@ -50,26 +48,9 @@ use std::ptr::copy_nonoverlapping;
 use std::ptr::null;
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::{
-    any::{Any, TypeId},
-    borrow::Cow,
-    cell::{Cell, Ref, RefCell, RefMut},
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
-    error::Error,
-    f32::consts::{FRAC_PI_2, PI, SQRT_2, TAU},
-    fmt::{self, Formatter},
-    hash::{Hash, Hasher},
-    marker::PhantomData,
-    mem::{swap, take, transmute},
-    ops::{Add, Mul, Sub},
-    ptr::null_mut,
-    rc::Rc,
-    slice::from_raw_parts_mut,
-    str::{Chars, from_utf8},
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
-};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
+    any::Any,
     env, fs,
     hint::spin_loop,
     io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
@@ -79,6 +60,24 @@ use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     thread::{Builder, JoinHandle, available_parallelism, current, sleep},
     time::{Duration, Instant},
+};
+use std::{
+    any::TypeId,
+    borrow::Cow,
+    cell::{Cell, Ref, RefCell, RefMut},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    error::Error,
+    f32::consts::{FRAC_PI_2, PI, SQRT_2, TAU},
+    fmt::{self, Formatter},
+    hash::{Hash, Hasher},
+    marker::PhantomData,
+    mem::{MaybeUninit, align_of, size_of, swap, take, transmute},
+    ops::{Add, Mul, Sub},
+    ptr::{drop_in_place, null_mut},
+    rc::Rc,
+    slice::from_raw_parts_mut,
+    str::{Chars, from_utf8},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::{net::TcpListener, thread::spawn};

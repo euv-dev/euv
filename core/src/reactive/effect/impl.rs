@@ -38,6 +38,39 @@ impl Effect {
         id
     }
 
+    /// Returns the number of active upstream dependencies tracked by this effect in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Effect handle to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of currently linked dependency edges, or `0` if disposed.
+    #[must_use]
+    pub fn dependency_count(&self) -> usize {
+        let id: EffectId = self.id();
+        with_runtime_ref(|rt: &ReactiveRuntime| rt.effect_dependency_count(id), 0)
+    }
+
+    /// Returns an ordered snapshot of `(edge_index, source_tag)` pairs currently linked to this effect.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Effect handle to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(u32, u32)>` - Active dependency edge indices and packed source tags in traversal order.
+    #[must_use]
+    pub fn dependency_edge_snapshot(&self) -> Vec<(u32, u32)> {
+        let id: EffectId = self.id();
+        with_runtime_ref(
+            |rt: &ReactiveRuntime| rt.effect_edge_snapshot(id),
+            Vec::new(),
+        )
+    }
+
     /// Disposes this effect so it no longer reacts to upstream changes.
     ///
     /// # Arguments

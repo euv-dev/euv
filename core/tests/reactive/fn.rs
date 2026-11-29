@@ -180,3 +180,548 @@ fn local_state_global_state_and_event_bus_respect_scope_freeze_and_cleanup() {
     assert_eq!(global_seen.get(), 99);
     assert_eq!(event_seen.get(), 100);
 }
+
+#[test]
+fn sbo_inline_copy_drop_zst_and_spilled_types_drop_cleanly_with_zero_leaks() {
+    reset_reactive_runtime();
+    #[derive(Clone, Debug, PartialEq)]
+    struct InlineDrop {
+        tag: u8,
+        value: u64,
+        drops: Rc<Cell<usize>>,
+    }
+    impl Drop for InlineDrop {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+        }
+    }
+    #[derive(Clone, Debug, PartialEq)]
+    struct InlineZstDrop {
+        _marker: (),
+    }
+    #[derive(Clone, Debug, PartialEq)]
+    struct SpilledDrop {
+        payload: [u64; 4],
+        drops: Rc<Cell<usize>>,
+    }
+    impl Drop for SpilledDrop {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+        }
+    }
+    #[repr(align(16))]
+    #[derive(Clone, Debug, PartialEq)]
+    struct OverAlignedDrop {
+        value: u8,
+        drops: Rc<Cell<usize>>,
+    }
+    impl Drop for OverAlignedDrop {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+        }
+    }
+    let b_sig: Signal<bool> = Signal::new(true);
+    let i_sig: Signal<i64> = Signal::new(-42);
+    let f_sig: Signal<f64> = Signal::new(3.25);
+    let sz_sig: Signal<Size> = Signal::new(Size::new(120.0, 48.0));
+    let pt_sig: Signal<Point> = Signal::new(Point::new(10.0, 20.0));
+    let rect_sig: Signal<Rect> = Signal::new(Rect::new(1.0, 2.0, 3.0, 4.0));
+    let edges_sig: Signal<Edges> = Signal::new(Edges::all(8.0));
+    let color_sig: Signal<Color> = Signal::new(Color::rgba(10, 20, 30, 255));
+    let str_sig: Signal<String> = Signal::new(String::from("hello-sbo"));
+    let vec_sig: Signal<Vec<i32>> = Signal::new(vec![1, 2, 3]);
+    let opt_node_sig: Signal<Option<NodeId>> = Signal::new(Some(NodeId::default()));
+    let exact24_sig: Signal<[u8; 24]> = Signal::new([7u8; 24]);
+    let zst_sig: Signal<InlineZstDrop> = Signal::new(InlineZstDrop { _marker: () });
+    let spill25_sig: Signal<[u8; 25]> = Signal::new([9u8; 25]);
+    assert!(b_sig.is_inline());
+    assert!(i_sig.is_inline());
+    assert!(f_sig.is_inline());
+    assert!(sz_sig.is_inline());
+    assert!(pt_sig.is_inline());
+    assert!(rect_sig.is_inline());
+    assert!(edges_sig.is_inline());
+    assert!(color_sig.is_inline());
+    assert!(str_sig.is_inline());
+    assert!(vec_sig.is_inline());
+    assert!(opt_node_sig.is_inline());
+    assert!(exact24_sig.is_inline());
+    assert!(zst_sig.is_inline());
+    assert!(!spill25_sig.is_inline());
+    assert_eq!(str_sig.get(), "hello-sbo");
+    assert_eq!(vec_sig.get(), vec![1, 2, 3]);
+    assert_eq!(exact24_sig.try_get(), Some([7u8; 24]));
+    assert_eq!(spill25_sig.try_get(), Some([9u8; 25]));
+    let _: bool = str_sig.update(|s: &mut String| {
+        s.push_str("-updated");
+    });
+    assert_eq!(str_sig.get(), "hello-sbo-updated");
+    let inline_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let inline_sig: Signal<InlineDrop> = Signal::new(InlineDrop {
+        tag: 1,
+        value: 100,
+        drops: inline_drops.clone(),
+    });
+    assert!(inline_sig.is_inline());
+    assert_eq!(inline_drops.get(), 0);
+    let _: bool = inline_sig.set(InlineDrop {
+        tag: 2,
+        value: 200,
+        drops: inline_drops.clone(),
+    });
+    assert_eq!(inline_drops.get(), 1);
+    let _: bool = inline_sig.update(|v: &mut InlineDrop| {
+        v.value += 50;
+    });
+    assert_eq!(inline_sig.with_ref(|v: &InlineDrop| v.value), 250);
+    assert_eq!(inline_drops.get(), 1);
+    inline_sig.dispose();
+    assert_eq!(inline_drops.get(), 2);
+    assert_eq!(inline_sig.try_get(), None);
+    let spilled_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let spilled_sig: Signal<SpilledDrop> = Signal::new(SpilledDrop {
+        payload: [1, 2, 3, 4],
+        drops: spilled_drops.clone(),
+    });
+    assert!(!spilled_sig.is_inline());
+    assert_eq!(spilled_drops.get(), 0);
+    let _: bool = spilled_sig.set(SpilledDrop {
+        payload: [5, 6, 7, 8],
+        drops: spilled_drops.clone(),
+    });
+    assert_eq!(spilled_drops.get(), 1);
+    let _: bool = spilled_sig.update(|v: &mut SpilledDrop| {
+        v.payload[0] = 99;
+    });
+    assert_eq!(spilled_sig.with_ref(|v: &SpilledDrop| v.payload[0]), 99);
+    assert_eq!(spilled_drops.get(), 1);
+    spilled_sig.dispose();
+    assert_eq!(spilled_drops.get(), 2);
+    assert_eq!(spilled_sig.try_get(), None);
+    let aligned_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let aligned_sig: Signal<OverAlignedDrop> = Signal::new(OverAlignedDrop {
+        value: 77,
+        drops: aligned_drops.clone(),
+    });
+    assert!(!aligned_sig.is_inline());
+    let addr: usize = aligned_sig.with_ref(|v: &OverAlignedDrop| {
+        assert_eq!(v.value, 77);
+        v as *const OverAlignedDrop as usize
+    });
+    assert_eq!(addr % 16, 0);
+    aligned_sig.dispose();
+    assert_eq!(aligned_drops.get(), 1);
+    let scope_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let (scope, _): (Scope, (Signal<InlineDrop>, Signal<SpilledDrop>)) = Scope::run(|_: Scope| {
+        (
+            Signal::new(InlineDrop {
+                tag: 9,
+                value: 9,
+                drops: scope_drops.clone(),
+            }),
+            Signal::new(SpilledDrop {
+                payload: [9; 4],
+                drops: scope_drops.clone(),
+            }),
+        )
+    });
+    assert_eq!(scope_drops.get(), 0);
+    scope.dispose();
+    assert_eq!(scope_drops.get(), 2);
+}
+
+#[test]
+fn sbo_drop_panic_safety_prevents_double_drop_for_inline_and_spilled() {
+    reset_reactive_runtime();
+    struct PanicDropInline {
+        drops: Rc<Cell<usize>>,
+        armed: bool,
+    }
+    impl Drop for PanicDropInline {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+            if self.armed {
+                panic!("intentional inline drop panic");
+            }
+        }
+    }
+    struct PanicDropSpilled {
+        _pad: [u64; 4],
+        drops: Rc<Cell<usize>>,
+        armed: bool,
+    }
+    impl Drop for PanicDropSpilled {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+            if self.armed {
+                panic!("intentional spilled drop panic");
+            }
+        }
+    }
+    let inline_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let sig_in: Signal<PanicDropInline> = Signal::new(PanicDropInline {
+        drops: inline_drops.clone(),
+        armed: true,
+    });
+    assert!(sig_in.is_inline());
+    let res_in: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(move || {
+        sig_in.dispose();
+    }));
+    assert!(res_in.is_err());
+    assert_eq!(inline_drops.get(), 1);
+    let spilled_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let sig_sp: Signal<PanicDropSpilled> = Signal::new(PanicDropSpilled {
+        _pad: [0; 4],
+        drops: spilled_drops.clone(),
+        armed: true,
+    });
+    assert!(!sig_sp.is_inline());
+    let res_sp: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(move || {
+        sig_sp.dispose();
+    }));
+    assert!(res_sp.is_err());
+    assert_eq!(spilled_drops.get(), 1);
+    let healthy: Signal<i32> = Signal::new(123);
+    assert_eq!(healthy.get(), 123);
+}
+
+#[test]
+fn ten_thousand_subscribers_attach_notify_and_detach_in_linear_time() {
+    reset_reactive_runtime();
+    let shared: Signal<i32> = Signal::new(1);
+    let total_runs: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let last_sum: Rc<Cell<i64>> = Rc::new(Cell::new(0));
+    let count: usize = 10_000;
+    #[cfg(not(target_arch = "wasm32"))]
+    let attach_start: Instant = Instant::now();
+    let (scope, _): (Scope, ()) = Scope::run(|_: Scope| {
+        for _ in 0..count {
+            let runs_c: Rc<Cell<usize>> = total_runs.clone();
+            let sum_c: Rc<Cell<i64>> = last_sum.clone();
+            let _: Effect = Effect::new(move || {
+                let v: i32 = shared.get();
+                runs_c.set(runs_c.get() + 1);
+                sum_c.set(sum_c.get() + i64::from(v));
+            });
+        }
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let attach_elapsed: Duration = attach_start.elapsed();
+    assert_eq!(shared.subscriber_count(), count);
+    assert_eq!(reactive_graph_metrics().get_live_edges(), count);
+    assert_eq!(total_runs.get(), count);
+    assert_eq!(last_sum.get(), count as i64);
+    let _: bool = shared.set(3);
+    assert_eq!(total_runs.get(), count * 2);
+    assert_eq!(last_sum.get(), (count * 4) as i64);
+    #[cfg(not(target_arch = "wasm32"))]
+    let detach_start: Instant = Instant::now();
+    scope.dispose();
+    #[cfg(not(target_arch = "wasm32"))]
+    let detach_elapsed: Duration = detach_start.elapsed();
+    assert_eq!(shared.subscriber_count(), 0);
+    assert!(!shared.has_subscribers());
+    assert_eq!(reactive_graph_metrics().get_live_edges(), 0);
+    let _: bool = shared.set(99);
+    assert_eq!(total_runs.get(), count * 2);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let total_ms: f64 = (attach_elapsed + detach_elapsed).as_secs_f64() * 1000.0;
+        assert!(
+            total_ms < 200.0,
+            "10,000-subscriber attach+detach took {total_ms:.2}ms (attach={attach_elapsed:?}, detach={detach_elapsed:?})"
+        );
+    }
+}
+
+#[test]
+fn high_fan_in_effect_uses_edge_index_and_cleans_up_zero_leaks() {
+    reset_reactive_runtime();
+    let mut signals: Vec<Signal<i32>> = Vec::with_capacity(256);
+    for idx in 0..256i32 {
+        signals.push(Signal::new(idx));
+    }
+    let sigs_clone: Vec<Signal<i32>> = signals.clone();
+    let flag: Signal<bool> = Signal::new(true);
+    let sum_out: Rc<Cell<i32>> = Rc::new(Cell::new(0));
+    let sum_c: Rc<Cell<i32>> = sum_out.clone();
+    let (scope, eff): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let mut acc: i32 = 0;
+            if flag.get() {
+                for sig in sigs_clone.iter() {
+                    acc += sig.get();
+                }
+            } else {
+                for sig in sigs_clone.iter().take(32) {
+                    acc += sig.get();
+                }
+            }
+            sum_c.set(acc);
+        })
+    });
+    assert_eq!(eff.dependency_count(), 257);
+    assert_eq!(reactive_graph_metrics().get_live_edges(), 257);
+    let expected_all: i32 = (0..256i32).sum();
+    assert_eq!(sum_out.get(), expected_all);
+    let _: bool = signals[200].set(1_000);
+    assert_eq!(sum_out.get(), expected_all - 200 + 1_000);
+    let _: bool = flag.set(false);
+    assert_eq!(eff.dependency_count(), 33);
+    assert_eq!(reactive_graph_metrics().get_live_edges(), 33);
+    let expected_32: i32 = (0..32i32).sum();
+    assert_eq!(sum_out.get(), expected_32);
+    let _: bool = signals[200].set(2_000);
+    assert_eq!(sum_out.get(), expected_32);
+    scope.dispose();
+    assert_eq!(reactive_graph_metrics().get_live_edges(), 0);
+}
+
+#[test]
+fn branch_flipping_effect_keeps_stable_tail_edges_with_zero_thrash() {
+    reset_reactive_runtime();
+    let flag: Signal<bool> = Signal::new(true);
+    let branch_a: Signal<i32> = Signal::new(10);
+    let branch_b: Signal<i32> = Signal::new(20);
+    let tail_1: Signal<i32> = Signal::new(1);
+    let tail_2: Signal<i32> = Signal::new(2);
+    let tail_3: Signal<i32> = Signal::new(3);
+    let tail_4: Signal<i32> = Signal::new(4);
+    let runs: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let runs_c: Rc<Cell<usize>> = runs.clone();
+    let total: Rc<Cell<i32>> = Rc::new(Cell::new(0));
+    let total_c: Rc<Cell<i32>> = total.clone();
+    let eff: Effect = Effect::new(move || {
+        runs_c.set(runs_c.get() + 1);
+        let picked: i32 = if flag.get() {
+            branch_a.get()
+        } else {
+            branch_b.get()
+        };
+        let tail_sum: i32 = tail_1.get() + tail_2.get() + tail_3.get() + tail_4.get();
+        total_c.set(picked + tail_sum);
+    });
+    assert_eq!(runs.get(), 1);
+    assert_eq!(total.get(), 20);
+    assert_eq!(eff.dependency_count(), 6);
+    let initial_edges: Vec<(u32, u32)> = eff.dependency_edge_snapshot();
+    assert_eq!(initial_edges.len(), 6);
+    let stable_flag_edge: (u32, u32) = initial_edges[0];
+    let stable_tail_edges: Vec<(u32, u32)> = initial_edges[2..6].to_vec();
+    let allocs_before_flips: u64 = reactive_graph_metrics().get_edge_alloc_count();
+    for step in 0..10usize {
+        let next_flag: bool = step % 2 == 1;
+        let _: bool = flag.set(next_flag);
+        let current_edges: Vec<(u32, u32)> = eff.dependency_edge_snapshot();
+        assert_eq!(current_edges.len(), 6);
+        assert_eq!(current_edges[0], stable_flag_edge);
+        assert_eq!(&current_edges[2..6], stable_tail_edges.as_slice());
+        assert_eq!(reactive_graph_metrics().get_live_edges(), 6);
+    }
+    let allocs_after_flips: u64 = reactive_graph_metrics().get_edge_alloc_count();
+    assert_eq!(allocs_after_flips - allocs_before_flips, 10);
+    let runs_before_stale_write: usize = runs.get();
+    let _: bool = branch_b.set(999);
+    assert_eq!(runs.get(), runs_before_stale_write);
+    let _: bool = branch_a.set(50);
+    assert_eq!(runs.get(), runs_before_stale_write + 1);
+    assert_eq!(total.get(), 60);
+    eff.dispose();
+    assert_eq!(reactive_graph_metrics().get_live_edges(), 0);
+}
+
+#[test]
+fn mid_effect_signal_disposal_preserves_remaining_edges_and_cursor() {
+    reset_reactive_runtime();
+    let trigger: Signal<i32> = Signal::new(0);
+    let victim: Signal<i32> = Signal::new(10);
+    let survivor: Signal<i32> = Signal::new(100);
+    let out: Rc<Cell<i32>> = Rc::new(Cell::new(0));
+    let out_c: Rc<Cell<i32>> = out.clone();
+    let eff: Effect = Effect::new(move || {
+        let t: i32 = trigger.get();
+        let v: i32 = if t == 1 {
+            victim.dispose();
+            0
+        } else {
+            victim.try_get().unwrap_or(0)
+        };
+        let s: i32 = survivor.get();
+        out_c.set(t + v + s);
+    });
+    assert_eq!(eff.dependency_count(), 3);
+    assert_eq!(out.get(), 110);
+    let _: bool = trigger.set(1);
+    assert_eq!(out.get(), 101);
+    assert_eq!(eff.dependency_count(), 2);
+    assert_eq!(reactive_graph_metrics().get_live_edges(), 2);
+    let _: bool = survivor.set(200);
+    assert_eq!(out.get(), 201);
+    eff.dispose();
+    assert_eq!(reactive_graph_metrics().get_live_edges(), 0);
+}
+
+#[test]
+fn with_ref_supports_nested_zero_clone_reads_tracking_and_untracked() {
+    reset_reactive_runtime();
+    #[derive(Debug, PartialEq)]
+    struct CloneTracker {
+        text: String,
+        clones: Rc<Cell<usize>>,
+    }
+    impl Clone for CloneTracker {
+        fn clone(&self) -> Self {
+            self.clones.set(self.clones.get() + 1);
+            Self {
+                text: self.text.clone(),
+                clones: self.clones.clone(),
+            }
+        }
+    }
+    let clone_count: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let sig_a: Signal<CloneTracker> = Signal::new(CloneTracker {
+        text: String::from("alpha"),
+        clones: clone_count.clone(),
+    });
+    let sig_b: Signal<CloneTracker> = Signal::new(CloneTracker {
+        text: String::from("beta-two"),
+        clones: clone_count.clone(),
+    });
+    let sig_c: Signal<CloneTracker> = Signal::new(CloneTracker {
+        text: String::from("gamma"),
+        clones: clone_count.clone(),
+    });
+    let sig_untracked: Signal<CloneTracker> = Signal::new(CloneTracker {
+        text: String::from("ignored"),
+        clones: clone_count.clone(),
+    });
+    let direct_len: usize = sig_a.with_ref(|a: &CloneTracker| {
+        sig_b.with_ref(|b: &CloneTracker| {
+            sig_c.with_ref(|c: &CloneTracker| a.text.len() + b.text.len() + c.text.len())
+        })
+    });
+    assert_eq!(direct_len, 18);
+    assert_eq!(clone_count.get(), 0);
+    let runs: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let runs_c: Rc<Cell<usize>> = runs.clone();
+    let seen_len: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let seen_c: Rc<Cell<usize>> = seen_len.clone();
+    let eff: Effect = Effect::new(move || {
+        runs_c.set(runs_c.get() + 1);
+        let combined: usize = sig_a.with_ref(|a: &CloneTracker| {
+            let b_len: usize = sig_b.with_ref(|b: &CloneTracker| {
+                let c_len: usize = sig_c.with_ref(|c: &CloneTracker| c.text.len());
+                let u_len: usize =
+                    untracked(|| sig_untracked.with_ref(|u: &CloneTracker| u.text.len()));
+                b.text.len() + c_len + u_len
+            });
+            a.text.len() + b_len
+        });
+        seen_c.set(combined);
+    });
+    assert_eq!(clone_count.get(), 0);
+    assert_eq!(runs.get(), 1);
+    assert_eq!(seen_len.get(), 25);
+    assert_eq!(eff.dependency_count(), 3);
+    assert!(!sig_untracked.has_subscribers());
+    let _: bool = sig_untracked.set(CloneTracker {
+        text: String::from("changed-but-untracked"),
+        clones: clone_count.clone(),
+    });
+    assert_eq!(runs.get(), 1);
+    let _: bool = sig_b.set(CloneTracker {
+        text: String::from("b"),
+        clones: clone_count.clone(),
+    });
+    assert_eq!(runs.get(), 2);
+    assert_eq!(clone_count.get(), 0);
+    let _: bool = sig_c.set(CloneTracker {
+        text: String::from("cc"),
+        clones: clone_count.clone(),
+    });
+    assert_eq!(runs.get(), 3);
+    assert_eq!(clone_count.get(), 0);
+    sig_a.dispose();
+    assert_eq!(sig_a.try_with_ref(|a: &CloneTracker| a.text.len()), None);
+    eff.dispose();
+}
+
+#[test]
+fn with_ref_panic_unwind_and_reentrant_with_update_remain_safe() {
+    reset_reactive_runtime();
+    let sig: Signal<String> = Signal::new(String::from("ok"));
+    let other: Signal<i32> = Signal::new(1);
+    let unwind_res: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(move || {
+        let _: usize = sig.with_ref(|_: &String| -> usize {
+            panic!("boom inside with_ref");
+        });
+    }));
+    assert!(unwind_res.is_err());
+    assert_eq!(sig.with_ref(|s: &String| s.len()), 2);
+    let _: bool = sig.set(String::from("recovered"));
+    assert!(sig.with_ref(|s: &String| s.as_str() == "recovered"));
+    let cascaded: Rc<Cell<i32>> = Rc::new(Cell::new(0));
+    let cascaded_c: Rc<Cell<i32>> = cascaded.clone();
+    let _eff: Effect = Effect::new(move || {
+        cascaded_c.set(other.get());
+    });
+    let _: Option<()> = sig.with(|s: &String| {
+        let _: bool = other.set(s.len() as i32);
+    });
+    assert_eq!(cascaded.get(), 9);
+    let _: bool = sig.update(|s: &mut String| {
+        s.push('!');
+        let _: bool = other.set(s.len() as i32);
+    });
+    assert_eq!(cascaded.get(), 10);
+    assert_eq!(sig.get(), "recovered!");
+}
+
+#[test]
+fn lazy_memo_evaluates_on_first_read_and_supports_zero_clone_with_ref() {
+    reset_reactive_runtime();
+    let source: Signal<i32> = Signal::new(10);
+    let evals_a: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let evals_a_c: Rc<Cell<usize>> = evals_a.clone();
+    let memo_a: Memo<i32> = Memo::new(move || {
+        evals_a_c.set(evals_a_c.get() + 1);
+        source.get() * 3
+    });
+    let evals_b: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let evals_b_c: Rc<Cell<usize>> = evals_b.clone();
+    let memo_b: Memo<String> = Memo::new(move || {
+        evals_b_c.set(evals_b_c.get() + 1);
+        format!("val={}", memo_a.get())
+    });
+    assert_eq!(evals_a.get(), 0);
+    assert_eq!(evals_b.get(), 0);
+    let _: bool = source.set(20);
+    assert_eq!(evals_a.get(), 0);
+    assert_eq!(evals_b.get(), 0);
+    assert_eq!(memo_b.with_ref(|s: &String| s.len()), 6);
+    assert_eq!(evals_a.get(), 1);
+    assert_eq!(evals_b.get(), 1);
+    assert_eq!(memo_b.get(), "val=60");
+    assert_eq!(evals_a.get(), 1);
+    assert_eq!(evals_b.get(), 1);
+    let _: bool = source.set(25);
+    assert_eq!(evals_a.get(), 1);
+    assert_eq!(evals_b.get(), 1);
+    assert!(memo_b.with_ref(|s: &String| s.as_str() == "val=75"));
+    assert_eq!(evals_a.get(), 2);
+    assert_eq!(evals_b.get(), 2);
+    memo_b.dispose();
+    memo_a.dispose();
+    assert_eq!(reactive_graph_metrics().get_live_edges(), 0);
+}
+
+#[test]
+fn cold_start_arena_preallocates_slim_32_slots() {
+    reset_reactive_runtime();
+    let metrics: ReactiveGraphMetrics = reactive_graph_metrics();
+    assert_eq!(metrics.get_signals_capacity(), 32);
+    assert_eq!(metrics.get_memos_capacity(), 32);
+    assert_eq!(metrics.get_effects_capacity(), 32);
+    assert_eq!(metrics.get_scopes_capacity(), 32);
+    assert_eq!(metrics.get_live_edges(), 0);
+}

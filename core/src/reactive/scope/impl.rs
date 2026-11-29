@@ -144,6 +144,6 @@ impl Scope {
     #[inline(always)]
     pub fn is_frozen(&self) -> bool {
         let id: ScopeId = self.id();
-        with_runtime(|rt: &mut ReactiveRuntime| rt.is_scope_frozen(id), false)
+        with_runtime_ref(|rt: &ReactiveRuntime| rt.is_scope_frozen(id), false)
     }
 }

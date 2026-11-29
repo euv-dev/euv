@@ -175,10 +175,39 @@ where
     #[inline(always)]
     pub fn has_subscribers(&self) -> bool {
         let id: SignalId = self.id();
-        with_runtime(
-            |rt: &mut ReactiveRuntime| rt.signal_has_subscribers(id),
-            false,
-        )
+        with_runtime_ref(|rt: &ReactiveRuntime| rt.signal_has_subscribers(id), false)
+    }
+
+    /// Returns the number of active downstream subscribers observing this signal in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Signal handle to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of live memo or effect subscribers, or `0` if disposed.
+    #[must_use]
+    #[inline(always)]
+    pub fn subscriber_count(&self) -> usize {
+        let id: SignalId = self.id();
+        with_runtime_ref(|rt: &ReactiveRuntime| rt.signal_subscriber_count(id), 0)
+    }
+
+    /// Returns whether this live signal stores its value inline inside the 24-byte SBO buffer without heap allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Signal handle to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when alive and stored inline in SBO storage.
+    #[must_use]
+    #[inline(always)]
+    pub fn is_inline(&self) -> bool {
+        let id: SignalId = self.id();
+        with_runtime_ref(|rt: &ReactiveRuntime| rt.signal_is_inline(id), false)
     }
 
     /// Records a dependency on this signal in the active observer without cloning its value.
@@ -188,13 +217,7 @@ where
     /// - `&Self` - Signal handle to track.
     #[inline(always)]
     pub fn track(&self) {
-        let id: SignalId = self.id();
-        with_runtime(
-            |rt: &mut ReactiveRuntime| {
-                rt.track_dependency(DependencyId::Signal(id));
-            },
-            (),
-        );
+        track_or_defer_dependency(DependencyId::Signal(self.id()));
     }
 
     /// Reads the current value by cloning and tracks the active observer dependency.
@@ -213,6 +236,9 @@ where
         T: Clone,
     {
         let id: SignalId = self.id();
+        if ref_borrow_depth() > 0 || !is_tracking_active() {
+            return read_signal_with_ref::<T, _, T>(id, true, |val: &T| val.clone());
+        }
         with_runtime(
             |rt: &mut ReactiveRuntime| rt.read_signal_cloned::<T>(id),
             None,
@@ -253,8 +279,8 @@ where
         T: Clone,
     {
         let id: SignalId = self.id();
-        with_runtime(
-            |rt: &mut ReactiveRuntime| rt.read_signal_untracked::<T>(id),
+        with_runtime_ref(
+            |rt: &ReactiveRuntime| rt.read_signal_untracked::<T>(id),
             None,
         )
     }
@@ -277,7 +303,52 @@ where
         self.try_get_untracked().unwrap_or_default()
     }
 
-    /// Applies `reader` to a cloned snapshot outside any `RefCell` borrow so nested reads remain safe.
+    /// Applies `f` directly to a shared borrowed `&T` inside the arena without cloning, returning `None` if disposed or mutably borrowed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Signal handle to borrow.
+    /// - `impl FnOnce(&T) -> R` - Read-only closure receiving `&T` (nested `with_ref` calls are supported).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<R>` - Closure return value when the signal is alive and readable.
+    #[inline]
+    pub fn try_with_ref<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        read_signal_with_ref::<T, _, R>(self.id(), true, f)
+    }
+
+    /// Applies `f` directly to a shared borrowed `&T` without tracking dependencies or cloning, returning `None` if disposed or mutably borrowed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Signal handle to borrow untracked.
+    /// - `impl FnOnce(&T) -> R` - Read-only closure receiving `&T`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<R>` - Closure return value when the signal is alive and readable.
+    #[inline]
+    pub fn try_with_ref_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        read_signal_with_ref::<T, _, R>(self.id(), false, f)
+    }
+
+    /// Applies `f` directly to a shared borrowed `&T` inside the arena without cloning and tracks the active observer dependency.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Signal handle to borrow.
+    /// - `impl FnOnce(&T) -> R` - Read-only closure receiving `&T` (nested read-only `with_ref` calls are supported; do not mutate signals inside `f`).
+    ///
+    /// # Returns
+    ///
+    /// - `R` - Value returned by `f`.
+    #[inline]
+    pub fn with_ref<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.try_with_ref(f).unwrap()
+    }
+
+    /// Applies `reader` to a cloned snapshot outside any `RefCell` borrow so re-entrant mutating callbacks remain safe.
     ///
     /// # Arguments
     ///
@@ -363,16 +434,17 @@ where
         F: FnOnce(&mut T),
     {
         let id: SignalId = self.id();
-        let Some(mut boxed) =
-            with_runtime(|rt: &mut ReactiveRuntime| rt.take_signal_box::<T>(id), None)
-        else {
+        let Some(mut slot) = with_runtime(
+            |rt: &mut ReactiveRuntime| rt.take_signal_slot::<T>(id),
+            None,
+        ) else {
             return false;
         };
-        if let Some(current) = boxed.downcast_mut::<T>() {
+        if let Some(current) = slot.downcast_mut::<T>() {
             updater(current);
         }
         let (updated, should_flush): (bool, bool) = with_runtime(
-            |rt: &mut ReactiveRuntime| rt.commit_signal_box(id, boxed),
+            |rt: &mut ReactiveRuntime| rt.commit_signal_slot(id, slot),
             (false, false),
         );
         if should_flush {
@@ -381,18 +453,17 @@ where
         updated
     }
 
-    /// Disposes this signal and reclaims its arena slot.
+    /// Disposes this signal, unlinks its edges in O(deg), and drops its payload outside the runtime borrow.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Signal handle to dispose.
     pub fn dispose(&self) {
         let id: SignalId = self.id();
-        with_runtime(
-            |rt: &mut ReactiveRuntime| {
-                rt.dispose_signal(id);
-            },
-            (),
+        let dropped: SignalSlot = with_runtime(
+            |rt: &mut ReactiveRuntime| rt.dispose_signal(id),
+            SignalSlot::empty(),
         );
+        drop(dropped);
     }
 }
