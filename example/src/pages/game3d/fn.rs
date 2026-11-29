@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the AAA 3D Open-World Engine page with live BVH ray tracing, runtime graphics settings, and `.obj`/`.gltf` model import.
+/// Mounts the 3D Open-World RT Engine studio with a wide BVH viewport beside the graphics quality, lighting, and live model-import inspector rail.
 ///
 /// # Arguments
 ///
@@ -25,7 +25,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let viewport: NodeId = host.mount_viewport(
         Style::default()
             .width(Length::Percent(100.0))
-            .height(Length::Px(340.0))
+            .height(Length::Px(GAME3D_VIEWPORT_HEIGHT))
             .border(g.get_border_width(), p.get_border())
             .radius(g.get_radius_md()),
     );
@@ -35,7 +35,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         &host,
         viewport,
         Some(cam_mode_sig),
-        "Vice Boulevard 3D RT",
+        GAME3D_CARD_TITLE,
         tokens,
     );
     let res_slider: NodeId = view! {
@@ -78,110 +78,166 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             let _: bool = quality_sig.set_if_changed(cfg);
         })
     });
+    let on_switch_cam = move |_: &UiEvent| {
+        let next: u8 = (cam_mode_sig.get_untracked() + 1) % 4;
+        let _: bool = cam_mode_sig.set_if_changed(next);
+    };
+    let on_open_fs = move |_: &UiEvent| {
+        let _: bool = fs_3d_open.set_if_changed(true);
+    };
+    let on_import_obj = move |_: &UiEvent| {
+        let cur: u64 = import_sig.get_untracked();
+        let next: u64 = if cur.is_multiple_of(2) {
+            cur + 1
+        } else {
+            cur + 2
+        };
+        let _: bool = import_sig.set_if_changed(next);
+    };
+    let on_import_gltf = move |_: &UiEvent| {
+        let cur: u64 = import_sig.get_untracked();
+        let next: u64 = if !cur.is_multiple_of(2) {
+            cur + 1
+        } else {
+            cur + 2
+        };
+        let _: bool = import_sig.set_if_changed(next);
+    };
+    let status_text = move || -> String { status_sig.get() };
+    let status_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(12.5)
+            .font_family(FontFamily::Monospace)
+            .color(live.get_palette().get_muted_foreground())
+    };
+    let ctrl_left: NodeId =
+        mount_game_control_button(BTN_GAME3D_LEFT, &host, KeyCode::ArrowLeft, false, tokens);
+    let ctrl_fwd: NodeId =
+        mount_game_control_button(BTN_GAME3D_FWD, &host, KeyCode::ArrowUp, true, tokens);
+    let ctrl_rev: NodeId =
+        mount_game_control_button(BTN_GAME3D_REV, &host, KeyCode::ArrowDown, false, tokens);
+    let ctrl_right: NodeId =
+        mount_game_control_button(BTN_GAME3D_RIGHT, &host, KeyCode::ArrowRight, false, tokens);
     let mut sync_host_id: NodeId = NodeId::default();
+    let main_card: NodeId = view! {
+        EuvCard {
+            title: GAME3D_CARD_TITLE.to_string()
+            tokens: tokens
+            subtitle: GAME3D_CARD_SUB
+            column {
+                node_ref: sync_host_id
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
+                { viewport }
+                EuvActionRow {
+                    { ctrl_left }
+                    { ctrl_fwd }
+                    { ctrl_rev }
+                    { ctrl_right }
+                    EuvButton {
+                        label: BTN_GAME3D_CAMERA.to_string()
+                        tokens: tokens
+                        secondary()
+                        sm()
+                        on_click: on_switch_cam
+                    }
+                    EuvButton {
+                        label: BTN_GAME3D_FULLSCREEN.to_string()
+                        tokens: tokens
+                        sm()
+                        on_click: on_open_fs
+                    }
+                }
+                text {
+                    bind_style: status_style
+                    { status_text }
+                }
+            }
+        }
+    };
+    let graphics_card: NodeId = view! {
+        EuvCard {
+            title: GAME3D_GRAPHICS_TITLE.to_string()
+            tokens: tokens
+            subtitle: GAME3D_GRAPHICS_SUB
+            EuvSegmented {
+                options: vec![
+                    GAME3D_PRESET_LOW.to_string(),
+                    GAME3D_PRESET_MED.to_string(),
+                    GAME3D_PRESET_HIGH.to_string(),
+                    GAME3D_PRESET_ULTRA.to_string(),
+                    GAME3D_PRESET_CINEMA.to_string(),
+                ]
+                selected: preset_idx
+                tokens: tokens
+            }
+            EuvSegmented {
+                options: vec![
+                    GAME3D_RT_OFF.to_string(),
+                    GAME3D_RT_SHADOWS.to_string(),
+                    GAME3D_RT_REFL.to_string(),
+                    GAME3D_RT_FULL_GI.to_string(),
+                ]
+                selected: rt_idx
+                tokens: tokens
+            }
+            EuvField {
+                label: GAME3D_FIELD_RES.to_string()
+                control: res_slider
+                tokens: tokens
+            }
+            EuvField {
+                label: GAME3D_FIELD_SUN.to_string()
+                control: sun_slider
+                tokens: tokens
+            }
+        }
+    };
+    let import_card: NodeId = view! {
+        EuvCard {
+            title: GAME3D_IMPORT_TITLE.to_string()
+            tokens: tokens
+            subtitle: GAME3D_IMPORT_SUB
+            EuvActionRow {
+                EuvButton {
+                    label: BTN_GAME3D_IMPORT_OBJ.to_string()
+                    tokens: tokens
+                    secondary()
+                    sm()
+                    on_click: on_import_obj
+                }
+                EuvButton {
+                    label: BTN_GAME3D_IMPORT_GLTF.to_string()
+                    tokens: tokens
+                    outline()
+                    sm()
+                    on_click: on_import_gltf
+                }
+            }
+        }
+    };
+    let rail: NodeId = view! {
+        column {
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_MD
+            }
+            { graphics_card }
+            { import_card }
+        }
+    };
+    let studio: NodeId = mount_studio_layout(main_card, rail);
     let page: NodeId = view! {
         EuvPage {
             title: GAME3D_TITLE.to_string()
             subtitle: GAME3D_SUBTITLE.to_string()
             tokens: tokens
-            EuvCard {
-                title: GAME3D_CARD_TITLE.to_string()
-                tokens: tokens
-                subtitle: GAME3D_CARD_SUB
-                column {
-                    node_ref: sync_host_id
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_MD
-                    }
-                    { viewport }
-                    EuvActionRow {
-                        { mount_game_control_button("Steer Left (A)", &host, KeyCode::ArrowLeft, false, tokens) }
-                        { mount_game_control_button("Drive Fwd (W)", &host, KeyCode::ArrowUp, false, tokens) }
-                        { mount_game_control_button("Reverse (S)", &host, KeyCode::ArrowDown, false, tokens) }
-                        { mount_game_control_button("Steer Right (D)", &host, KeyCode::ArrowRight, false, tokens) }
-                        EuvButton {
-                            label: "Switch Camera".to_string()
-                            tokens: tokens
-                            secondary()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                let next: u8 = (cam_mode_sig.get_untracked() + 1) % 4;
-                                let _: bool = cam_mode_sig.set_if_changed(next);
-                            }
-                        }
-                        EuvButton {
-                            label: "Fullscreen 3D".to_string()
-                            tokens: tokens
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                let _: bool = fs_3d_open.set_if_changed(true);
-                            }
-                        }
-                        EuvButton {
-                            label: "Import .OBJ Monument".to_string()
-                            tokens: tokens
-                            secondary()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                let cur: u64 = import_sig.get_untracked();
-                                let next: u64 = if cur.is_multiple_of(2) { cur + 1 } else { cur + 2 };
-                                let _: bool = import_sig.set_if_changed(next);
-                            }
-                        }
-                        EuvButton {
-                            label: "Import .glTF Tower".to_string()
-                            tokens: tokens
-                            outline()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                let cur: u64 = import_sig.get_untracked();
-                                let next: u64 = if !cur.is_multiple_of(2) { cur + 1 } else { cur + 2 };
-                                let _: bool = import_sig.set_if_changed(next);
-                            }
-                        }
-                    }
-                    text {
-                        style: {
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
-                        }
-                        { move || status_sig.get() }
-                    }
-                    EuvSegmented {
-                        options: vec![
-                            "Low".to_string(),
-                            "Medium".to_string(),
-                            "High".to_string(),
-                            "Ultra".to_string(),
-                            "Cinematic".to_string(),
-                        ]
-                        selected: preset_idx
-                        tokens: tokens
-                    }
-                    EuvSegmented {
-                        options: vec![
-                            "RT Off".to_string(),
-                            "RT Shadows".to_string(),
-                            "RT Refl".to_string(),
-                            "RT Full GI".to_string(),
-                        ]
-                        selected: rt_idx
-                        tokens: tokens
-                    }
-                    EuvField {
-                        label: "Runtime Render Resolution Scale (%)".to_string()
-                        control: res_slider
-                        tokens: tokens
-                    }
-                    EuvField {
-                        label: "Time of Day / Sun Lighting (6h Dawn -> 17h Sunset -> 22h Night)".to_string()
-                        control: sun_slider
-                        tokens: tokens
-                    }
-                    { fs_3d_portal }
-                }
-            }
+            { studio }
+            { fs_3d_portal }
         }
     };
     ctx.get_scene().with_write(

@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the embedded 2D physics game engine viewport and reactive HUD overlay page.
+/// Mounts the 2D physics & sprite engine studio with a wide arena viewport beside the simulation and arcade-control rail.
 ///
 /// # Arguments
 ///
@@ -16,126 +16,124 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_game_host().clone();
     let host_btn: GameEngineHost = host.clone();
     let host_wave: GameEngineHost = host.clone();
-    let host_left: GameEngineHost = host.clone();
-    let host_up: GameEngineHost = host.clone();
-    let host_down: GameEngineHost = host.clone();
-    let host_right: GameEngineHost = host.clone();
-    let host_dash: GameEngineHost = host.clone();
     let viewport: NodeId = host.mount_viewport(
         Style::default()
             .width(Length::Percent(100.0))
-            .height(Length::Px(340.0))
+            .height(Length::Px(GAME_VIEWPORT_HEIGHT))
             .border(g.get_border_width(), p.get_border())
             .radius(g.get_radius_md()),
     );
     let fs_2d_open: Signal<bool> = Signal::new(false);
-    let fs_2d_portal: NodeId = mount_game_fullscreen_portal(
-        fs_2d_open,
-        &host,
-        viewport,
-        None,
-        "2D Physics Arena",
-        tokens,
-    );
+    let fs_2d_portal: NodeId =
+        mount_game_fullscreen_portal(fs_2d_open, &host, viewport, None, GAME_CARD_TITLE, tokens);
+    let on_step_physics = move |_: &UiEvent| {
+        let _: u32 = host_btn.step(0.051);
+    };
+    let on_spawn_wave = move |_: &UiEvent| {
+        host_wave.ingest_event(&WindowEvent::KeyDown(
+            WindowId::new(1),
+            KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
+        ));
+        let _: u32 = host_wave.step(1.0 / 60.0);
+        host_wave.ingest_event(&WindowEvent::KeyUp(
+            WindowId::new(1),
+            KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
+        ));
+    };
+    let on_open_fs = move |_: &UiEvent| {
+        let _: bool = fs_2d_open.set_if_changed(true);
+    };
+    let hint_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(12.0)
+            .font_family(FontFamily::Monospace)
+            .color(live.get_palette().get_muted_foreground())
+    };
+    let ctrl_left: NodeId =
+        mount_game_control_button(BTN_GAME_LEFT, &host, KeyCode::ArrowLeft, false, tokens);
+    let ctrl_up: NodeId =
+        mount_game_control_button(BTN_GAME_UP, &host, KeyCode::ArrowUp, false, tokens);
+    let ctrl_down: NodeId =
+        mount_game_control_button(BTN_GAME_DOWN, &host, KeyCode::ArrowDown, false, tokens);
+    let ctrl_right: NodeId =
+        mount_game_control_button(BTN_GAME_RIGHT, &host, KeyCode::ArrowRight, false, tokens);
+    let ctrl_dash: NodeId =
+        mount_game_control_button(BTN_GAME_DASH, &host, KeyCode::Character('e'), true, tokens);
+    let arena_card: NodeId = view! {
+        EuvCard {
+            title: GAME_CARD_TITLE.to_string()
+            tokens: tokens
+            subtitle: GAME_CARD_SUB
+            { viewport }
+            text {
+                bind_style: hint_style
+                { GAME_HUD_CONTROLS_HINT }
+            }
+        }
+    };
+    let sim_card: NodeId = view! {
+        EuvCard {
+            title: GAME_SIM_CARD_TITLE.to_string()
+            tokens: tokens
+            subtitle: GAME_SIM_CARD_SUB
+            EuvActionRow {
+                EuvButton {
+                    label: BTN_STEP_PHYSICS.to_string()
+                    tokens: tokens
+                    sm()
+                    on_click: on_step_physics
+                }
+                EuvButton {
+                    label: BTN_SPAWN_WAVE.to_string()
+                    tokens: tokens
+                    outline()
+                    sm()
+                    on_click: on_spawn_wave
+                }
+                EuvButton {
+                    label: BTN_GAME_FULLSCREEN.to_string()
+                    tokens: tokens
+                    secondary()
+                    sm()
+                    on_click: on_open_fs
+                }
+            }
+        }
+    };
+    let input_card: NodeId = view! {
+        EuvCard {
+            title: GAME_INPUT_CARD_TITLE.to_string()
+            tokens: tokens
+            subtitle: GAME_INPUT_CARD_SUB
+            EuvActionRow {
+                { ctrl_left }
+                { ctrl_up }
+                { ctrl_down }
+                { ctrl_right }
+                { ctrl_dash }
+            }
+        }
+    };
+    let rail: NodeId = view! {
+        column {
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_MD
+            }
+            { sim_card }
+            { input_card }
+        }
+    };
+    let studio: NodeId = mount_studio_layout(arena_card, rail);
     view! {
         EuvPage {
             title: GAME_TITLE.to_string()
             subtitle: GAME_SUBTITLE.to_string()
             tokens: tokens
-            EuvCard {
-                title: GAME_CARD_TITLE.to_string()
-                tokens: tokens
-                subtitle: GAME_CARD_SUB
-                column {
-                    style: {
-                        gap: SPACE_MD
-                    }
-                    EuvActionRow {
-                        EuvButton {
-                            label: BTN_STEP_PHYSICS.to_string()
-                            tokens: tokens
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                let _: u32 = host_btn.step(0.051);
-                            }
-                        }
-                        EuvButton {
-                            label: "Spawn Enemy Wave".to_string()
-                            tokens: tokens
-                            outline()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                host_wave.ingest_event(&WindowEvent::KeyDown(
-                                    WindowId::new(1),
-                                    KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
-                                ));
-                                let _: u32 = host_wave.step(1.0 / 60.0);
-                                host_wave.ingest_event(&WindowEvent::KeyUp(
-                                    WindowId::new(1),
-                                    KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
-                                ));
-                            }
-                        }
-                    }
-                    { viewport }
-                    EuvActionRow {
-                        EuvButton {
-                            label: "Left (A)".to_string()
-                            tokens: tokens
-                            outline()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                pulse_game_key(&host_left, KeyCode::ArrowLeft);
-                            }
-                        }
-                        EuvButton {
-                            label: "Up (W)".to_string()
-                            tokens: tokens
-                            outline()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                pulse_game_key(&host_up, KeyCode::ArrowUp);
-                            }
-                        }
-                        EuvButton {
-                            label: "Down (S)".to_string()
-                            tokens: tokens
-                            outline()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                pulse_game_key(&host_down, KeyCode::ArrowDown);
-                            }
-                        }
-                        EuvButton {
-                            label: "Right (D)".to_string()
-                            tokens: tokens
-                            outline()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                pulse_game_key(&host_right, KeyCode::ArrowRight);
-                            }
-                        }
-                        EuvButton {
-                            label: "Dash (E)".to_string()
-                            tokens: tokens
-                            secondary()
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                pulse_game_key(&host_dash, KeyCode::Character('e'));
-                            }
-                        }
-                        EuvButton {
-                            label: "Fullscreen".to_string()
-                            tokens: tokens
-                            sm()
-                            on_click: move |_: &UiEvent| {
-                                let _: bool = fs_2d_open.set_if_changed(true);
-                            }
-                        }
-                    }
-                    { fs_2d_portal }
-                }
-            }
+            { studio }
+            { fs_2d_portal }
         }
     }
 }
@@ -223,6 +221,7 @@ pub(crate) fn mount_game_fullscreen_portal(
     let paint_exit_icon = move |bounds: Rect, dl: &mut DisplayList| {
         draw_euv_icon(EuvIconName::Minimize, bounds, dl, Color::hex(0xFAFAFA));
     };
+    let title_str: String = title.to_string();
     let mut top_bar_id: NodeId = NodeId::default();
     let mut bottom_bar_id: NodeId = NodeId::default();
     let portal: NodeId = view! {
@@ -264,15 +263,15 @@ pub(crate) fn mount_game_fullscreen_portal(
                         color: Color::hex(0xFAFAFA)
                         text_overflow: TextOverflow::Ellipsis
                     }
-                    { title.to_string() }
+                    { title_str }
                 }
                 row {
                     style: {
-                        width: Length::Px(28.0)
-                        height: Length::Px(28.0)
+                        width: Length::Px(FS_EXIT_BTN_SIZE)
+                        height: Length::Px(FS_EXIT_BTN_SIZE)
                         justify: JustifyContent::Center
                         align: AlignItems::Center
-                        radius: 6.0
+                        radius: tokens.get_geometry().get_radius_md()
                         background: Color::rgba(255, 255, 255, 24)
                         border: (1.0, Color::rgba(255, 255, 255, 44))
                         cursor: CursorIcon::Pointer
@@ -281,9 +280,10 @@ pub(crate) fn mount_game_fullscreen_portal(
                     a11y_label: BTN_EXIT_FULLSCREEN.to_string()
                     on_click: on_exit
                     canvas {
+                        caching: CanvasCaching::RetainedStatic
                         style: {
-                            width: Length::Px(14.0)
-                            height: Length::Px(14.0)
+                            width: Length::Px(FS_EXIT_ICON_SIZE)
+                            height: Length::Px(FS_EXIT_ICON_SIZE)
                         }
                         painter: paint_exit_icon
                     }
@@ -423,15 +423,16 @@ pub(crate) fn mount_game_control_button(
     let host_down: GameEngineHost = host.clone();
     let host_up: GameEngineHost = host.clone();
     let host_click: GameEngineHost = host.clone();
+    let on_click = move |_: &UiEvent| {
+        pulse_game_key(&host_click, code);
+    };
     let node: NodeId = if primary {
         view! {
             EuvButton {
                 label: label.to_string()
                 tokens: tokens
                 sm()
-                on_click: move |_: &UiEvent| {
-                    pulse_game_key(&host_click, code);
-                }
+                on_click: on_click
             }
         }
     } else {
@@ -441,9 +442,7 @@ pub(crate) fn mount_game_control_button(
                 tokens: tokens
                 outline()
                 sm()
-                on_click: move |_: &UiEvent| {
-                    pulse_game_key(&host_click, code);
-                }
+                on_click: on_click
             }
         }
     };

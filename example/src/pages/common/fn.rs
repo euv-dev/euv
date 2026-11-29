@@ -27,15 +27,20 @@ style! {
 /// - `NodeId` - Mounted responsive Bento container node.
 pub(crate) fn mount_bento_pair(left: NodeId, right: NodeId) -> NodeId {
     let bp_sig: Signal<Breakpoint> = use_breakpoint();
+    let grid_style = move || -> Style {
+        let cols: u16 = if bp_sig.get() == Breakpoint::Expanded {
+            2
+        } else {
+            1
+        };
+        Style::default()
+            .grid(cols)
+            .width(Length::Percent(100.0))
+            .gap(SPACE_MD)
+    };
     view! {
         grid {
-            bind_style: move || {
-                let cols: u16 = if bp_sig.get() == Breakpoint::Expanded { 2 } else { 1 };
-                Style::default()
-                .grid(cols)
-                .width(Length::Percent(100.0))
-                .gap(SPACE_MD)
-            }
+            bind_style: grid_style
             { left }
             { right }
         }

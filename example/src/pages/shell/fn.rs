@@ -160,197 +160,74 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
             });
         })
     });
+    let build_root_children = move || -> Vec<NodeId> {
+        let tokens: ThemeTokens = untracked(|| state_c.get_theme().get_tokens().get());
+        let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
+        let _: u64 = hub.routes_signal().get();
+        let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
+        let cmd_slot: NodeId = view! {
+            column {
+                style: {
+                    position: Position::Absolute
+                    width: Length::Px(0.0)
+                    height: Length::Px(0.0)
+                }
+            }
+        };
+        let cmd_mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let cmd_state_lazy: ShowcaseState = state_c.clone();
+        let rctx: Context = current_context();
+        let cmd_ctx: Context = rctx.clone();
+        let (cmd_lazy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                if !cmd_open.get() || cmd_mounted.get() {
+                    return;
+                }
+                cmd_mounted.set(true);
+                let live_tok: ThemeTokens =
+                    untracked(|| cmd_state_lazy.get_theme().get_tokens().get());
+                let modal_node: NodeId = with_context(cmd_ctx.clone(), || {
+                    mount_lazy_cmd_palette_modal(&cmd_state_lazy, live_tok)
+                });
+                cmd_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let dirty_mask: u16 = DIRTY_CHILDREN + DIRTY_LAYOUT + DIRTY_PAINT;
+                        tree.append_child(cmd_slot, modal_node);
+                        tree.mark_dirty(cmd_slot, dirty_mask);
+                    },
+                    (),
+                );
+            })
+        });
+        rctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(cmd_slot, cmd_lazy_scope);
+            },
+            (),
+        );
+        let state_shell: ShowcaseState = state_c.clone();
+        let hub_shell: DynamicUpdateHub = hub.clone();
+        let render_native_shell = move || -> NodeId {
+            let shell_node: NodeId = mount_native_app_shell(&state_shell, &hub_shell, tokens);
+            shell_node
+        };
+        let global_wasm_slot: NodeId = view! {
+            slot {
+                id: WASM_GLOBAL_ROOT_SLOT
+                hub: hub
+                style: c_full_col()
+                fallback: render_native_shell
+            }
+        };
+        vec![global_wasm_slot, cmd_slot]
+    };
     let root_node: NodeId = view! {
         column {
             style: {
                 width: Length::Percent(100.0)
                 height: Length::Percent(100.0)
             }
-            bind_children: move || {
-                let tokens: ThemeTokens = untracked(|| state_c.get_theme().get_tokens().get());
-                let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
-                let _: u64 = hub.routes_signal().get();
-                let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
-                let cmd_slot: NodeId = view! {
-                    column {
-                        style: {
-                            position: Position::Absolute
-                            width: Length::Px(0.0)
-                            height: Length::Px(0.0)
-                        }
-                    }
-                };
-                let cmd_mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-                let cmd_state_lazy: ShowcaseState = state_c.clone();
-                let rctx: Context = current_context();
-                let cmd_ctx: Context = rctx.clone();
-                let (cmd_lazy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                    Effect::new(move || {
-                        if !cmd_open.get() || cmd_mounted.get() {
-                            return;
-                        }
-                        cmd_mounted.set(true);
-                        let live_tok: ThemeTokens =
-                        untracked(|| cmd_state_lazy.get_theme().get_tokens().get());
-                        let modal_node: NodeId = with_context(cmd_ctx.clone(), || {
-                            mount_lazy_cmd_palette_modal(&cmd_state_lazy, live_tok)
-                        });
-                        cmd_ctx.get_scene().with_write(
-                            |tree: &mut SceneTree| {
-                                let dirty_mask: u16 =
-                                DIRTY_CHILDREN + DIRTY_LAYOUT + DIRTY_PAINT;
-                                tree.append_child(cmd_slot, modal_node);
-                                tree.mark_dirty(cmd_slot, dirty_mask);
-                            },
-                            (),
-                        );
-                    })
-                });
-                rctx.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        tree.attach_scope(cmd_slot, cmd_lazy_scope);
-                    },
-                    (),
-                );
-                let state_shell: ShowcaseState = state_c.clone();
-                let hub_shell: DynamicUpdateHub = hub.clone();
-                let global_wasm_slot: NodeId = view! {
-                    slot {
-                        id: WASM_GLOBAL_ROOT_SLOT
-                        hub: hub
-                        style: c_full_col()
-                        fallback: move || {
-                            let mut nav_items: Vec<EuvNavItem> = ShowcaseState::nav_items();
-                            for dyn_route in hub_shell.registered_routes().into_iter() {
-                                if dyn_route == ROUTE_DYNAMIC_PANEL {
-                                    continue;
-                                }
-                                if !nav_items
-                                .iter()
-                                .any(|item: &EuvNavItem| item.get_path().as_str() == dyn_route.as_str())
-                                {
-                                    let label: String = hub_shell
-                                    .page_title(&dyn_route)
-                                    .filter(|t: &String| !t.is_empty())
-                                    .unwrap_or_else(|| dyn_route.clone());
-                                    nav_items.push(EuvNavItem::new(dyn_route, label).section(NAV_SEC_RUNTIME));
-                                }
-                            }
-                            let nav: NodeId = view! {
-                                EuvSidebarNav {
-                                    items: nav_items
-                                    active_route: state_shell.get_route()
-                                    tokens: tokens
-                                }
-                            };
-                            let bottom_items: Vec<EuvNavItem> = vec![
-                                EuvNavItem::new(
-                                    ROUTE_OVERVIEW.to_string(),
-                                    BNAV_HOME_LABEL.to_string(),
-                                )
-                                .section(BNAV_HOME_ICON),
-                                EuvNavItem::new(
-                                    ROUTE_MARKDOWN.to_string(),
-                                    BNAV_DOCS_LABEL.to_string(),
-                                )
-                                .section(BNAV_DOCS_ICON),
-                                EuvNavItem::new(ROUTE_LAB.to_string(), BNAV_CASES_LABEL.to_string())
-                                .section(BNAV_CASES_ICON),
-                                EuvNavItem::new(
-                                    ROUTE_STRESS.to_string(),
-                                    BNAV_STRESS_LABEL.to_string(),
-                                )
-                                .section(BNAV_STRESS_ICON),
-                                EuvNavItem::new(
-                                    ROUTE_GAME_3D.to_string(),
-                                    BNAV_3D_LABEL.to_string(),
-                                )
-                                .section(BNAV_3D_ICON),
-                            ];
-                            let bottom_nav: NodeId = view! {
-                                EuvBottomNav {
-                                    items: bottom_items
-                                    active_route: state_shell.get_route()
-                                    tokens: tokens
-                                }
-                            };
-                            let swipe_order: Vec<String> = showcase_swipe_order();
-                            let state_for_outlet: ShowcaseState = state_shell.clone();
-                            let router: EuvRouter = state_shell
-                            .get_router()
-                            .clone()
-                            .with_dynamic_hub(hub_shell.clone());
-                            let route_sig: Signal<String> = state_shell.get_route();
-                            let cur_target: String = route_sig.get_untracked();
-                            if router.get_current_path().get_untracked() != cur_target {
-                                router.replace(&cur_target);
-                            }
-                            let breadcrumb_sig: Signal<String> = Signal::new(
-                                ShowcaseState::breadcrumb_for_route(&cur_target),
-                            );
-                            let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(SPACE_LG));
-                            let router_sync_in: EuvRouter = router.clone();
-                            let router_path_sig: Signal<String> = router.get_current_path();
-                            let sctx: Context = current_context();
-                            let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                                let _: Effect = Effect::new(move || {
-                                    let target: String = route_sig.get();
-                                    if router_sync_in.get_current_path().get_untracked() != target {
-                                        router_sync_in.push(&target);
-                                    }
-                                    let _: bool = breadcrumb_sig
-                                    .set_if_changed(ShowcaseState::breadcrumb_for_route(&target));
-                                });
-                                Effect::new(move || {
-                                    let rp: String = router_path_sig.get();
-                                    if route_sig.get_untracked() != rp {
-                                        let _: bool = route_sig.set_if_changed(rp);
-                                    }
-                                })
-                            });
-                            let page_node: NodeId = router
-                            .outlet(move |matched: &EuvRouteMatch| {
-                                let tok: ThemeTokens = untracked(|| {
-                                    state_for_outlet.get_theme().get_tokens().get()
-                                });
-                                mount_route_by_name(matched.get_path(), &state_for_outlet, tok)
-                            })
-                            .with_theme(state_shell.get_theme().clone())
-                            .with_page_padding(page_pad_sig)
-                            .with_route_order(swipe_order.clone())
-                            .with_double_back_exit(true)
-                            .mount();
-                            sctx.get_scene().with_write(
-                                |tree: &mut SceneTree| {
-                                    tree.attach_scope(page_node, sync_scope);
-                                },
-                                (),
-                            );
-                            let top_actions: NodeId = mount_topbar_actions(&state_shell, tokens);
-                            let mobile_actions: NodeId = mount_topbar_actions(&state_shell, tokens);
-                            view! {
-                                EuvAppShell {
-                                    brand: SHOWCASE_BRAND.to_string()
-                                    sidebar: nav
-                                    main_content: page_node
-                                    tokens: tokens
-                                    theme: state_shell.get_theme().clone()
-                                    page_padding: page_pad_sig
-                                    route: state_shell.get_route()
-                                    breadcrumb: breadcrumb_sig
-                                    top_bar_actions: top_actions
-                                    mobile_header_actions: mobile_actions
-                                    bottom_nav: bottom_nav
-                                    swipe_routes: swipe_order
-                                    show_fps: true
-                                    auto_hide_chrome_on_scroll: true
-                                }
-                            }
-                        }
-                    }
-                };
-                vec![global_wasm_slot, cmd_slot]
-            }
+            bind_children: build_root_children
         }
     };
     let root_ctx: Context = current_context();
@@ -361,6 +238,134 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         (),
     );
     root_node
+}
+
+/// Mounts the native `EuvAppShell` containing the sectioned sidebar drawer, bottom navigation bar, swipe router outlet, and uniform topbar actions.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `&DynamicUpdateHub` - Active OTA dynamic route hub.
+/// - `ThemeTokens` - Active design tokens at mount time.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvAppShell` root handle.
+pub(crate) fn mount_native_app_shell(
+    state_shell: &ShowcaseState,
+    hub_shell: &DynamicUpdateHub,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let mut nav_items: Vec<EuvNavItem> = ShowcaseState::nav_items();
+    for dyn_route in hub_shell.registered_routes().into_iter() {
+        if dyn_route == ROUTE_DYNAMIC_PANEL {
+            continue;
+        }
+        if !nav_items
+            .iter()
+            .any(|item: &EuvNavItem| item.get_path().as_str() == dyn_route.as_str())
+        {
+            let label: String = hub_shell
+                .page_title(&dyn_route)
+                .filter(|t: &String| !t.is_empty())
+                .unwrap_or_else(|| dyn_route.clone());
+            nav_items.push(EuvNavItem::new(dyn_route, label).section(NAV_SEC_RUNTIME));
+        }
+    }
+    let nav: NodeId = view! {
+        EuvSidebarNav {
+            items: nav_items
+            active_route: state_shell.get_route()
+            tokens: tokens
+        }
+    };
+    let bottom_items: Vec<EuvNavItem> = vec![
+        EuvNavItem::new(ROUTE_OVERVIEW.to_string(), BNAV_HOME_LABEL.to_string())
+            .section(BNAV_HOME_ICON),
+        EuvNavItem::new(ROUTE_MARKDOWN.to_string(), BNAV_DOCS_LABEL.to_string())
+            .section(BNAV_DOCS_ICON),
+        EuvNavItem::new(ROUTE_LAB.to_string(), BNAV_CASES_LABEL.to_string())
+            .section(BNAV_CASES_ICON),
+        EuvNavItem::new(ROUTE_STRESS.to_string(), BNAV_STRESS_LABEL.to_string())
+            .section(BNAV_STRESS_ICON),
+        EuvNavItem::new(ROUTE_GAME_3D.to_string(), BNAV_3D_LABEL.to_string()).section(BNAV_3D_ICON),
+    ];
+    let bottom_nav: NodeId = view! {
+        EuvBottomNav {
+            items: bottom_items
+            active_route: state_shell.get_route()
+            tokens: tokens
+        }
+    };
+    let swipe_order: Vec<String> = showcase_swipe_order();
+    let state_for_outlet: ShowcaseState = state_shell.clone();
+    let router: EuvRouter = state_shell
+        .get_router()
+        .clone()
+        .with_dynamic_hub(hub_shell.clone());
+    let route_sig: Signal<String> = state_shell.get_route();
+    let cur_target: String = route_sig.get_untracked();
+    if router.get_current_path().get_untracked() != cur_target {
+        router.replace(&cur_target);
+    }
+    let breadcrumb_sig: Signal<String> =
+        Signal::new(ShowcaseState::breadcrumb_for_route(&cur_target));
+    let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(SPACE_LG));
+    let router_sync_in: EuvRouter = router.clone();
+    let router_path_sig: Signal<String> = router.get_current_path();
+    let sctx: Context = current_context();
+    let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let target: String = route_sig.get();
+            if router_sync_in.get_current_path().get_untracked() != target {
+                router_sync_in.push(&target);
+            }
+            let _: bool =
+                breadcrumb_sig.set_if_changed(ShowcaseState::breadcrumb_for_route(&target));
+        });
+        Effect::new(move || {
+            let rp: String = router_path_sig.get();
+            if route_sig.get_untracked() != rp {
+                let _: bool = route_sig.set_if_changed(rp);
+            }
+        })
+    });
+    let page_node: NodeId = router
+        .outlet(move |matched: &EuvRouteMatch| {
+            let tok: ThemeTokens = untracked(|| state_for_outlet.get_theme().get_tokens().get());
+            mount_route_by_name(matched.get_path(), &state_for_outlet, tok)
+        })
+        .with_theme(state_shell.get_theme().clone())
+        .with_page_padding(page_pad_sig)
+        .with_route_order(swipe_order.clone())
+        .with_double_back_exit(true)
+        .mount();
+    sctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(page_node, sync_scope);
+        },
+        (),
+    );
+    let top_actions: NodeId = mount_topbar_actions(state_shell, tokens);
+    let mobile_actions: NodeId = mount_topbar_actions(state_shell, tokens);
+    view! {
+        EuvAppShell {
+            brand: SHOWCASE_BRAND.to_string()
+            sidebar: nav
+            main_content: page_node
+            tokens: tokens
+            theme: state_shell.get_theme().clone()
+            page_padding: page_pad_sig
+            route: state_shell.get_route()
+            breadcrumb: breadcrumb_sig
+            top_bar_actions: top_actions
+            mobile_header_actions: mobile_actions
+            bottom_nav: bottom_nav
+            swipe_routes: swipe_order
+            show_fps: true
+            auto_hide_chrome_on_scroll: true
+        }
+    }
 }
 
 /// Mounts the showcase page corresponding to the active route in `state`.
