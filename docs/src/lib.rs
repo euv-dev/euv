@@ -27,6 +27,8 @@ pub(crate) use parser::{
 
 #[cfg(target_arch = "wasm32")]
 use std::cell::{RefCell, RefMut};
+#[cfg(test)]
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{
     borrow::Cow,
     cell::Cell,
@@ -39,7 +41,7 @@ use std::{
     io::{self, Error, ErrorKind},
     iter::Peekable,
     mem::take,
-    path::{Components, Path, PathBuf},
+    path::{self, Components, Path, PathBuf},
     rc::Rc,
     str::Chars,
 };

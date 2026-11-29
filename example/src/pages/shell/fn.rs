@@ -350,9 +350,12 @@ pub(crate) fn mount_native_app_shell(
         },
         (),
     );
-    let top_actions: NodeId = mount_topbar_actions(state_shell, tokens);
-    let mobile_actions: NodeId = mount_topbar_actions(state_shell, tokens);
-    view! {
+    let scheme_menu_open: Signal<bool> = Signal::new(false);
+    let (top_actions, palette_btn_desk): (NodeId, NodeId) =
+        mount_topbar_actions(state_shell, scheme_menu_open, tokens);
+    let (mobile_actions, palette_btn_mob): (NodeId, NodeId) =
+        mount_topbar_actions(state_shell, scheme_menu_open, tokens);
+    let shell_node: NodeId = view! {
         EuvAppShell {
             brand: SHOWCASE_BRAND.to_string()
             sidebar: nav
@@ -371,6 +374,22 @@ pub(crate) fn mount_native_app_shell(
             show_fps_signal: state_shell.get_show_fps_hud()
             auto_hide_chrome_on_scroll: true
             auto_hide_chrome_signal: state_shell.get_auto_hide_chrome()
+        }
+    };
+    let scheme_portal: NodeId = mount_topbar_scheme_dropdown_portal(
+        state_shell,
+        scheme_menu_open,
+        tokens,
+        vec![palette_btn_desk, palette_btn_mob],
+    );
+    view! {
+        column {
+            style: {
+                width: Length::Percent(100.0)
+                height: Length::Percent(100.0)
+            }
+            { shell_node }
+            { scheme_portal }
         }
     }
 }
@@ -689,17 +708,485 @@ pub(crate) fn draw_gear_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
     });
 }
 
-/// Mounts one uniform topbar action cluster (command palette, Light/Dark toggle, Settings gear) whose square icon buttons share the shell control-line height and `radius_md`.
+/// Returns the clean human-readable display name for one of the 17 built-in `DesignScheme` presets.
+///
+/// # Arguments
+///
+/// - `DesignScheme` - Target design scheme variant.
+///
+/// # Returns
+///
+/// - `&'static str` - Human-readable scheme title.
+pub(crate) fn scheme_display_label(scheme: DesignScheme) -> &'static str {
+    match scheme {
+        DesignScheme::Shadcn => "Shadcn",
+        DesignScheme::Cupertino => "Cupertino",
+        DesignScheme::Material => "Material",
+        DesignScheme::Fluent => "Fluent",
+        DesignScheme::AntDesign => "Ant Design",
+        DesignScheme::Bootstrap => "Bootstrap",
+        DesignScheme::DaisyUi => "DaisyUI",
+        DesignScheme::Geist => "Geist",
+        DesignScheme::HeroUi => "HeroUI",
+        DesignScheme::Linear => "Linear",
+        DesignScheme::Mantine => "Mantine",
+        DesignScheme::Monochrome => "Monochrome",
+        DesignScheme::Notion => "Notion",
+        DesignScheme::Park => "Park UI",
+        DesignScheme::Radix => "Radix",
+        DesignScheme::Stripe => "Stripe",
+        DesignScheme::Supabase => "Supabase",
+    }
+}
+
+/// Renders a Lucide-grade 24×24 `Palette` vector icon with an active theme accent swatch dot into `dl`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+/// - `Color` - Active theme primary accent color rendered inside the swatch dot.
+pub(crate) fn draw_topbar_palette_icon(
+    bounds: Rect,
+    dl: &mut DisplayList,
+    color: Color,
+    accent: Color,
+) {
+    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * u;
+    let cy: f32 = oy + 12.0 * u;
+    let r: f32 = 9.0 * u;
+    let start_ang: f32 = 0.46;
+    let end_ang: f32 = 2.0 * PI - 0.14;
+    let arc_steps: usize = 28;
+    let mut prev: Point = Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin());
+    for s in 1..=arc_steps {
+        let t: f32 = (s as f32) / (arc_steps as f32);
+        let a: f32 = start_ang + (end_ang - start_ang) * t;
+        let cur: Point = Point::new(cx + r * a.cos(), cy + r * a.sin());
+        dl.push(DrawCommand::Line {
+            from: prev,
+            to: cur,
+            color,
+            width: sw,
+        });
+        prev = cur;
+    }
+    let notch: [Point; 4] = [
+        prev,
+        Point::new(ox + 16.4 * u, oy + 12.8 * u),
+        Point::new(ox + 14.5 * u, oy + 15.2 * u),
+        Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin()),
+    ];
+    for i in 0..3usize {
+        dl.push(DrawCommand::Line {
+            from: notch[i],
+            to: notch[i + 1],
+            color,
+            width: sw,
+        });
+    }
+    let dot_r: f32 = (1.35 * u).max(1.0);
+    for &(dx, dy) in [(7.6_f32, 10.0_f32), (11.2, 6.8), (15.6, 8.6)].iter() {
+        dl.push(DrawCommand::Circle {
+            center: Point::new(ox + dx * u, oy + dy * u),
+            radius: dot_r,
+            color,
+        });
+    }
+    let swatch_r: f32 = (2.15 * u).max(1.5);
+    dl.push(DrawCommand::Circle {
+        center: Point::new(ox + 9.2 * u, oy + 15.2 * u),
+        radius: swatch_r,
+        color: accent,
+    });
+}
+
+/// Mounts the viewport-clamped scrollable floating 17-Scheme Theme Color Dropdown portal anchored beneath the showcase topbar Palette icon button.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Shared reactive showcase state.
+/// - `Signal<bool>` - Controlled dropdown open state signal.
+/// - `ThemeTokens` - Base design tokens.
+/// - `Vec<NodeId>` - Desktop and Mobile Palette button node handles.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted floating scheme dropdown portal handle.
+pub(crate) fn mount_topbar_scheme_dropdown_portal(
+    state: &ShowcaseState,
+    open_sig: Signal<bool>,
+    tokens: ThemeTokens,
+    triggers: Vec<NodeId>,
+) -> NodeId {
+    let mut ctx: Context = current_context();
+    let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
+    let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let p: ThemePalette = init_tok.get_palette();
+    let g: ThemeGeometry = init_tok.get_geometry();
+    let card_s: SurfaceColors = p.surface(SurfaceRole::Card);
+    let menu_r: f32 = g.get_radius_lg();
+    let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
+    let all_schemes: [DesignScheme; 17] = DesignScheme::all();
+    let init_scheme: DesignScheme = scheme_sig.get_untracked();
+    let init_mode: ThemeMode = mode_sig.get_untracked();
+    let hovered_idx: Signal<Option<usize>> = Signal::new(None);
+    let mut item_handles: Vec<(DesignScheme, NodeId, NodeId, NodeId, NodeId)> =
+        Vec::with_capacity(all_schemes.len());
+    let mut item_nodes: Vec<NodeId> = Vec::with_capacity(all_schemes.len());
+    for (idx, scheme) in all_schemes.into_iter().enumerate() {
+        let is_sel: bool = scheme == init_scheme;
+        let (init_bg, init_fg): (Color, Color) = if is_sel {
+            let ps: SurfaceColors = p.surface(SurfaceRole::Primary);
+            (ps.get_bg(), ps.get_fg())
+        } else {
+            (COLOR_TRANSPARENT, card_s.get_fg())
+        };
+        let init_swatch: Color = ThemeTokens::resolve(scheme, init_mode)
+            .get_palette()
+            .get_primary();
+        let lbl_str: &'static str = scheme_display_label(scheme);
+        let on_pick = move |_: &UiEvent| {
+            let _: bool = scheme_sig.set_if_changed(scheme);
+            let _: bool = open_sig.set_if_changed(false);
+        };
+        let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+            if scheme_sig.get_untracked() == scheme {
+                let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
+                draw_euv_icon(EuvIconName::Check, bounds, dl, fg);
+            }
+        };
+        let mut dot_id: NodeId = NodeId::default();
+        let mut txt_id: NodeId = NodeId::default();
+        let mut chk_id: NodeId = NodeId::default();
+        let row_id: NodeId = view! {
+            row {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(SCHEME_DROPDOWN_ITEM_HEIGHT)
+                    padding: Edges::symmetric(0.0, SPACE_SM)
+                    align: AlignItems::Center
+                    gap: SPACE_SM
+                    background: init_bg
+                    radius: item_r
+                    overflow: Overflow::Hidden
+                    cursor: CursorIcon::Pointer
+                    stop_event_propagation: true
+                }
+                role: A11yRole::MenuItem
+                a11y_label: lbl_str.to_string()
+                on_click: on_pick
+                view {
+                    node_ref: dot_id
+                    style: {
+                        width: Length::Px(12.0)
+                        height: Length::Px(12.0)
+                        flex_shrink: 0.0
+                        background: init_swatch
+                        border: (1.0, p.get_border())
+                        radius: RADIUS_PILL
+                    }
+                }
+                text {
+                    node_ref: txt_id
+                    style: {
+                        flex_grow: 1.0
+                        flex_shrink: 1.0
+                        min_width: Length::Px(0.0)
+                        font_size: 13.0
+                        font_weight: if is_sel { FontWeight::SemiBold } else { FontWeight::Normal }
+                        color: init_fg
+                        overflow: Overflow::Hidden
+                        text_overflow: TextOverflow::Ellipsis
+                    }
+                    { lbl_str }
+                }
+                canvas {
+                    node_ref: chk_id
+                    style: {
+                        width: Length::Px(13.0)
+                        height: Length::Px(13.0)
+                        flex_shrink: 0.0
+                    }
+                    painter: paint_check
+                }
+            }
+        };
+        ctx.on_pointer_enter(row_id, move |_: &UiEvent| {
+            let _: bool = hovered_idx.set_if_changed(Some(idx));
+        });
+        ctx.on_pointer_leave(row_id, move |_: &UiEvent| {
+            if hovered_idx.get_untracked() == Some(idx) {
+                let _: bool = hovered_idx.set_if_changed(None);
+            }
+        });
+        item_handles.push((scheme, row_id, dot_id, txt_id, chk_id));
+        item_nodes.push(row_id);
+    }
+    let mut card: NodeId = NodeId::default();
+    let mut scroll_list: NodeId = NodeId::default();
+    let portal: NodeId = view! {
+        portal {
+            style: {
+                display: Display::None
+                position: Position::Fixed
+                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                width: Length::Percent(100.0)
+                height: Length::Percent(100.0)
+                background: COLOR_TRANSPARENT
+                pointer_events: PointerEvents::None
+                stop_scroll_propagation: true
+                z_index: SCHEME_DROPDOWN_Z_INDEX
+            }
+            column {
+                node_ref: card
+                style: {
+                    position: Position::Absolute
+                    inset: (Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
+                    width: Length::Px(SCHEME_DROPDOWN_WIDTH)
+                    padding: Edges::all(CONTROL_INSET)
+                    background: card_s.get_bg()
+                    border: (g.get_border_width(), card_s.get_border())
+                    radius: menu_r
+                    shadow: g.get_shadow_lg()
+                    overflow: Overflow::Hidden
+                    stop_event_propagation: true
+                }
+                role: A11yRole::Menu
+                a11y_label: BTN_SCHEME_A11Y.to_string()
+                scroll {
+                    node_ref: scroll_list
+                    style: {
+                        Style::default().column()
+                        width: Length::Percent(100.0)
+                        max_height: Length::Px(SCHEME_DROPDOWN_MAX_HEIGHT)
+                        gap: CONTROL_INSET
+                    }
+                    ..item_nodes
+                }
+            }
+        }
+    };
+    ctx.on_click(portal, move |ev: &UiEvent| {
+        if ev.get_target() == portal {
+            let _: bool = open_sig.set_if_changed(false);
+        }
+    });
+    for key_target in [portal, card].into_iter() {
+        ctx.on_key(key_target, move |ev: &UiEvent| {
+            let is_esc: bool = matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Escape, _))
+                || matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Back, _));
+            if is_esc && open_sig.get_untracked() {
+                let _: bool = open_sig.set_if_changed(false);
+            }
+        });
+    }
+    let sc_pos: SceneHandle = ctx.get_scene().clone();
+    let sc_paint: SceneHandle = sc_pos.clone();
+    let owned_nodes: Vec<NodeId> = {
+        let mut v: Vec<NodeId> = Vec::with_capacity(item_handles.len() * 4 + 3);
+        v.push(portal);
+        v.push(card);
+        v.push(scroll_list);
+        for &(_, rid, did, tid, cid) in item_handles.iter() {
+            v.push(rid);
+            v.push(did);
+            v.push(tid);
+            v.push(cid);
+        }
+        v
+    };
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = EuvOverlayStack::bind_signal(
+            open_sig,
+            SCHEME_DROPDOWN_OVERLAY_NAME,
+            SCHEME_DROPDOWN_Z_INDEX,
+        );
+        let _: Effect = Effect::new(move || {
+            let is_open: bool = open_sig.get();
+            let vp: Size = vp_sig.get();
+            let safe: SafeAreaInsets = safe_sig.get();
+            let vp_w: f32 = vp.get_width().max(320.0);
+            let vp_h: f32 = vp.get_height().max(320.0);
+            let margin: f32 = SCHEME_DROPDOWN_EDGE_MARGIN;
+            let safe_l: f32 = safe.get_left().max(0.0);
+            let safe_r: f32 = safe.get_right().max(0.0);
+            let safe_t: f32 = safe.get_top().max(0.0);
+            let safe_b: f32 = safe.get_bottom().max(0.0);
+            let menu_w: f32 =
+                SCHEME_DROPDOWN_WIDTH.min((vp_w - safe_l - safe_r - margin * 2.0).max(160.0));
+            let anchor_opt: Option<Rect> = sc_pos.with_read(
+                |tree: &SceneTree| {
+                    for &tid in triggers.iter() {
+                        if tree.is_node_visible(tid)
+                            && let Some(r) = tree.node_screen_bounds(tid)
+                            && r.get_width() > 4.0
+                            && r.get_height() > 4.0
+                        {
+                            return Some(r);
+                        }
+                    }
+                    None
+                },
+                None,
+            );
+            let (raw_left, raw_top): (f32, f32) = match anchor_opt {
+                Some(r) => (
+                    r.get_x() + r.get_width() - menu_w,
+                    r.get_y() + r.get_height() + 6.0,
+                ),
+                None => (
+                    vp_w - safe_r - menu_w - margin,
+                    SHELL_DESKTOP_HEADER_HEIGHT + safe_t + 6.0,
+                ),
+            };
+            let min_left: f32 = safe_l + margin;
+            let max_left: f32 = (vp_w - safe_r - menu_w - margin).max(min_left);
+            let left: f32 = raw_left.clamp(min_left, max_left);
+            let min_top: f32 = safe_t + margin;
+            let top_clamped: f32 = raw_top.max(min_top);
+            let avail_h: f32 = (vp_h - safe_b - top_clamped - margin).max(120.0);
+            let max_h: f32 = SCHEME_DROPDOWN_MAX_HEIGHT.min(avail_h).max(120.0);
+            let max_top: f32 = (vp_h - safe_b - max_h - margin).max(min_top);
+            let top: f32 = top_clamped.min(max_top);
+            let inner_max_h: f32 = (max_h - CONTROL_INSET * 2.0).max(96.0);
+            if !is_open {
+                let _: bool = hovered_idx.set_if_changed(None);
+            }
+            sc_pos.with_write(
+                |tree: &mut SceneTree| {
+                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    let dirty_all: u16 = dirty_l | DIRTY_PAINT;
+                    if let Some(n) = tree.get_node_mut(scroll_list) {
+                        n.get_mut_style()
+                            .get_mut_layout()
+                            .set_max_height(Length::Px(inner_max_h));
+                        tree.mark_dirty(scroll_list, dirty_all);
+                    }
+                    if let Some(n) = tree.get_node_mut(card) {
+                        let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                        lay.set_left(Some(left))
+                            .set_top(Some(top))
+                            .set_width(Length::Px(menu_w));
+                        tree.mark_dirty(card, dirty_all);
+                    }
+                    if let Some(n) = tree.get_node_mut(portal) {
+                        let st: &mut Style = n.get_mut_style();
+                        st.get_mut_layout().set_display(if is_open {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        });
+                        st.get_mut_paint().set_pointer_events(if is_open {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        });
+                        tree.mark_dirty(portal, dirty_all);
+                    }
+                },
+                (),
+            );
+        });
+        Effect::new(move || {
+            let cur_scheme: DesignScheme = scheme_sig.get();
+            let cur_mode: ThemeMode = mode_sig.get();
+            let hov: Option<usize> = hovered_idx.get();
+            let tok: ThemeTokens = use_live_tokens(tokens);
+            let lp: ThemePalette = tok.get_palette();
+            let lg: ThemeGeometry = tok.get_geometry();
+            let cs: SurfaceColors = lp.surface(SurfaceRole::Card);
+            let ps: SurfaceColors = lp.surface(SurfaceRole::Primary);
+            let ac: SurfaceColors = lp.surface(SurfaceRole::Accent);
+            sc_paint.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(n) = tree.get_node_mut(card) {
+                        n.get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(cs.get_bg()))
+                            .set_border(Border::new(lg.get_border_width(), cs.get_border()))
+                            .set_shadow(Some(lg.get_shadow_lg()));
+                        tree.mark_dirty(card, DIRTY_PAINT);
+                    }
+                    for (idx, &(sc_item, rid, did, tid, cid)) in item_handles.iter().enumerate() {
+                        let is_sel: bool = sc_item == cur_scheme;
+                        let is_hov: bool = hov == Some(idx);
+                        let (bg, fg): (Color, Color) = if is_sel {
+                            (ps.get_bg(), ps.get_fg())
+                        } else if is_hov {
+                            (ac.get_bg(), ac.get_fg())
+                        } else {
+                            (COLOR_TRANSPARENT, cs.get_fg())
+                        };
+                        let sw_col: Color = ThemeTokens::resolve(sc_item, cur_mode)
+                            .get_palette()
+                            .get_primary();
+                        let sw_border: Color = if is_sel {
+                            ps.get_fg().with_alpha(160)
+                        } else {
+                            lp.get_border()
+                        };
+                        if let Some(n) = tree.get_node_mut(rid) {
+                            n.get_mut_style().get_mut_paint().set_background(Some(bg));
+                            tree.mark_dirty(rid, DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(did) {
+                            n.get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(sw_col))
+                                .set_border(Border::new(1.0, sw_border));
+                            tree.mark_dirty(did, DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(tid) {
+                            n.get_mut_style()
+                                .get_mut_text()
+                                .set_color(fg)
+                                .set_weight(if is_sel {
+                                    FontWeight::SemiBold
+                                } else {
+                                    FontWeight::Normal
+                                });
+                            tree.mark_dirty(tid, DIRTY_PAINT);
+                        }
+                        tree.mark_dirty(cid, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            mark_theme_owned(tree, owned_nodes.as_slice());
+            tree.attach_scope(portal, scope);
+        },
+        (),
+    );
+    portal
+}
+
+/// Mounts one uniform topbar action cluster (command palette, 17-scheme Palette dropdown trigger, Light/Dark toggle, Settings gear) whose square icon buttons share the shell control-line height and `radius_md`.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared reactive showcase state.
+/// - `Signal<bool>` - Controlled scheme dropdown visibility signal.
 /// - `ThemeTokens` - Active design tokens at mount time.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted action row handle.
-pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+/// - `(NodeId, NodeId)` - Mounted action row handle and Palette trigger button handle.
+pub(crate) fn mount_topbar_actions(
+    state: &ShowcaseState,
+    scheme_menu_open: Signal<bool>,
+    tokens: ThemeTokens,
+) -> (NodeId, NodeId) {
     let cmd_open: Signal<bool> = state.get_cmd_palette_open();
     let st_mode: ShowcaseState = state.clone();
     let route_sig: Signal<String> = state.get_route();
@@ -723,6 +1210,10 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
         draw_topbar_search_icon(bounds, dl, live_p.get_foreground());
     };
+    let paint_palette = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_topbar_palette_icon(bounds, dl, live_p.get_foreground(), live_p.get_primary());
+    };
     let paint_mode = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let fg: Color = live_tok.get_palette().get_foreground();
@@ -736,15 +1227,21 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
         draw_gear_icon(bounds, dl, live_p.get_foreground());
     };
     let on_open_cmd = move |_: &UiEvent| {
+        let _: bool = scheme_menu_open.set_if_changed(false);
         let _: bool = cmd_open.set_if_changed(true);
+    };
+    let on_toggle_scheme = move |_: &UiEvent| {
+        let _: bool = scheme_menu_open.update(|v: &mut bool| *v = !*v);
     };
     let on_toggle_mode = move |_: &UiEvent| {
         st_mode.toggle_theme_mode();
     };
     let on_open_settings = move |_: &UiEvent| {
+        let _: bool = scheme_menu_open.set_if_changed(false);
         let _: bool = route_sig.set_if_changed(ROUTE_SETTINGS.to_string());
     };
-    view! {
+    let mut palette_btn: NodeId = NodeId::default();
+    let cluster: NodeId = view! {
         row {
             style: {
                 gap: SPACE_XS
@@ -762,6 +1259,21 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
                     }
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_search
+                }
+            }
+            row {
+                node_ref: palette_btn
+                bind_style: icon_btn_style
+                role: A11yRole::Button
+                a11y_label: BTN_SCHEME_A11Y.to_string()
+                on_click: on_toggle_scheme
+                canvas {
+                    style: {
+                        width: Length::Px(TOPBAR_ICON_SIZE)
+                        height: Length::Px(TOPBAR_ICON_SIZE)
+                    }
+                    caching: CanvasCaching::RetainedStatic
+                    painter: paint_palette
                 }
             }
             row {
@@ -793,5 +1305,6 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
                 }
             }
         }
-    }
+    };
+    (cluster, palette_btn)
 }

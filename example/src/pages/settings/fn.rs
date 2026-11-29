@@ -44,88 +44,328 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             tokens: tokens
         }
     };
+    let scheme_open_sig: Signal<bool> = Signal::new(false);
+    let scheme_hov_sig: Signal<Option<usize>> = Signal::new(None);
     let all_schemes: [DesignScheme; 17] = DesignScheme::all();
-    let scheme_buttons: Vec<NodeId> = all_schemes
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_g: ThemeGeometry = init_tok.get_geometry();
+    let menu_r: f32 = init_g.get_radius_lg();
+    let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
+    let on_toggle_scheme_select = move |_: &UiEvent| {
+        let _: bool = scheme_open_sig.update(|v: &mut bool| *v = !*v);
+    };
+    let trigger_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let live_p: ThemePalette = live.get_palette();
+        let live_g: ThemeGeometry = live.get_geometry();
+        let bg_s: SurfaceColors = live_p.surface(SurfaceRole::Background);
+        Style::default()
+            .row()
+            .width(Length::Percent(100.0))
+            .height(Length::Px(live_g.get_control_md()))
+            .padding(Edges::symmetric(0.0, SPACE_MD))
+            .justify(JustifyContent::SpaceBetween)
+            .align(AlignItems::Center)
+            .gap(SPACE_SM)
+            .background(bg_s.get_bg())
+            .border(live_g.get_border_width(), bg_s.get_border())
+            .radius(live_g.get_radius_md())
+            .overflow(Overflow::Hidden)
+            .cursor(CursorIcon::Pointer)
+    };
+    let trigger_dot_style = move || -> Style {
+        let cur: DesignScheme = scheme_sig.get();
+        let mode: ThemeMode = mode_sig.get();
+        let preview: ThemePalette = ThemeTokens::resolve(cur, mode).get_palette();
+        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        Style::default()
+            .width(Length::Px(12.0))
+            .height(Length::Px(12.0))
+            .flex_shrink(0.0)
+            .background(preview.get_primary())
+            .border(1.0, live_p.get_border())
+            .radius(PILL_RADIUS)
+    };
+    let trigger_label_style = move || -> Style {
+        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        Style::default()
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .min_width(Length::Px(0.0))
+            .font_size(13.5)
+            .font_weight(FontWeight::Medium)
+            .color(live_p.surface(SurfaceRole::Background).get_fg())
+            .overflow(Overflow::Hidden)
+            .text_overflow(TextOverflow::Ellipsis)
+    };
+    let trigger_label_text = move || -> String {
+        let cur: DesignScheme = scheme_sig.get();
+        scheme_display_label(cur).to_string()
+    };
+    let paint_select_chevron = move |bounds: Rect, dl: &mut DisplayList| {
+        let chevron_color: Color = live_tokens_untracked(tokens)
+            .get_palette()
+            .get_muted_foreground();
+        let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+        let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx - 4.0, cy - 2.0),
+            to: Point::new(cx, cy + 2.5),
+            color: chevron_color,
+            width: 1.6,
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx, cy + 2.5),
+            to: Point::new(cx + 4.0, cy - 2.0),
+            color: chevron_color,
+            width: 1.6,
+        });
+    };
+    let mut scheme_check_canvases: Vec<NodeId> = Vec::with_capacity(all_schemes.len());
+    let scheme_option_nodes: Vec<NodeId> = all_schemes
         .into_iter()
-        .map(|scheme: DesignScheme| {
+        .enumerate()
+        .map(|(idx, scheme): (usize, DesignScheme)| {
+            let lbl_str: &'static str = scheme_display_label(scheme);
             let on_pick = move |_: &UiEvent| {
                 let _: bool = scheme_sig.set_if_changed(scheme);
+                let _: bool = scheme_open_sig.set_if_changed(false);
             };
-            let btn_style = move || -> Style {
+            let on_enter = move |_: &UiEvent| {
+                let _: bool = scheme_hov_sig.set_if_changed(Some(idx));
+            };
+            let on_leave = move |_: &UiEvent| {
+                if scheme_hov_sig.get_untracked() == Some(idx) {
+                    let _: bool = scheme_hov_sig.set_if_changed(None);
+                }
+            };
+            let opt_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(tokens);
                 let live_p: ThemePalette = live.get_palette();
-                let live_g: ThemeGeometry = live.get_geometry();
                 let active: bool = scheme_sig.get() == scheme;
+                let hovered: bool = scheme_hov_sig.get() == Some(idx);
                 let bg: Color = if active {
-                    live_p.get_primary()
+                    live_p.surface(SurfaceRole::Primary).get_bg()
+                } else if hovered {
+                    live_p.surface(SurfaceRole::Accent).get_bg()
                 } else {
-                    live_p.get_card()
-                };
-                let border: Color = if active {
-                    live_p.get_primary()
-                } else {
-                    live_p.get_border()
+                    COLOR_TRANSPARENT
                 };
                 Style::default()
                     .row()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(live_g.get_control_sm()))
+                    .height(Length::Px(live.get_geometry().get_control_sm()))
                     .padding(Edges::symmetric(0.0, SPACE_SM))
                     .align(AlignItems::Center)
                     .gap(SPACE_SM)
                     .overflow(Overflow::Hidden)
                     .background(bg)
-                    .border(live_g.get_border_width(), border)
-                    .radius(live_g.get_radius_md())
+                    .radius(item_r)
                     .cursor(CursorIcon::Pointer)
             };
             let dot_style = move || -> Style {
                 let mode: ThemeMode = mode_sig.get();
                 let preview: ThemePalette = ThemeTokens::resolve(scheme, mode).get_palette();
                 let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+                let active: bool = scheme_sig.get() == scheme;
+                let border_c: Color = if active {
+                    live_p
+                        .surface(SurfaceRole::Primary)
+                        .get_fg()
+                        .with_alpha(160)
+                } else {
+                    live_p.get_border()
+                };
                 Style::default()
-                    .width(Length::Px(10.0))
-                    .height(Length::Px(10.0))
+                    .width(Length::Px(12.0))
+                    .height(Length::Px(12.0))
                     .flex_shrink(0.0)
                     .background(preview.get_primary())
-                    .border(1.0, live_p.get_border())
+                    .border(1.0, border_c)
                     .radius(PILL_RADIUS)
             };
             let lbl_style = move || -> Style {
-                let live: ThemeTokens = use_live_tokens(tokens);
-                let live_p: ThemePalette = live.get_palette();
+                let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
                 let active: bool = scheme_sig.get() == scheme;
+                let hovered: bool = scheme_hov_sig.get() == Some(idx);
                 let fg: Color = if active {
-                    live_p.get_primary_foreground()
+                    live_p.surface(SurfaceRole::Primary).get_fg()
+                } else if hovered {
+                    live_p.surface(SurfaceRole::Accent).get_fg()
                 } else {
-                    live_p.get_foreground()
+                    live_p.surface(SurfaceRole::Card).get_fg()
                 };
                 Style::default()
                     .flex_grow(1.0)
                     .flex_shrink(1.0)
                     .min_width(Length::Px(0.0))
-                    .font_size(12.5)
-                    .font_weight(FontWeight::Medium)
+                    .font_size(13.0)
+                    .font_weight(if active {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Normal
+                    })
                     .color(fg)
                     .overflow(Overflow::Hidden)
                     .text_overflow(TextOverflow::Ellipsis)
             };
-            view! {
+            let paint_chk = move |bounds: Rect, dl: &mut DisplayList| {
+                if scheme_sig.get_untracked() == scheme {
+                    let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                    let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
+                    draw_euv_icon(EuvIconName::Check, bounds, dl, fg);
+                }
+            };
+            let mut chk_id: NodeId = NodeId::default();
+            let row_node: NodeId = view! {
                 row {
-                    bind_style: btn_style
-                    role: A11yRole::Button
+                    bind_style: opt_style
+                    role: A11yRole::MenuItem
+                    a11y_label: lbl_str.to_string()
                     on_click: on_pick
+                    on_pointer_enter: on_enter
+                    on_pointer_leave: on_leave
                     view {
                         bind_style: dot_style
                     }
                     text {
                         bind_style: lbl_style
-                        { scheme.as_str().to_string() }
+                        { lbl_str }
+                    }
+                    canvas {
+                        node_ref: chk_id
+                        style: {
+                            width: Length::Px(13.0)
+                            height: Length::Px(13.0)
+                            flex_shrink: 0.0
+                        }
+                        painter: paint_chk
                     }
                 }
-            }
+            };
+            scheme_check_canvases.push(chk_id);
+            row_node
         })
         .collect();
+    let menu_wrap_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let live_p: ThemePalette = live.get_palette();
+        let live_g: ThemeGeometry = live.get_geometry();
+        let card_s: SurfaceColors = live_p.surface(SurfaceRole::Card);
+        let is_open: bool = scheme_open_sig.get();
+        Style::default()
+            .column()
+            .display(if is_open {
+                Display::Flex
+            } else {
+                Display::None
+            })
+            .pointer_events(if is_open {
+                PointerEvents::Auto
+            } else {
+                PointerEvents::None
+            })
+            .width(Length::Percent(100.0))
+            .padding(Edges::all(CONTROL_INSET))
+            .background(card_s.get_bg())
+            .border(live_g.get_border_width(), card_s.get_border())
+            .radius(live_g.get_radius_lg())
+            .shadow(live_g.get_shadow_md())
+            .overflow(Overflow::Hidden)
+            .z_index(Z_INDEX_FLOATING)
+    };
+    let mut scheme_select_trigger: NodeId = NodeId::default();
+    let scheme_dropdown_node: NodeId = view! {
+        column {
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_XS
+            }
+            row {
+                node_ref: scheme_select_trigger
+                bind_style: trigger_style
+                role: A11yRole::Button
+                a11y_label: SETTINGS_SCHEME_SELECT_A11Y.to_string()
+                on_click: on_toggle_scheme_select
+                row {
+                    style: {
+                        flex_grow: 1.0
+                        flex_shrink: 1.0
+                        min_width: Length::Px(0.0)
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                        overflow: Overflow::Hidden
+                    }
+                    view {
+                        bind_style: trigger_dot_style
+                    }
+                    text {
+                        bind_style: trigger_label_style
+                        { trigger_label_text }
+                    }
+                }
+                canvas {
+                    style: {
+                        width: Length::Px(12.0)
+                        height: Length::Px(12.0)
+                        flex_shrink: 0.0
+                    }
+                    caching: CanvasCaching::RetainedStatic
+                    painter: paint_select_chevron
+                }
+            }
+            column {
+                bind_style: menu_wrap_style
+                role: A11yRole::Menu
+                a11y_label: SETTINGS_SCHEME_SELECT_A11Y.to_string()
+                scroll {
+                    style: {
+                        Style::default().column()
+                        width: Length::Percent(100.0)
+                        height: Length::Px(SETTINGS_SCHEME_MENU_MAX_H)
+                        max_height: Length::Px(SETTINGS_SCHEME_MENU_MAX_H)
+                        gap: CONTROL_INSET
+                    }
+                    ..scheme_option_nodes
+                }
+            }
+        }
+    };
+    let s_ctx: Context = current_context();
+    let sc_chk: SceneHandle = s_ctx.get_scene().clone();
+    let (scheme_dd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = EuvOverlayStack::bind_signal(
+            scheme_open_sig,
+            SETTINGS_SCHEME_OVERLAY_NAME,
+            Z_INDEX_DRAWER - 10,
+        );
+        Effect::new(move || {
+            let _: DesignScheme = scheme_sig.get();
+            let _: ThemeTokens = use_live_tokens(tokens);
+            sc_chk.with_write(
+                |tree: &mut SceneTree| {
+                    for &cid in scheme_check_canvases.iter() {
+                        tree.mark_dirty(cid, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    let mut s_ctx_key: Context = current_context();
+    s_ctx_key.on_key(scheme_select_trigger, move |ev: &UiEvent| {
+        let is_esc: bool = matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Escape, _))
+            || matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Back, _));
+        if is_esc && scheme_open_sig.get_untracked() {
+            let _: bool = scheme_open_sig.set_if_changed(false);
+        }
+    });
+    s_ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(scheme_dropdown_node, scheme_dd_scope);
+        },
+        (),
+    );
     let contrast_sample_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
@@ -206,14 +446,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     }
                     { SETTINGS_SCHEME_SUB }
                 }
-                grid {
-                    style: {
-                        width: Length::Percent(100.0)
-                        columns: 2
-                        gap: SPACE_SM
-                    }
-                    ..scheme_buttons
-                }
+                { scheme_dropdown_node }
             }
             column {
                 style: {
@@ -712,7 +945,7 @@ pub(crate) fn mount_settings_runtime_card(
                 EuvButton {
                     label: SETTINGS_BTN_GITHUB.to_string()
                     tokens: tokens
-                    secondary()
+                    outline()
                     sm()
                     on_click: on_open_github
                 }

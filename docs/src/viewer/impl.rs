@@ -25,6 +25,7 @@ impl DocsViewerState {
         let router: EuvRouter =
             EuvRouter::new(&initial_path).with_default_retention(PageRetention::Freeze);
         let theme: UiThemeState = UiThemeState::new(tokens.get_scheme(), tokens.get_mode());
+        let catalog_tree: Rc<Vec<DocCatalogNode>> = Rc::new(site.catalog_tree());
         Self {
             site: Rc::new(site),
             theme,
@@ -35,6 +36,13 @@ impl DocsViewerState {
             cmd_open: Signal::new(false),
             cmd_query: Signal::new(String::new()),
             catalog_drawer_open: Signal::new(false),
+            locale_menu_open: Signal::new(false),
+            scheme_menu_open: Signal::new(false),
+            last_locale_href: Signal::new(String::new()),
+            last_opened_url: Signal::new(String::new()),
+            unlocked_passwords: Signal::new(Vec::new()),
+            scroll_tick: Signal::new(0),
+            catalog_tree,
             catalog_items: Signal::new(Vec::new()),
             catalog_loading: Signal::new(false),
             catalog_error: Signal::new(false),
@@ -97,7 +105,7 @@ impl DocsViewerState {
         self.get_site().get_title().clone()
     }
 
-    /// Returns all visible page routes in canonical reading order for swipe navigation and pagination.
+    /// Returns all visible readable page routes in canonical directory-tree order for swipe navigation and pagination.
     ///
     /// # Arguments
     ///
@@ -108,12 +116,85 @@ impl DocsViewerState {
     /// - `Vec<String>` - Ordered canonical route strings.
     #[must_use]
     pub fn ordered_routes(&self) -> Vec<String> {
-        self.get_site()
-            .get_pages()
+        let mut out: Vec<String> = Vec::with_capacity(self.get_site().get_pages().len());
+        for node in self.get_catalog_tree().iter() {
+            node.collect_readable_routes(&mut out);
+        }
+        if out.is_empty() {
+            for page in self.get_site().get_pages().iter() {
+                if !page.get_hide_sidebar() {
+                    out.push(page.get_route().clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns whether `secret` has already been unlocked in this viewer session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Required password string.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `secret` is unlocked.
+    #[must_use]
+    pub fn is_password_unlocked(&self, secret: &str) -> bool {
+        self.get_unlocked_passwords()
+            .get()
             .iter()
-            .filter(|page: &&DocPage| !page.get_hide_sidebar())
-            .map(|page: &DocPage| page.get_route().clone())
-            .collect()
+            .any(|pw: &String| pw.as_str() == secret)
+    }
+
+    /// Attempts to unlock a password-protected page/directory with `attempt`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Required password string.
+    /// - `&str` - User-submitted password attempt.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `attempt` matches `secret`.
+    pub fn try_unlock_password(&self, secret: &str, attempt: &str) -> bool {
+        if attempt.trim() != secret.trim() {
+            return false;
+        }
+        let target: String = secret.to_string();
+        let _: bool = self
+            .get_unlocked_passwords()
+            .update(|list: &mut Vec<String>| {
+                if !list.iter().any(|existing: &String| existing == &target) {
+                    list.push(target);
+                }
+            });
+        true
+    }
+
+    /// Returns the localized top-navbar search button label matching the active site language.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized compact search label.
+    #[must_use]
+    pub fn search_button_label(&self) -> &'static str {
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            DOCS_SEARCH_BTN_ZH
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            DOCS_SEARCH_BTN_JA
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            DOCS_SEARCH_BTN_KO
+        } else {
+            DOCS_SEARCH_BTN_EN
+        }
     }
 
     /// Groups search-filtered sidebar pages into collapsible `EuvDocSectionGroup` entries.
@@ -172,35 +253,32 @@ impl DocsViewerState {
         &self,
         route: &str,
     ) -> (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) {
-        let visible: Vec<&DocPage> = self
-            .get_site()
-            .get_pages()
-            .iter()
-            .filter(|p: &&DocPage| !p.get_hide_sidebar())
-            .collect();
-        let pos: Option<usize> = visible
-            .iter()
-            .position(|p: &&DocPage| p.get_route().as_str() == route);
+        let ordered: Vec<String> = self.ordered_routes();
+        let pos: Option<usize> = ordered.iter().position(|r: &String| r.as_str() == route);
         let Some(idx) = pos else {
             return (None, None);
         };
         let prev: Option<EuvDocPagerLink> = if idx > 0 {
-            visible.get(idx - 1).map(|p: &&DocPage| {
+            ordered.get(idx - 1).and_then(|r: &String| {
+                self.get_site().find_by_route(r).map(|p: &DocPage| {
+                    EuvDocPagerLink::new(
+                        p.get_route().clone(),
+                        p.get_title().clone(),
+                        p.get_section().clone(),
+                    )
+                })
+            })
+        } else {
+            None
+        };
+        let next: Option<EuvDocPagerLink> = ordered.get(idx + 1).and_then(|r: &String| {
+            self.get_site().find_by_route(r).map(|p: &DocPage| {
                 EuvDocPagerLink::new(
                     p.get_route().clone(),
                     p.get_title().clone(),
                     p.get_section().clone(),
                 )
             })
-        } else {
-            None
-        };
-        let next: Option<EuvDocPagerLink> = visible.get(idx + 1).map(|p: &&DocPage| {
-            EuvDocPagerLink::new(
-                p.get_route().clone(),
-                p.get_title().clone(),
-                p.get_section().clone(),
-            )
         });
         (prev, next)
     }

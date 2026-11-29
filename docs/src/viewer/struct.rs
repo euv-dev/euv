@@ -27,6 +27,26 @@ pub struct DocsViewerState {
     /// Mobile catalog drawer visibility signal toggled by the bottom navigation `Catalog` (`目录`) tab.
     #[get(type(copy))]
     pub(crate) catalog_drawer_open: Signal<bool>,
+    /// Topbar locale dropdown visibility signal.
+    #[get(type(copy))]
+    pub(crate) locale_menu_open: Signal<bool>,
+    /// Topbar 17-scheme theme color dropdown visibility signal.
+    #[get(type(copy))]
+    pub(crate) scheme_menu_open: Signal<bool>,
+    /// Most recently selected locale navigation href (recorded across all targets for deterministic verification).
+    #[get(type(copy))]
+    pub(crate) last_locale_href: Signal<String>,
+    /// Most recently opened external or new-tab URL (recorded across all targets for deterministic verification).
+    #[get(type(copy))]
+    pub(crate) last_opened_url: Signal<String>,
+    /// Unlocked directory/page password secrets entered by the user during this session.
+    #[get(type(copy))]
+    pub(crate) unlocked_passwords: Signal<Vec<String>>,
+    /// Monotonic scroll tick signal pulsed whenever the active documentation viewport scrolls.
+    #[get(type(copy))]
+    pub(crate) scroll_tick: Signal<u64>,
+    /// Cached recursive filesystem catalog tree computed once from `site`.
+    pub(crate) catalog_tree: Rc<Vec<DocCatalogNode>>,
     /// Loaded `/api/page-artifacts` catalog records rendered on `home: true` pages.
     #[get(type(copy))]
     pub(crate) catalog_items: Signal<Vec<DocsCatalogArtifact>>,

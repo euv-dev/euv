@@ -392,7 +392,7 @@ impl EuvDocPager {
         }
     }
 
-    /// Mounts one directional pager card (`Previous` or `Next`) with vector arrow and route handler.
+    /// Mounts one directional pager card (`Previous` or `Next`) with compact height, vector arrow, and route handler.
     ///
     /// # Arguments
     ///
@@ -450,7 +450,6 @@ impl EuvDocPager {
         } else {
             DOC_PAGER_PREV_LABEL
         };
-        let section_lbl: &str = link.get_section().as_str();
         let title_lbl: &str = link.get_title().as_str();
         let align_items: AlignItems = if is_next {
             AlignItems::End
@@ -471,12 +470,12 @@ impl EuvDocPager {
         let mut dir_txt_id: NodeId = NodeId::default();
         let mut arrow_id: NodeId = NodeId::default();
         let mut title_txt_id: NodeId = NodeId::default();
-        let mut sec_txt_id: NodeId = NodeId::default();
         let dir_row: NodeId = if is_next {
             view! {
                 row {
                     style: {
                         width: Length::Percent(100.0)
+                        height: Length::Px(15.0)
                         justify: header_justify
                         align: AlignItems::Center
                         gap: SPACE_XS
@@ -484,8 +483,10 @@ impl EuvDocPager {
                     text {
                         node_ref: dir_txt_id
                         style: {
-                            font_size: 11.5
-                            font_weight: FontWeight::SemiBold
+                            flex_shrink: 0.0
+                            height: Length::Px(15.0)
+                            font_size: 11.0
+                            font_weight: FontWeight::Medium
                             color: init_meta_fg
                         }
                         { dir_label }
@@ -493,9 +494,11 @@ impl EuvDocPager {
                     canvas {
                         node_ref: arrow_id
                         style: {
-                            width: Length::Px(13.0)
-                            height: Length::Px(13.0)
+                            width: Length::Px(12.0)
+                            height: Length::Px(12.0)
+                            flex_shrink: 0.0
                         }
+                        caching: CanvasCaching::RetainedStatic
                         painter: paint_arrow
                     }
                 }
@@ -505,6 +508,7 @@ impl EuvDocPager {
                 row {
                     style: {
                         width: Length::Percent(100.0)
+                        height: Length::Px(15.0)
                         justify: header_justify
                         align: AlignItems::Center
                         gap: SPACE_XS
@@ -512,16 +516,20 @@ impl EuvDocPager {
                     canvas {
                         node_ref: arrow_id
                         style: {
-                            width: Length::Px(13.0)
-                            height: Length::Px(13.0)
+                            width: Length::Px(12.0)
+                            height: Length::Px(12.0)
+                            flex_shrink: 0.0
                         }
+                        caching: CanvasCaching::RetainedStatic
                         painter: paint_arrow
                     }
                     text {
                         node_ref: dir_txt_id
                         style: {
-                            font_size: 11.5
-                            font_weight: FontWeight::SemiBold
+                            flex_shrink: 0.0
+                            height: Length::Px(15.0)
+                            font_size: 11.0
+                            font_weight: FontWeight::Medium
                             color: init_meta_fg
                         }
                         { dir_label }
@@ -529,19 +537,19 @@ impl EuvDocPager {
                 }
             }
         };
-        let has_section: bool = !section_lbl.is_empty();
         let card_node: NodeId = view! {
             column {
                 style: {
-                    flex_grow: 1.0
-                    flex_shrink: 1.0
-                    min_width: Length::Px(DOC_PAGER_CARD_MIN_WIDTH)
-                    padding: Edges::symmetric(SPACE_MD, SPACE_LG)
-                    gap: SPACE_XS
+                    width: Length::Percent(100.0)
+                    height: Length::Px(56.0)
+                    min_width: Length::Px(0.0)
+                    padding: Edges::symmetric(DOC_PAGER_PAD_V, DOC_PAGER_PAD_H)
+                    gap: DOC_PAGER_INNER_GAP
+                    justify: JustifyContent::Center
                     align: align_items
                     background: init_bg
                     border: (g.get_border_width(), init_border)
-                    radius: g.get_radius_lg()
+                    radius: g.get_radius_md()
                     overflow: Overflow::Hidden
                     cursor: CursorIcon::Pointer
                 }
@@ -555,7 +563,8 @@ impl EuvDocPager {
                     node_ref: title_txt_id
                     style: {
                         width: Length::Percent(100.0)
-                        font_size: 14.5
+                        height: Length::Px(20.0)
+                        font_size: 14.0
                         font_weight: FontWeight::SemiBold
                         color: init_title_fg
                         text_align: text_align
@@ -564,23 +573,8 @@ impl EuvDocPager {
                     }
                     { title_lbl }
                 }
-                if has_section {
-                    text {
-                        node_ref: sec_txt_id
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: init_meta_fg
-                            text_align: text_align
-                            overflow: Overflow::Hidden
-                            text_overflow: TextOverflow::Ellipsis
-                        }
-                        { section_lbl }
-                    }
-                }
             }
         };
-        let sec_opt: Option<NodeId> = if has_section { Some(sec_txt_id) } else { None };
         let scene: SceneHandle = ctx.get_scene().clone();
         let scene_eff: SceneHandle = scene.clone();
         let prev_state: Cell<(bool, ThemeKey)> = Cell::new((false, init_tok.key()));
@@ -614,12 +608,6 @@ impl EuvDocPager {
                             n.get_mut_style().get_mut_text().set_color(title_fg);
                             tree.mark_dirty(title_txt_id, DIRTY_PAINT);
                         }
-                        if let Some(sid) = sec_opt
-                            && let Some(n) = tree.get_node_mut(sid)
-                        {
-                            n.get_mut_style().get_mut_text().set_color(meta_fg);
-                            tree.mark_dirty(sid, DIRTY_PAINT);
-                        }
                         tree.mark_dirty(arrow_id, DIRTY_PAINT);
                     },
                     (),
@@ -628,11 +616,8 @@ impl EuvDocPager {
         });
         scene.with_write(
             |tree: &mut SceneTree| {
-                let mut owned: Vec<NodeId> = vec![card_node, dir_txt_id, arrow_id, title_txt_id];
-                if let Some(sid) = sec_opt {
-                    owned.push(sid);
-                }
-                mark_theme_owned(tree, owned.as_slice());
+                let owned: [NodeId; 4] = [card_node, dir_txt_id, arrow_id, title_txt_id];
+                mark_theme_owned(tree, &owned);
                 tree.attach_scope(card_node, scope);
             },
             (),
@@ -645,7 +630,7 @@ impl EuvDocPager {
 #[component]
 /// Inherent implementation of [`EuvDocPager`].
 impl EuvDocPager {
-    /// Renders responsive Previous and Next article navigation cards.
+    /// Renders responsive Previous and Next article navigation cards splitting width 50%/50% on wide viewports (`>= 640px`) and stacking cleanly on narrow screens.
     ///
     /// # Arguments
     ///
@@ -653,11 +638,13 @@ impl EuvDocPager {
     ///
     /// # Returns
     ///
-    /// - `NodeId` - Mounted pager row handle.
+    /// - `NodeId` - Mounted pager container handle.
     fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let tokens: ThemeTokens = self.get_tokens();
         let active_route: Signal<String> = self.get_active_route();
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let init_wide: bool = vp_sig.get_untracked().get_width() >= DOC_PAGER_WIDE_BREAKPOINT;
         let Self {
             prev,
             next,
@@ -666,41 +653,114 @@ impl EuvDocPager {
             on_navigate,
             ..
         } = self;
-        let mut cards: Vec<NodeId> = Vec::with_capacity(2);
-        if let Some(prev_link) = prev.as_ref() {
-            cards.push(Self::mount_pager_card(
+        let has_any: bool = prev.is_some() || next.is_some();
+        if !has_any {
+            return view! {
+                view {
+                    style: {
+                        display: Display::None
+                        width: Length::Percent(100.0)
+                    }
+                }
+            };
+        }
+        let mut spacer_slots: Vec<NodeId> = Vec::with_capacity(1);
+        let left_slot: NodeId = if let Some(prev_link) = prev.as_ref() {
+            Self::mount_pager_card(
                 prev_link,
                 false,
                 prev_label.as_str(),
                 active_route,
                 on_navigate.clone(),
                 tokens,
-            ));
-        }
-        if let Some(next_link) = next.as_ref() {
-            cards.push(Self::mount_pager_card(
+            )
+        } else {
+            let spacer: NodeId = view! {
+                view {
+                    style: {
+                        display: if init_wide { Display::Flex } else { Display::None }
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1.0)
+                        pointer_events: PointerEvents::None
+                    }
+                }
+            };
+            spacer_slots.push(spacer);
+            spacer
+        };
+        let right_slot: NodeId = if let Some(next_link) = next.as_ref() {
+            Self::mount_pager_card(
                 next_link,
                 true,
                 next_label.as_str(),
                 active_route,
                 on_navigate.clone(),
                 tokens,
-            ));
-        }
+            )
+        } else {
+            let spacer: NodeId = view! {
+                view {
+                    style: {
+                        display: if init_wide { Display::Flex } else { Display::None }
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1.0)
+                        pointer_events: PointerEvents::None
+                    }
+                }
+            };
+            spacer_slots.push(spacer);
+            spacer
+        };
         let root: NodeId = view! {
-            row {
+            grid {
                 style: {
+                    columns: if init_wide { 2 } else { 1 }
                     width: Length::Percent(100.0)
-                    flex_wrap: FlexWrap::Wrap
-                    align: AlignItems::Stretch
-                    gap: SPACE_MD
+                    gap: if init_wide { SPACE_MD } else { SPACE_SM }
                     padding: Edges::new(SPACE_SM, 0.0, 0.0, 0.0)
                 }
             }
         };
-        if !cards.is_empty() {
-            ctx.append_many(root, cards.as_slice());
-        }
+        ctx.append_many(root, &[left_slot, right_slot]);
+        let scene: SceneHandle = ctx.get_scene().clone();
+        let scene_eff: SceneHandle = scene.clone();
+        let prev_wide: Cell<bool> = Cell::new(init_wide);
+        let (bp_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let is_wide: bool = vp_sig.get().get_width() >= DOC_PAGER_WIDE_BREAKPOINT;
+                let was_wide: bool = prev_wide.replace(is_wide);
+                if is_wide == was_wide {
+                    return;
+                }
+                scene_eff.with_write(
+                    |tree: &mut SceneTree| {
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        if let Some(n) = tree.get_node_mut(root) {
+                            let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                            lay.set_grid_columns(if is_wide { 2 } else { 1 });
+                            tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
+                        }
+                        for &spacer_id in spacer_slots.iter() {
+                            if let Some(n) = tree.get_node_mut(spacer_id) {
+                                n.get_mut_style().get_mut_layout().set_display(if is_wide {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                });
+                                tree.mark_dirty(spacer_id, dirty_l | DIRTY_PAINT);
+                            }
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, bp_scope);
+            },
+            (),
+        );
         root
     }
 }

@@ -7549,3 +7549,137 @@ fn app_shell_fullscreen_exit_immediately_restores_pc_and_mobile_chrome() {
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(chrome_counts(&app, sidebar_ref.get()), (true, false, true));
 }
+
+#[test]
+fn doc_pager_pc_50_50_split_single_slot_and_compact_height() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let active_route: Signal<String> = Signal::new("/guide/mid".to_string());
+    let prev_link: EuvDocPagerLink = EuvDocPagerLink::new(
+        "/guide/start".to_string(),
+        "Getting Started".to_string(),
+        "Guide".to_string(),
+    );
+    let next_link: EuvDocPagerLink = EuvDocPagerLink::new(
+        "/guide/architecture-deep-dive".to_string(),
+        "Architecture Deep Dive & Multi-Backend Rendering Pipeline".to_string(),
+        "Guide".to_string(),
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1200, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let both_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let prev_only_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let next_only_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let both_c: Rc<Cell<NodeId>> = Rc::clone(&both_ref);
+    let prev_c: Rc<Cell<NodeId>> = Rc::clone(&prev_only_ref);
+    let next_c: Rc<Cell<NodeId>> = Rc::clone(&next_only_ref);
+    let _: NodeId = app.mount(move || {
+        let both_node: NodeId = EuvDocPager::new(
+            Some(prev_link.clone()),
+            Some(next_link.clone()),
+            active_route,
+            tokens,
+        )
+        .prev_label("上一页")
+        .next_label("下一页")
+        .mount();
+        let prev_only_node: NodeId =
+            EuvDocPager::new(Some(prev_link.clone()), None, active_route, tokens)
+                .prev_label("上一页")
+                .mount();
+        let next_only_node: NodeId =
+            EuvDocPager::new(None, Some(next_link.clone()), active_route, tokens)
+                .next_label("下一页")
+                .mount();
+        both_c.set(both_node);
+        prev_c.set(prev_only_node);
+        next_c.set(next_only_node);
+        view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(20.0)
+                    gap: 16.0
+                }
+                { both_node }
+                { prev_only_node }
+                { next_only_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    fn measure_children(a: &App, parent: NodeId) -> (Rect, Vec<Rect>) {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let pb: Rect = tree.node_screen_bounds(parent).unwrap_or_default();
+                let kids: Vec<Rect> = tree
+                    .children_vec(parent)
+                    .into_iter()
+                    .filter(|&cid: &NodeId| tree.is_node_visible(cid))
+                    .map(|cid: NodeId| tree.node_screen_bounds(cid).unwrap_or_default())
+                    .collect();
+                (pb, kids)
+            },
+            (Rect::default(), Vec::new()),
+        )
+    }
+    let (both_rect, both_kids): (Rect, Vec<Rect>) = measure_children(&app, both_ref.get());
+    assert_eq!(both_kids.len(), 2);
+    let expected_half_w: f32 = (both_rect.get_width() - SPACE_MD) * 0.5;
+    assert!(
+        (both_kids[0].get_width() - expected_half_w).abs() <= 2.0,
+        "prev width {:.1} != expected 50% {:.1}",
+        both_kids[0].get_width(),
+        expected_half_w
+    );
+    assert!(
+        (both_kids[1].get_width() - expected_half_w).abs() <= 2.0,
+        "next width {:.1} != expected 50% {:.1}",
+        both_kids[1].get_width(),
+        expected_half_w
+    );
+    assert!((both_kids[0].get_y() - both_kids[1].get_y()).abs() <= 1.0);
+    assert!(both_kids[1].get_x() > both_kids[0].get_x() + both_kids[0].get_width());
+    for card_r in both_kids.iter() {
+        assert!(
+            card_r.get_height() >= 40.0 && card_r.get_height() <= 68.0,
+            "pager card height {:.1} outside compact range [40, 68]",
+            card_r.get_height()
+        );
+    }
+    let (prev_only_rect, prev_only_kids): (Rect, Vec<Rect>) =
+        measure_children(&app, prev_only_ref.get());
+    assert_eq!(prev_only_kids.len(), 2);
+    assert!(
+        (prev_only_kids[0].get_width() - expected_half_w).abs() <= 2.0,
+        "single prev button stretched to {:.1} instead of 50% {:.1}",
+        prev_only_kids[0].get_width(),
+        expected_half_w
+    );
+    assert!(prev_only_kids[0].get_width() < prev_only_rect.get_width() * 0.55);
+    let (next_only_rect, next_only_kids): (Rect, Vec<Rect>) =
+        measure_children(&app, next_only_ref.get());
+    assert_eq!(next_only_kids.len(), 2);
+    assert!(
+        (next_only_kids[1].get_width() - expected_half_w).abs() <= 2.0,
+        "single next button stretched to {:.1} instead of 50% {:.1}",
+        next_only_kids[1].get_width(),
+        expected_half_w
+    );
+    assert!(
+        next_only_kids[1].get_x() >= next_only_rect.get_x() + next_only_rect.get_width() * 0.48
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (mob_rect, mob_kids): (Rect, Vec<Rect>) = measure_children(&app, both_ref.get());
+    assert_eq!(mob_kids.len(), 2);
+    assert!(mob_kids[1].get_y() > mob_kids[0].get_y() + mob_kids[0].get_height());
+    assert!((mob_kids[0].get_width() - mob_rect.get_width()).abs() <= 2.0);
+    assert!((mob_kids[1].get_width() - mob_rect.get_width()).abs() <= 2.0);
+}
