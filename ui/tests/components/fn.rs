@@ -5787,14 +5787,12 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
         let (cell_count, ellipsis_count): (usize, usize) = a.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut scroll_id_opt: Option<NodeId> = None;
-                if let Some(root_n) = tree.get_node(table_root) {
-                    for &cid in root_n.get_children().iter() {
-                        if let Some(cn) = tree.get_node(cid)
-                            && matches!(cn.get_kind(), NodeKind::ScrollView)
-                        {
-                            scroll_id_opt = Some(cid);
-                            break;
-                        }
+                for cid in tree.children_iter(table_root) {
+                    if let Some(cn) = tree.get_node(cid)
+                        && matches!(cn.get_kind(), NodeKind::ScrollView)
+                    {
+                        scroll_id_opt = Some(cid);
+                        break;
                     }
                 }
                 let scroll_id: NodeId = scroll_id_opt.expect("table must contain body ScrollView");
@@ -5812,9 +5810,7 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
                                 ellipsized += 1;
                             }
                         }
-                        for &kid in node.get_children().iter() {
-                            stack.push(kid);
-                        }
+                        stack.extend(tree.children_iter(nid));
                     }
                 }
                 (cells, ellipsized)
@@ -5827,14 +5823,12 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
     fn find_table_body_scroll(a: &App, table_root: NodeId) -> (NodeId, Rect) {
         a.get_scene().with_read(
             |tree: &SceneTree| {
-                if let Some(root_n) = tree.get_node(table_root) {
-                    for &cid in root_n.get_children().iter() {
-                        if let Some(cn) = tree.get_node(cid)
-                            && matches!(cn.get_kind(), NodeKind::ScrollView)
-                        {
-                            let b: Rect = tree.node_screen_bounds(cid).unwrap_or_default();
-                            return (cid, b);
-                        }
+                for cid in tree.children_iter(table_root) {
+                    if let Some(cn) = tree.get_node(cid)
+                        && matches!(cn.get_kind(), NodeKind::ScrollView)
+                    {
+                        let b: Rect = tree.node_screen_bounds(cid).unwrap_or_default();
+                        return (cid, b);
                     }
                 }
                 (NodeId::default(), Rect::default())
@@ -5905,7 +5899,7 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
                                     if let Some(sb) = tree.node_screen_bounds(cur) {
                                         fs_sv = Some((cur, sb));
                                     }
-                                    let mut sv_stack: Vec<NodeId> = cn.get_children().clone();
+                                    let mut sv_stack: Vec<NodeId> = tree.children_vec(cur);
                                     while let Some(sn) = sv_stack.pop() {
                                         if let Some(tn) = tree.get_node(sn) {
                                             if matches!(tn.get_kind(), NodeKind::Text(_))
@@ -5914,12 +5908,11 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
                                             {
                                                 ellip += 1;
                                             }
-                                            sv_stack
-                                                .extend_from_slice(tn.get_children().as_slice());
+                                            sv_stack.extend(tree.children_iter(sn));
                                         }
                                     }
                                 }
-                                stack.extend_from_slice(cn.get_children().as_slice());
+                                stack.extend(tree.children_iter(cur));
                             }
                         }
                     }
@@ -6078,12 +6071,12 @@ fn navigation_menu_active_highlight_uniform_spacing_and_sonner_no_double_gap() {
         Option<bool>,
     ) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let nav_n: &SceneNode = tree.get_node(nav_ref.get()).unwrap();
-            let row_id: NodeId = nav_n.get_children()[0];
-            let panel_id: NodeId = nav_n.get_children()[1];
-            let row_n: &SceneNode = tree.get_node(row_id).unwrap();
-            let t0: &SceneNode = tree.get_node(row_n.get_children()[0]).unwrap();
-            let t1: &SceneNode = tree.get_node(row_n.get_children()[1]).unwrap();
+            let nav_kids: Vec<NodeId> = tree.children_vec(nav_ref.get());
+            let row_id: NodeId = nav_kids[0];
+            let panel_id: NodeId = nav_kids[1];
+            let row_kids: Vec<NodeId> = tree.children_vec(row_id);
+            let t0: &SceneNode = tree.get_node(row_kids[0]).unwrap();
+            let t1: &SceneNode = tree.get_node(row_kids[1]).unwrap();
             (
                 tree.node_screen_bounds(row_id).unwrap_or_default(),
                 tree.node_screen_bounds(panel_id).unwrap_or_default(),
@@ -6184,16 +6177,18 @@ fn app_shell_topbar_reacts_to_theme_mode_and_design_scheme_switches() {
                     let mut bar_bg: Option<Color> = None;
                     let mut div_bg: Option<Color> = None;
                     let mut title_fg: Color = Color::rgba(0, 0, 0, 0);
-                    for n in tree.get_nodes().iter() {
+                    for (idx, n) in tree.get_nodes().iter().enumerate() {
                         if !n.get_alive() {
                             continue;
                         }
+                        let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
                         if n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
                             && n.style_ref().get_layout().get_display() == Display::Flex
-                            && n.get_children().len() == 2
+                            && tree.child_count(nid) == 2
                         {
-                            let c0: NodeId = n.get_children()[0];
-                            let c1: NodeId = n.get_children()[1];
+                            let kids: Vec<NodeId> = tree.children_vec(nid);
+                            let c0: NodeId = kids[0];
+                            let c1: NodeId = kids[1];
                             if let Some(bar_n) = tree.get_node(c0) {
                                 bar_bg = bar_n.style_ref().get_paint().background_color();
                             }
@@ -6209,7 +6204,7 @@ fn app_shell_topbar_reacts_to_theme_mode_and_design_scheme_switches() {
                                         title_fg = tn.style_ref().get_text().get_color();
                                         break;
                                     }
-                                    stack.extend_from_slice(tn.get_children().as_slice());
+                                    stack.extend(tree.children_iter(cur));
                                 }
                             }
                             break;
@@ -6303,15 +6298,16 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
                 let mut bot_disp: Display = Display::None;
                 let mut bot_pe: PointerEvents = PointerEvents::None;
                 let mut main_h: f32 = 0.0;
-                for n in tree.get_nodes().iter() {
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
                     if !n.get_alive() {
                         continue;
                     }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
                     let lay: LayoutStyle = n.style_ref().get_layout();
                     let paint: PaintStyle = n.style_ref().get_paint();
                     if !found_top
                         && lay.get_z_index() == Z_INDEX_CHROME
-                        && n.get_children().len() == 2
+                        && tree.child_count(nid) == 2
                     {
                         found_top = true;
                         top_disp = lay.get_display();

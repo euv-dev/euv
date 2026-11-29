@@ -102,10 +102,13 @@ fn scroll_and_click_label(app: &mut App, label: &str) -> FrameStats {
 fn open_nav_and_click(app: &mut App, label: &str) -> FrameStats {
     let topbar_hidden: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for n in tree.get_nodes().iter() {
-                if n.get_alive()
-                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
-                    && n.get_children().len() == 2
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                    && tree.child_count(nid) == 2
                 {
                     return n.style_ref().get_layout().get_display() == Display::None
                         || n.style_ref().get_paint().get_pointer_events() == PointerEvents::None;
@@ -2575,12 +2578,13 @@ fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing()
                             tab_row_b = tree.node_screen_bounds(row_id).unwrap_or_default();
                             if let Some(nav_id) =
                                 tree.get_node(row_id).and_then(SceneNode::parent_id)
-                                && let Some(nav_n) = tree.get_node(nav_id)
-                                && nav_n.get_children().len() >= 2
                             {
-                                let pid: NodeId = nav_n.get_children()[1];
-                                if tree.is_node_visible(pid) {
-                                    panel_b = tree.node_screen_bounds(pid);
+                                let nav_kids: Vec<NodeId> = tree.children_vec(nav_id);
+                                if nav_kids.len() >= 2 {
+                                    let pid: NodeId = nav_kids[1];
+                                    if tree.is_node_visible(pid) {
+                                        panel_b = tree.node_screen_bounds(pid);
+                                    }
                                 }
                             }
                         }
@@ -2689,16 +2693,18 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                 let mut div_bg: Option<Color> = None;
                 let mut title_fg: Color = Color::rgba(0, 0, 0, 0);
                 let mut btn_bg: Option<Color> = None;
-                for n in tree.get_nodes().iter() {
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
                     if !n.get_alive() {
                         continue;
                     }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
                     if n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
                         && n.style_ref().get_layout().get_display() == Display::Flex
-                        && n.get_children().len() == 2
+                        && tree.child_count(nid) == 2
                     {
-                        let bar_id: NodeId = n.get_children()[0];
-                        let div_id: NodeId = n.get_children()[1];
+                        let kids: Vec<NodeId> = tree.children_vec(nid);
+                        let bar_id: NodeId = kids[0];
+                        let div_id: NodeId = kids[1];
                         if let Some(bar_n) = tree.get_node(bar_id) {
                             bar_bg = bar_n.style_ref().get_paint().background_color();
                         }
@@ -2719,7 +2725,7 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                                 {
                                     btn_bg = tn.style_ref().get_paint().background_color();
                                 }
-                                stack.extend_from_slice(tn.get_children().as_slice());
+                                stack.extend(tree.children_iter(cur));
                             }
                         }
                     }
@@ -2777,7 +2783,7 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                     let paint: PaintStyle = n.style_ref().get_paint();
                     if !found_top
                         && lay.get_z_index() == Z_INDEX_CHROME
-                        && n.get_children().len() == 2
+                        && tree.child_count(nid) == 2
                     {
                         found_top = true;
                         top_disp = lay.get_display();

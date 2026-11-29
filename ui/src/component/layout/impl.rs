@@ -347,17 +347,14 @@ impl EuvAppShell {
     fn mark_descendant_canvases_dirty(tree: &mut SceneTree, root_id: NodeId) {
         let mut stack: Vec<NodeId> = vec![root_id];
         while let Some(nid) = stack.pop() {
-            let (is_canvas, children): (bool, Vec<NodeId>) = match tree.get_node(nid) {
-                Some(n) if n.get_alive() => (
-                    matches!(n.get_kind(), NodeKind::Canvas),
-                    n.get_children().clone(),
-                ),
+            let is_canvas: bool = match tree.get_node(nid) {
+                Some(n) if n.get_alive() => matches!(n.get_kind(), NodeKind::Canvas(_)),
                 _ => continue,
             };
+            stack.extend(tree.children_iter(nid));
             if is_canvas {
                 tree.mark_dirty(nid, DIRTY_PAINT);
             }
-            stack.extend(children);
         }
     }
 
@@ -377,14 +374,10 @@ impl EuvAppShell {
     ) {
         let needs_hook: bool = scene.with_read(
             |tree: &SceneTree| {
-                let kids: &[NodeId] = tree
-                    .get_node(outlet_host)
-                    .map(|n: &SceneNode| n.get_children().as_slice())
-                    .unwrap_or(&[]);
                 let Ok(list) = hooked.try_borrow() else {
                     return false;
                 };
-                kids.iter().any(|&kid: &NodeId| {
+                tree.children_iter(outlet_host).any(|kid: NodeId| {
                     !list.contains(&kid)
                         && tree.get_node(kid).is_some_and(|n: &SceneNode| {
                             matches!(n.get_kind(), NodeKind::ScrollView)
@@ -398,10 +391,7 @@ impl EuvAppShell {
         }
         scene.with_write(
             |tree: &mut SceneTree| {
-                let kids: Vec<NodeId> = tree
-                    .get_node(outlet_host)
-                    .map(|n: &SceneNode| n.get_children().clone())
-                    .unwrap_or_default();
+                let kids: Vec<NodeId> = tree.children_vec(outlet_host);
                 for kid in kids.into_iter() {
                     let already_hooked: bool = hooked
                         .try_borrow()
@@ -2472,11 +2462,7 @@ impl EuvAppShell {
                                 let active_scroll_seed: Option<(NodeId, f32)> = handle_route_scroll
                                     .with_read(
                                         |tree: &SceneTree| {
-                                            let kids: &[NodeId] = tree
-                                                .get_node(main_content)
-                                                .map(|n: &SceneNode| n.get_children().as_slice())
-                                                .unwrap_or(&[]);
-                                            for &kid in kids.iter() {
+                                            for kid in tree.children_iter(main_content) {
                                                 if let Some(kn) = tree.get_node(kid)
                                                     && kn.get_alive()
                                                     && matches!(kn.get_kind(), NodeKind::ScrollView)
