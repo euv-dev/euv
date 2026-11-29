@@ -637,3 +637,113 @@ impl ThemeTokens {
         style
     }
 }
+
+/// Contrast-safe foreground pairing helpers for `ThemePalette`.
+impl ThemePalette {
+    /// Returns a foreground guaranteed to reach `>= CONTRAST_MIN_TEXT` against `bg`, preferring palette text colors.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active palette.
+    /// - `Color` - Effective (opaque) background color.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Readable foreground color.
+    #[must_use]
+    pub fn readable_foreground_on(&self, bg: Color) -> Color {
+        self.readable_foreground_with(self.get_foreground(), bg)
+    }
+
+    /// Returns `preferred` when it reaches `>= CONTRAST_MIN_TEXT` against `bg`, otherwise the most readable fallback.
+    ///
+    /// Fallback order: palette `foreground`, palette `background`, then pure black / white (one of which always
+    /// exceeds `4.58:1` against any opaque color).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active palette.
+    /// - `Color` - Preferred semantic foreground.
+    /// - `Color` - Effective (opaque) background color.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Readable foreground color.
+    #[must_use]
+    pub fn readable_foreground_with(&self, preferred: Color, bg: Color) -> Color {
+        if contrast_ratio(preferred, bg) >= CONTRAST_MIN_TEXT {
+            return preferred;
+        }
+        let candidates: [Color; 2] = [self.get_foreground(), self.get_background()];
+        if let Some(found) = candidates
+            .into_iter()
+            .find(|&candidate: &Color| contrast_ratio(candidate, bg) >= CONTRAST_MIN_TEXT)
+        {
+            return found;
+        }
+        if contrast_ratio(COLOR_WHITE, bg) >= contrast_ratio(COLOR_BLACK, bg) {
+            COLOR_WHITE
+        } else {
+            COLOR_BLACK
+        }
+    }
+
+    /// Resolves paired `(bg, fg, border)` colors for `role` with a guaranteed-readable foreground.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active palette.
+    /// - `SurfaceRole` - Semantic surface role.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Contrast-safe surface color triple.
+    #[must_use]
+    pub fn surface(&self, role: SurfaceRole) -> SurfaceColors {
+        let (bg, preferred, border): (Color, Color, Color) = match role {
+            SurfaceRole::Background => (
+                self.get_background(),
+                self.get_foreground(),
+                self.get_border(),
+            ),
+            SurfaceRole::Card => (
+                self.get_card(),
+                self.get_card_foreground(),
+                self.get_border(),
+            ),
+            SurfaceRole::Primary => (
+                self.get_primary(),
+                self.get_primary_foreground(),
+                self.get_primary(),
+            ),
+            SurfaceRole::Secondary => (
+                self.get_secondary(),
+                self.get_secondary_foreground(),
+                self.get_border(),
+            ),
+            SurfaceRole::Muted => (self.get_muted(), self.get_foreground(), self.get_border()),
+            SurfaceRole::Accent => (self.get_accent(), self.get_foreground(), self.get_border()),
+            SurfaceRole::Destructive => (
+                self.get_destructive(),
+                self.get_destructive_foreground(),
+                self.get_destructive(),
+            ),
+            SurfaceRole::Success => (
+                self.get_success(),
+                self.get_success_foreground(),
+                self.get_success(),
+            ),
+            SurfaceRole::Warning => (
+                self.get_warning(),
+                self.get_warning_foreground(),
+                self.get_warning(),
+            ),
+        };
+        let opaque_bg: Color = blend_over(bg, self.get_background());
+        SurfaceColors::new(
+            bg,
+            self.readable_foreground_with(preferred, opaque_bg),
+            border,
+        )
+    }
+}

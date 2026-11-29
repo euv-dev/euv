@@ -69,3 +69,9 @@ pub(crate) const THEME_PALETTE_LUT: [ThemePalette; 34] = ThemeTokens::build_pale
 /// Canonical default UI geometry `[radius_sm, radius_md, radius_lg, radius_xl, control_sm, control_md, control_lg]`
 /// shared by every `DesignScheme`: schemes differ only in color palettes, so theme switches never touch layout or radii.
 pub const THEME_CANONICAL_GEOMETRY_METRICS: [f32; 7] = [4.0, 6.0, 8.0, 12.0, 30.0, 36.0, 44.0];
+
+/// Minimum WCAG 2.1 contrast ratio for normal body / label text.
+pub const CONTRAST_MIN_TEXT: f32 = 4.5;
+
+/// Minimum WCAG 2.1 contrast ratio for muted, large, or non-text UI elements.
+pub const CONTRAST_MIN_MUTED: f32 = 3.0;
