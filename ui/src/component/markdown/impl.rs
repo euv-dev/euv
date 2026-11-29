@@ -2549,49 +2549,58 @@ impl EuvMarkdownTable {
             EuvMarkdownAlign::Right => (TextAlign::Right, JustifyContent::End),
         }
     }
-    /// Mounts the complete GFM aligned table directly into an already-borrowed `SceneTree`.
+    /// Builds the dynamically sized unclipped Markdown table grid directly inside `tree`.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Table component reference.
-    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `&mut SceneTree` - Mutable retained scene tree.
+    /// - `(&[String], &[EuvMarkdownAlign], &[Vec<String>])` - Tuple of `(headers, alignments, rows)`.
+    /// - `(&[f32], f32)` - Tuple of `(col_widths, total_w)` in logical pixels.
+    /// - `ThemeTokens` - Active design tokens.
+    /// - `bool` - Whether table cell text is selectable.
+    /// - `Option<&MarkdownStrCallback>` - Optional link click callback for cell links.
     ///
     /// # Returns
     ///
-    /// - `NodeId` - Mounted table scroll container handle.
-    pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree) -> NodeId {
-        let tokens: ThemeTokens = self.get_tokens();
+    /// - `NodeId` - Mounted inner table column node handle.
+    fn mount_table_grid_in_tree(
+        tree: &mut SceneTree,
+        table_data: (&[String], &[EuvMarkdownAlign], &[Vec<String>]),
+        layout_spec: (&[f32], f32),
+        tokens: ThemeTokens,
+        is_selectable: bool,
+        on_link: Option<&MarkdownStrCallback>,
+    ) -> NodeId {
+        let (headers, alignments, rows): (&[String], &[EuvMarkdownAlign], &[Vec<String>]) =
+            table_data;
+        let (col_widths, total_w): (&[f32], f32) = layout_spec;
         let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
-        let Self {
-            headers,
-            alignments,
-            rows,
-            selectable,
-            on_link,
-            ..
-        } = self;
-        let is_selectable: bool = selectable.unwrap_or(true);
-        let col_count: usize = headers.len().max(1);
-        let min_table_w: f32 = (col_count as f32) * MD_TABLE_COL_MIN_WIDTH;
-        let mut base_cell_st: Style = Style::default();
-        base_cell_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_flex_grow(1.0)
-            .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(MD_TABLE_COL_MIN_WIDTH))
-            .set_padding(Edges::symmetric(SPACE_SM, SPACE_SM))
-            .set_overflow(Overflow::Hidden);
+        let col_count: usize = col_widths.len();
+        let safe_total_w: f32 = total_w.max(1.0);
+        let mut cell_styles: Vec<Style> = Vec::with_capacity(col_count);
+        for &cw in col_widths.iter() {
+            let pct: f32 = (cw / safe_total_w) * 100.0;
+            let mut st: Style = Style::default();
+            st.get_mut_layout()
+                .set_flex_direction(FlexDirection::Row)
+                .set_width(Length::Percent(pct))
+                .set_min_width(Length::Px(cw))
+                .set_flex_shrink(0.0)
+                .set_align_items(AlignItems::Center)
+                .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                .set_overflow(Overflow::Hidden);
+            cell_styles.push(st);
+        }
         let mut base_cell_txt_st: Style = Style::default().selectable(is_selectable);
         base_cell_txt_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0));
         base_cell_txt_st
             .get_mut_text()
-            .set_font_size(13.0)
-            .set_color(p.get_foreground());
+            .set_font_size(MD_TABLE_BODY_FONT_SIZE)
+            .set_color(p.get_foreground())
+            .set_overflow(TextOverflow::Wrap);
         let mut row_wrap_col_st: Style = Style::default();
         row_wrap_col_st
             .get_mut_layout()
@@ -2609,25 +2618,15 @@ impl EuvMarkdownTable {
         base_data_row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Percent(100.0));
+            .set_width(Length::Percent(100.0))
+            .set_align_items(AlignItems::Stretch);
         let even_bg: Color = p.get_card();
         let odd_bg: Color = p.get_muted().with_alpha(96);
-        let mut table_scroll_st: Style = Style::default();
-        table_scroll_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Column)
-            .set_align_items(AlignItems::Start)
-            .set_width(Length::Percent(100.0));
-        table_scroll_st
-            .get_mut_paint()
-            .set_border(Border::new(1.0, p.get_border()))
-            .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)));
-        let scroll_id: NodeId = tree.create_scroll_view(table_scroll_st);
         let mut inner_col_st: Style = Style::default().selectable(is_selectable);
         inner_col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
-            .set_min_width(Length::Px(min_table_w))
+            .set_min_width(Length::Px(safe_total_w))
             .set_width(Length::Percent(100.0))
             .set_flex_shrink(0.0);
         let inner_col: NodeId = tree.create_view(inner_col_st);
@@ -2635,7 +2634,8 @@ impl EuvMarkdownTable {
         head_row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Percent(100.0));
+            .set_width(Length::Percent(100.0))
+            .set_align_items(AlignItems::Stretch);
         head_row_st
             .get_mut_paint()
             .set_background(Some(eva.get_header_bg()));
@@ -2646,27 +2646,29 @@ impl EuvMarkdownTable {
             .set_width(Length::Percent(100.0));
         base_hdr_txt_st
             .get_mut_text()
-            .set_font_size(12.5)
+            .set_font_size(MD_TABLE_HEADER_FONT_SIZE)
             .set_weight(FontWeight::Bold)
-            .set_color(p.get_foreground());
+            .set_color(p.get_foreground())
+            .set_overflow(TextOverflow::Wrap);
         let mut cell_buf: Vec<NodeId> = Vec::with_capacity(col_count);
-        for (ci, header) in headers.iter().enumerate() {
+        for (ci, &cell_style) in cell_styles.iter().enumerate() {
+            let header: &str = headers.get(ci).map(String::as_str).unwrap_or("");
             let (hdr_align, hdr_justify): (TextAlign, JustifyContent) =
                 Self::align_pair(alignments, ci);
-            let mut h_cell_st: Style = base_cell_st;
+            let mut h_cell_st: Style = cell_style;
             h_cell_st.get_mut_layout().set_justify_content(hdr_justify);
             let h_cell: NodeId = tree.create_view(h_cell_st);
             if !has_inline_markdown_trigger(header) {
                 let mut hdr_txt_st: Style = base_hdr_txt_st;
                 hdr_txt_st.get_mut_text().set_align(hdr_align);
-                let h_txt: NodeId = tree.create_text(header.clone(), hdr_txt_st);
+                let h_txt: NodeId = tree.create_text(header.to_string(), hdr_txt_st);
                 tree.append_child(h_cell, h_txt);
             } else {
                 let h_inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(header);
                 let mut para: EuvMarkdownParagraph =
                     EuvMarkdownParagraph::new(h_inlines, tokens).selectable(is_selectable);
-                if let Some(cb) = on_link.clone() {
-                    para.set_on_link(Some(cb));
+                if let Some(cb) = on_link {
+                    para.set_on_link(Some(Rc::clone(cb)));
                 }
                 let h_node: NodeId = para.mount_in_tree(tree);
                 tree.append_child(h_cell, h_node);
@@ -2680,11 +2682,11 @@ impl EuvMarkdownTable {
         table_children.push(head_row);
         for (ri, r) in rows.iter().enumerate() {
             cell_buf.clear();
-            for ci in 0..col_count {
+            for (ci, &cell_style) in cell_styles.iter().enumerate() {
                 let cell_val: &str = r.get(ci).map(String::as_str).unwrap_or("");
                 let (cell_align, cell_justify): (TextAlign, JustifyContent) =
                     Self::align_pair(alignments, ci);
-                let mut c_st: Style = base_cell_st;
+                let mut c_st: Style = cell_style;
                 c_st.get_mut_layout().set_justify_content(cell_justify);
                 let cell_id: NodeId = tree.create_view(c_st);
                 if !has_inline_markdown_trigger(cell_val) {
@@ -2718,8 +2720,8 @@ impl EuvMarkdownTable {
                     } else {
                         let mut para: EuvMarkdownParagraph =
                             EuvMarkdownParagraph::new(inlines, tokens).selectable(is_selectable);
-                        if let Some(cb) = on_link.clone() {
-                            para.set_on_link(Some(cb));
+                        if let Some(cb) = on_link {
+                            para.set_on_link(Some(Rc::clone(cb)));
                         }
                         let cell_node: NodeId = para.mount_in_tree(tree);
                         tree.append_child(cell_id, cell_node);
@@ -2741,8 +2743,465 @@ impl EuvMarkdownTable {
             table_children.push(wrap_col);
         }
         tree.append_children(inner_col, &table_children);
+        inner_col
+    }
+
+    /// Mounts the full-viewport 2D scrollable fullscreen modal card for `EuvMarkdownTable` on demand.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Active build context.
+    /// - `ThemeTokens` - Fallback design tokens resolved against live ambient theme.
+    /// - `(&[String], &[EuvMarkdownAlign], &[Vec<String>])` - Tuple of `(headers, alignments, rows)`.
+    /// - `(&[f32], f32)` - Tuple of `(col_widths, total_w)` in logical pixels.
+    /// - `(bool, Signal<bool>)` - Tuple of `(is_selectable, fs_open)`.
+    /// - `Option<&MarkdownStrCallback>` - Optional link click callback.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted fullscreen modal card root handle.
+    fn mount_fullscreen_modal_card(
+        ctx: &Context,
+        tokens: ThemeTokens,
+        table_data: (&[String], &[EuvMarkdownAlign], &[Vec<String>]),
+        layout_spec: (&[f32], f32),
+        opts: (bool, Signal<bool>),
+        on_link: Option<&MarkdownStrCallback>,
+    ) -> NodeId {
+        let (_, _, rows): (&[String], &[EuvMarkdownAlign], &[Vec<String>]) = table_data;
+        let (col_widths, _): (&[f32], f32) = layout_spec;
+        let (is_selectable, fs_open): (bool, Signal<bool>) = opts;
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_p: ThemePalette = live_tok.get_palette();
+        let live_g: ThemeGeometry = live_tok.get_geometry();
+        let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+        let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+        let summary_text: String = format!(
+            "{MD_TABLE_HEADER_TITLE} · {} cols × {} rows",
+            col_widths.len(),
+            rows.len()
+        );
+        let grid_node: NodeId = ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                Self::mount_table_grid_in_tree(
+                    tree,
+                    table_data,
+                    layout_spec,
+                    live_tok,
+                    is_selectable,
+                    on_link,
+                )
+            },
+            NodeId::default(),
+        );
+        let on_close_click = move |_: &UiEvent| {
+            let _: bool = fs_open.set_if_changed(false);
+        };
+        let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            draw_euv_icon(EuvIconName::Close, bounds, dl, cur_p.get_foreground());
+        };
+        let mut top_bar_node: NodeId = NodeId::default();
+        let mut body_scroll_node: NodeId = NodeId::default();
+        let card: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    margin: Edges::all(0.0)
+                    padding: Edges::all(0.0)
+                    background: live_p.get_card()
+                    radius: 0.0
+                    overflow: Overflow::Hidden
+                    stop_scroll_propagation: true
+                    stop_event_propagation: true
+                }
+                row {
+                    node_ref: top_bar_node
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::new(
+                            SPACE_SM + init_safe.get_top(),
+                            SPACE_MD + init_safe.get_right(),
+                            SPACE_SM,
+                            SPACE_MD + init_safe.get_left()
+                        )
+                        justify: JustifyContent::SpaceBetween
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                        background: live_eva.get_header_bg()
+                    }
+                    text {
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: live_p.get_foreground()
+                            text_overflow: TextOverflow::Ellipsis
+                        }
+                        { summary_text }
+                    }
+                    row {
+                        style: {
+                            width: Length::Px(28.0)
+                            height: Length::Px(28.0)
+                            flex_shrink: 0.0
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            background: live_p.get_card()
+                            border: (live_g.get_border_width(), live_p.get_border())
+                            radius: live_g.get_radius_sm()
+                            cursor: CursorIcon::Pointer
+                        }
+                        role: A11yRole::Button
+                        a11y_label: CODE_BTN_CLOSE.to_string()
+                        on_click: on_close_click
+                        canvas {
+                            style: {
+                                width: Length::Px(14.0)
+                                height: Length::Px(14.0)
+                            }
+                            painter: paint_close_icon
+                        }
+                    }
+                }
+                view {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(1.0)
+                        background: live_p.get_border()
+                    }
+                }
+                scroll {
+                    node_ref: body_scroll_node
+                    style: {
+                        Style::default().column()
+                        flex_grow: 1.0
+                        flex_shrink: 1.0
+                        min_height: Length::Px(0.0)
+                        width: Length::Percent(100.0)
+                        align: AlignItems::Start
+                        padding: Edges::new(
+                            SPACE_MD,
+                            SPACE_MD + init_safe.get_right(),
+                            SPACE_MD + init_safe.get_bottom(),
+                            SPACE_MD + init_safe.get_left()
+                        )
+                        stop_scroll_propagation: true
+                    }
+                    { grid_node }
+                }
+            }
+        };
+        let handle_safe: SceneHandle = ctx.get_scene().clone();
+        let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let safe: SafeAreaInsets = safe_sig.get();
+                handle_safe.with_write(
+                    |tree: &mut SceneTree| {
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        if let Some(n) = tree.get_node_mut(top_bar_node) {
+                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
+                                SPACE_SM + safe.get_top(),
+                                SPACE_MD + safe.get_right(),
+                                SPACE_SM,
+                                SPACE_MD + safe.get_left(),
+                            ));
+                            tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(body_scroll_node) {
+                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
+                                SPACE_MD,
+                                SPACE_MD + safe.get_right(),
+                                SPACE_MD + safe.get_bottom(),
+                                SPACE_MD + safe.get_left(),
+                            ));
+                            tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(card, safe_scope);
+            },
+            (),
+        );
+        card
+    }
+
+    /// Mounts the complete GFM aligned table with dynamic unclipped columns, 2D scrolling, and a lazy fullscreen modal directly into an already-borrowed `SceneTree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Table component reference.
+    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `&Context` - Active build context for fullscreen modal mounting.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted table container handle.
+    pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree, ctx: &Context) -> NodeId {
+        let tokens: ThemeTokens = self.get_tokens();
+        let p: ThemePalette = tokens.get_palette();
+        let g: ThemeGeometry = tokens.get_geometry();
+        let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
+        let Self {
+            headers,
+            alignments,
+            rows,
+            selectable,
+            on_link,
+            ..
+        } = self;
+        let is_selectable: bool = selectable.unwrap_or(true);
+        let (col_widths, total_w): (Vec<f32>, f32) =
+            compute_markdown_table_column_widths(headers, rows);
+        let summary_text: String = format!(
+            "{MD_TABLE_HEADER_TITLE} · {} cols × {} rows",
+            col_widths.len(),
+            rows.len()
+        );
+        let radius_md: CornerRadius = CornerRadius::all(g.get_radius_md().max(0.0));
+        let radius_sm: CornerRadius = CornerRadius::all(g.get_radius_sm().max(0.0));
+        let mut root_st: Style = Style::default();
+        root_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Percent(100.0))
+            .set_overflow(Overflow::Hidden);
+        root_st
+            .get_mut_paint()
+            .set_background(Some(p.get_card()))
+            .set_border(Border::new(1.0, p.get_border()))
+            .set_radius(radius_md);
+        let root: NodeId = tree.create_view(root_st);
+        let mut toolbar_st: Style = Style::default().selectable(false);
+        toolbar_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_width(Length::Percent(100.0))
+            .set_padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            .set_justify_content(JustifyContent::SpaceBetween)
+            .set_align_items(AlignItems::Center)
+            .set_row_gap(SPACE_SM)
+            .set_column_gap(SPACE_SM);
+        toolbar_st
+            .get_mut_paint()
+            .set_background(Some(eva.get_header_bg()));
+        let toolbar_row: NodeId = tree.create_view(toolbar_st);
+        let mut title_st: Style = Style::default();
+        title_st
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Px(0.0));
+        title_st
+            .get_mut_text()
+            .set_font_size(11.5)
+            .set_weight(FontWeight::SemiBold)
+            .set_color(p.get_muted_foreground())
+            .set_overflow(TextOverflow::Ellipsis);
+        let title_node: NodeId = tree.create_text(summary_text, title_st);
+        let mut fs_btn_st: Style = Style::default();
+        fs_btn_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_width(Length::Px(26.0))
+            .set_height(Length::Px(26.0))
+            .set_flex_shrink(0.0)
+            .set_justify_content(JustifyContent::Center)
+            .set_align_items(AlignItems::Center);
+        fs_btn_st
+            .get_mut_paint()
+            .set_background(Some(p.get_card()))
+            .set_border(Border::new(1.0, p.get_border()))
+            .set_radius(radius_sm)
+            .set_cursor(CursorIcon::Pointer);
+        let fs_btn: NodeId = tree.create_view(fs_btn_st);
+        let mut icon_st: Style = Style::default();
+        icon_st
+            .get_mut_layout()
+            .set_width(Length::Px(13.0))
+            .set_height(Length::Px(13.0));
+        let paint_fs_icon: CanvasDrawCallback =
+            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
+                let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                draw_euv_icon(EuvIconName::Maximize, bounds, dl, cur_p.get_foreground());
+            }));
+        let fs_icon: NodeId = tree.create_canvas(icon_st, paint_fs_icon);
+        tree.append_child(fs_btn, fs_icon);
+        tree.append_children(toolbar_row, &[title_node, fs_btn]);
+        let mut div_st: Style = Style::default();
+        div_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_height(Length::Px(1.0));
+        div_st.get_mut_paint().set_background(Some(p.get_border()));
+        let div_node: NodeId = tree.create_view(div_st);
+        let mut table_scroll_st: Style = Style::default();
+        table_scroll_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_align_items(AlignItems::Start)
+            .set_width(Length::Percent(100.0))
+            .set_max_height(Length::Px(MD_TABLE_INLINE_MAX_HEIGHT));
+        let scroll_id: NodeId = tree.create_scroll_view(table_scroll_st);
+        let inner_col: NodeId = Self::mount_table_grid_in_tree(
+            tree,
+            (headers, alignments, rows),
+            (&col_widths, total_w),
+            tokens,
+            is_selectable,
+            on_link.as_ref(),
+        );
         tree.append_child(scroll_id, inner_col);
-        scroll_id
+        let mut portal_st: Style = Style::default();
+        portal_st
+            .get_mut_layout()
+            .set_display(Display::None)
+            .set_flex_direction(FlexDirection::Column)
+            .set_position(Position::Fixed)
+            .set_top(Some(0.0))
+            .set_right(Some(0.0))
+            .set_bottom(Some(0.0))
+            .set_left(Some(0.0))
+            .set_width(Length::Percent(100.0))
+            .set_height(Length::Percent(100.0))
+            .set_padding(Edges::all(0.0))
+            .set_margin(Edges::all(0.0))
+            .set_justify_content(JustifyContent::Start)
+            .set_align_items(AlignItems::Stretch)
+            .set_overflow(Overflow::Hidden)
+            .set_z_index(Z_INDEX_FULLSCREEN);
+        portal_st
+            .get_mut_paint()
+            .set_background(Some(p.get_card()))
+            .set_border(Border::default())
+            .set_radius(CornerRadius::all(0.0))
+            .set_pointer_events(PointerEvents::None)
+            .set_stop_scroll_propagation(true)
+            .set_stop_event_propagation(true);
+        let fs_portal: NodeId = tree.create_portal(portal_st);
+        let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+        let headers_rc: Rc<[String]> = Rc::from(headers.as_slice());
+        let aligns_rc: Rc<[EuvMarkdownAlign]> = Rc::from(alignments.as_slice());
+        let rows_rc: Rc<[Vec<String>]> = Rc::from(rows.as_slice());
+        let widths_rc: Rc<[f32]> = Rc::from(col_widths.as_slice());
+        let on_link_rc: Option<MarkdownStrCallback> = on_link.clone();
+        let ctx_fs: Context = ctx.clone();
+        let on_open_fs: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            if let Some(sig) = fs_open_slot.get() {
+                let _: bool = sig.set_if_changed(true);
+                return;
+            }
+            let fs_open: Signal<bool> = Signal::new(true);
+            fs_open_slot.set(Some(fs_open));
+            let handle_ov: SceneHandle = ctx_fs.get_scene().clone();
+            let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+            let ctx_build: Context = ctx_fs.clone();
+            let headers_build: Rc<[String]> = Rc::clone(&headers_rc);
+            let aligns_build: Rc<[EuvMarkdownAlign]> = Rc::clone(&aligns_rc);
+            let rows_build: Rc<[Vec<String>]> = Rc::clone(&rows_rc);
+            let widths_build: Rc<[f32]> = Rc::clone(&widths_rc);
+            let link_build: Option<MarkdownStrCallback> = on_link_rc.clone();
+            let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                on_cleanup(move || {
+                    if fs_cleanup.replace(false) {
+                        exit_fullscreen();
+                    }
+                });
+                let _: Effect = EuvOverlayStack::bind_signal(
+                    fs_open,
+                    MD_TABLE_FULLSCREEN_OVERLAY_NAME,
+                    Z_INDEX_FULLSCREEN,
+                );
+                Effect::new(move || {
+                    let is_open: bool = fs_open.get();
+                    if is_open == prev_open.replace(is_open) {
+                        return;
+                    }
+                    if is_open {
+                        if !fs_acquired.replace(true) {
+                            enter_fullscreen();
+                        }
+                        let live_bg: Color = live_tokens_untracked(tokens).get_palette().get_card();
+                        let modal_card: NodeId = with_context(ctx_build.clone(), || {
+                            Self::mount_fullscreen_modal_card(
+                                &ctx_build,
+                                tokens,
+                                (&headers_build, &aligns_build, &rows_build),
+                                (&widths_build, total_w),
+                                (is_selectable, fs_open),
+                                link_build.as_ref(),
+                            )
+                        });
+                        handle_ov.with_write(
+                            |t: &mut SceneTree| {
+                                t.cancel_subtree_transitions(fs_portal);
+                                t.replace_children(fs_portal, vec![modal_card]);
+                                if let Some(n) = t.get_node_mut(fs_portal) {
+                                    let st: &mut Style = n.get_mut_style();
+                                    st.get_mut_layout().set_display(Display::Flex);
+                                    st.get_mut_paint()
+                                        .set_background(Some(live_bg))
+                                        .set_pointer_events(PointerEvents::Auto)
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
+                                }
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            },
+                            (),
+                        );
+                    } else {
+                        if fs_acquired.replace(false) {
+                            exit_fullscreen();
+                        }
+                        handle_ov.with_write(
+                            |t: &mut SceneTree| {
+                                t.cancel_subtree_transitions(fs_portal);
+                                t.replace_children(fs_portal, Vec::new());
+                                if let Some(n) = t.get_node_mut(fs_portal) {
+                                    let st: &mut Style = n.get_mut_style();
+                                    st.get_mut_layout().set_display(Display::None);
+                                    st.get_mut_paint()
+                                        .set_pointer_events(PointerEvents::None)
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
+                                }
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            },
+                            (),
+                        );
+                    }
+                })
+            });
+            ctx_fs.get_scene().with_write(
+                |t: &mut SceneTree| {
+                    t.attach_scope(root, ov_scope);
+                },
+                (),
+            );
+        }));
+        if let Some(node) = tree.get_node_mut(fs_btn) {
+            node.get_mut_handlers().set_on_click(Some(on_open_fs));
+            node.get_mut_interaction().set_focusable(true);
+            *node.get_mut_a11y() = Some(A11yProps::new(
+                A11yRole::Button,
+                CODE_BTN_FULLSCREEN.to_string(),
+            ));
+        }
+        tree.append_children(root, &[toolbar_row, div_node, scroll_id, fs_portal]);
+        root
     }
 }
 
@@ -2750,7 +3209,7 @@ impl EuvMarkdownTable {
 #[component]
 /// Inherent implementation of [`EuvMarkdownTable`].
 impl EuvMarkdownTable {
-    /// Renders a GFM aligned Markdown table with crisp hairline borders, rich cell inlines, horizontal scroll on narrow viewports, and zebra row tint.
+    /// Renders a GFM aligned Markdown table with crisp hairline borders, rich cell inlines, dynamic unclipped column widths, 2D scrolling, fullscreen modal, and zebra row tint.
     ///
     /// # Arguments
     ///
@@ -2762,7 +3221,7 @@ impl EuvMarkdownTable {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
-            |tree: &mut SceneTree| self.mount_in_tree(tree),
+            |tree: &mut SceneTree| self.mount_in_tree(tree, &ctx),
             NodeId::default(),
         )
     }
@@ -3554,7 +4013,7 @@ impl EuvMarkdown {
                                 if let Some(cb) = on_link.clone() {
                                     tbl.set_on_link(Some(cb));
                                 }
-                                tbl.mount_in_tree(tree)
+                                tbl.mount_in_tree(tree, &ctx)
                             }
                             EuvMarkdownBlock::Divider => {
                                 EuvMarkdownDivider::new(tokens).mount_in_tree(tree)

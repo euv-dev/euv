@@ -2806,3 +2806,122 @@ fn parse_list_line(raw: &str) -> Option<(bool, usize, EuvMarkdownListItem)> {
     }
     None
 }
+
+/// Estimates visible horizontal text width of a Markdown table cell in logical pixels without ellipsis truncation.
+///
+/// # Arguments
+///
+/// - `&str` - Raw Markdown cell or header content.
+/// - `f32` - Text font size in logical pixels.
+/// - `bool` - Whether the text uses bold weight.
+///
+/// # Returns
+///
+/// - `f32` - Estimated single-line display width in logical pixels.
+#[must_use]
+fn estimate_markdown_cell_width(raw: &str, font_size: f32, is_bold: bool) -> f32 {
+    let visible: String = if has_inline_markdown_trigger(raw) {
+        let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(raw);
+        let mut plain: String = String::with_capacity(raw.len());
+        for seg in inlines.into_iter() {
+            match seg {
+                EuvMarkdownInline::Text(s)
+                | EuvMarkdownInline::Bold(s)
+                | EuvMarkdownInline::Italic(s)
+                | EuvMarkdownInline::BoldItalic(s)
+                | EuvMarkdownInline::Strike(s)
+                | EuvMarkdownInline::Highlight(s)
+                | EuvMarkdownInline::Code(s)
+                | EuvMarkdownInline::Kbd(s)
+                | EuvMarkdownInline::Superscript(s)
+                | EuvMarkdownInline::Subscript(s)
+                | EuvMarkdownInline::Math(s) => plain.push_str(s.as_str()),
+                EuvMarkdownInline::Link { label, .. } => plain.push_str(label.as_str()),
+                EuvMarkdownInline::Image { alt, .. } => plain.push_str(alt.as_str()),
+                EuvMarkdownInline::FootnoteRef(id) => {
+                    plain.push('[');
+                    plain.push_str(id.as_str());
+                    plain.push(']');
+                }
+                EuvMarkdownInline::HardBreak => plain.push('\n'),
+            }
+        }
+        plain
+    } else {
+        raw.to_string()
+    };
+    let weight_scale: f32 = if is_bold { 1.08 } else { 1.0 };
+    let mut best_line_w: f32 = 0.0;
+    for line in visible.split('\n') {
+        let mut line_w: f32 = 0.0;
+        for ch in line.chars() {
+            let factor: f32 = if !ch.is_ascii() {
+                1.15
+            } else if matches!(
+                ch,
+                'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' | ' '
+            ) {
+                0.38
+            } else if ch.is_ascii_uppercase() || matches!(ch, 'w' | 'm' | '@' | '%' | '#' | '&') {
+                0.76
+            } else {
+                0.60
+            };
+            line_w += font_size * factor * weight_scale;
+        }
+        if line_w > best_line_w {
+            best_line_w = line_w;
+        }
+    }
+    best_line_w
+}
+
+/// Computes dynamic per-column widths and total natural table width for `EuvMarkdownTable`.
+///
+/// # Arguments
+///
+/// - `&[String]` - Table column header texts.
+/// - `&[Vec<String>]` - Table row cell matrix.
+///
+/// # Returns
+///
+/// - `(Vec<f32>, f32)` - Per-column widths in logical pixels and their sum.
+#[must_use]
+pub(crate) fn compute_markdown_table_column_widths(
+    headers: &[String],
+    rows: &[Vec<String>],
+) -> (Vec<f32>, f32) {
+    let mut col_count: usize = headers.len();
+    for row in rows.iter() {
+        if row.len() > col_count {
+            col_count = row.len();
+        }
+    }
+    if col_count == 0 {
+        return (Vec::new(), 0.0);
+    }
+    let mut widths: Vec<f32> = Vec::with_capacity(col_count);
+    let mut total: f32 = 0.0;
+    for ci in 0..col_count {
+        let mut max_text_w: f32 = headers
+            .get(ci)
+            .map(|h: &String| {
+                estimate_markdown_cell_width(h.as_str(), MD_TABLE_HEADER_FONT_SIZE, true)
+            })
+            .unwrap_or(0.0);
+        for row in rows.iter() {
+            if let Some(cell) = row.get(ci) {
+                let cell_w: f32 =
+                    estimate_markdown_cell_width(cell.as_str(), MD_TABLE_BODY_FONT_SIZE, false);
+                if cell_w > max_text_w {
+                    max_text_w = cell_w;
+                }
+            }
+        }
+        let col_w: f32 = (max_text_w + MD_TABLE_CELL_H_PAD_ALLOWANCE)
+            .clamp(MD_TABLE_COL_MIN_WIDTH, MD_TABLE_COL_MAX_WIDTH);
+        widths.push(col_w);
+        total += col_w;
+    }
+    (widths, total)
+}

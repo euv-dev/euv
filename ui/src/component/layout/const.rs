@@ -45,3 +45,18 @@ pub(crate) const SHELL_FPS_A11Y_LABEL: &str = "Live FPS";
 
 /// Minimum measured FPS threshold above which the HUD pill reports active frame rate instead of idle.
 pub(crate) const SHELL_FPS_ACTIVE_THRESHOLD: f32 = 0.05;
+
+/// Minimum vertical scroll offset in logical pixels before scrolling down auto-hides shell chrome.
+pub(crate) const SHELL_AUTO_HIDE_MIN_SCROLL_Y: f32 = 48.0;
+
+/// Downward vertical scroll hysteresis threshold in logical pixels required to auto-hide shell chrome.
+pub(crate) const SHELL_AUTO_HIDE_DOWN_THRESHOLD: f32 = 16.0;
+
+/// Upward vertical scroll hysteresis threshold in logical pixels required to reveal hidden shell chrome.
+pub(crate) const SHELL_AUTO_HIDE_UP_THRESHOLD: f32 = 12.0;
+
+/// Scroll offset threshold near the top of content in logical pixels where hidden chrome always reveals.
+pub(crate) const SHELL_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
+
+/// Duration in seconds for monotonic zero-overshoot chrome auto-hide and reveal animations.
+pub(crate) const SHELL_AUTO_HIDE_ANIM_SECS: f32 = 0.24;
