@@ -228,14 +228,9 @@ impl EuvDrawer {
             let h_up: SceneHandle = ctx.get_scene().clone();
             let da_up: Rc<Cell<bool>> = drag_active.clone();
             let sx_up: Rc<Cell<f32>> = drag_start_x.clone();
-            let dm_up: Rc<Cell<bool>> = drag_moved.clone();
-            let is_grabber_target: bool = target_node == grabber;
             ctx.on_pointer_up(target_node, move |ev: &UiEvent| {
                 if !da_up.replace(false) {
                     return;
-                }
-                if is_grabber_target {
-                    dm_up.set(false);
                 }
                 let dx: f32 = match ev.get_kind() {
                     UiEventKind::PointerUp(pt) => pt.get_x() - sx_up.get(),
@@ -299,6 +294,12 @@ impl EuvDrawer {
                 );
             });
         }
+        let scrim_down_moved: Rc<Cell<bool>> = drag_moved.clone();
+        ctx.on_pointer_down(scrim, move |ev: &UiEvent| {
+            if ev.get_target() == scrim {
+                scrim_down_moved.set(false);
+            }
+        });
         let click_moved: Rc<Cell<bool>> = drag_moved.clone();
         ctx.on_click(scrim, move |ev: &UiEvent| {
             if click_moved.replace(false) {
@@ -828,14 +829,9 @@ impl EuvSheet {
             let h_up: SceneHandle = ctx.get_scene().clone();
             let da_up: Rc<Cell<bool>> = drag_active.clone();
             let sy_up: Rc<Cell<f32>> = drag_start_y.clone();
-            let dm_up: Rc<Cell<bool>> = drag_moved.clone();
-            let is_grabber_target: bool = target_node == grabber;
             ctx.on_pointer_up(target_node, move |ev: &UiEvent| {
                 if !da_up.replace(false) {
                     return;
-                }
-                if is_grabber_target {
-                    dm_up.set(false);
                 }
                 let dy: f32 = match ev.get_kind() {
                     UiEventKind::PointerUp(pt) => pt.get_y() - sy_up.get(),
@@ -899,6 +895,12 @@ impl EuvSheet {
                 );
             });
         }
+        let scrim_down_moved: Rc<Cell<bool>> = drag_moved.clone();
+        ctx.on_pointer_down(scrim, move |ev: &UiEvent| {
+            if ev.get_target() == scrim {
+                scrim_down_moved.set(false);
+            }
+        });
         let click_moved: Rc<Cell<bool>> = drag_moved.clone();
         ctx.on_click(scrim, move |ev: &UiEvent| {
             if click_moved.replace(false) {
