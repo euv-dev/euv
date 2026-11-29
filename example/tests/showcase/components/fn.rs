@@ -293,3 +293,39 @@ fn lab_page_bind_children_rebuilds_use_live_theme_after_mode_switch() {
     assert_eq!(nested_fg, Some(expected_fg));
     assert_eq!(dir_fg, Some(expected_fg));
 }
+
+#[test]
+fn settings_page_and_preference_signals_mount_and_reset_cleanly() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    assert!(state.get_auto_hide_chrome().get_untracked());
+    assert!(state.get_show_fps_hud().get_untracked());
+    assert!(state.get_swipe_routing().get_untracked());
+    assert!(!state.get_reduced_motion().get_untracked());
+    assert_eq!(PROJECT_GITHUB_URL, "https://github.com/euv-dev/euv");
+    assert_eq!(ROUTE_SETTINGS, "/settings");
+    assert_eq!(
+        ShowcaseState::breadcrumb_for_route(ROUTE_SETTINGS),
+        "Settings"
+    );
+    let _: bool = state.get_auto_hide_chrome().set(false);
+    let _: bool = state.get_show_fps_hud().set(false);
+    let _: bool = state.get_swipe_routing().set(false);
+    let _: bool = state.get_reduced_motion().set(true);
+    assert!(!state.get_auto_hide_chrome().get_untracked());
+    assert!(!state.get_show_fps_hud().get_untracked());
+    assert!(!state.get_swipe_routing().get_untracked());
+    assert!(state.get_reduced_motion().get_untracked());
+    state.reset_preferences_to_defaults();
+    assert!(state.get_auto_hide_chrome().get_untracked());
+    assert!(state.get_show_fps_hud().get_untracked());
+    assert!(state.get_swipe_routing().get_untracked());
+    assert!(!state.get_reduced_motion().get_untracked());
+    let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert_ne!(stats.get_frame_hash(), 0);
+}

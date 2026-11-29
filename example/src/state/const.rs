@@ -42,6 +42,10 @@ pub const ROUTE_DYNAMIC: &str = "/dynamic";
 pub const ROUTE_DYNAMIC_PANEL: &str = "/dynamic/panel";
 /// Runtime-injected dynamic route path created on demand without recompiling.
 pub const ROUTE_PROMO_LIVE: &str = "/promo-live";
+/// Official open-source GitHub repository URL for the project.
+pub const PROJECT_GITHUB_URL: &str = "https://github.com/euv-dev/euv";
+/// Route path for the unified application preferences and theme customization page.
+pub const ROUTE_SETTINGS: &str = "/settings";
 /// Component slot identifier for the live-updatable promotional banner.
 pub const SLOT_PROMO_BANNER: &str = "promo_banner";
 /// Component slot identifier for the independent live-updatable metrics widget.
@@ -91,6 +95,7 @@ pub(crate) const NAV_SEC_ENGINES: &str = "ENGINES & STRESS";
 pub(crate) const NAV_SEC_RUNTIME: &str = "LIVE ROUTES";
 pub(crate) const NAV_LABEL_OVERVIEW: &str = "Overview";
 pub(crate) const NAV_LABEL_THEMES: &str = "Themes (17)";
+pub(crate) const NAV_LABEL_SETTINGS: &str = "Settings";
 pub(crate) const NAV_LABEL_FORMS: &str = "Forms & Inputs";
 pub(crate) const NAV_LABEL_CONTROLS: &str = "Buttons & Navigation";
 pub(crate) const NAV_LABEL_DATA: &str = "Tables & Data";
@@ -112,6 +117,7 @@ pub(crate) const NAV_LABEL_GAME_3D: &str = "3D Engine (RT)";
 pub(crate) const NAV_LABEL_WATER: &str = "Gyro Liquid Water";
 pub(crate) const NAV_TITLE_HOME: &str = "Home";
 pub(crate) const NAV_TITLE_THEMES: &str = "Themes";
+pub(crate) const NAV_TITLE_SETTINGS: &str = "Settings";
 pub(crate) const NAV_TITLE_FORMS: &str = "Forms";
 pub(crate) const NAV_TITLE_CONTROLS: &str = "Controls";
 pub(crate) const NAV_TITLE_DATA: &str = "Data";

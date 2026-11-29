@@ -1737,11 +1737,6 @@ pub fn render_docs_app(
 /// - `u64` - Deterministic initial frame hash, or `0` on startup failure.
 #[cfg(target_arch = "wasm32")]
 pub fn boot_wasm_docs_bundle(bundle_json: &str) -> u64 {
-    console_error_panic_hook::set_once();
-    reset_reactive_runtime();
-    EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
     let site: DocSite = serde_json::from_str::<DocSite>(bundle_json).unwrap_or_else(|_| {
         DocSite::new(
             DOCS_SITE_TITLE.to_string(),
@@ -1749,6 +1744,47 @@ pub fn boot_wasm_docs_bundle(bundle_json: &str) -> u64 {
             Vec::new(),
         )
     });
+    boot_wasm_docs_site(site)
+}
+
+/// Boots the persistent WebAssembly showcase-parity documentation viewer from a split plaintext shell and `EUVZ`-compressed bodies.
+///
+/// # Arguments
+///
+/// - `&str` - Compact plaintext `DocSite` shell JSON carrying metadata and TOC headings.
+/// - `&[u8]` - `EUVZ`-compressed page body payload bytes.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic initial frame hash, or `0` on startup failure.
+#[cfg(target_arch = "wasm32")]
+pub fn boot_wasm_docs_compressed_bundle(shell_json: &str, compressed_bodies: &[u8]) -> u64 {
+    let site: DocSite = unpack_site_bundle(shell_json, compressed_bodies).unwrap_or_else(|_| {
+        DocSite::new(
+            DOCS_SITE_TITLE.to_string(),
+            DOCS_SITE_TAGLINE.to_string(),
+            Vec::new(),
+        )
+    });
+    boot_wasm_docs_site(site)
+}
+
+/// Mounts the hydrated `DocSite` into the persistent WebAssembly viewer runtime and renders the initial frame.
+///
+/// # Arguments
+///
+/// - `DocSite` - Hydrated documentation site for the active locale.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic initial frame hash, or `0` on startup failure.
+#[cfg(target_arch = "wasm32")]
+fn boot_wasm_docs_site(site: DocSite) -> u64 {
+    console_error_panic_hook::set_once();
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
         .set_title(format!("{} · {EUV_DOCS_RELEASE_MARKER}", site.get_title()))
