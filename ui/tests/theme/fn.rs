@@ -178,9 +178,15 @@ fn assert_subtree_text_contrast(tree: &SceneTree, root: NodeId, canvas_bg: Color
             let fg: Color = node.style_ref().get_text().get_color();
             if fg.get_a() > 0 {
                 let ratio: f32 = contrast_ratio(fg, eff_bg);
+                let txt: String = match node.get_kind() {
+                    NodeKind::Text(t) => t.clone(),
+                    NodeKind::Input(i) => format!("input({})", i.get_placeholder()),
+                    _ => String::new(),
+                };
                 assert!(
                     ratio >= CONTRAST_MIN_MUTED,
-                    "{label}: node {nid:?} text {fg:?} on {eff_bg:?} has contrast {ratio:.2} < {CONTRAST_MIN_MUTED}"
+                    "{label}: node {nid:?} ({txt:?}, owned={}) text {fg:?} on {eff_bg:?} has contrast {ratio:.2} < {CONTRAST_MIN_MUTED}",
+                    tree.is_theme_owned(nid)
                 );
             }
         }
@@ -574,4 +580,374 @@ fn hard_contrast_safety_net_repairs_clashing_text_and_hover_backgrounds() {
         },
         (),
     );
+}
+
+#[test]
+fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_triggers() {
+    reset_reactive_runtime();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    provide_theme(theme.clone());
+    let init_tok: ThemeTokens = theme.current_tokens();
+    let route_sig: Signal<String> = Signal::new("/home".to_string());
+    let sw_sig: Signal<bool> = Signal::new(true);
+    let cb_sig: Signal<bool> = Signal::new(true);
+    let radio_sig: Signal<usize> = Signal::new(0);
+    let slider_sig: Signal<f32> = Signal::new(50.0);
+    let seg_sig: Signal<usize> = Signal::new(0);
+    let tab_sig: Signal<usize> = Signal::new(0);
+    let sel_sig: Signal<usize> = Signal::new(0);
+    let dd_sig: Signal<Option<usize>> = Signal::new(Some(0));
+    let dd_open: Signal<bool> = Signal::new(false);
+    let tog_sig: Signal<bool> = Signal::new(true);
+    let tg_sig: Signal<usize> = Signal::new(0);
+    let page_sig: Signal<usize> = Signal::new(1);
+    let step_sig: Signal<usize> = Signal::new(1);
+    let acc_sig: Signal<Option<usize>> = Signal::new(Some(0));
+    let cal_sig: Signal<u32> = Signal::new(15);
+    let tree_sig: Signal<Option<String>> = Signal::new(Some("Root".to_string()));
+    let inp_sig: Signal<String> = Signal::new("abc".to_string());
+    let modal_open: Signal<bool> = Signal::new(false);
+    let drawer_open: Signal<bool> = Signal::new(false);
+    let sheet_open: Signal<bool> = Signal::new(false);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let mut icon_node: NodeId = NodeId::default();
+    let root: NodeId = app.mount(|| {
+        let p: ThemePalette = init_tok.get_palette();
+        let m_body: NodeId =
+            view! { text { style: { color: p.get_card_foreground() } "Modal body" } };
+        let d_body: NodeId =
+            view! { text { style: { color: p.get_card_foreground() } "Drawer body" } };
+        let s_body: NodeId =
+            view! { text { style: { color: p.get_card_foreground() } "Sheet body" } };
+        let ic: NodeId = view! {
+            EuvIcon {
+                icon: Some(EuvIconName::Search)
+                size: 16.0
+                color: p.get_foreground()
+            }
+        };
+        icon_node = ic;
+        let btn_primary: NodeId = EuvButton::new("Primary".to_string(), init_tok)
+            .variant(EuvButtonVariant::Primary)
+            .mount();
+        let btn_secondary: NodeId = EuvButton::new("Secondary".to_string(), init_tok)
+            .variant(EuvButtonVariant::Secondary)
+            .mount();
+        let btn_destructive: NodeId = EuvButton::new("Delete".to_string(), init_tok)
+            .variant(EuvButtonVariant::Destructive)
+            .mount();
+        let btn_outline: NodeId = EuvButton::new("Outline".to_string(), init_tok)
+            .variant(EuvButtonVariant::Outline)
+            .mount();
+        let btn_ghost: NodeId = EuvButton::new("Ghost".to_string(), init_tok)
+            .variant(EuvButtonVariant::Ghost)
+            .mount();
+        let content: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
+                row {
+                    style: {
+                        gap: SPACE_SM
+                        flex_wrap: FlexWrap::Wrap
+                    }
+                    { btn_primary }
+                    { btn_secondary }
+                    { btn_destructive }
+                    { btn_outline }
+                    { btn_ghost }
+                    { ic }
+                }
+                EuvSwitch {
+                    label: "Switch".to_string()
+                    checked: sw_sig
+                    tokens: init_tok
+                }
+                EuvCheckbox {
+                    label: "Checkbox".to_string()
+                    checked: cb_sig
+                    tokens: init_tok
+                }
+                EuvRadioGroup {
+                    options: vec!["R1".to_string(), "R2".to_string()]
+                    selected: radio_sig
+                    tokens: init_tok
+                }
+                EuvSlider {
+                    value: slider_sig
+                    min: 0.0
+                    max: 100.0
+                    tokens: init_tok
+                }
+                EuvSegmented {
+                    options: vec!["S1".to_string(), "S2".to_string()]
+                    selected: seg_sig
+                    tokens: init_tok
+                }
+                EuvTabs {
+                    labels: vec!["T1".to_string(), "T2".to_string()]
+                    active: tab_sig
+                    tokens: init_tok
+                }
+                EuvSelect {
+                    options: vec!["Opt1".to_string(), "Opt2".to_string()]
+                    selected: sel_sig
+                    tokens: init_tok
+                }
+                EuvDropdown {
+                    label: "Menu".to_string()
+                    items: vec!["Item1".to_string(), "Item2".to_string()]
+                    selected: dd_sig
+                    open: dd_open
+                    tokens: init_tok
+                }
+                EuvToggle {
+                    label: "Bold".to_string()
+                    pressed: tog_sig
+                    tokens: init_tok
+                }
+                EuvToggleGroup {
+                    options: vec!["Left".to_string(), "Center".to_string(), "Right".to_string()]
+                    selected: tg_sig
+                    tokens: init_tok
+                }
+                EuvPagination {
+                    current: page_sig
+                    total_pages: 5
+                    tokens: init_tok
+                }
+                EuvSteps {
+                    labels: vec!["One".to_string(), "Two".to_string(), "Three".to_string()]
+                    active: step_sig
+                    tokens: init_tok
+                }
+                EuvAccordion {
+                    items: vec![
+                        EuvAccordionItem::new("Q1".to_string(), "Answer one".to_string()),
+                        EuvAccordionItem::new("Q2".to_string(), "Answer two".to_string()),
+                    ]
+                    open_index: acc_sig
+                    tokens: init_tok
+                }
+                EuvCalendar {
+                    month_label: "November 2026".to_string()
+                    days_in_month: 30
+                    selected_day: cal_sig
+                    tokens: init_tok
+                }
+                EuvTree {
+                    roots: vec![EuvTreeNode::new(
+                        "Root".to_string(),
+                        vec![EuvTreeNode::new("Child".to_string(), Vec::new())],
+                    )]
+                    selected: tree_sig
+                    tokens: init_tok
+                }
+                EuvInput {
+                    value: inp_sig
+                    placeholder: "Search...".to_string()
+                    tokens: init_tok
+                }
+                EuvProgress {
+                    value: 65.0
+                    tokens: init_tok
+                }
+                row {
+                    style: { gap: SPACE_SM }
+                    EuvBadge {
+                        label: "Primary".to_string()
+                        tone: EuvTone::Primary
+                        tokens: init_tok
+                    }
+                    EuvBadge {
+                        label: "Success".to_string()
+                        tone: EuvTone::Success
+                        tokens: init_tok
+                    }
+                    EuvBadge {
+                        label: "Warning".to_string()
+                        tone: EuvTone::Warning
+                        tokens: init_tok
+                    }
+                    EuvBadge {
+                        label: "Danger".to_string()
+                        tone: EuvTone::Destructive
+                        tokens: init_tok
+                    }
+                    EuvTag {
+                        label: "Rust".to_string()
+                        tokens: init_tok
+                    }
+                    EuvAvatar {
+                        initials: "EU".to_string()
+                        tokens: init_tok
+                    }
+                }
+                EuvAlert {
+                    title: "Heads up".to_string()
+                    description: "All contrast ratios checked.".to_string()
+                    tone: EuvTone::Primary
+                    tokens: init_tok
+                }
+                EuvStatCard {
+                    label: "Latency".to_string()
+                    value: "1.2ms".to_string()
+                    caption: "+4.2%".to_string()
+                    tokens: init_tok
+                }
+                EuvModal {
+                    title: "Confirm".to_string()
+                    open: modal_open
+                    body: m_body
+                    tokens: init_tok
+                }
+                EuvDrawer {
+                    title: "Inspector".to_string()
+                    open: drawer_open
+                    body: d_body
+                    tokens: init_tok
+                }
+                EuvSheet {
+                    title: "Details".to_string()
+                    open: sheet_open
+                    body: s_body
+                    tokens: init_tok
+                }
+            }
+        };
+        let sidebar: NodeId = view! {
+            EuvSidebarNav {
+                items: vec![
+                    EuvNavItem::new("/home".to_string(), "Home".to_string()),
+                    EuvNavItem::new("/forms".to_string(), "Forms".to_string()),
+                    EuvNavItem::new("/themes".to_string(), "Themes".to_string()),
+                ]
+                active_route: route_sig
+                tokens: init_tok
+            }
+        };
+        let page: NodeId = EuvPage::new(
+            "Kitchen".to_string(),
+            "All components".to_string(),
+            init_tok,
+        )
+        .section(content)
+        .mount();
+        EuvAppShell::new("Kitchen".to_string(), sidebar, page, init_tok)
+            .theme(theme.clone())
+            .route_signal(Some(route_sig))
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let baseline_geo: Vec<(NodeId, CornerRadius, Rect)> = app.get_context().get_scene().with_read(
+        |tree: &SceneTree| collect_all_radii_and_boxes(tree, root),
+        Vec::new(),
+    );
+    let tour: [(DesignScheme, ThemeMode); 10] = [
+        (DesignScheme::Shadcn, ThemeMode::Dark),
+        (DesignScheme::Monochrome, ThemeMode::Light),
+        (DesignScheme::Monochrome, ThemeMode::Dark),
+        (DesignScheme::Cupertino, ThemeMode::Light),
+        (DesignScheme::Material, ThemeMode::Dark),
+        (DesignScheme::DaisyUi, ThemeMode::Dark),
+        (DesignScheme::Supabase, ThemeMode::Light),
+        (DesignScheme::Supabase, ThemeMode::Dark),
+        (DesignScheme::Fluent, ThemeMode::Light),
+        (DesignScheme::Shadcn, ThemeMode::Light),
+    ];
+    for (scheme, mode) in tour.into_iter() {
+        theme.select_scheme(scheme);
+        let _: bool = theme.get_mode().set_if_changed(mode);
+        let _: FrameStats = app.step_frame().unwrap();
+        let live_tok: ThemeTokens = theme.current_tokens();
+        let live_p: ThemePalette = live_tok.get_palette();
+        app.get_context().get_scene().with_read(
+            |tree: &SceneTree| {
+                let after_geo: Vec<(NodeId, CornerRadius, Rect)> =
+                    collect_all_radii_and_boxes(tree, root);
+                assert_eq!(
+                    after_geo, baseline_geo,
+                    "kitchen-sink radii/layout shifted on {scheme:?} {mode:?}"
+                );
+                assert_subtree_text_contrast(
+                    tree,
+                    root,
+                    live_p.get_background(),
+                    &format!("kitchen-sink {scheme:?}/{mode:?}"),
+                );
+                let mut dl: DisplayList = DisplayList::default();
+                if let Some(cb) = tree
+                    .get_node(icon_node)
+                    .and_then(SceneNode::canvas_callback)
+                {
+                    (cb.borrow_mut())(Rect::new(0.0, 0.0, 16.0, 16.0), &mut dl);
+                }
+                let icon_colored: bool =
+                    dl.get_commands().iter().any(|cmd: &DrawCommand| match cmd {
+                        DrawCommand::Line { color, .. }
+                        | DrawCommand::Circle { color, .. }
+                        | DrawCommand::FillRoundedRect { color, .. } => {
+                            *color == live_p.get_foreground()
+                        }
+                        _ => false,
+                    });
+                assert!(
+                    icon_colored,
+                    "EuvIcon should live-remap color on {scheme:?} {mode:?}"
+                );
+            },
+            (),
+        );
+    }
+    theme.select_scheme(DesignScheme::Material);
+    let _: bool = theme.get_mode().set_if_changed(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = sw_sig.set(false);
+    let _: bool = cb_sig.set(false);
+    let _: bool = radio_sig.set(1);
+    let _: bool = slider_sig.set(99.5);
+    let _: bool = seg_sig.set(1);
+    let _: bool = tab_sig.set(1);
+    let _: bool = sel_sig.set(1);
+    let _: bool = dd_sig.set(Some(1));
+    let _: bool = dd_open.set(true);
+    let _: bool = tog_sig.set(false);
+    let _: bool = tg_sig.set(2);
+    let _: bool = page_sig.set(3);
+    let _: bool = step_sig.set(2);
+    let _: bool = acc_sig.set(Some(1));
+    let _: bool = cal_sig.set(22);
+    let _: bool = tree_sig.set(Some("Child".to_string()));
+    let _: bool = modal_open.set(true);
+    let _: bool = drawer_open.set(true);
+    let _: bool = sheet_open.set(true);
+    let _: bool = route_sig.set("/forms".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let mat_dark_bg: Color = theme.current_tokens().get_palette().get_background();
+    app.get_context().get_scene().with_read(
+        |tree: &SceneTree| {
+            assert_subtree_text_contrast(
+                tree,
+                root,
+                mat_dark_bg,
+                "kitchen-sink post-trigger Material/Dark",
+            );
+        },
+        (),
+    );
+    let _: bool = modal_open.set(false);
+    let _: bool = drawer_open.set(false);
+    let _: bool = sheet_open.set(false);
+    let _: bool = dd_open.set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    clear_provided_theme();
 }

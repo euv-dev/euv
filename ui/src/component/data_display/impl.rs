@@ -152,9 +152,12 @@ impl EuvIcon {
         let ctx: Context = current_context();
         let sz: f32 = self.get_size();
         let color: Color = self.get_color();
+        let mount_tokens: ThemeTokens = live_tokens_untracked(ThemeTokens::default());
         if let Some(icon_name) = self.get_icon() {
             let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-                draw_euv_icon(icon_name, bounds, dl, color);
+                let live_tok: ThemeTokens = live_tokens_untracked(mount_tokens);
+                let resolved_color: Color = remap_theme_color(color, mount_tokens, live_tok);
+                draw_euv_icon(icon_name, bounds, dl, resolved_color);
             };
             return view! {
                 canvas {

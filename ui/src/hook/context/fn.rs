@@ -288,6 +288,30 @@ fn remap_color_or_keep(color: Color, pairs: &[(Color, Color)]) -> Color {
     remap_color_from_pairs(color, pairs).unwrap_or(color)
 }
 
+/// Remaps a single foreground / icon color from `from` theme tokens onto `to` theme tokens.
+///
+/// Useful for canvas painters (such as `EuvIcon`) that receive a resolved color at mount time and need to stay
+/// synchronized when the ambient `UiThemeState` switches themes in-place.
+///
+/// # Arguments
+///
+/// - `Color` - Color captured under `from`.
+/// - `ThemeTokens` - Origin theme tokens at mount time.
+/// - `ThemeTokens` - Live target theme tokens.
+///
+/// # Returns
+///
+/// - `Color` - Remapped foreground / icon color (unchanged when `from == to` or no token matches).
+#[must_use]
+pub fn remap_theme_color(color: Color, from: ThemeTokens, to: ThemeTokens) -> Color {
+    if from == to || color.get_a() == 0 {
+        return color;
+    }
+    let pairs: ThemeRemapPairs = build_theme_remap_pairs(from, to);
+    let ThemeRemapPairs { text, .. } = pairs;
+    remap_color_or_keep(color, &text)
+}
+
 /// Remaps a `Shadow` matching one of `old_g`'s elevation levels onto `new_g`.
 ///
 /// # Arguments
@@ -658,20 +682,53 @@ fn effective_bg_over(bg: Option<Color>, parent_bg: Color) -> Color {
     }
 }
 
-/// Resolves the inherited opaque effective background behind `node` by compositing its ancestors top-down over `fallback`.
+/// Returns whether `color` matches one of `palette`'s primary surface fill tokens.
+///
+/// # Arguments
+///
+/// - `Color` - Candidate opaque color.
+/// - `ThemePalette` - Palette to compare against.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `color` matches a semantic surface role in `palette`.
+fn is_palette_surface(color: Color, palette: ThemePalette) -> bool {
+    rgb_eq(color, palette.get_background())
+        || rgb_eq(color, palette.get_card())
+        || rgb_eq(color, palette.get_muted())
+        || rgb_eq(color, palette.get_secondary())
+        || rgb_eq(color, palette.get_accent())
+        || rgb_eq(color, palette.get_primary())
+        || rgb_eq(color, palette.get_destructive())
+        || rgb_eq(color, palette.get_success())
+        || rgb_eq(color, palette.get_warning())
+}
+
+/// Resolves `(init_old_bg, init_new_bg)` behind `root`, handling both callers that already updated ancestor chrome to
+/// `new_tokens` (such as `EuvAppShell`) and callers whose ancestors are still painted in `old_tokens`.
 ///
 /// # Arguments
 ///
 /// - `&SceneTree` - Retained scene tree.
-/// - `NodeId` - Target node whose ancestors are walked.
-/// - `Color` - Canvas fallback color (typically active theme `background`).
+/// - `NodeId` - Subtree root being remapped.
+/// - `ThemeTokens` - Source theme tokens.
+/// - `ThemeTokens` - Target theme tokens.
+/// - `&ThemeRemapPairs` - Directed `(old_tokens -> new_tokens)` lookup tables.
 ///
 /// # Returns
 ///
-/// - `Color` - Effective opaque background behind `node`.
-fn ancestor_effective_bg(tree: &SceneTree, node: NodeId, fallback: Color) -> Color {
+/// - `(Color, Color)` - `(parent_old_bg, parent_new_bg)` behind `root`.
+fn resolve_root_ancestor_bgs(
+    tree: &SceneTree,
+    root: NodeId,
+    old_tokens: ThemeTokens,
+    new_tokens: ThemeTokens,
+    hop_pairs: &ThemeRemapPairs,
+) -> (Color, Color) {
+    let op: ThemePalette = old_tokens.get_palette();
+    let np: ThemePalette = new_tokens.get_palette();
     let mut chain: Vec<Color> = Vec::new();
-    let mut cur: Option<NodeId> = tree.get_node(node).and_then(SceneNode::parent_id);
+    let mut cur: Option<NodeId> = tree.get_node(root).and_then(SceneNode::parent_id);
     while let Some(pid) = cur {
         let Some(pnode) = tree.get_node(pid) else {
             break;
@@ -686,11 +743,21 @@ fn ancestor_effective_bg(tree: &SceneTree, node: NodeId, fallback: Color) -> Col
         }
         cur = pnode.parent_id();
     }
-    let mut eff: Color = fallback.with_alpha(255);
-    for bg in chain.into_iter().rev() {
-        eff = blend_over(bg, eff);
+    if chain.is_empty() {
+        return (op.get_background(), np.get_background());
     }
-    eff
+    let mut eff_anc: Color = np.get_background().with_alpha(255);
+    for bg in chain.into_iter().rev() {
+        eff_anc = blend_over(bg, eff_anc);
+    }
+    if is_palette_surface(eff_anc, np) && !is_palette_surface(eff_anc, op) {
+        let rev_pairs: ThemeRemapPairs = build_theme_remap_pairs(new_tokens, old_tokens);
+        let init_old_bg: Color = remap_color_or_keep(eff_anc, &rev_pairs.surface);
+        (init_old_bg, eff_anc)
+    } else {
+        let init_new_bg: Color = remap_color_or_keep(eff_anc, &hop_pairs.surface);
+        (eff_anc, init_new_bg)
+    }
 }
 
 /// Remaps a text color contextually against its origin ancestor background and enforces a hard WCAG contrast floor
@@ -861,9 +928,8 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
     let np: ThemePalette = new_tokens.get_palette();
     let mut pair_cache: Vec<(ThemeKey, ThemeKey, ThemeRemapPairs)> = Vec::with_capacity(4);
     let hop_pairs: ThemeRemapPairs = cached_remap_pairs(&mut pair_cache, old_tokens, new_tokens);
-    let init_old_bg: Color =
-        ancestor_effective_bg(tree, root, old_tokens.get_palette().get_background());
-    let init_new_bg: Color = remap_color_or_keep(init_old_bg, &hop_pairs.surface);
+    let (init_old_bg, init_new_bg): (Color, Color) =
+        resolve_root_ancestor_bgs(tree, root, old_tokens, new_tokens, &hop_pairs);
     let mut stack: Vec<(NodeId, Color, Color)> = vec![(root, init_old_bg, init_new_bg)];
     while let Some((nid, parent_old_bg, parent_new_bg)) = stack.pop() {
         if excluded.contains(&nid) {
@@ -886,10 +952,29 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
         let cur_paint: PaintStyle = cur_style.get_paint();
         let cur_eff_bg: Color = effective_bg_over(cur_paint.background_color(), parent_old_bg);
         if tree.is_theme_owned(nid) {
-            let owned_new_bg: Color =
-                effective_bg_over(cur_paint.background_color(), parent_new_bg);
+            let op: ThemePalette = old_tokens.get_palette();
+            let (owned_old_bg, owned_new_bg): (Color, Color) = match cur_paint.background_color() {
+                Some(bg) if bg.get_a() > 0 => {
+                    if is_palette_surface(bg, np) && !is_palette_surface(bg, op) {
+                        let rev_pairs: ThemeRemapPairs =
+                            cached_remap_pairs(&mut pair_cache, new_tokens, old_tokens);
+                        let prev_bg: Color = remap_color_or_keep(bg, &rev_pairs.surface);
+                        (
+                            blend_over(prev_bg, parent_old_bg),
+                            blend_over(bg, parent_new_bg),
+                        )
+                    } else {
+                        let next_bg: Color = remap_color_or_keep(bg, &hop_pairs.surface);
+                        (
+                            blend_over(bg, parent_old_bg),
+                            blend_over(next_bg, parent_new_bg),
+                        )
+                    }
+                }
+                _ => (parent_old_bg, parent_new_bg),
+            };
             for child in tree.children_iter(nid) {
-                stack.push((child, cur_eff_bg, owned_new_bg));
+                stack.push((child, owned_old_bg, owned_new_bg));
             }
             if is_canvas {
                 tree.mark_dirty(nid, DIRTY_PAINT);
