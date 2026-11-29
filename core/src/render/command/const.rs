@@ -4,6 +4,12 @@ pub(crate) const PLACEHOLDER_FOCUSED_CARET_CLEARANCE_PX: f32 = 2.5;
 /// Power-of-two direct-mapped slot count for cross-frame retained `DrawCommand` subtree fragments.
 pub(crate) const PAINT_FRAGMENT_CACHE_SLOTS: usize = 512;
 
+/// Fixed flat command slab capacity retained by `PaintFragmentCache` for zero-allocation steady-state captures.
+pub(crate) const PAINT_FRAGMENT_CMD_SLAB_CAP: usize = 4_096;
+
+/// Fixed flat UTF-8 text byte slab capacity retained by `PaintFragmentCache` for zero-allocation text caching.
+pub(crate) const PAINT_FRAGMENT_TEXT_SLAB_CAP: usize = 65_536;
+
 /// Maximum direct child count eligible for O(k) subtree fragment caching in `PaintPass`.
 pub(crate) const PAINT_FRAGMENT_MAX_CHILDREN: usize = 24;
 

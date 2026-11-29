@@ -1810,7 +1810,7 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     };
     let mut body_id: NodeId = NodeId::default();
     let app_state_sig: Signal<AppState> = use_app_state();
-    let sys_theme_sig: Signal<SystemTheme> = use_system_theme();
+    let sys_theme_sig: Signal<ThemeMode> = use_system_theme();
     let net_status_sig: Signal<NetworkStatus> = use_network_status();
     let kb_height_sig: Signal<f32> = use_keyboard_height();
     let safe_area_sig: Signal<SafeAreaInsets> = use_safe_area();

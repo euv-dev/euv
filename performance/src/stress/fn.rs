@@ -532,29 +532,50 @@ pub fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrixEntry {
     let _: NodeId = app.mount(|| {
         let vlist: EuvVirtualList =
             EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(680.0);
-        vlist.mount_with(move |idx: usize| {
-            let row_label: String = format!("{BENCH_ROW_LABEL} #{idx:06}");
-            view! {
-                row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(36.0)
-                        padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                        align: AlignItems::Center
-                        justify: JustifyContent::SpaceBetween
-                        border: (g.get_border_width(), p.get_border())
-                    }
-                    text {
+        vlist.mount_pooled(
+            move || -> (NodeId, NodeId) {
+                let mut label_node: NodeId = NodeId::default();
+                let mut row_label: String = String::with_capacity(32);
+                row_label.push_str(BENCH_ROW_LABEL);
+                let row_node: NodeId = view! {
+                    row {
                         style: {
-                            font_size: 13.0
-                            color: p.get_foreground()
+                            width: Length::Percent(100.0)
+                            height: Length::Px(36.0)
+                            padding: Edges::symmetric(SPACE_XS, SPACE_MD)
+                            align: AlignItems::Center
+                            justify: JustifyContent::SpaceBetween
+                            border: (g.get_border_width(), p.get_border())
                         }
-                        { row_label }
+                        text {
+                            node_ref: label_node
+                            style: {
+                                width: Length::Px(220.0)
+                                height: Length::Px(18.0)
+                                font_size: 13.0
+                                color: p.get_foreground()
+                            }
+                            { row_label }
+                        }
                     }
-                }
-            }
-        })
+                };
+                (row_node, label_node)
+            },
+            |label_node: &mut NodeId, idx: usize, tree: &mut SceneTree| {
+                tree.mutate_text(*label_node, |buf: &mut String| {
+                    buf.clear();
+                    if write!(buf, "{BENCH_ROW_LABEL} #{idx:06}").is_err() {}
+                });
+            },
+        )
     });
+    for warm in 0..6usize {
+        if warm > 0 {
+            let _: bool = scroll_y.set_if_changed((warm as f32) * 72.0);
+        }
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+    }
+    let _: bool = scroll_y.set_if_changed(0.0);
     let _: Result<FrameStats, PlatformError> = app.step_frame();
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
     let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
@@ -785,8 +806,8 @@ pub fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
         tree.set_text(counter_node, format!("tick={digit}"));
         let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
         let started: Instant = Instant::now();
-        let (_diff_payload, stats): (String, TerminalDiffStats) =
-            renderer.render_tree(&tree, 120, 40, TerminalRenderMode::InteractiveTui);
+        let (_diff_payload, stats): (&str, TerminalDiffStats) =
+            renderer.render_tree_borrowed(&tree, 120, 40, TerminalRenderMode::InteractiveTui);
         let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
         let alloc_delta: AllocationSnapshot =
             snapshot_raw_alloc_counters().delta_since(alloc_before);
@@ -799,8 +820,8 @@ pub fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
     for _ in 0..count {
         let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
         let started: Instant = Instant::now();
-        let (idle_payload, idle_stats): (String, TerminalDiffStats) =
-            renderer.render_tree(&tree, 120, 40, TerminalRenderMode::InteractiveTui);
+        let (idle_payload, idle_stats): (&str, TerminalDiffStats) =
+            renderer.render_tree_borrowed(&tree, 120, 40, TerminalRenderMode::InteractiveTui);
         let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
         let alloc_delta: AllocationSnapshot =
             snapshot_raw_alloc_counters().delta_since(alloc_before);
@@ -1315,7 +1336,7 @@ pub fn stress_game2d_240hz_stability(iterations: usize) -> StressMatrixEntry {
                 .height(Length::Px(520.0)),
         )
     });
-    for _ in 0..2usize {
+    for _ in 0..8usize {
         let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
     }
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
@@ -1392,7 +1413,7 @@ pub fn stress_game2d_480hz_pacing(iterations: usize) -> StressMatrixEntry {
     });
     let mut pacing: FramePacingController = FramePacingController::new(480.0, true, None, 1);
     let mut ts_ns: u64 = STRESS_PERIOD_480HZ_NS;
-    for _ in 0..4usize {
+    for _ in 0..16usize {
         let decision: PacingDecision = pacing.evaluate(FramePacingTrigger::Vsync, ts_ns);
         let _: Result<FrameStats, PlatformError> =
             app.step_game_frame(decision.get_sim_dt_secs().max(1.0 / 480.0));
@@ -1482,6 +1503,7 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
     let dst_rect: Rect = Rect::new(0.0, 0.0, 800.0, 450.0);
     pool.preallocate(800, 450);
     for warm_i in 1..=3u64 {
+        display_list.reset(Size::new(800.0, 450.0), 1.0);
         if let Some(warm_lease) = renderer.render_world_interpolated_into_pool(
             &mut world,
             &snapshots,
@@ -1490,6 +1512,9 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
             &cfg,
             (&pool, warm_i),
         ) {
+            let mut game_ctx: GameRenderContext<'_> =
+                GameRenderContext::new(dst_rect, &mut display_list);
+            game_ctx.blit_pooled_frame(dst_rect, &warm_lease);
             warm_lease.submit_in_flight();
             let _: usize = pool.retire_fence(warm_i);
         }
@@ -1504,9 +1529,9 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
             sim_ticks += 1;
             world.step_simulation(1.0 / 60.0, &input, &actions);
             world.ensure_bvh();
-            let snap: World3DSnapshot =
-                World3DSnapshot::capture(&world, sim_ticks, false, Vec::new(), Vec::new());
-            snapshots.commit(snap);
+            snapshots.capture_into(|dst: &mut World3DSnapshot| {
+                dst.capture_into(&world, sim_ticks, false, &[], &[]);
+            });
         }
         let alpha: f32 = ((step % 4) as f32) * 0.25;
         fence_id += 1;
@@ -1627,7 +1652,7 @@ pub fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatrixEntry
         wid,
         KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
     ));
-    for _ in 0..2usize {
+    for _ in 0..8usize {
         let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
     }
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
@@ -1713,9 +1738,11 @@ pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEnt
     let mut pacing: FramePacingController = FramePacingController::new(480.0, true, None, 2);
     let mut ts_ns: u64 = STRESS_PERIOD_480HZ_NS;
     let mut fence_id: u64 = 0;
+    let mut hud_text_buf: String = String::with_capacity(96);
     for warm_i in 1..=4u64 {
         let _: PacingDecision = pacing.evaluate(FramePacingTrigger::Vsync, ts_ns);
         fence_id = warm_i;
+        display_list.reset(Size::new(800.0, 450.0), 1.0);
         if let Some(warm_lease) = renderer.render_world_interpolated_into_pool(
             &mut world,
             &snapshots,
@@ -1724,6 +1751,25 @@ pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEnt
             &cfg,
             (&pool, fence_id),
         ) {
+            let mut game_ctx: GameRenderContext<'_> =
+                GameRenderContext::new(dst_rect, &mut display_list);
+            game_ctx.blit_pooled_frame(dst_rect, &warm_lease);
+            game_ctx.fill_rounded_rect(
+                Rect::new(12.0, 12.0, 360.0, 28.0),
+                Color::rgba(15, 23, 42, 215),
+                6.0,
+            );
+            hud_text_buf.clear();
+            let _: core::fmt::Result = write!(
+                hud_text_buf,
+                "{STRESS_GAME3D_HUD_PREFIX} | 480Hz Paced | a=0.500 | F0000"
+            );
+            game_ctx.draw_text_str(
+                Point::new(20.0, 18.0),
+                hud_text_buf.as_str(),
+                12.0,
+                Color::hex(0xE2E8F0),
+            );
             warm_lease.submit_in_flight();
             let _: usize = pool.retire_fence(fence_id);
         }
@@ -1773,9 +1819,9 @@ pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEnt
             sim_ticks += 1;
             world.step_simulation(1.0 / 60.0, &input, &actions);
             world.ensure_bvh();
-            let snap: World3DSnapshot =
-                World3DSnapshot::capture(&world, sim_ticks, false, Vec::new(), Vec::new());
-            snapshots.commit(snap);
+            snapshots.capture_into(|dst: &mut World3DSnapshot| {
+                dst.capture_into(&world, sim_ticks, false, &[], &[]);
+            });
         }
         let alpha: f32 = ((step % 8) as f32) * 0.125;
         fence_id += 1;
@@ -1801,9 +1847,14 @@ pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEnt
                     Color::rgba(15, 23, 42, 215),
                     6.0,
                 );
-                game_ctx.draw_text(
+                hud_text_buf.clear();
+                let _: core::fmt::Result = write!(
+                    hud_text_buf,
+                    "{STRESS_GAME3D_HUD_PREFIX} | 480Hz Paced | a={alpha:.3} | F{step}"
+                );
+                game_ctx.draw_text_str(
                     Point::new(20.0, 18.0),
-                    format!("{STRESS_GAME3D_HUD_PREFIX} | 480Hz Paced | a={alpha:.3} | F{step}"),
+                    hud_text_buf.as_str(),
                     12.0,
                     Color::hex(0xE2E8F0),
                 );

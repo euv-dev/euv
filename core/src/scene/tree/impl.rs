@@ -1762,6 +1762,80 @@ impl SceneTree {
         }
     }
 
+    /// Replaces the UTF-8 contents of a `NodeKind::Text` node in place from a borrowed `&str`, reusing existing `String` capacity with zero allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target text node handle.
+    /// - `&str` - Replacement text slice.
+    pub fn set_text_str(&mut self, id: NodeId, text: &str) {
+        let (changed, fixed_size): (bool, bool) = match self.get_node_mut(id) {
+            Some(node) => {
+                let layout: &LayoutStyle = node.style_ref().layout_ref();
+                let has_fixed: bool = matches!(layout.get_width(), Length::Px(_))
+                    && matches!(layout.get_height(), Length::Px(_));
+                match node.get_mut_kind() {
+                    NodeKind::Text(current) => {
+                        if current.as_str() == text {
+                            (false, has_fixed)
+                        } else {
+                            current.clear();
+                            current.push_str(text);
+                            (true, has_fixed)
+                        }
+                    }
+                    _ => (false, false),
+                }
+            }
+            None => (false, false),
+        };
+        if changed {
+            let mask: u16 = if fixed_size {
+                DIRTY_PAINT
+            } else {
+                DIRTY_TEXT_CHANGE_MASK
+            };
+            self.mark_dirty(id, mask);
+        }
+    }
+
+    /// Mutates a `NodeKind::Text` node's backing `String` buffer directly in place via `mutate` with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target text node handle.
+    /// - `F` - Closure writing the updated text into the existing `&mut String` buffer.
+    pub fn mutate_text<F>(&mut self, id: NodeId, mutate: F)
+    where
+        F: FnOnce(&mut String),
+    {
+        let (updated, fixed_size): (bool, bool) = match self.get_node_mut(id) {
+            Some(node) => {
+                let layout: &LayoutStyle = node.style_ref().layout_ref();
+                let has_fixed: bool = matches!(layout.get_width(), Length::Px(_))
+                    && matches!(layout.get_height(), Length::Px(_));
+                match node.get_mut_kind() {
+                    NodeKind::Text(current) => {
+                        mutate(current);
+                        (true, has_fixed)
+                    }
+                    _ => (false, false),
+                }
+            }
+            None => (false, false),
+        };
+        if updated {
+            let mask: u16 = if fixed_size {
+                DIRTY_PAINT
+            } else {
+                DIRTY_TEXT_CHANGE_MASK
+            };
+            self.mark_dirty(id, mask);
+        }
+    }
+
     /// Updates scroll offset on a scroll container without triggering full subtree re-layout.
     ///
     /// # Arguments
@@ -1814,24 +1888,104 @@ impl SceneTree {
     /// - `f32` - Active virtual vertical scroll offset in logical pixels.
     /// - `f32` - Full virtualized content height in logical pixels.
     pub fn set_virtual_scroll(&mut self, id: NodeId, scroll_y: f32, content_height: f32) {
-        let changed: bool = match self.get_node_mut(id) {
-            Some(node) => {
-                let next: Option<(f32, f32)> = Some((scroll_y.max(0.0), content_height.max(1.0)));
-                if node.virtual_scroll_metrics() == next {
-                    false
-                } else {
-                    node.set_virtual_scroll(next);
-                    true
+        let mut changed: bool = false;
+        let mut prev_metrics: Option<(f32, f32)> = None;
+        let next_metrics: (f32, f32) = (scroll_y.max(0.0), content_height.max(1.0));
+        let mut scrollbar_bounds: Option<(Rect, f32, f32)> = None;
+        if let Some(node) = self.get_node_mut(id) {
+            let prev: Option<(f32, f32)> = node.virtual_scroll_metrics();
+            prev_metrics = prev;
+            let next: Option<(f32, f32)> = Some(next_metrics);
+            if prev != next {
+                changed = true;
+                node.set_virtual_scroll(next);
+                let raw_b: Rect = node.get_layout_box().get_bounds();
+                let bw: f32 = node.style_ref().paint_ref().get_border().get_width();
+                let view_h: f32 = node
+                    .get_layout_box()
+                    .get_content_bounds()
+                    .get_height()
+                    .max(1.0);
+                if raw_b.get_width() > 0.0 && raw_b.get_height() > 0.0 {
+                    scrollbar_bounds = Some((raw_b, bw, view_h));
                 }
             }
-            None => false,
-        };
+        }
         if changed {
             if let Some(meta) = self.get_mut_meta().get_mut(id.as_usize()) {
                 let next_flags: u16 = meta.get_flags() | NODE_FLAG_HAS_EXTRAS;
                 let _: &mut NodeMeta = meta.set_flags(next_flags);
             }
-            self.mark_dirty(id, DIRTY_SCROLL | DIRTY_COMPOSITE);
+            let show_scrollbar: bool = self
+                .get_node(self.get_root())
+                .map(|r: &SceneNode| {
+                    let rb: Rect = r.get_layout_box().get_bounds();
+                    rb.get_width().min(rb.get_height()) >= 540.0
+                })
+                .unwrap_or(true);
+            if !show_scrollbar {
+                let next_rev: u64 = self.get_revision().wrapping_add(1);
+                self.set_revision(next_rev);
+            } else if let Some((raw_b, bw, view_h)) = scrollbar_bounds
+                && let Some(screen_b) = self.node_screen_bounds(id)
+                && screen_b.get_width() > 0.0
+                && screen_b.get_height() > 0.0
+            {
+                let inner_y: f32 = screen_b.get_y() + bw;
+                let inner_h: f32 = (raw_b.get_height() - bw * 2.0).max(1.0);
+                let track_y: f32 = inner_y + 3.0;
+                let track_h: f32 = (inner_h - 6.0).max(16.0);
+                let n_max_sy: f32 = (next_metrics.1 - view_h).max(0.0);
+                let n_ratio: f32 = (view_h / next_metrics.1.max(view_h)).clamp(0.0, 1.0);
+                let n_thumb_h: f32 = (track_h * n_ratio).clamp(20.0_f32.min(track_h), track_h);
+                let n_frac: f32 = if n_max_sy > 1.0 {
+                    (next_metrics.0 / n_max_sy).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let ny0: f32 = track_y + (track_h - n_thumb_h) * n_frac;
+                let ny1: f32 = ny0 + n_thumb_h;
+                let (y0, y1): (f32, f32) = match prev_metrics {
+                    Some((py, ph)) => {
+                        let p_max_sy: f32 = (ph - view_h).max(0.0);
+                        let p_ratio: f32 = (view_h / ph.max(view_h)).clamp(0.0, 1.0);
+                        let p_thumb_h: f32 =
+                            (track_h * p_ratio).clamp(20.0_f32.min(track_h), track_h);
+                        let p_frac: f32 = if p_max_sy > 1.0 {
+                            (py / p_max_sy).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let py0: f32 = track_y + (track_h - p_thumb_h) * p_frac;
+                        let py1: f32 = py0 + p_thumb_h;
+                        (py0.min(ny0) - 4.0, py1.max(ny1) + 4.0)
+                    }
+                    None => (screen_b.get_y(), screen_b.bottom()),
+                };
+                let clamped_y0: f32 = y0.max(screen_b.get_y());
+                let clamped_y1: f32 = y1.min(screen_b.bottom());
+                let strip_x: f32 = (screen_b.right() - bw - 12.0).max(screen_b.get_x());
+                let strip_w: f32 = (screen_b.right() - strip_x + 2.0).max(1.0);
+                let strip_rect: Rect = Rect::new(
+                    strip_x,
+                    clamped_y0,
+                    strip_w,
+                    (clamped_y1 - clamped_y0).max(1.0),
+                );
+                if !self.get_full_damage_pending() {
+                    if self.get_extra_logical_damage().len() >= DIRTY_PAINT_FULL_THRESHOLD {
+                        self.set_full_damage_pending(true);
+                        self.set_full_damage_overflow(true);
+                        self.get_mut_extra_logical_damage().clear();
+                    } else {
+                        self.get_mut_extra_logical_damage().push(strip_rect);
+                    }
+                }
+                let next_rev: u64 = self.get_revision().wrapping_add(1);
+                self.set_revision(next_rev);
+            } else {
+                self.mark_dirty(id, DIRTY_SCROLL | DIRTY_COMPOSITE);
+            }
         }
     }
 
@@ -1948,48 +2102,17 @@ impl SceneTree {
         {
             return None;
         }
-        let mut tx: f32 = tr.get_translate_x();
-        let mut ty: f32 = tr.get_translate_y();
-        let sx: f32 = tr.get_scale_x();
-        let sy: f32 = tr.get_scale_y();
-        let start_top_layer: bool = matches!(node.get_kind(), NodeKind::Portal)
-            || style.layout_ref().get_position() == Position::Fixed;
-        let mut scroll_x: f32 = 0.0;
-        let mut scroll_y: f32 = 0.0;
-        let mut cursor: Option<NodeId> = node.parent_id();
-        while let Some(pid) = cursor {
-            let Some(pnode) = self.get_node(pid) else {
-                break;
-            };
-            let pstyle: &Style = pnode.style_ref();
-            let ptr: Transform2D = pstyle.paint_ref().get_transform();
-            if ptr.get_rotation_rad().abs() > 0.0001
-                || (ptr.get_scale_x() - 1.0).abs() > 0.001
-                || (ptr.get_scale_y() - 1.0).abs() > 0.001
-            {
-                return None;
-            }
-            tx += ptr.get_translate_x();
-            ty += ptr.get_translate_y();
-            if !start_top_layer {
-                let off: Point = pnode.get_layout_box().get_scroll_offset();
-                scroll_x += off.get_x();
-                scroll_y += off.get_y();
-            }
-            let parent_top_layer: bool = matches!(pnode.get_kind(), NodeKind::Portal)
-                || pstyle.layout_ref().get_position() == Position::Fixed;
-            if parent_top_layer {
-                break;
-            }
-            cursor = pnode.parent_id();
-        }
         let border_w: f32 = paint.get_border().get_width();
         let focus_pad: f32 = if paint.focus_ring_border().is_some() {
             12.0
         } else {
             0.0
         };
-        let mut margin: f32 = 10.0_f32.max(border_w + 6.0).max(focus_pad);
+        let mut margin: f32 = if border_w > 0.0 {
+            10.0_f32.max(border_w + 6.0).max(focus_pad)
+        } else {
+            4.0_f32.max(focus_pad)
+        };
         if let Some(shadow) = paint.box_shadow() {
             let blur_sigma: f32 = (shadow.get_blur_radius().max(0.5) * 0.5).clamp(0.75, 48.0);
             let blur_pad: f32 = (blur_sigma * 3.0).ceil() + 4.0;
@@ -2003,29 +2126,89 @@ impl SceneTree {
             let blur_halo: f32 = (sigma * 3.0).ceil() + 4.0;
             margin = margin.max(blur_halo);
         }
-        let base_x: f32 = raw_bounds.get_x() - scroll_x;
-        let base_y: f32 = raw_bounds.get_y() - scroll_y;
+        let tx: f32 = tr.get_translate_x();
+        let ty: f32 = tr.get_translate_y();
+        let sx: f32 = tr.get_scale_x();
+        let sy: f32 = tr.get_scale_y();
         let base_rect: Rect = Rect::new(
-            base_x - margin,
-            base_y - margin,
+            raw_bounds.get_x() - margin,
+            raw_bounds.get_y() - margin,
             raw_bounds.get_width() + margin * 2.0,
             raw_bounds.get_height() + margin * 2.0,
         );
         let shifted_x: bool = tx != 0.0 || sx != 1.0;
         let shifted_y: bool = ty != 0.0 || sy != 1.0;
-        if shifted_x || shifted_y {
+        let mut cur_rect: Rect = if shifted_x || shifted_y {
             let scale_pad_x: f32 = ((sx - 1.0).abs() * raw_bounds.get_width()).max(0.0);
             let scale_pad_y: f32 = ((sy - 1.0).abs() * raw_bounds.get_height()).max(0.0);
             let shifted_rect: Rect = Rect::new(
-                base_x + tx - margin - scale_pad_x,
-                base_y + ty - margin - scale_pad_y,
+                raw_bounds.get_x() + tx - margin - scale_pad_x,
+                raw_bounds.get_y() + ty - margin - scale_pad_y,
                 raw_bounds.get_width() * sx + (margin + scale_pad_x) * 2.0,
                 raw_bounds.get_height() * sy + (margin + scale_pad_y) * 2.0,
             );
-            Some(base_rect.union(shifted_rect))
+            base_rect.union(shifted_rect)
         } else {
-            Some(base_rect)
+            base_rect
+        };
+        let start_top_layer: bool = matches!(node.get_kind(), NodeKind::Portal)
+            || style.layout_ref().get_position() == Position::Fixed;
+        let mut cursor: Option<NodeId> = node.parent_id();
+        while let Some(pid) = cursor {
+            let Some(pnode) = self.get_node(pid) else {
+                break;
+            };
+            let pstyle: &Style = pnode.style_ref();
+            let ptr: Transform2D = pstyle.paint_ref().get_transform();
+            if ptr.get_rotation_rad().abs() > 0.0001
+                || (ptr.get_scale_x() - 1.0).abs() > 0.001
+                || (ptr.get_scale_y() - 1.0).abs() > 0.001
+            {
+                return None;
+            }
+            if !start_top_layer {
+                let off: Point = pnode.get_layout_box().get_scroll_offset();
+                cur_rect = Rect::new(
+                    cur_rect.get_x() - off.get_x(),
+                    cur_rect.get_y() - off.get_y(),
+                    cur_rect.get_width(),
+                    cur_rect.get_height(),
+                );
+                let p_ov: Overflow = pstyle.layout_ref().get_overflow();
+                if matches!(p_ov, Overflow::Hidden | Overflow::Scroll) {
+                    let pb: Rect = pnode.get_layout_box().get_bounds();
+                    if pb.get_width() > 0.0 && pb.get_height() > 0.0 {
+                        let clip_box: Rect = Rect::new(
+                            pb.get_x() - 1.0,
+                            pb.get_y() - 1.0,
+                            pb.get_width() + 2.0,
+                            pb.get_height() + 2.0,
+                        );
+                        match cur_rect.intersect(clip_box) {
+                            Some(clipped) => cur_rect = clipped,
+                            None => return Some(Rect::default()),
+                        }
+                    }
+                }
+            }
+            let ptx: f32 = ptr.get_translate_x();
+            let pty: f32 = ptr.get_translate_y();
+            if ptx != 0.0 || pty != 0.0 {
+                cur_rect = Rect::new(
+                    cur_rect.get_x() + ptx,
+                    cur_rect.get_y() + pty,
+                    cur_rect.get_width(),
+                    cur_rect.get_height(),
+                );
+            }
+            let parent_top_layer: bool = matches!(pnode.get_kind(), NodeKind::Portal)
+                || pstyle.layout_ref().get_position() == Position::Fixed;
+            if parent_top_layer {
+                break;
+            }
+            cursor = pnode.parent_id();
         }
+        Some(cur_rect)
     }
 
     /// Converts a conservative logical screen rectangle into an exact outward-rounded physical pixel rectangle.
@@ -2833,6 +3016,7 @@ impl SceneTree {
             let (was_alive, prev_flags): (bool, u16) = match self.get_node_mut(current) {
                 Some(node) => {
                     node.set_alive(false);
+                    node.set_kind(NodeKind::View);
                     if node.has_extras() {
                         if let Some(scope) = node.owned_scope() {
                             scopes.push(scope);
@@ -3613,6 +3797,32 @@ impl SceneHandle {
     }
 }
 
+/// Disposes all context-owned detached signals when the final `Context` clone drops.
+impl Drop for ContextShared {
+    /// Releases every reactive signal allocated by `Context::new` so repeated mount/exit cycles retain zero heap entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared context state being dropped.
+    fn drop(&mut self) {
+        let Self {
+            owned_signals,
+            runtime_epoch,
+            ..
+        } = self;
+        if *runtime_epoch != current_runtime_epoch() {
+            return;
+        }
+        for sig_id in owned_signals.iter().copied() {
+            let dropped: SignalSlot = with_runtime(
+                |rt: &mut ReactiveRuntime| rt.dispose_signal(sig_id),
+                SignalSlot::empty(),
+            );
+            drop(dropped);
+        }
+    }
+}
+
 /// High-level declarative building helpers on `Context`.
 impl Context {
     /// Creates a new `Context` with reactive viewport, theme, and safe-area signals.
@@ -3627,35 +3837,88 @@ impl Context {
     /// - `Self` - Constructed build context.
     #[must_use]
     pub fn new(scene: SceneHandle, platform: PlatformKind) -> Self {
+        let breakpoint: Signal<Breakpoint> = Signal::new_detached(Breakpoint::Expanded);
+        let viewport_size: Signal<Size> = Signal::new_detached(Size::new(1200.0, 800.0));
+        let theme_mode: Signal<ThemeMode> = Signal::new_detached(ThemeMode::Light);
+        let safe_area: Signal<SafeAreaInsets> = Signal::new_detached(SafeAreaInsets::default());
+        let gesture: Signal<Option<GestureEvent>> = Signal::new_detached(None);
+        let swipe_drag_offset: Signal<f32> = Signal::new_detached(0.0);
+        let system_back: Signal<u64> = Signal::new_detached(0);
+        let fps_limit: Signal<Option<u32>> = Signal::new_detached(None);
+        let live_fps: Signal<f32> = Signal::new_detached(60.0);
+        let present_fps: Signal<f32> = Signal::new_detached(0.0);
+        let is_idle: Signal<bool> = Signal::new_detached(true);
+        let display_refresh_rate: Signal<f32> = Signal::new_detached(60.0);
+        let active_touches: Signal<Vec<(u64, Point)>> = Signal::new_detached(Vec::new());
+        let exit_requested: Signal<bool> = Signal::new_detached(false);
+        let app_state: Signal<AppState> = Signal::new_detached(AppState::Active);
+        let network_status: Signal<NetworkStatus> = Signal::new_detached(NetworkStatus::Online);
+        let keyboard_visible: Signal<bool> = Signal::new_detached(false);
+        let keyboard_height: Signal<f32> = Signal::new_detached(0.0);
+        let orientation: Signal<ScreenOrientation> =
+            Signal::new_detached(ScreenOrientation::Landscape);
+        let low_power_mode: Signal<bool> = Signal::new_detached(false);
+        let locale: Signal<String> = Signal::new_detached(DEFAULT_SYSTEM_LOCALE.to_string());
+        let window_focused: Signal<bool> = Signal::new_detached(true);
+        let immersive_fullscreen: Signal<bool> = Signal::new_detached(false);
+        let owned_signals: [SignalId; 23] = [
+            breakpoint.id(),
+            viewport_size.id(),
+            theme_mode.id(),
+            safe_area.id(),
+            gesture.id(),
+            swipe_drag_offset.id(),
+            system_back.id(),
+            fps_limit.id(),
+            live_fps.id(),
+            present_fps.id(),
+            is_idle.id(),
+            display_refresh_rate.id(),
+            active_touches.id(),
+            exit_requested.id(),
+            app_state.id(),
+            network_status.id(),
+            keyboard_visible.id(),
+            keyboard_height.id(),
+            orientation.id(),
+            low_power_mode.id(),
+            locale.id(),
+            window_focused.id(),
+            immersive_fullscreen.id(),
+        ];
         Self {
             scene,
-            breakpoint: Signal::new(Breakpoint::Expanded),
-            viewport_size: Signal::new(Size::new(1200.0, 800.0)),
-            theme_mode: Signal::new(ThemeMode::Light),
+            breakpoint,
+            viewport_size,
+            theme_mode,
             platform,
-            safe_area: Signal::new(SafeAreaInsets::default()),
-            gesture: Signal::new(None),
-            swipe_drag_offset: Signal::new(0.0),
-            system_back: Signal::new(0),
+            safe_area,
+            gesture,
+            swipe_drag_offset,
+            system_back,
             dynamic_hub: DynamicUpdateHub::new(),
-            fps_limit: Signal::new(None),
-            live_fps: Signal::new(60.0),
-            present_fps: Signal::new(0.0),
-            is_idle: Signal::new(true),
-            display_refresh_rate: Signal::new(60.0),
-            active_touches: Signal::new(Vec::new()),
-            exit_requested: Signal::new(false),
-            app_state: Signal::new(AppState::Active),
-            network_status: Signal::new(NetworkStatus::Online),
-            keyboard_visible: Signal::new(false),
-            keyboard_height: Signal::new(0.0),
-            orientation: Signal::new(ScreenOrientation::Landscape),
-            low_power_mode: Signal::new(false),
-            locale: Signal::new(DEFAULT_SYSTEM_LOCALE.to_string()),
-            window_focused: Signal::new(true),
-            immersive_fullscreen: Signal::new(false),
-            fullscreen_depth: Rc::new(Cell::new(0)),
-            clock_ms: Rc::new(Cell::new(0)),
+            fps_limit,
+            live_fps,
+            present_fps,
+            is_idle,
+            display_refresh_rate,
+            active_touches,
+            exit_requested,
+            app_state,
+            network_status,
+            keyboard_visible,
+            keyboard_height,
+            orientation,
+            low_power_mode,
+            locale,
+            window_focused,
+            immersive_fullscreen,
+            shared: Rc::new(ContextShared {
+                fullscreen_depth: Cell::new(0),
+                clock_ms: Cell::new(0),
+                owned_signals,
+                runtime_epoch: current_runtime_epoch(),
+            }),
         }
     }
 
@@ -3722,16 +3985,14 @@ impl Context {
     /// - `&Self` - Context reference.
     /// - `bool` - `true` to enter immersive fullscreen; `false` to exit and restore bars.
     pub fn set_immersive_fullscreen(&self, enabled: bool) {
-        let Self {
-            fullscreen_depth, ..
-        } = self;
+        let Self { shared, .. } = self;
         if enabled {
-            if fullscreen_depth.get() == 0 {
-                fullscreen_depth.set(1);
+            if shared.fullscreen_depth.get() == 0 {
+                shared.fullscreen_depth.set(1);
             }
             let _: bool = self.get_immersive_fullscreen().set_if_changed(true);
         } else {
-            fullscreen_depth.set(0);
+            shared.fullscreen_depth.set(0);
             let _: bool = self.get_immersive_fullscreen().set_if_changed(false);
         }
     }
@@ -3742,11 +4003,9 @@ impl Context {
     ///
     /// - `&Self` - Context reference.
     pub fn enter_immersive_fullscreen(&self) {
-        let Self {
-            fullscreen_depth, ..
-        } = self;
-        let next: u32 = fullscreen_depth.get().saturating_add(1);
-        fullscreen_depth.set(next);
+        let Self { shared, .. } = self;
+        let next: u32 = shared.fullscreen_depth.get().saturating_add(1);
+        shared.fullscreen_depth.set(next);
         let _: bool = self.get_immersive_fullscreen().set_if_changed(true);
     }
 
@@ -3756,11 +4015,9 @@ impl Context {
     ///
     /// - `&Self` - Context reference.
     pub fn exit_immersive_fullscreen(&self) {
-        let Self {
-            fullscreen_depth, ..
-        } = self;
-        let next: u32 = fullscreen_depth.get().saturating_sub(1);
-        fullscreen_depth.set(next);
+        let Self { shared, .. } = self;
+        let next: u32 = shared.fullscreen_depth.get().saturating_sub(1);
+        shared.fullscreen_depth.set(next);
         if next == 0 {
             let _: bool = self.get_immersive_fullscreen().set_if_changed(false);
         }
@@ -3839,8 +4096,8 @@ impl Context {
     /// - `u64` - Elapsed runtime time in milliseconds.
     #[must_use]
     pub fn elapsed_ms(&self) -> u64 {
-        let Self { clock_ms, .. } = self;
-        clock_ms.get()
+        let Self { shared, .. } = self;
+        shared.clock_ms.get()
     }
 
     /// Advances the context's monotonic runtime clock by `delta_ms` milliseconds.
@@ -3850,8 +4107,10 @@ impl Context {
     /// - `&Self` - Context reference.
     /// - `u64` - Milliseconds elapsed since the previous frame.
     pub(crate) fn advance_clock_ms(&self, delta_ms: u64) {
-        let Self { clock_ms, .. } = self;
-        clock_ms.set(clock_ms.get().saturating_add(delta_ms));
+        let Self { shared, .. } = self;
+        shared
+            .clock_ms
+            .set(shared.clock_ms.get().saturating_add(delta_ms));
     }
 
     /// Requests graceful OS-level application termination across all platforms.

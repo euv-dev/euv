@@ -75,6 +75,48 @@ impl PartialEq for DisplayListFrameArena {
 
 /// Command emission helpers for `DisplayList`.
 impl DisplayList {
+    /// Pre-reserves persistent command and string-pool storage so steady-state frames incur zero container reallocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    pub(crate) fn reserve_steady_state(&mut self) {
+        let Self {
+            commands, arena, ..
+        } = self;
+        if commands.capacity() < 512 {
+            commands.reserve(512 - commands.len());
+        }
+        if arena.string_pool.capacity() < DISPLAY_LIST_STRING_POOL_CAP {
+            arena
+                .string_pool
+                .reserve(DISPLAY_LIST_STRING_POOL_CAP - arena.string_pool.len());
+        }
+    }
+
+    /// Pre-populates spare pooled string buffers for scrollable scenes whose visible text count varies slightly across scroll positions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `usize` - Number of spare 128-byte pooled string slots to append up to `DISPLAY_LIST_STRING_POOL_CAP`.
+    pub(crate) fn prewarm_scroll_string_pool(&mut self, spare_count: usize) {
+        let Self { arena, .. } = self;
+        let target: usize = arena
+            .string_pool
+            .len()
+            .saturating_add(spare_count)
+            .min(DISPLAY_LIST_STRING_POOL_CAP);
+        if arena.string_pool.capacity() < DISPLAY_LIST_STRING_POOL_CAP {
+            arena
+                .string_pool
+                .reserve(DISPLAY_LIST_STRING_POOL_CAP - arena.string_pool.len());
+        }
+        while arena.string_pool.len() < target {
+            arena.string_pool.push(String::with_capacity(128));
+        }
+    }
+
     /// Clears all commands while recycling backing `String` buffers into the per-frame string pool.
     ///
     /// # Arguments
@@ -91,6 +133,11 @@ impl DisplayList {
             portal_split_index,
             arena,
         } = self;
+        if arena.string_pool.capacity() < DISPLAY_LIST_STRING_POOL_CAP {
+            arena
+                .string_pool
+                .reserve(DISPLAY_LIST_STRING_POOL_CAP - arena.string_pool.len());
+        }
         let pool_start: usize = arena.string_pool.len();
         for cmd in commands.drain(..) {
             match cmd {
@@ -148,8 +195,7 @@ impl DisplayList {
                 reused.push_str(src);
                 return reused;
             }
-            let scan_start: usize = len.saturating_sub(8);
-            for idx in (scan_start..len).rev() {
+            for idx in (0..len.saturating_sub(1)).rev() {
                 if pool[idx].capacity() >= need {
                     let mut reused: String = pool.swap_remove(idx);
                     reused.clear();
@@ -163,7 +209,9 @@ impl DisplayList {
                 return reused;
             }
         }
-        String::from(src)
+        let mut fresh: String = String::with_capacity(src.len().max(128));
+        fresh.push_str(src);
+        fresh
     }
 
     /// Appends a single `DrawCommand` to the list and updates O(1) streaming digests incrementally.
@@ -851,14 +899,16 @@ impl PaintFragmentCache {
             has_last_scene,
             last_has_canvas,
             slots,
+            cmd_slab,
+            text_slab,
             canvas_stability,
             ..
         } = self;
         *has_last_scene = false;
         *last_has_canvas = false;
-        for slot in slots.iter_mut() {
-            *slot = None;
-        }
+        slots.fill(RetainedPaintFragment::default());
+        cmd_slab.clear();
+        text_slab.clear();
         for entry in canvas_stability.iter_mut() {
             *entry = CanvasStabilityEntry::default();
         }
@@ -883,17 +933,317 @@ impl PaintFragmentCache {
         )
     }
 
-    /// Ensures the bounded direct-mapped slot table is allocated with `PAINT_FRAGMENT_CACHE_SLOTS` entries.
+    /// Ensures the bounded direct-mapped slot table and flat command/text slabs are pre-allocated once for zero steady-state allocations.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable fragment cache reference.
     #[inline]
     fn ensure_slots(&mut self) {
-        let Self { slots, .. } = self;
+        let Self {
+            slots,
+            cmd_slab,
+            text_slab,
+            ..
+        } = self;
         if slots.len() != PAINT_FRAGMENT_CACHE_SLOTS {
-            slots.resize_with(PAINT_FRAGMENT_CACHE_SLOTS, || None);
+            slots.resize(PAINT_FRAGMENT_CACHE_SLOTS, RetainedPaintFragment::default());
         }
+        if cmd_slab.capacity() < PAINT_FRAGMENT_CMD_SLAB_CAP {
+            cmd_slab.reserve_exact(PAINT_FRAGMENT_CMD_SLAB_CAP - cmd_slab.len());
+        }
+        if text_slab.capacity() < PAINT_FRAGMENT_TEXT_SLAB_CAP {
+            text_slab.reserve_exact(PAINT_FRAGMENT_TEXT_SLAB_CAP - text_slab.len());
+        }
+    }
+
+    /// Converts one `DrawCommand` into a slab-backed `CachedDrawCommand`, writing any text bytes into `text_dst` at `*text_cursor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DrawCommand` - Source display-list draw command.
+    /// - `&mut [u8]` - Destination UTF-8 byte buffer slice (either in-place slot or freshly extended tail).
+    /// - `&mut usize` - Running write cursor within `text_dst`.
+    /// - `usize` - Absolute base byte offset of `text_dst` inside `text_slab`.
+    ///
+    /// # Returns
+    ///
+    /// - `CachedDrawCommand` - Zero-String slab-backed draw command.
+    #[inline]
+    fn encode_cached_command(
+        cmd: &DrawCommand,
+        text_dst: &mut [u8],
+        text_cursor: &mut usize,
+        text_base: usize,
+    ) -> CachedDrawCommand {
+        match cmd {
+            DrawCommand::Clear(c) => CachedDrawCommand::Clear(*c),
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                radius,
+                border,
+            } => CachedDrawCommand::FillRoundedRect {
+                rect: *rect,
+                color: *color,
+                radius: *radius,
+                border: *border,
+            },
+            DrawCommand::LinearGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => CachedDrawCommand::LinearGradientRect {
+                rect: *rect,
+                gradient: *gradient,
+                radius: *radius,
+            },
+            DrawCommand::BoxShadow {
+                rect,
+                radius,
+                shadow,
+            } => CachedDrawCommand::BoxShadow {
+                rect: *rect,
+                radius: *radius,
+                shadow: *shadow,
+            },
+            DrawCommand::BackdropBlur {
+                rect,
+                radius,
+                blur_radius,
+            } => CachedDrawCommand::BackdropBlur {
+                rect: *rect,
+                radius: *radius,
+                blur_radius: *blur_radius,
+            },
+            DrawCommand::TextRun { rect, text, style } => {
+                let bytes: &[u8] = text.as_bytes();
+                let start_rel: usize = *text_cursor;
+                let end_rel: usize = start_rel.saturating_add(bytes.len());
+                text_dst[start_rel..end_rel].copy_from_slice(bytes);
+                *text_cursor = end_rel;
+                CachedDrawCommand::TextRun {
+                    rect: *rect,
+                    text_start: (text_base.saturating_add(start_rel)) as u32,
+                    text_len: bytes.len() as u32,
+                    style: *style,
+                }
+            }
+            DrawCommand::TextCaret {
+                text_rect,
+                content_rect,
+                text,
+                style,
+                caret_height,
+                color,
+                multiline,
+            } => {
+                let bytes: &[u8] = text.as_bytes();
+                let start_rel: usize = *text_cursor;
+                let end_rel: usize = start_rel.saturating_add(bytes.len());
+                text_dst[start_rel..end_rel].copy_from_slice(bytes);
+                *text_cursor = end_rel;
+                CachedDrawCommand::TextCaret {
+                    text_rect: *text_rect,
+                    content_rect: *content_rect,
+                    text_start: (text_base.saturating_add(start_rel)) as u32,
+                    text_len: bytes.len() as u32,
+                    style: *style,
+                    caret_height: *caret_height,
+                    color: *color,
+                    multiline: *multiline,
+                }
+            }
+            DrawCommand::Image {
+                rect,
+                buffer,
+                radius,
+            } => CachedDrawCommand::Image {
+                rect: *rect,
+                buffer: buffer.clone(),
+                radius: *radius,
+            },
+            DrawCommand::SharedImage {
+                rect,
+                width,
+                height,
+                pixels,
+                radius,
+            } => CachedDrawCommand::SharedImage {
+                rect: *rect,
+                width: *width,
+                height: *height,
+                pixels: Arc::clone(pixels),
+                radius: *radius,
+            },
+            DrawCommand::Line {
+                from,
+                to,
+                color,
+                width,
+            } => CachedDrawCommand::Line {
+                from: *from,
+                to: *to,
+                color: *color,
+                width: *width,
+            },
+            DrawCommand::Circle {
+                center,
+                radius,
+                color,
+            } => CachedDrawCommand::Circle {
+                center: *center,
+                radius: *radius,
+                color: *color,
+            },
+            DrawCommand::Triangle { p0, p1, p2, color } => CachedDrawCommand::Triangle {
+                p0: *p0,
+                p1: *p1,
+                p2: *p2,
+                color: *color,
+            },
+            DrawCommand::SpriteRegion {
+                rect,
+                buffer,
+                src_rect,
+                tint,
+            } => CachedDrawCommand::SpriteRegion {
+                rect: *rect,
+                buffer: buffer.clone(),
+                src_rect: *src_rect,
+                tint: *tint,
+            },
+            DrawCommand::PushClip(rect) => CachedDrawCommand::PushClip(*rect),
+            DrawCommand::PushRoundedClip { rect, radius } => CachedDrawCommand::PushRoundedClip {
+                rect: *rect,
+                radius: *radius,
+            },
+            DrawCommand::PopClip => CachedDrawCommand::PopClip,
+        }
+    }
+
+    /// Captures `cmd_slice` into `slot_idx` inside the pre-allocated flat command and text slabs with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable fragment cache reference.
+    /// - `usize` - Direct-mapped slot index in `0..PAINT_FRAGMENT_CACHE_SLOTS`.
+    /// - `(NodeId, u32, u32, Point, u64, u64)` - Metadata `(node_id, phys_scale_milli, opacity_bits, offset_phys, geom_hash, style_text_hash)`.
+    /// - `&[DrawCommand]` - Commands emitted for this subtree.
+    fn capture_fragment(
+        &mut self,
+        slot_idx: usize,
+        meta: (NodeId, u32, u32, Point, u64, u64),
+        cmd_slice: &[DrawCommand],
+    ) {
+        let (node_id, phys_scale_milli, opacity_bits, offset_phys, geom_hash, style_text_hash): (
+            NodeId,
+            u32,
+            u32,
+            Point,
+            u64,
+            u64,
+        ) = meta;
+        let Self {
+            slots,
+            cmd_slab,
+            text_slab,
+            fragment_misses,
+            fragment_evictions,
+            ..
+        } = self;
+        if slot_idx >= slots.len() {
+            return;
+        }
+        *fragment_misses = fragment_misses.wrapping_add(1);
+        let need_cmds: usize = cmd_slice.len();
+        let mut need_text: usize = 0;
+        for cmd in cmd_slice.iter() {
+            match cmd {
+                DrawCommand::TextRun { text, .. } | DrawCommand::TextCaret { text, .. } => {
+                    need_text = need_text.saturating_add(text.len());
+                }
+                _ => {}
+            }
+        }
+        if need_cmds > PAINT_FRAGMENT_CMD_SLAB_CAP || need_text > PAINT_FRAGMENT_TEXT_SLAB_CAP {
+            return;
+        }
+        let existing: RetainedPaintFragment = slots[slot_idx];
+        if existing.occupied && existing.node_id != node_id {
+            *fragment_evictions = fragment_evictions.wrapping_add(1);
+        }
+        if existing.occupied
+            && need_cmds <= (existing.cmd_cap as usize)
+            && need_text <= (existing.text_cap as usize)
+        {
+            let cmd_base: usize = existing.cmd_start as usize;
+            let text_base: usize = existing.text_start as usize;
+            let text_end: usize = text_base.saturating_add(need_text);
+            let mut text_cursor: usize = 0;
+            let text_dst: &mut [u8] = &mut text_slab[text_base..text_end];
+            for (i, cmd) in cmd_slice.iter().enumerate() {
+                cmd_slab[cmd_base + i] =
+                    Self::encode_cached_command(cmd, text_dst, &mut text_cursor, text_base);
+            }
+            slots[slot_idx] = RetainedPaintFragment {
+                occupied: true,
+                node_id,
+                phys_scale_milli,
+                opacity_bits,
+                offset_phys,
+                geom_hash,
+                style_text_hash,
+                cmd_start: existing.cmd_start,
+                cmd_len: need_cmds as u32,
+                cmd_cap: existing.cmd_cap,
+                text_start: existing.text_start,
+                text_cap: existing.text_cap,
+            };
+            return;
+        }
+        if cmd_slab.len().saturating_add(need_cmds) > PAINT_FRAGMENT_CMD_SLAB_CAP
+            || text_slab.len().saturating_add(need_text) > PAINT_FRAGMENT_TEXT_SLAB_CAP
+        {
+            let mut evicted: u64 = 0;
+            for s in slots.iter_mut() {
+                if s.occupied {
+                    evicted = evicted.saturating_add(1);
+                    *s = RetainedPaintFragment::default();
+                }
+            }
+            *fragment_evictions = fragment_evictions.wrapping_add(evicted);
+            cmd_slab.clear();
+            text_slab.clear();
+        }
+        let cmd_start: usize = cmd_slab.len();
+        let text_base: usize = text_slab.len();
+        let text_end: usize = text_base.saturating_add(need_text);
+        text_slab.resize(text_end, 0);
+        let mut text_cursor: usize = 0;
+        let text_dst: &mut [u8] = &mut text_slab[text_base..text_end];
+        for cmd in cmd_slice.iter() {
+            cmd_slab.push(Self::encode_cached_command(
+                cmd,
+                text_dst,
+                &mut text_cursor,
+                text_base,
+            ));
+        }
+        slots[slot_idx] = RetainedPaintFragment {
+            occupied: true,
+            node_id,
+            phys_scale_milli,
+            opacity_bits,
+            offset_phys,
+            geom_hash,
+            style_text_hash,
+            cmd_start: cmd_start as u32,
+            cmd_len: need_cmds as u32,
+            cmd_cap: need_cmds as u32,
+            text_start: text_base as u32,
+            text_cap: need_text as u32,
+        };
     }
 
     /// Records the commands emitted by one `NodeKind::Canvas` and returns `true` only if the canvas is dynamic or unverified.
@@ -1420,17 +1770,19 @@ impl PaintPass {
         )
     }
 
-    /// Translates and emits one cached `DrawCommand` into `display_list` using the string pool for zero-alloc fragment reuse.
+    /// Translates and emits one slab-backed `CachedDrawCommand` into `display_list` using the string pool for zero-alloc fragment reuse.
     ///
     /// # Arguments
     ///
-    /// - `&DrawCommand` - Cached draw command.
+    /// - `&CachedDrawCommand` - Cached draw command inside `PaintFragmentCache::cmd_slab`.
+    /// - `&[u8]` - Backing UTF-8 byte slab (`PaintFragmentCache::text_slab`).
     /// - `(f32, f32)` - Physical pixel displacement `(dx_phys, dy_phys)`.
     /// - `(f32, f32, bool)` - Active `(scale, inv_scale, is_dyadic_scale)`.
     /// - `&mut DisplayList` - Output display list receiving the translated command.
     #[inline]
     fn push_translated_command(
-        cmd: &DrawCommand,
+        cmd: &CachedDrawCommand,
+        text_slab: &[u8],
         delta_phys: (f32, f32),
         scale_info: (f32, f32, bool),
         display_list: &mut DisplayList,
@@ -1438,8 +1790,8 @@ impl PaintPass {
         let (dx_phys, dy_phys): (f32, f32) = delta_phys;
         let (scale, inv_scale, dyadic): (f32, f32, bool) = scale_info;
         let translated: DrawCommand = match cmd {
-            DrawCommand::Clear(c) => DrawCommand::Clear(*c),
-            DrawCommand::FillRoundedRect {
+            CachedDrawCommand::Clear(c) => DrawCommand::Clear(*c),
+            CachedDrawCommand::FillRoundedRect {
                 rect,
                 color,
                 radius,
@@ -1450,7 +1802,7 @@ impl PaintPass {
                 radius: *radius,
                 border: *border,
             },
-            DrawCommand::LinearGradientRect {
+            CachedDrawCommand::LinearGradientRect {
                 rect,
                 gradient,
                 radius,
@@ -1459,7 +1811,7 @@ impl PaintPass {
                 gradient: *gradient,
                 radius: *radius,
             },
-            DrawCommand::BoxShadow {
+            CachedDrawCommand::BoxShadow {
                 rect,
                 radius,
                 shadow,
@@ -1468,7 +1820,7 @@ impl PaintPass {
                 radius: *radius,
                 shadow: *shadow,
             },
-            DrawCommand::BackdropBlur {
+            CachedDrawCommand::BackdropBlur {
                 rect,
                 radius,
                 blur_radius,
@@ -1477,38 +1829,60 @@ impl PaintPass {
                 radius: *radius,
                 blur_radius: *blur_radius,
             },
-            DrawCommand::TextRun { rect, text, style } => DrawCommand::TextRun {
-                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
-                text: display_list.alloc_text(text.as_str()),
-                style: *style,
-            },
-            DrawCommand::TextCaret {
+            CachedDrawCommand::TextRun {
+                rect,
+                text_start,
+                text_len,
+                style,
+            } => {
+                let s: usize = *text_start as usize;
+                let e: usize = s.saturating_add(*text_len as usize);
+                let src: &str = text_slab
+                    .get(s..e)
+                    .and_then(|b: &[u8]| from_utf8(b).ok())
+                    .unwrap_or("");
+                DrawCommand::TextRun {
+                    rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
+                    text: display_list.alloc_text(src),
+                    style: *style,
+                }
+            }
+            CachedDrawCommand::TextCaret {
                 text_rect,
                 content_rect,
-                text,
+                text_start,
+                text_len,
                 style,
                 caret_height,
                 color,
                 multiline,
-            } => DrawCommand::TextCaret {
-                text_rect: Self::translate_rect(
-                    *text_rect, dx_phys, dy_phys, scale, inv_scale, dyadic,
-                ),
-                content_rect: Self::translate_rect(
-                    *content_rect,
-                    dx_phys,
-                    dy_phys,
-                    scale,
-                    inv_scale,
-                    dyadic,
-                ),
-                text: display_list.alloc_text(text.as_str()),
-                style: *style,
-                caret_height: *caret_height,
-                color: *color,
-                multiline: *multiline,
-            },
-            DrawCommand::Image {
+            } => {
+                let s: usize = *text_start as usize;
+                let e: usize = s.saturating_add(*text_len as usize);
+                let src: &str = text_slab
+                    .get(s..e)
+                    .and_then(|b: &[u8]| from_utf8(b).ok())
+                    .unwrap_or("");
+                DrawCommand::TextCaret {
+                    text_rect: Self::translate_rect(
+                        *text_rect, dx_phys, dy_phys, scale, inv_scale, dyadic,
+                    ),
+                    content_rect: Self::translate_rect(
+                        *content_rect,
+                        dx_phys,
+                        dy_phys,
+                        scale,
+                        inv_scale,
+                        dyadic,
+                    ),
+                    text: display_list.alloc_text(src),
+                    style: *style,
+                    caret_height: *caret_height,
+                    color: *color,
+                    multiline: *multiline,
+                }
+            }
+            CachedDrawCommand::Image {
                 rect,
                 buffer,
                 radius,
@@ -1517,7 +1891,7 @@ impl PaintPass {
                 buffer: buffer.clone(),
                 radius: *radius,
             },
-            DrawCommand::SharedImage {
+            CachedDrawCommand::SharedImage {
                 rect,
                 width,
                 height,
@@ -1530,7 +1904,7 @@ impl PaintPass {
                 pixels: Arc::clone(pixels),
                 radius: *radius,
             },
-            DrawCommand::Line {
+            CachedDrawCommand::Line {
                 from,
                 to,
                 color,
@@ -1547,7 +1921,7 @@ impl PaintPass {
                 color: *color,
                 width: *width,
             },
-            DrawCommand::Circle {
+            CachedDrawCommand::Circle {
                 center,
                 radius,
                 color,
@@ -1559,7 +1933,7 @@ impl PaintPass {
                 radius: *radius,
                 color: *color,
             },
-            DrawCommand::Triangle { p0, p1, p2, color } => DrawCommand::Triangle {
+            CachedDrawCommand::Triangle { p0, p1, p2, color } => DrawCommand::Triangle {
                 p0: Point::new(
                     Self::translate_coord(p0.get_x(), dx_phys, scale, inv_scale, dyadic),
                     Self::translate_coord(p0.get_y(), dy_phys, scale, inv_scale, dyadic),
@@ -1574,7 +1948,7 @@ impl PaintPass {
                 ),
                 color: *color,
             },
-            DrawCommand::SpriteRegion {
+            CachedDrawCommand::SpriteRegion {
                 rect,
                 buffer,
                 src_rect,
@@ -1585,14 +1959,14 @@ impl PaintPass {
                 src_rect: *src_rect,
                 tint: *tint,
             },
-            DrawCommand::PushClip(rect) => DrawCommand::PushClip(Self::translate_rect(
+            CachedDrawCommand::PushClip(rect) => DrawCommand::PushClip(Self::translate_rect(
                 *rect, dx_phys, dy_phys, scale, inv_scale, dyadic,
             )),
-            DrawCommand::PushRoundedClip { rect, radius } => DrawCommand::PushRoundedClip {
+            CachedDrawCommand::PushRoundedClip { rect, radius } => DrawCommand::PushRoundedClip {
                 rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 radius: *radius,
             },
-            DrawCommand::PopClip => DrawCommand::PopClip,
+            CachedDrawCommand::PopClip => DrawCommand::PopClip,
         };
         display_list.push(translated);
     }
@@ -2252,7 +2626,9 @@ impl PaintPass {
         let phys_scale_milli: u32 = Self::quantize_scale_milli(scale);
         let mut frag_capture: Option<(usize, usize, u64, u64)> = None;
         let frag_overflow_ok: bool = layout.get_overflow() == Overflow::Hidden
-            || (layout.get_overflow() == Overflow::Visible && node_id != tree.get_root());
+            || (layout.get_overflow() == Overflow::Visible
+                && node_id != tree.get_root()
+                && child_count >= 2);
         if self_visible
             && scratch.fragments.is_some()
             && scratch.portals.is_some()
@@ -2296,7 +2672,8 @@ impl PaintPass {
                     let dyadic_12: bool = scale == 1.0 || scale == 2.0;
                     let dyadic_scale: bool = dyadic_12 || scale == 4.0;
                     if let Some(cache) = scratch.fragments.as_deref_mut()
-                        && let Some(cached) = cache.slots.get(slot_idx).and_then(Option::as_ref)
+                        && let Some(&cached) = cache.slots.get(slot_idx)
+                        && cached.occupied
                         && cached.node_id == node_id
                         && cached.phys_scale_milli == phys_scale_milli
                         && cached.opacity_bits == opacity_bits
@@ -2305,19 +2682,23 @@ impl PaintPass {
                     {
                         let dx_phys: f32 = offset_phys.get_x() - cached.offset_phys.get_x();
                         let dy_phys: f32 = offset_phys.get_y() - cached.offset_phys.get_y();
-                        display_list
-                            .get_mut_commands()
-                            .reserve(cached.commands.len());
-                        for cmd in cached.commands.iter() {
-                            Self::push_translated_command(
-                                cmd,
-                                (dx_phys, dy_phys),
-                                (scale, inv_scale, dyadic_scale),
-                                display_list,
-                            );
+                        let c_start: usize = cached.cmd_start as usize;
+                        let c_end: usize = c_start.saturating_add(cached.cmd_len as usize);
+                        if let Some(cmds) = cache.cmd_slab.get(c_start..c_end) {
+                            display_list.get_mut_commands().reserve(cmds.len());
+                            let text_slab: &[u8] = cache.text_slab.as_slice();
+                            for cmd in cmds.iter() {
+                                Self::push_translated_command(
+                                    cmd,
+                                    text_slab,
+                                    (dx_phys, dy_phys),
+                                    (scale, inv_scale, dyadic_scale),
+                                    display_list,
+                                );
+                            }
+                            cache.fragment_hits = cache.fragment_hits.wrapping_add(1);
+                            return;
                         }
-                        cache.fragment_hits = cache.fragment_hits.wrapping_add(1);
-                        return;
                     }
                     frag_capture = Some((display_list.len(), slot_idx, geom_hash, style_text_hash));
                 }
@@ -2791,33 +3172,20 @@ impl PaintPass {
         }
         if let Some((cmd_start, slot_idx, geom_hash, style_text_hash)) = frag_capture
             && let Some(cache) = scratch.fragments.as_deref_mut()
-            && let Some(slot_ref) = cache.slots.get_mut(slot_idx)
         {
             let cmd_slice: &[DrawCommand] = &display_list.get_commands()[cmd_start..];
-            cache.fragment_misses = cache.fragment_misses.wrapping_add(1);
-            if let Some(existing) = slot_ref.as_mut() {
-                if existing.node_id != node_id {
-                    cache.fragment_evictions = cache.fragment_evictions.wrapping_add(1);
-                }
-                existing.node_id = node_id;
-                existing.phys_scale_milli = phys_scale_milli;
-                existing.opacity_bits = parent_opacity.to_bits();
-                existing.offset_phys = offset_phys;
-                existing.geom_hash = geom_hash;
-                existing.style_text_hash = style_text_hash;
-                existing.commands.clear();
-                existing.commands.extend_from_slice(cmd_slice);
-            } else {
-                *slot_ref = Some(RetainedPaintFragment {
+            cache.capture_fragment(
+                slot_idx,
+                (
                     node_id,
                     phys_scale_milli,
-                    opacity_bits: parent_opacity.to_bits(),
+                    parent_opacity.to_bits(),
                     offset_phys,
                     geom_hash,
                     style_text_hash,
-                    commands: cmd_slice.to_vec(),
-                });
-            }
+                ),
+                cmd_slice,
+            );
         }
     }
 }

@@ -252,7 +252,11 @@ impl App {
             context,
             layout_engine: LayoutEngine::default(),
             renderer,
-            command_queue: WindowCommandQueue::default(),
+            command_queue: {
+                let mut q: WindowCommandQueue = WindowCommandQueue::default();
+                q.get_mut_commands().reserve(8);
+                q
+            },
             storage: StorageStore::default(),
             running: true,
             pending_damage: DamageRegion::full(),
@@ -944,9 +948,12 @@ impl App {
         if self.get_command_queue().is_empty() {
             return Ok(());
         }
-        let commands: Vec<WindowCommand> = self.get_mut_command_queue().drain();
-        for cmd in commands.into_iter() {
-            let Self { platform, .. } = self;
+        let Self {
+            command_queue,
+            platform,
+            ..
+        } = self;
+        for cmd in command_queue.get_mut_commands().drain(..) {
             platform.apply_command(cmd)?;
         }
         Ok(())
@@ -2330,10 +2337,11 @@ impl App {
                     }
                     if !game_hosts.is_empty() {
                         for (host_idx, host) in game_hosts.iter().enumerate() {
-                            let host_rects: Vec<Rect> = host.active_viewport_bounds(tree);
-                            if !host_rects.is_empty() {
+                            if host.collect_active_viewport_bounds(
+                                tree,
+                                &mut frame_arena.game_damage_rects,
+                            ) {
                                 frame_arena.active_host_indices.push(host_idx);
-                                frame_arena.game_damage_rects.extend(host_rects);
                             }
                         }
                     }
@@ -2487,6 +2495,7 @@ impl App {
                 |tree: &mut SceneTree| {
                     let overflowed: bool = tree.take_full_damage_overflow();
                     let mut all_dirty_in_clipped_scroll: bool = false;
+                    let mut any_clipped_scroll_dirty: bool = false;
                     if allow_partial_layout && !tree.get_full_damage_pending() {
                         let dirty_len: usize = tree.get_dirty_paint_nodes().len();
                         let self_layout_mask: u16 = DIRTY_LAYOUT | DIRTY_CHILDREN;
@@ -2501,11 +2510,13 @@ impl App {
                                     node.get_mut_dirty().remove(DIRTY_SCROLL);
                                 } else if clipped_scroll
                                     && (bits & DIRTY_SCROLL) != 0
-                                    && (bits & DIRTY_SUBTREE_LAYOUT) != 0
                                     && (bits & self_layout_mask) == 0
                                 {
-                                    let old_b: Rect = node.get_layout_box().get_bounds();
-                                    frame_arena.stashed_scroll_nodes.push((nid, old_b));
+                                    any_clipped_scroll_dirty = true;
+                                    if (bits & DIRTY_SUBTREE_LAYOUT) != 0 {
+                                        let old_b: Rect = node.get_layout_box().get_bounds();
+                                        frame_arena.stashed_scroll_nodes.push((nid, old_b));
+                                    }
                                 }
                             }
                         }
@@ -2677,8 +2688,9 @@ impl App {
                             Self::merge_damage(&mut damage, l_report.damage, phys_w, phys_h);
                         }
                     }
-                    let keep_clipped_scroll: bool =
-                        clipped_scroll_contained || (clipped_scroll_update && comp_only);
+                    let keep_clipped_scroll: bool = clipped_scroll_contained
+                        || (clipped_scroll_update && comp_only)
+                        || (any_clipped_scroll_dirty && !layout_pending);
                     (
                         s_rev,
                         trans_after,
@@ -2765,6 +2777,9 @@ impl App {
             return Ok(skipped);
         }
         let animated_or_game: bool = anim_ticked || has_active_game;
+        let high_freq_active: bool = active_anim_after || active_scroll_after;
+        self.get_mut_renderer()
+            .set_high_frequency_active(high_freq_active);
         let (mut frame_stats, composite_only): (FrameStats, bool) = {
             let Self {
                 scene,
@@ -5125,7 +5140,7 @@ impl App {
                         break;
                     }
                 }
-                let mut started_sel: Option<StartedTextSelection> = None;
+                let mut started_sel: Option<(NodeId, usize, u8, bool)> = None;
                 if !arrested_fling
                     && ptr.get_button() == PointerButton::Primary
                     && ptr.get_device() != PointerDevice::Touch

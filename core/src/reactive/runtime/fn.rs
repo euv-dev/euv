@@ -457,7 +457,7 @@ where
                     MemoReadPrep::Ready(val)
                 }
                 NodeState::Dirty => {
-                    let (compute, prev_value): StagedMemo = {
+                    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
                         let entry: &mut MemoEntry = &mut rt.get_mut_memos()[idx];
                         let Some(compute) = entry.compute.clone() else {
                             return MemoReadPrep::Dead;
@@ -469,7 +469,7 @@ where
                         rt.get_mut_memos()[idx].set_value(prev_value);
                         return MemoReadPrep::Dead;
                     }
-                    MemoReadPrep::Compute((compute, prev_value))
+                    MemoReadPrep::Compute(compute, prev_value)
                 }
                 NodeState::Check => {
                     if rt.get_memos()[idx].compute.is_none() {
@@ -489,10 +489,10 @@ where
         },
         MemoReadPrep::Dead,
     );
-    let staged: StagedMemo = match prep {
+    let (compute, mut value_slot): (MemoComputeFn, SignalSlot) = match prep {
         MemoReadPrep::Dead => return None,
         MemoReadPrep::Ready(val) => return val,
-        MemoReadPrep::Compute(staged_memo) => staged_memo,
+        MemoReadPrep::Compute(compute, prev_value) => (compute, prev_value),
         MemoReadPrep::Check(deps) => {
             if !verify_check_memos(deps) {
                 return with_runtime(
@@ -509,9 +509,9 @@ where
                     None,
                 );
             }
-            let staged_memo: StagedMemo = with_runtime(
+            with_runtime(
                 |rt: &mut ReactiveRuntime| {
-                    let (compute, prev_value): StagedMemo = {
+                    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
                         let entry: &mut MemoEntry = rt.get_mut_memos().get_mut(idx)?;
                         if entry.get_generation() != slot.get_generation() {
                             return None;
@@ -529,11 +529,9 @@ where
                     Some((compute, prev_value))
                 },
                 None,
-            )?;
-            staged_memo
+            )?
         }
     };
-    let (compute, mut value_slot): StagedMemo = staged;
     let mut guard: TrackingGuard = TrackingGuard::new();
     let eval_result: Option<bool> = match compute.try_borrow_mut() {
         Ok(mut func) => Some(func(&mut value_slot)),
@@ -624,7 +622,7 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
             match state {
                 NodeState::Clean => MemoEvalPrep::Clean,
                 NodeState::Dirty => {
-                    let (compute, prev_value): StagedMemo = {
+                    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
                         let entry: &mut MemoEntry = &mut rt.get_mut_memos()[idx];
                         let Some(compute) = entry.compute.clone() else {
                             return MemoEvalPrep::Clean;
@@ -636,7 +634,7 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
                         rt.get_mut_memos()[idx].set_value(prev_value);
                         return MemoEvalPrep::Clean;
                     }
-                    MemoEvalPrep::Compute((compute, prev_value))
+                    MemoEvalPrep::Compute(compute, prev_value)
                 }
                 NodeState::Check => {
                     if let Some(check_deps) = rt.collect_check_memos(idx) {
@@ -650,9 +648,9 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
         },
         MemoEvalPrep::Clean,
     );
-    let staged: StagedMemo = match prep {
+    let (compute, mut value_slot): (MemoComputeFn, SignalSlot) = match prep {
         MemoEvalPrep::Clean => return false,
-        MemoEvalPrep::Compute(staged_memo) => staged_memo,
+        MemoEvalPrep::Compute(compute, prev_value) => (compute, prev_value),
         MemoEvalPrep::Check(deps) => {
             if !verify_check_memos(deps) {
                 with_runtime(
@@ -669,7 +667,7 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
             }
             let Some(staged_memo) = with_runtime(
                 |rt: &mut ReactiveRuntime| {
-                    let (compute, prev_value): StagedMemo = {
+                    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
                         let entry: &mut MemoEntry = rt.get_mut_memos().get_mut(idx)?;
                         if entry.get_generation() != slot.get_generation() {
                             return None;
@@ -693,7 +691,6 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
             staged_memo
         }
     };
-    let (compute, mut value_slot): StagedMemo = staged;
     let mut guard: TrackingGuard = TrackingGuard::new();
     let changed: bool = match compute.try_borrow_mut() {
         Ok(mut func) => func(&mut value_slot),
@@ -937,8 +934,23 @@ pub fn reactive_graph_metrics() -> ReactiveGraphMetrics {
     )
 }
 
+/// Returns the active per-thread reactive runtime epoch incremented on every `reset_reactive_runtime`.
+///
+/// # Returns
+///
+/// - `u64` - Active monotonic runtime epoch (`0` if thread-local storage is tearing down).
+#[inline]
+#[must_use]
+pub(crate) fn current_runtime_epoch() -> u64 {
+    RUNTIME_EPOCH.try_with(Cell::get).unwrap_or(0)
+}
+
 /// Resets the current thread's reactive runtime to an empty slim cold-start state.
 pub fn reset_reactive_runtime() {
+    let _: Result<(), _> = RUNTIME_EPOCH.try_with(|epoch: &Cell<u64>| {
+        let next: u64 = epoch.get().wrapping_add(1).max(1);
+        epoch.set(next);
+    });
     reset_system_event_hub();
     let _: bool = set_tracking_active(false);
     let _: Result<(), _> = REF_BORROW_DEPTH.try_with(|depth: &Cell<u32>| {

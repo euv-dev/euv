@@ -531,13 +531,22 @@ pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
     let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
     cfg.set_ray_tracing(RayTracingMode::FullPathTracedGi)
         .set_resolution_scale(1.25);
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(3);
+    pool.preallocate(1200, 600);
     let actions: ActionMap = ActionMap::default();
     let mut input: InputState = InputState::new();
+    let mut fence_id: u64 = 0;
     for warm_step in 0..warmup {
+        fence_id += 1;
         drive_game3d_camera_input(&mut input, warm_step);
         world.step_simulation(1.0 / 60.0, &input, &actions);
         world.ensure_bvh();
-        let _: ImageBuffer = renderer.render_world(&mut world, 960, 480, &cfg);
+        if let Some(lease) =
+            renderer.render_world_into_pool(&mut world, 960, 480, &cfg, &pool, fence_id)
+        {
+            lease.submit_in_flight();
+            let _: usize = pool.retire_fence(fence_id);
+        }
     }
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
@@ -545,10 +554,16 @@ pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
     let mut last_w: u32 = 0;
     let mut last_h: u32 = 0;
     for step in 0..count {
+        fence_id += 1;
         drive_game3d_camera_input(&mut input, warmup + step);
         world.step_simulation(1.0 / 60.0, &input, &actions);
         world.ensure_bvh();
-        let _: ImageBuffer = renderer.render_world(&mut world, 960, 480, &cfg);
+        if let Some(lease) =
+            renderer.render_world_into_pool(&mut world, 960, 480, &cfg, &pool, fence_id)
+        {
+            lease.submit_in_flight();
+            let _: usize = pool.retire_fence(fence_id);
+        }
         let st: RenderStats3D = renderer.get_last_stats();
         last_rays = st.get_rays_traced();
         last_w = st.get_render_width();

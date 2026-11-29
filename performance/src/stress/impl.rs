@@ -321,6 +321,7 @@ impl BenchGame2dScene {
             player_id,
             fixed_steps: 0,
             rendered_frames: 0,
+            hud_text_buf: String::with_capacity(96),
         }
     }
 }
@@ -354,7 +355,7 @@ impl GameScene for BenchGame2dScene {
             snapshots,
             ..
         } = self;
-        let _: Vec<CollisionEvent> = physics.step(world, dt);
+        let _: &[CollisionEvent] = physics.step_in_place(world, dt);
         if let Some(player) = world.get_entity(player_id) {
             let pos: Point = player.get_transform().get_position();
             camera.follow(pos, 8.0, dt, Size::new(800.0, 520.0));
@@ -364,8 +365,10 @@ impl GameScene for BenchGame2dScene {
             }
         }
         let _: usize = particles.update(dt);
-        let snap: World2DSnapshot = World2DSnapshot::capture(world, *camera, false, Vec::new());
-        snapshots.commit(snap);
+        let snap_cam: Camera2D = *camera;
+        snapshots.capture_into(|dst: &mut World2DSnapshot| {
+            dst.capture_into(world, snap_cam, false, &[]);
+        });
     }
 
     /// Renders the interpolated 2D arena, tilemap, particles, and HUD at 240Hz/480Hz cadence.
@@ -379,21 +382,32 @@ impl GameScene for BenchGame2dScene {
         let next_frame: u64 = self.get_rendered_frames().saturating_add(1);
         self.set_rendered_frames(next_frame);
         ctx.clear(Color::hex(0x020617));
-        let interp: World2DSnapshot = self.get_snapshots().sample(alpha);
+        let Self {
+            world,
+            particles,
+            tilemap,
+            snapshots,
+            hud_text_buf,
+            ..
+        } = self;
+        let interp: &World2DSnapshot = snapshots.sample_cached(alpha);
         let cam: Camera2D = interp.get_camera();
-        ctx.render_tilemap(self.get_tilemap(), &cam);
-        let drawn_entities: usize = ctx.render_snapshot_world(self.get_world(), &interp);
-        let drawn_particles: usize = ctx.render_particles(self.get_particles(), &cam);
+        ctx.render_tilemap(tilemap, &cam);
+        let drawn_entities: usize = ctx.render_snapshot_world(world, interp);
+        let drawn_particles: usize = ctx.render_particles(particles, &cam);
         ctx.fill_rounded_rect(
             Rect::new(10.0, 10.0, 320.0, 26.0),
             Color::rgba(15, 23, 42, 210),
             6.0,
         );
-        ctx.draw_text(
+        hud_text_buf.clear();
+        let _: core::fmt::Result = write!(
+            hud_text_buf,
+            "{STRESS_GAME2D_HUD_PREFIX} | Ent {drawn_entities} | Part {drawn_particles} | F{next_frame}"
+        );
+        ctx.draw_text_str(
             Point::new(18.0, 16.0),
-            format!(
-                "{STRESS_GAME2D_HUD_PREFIX} | Ent {drawn_entities} | Part {drawn_particles} | F{next_frame}"
-            ),
+            hud_text_buf.as_str(),
             12.0,
             Color::hex(0xE2E8F0),
         );
@@ -425,6 +439,7 @@ impl BenchGame3dGpuScene {
             frame_fence: 0,
             fixed_steps: 0,
             rendered_frames: 0,
+            hud_text_buf: String::with_capacity(96),
         }
     }
 }
@@ -441,13 +456,19 @@ impl GameScene for BenchGame3dGpuScene {
     fn fixed_update(&mut self, dt: f32, input: &InputState) {
         let next_tick: u64 = self.get_fixed_steps().saturating_add(1);
         self.set_fixed_steps(next_tick);
-        let actions: ActionMap = self.get_actions().clone();
-        self.get_mut_world().step_simulation(dt, input, &actions);
-        self.get_mut_world().ensure_bvh();
-        let snap: World3DSnapshot =
-            World3DSnapshot::capture(self.get_world(), next_tick, false, Vec::new(), Vec::new());
-        self.get_mut_snapshots().commit(snap);
-        self.get_mut_gpu_target().mark_world_dirty();
+        let Self {
+            world,
+            actions,
+            snapshots,
+            gpu_target,
+            ..
+        } = self;
+        world.step_simulation(dt, input, actions);
+        world.ensure_bvh();
+        snapshots.capture_into(|dst: &mut World3DSnapshot| {
+            dst.capture_into(world, next_tick, false, &[], &[]);
+        });
+        gpu_target.mark_world_dirty();
     }
 
     /// Emits a zero-readback `GpuCompositeTarget` texture bind and lightweight HUD overlay at 240Hz/480Hz cadence.
@@ -477,9 +498,15 @@ impl GameScene for BenchGame3dGpuScene {
             Color::rgba(15, 23, 42, 210),
             6.0,
         );
-        ctx.draw_text(
+        let Self { hud_text_buf, .. } = self;
+        hud_text_buf.clear();
+        let _: core::fmt::Result = write!(
+            hud_text_buf,
+            "{STRESS_GAME3D_HUD_PREFIX} | GPU Direct | a={alpha:.2} | F{next_frame}"
+        );
+        ctx.draw_text_str(
             Point::new(18.0, 16.0),
-            format!("{STRESS_GAME3D_HUD_PREFIX} | GPU Direct | a={alpha:.2} | F{next_frame}"),
+            hud_text_buf.as_str(),
             12.0,
             Color::hex(0xE2E8F0),
         );

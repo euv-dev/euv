@@ -4,8 +4,8 @@ use super::*;
 ///
 /// # Arguments
 ///
-/// - `NativeActionBridge` - Host callback handling `(kind, arg1, arg2)` and returning whether native OS execution succeeded.
-pub fn register_native_action_bridge(bridge: NativeActionBridge) {
+/// - `fn(&str, &str, &str) -> bool` - Host callback handling `(kind, arg1, arg2)` and returning whether native OS execution succeeded.
+pub fn register_native_action_bridge(bridge: fn(&str, &str, &str) -> bool) {
     EXTERNAL_NATIVE_ACTION_BRIDGE.store(bridge as *mut (), Ordering::Release);
 }
 
@@ -25,8 +25,9 @@ pub fn dispatch_native_action(kind: &str, arg1: &str, arg2: &str) -> bool {
     if raw.is_null() {
         return false;
     }
-    // SAFETY: `raw` is stored exclusively via `register_native_action_bridge` from a `NativeActionBridge` fn pointer.
-    let func: NativeActionBridge = unsafe { transmute::<*mut (), NativeActionBridge>(raw) };
+    // SAFETY: `raw` is stored exclusively via `register_native_action_bridge` from a `fn(&str, &str, &str) -> bool` pointer.
+    let func: fn(&str, &str, &str) -> bool =
+        unsafe { transmute::<*mut (), fn(&str, &str, &str) -> bool>(raw) };
     func(kind, arg1, arg2)
 }
 

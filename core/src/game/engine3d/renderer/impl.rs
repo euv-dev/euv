@@ -281,26 +281,26 @@ impl RtProbeGridMutPtrs {
 
 /// Zero-initialized constructor helper for fixed-capacity stack `RtProbeRowStack`.
 impl Default for RtProbeRowStack {
-    /// Returns a zeroed L1-resident single-row probe buffer with `valid = 0` across all 256 lanes.
+    /// Returns a zeroed L1-resident single-row probe buffer with `valid = 0` across all `PROBE_ROW_STACK_CAP` lanes.
     ///
     /// # Returns
     ///
     /// - `Self` - Ready stack-allocated probe row buffer.
     fn default() -> Self {
         Self {
-            shadow: [1.0; 256],
-            refl_r: [0.0; 256],
-            refl_g: [0.0; 256],
-            refl_b: [0.0; 256],
-            gi_r: [0.0; 256],
-            gi_g: [0.0; 256],
-            gi_b: [0.0; 256],
-            ao: [1.0; 256],
-            depth: [0.0; 256],
-            nx: [0.0; 256],
-            ny: [1.0; 256],
-            nz: [0.0; 256],
-            valid: [0; 256],
+            shadow: [1.0; PROBE_ROW_STACK_CAP],
+            refl_r: [0.0; PROBE_ROW_STACK_CAP],
+            refl_g: [0.0; PROBE_ROW_STACK_CAP],
+            refl_b: [0.0; PROBE_ROW_STACK_CAP],
+            gi_r: [0.0; PROBE_ROW_STACK_CAP],
+            gi_g: [0.0; PROBE_ROW_STACK_CAP],
+            gi_b: [0.0; PROBE_ROW_STACK_CAP],
+            ao: [1.0; PROBE_ROW_STACK_CAP],
+            depth: [0.0; PROBE_ROW_STACK_CAP],
+            nx: [0.0; PROBE_ROW_STACK_CAP],
+            ny: [1.0; PROBE_ROW_STACK_CAP],
+            nz: [0.0; PROBE_ROW_STACK_CAP],
+            valid: [0; PROBE_ROW_STACK_CAP],
         }
     }
 }
@@ -594,8 +594,7 @@ impl CachedProbeCell {
                     d_4,
                     core::arch::aarch64::vdupq_n_f32(0.58),
                 );
-                let inv_tol_hi: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vdivq_f32(one, tol_hi);
+                let inv_tol_hi: core::arch::aarch64::float32x4_t = Renderer3D::neon_rcp_4x(tol_hi);
                 let mut tol_lo_ready: bool = false;
                 let mut tol_lo: core::arch::aarch64::float32x4_t = zero;
                 let mut inv_tol_lo: core::arch::aarch64::float32x4_t = zero;
@@ -634,7 +633,7 @@ impl CachedProbeCell {
                                 d_4,
                                 core::arch::aarch64::vdupq_n_f32(0.20),
                             );
-                            inv_tol_lo = core::arch::aarch64::vdivq_f32(one, tol_lo);
+                            inv_tol_lo = Renderer3D::neon_rcp_4x(tol_lo);
                             tol_lo_ready = true;
                         }
                         (tol_lo, inv_tol_lo)
@@ -732,8 +731,7 @@ impl CachedProbeCell {
                         return false;
                     }
                 }
-                let inv_ws: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vdivq_f32(one, w_sum);
+                let inv_ws: core::arch::aarch64::float32x4_t = Renderer3D::neon_rcp_4x(w_sum);
                 core::arch::aarch64::vst1q_f32(
                     out.shadow.as_mut_ptr().add(off),
                     core::arch::aarch64::vmulq_f32(s_sum, inv_ws),
@@ -852,13 +850,11 @@ impl CachedProbeCell {
                 let zero: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.0);
                 let bws_v: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(bws.as_ptr());
+                let inv_tol: core::arch::aarch64::float32x4_t = Renderer3D::neon_rcp_4x(tol);
                 let wt_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
                     core::arch::aarch64::vdupq_n_f32(1e-4),
                     bws_v,
-                    core::arch::aarch64::vsubq_f32(
-                        one,
-                        core::arch::aarch64::vdivq_f32(d_diff, tol),
-                    ),
+                    core::arch::aarch64::vfmsq_f32(one, d_diff, inv_tol),
                 );
                 let wt: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vbslq_f32(in_tol, wt_raw, zero);
@@ -1394,7 +1390,6 @@ impl Renderer3D {
                 let slopes: [f32; 3] = tri.slopes;
                 let neg_inv_slopes: [f32; 3] = tri.neg_inv_slopes;
                 let d_inv_w_dx: f32 = tri.d_inv_w_dx;
-                let mut wrote_any: bool = false;
                 for _py in py_start..=py_end {
                     let vals: [f32; 3] = [w0_row + 1e-5, w1_row + 1e-5, w2_row + 1e-5];
                     let mut k_lo: f32 = k_tile_min_f;
@@ -1419,15 +1414,13 @@ impl Renderer3D {
                             let inv_w_start_k: f32 = d_inv_w_dx.mul_add(start_k as f32, inv_w_row);
                             let lx0: usize = (min_x + start_k - px0_i) as usize;
                             let lx1: usize = (min_x + end_k - px0_i) as usize;
-                            if Self::raster_span_simd(
+                            let _: bool = Self::raster_span_simd(
                                 &mut local_depth[(row_off + lx0)..=(row_off + lx1)],
                                 &mut local_gtri[(row_off + lx0)..=(row_off + lx1)],
                                 inv_w_start_k,
                                 d_inv_w_dx,
                                 tri_id,
-                            ) {
-                                wrote_any = true;
-                            }
+                            );
                         }
                     }
                     w0_row += tri.dw_dy[0];
@@ -1435,12 +1428,6 @@ impl Renderer3D {
                     w2_row += tri.dw_dy[2];
                     inv_w_row += tri.d_inv_w_dy;
                     row_off += tw;
-                }
-                if wrote_any {
-                    let word_idx: usize = (tri_id as usize) >> 6;
-                    if let Some(word) = inputs.visible_tri_bits.get(word_idx) {
-                        let _: u64 = word.fetch_or(1_u64 << (tri_id & 63), Ordering::Relaxed);
-                    }
                 }
             }
             for ly in 0..th {
@@ -1628,20 +1615,39 @@ impl Renderer3D {
                         }
                     }
                     if refl_mask != 0 {
-                        let mut rm: u8 = refl_mask;
-                        while rm != 0 {
-                            let lane: usize = rm.trailing_zeros() as usize;
-                            rm &= rm - 1;
+                        let refl_hits: [Option<(f32, Vec3, PbrMaterial)>; 4] = if refl_mask
+                            .count_ones()
+                            >= 2
+                        {
+                            World3D::trace_closest_packet4_with_instances(
+                                inputs.static_bvh,
+                                inputs.dyn_instances,
+                                inputs.local_bvhs,
+                                &refl_pkt,
+                                refl_mask,
+                                (0.08, 100.0),
+                            )
+                        } else {
+                            let lane: usize = refl_mask.trailing_zeros() as usize;
                             let rdir: Vec3 = refl_dir_4[lane];
                             let rinv: Vec3 =
                                 Vec3::new(refl_pkt.ix[lane], refl_pkt.iy[lane], refl_pkt.iz[lane]);
-                            out_refl[lane] = match World3D::trace_closest_with_instances(
+                            let mut single: [Option<(f32, Vec3, PbrMaterial)>; 4] = [None; 4];
+                            single[lane] = World3D::trace_closest_with_instances(
                                 inputs.static_bvh,
                                 inputs.dyn_instances,
                                 inputs.local_bvhs,
                                 (origin_4[lane], rdir, rinv),
                                 (0.08, 100.0),
-                            ) {
+                            );
+                            single
+                        };
+                        let mut rm: u8 = refl_mask;
+                        while rm != 0 {
+                            let lane: usize = rm.trailing_zeros() as usize;
+                            rm &= rm - 1;
+                            let rdir: Vec3 = refl_dir_4[lane];
+                            out_refl[lane] = match refl_hits[lane] {
                                 Some((hit_t, hit_n, hit_mat)) => {
                                     let mut hit_rad: Vec3 = Self::shade_surface_hit(
                                         hit_n,
@@ -1685,20 +1691,37 @@ impl Renderer3D {
                         }
                     }
                     if gi_mask != 0 {
+                        let gi_hits: [Option<(f32, Vec3, PbrMaterial)>; 4] =
+                            if gi_mask.count_ones() >= 2 {
+                                World3D::trace_closest_packet4_with_instances(
+                                    inputs.static_bvh,
+                                    inputs.dyn_instances,
+                                    inputs.local_bvhs,
+                                    &gi_pkt,
+                                    gi_mask,
+                                    (0.06, 20.0),
+                                )
+                            } else {
+                                let lane: usize = gi_mask.trailing_zeros() as usize;
+                                let gdir: Vec3 = gi_dir_4[lane];
+                                let ginv: Vec3 =
+                                    Vec3::new(gi_pkt.ix[lane], gi_pkt.iy[lane], gi_pkt.iz[lane]);
+                                let mut single: [Option<(f32, Vec3, PbrMaterial)>; 4] = [None; 4];
+                                single[lane] = World3D::trace_closest_with_instances(
+                                    inputs.static_bvh,
+                                    inputs.dyn_instances,
+                                    inputs.local_bvhs,
+                                    (origin_4[lane], gdir, ginv),
+                                    (0.06, 20.0),
+                                );
+                                single
+                            };
                         let mut gm: u8 = gi_mask;
                         while gm != 0 {
                             let lane: usize = gm.trailing_zeros() as usize;
                             gm &= gm - 1;
                             let gdir: Vec3 = gi_dir_4[lane];
-                            let ginv: Vec3 =
-                                Vec3::new(gi_pkt.ix[lane], gi_pkt.iy[lane], gi_pkt.iz[lane]);
-                            match World3D::trace_closest_with_instances(
-                                inputs.static_bvh,
-                                inputs.dyn_instances,
-                                inputs.local_bvhs,
-                                (origin_4[lane], gdir, ginv),
-                                (0.06, 20.0),
-                            ) {
+                            match gi_hits[lane] {
                                 Some((dist, hit_n, hit_mat)) => {
                                     let bounce: Vec3 =
                                         Self::shade_surface_hit(hit_n, hit_mat, &fctx.sun, true);
@@ -2403,8 +2426,7 @@ impl Renderer3D {
                     core::arch::aarch64::vld1q_f32(v.as_ptr()),
                     core::arch::aarch64::vdupq_n_f32(1e-6),
                 );
-                let inv: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vdivq_f32(core::arch::aarch64::vdupq_n_f32(1.0), x);
+                let inv: core::arch::aarch64::float32x4_t = Self::neon_rcp_4x(x);
                 core::arch::aarch64::vst1q_f32(out.as_mut_ptr(), inv);
             }
             out
@@ -2486,6 +2508,27 @@ impl Renderer3D {
     ) -> core::arch::aarch64::float32x4_t {
         // SAFETY: Caller guarantees ARM64 NEON execution context.
         unsafe { core::arch::aarch64::vfmaq_f32(a, core::arch::aarch64::vsubq_f32(b, a), t) }
+    }
+
+    /// Evaluates a pipelined 4-wide reciprocal `1.0 / x` via NEON estimate plus one Newton-Raphson refinement (~22-bit precision, eliminating divider stalls).
+    ///
+    /// # Arguments
+    ///
+    /// - `core::arch::aarch64::float32x4_t` - Strictly positive denominator vector `x`.
+    ///
+    /// # Returns
+    ///
+    /// - `core::arch::aarch64::float32x4_t` - Refined 4-wide reciprocal `1.0 / x`.
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    pub(crate) unsafe fn neon_rcp_4x(
+        x: core::arch::aarch64::float32x4_t,
+    ) -> core::arch::aarch64::float32x4_t {
+        // SAFETY: Caller guarantees ARM64 NEON execution context and positive `x`.
+        unsafe {
+            let est: core::arch::aarch64::float32x4_t = core::arch::aarch64::vrecpeq_f32(x);
+            core::arch::aarch64::vmulq_f32(est, core::arch::aarch64::vrecpsq_f32(x, est))
+        }
     }
 
     /// Const-specialized vectorized 4-pixel Cook-Torrance GGX PBR, procedural surface detail (`0=Plain`, `1=Road`, `2=Facade`), reflection, volumetric fog, and ACES tonemap kernel reading from L1 `RunScratch32` at `off`.
@@ -2612,9 +2655,9 @@ impl Renderer3D {
                         core::arch::aarch64::vfmaq_f32(two, two, vdl),
                         core::arch::aarch64::vdupq_n_f32(1e-6),
                     );
-                    let ndh_sq: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdivq_f32(
+                    let ndh_sq: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
                         core::arch::aarch64::vmulq_f32(ndh_u, ndh_u),
-                        h_lsq,
+                        Self::neon_rcp_4x(h_lsq),
                     );
                     let ggx_den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
                         one,
@@ -2636,9 +2679,9 @@ impl Renderer3D {
                         sh_v,
                     );
                     let spec_s: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                        core::arch::aarch64::vdivq_f32(
+                        core::arch::aarch64::vmulq_f32(
                             spec_num,
-                            core::arch::aarch64::vmulq_f32(ggx_term, vis_den),
+                            Self::neon_rcp_4x(core::arch::aarch64::vmulq_f32(ggx_term, vis_den)),
                         ),
                         core::arch::aarch64::vdupq_n_f32(4.5),
                     );
@@ -2738,7 +2781,7 @@ impl Renderer3D {
                         let half: core::arch::aarch64::float32x4_t =
                             core::arch::aarch64::vdupq_n_f32(0.5);
                         let inv_2aa_v: core::arch::aarch64::float32x4_t =
-                            core::arch::aarch64::vdivq_f32(half, aa_v);
+                            core::arch::aarch64::vmulq_f32(half, Self::neon_rcp_4x(aa_v));
                         let s_tv0: core::arch::aarch64::float32x4_t =
                             Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
                                 core::arch::aarch64::vsubq_f32(
@@ -2815,7 +2858,7 @@ impl Renderer3D {
                                     aa_hi,
                                 );
                             let inv_2aa_u: core::arch::aarch64::float32x4_t =
-                                core::arch::aarch64::vdivq_f32(half, aa_u);
+                                core::arch::aarch64::vmulq_f32(half, Self::neon_rcp_4x(aa_u));
                             let s_tu0: core::arch::aarch64::float32x4_t =
                                 Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
                                     core::arch::aarch64::vsubq_f32(
@@ -2985,9 +3028,9 @@ impl Renderer3D {
                                 core::arch::aarch64::vdupq_n_f32(0.42),
                             );
                         let inv_2edge: core::arch::aarch64::float32x4_t =
-                            core::arch::aarch64::vdivq_f32(
+                            core::arch::aarch64::vmulq_f32(
                                 core::arch::aarch64::vdupq_n_f32(0.5),
-                                edge_aa,
+                                Self::neon_rcp_4x(edge_aa),
                             );
                         let curb_w: core::arch::aarch64::float32x4_t =
                             Self::neon_smoothstep_4x(core::arch::aarch64::vmulq_f32(
@@ -3188,14 +3231,11 @@ impl Renderer3D {
                     let pos_y: core::arch::aarch64::float32x4_t =
                         core::arch::aarch64::vmaxq_f32(wpy, zero);
                     let h_att: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
-                        core::arch::aarch64::vdivq_f32(
+                        Self::neon_rcp_4x(core::arch::aarch64::vfmaq_f32(
                             one,
-                            core::arch::aarch64::vfmaq_f32(
-                                one,
-                                pos_y,
-                                core::arch::aarch64::vdupq_n_f32(0.045),
-                            ),
-                        ),
+                            pos_y,
+                            core::arch::aarch64::vdupq_n_f32(0.045),
+                        )),
                         core::arch::aarch64::vdupq_n_f32(0.32),
                     );
                     let fd: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
@@ -3207,9 +3247,9 @@ impl Renderer3D {
                     );
                     let fog_t: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
                         core::arch::aarch64::vmaxq_f32(
-                            core::arch::aarch64::vdivq_f32(
+                            core::arch::aarch64::vmulq_f32(
                                 fd,
-                                core::arch::aarch64::vaddq_f32(one, fd),
+                                Self::neon_rcp_4x(core::arch::aarch64::vaddq_f32(one, fd)),
                             ),
                             zero,
                         ),
@@ -4005,7 +4045,7 @@ impl Renderer3D {
         let mut bloom_emitted: bool = false;
         let mut static_shadow_cache: u32 = u32::MAX;
         let mut dyn_shadow_cache: u32 = u32::MAX;
-        let use_stack_denoise: bool = rt_active && gw <= 256;
+        let use_stack_denoise: bool = rt_active && gw <= PROBE_ROW_STACK_CAP;
         let mut a_is_r0: bool = true;
         let mut run_scratch: RunScratch32 = RunScratch32 {
             depths: [1.0; 32],
@@ -4796,95 +4836,100 @@ impl Renderer3D {
             while x < x_end {
                 #[cfg(target_arch = "aarch64")]
                 if x + 16 <= x_end {
-                    let no_bloom_16: bool = !row_has_bloom || {
-                        let t0: usize = (x >> 2).min(bw_max);
-                        let t1: usize = (t0 + 1).min(bw_max);
-                        let t2: usize = (t0 + 2).min(bw_max);
-                        let t3: usize = (t0 + 3).min(bw_max);
-                        let t4: usize = ((x + 15) >> 2).min(bw_max);
-                        (bloom_row_mask[t0]
-                            | bloom_row_mask[t1]
-                            | bloom_row_mask[t2]
-                            | bloom_row_mask[t3]
-                            | bloom_row_mask[t4])
-                            == 0
-                    };
-                    if no_bloom_16 {
-                        let lc_u8: u8 = luma_c[x];
-                        // SAFETY: `x >= 1` and `x + 16 <= w - 1`, so all 16-byte loads and 1-byte boundaries are in bounds.
-                        let flat_16: bool = unsafe {
-                            let splat: core::arch::aarch64::uint8x16_t =
-                                core::arch::aarch64::vdupq_n_u8(lc_u8);
-                            let c16: core::arch::aarch64::uint8x16_t =
-                                core::arch::aarch64::vld1q_u8(luma_c.as_ptr().add(x));
-                            let u16_v: core::arch::aarch64::uint8x16_t =
-                                core::arch::aarch64::vld1q_u8(luma_u.as_ptr().add(x));
-                            let d16: core::arch::aarch64::uint8x16_t =
-                                core::arch::aarch64::vld1q_u8(luma_d.as_ptr().add(x));
-                            let eq_all: core::arch::aarch64::uint8x16_t =
-                                core::arch::aarch64::vandq_u8(
-                                    core::arch::aarch64::vandq_u8(
-                                        core::arch::aarch64::vceqq_u8(c16, splat),
-                                        core::arch::aarch64::vceqq_u8(u16_v, splat),
-                                    ),
-                                    core::arch::aarch64::vceqq_u8(d16, splat),
-                                );
-                            core::arch::aarch64::vminvq_u8(eq_all) == 0xFF
-                                && luma_c[x - 1] == lc_u8
-                                && luma_c[x + 16] == lc_u8
-                                && luma_u[x - 1] == lc_u8
-                                && luma_u[x + 16] == lc_u8
-                                && luma_d[x - 1] == lc_u8
-                                && luma_d[x + 16] == lc_u8
+                    let lc_u8: u8 = luma_c[x];
+                    if luma_c[x + 4] == lc_u8 && luma_u[x] == lc_u8 && luma_d[x] == lc_u8 {
+                        let no_bloom_16: bool = !row_has_bloom || {
+                            let t0: usize = (x >> 2).min(bw_max);
+                            let t1: usize = (t0 + 1).min(bw_max);
+                            let t2: usize = (t0 + 2).min(bw_max);
+                            let t3: usize = (t0 + 3).min(bw_max);
+                            let t4: usize = ((x + 15) >> 2).min(bw_max);
+                            (bloom_row_mask[t0]
+                                | bloom_row_mask[t1]
+                                | bloom_row_mask[t2]
+                                | bloom_row_mask[t3]
+                                | bloom_row_mask[t4])
+                                == 0
                         };
-                        if flat_16 {
-                            let sc16: usize = (row + x) * 4;
-                            let dc16: usize = dst_off + x * 4;
-                            // SAFETY: 64-byte range `[dc16..dc16+64]` lies strictly within this band row.
-                            unsafe {
-                                dst_ptr
-                                    .add(dc16)
-                                    .copy_from_nonoverlapping(src.as_ptr().add(sc16), 64);
+                        if no_bloom_16 {
+                            // SAFETY: `x >= 1` and `x + 16 <= w - 1`, so all 16-byte loads and 1-byte boundaries are in bounds.
+                            let flat_16: bool = unsafe {
+                                let splat: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vdupq_n_u8(lc_u8);
+                                let c16: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vld1q_u8(luma_c.as_ptr().add(x));
+                                let u16_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vld1q_u8(luma_u.as_ptr().add(x));
+                                let d16: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vld1q_u8(luma_d.as_ptr().add(x));
+                                let eq_all: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vandq_u8(
+                                        core::arch::aarch64::vandq_u8(
+                                            core::arch::aarch64::vceqq_u8(c16, splat),
+                                            core::arch::aarch64::vceqq_u8(u16_v, splat),
+                                        ),
+                                        core::arch::aarch64::vceqq_u8(d16, splat),
+                                    );
+                                core::arch::aarch64::vminvq_u8(eq_all) == 0xFF
+                                    && luma_c[x - 1] == lc_u8
+                                    && luma_c[x + 16] == lc_u8
+                                    && luma_u[x - 1] == lc_u8
+                                    && luma_u[x + 16] == lc_u8
+                                    && luma_d[x - 1] == lc_u8
+                                    && luma_d[x + 16] == lc_u8
+                            };
+                            if flat_16 {
+                                let sc16: usize = (row + x) * 4;
+                                let dc16: usize = dst_off + x * 4;
+                                // SAFETY: 64-byte range `[dc16..dc16+64]` lies strictly within this band row.
+                                unsafe {
+                                    dst_ptr
+                                        .add(dc16)
+                                        .copy_from_nonoverlapping(src.as_ptr().add(sc16), 64);
+                                }
+                                x += 16;
+                                continue;
                             }
-                            x += 16;
-                            continue;
                         }
                     }
                 }
-                let no_bloom_8: bool = x + 8 <= x_end
-                    && (!row_has_bloom
-                        || (bloom_row_mask[(x >> 2).min(bw_max)] == 0
-                            && bloom_row_mask[((x + 4) >> 2).min(bw_max)] == 0
-                            && bloom_row_mask[((x + 7) >> 2).min(bw_max)] == 0));
-                if no_bloom_8 {
-                    let lc_u8: u8 = luma_c[x];
-                    let splat: u64 = (lc_u8 as u64) * 0x0101_0101_0101_0101_u64;
-                    // SAFETY: `x >= 1` and `x + 8 <= w - 1`, so all 8-byte unaligned loads and boundary bytes are in bounds.
-                    let flat_8: bool = unsafe {
-                        let c8: u64 = luma_c.as_ptr().add(x).cast::<u64>().read_unaligned();
-                        let u8_w: u64 = luma_u.as_ptr().add(x).cast::<u64>().read_unaligned();
-                        let d8: u64 = luma_d.as_ptr().add(x).cast::<u64>().read_unaligned();
-                        c8 == splat
-                            && u8_w == splat
-                            && d8 == splat
-                            && luma_c[x - 1] == lc_u8
-                            && luma_c[x + 8] == lc_u8
-                            && luma_u[x - 1] == lc_u8
-                            && luma_u[x + 8] == lc_u8
-                            && luma_d[x - 1] == lc_u8
-                            && luma_d[x + 8] == lc_u8
-                    };
-                    if flat_8 {
-                        let sc8: usize = (row + x) * 4;
-                        let dc8: usize = dst_off + x * 4;
-                        // SAFETY: 32-byte range `[dc8..dc8+32]` lies strictly within this band row.
-                        unsafe {
-                            dst_ptr
-                                .add(dc8)
-                                .copy_from_nonoverlapping(src.as_ptr().add(sc8), 32);
+                #[cfg(not(target_arch = "aarch64"))]
+                {
+                    let no_bloom_8: bool = x + 8 <= x_end
+                        && (!row_has_bloom
+                            || (bloom_row_mask[(x >> 2).min(bw_max)] == 0
+                                && bloom_row_mask[((x + 4) >> 2).min(bw_max)] == 0
+                                && bloom_row_mask[((x + 7) >> 2).min(bw_max)] == 0));
+                    if no_bloom_8 {
+                        let lc_u8: u8 = luma_c[x];
+                        let splat: u64 = (lc_u8 as u64) * 0x0101_0101_0101_0101_u64;
+                        // SAFETY: `x >= 1` and `x + 8 <= w - 1`, so all 8-byte unaligned loads and boundary bytes are in bounds.
+                        let flat_8: bool = unsafe {
+                            let c8: u64 = luma_c.as_ptr().add(x).cast::<u64>().read_unaligned();
+                            let u8_w: u64 = luma_u.as_ptr().add(x).cast::<u64>().read_unaligned();
+                            let d8: u64 = luma_d.as_ptr().add(x).cast::<u64>().read_unaligned();
+                            c8 == splat
+                                && u8_w == splat
+                                && d8 == splat
+                                && luma_c[x - 1] == lc_u8
+                                && luma_c[x + 8] == lc_u8
+                                && luma_u[x - 1] == lc_u8
+                                && luma_u[x + 8] == lc_u8
+                                && luma_d[x - 1] == lc_u8
+                                && luma_d[x + 8] == lc_u8
+                        };
+                        if flat_8 {
+                            let sc8: usize = (row + x) * 4;
+                            let dc8: usize = dst_off + x * 4;
+                            // SAFETY: 32-byte range `[dc8..dc8+32]` lies strictly within this band row.
+                            unsafe {
+                                dst_ptr
+                                    .add(dc8)
+                                    .copy_from_nonoverlapping(src.as_ptr().add(sc8), 32);
+                            }
+                            x += 8;
+                            continue;
                         }
-                        x += 8;
-                        continue;
                     }
                 }
                 #[cfg(target_arch = "aarch64")]
@@ -5556,7 +5601,23 @@ impl Renderer3D {
         };
         *frame_index = frame_index.wrapping_add(1);
         visible_scratch.clear();
+        if visible_scratch.capacity() < objects.len() {
+            visible_scratch.reserve(objects.len() - visible_scratch.capacity());
+        }
         unique_meshes_scratch.clear();
+        if unique_meshes_scratch.capacity() < mesh_lib.len() {
+            unique_meshes_scratch.reserve(mesh_lib.len() - unique_meshes_scratch.capacity());
+        }
+        if shaded_tris.capacity() < 4_096 {
+            shaded_tris.reserve(4_096 - shaded_tris.capacity());
+        }
+        if raster_tris_scratch.capacity() < 4_096 {
+            raster_tris_scratch.reserve(4_096 - raster_tris_scratch.capacity());
+        }
+        if tile_tri_indices_scratch.capacity() < total_tiles.saturating_mul(64) {
+            let need: usize = total_tiles.saturating_mul(64);
+            tile_tri_indices_scratch.reserve(need - tile_tri_indices_scratch.capacity());
+        }
         for (obj_idx, obj) in objects.iter().enumerate() {
             let bounds: Aabb3D = obj.get_world_bounds();
             let dist_sq: f32 = bounds.center().sub(cam_pos).length_sq();
@@ -5923,7 +5984,6 @@ impl Renderer3D {
             rt_probes.resize(gw * gh);
         }
         let rays_atom: AtomicUsize = AtomicUsize::new(0);
-        let visible_tri_bits: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
         {
             let tile_inputs: TileRasterProbeInputs<'_> = TileRasterProbeInputs {
                 raster_tris: raster_tris_scratch.as_slice(),
@@ -5933,7 +5993,6 @@ impl Renderer3D {
                 static_bvh,
                 dyn_instances,
                 local_bvhs,
-                visible_tri_bits: &visible_tri_bits,
                 tile_px,
                 tiles_x,
             };
@@ -5962,7 +6021,7 @@ impl Renderer3D {
                 rt_mode,
                 RayTracingMode::ShadowsAndReflections | RayTracingMode::FullPathTracedGi
             );
-        if denoise_probes && gw > 256 {
+        if denoise_probes && gw > PROBE_ROW_STACK_CAP {
             Self::denoise_wide_grid(rt_probes, gw, gh, rt_probes_wide_denoised);
         }
         let bloom_any_atom: AtomicUsize = AtomicUsize::new(0);

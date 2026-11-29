@@ -74,7 +74,7 @@ impl HeadlessPlatform {
         self.get_mut_pending_events().push(event);
     }
 
-    /// Enqueues a synthetic `SystemEvent` wrapped as `PlatformEvent::System` for deterministic testing.
+    /// Enqueues a synthetic `SystemEvent` wrapped as `WindowEvent::System` for deterministic testing.
     ///
     /// # Arguments
     ///

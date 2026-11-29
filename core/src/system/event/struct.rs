@@ -31,7 +31,7 @@ pub struct SystemEventNormalizer {
     pub(crate) last_orientation: Option<ScreenOrientation>,
     /// Most recently emitted OS light/dark theme.
     #[get(skip)]
-    pub(crate) last_theme: Option<SystemTheme>,
+    pub(crate) last_theme: Option<ThemeMode>,
     /// Most recently emitted OS locale string.
     #[get(skip)]
     pub(crate) last_locale: Option<String>,

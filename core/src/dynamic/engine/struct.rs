@@ -123,7 +123,7 @@ pub(crate) struct UpdateWorkerShared {
     pub(crate) pending_snapshot: Mutex<Option<NestedStateSnapshot>>,
     /// Pure background state migrator.
     #[debug(skip)]
-    pub(crate) migrator: SharedStateMigrator,
+    pub(crate) migrator: Arc<dyn StateMigrator>,
     /// Cooperative stop flag terminating the worker thread cleanly.
     pub(crate) running: AtomicBool,
     /// One-shot flag requesting immediate manifest reconciliation.

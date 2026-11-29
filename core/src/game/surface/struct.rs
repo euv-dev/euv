@@ -88,7 +88,7 @@ pub struct PooledRenderBufferSlot {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) pixels: Arc<Vec<u8>>,
+    pub(crate) pixels: Option<Arc<Vec<u8>>>,
     /// Current logical frame width stored in `pixels`.
     #[get(type(copy))]
     pub(crate) width: u32,
@@ -212,7 +212,7 @@ pub struct PooledFrameLease {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) pixels: Arc<Vec<u8>>,
+    pub(crate) pixels: Option<Arc<Vec<u8>>>,
     /// Whether this lease has already been returned to the pool.
     #[get(type(copy))]
     pub(crate) released: bool,

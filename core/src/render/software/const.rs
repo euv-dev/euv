@@ -55,6 +55,9 @@ pub(crate) const POSITIONED_RUN_CACHE_SLOTS: usize = 1024;
 /// Maximum UTF-8 byte length eligible for whole-run `PositionedGlyphRun` caching (prevents rasterizing giant off-screen blocks).
 pub(crate) const POSITIONED_RUN_MAX_TEXT_LEN: usize = 1024;
 
+/// Fixed flat glyph slab capacity retained by `PositionedGlyphRunCache` for zero-allocation steady-state inserts and LRU compactions.
+pub(crate) const POSITIONED_RUN_GLYPH_SLAB_CAP: usize = 16_384;
+
 /// Sentinel empty slot for `PositionedGlyphRunCache` open-addressed probing.
 pub(crate) const EMPTY_POSITIONED_RUN_SLOT: PositionedGlyphRunSlot = PositionedGlyphRunSlot {
     key_hash: 0,
@@ -137,7 +140,7 @@ pub(crate) const ADAPTIVE_PARALLEL_DEFAULT_PIXELS: usize = 49_152;
 
 /// Upper bound in physical pixels for the adaptive serial-vs-parallel stripe threshold.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ADAPTIVE_PARALLEL_MAX_PIXELS: usize = 262_144;
+pub(crate) const ADAPTIVE_PARALLEL_MAX_PIXELS: usize = 524_288;
 
 /// Maximum opaque occluder rectangles tracked concurrently during order-preserving occlusion culling.
 pub(crate) const OCCLUSION_MAX_OCCLUDERS: usize = 16;

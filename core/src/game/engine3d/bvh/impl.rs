@@ -1402,9 +1402,12 @@ impl Bvh4Node {
     /// Tests a coherent 4-ray packet against child slot `lane` simultaneously, returning a 4-bit hit mask across the 4 rays.
     ///
     /// # Arguments
+    /// Tests all 4 packet rays against a single world/local AABB in one SIMD pass, returning a 4-bit hit mask.
     ///
-    /// - `&Self` - 4-wide BVH node.
-    /// - `usize` - Child lane index `0..4`.
+    /// # Arguments
+    ///
+    /// - `[f32; 3]` - Minimum corner `[min_x, min_y, min_z]`.
+    /// - `[f32; 3]` - Maximum corner `[max_x, max_y, max_z]`.
     /// - `&RayPacket4` - Coherent 4-ray packet.
     /// - `&[[f32; 4]; 3]` - Precomputed `-origin * inv_dir` across `[x, y, z]` for all 4 rays.
     /// - `f32` - Minimum valid distance.
@@ -1412,32 +1415,23 @@ impl Bvh4Node {
     ///
     /// # Returns
     ///
-    /// - `u8` - 4-bit mask of rays intersecting child `lane`.
+    /// - `u8` - 4-bit mask of rays intersecting the AABB within `[t_min, t_max_4[r]]`.
     #[inline(always)]
     #[must_use]
-    pub(crate) fn intersect_child_packet4(
-        &self,
-        lane: usize,
+    pub(crate) fn intersect_aabb_packet4(
+        bmin: [f32; 3],
+        bmax: [f32; 3],
         pkt: &RayPacket4,
         neg_oi: &[[f32; 4]; 3],
         t_min: f32,
         t_max_4: [f32; 4],
     ) -> u8 {
-        let Self {
-            min_x,
-            min_y,
-            min_z,
-            max_x,
-            max_y,
-            max_z,
-            ..
-        } = self;
-        let bx0: f32 = min_x[lane];
-        let by0: f32 = min_y[lane];
-        let bz0: f32 = min_z[lane];
-        let bx1: f32 = max_x[lane];
-        let by1: f32 = max_y[lane];
-        let bz1: f32 = max_z[lane];
+        let bx0: f32 = bmin[0];
+        let by0: f32 = bmin[1];
+        let bz0: f32 = bmin[2];
+        let bx1: f32 = bmax[0];
+        let by1: f32 = bmax[1];
+        let bz1: f32 = bmax[2];
         #[cfg(target_arch = "aarch64")]
         {
             // SAFETY: NEON is mandatory on `aarch64` and all slices are valid 16-byte stack arrays.
@@ -1573,6 +1567,251 @@ impl Bvh4Node {
                 }
             }
             mask
+        }
+    }
+
+    /// Tests all 4 packet rays against child `lane` in a single SIMD pass, returning a 4-bit hit mask.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - 4-wide BVH node.
+    /// - `usize` - Child lane index `0..4`.
+    /// - `&RayPacket4` - Coherent 4-ray packet.
+    /// - `&[[f32; 4]; 3]` - Precomputed `-origin * inv_dir` across `[x, y, z]` for all 4 rays.
+    /// - `f32` - Minimum valid distance.
+    /// - `[f32; 4]` - Per-ray maximum valid distance.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - 4-bit mask of rays intersecting child `lane`.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn intersect_child_packet4(
+        &self,
+        lane: usize,
+        pkt: &RayPacket4,
+        neg_oi: &[[f32; 4]; 3],
+        t_min: f32,
+        t_max_4: [f32; 4],
+    ) -> u8 {
+        let Self {
+            min_x,
+            min_y,
+            min_z,
+            max_x,
+            max_y,
+            max_z,
+            ..
+        } = self;
+        Self::intersect_aabb_packet4(
+            [min_x[lane], min_y[lane], min_z[lane]],
+            [max_x[lane], max_y[lane], max_z[lane]],
+            pkt,
+            neg_oi,
+            t_min,
+            t_max_4,
+        )
+    }
+
+    /// Tests all 4 packet rays against child `lane` in a single SIMD pass, returning `(hit_mask, min_t_near)` for near-to-far BVH ordering and stack pruning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - 4-wide BVH node.
+    /// - `usize` - Child lane index `0..4`.
+    /// - `&RayPacket4` - Coherent 4-ray packet.
+    /// - `&[[f32; 4]; 3]` - Precomputed `-origin * inv_dir` across `[x, y, z]` for all 4 rays.
+    /// - `f32` - Minimum valid distance.
+    /// - `[f32; 4]` - Per-ray maximum valid distance.
+    ///
+    /// # Returns
+    ///
+    /// - `(u8, f32)` - 4-bit mask of intersecting rays and minimum entry `t_near` among hitting lanes.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn intersect_child_packet4_near(
+        &self,
+        lane: usize,
+        pkt: &RayPacket4,
+        neg_oi: &[[f32; 4]; 3],
+        t_min: f32,
+        t_max_4: [f32; 4],
+    ) -> (u8, f32) {
+        let Self {
+            min_x,
+            min_y,
+            min_z,
+            max_x,
+            max_y,
+            max_z,
+            ..
+        } = self;
+        let bx0: f32 = min_x[lane];
+        let by0: f32 = min_y[lane];
+        let bz0: f32 = min_z[lane];
+        let bx1: f32 = max_x[lane];
+        let by1: f32 = max_y[lane];
+        let bz1: f32 = max_z[lane];
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: NEON is mandatory on `aarch64` and all slices are valid 16-byte stack arrays.
+            unsafe {
+                let ix: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(pkt.ix.as_ptr());
+                let iy: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(pkt.iy.as_ptr());
+                let iz: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(pkt.iz.as_ptr());
+                let nx: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(neg_oi[0].as_ptr());
+                let ny: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(neg_oi[1].as_ptr());
+                let nz: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(neg_oi[2].as_ptr());
+                let tx1: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vfmaq_f32(nx, core::arch::aarch64::vdupq_n_f32(bx0), ix);
+                let tx2: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vfmaq_f32(nx, core::arch::aarch64::vdupq_n_f32(bx1), ix);
+                let mut vmin: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                    core::arch::aarch64::vdupq_n_f32(t_min),
+                    core::arch::aarch64::vminq_f32(tx1, tx2),
+                );
+                let mut vmax: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                    core::arch::aarch64::vld1q_f32(t_max_4.as_ptr()),
+                    core::arch::aarch64::vmaxq_f32(tx1, tx2),
+                );
+                let ty1: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vfmaq_f32(ny, core::arch::aarch64::vdupq_n_f32(by0), iy);
+                let ty2: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vfmaq_f32(ny, core::arch::aarch64::vdupq_n_f32(by1), iy);
+                vmin =
+                    core::arch::aarch64::vmaxq_f32(vmin, core::arch::aarch64::vminq_f32(ty1, ty2));
+                vmax =
+                    core::arch::aarch64::vminq_f32(vmax, core::arch::aarch64::vmaxq_f32(ty1, ty2));
+                let tz1: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vfmaq_f32(nz, core::arch::aarch64::vdupq_n_f32(bz0), iz);
+                let tz2: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vfmaq_f32(nz, core::arch::aarch64::vdupq_n_f32(bz1), iz);
+                vmin =
+                    core::arch::aarch64::vmaxq_f32(vmin, core::arch::aarch64::vminq_f32(tz1, tz2));
+                vmax =
+                    core::arch::aarch64::vminq_f32(vmax, core::arch::aarch64::vmaxq_f32(tz1, tz2));
+                let hit_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
+                    core::arch::aarch64::vcgeq_f32(vmax, vmin),
+                    core::arch::aarch64::vcgeq_f32(vmax, core::arch::aarch64::vdupq_n_f32(0.0)),
+                );
+                let lane_bits: [u32; 4] = [1, 2, 4, 8];
+                let mask: u8 = core::arch::aarch64::vaddvq_u32(core::arch::aarch64::vandq_u32(
+                    hit_v,
+                    core::arch::aarch64::vld1q_u32(lane_bits.as_ptr()),
+                )) as u8;
+                if mask == 0 {
+                    return (0, f32::INFINITY);
+                }
+                let masked_t: core::arch::aarch64::float32x4_t = core::arch::aarch64::vbslq_f32(
+                    hit_v,
+                    vmin,
+                    core::arch::aarch64::vdupq_n_f32(f32::INFINITY),
+                );
+                let min_t: f32 = core::arch::aarch64::vminvq_f32(masked_t);
+                (mask, min_t)
+            }
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            // SAFETY: SSE2 is mandatory on `x86_64` and all slices are valid 16-byte stack arrays.
+            unsafe {
+                let ix: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.ix.as_ptr());
+                let iy: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.iy.as_ptr());
+                let iz: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.iz.as_ptr());
+                let nx: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(neg_oi[0].as_ptr());
+                let ny: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(neg_oi[1].as_ptr());
+                let nz: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(neg_oi[2].as_ptr());
+                let tx1: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(bx0), ix),
+                    nx,
+                );
+                let tx2: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(bx1), ix),
+                    nx,
+                );
+                let mut vmin: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
+                    core::arch::x86_64::_mm_set1_ps(t_min),
+                    core::arch::x86_64::_mm_min_ps(tx1, tx2),
+                );
+                let mut vmax: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_min_ps(
+                    core::arch::x86_64::_mm_loadu_ps(t_max_4.as_ptr()),
+                    core::arch::x86_64::_mm_max_ps(tx1, tx2),
+                );
+                let ty1: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(by0), iy),
+                    ny,
+                );
+                let ty2: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(by1), iy),
+                    ny,
+                );
+                vmin =
+                    core::arch::x86_64::_mm_max_ps(vmin, core::arch::x86_64::_mm_min_ps(ty1, ty2));
+                vmax =
+                    core::arch::x86_64::_mm_min_ps(vmax, core::arch::x86_64::_mm_max_ps(ty1, ty2));
+                let tz1: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(bz0), iz),
+                    nz,
+                );
+                let tz2: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(bz1), iz),
+                    nz,
+                );
+                vmin =
+                    core::arch::x86_64::_mm_max_ps(vmin, core::arch::x86_64::_mm_min_ps(tz1, tz2));
+                vmax =
+                    core::arch::x86_64::_mm_min_ps(vmax, core::arch::x86_64::_mm_max_ps(tz1, tz2));
+                let hit_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_and_ps(
+                    core::arch::x86_64::_mm_cmpge_ps(vmax, vmin),
+                    core::arch::x86_64::_mm_cmpge_ps(vmax, core::arch::x86_64::_mm_setzero_ps()),
+                );
+                let mask: u8 = core::arch::x86_64::_mm_movemask_ps(hit_v) as u8;
+                if mask == 0 {
+                    return (0, f32::INFINITY);
+                }
+                let mut t_arr: [f32; 4] = [0.0; 4];
+                core::arch::x86_64::_mm_storeu_ps(t_arr.as_mut_ptr(), vmin);
+                let mut min_t: f32 = f32::INFINITY;
+                let mut m: u8 = mask;
+                while m != 0 {
+                    let r: usize = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    min_t = min_t.min(t_arr[r]);
+                }
+                (mask, min_t)
+            }
+        }
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        {
+            let mut mask: u8 = 0;
+            let mut min_t: f32 = f32::INFINITY;
+            for r in 0..4 {
+                let t: f32 = BvhFlatNode::intersect_box_fma(
+                    [bx0, by0, bz0],
+                    [bx1, by1, bz1],
+                    [pkt.ix[r], pkt.iy[r], pkt.iz[r]],
+                    [neg_oi[0][r], neg_oi[1][r], neg_oi[2][r]],
+                    t_min,
+                    t_max_4[r],
+                );
+                if t.is_finite() {
+                    mask |= 1_u8 << r;
+                    min_t = min_t.min(t);
+                }
+            }
+            (mask, min_t)
         }
     }
 }
@@ -2109,97 +2348,188 @@ impl Bvh3D {
             build_sah_cost: 0.0,
         };
         if !bvh.get_triangles().is_empty() {
-            let total: usize = bvh.get_triangles().len();
-            let _: u32 = bvh.build_node(0, total);
-            let Self {
-                nodes,
-                triangles,
-                geom,
-                leaf_packets,
-                flat_nodes,
-                bvh4_nodes,
-                bvh4_src_children,
-                root_min,
-                root_max,
-                #[cfg(target_arch = "x86_64")]
-                #[cfg(target_feature = "avx2")]
-                #[cfg(target_feature = "fma")]
-                bvh8_nodes,
-                #[cfg(target_arch = "x86_64")]
-                #[cfg(target_feature = "avx2")]
-                #[cfg(target_feature = "fma")]
-                bvh8_src_children,
-                node_to_flat,
-                build_sah_cost,
-                ..
-            } = &mut bvh;
-            geom.clear();
-            for tri in triangles.iter() {
-                geom.push(BvhGeomTri::from_triangle(tri));
-            }
-            leaf_packets.clear();
-            flat_nodes.clear();
-            bvh4_nodes.clear();
-            bvh4_src_children.clear();
-            node_to_flat.resize(nodes.len(), 0);
-            if !nodes.is_empty() {
-                let rmin: Vec3 = nodes[0].get_bounds().get_min();
-                let rmax: Vec3 = nodes[0].get_bounds().get_max();
-                *root_min = [rmin.get_x(), rmin.get_y(), rmin.get_z()];
-                *root_max = [rmax.get_x(), rmax.get_y(), rmax.get_z()];
-                flat_nodes.push(BvhFlatNode::empty());
-                flat_nodes.push(BvhFlatNode::empty());
-                Self::flatten_sibling_pair(
-                    nodes,
-                    geom,
-                    leaf_packets,
-                    flat_nodes,
-                    node_to_flat,
-                    0,
-                    0,
-                );
-                bvh4_nodes.push(Bvh4Node::empty());
-                bvh4_src_children.push([u32::MAX; 4]);
-                Self::collapse_to_bvh4(
-                    nodes,
-                    flat_nodes,
-                    node_to_flat,
-                    bvh4_nodes,
-                    bvh4_src_children,
-                    0,
-                    0,
-                );
-                #[cfg(target_arch = "x86_64")]
-                #[cfg(target_feature = "avx2")]
-                #[cfg(target_feature = "fma")]
-                {
-                    bvh8_nodes.clear();
-                    bvh8_src_children.clear();
-                    bvh8_nodes.push(Bvh8Node::empty());
-                    bvh8_src_children.push([u32::MAX; 8]);
-                    Self::collapse_to_bvh8(
-                        nodes,
-                        flat_nodes,
-                        node_to_flat,
-                        bvh8_nodes,
-                        bvh8_src_children,
-                        0,
-                        0,
-                    );
-                }
-                let mut sah_sum: f32 = 0.0;
-                for n in nodes.iter() {
-                    let area: f32 = n.get_bounds().surface_area();
-                    if n.get_tri_count() > 0 {
-                        sah_sum += area * (n.get_tri_count() as f32);
-                    } else {
-                        sah_sum += area * 0.5;
-                    }
-                }
-                *build_sah_cost = sah_sum.max(1e-5);
-            }
+            bvh.rebuild_current();
         }
         bvh
+    }
+
+    /// Rebuilds the SAH BVH, flat nodes, BVH4/BVH8 SIMD nodes, and leaf packets in place from `source`, reusing existing capacities with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable BVH structure to rebuild in place.
+    /// - `&[BvhTriangle]` - Replacement triangle slice.
+    pub fn rebuild_in_place(&mut self, source: &[BvhTriangle]) {
+        let tri_len: usize = source.len();
+        let Self {
+            nodes,
+            triangles,
+            geom,
+            leaf_packets,
+            flat_nodes,
+            bvh4_nodes,
+            bvh4_src_children,
+            root_min,
+            root_max,
+            #[cfg(target_arch = "x86_64")]
+            #[cfg(target_feature = "avx2")]
+            #[cfg(target_feature = "fma")]
+            bvh8_nodes,
+            #[cfg(target_arch = "x86_64")]
+            #[cfg(target_feature = "avx2")]
+            #[cfg(target_feature = "fma")]
+            bvh8_src_children,
+            orig_indices,
+            node_to_flat,
+            build_sah_cost,
+        } = self;
+        nodes.clear();
+        triangles.clear();
+        geom.clear();
+        leaf_packets.clear();
+        flat_nodes.clear();
+        bvh4_nodes.clear();
+        bvh4_src_children.clear();
+        #[cfg(target_arch = "x86_64")]
+        #[cfg(target_feature = "avx2")]
+        #[cfg(target_feature = "fma")]
+        {
+            bvh8_nodes.clear();
+            bvh8_src_children.clear();
+        }
+        orig_indices.clear();
+        node_to_flat.clear();
+        *root_min = [0.0; 3];
+        *root_max = [0.0; 3];
+        *build_sah_cost = 0.0;
+        if tri_len == 0 {
+            return;
+        }
+        triangles.extend_from_slice(source);
+        let max_nodes: usize = tri_len.saturating_mul(2).saturating_add(8);
+        if nodes.capacity() < max_nodes {
+            nodes.reserve(max_nodes - nodes.capacity());
+        }
+        if geom.capacity() < tri_len {
+            geom.reserve(tri_len - geom.capacity());
+        }
+        let max_leaves: usize = tri_len.div_ceil(4).saturating_add(16);
+        if leaf_packets.capacity() < max_leaves {
+            leaf_packets.reserve(max_leaves - leaf_packets.capacity());
+        }
+        if flat_nodes.capacity() < max_nodes {
+            flat_nodes.reserve(max_nodes - flat_nodes.capacity());
+        }
+        let max_bvh4: usize = tri_len.div_ceil(2).saturating_add(8);
+        if bvh4_nodes.capacity() < max_bvh4 {
+            bvh4_nodes.reserve(max_bvh4 - bvh4_nodes.capacity());
+        }
+        if bvh4_src_children.capacity() < max_bvh4 {
+            bvh4_src_children.reserve(max_bvh4 - bvh4_src_children.capacity());
+        }
+        if node_to_flat.capacity() < max_nodes {
+            node_to_flat.reserve(max_nodes - node_to_flat.capacity());
+        }
+        if orig_indices.capacity() < tri_len {
+            orig_indices.reserve(tri_len - orig_indices.capacity());
+        }
+        for idx in 0..tri_len {
+            orig_indices.push(idx as u32);
+        }
+        self.rebuild_current();
+    }
+
+    /// Reconstructs BVH hierarchy, flat nodes, SIMD BVH4/BVH8 nodes, and leaf packets in place from `self.triangles`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable BVH with populated `triangles` and `orig_indices`.
+    fn rebuild_current(&mut self) {
+        let total: usize = self.get_triangles().len();
+        if total == 0 {
+            return;
+        }
+        let _: u32 = self.build_node(0, total);
+        let Self {
+            nodes,
+            triangles,
+            geom,
+            leaf_packets,
+            flat_nodes,
+            bvh4_nodes,
+            bvh4_src_children,
+            root_min,
+            root_max,
+            #[cfg(target_arch = "x86_64")]
+            #[cfg(target_feature = "avx2")]
+            #[cfg(target_feature = "fma")]
+            bvh8_nodes,
+            #[cfg(target_arch = "x86_64")]
+            #[cfg(target_feature = "avx2")]
+            #[cfg(target_feature = "fma")]
+            bvh8_src_children,
+            node_to_flat,
+            build_sah_cost,
+            ..
+        } = self;
+        geom.clear();
+        for tri in triangles.iter() {
+            geom.push(BvhGeomTri::from_triangle(tri));
+        }
+        leaf_packets.clear();
+        flat_nodes.clear();
+        bvh4_nodes.clear();
+        bvh4_src_children.clear();
+        node_to_flat.clear();
+        node_to_flat.resize(nodes.len(), 0);
+        if !nodes.is_empty() {
+            let rmin: Vec3 = nodes[0].get_bounds().get_min();
+            let rmax: Vec3 = nodes[0].get_bounds().get_max();
+            *root_min = [rmin.get_x(), rmin.get_y(), rmin.get_z()];
+            *root_max = [rmax.get_x(), rmax.get_y(), rmax.get_z()];
+            flat_nodes.push(BvhFlatNode::empty());
+            flat_nodes.push(BvhFlatNode::empty());
+            Self::flatten_sibling_pair(nodes, geom, leaf_packets, flat_nodes, node_to_flat, 0, 0);
+            bvh4_nodes.push(Bvh4Node::empty());
+            bvh4_src_children.push([u32::MAX; 4]);
+            Self::collapse_to_bvh4(
+                nodes,
+                flat_nodes,
+                node_to_flat,
+                bvh4_nodes,
+                bvh4_src_children,
+                0,
+                0,
+            );
+            #[cfg(target_arch = "x86_64")]
+            #[cfg(target_feature = "avx2")]
+            #[cfg(target_feature = "fma")]
+            {
+                bvh8_nodes.clear();
+                bvh8_src_children.clear();
+                bvh8_nodes.push(Bvh8Node::empty());
+                bvh8_src_children.push([u32::MAX; 8]);
+                Self::collapse_to_bvh8(
+                    nodes,
+                    flat_nodes,
+                    node_to_flat,
+                    bvh8_nodes,
+                    bvh8_src_children,
+                    0,
+                    0,
+                );
+            }
+            let mut sah_sum: f32 = 0.0;
+            for n in nodes.iter() {
+                let area: f32 = n.get_bounds().surface_area();
+                if n.get_tri_count() > 0 {
+                    sah_sum += area * (n.get_tri_count() as f32);
+                } else {
+                    sah_sum += area * 0.5;
+                }
+            }
+            *build_sah_cost = sah_sum.max(1e-5);
+        }
     }
 
     /// Returns `true` when this BVH contains zero indexed triangles.
@@ -3043,61 +3373,176 @@ impl Bvh3D {
                 -pkt.oz[3] * pkt.iz[3],
             ],
         ];
-        let mut stack: [(u32, u8); 64] = [(0, 0); 64];
+        let mut stack: [(u32, u8, f32); 64] = [(0, 0, 0.0); 64];
+        let mut s_stack: [(u32, f32); 64] = [(0, 0.0); 64];
         let mut sp: usize = 0;
         let mut cur_idx: usize = 0;
         let mut cur_mask: u8 = active_mask;
         loop {
-            // SAFETY: Every root or pushed index lies within `bvh4_nodes`.
-            let n: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
-            let vcnt: usize = n.valid_count as usize;
-            let mut next_interior: (u32, u8) = (u32::MAX, 0);
-            for c in 0..vcnt {
-                let hit_rays: u8 =
-                    n.intersect_child_packet4(c, pkt, &neg_oi, t_min, *best_t) & cur_mask;
-                if hit_rays == 0 {
-                    continue;
-                }
-                let lc: usize = n.leaf_count[c] as usize;
-                if lc > 0 {
-                    let first_pkt: usize = n.child[c] as usize;
-                    let mut rem_rays: u8 = hit_rays;
-                    while rem_rays != 0 {
-                        let r: usize = rem_rays.trailing_zeros() as usize;
-                        rem_rays &= rem_rays - 1;
-                        let orig_r: [f32; 3] = [pkt.ox[r], pkt.oy[r], pkt.oz[r]];
-                        let dir_r: [f32; 3] = [pkt.dx[r], pkt.dy[r], pkt.dz[r]];
-                        for pkt_i in first_pkt..(first_pkt + lc) {
-                            // SAFETY: Leaf packet ranges are validated during BVH build.
-                            let tp: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
-                            tp.intersect_closest_4(
-                                orig_r,
-                                dir_r,
-                                t_min,
-                                &mut best_t[r],
-                                &mut best_idx[r],
-                            );
+            if cur_mask.count_ones() == 1 {
+                let r: usize = cur_mask.trailing_zeros() as usize;
+                let orig_r: [f32; 3] = [pkt.ox[r], pkt.oy[r], pkt.oz[r]];
+                let dir_r: [f32; 3] = [pkt.dx[r], pkt.dy[r], pkt.dz[r]];
+                let inv_r: [f32; 3] = [pkt.ix[r], pkt.iy[r], pkt.iz[r]];
+                let neg_r: [f32; 3] = [neg_oi[0][r], neg_oi[1][r], neg_oi[2][r]];
+                let mut r_best_t: f32 = best_t[r];
+                let mut r_best_idx: usize = best_idx[r];
+                let mut s_sp: usize = 0;
+                let mut s_cur: usize = cur_idx;
+                loop {
+                    // SAFETY: Every root or pushed index lies within `bvh4_nodes`.
+                    let sn: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(s_cur) };
+                    let (t_near, mut smask): ([f32; 4], u32) =
+                        sn.intersect_4(inv_r, neg_r, t_min, r_best_t);
+                    let mut sh_hits: [(u32, f32); 4] = [(0, 0.0); 4];
+                    let mut sh_len: usize = 0;
+                    while smask != 0 {
+                        let c: usize = smask.trailing_zeros() as usize;
+                        smask &= smask - 1;
+                        let tc: f32 = t_near[c];
+                        if tc >= r_best_t {
+                            continue;
+                        }
+                        let lc: usize = sn.leaf_count[c] as usize;
+                        if lc > 0 {
+                            let first_pkt: usize = sn.child[c] as usize;
+                            for pkt_i in first_pkt..(first_pkt + lc) {
+                                // SAFETY: Leaf packet ranges are validated during BVH build.
+                                let tp: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
+                                tp.intersect_closest_4(
+                                    orig_r,
+                                    dir_r,
+                                    t_min,
+                                    &mut r_best_t,
+                                    &mut r_best_idx,
+                                );
+                            }
+                        } else {
+                            sh_hits[sh_len] = (sn.child[c], tc);
+                            sh_len += 1;
                         }
                     }
-                } else if next_interior.0 == u32::MAX {
-                    next_interior = (n.child[c], hit_rays);
-                } else if sp < 64 {
-                    stack[sp] = (n.child[c], hit_rays);
-                    sp += 1;
+                    if sh_len > 0 {
+                        if sh_len > 1 {
+                            for i in 1..sh_len {
+                                let key: (u32, f32) = sh_hits[i];
+                                let mut j: usize = i;
+                                while j > 0 && sh_hits[j - 1].1 < key.1 {
+                                    sh_hits[j] = sh_hits[j - 1];
+                                    j -= 1;
+                                }
+                                sh_hits[j] = key;
+                            }
+                        }
+                        for hit in sh_hits.iter().take(sh_len - 1) {
+                            if s_sp < 64 {
+                                s_stack[s_sp] = *hit;
+                                s_sp += 1;
+                            }
+                        }
+                        s_cur = sh_hits[sh_len - 1].0 as usize;
+                        continue;
+                    }
+                    let mut popped_single: bool = false;
+                    while s_sp > 0 {
+                        s_sp -= 1;
+                        let (nid, nt): (u32, f32) = s_stack[s_sp];
+                        if nt < r_best_t {
+                            s_cur = nid as usize;
+                            popped_single = true;
+                            break;
+                        }
+                    }
+                    if !popped_single {
+                        break;
+                    }
+                }
+                best_t[r] = r_best_t;
+                best_idx[r] = r_best_idx;
+            } else {
+                // SAFETY: Every root or pushed index lies within `bvh4_nodes`.
+                let n: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
+                let vcnt: usize = n.valid_count as usize;
+                let mut hits: [(u32, u8, f32); 4] = [(0, 0, 0.0); 4];
+                let mut hit_len: usize = 0;
+                for c in 0..vcnt {
+                    let (raw_rays, min_t): (u8, f32) =
+                        n.intersect_child_packet4_near(c, pkt, &neg_oi, t_min, *best_t);
+                    let hit_rays: u8 = raw_rays & cur_mask;
+                    if hit_rays == 0 {
+                        continue;
+                    }
+                    let lc: usize = n.leaf_count[c] as usize;
+                    if lc > 0 {
+                        let first_pkt: usize = n.child[c] as usize;
+                        let mut rem_rays: u8 = hit_rays;
+                        while rem_rays != 0 {
+                            let r: usize = rem_rays.trailing_zeros() as usize;
+                            rem_rays &= rem_rays - 1;
+                            let orig_r: [f32; 3] = [pkt.ox[r], pkt.oy[r], pkt.oz[r]];
+                            let dir_r: [f32; 3] = [pkt.dx[r], pkt.dy[r], pkt.dz[r]];
+                            for pkt_i in first_pkt..(first_pkt + lc) {
+                                // SAFETY: Leaf packet ranges are validated during BVH build.
+                                let tp: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
+                                tp.intersect_closest_4(
+                                    orig_r,
+                                    dir_r,
+                                    t_min,
+                                    &mut best_t[r],
+                                    &mut best_idx[r],
+                                );
+                            }
+                        }
+                    } else {
+                        hits[hit_len] = (n.child[c], hit_rays, min_t);
+                        hit_len += 1;
+                    }
+                }
+                if hit_len > 0 {
+                    if hit_len > 1 {
+                        for i in 1..hit_len {
+                            let key: (u32, u8, f32) = hits[i];
+                            let mut j: usize = i;
+                            while j > 0 && hits[j - 1].2 < key.2 {
+                                hits[j] = hits[j - 1];
+                                j -= 1;
+                            }
+                            hits[j] = key;
+                        }
+                    }
+                    for hit in hits.iter().take(hit_len - 1) {
+                        if sp < 64 {
+                            stack[sp] = *hit;
+                            sp += 1;
+                        }
+                    }
+                    let nearest: (u32, u8, f32) = hits[hit_len - 1];
+                    cur_idx = nearest.0 as usize;
+                    cur_mask = nearest.1;
+                    continue;
                 }
             }
-            if next_interior.0 != u32::MAX {
-                cur_idx = next_interior.0 as usize;
-                cur_mask = next_interior.1;
-                continue;
+            let mut found_next: bool = false;
+            while sp > 0 {
+                sp -= 1;
+                let (nid, nmask, nt): (u32, u8, f32) = stack[sp];
+                let mut max_bt: f32 = 0.0;
+                let mut m: u8 = nmask;
+                while m != 0 {
+                    let r: usize = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    max_bt = max_bt.max(best_t[r]);
+                }
+                if nt < max_bt {
+                    cur_idx = nid as usize;
+                    cur_mask = nmask;
+                    found_next = true;
+                    break;
+                }
             }
-            if sp == 0 {
+            if !found_next {
                 break;
             }
-            sp -= 1;
-            let (nid, nmask): (u32, u8) = stack[sp];
-            cur_idx = nid as usize;
-            cur_mask = nmask;
         }
     }
 

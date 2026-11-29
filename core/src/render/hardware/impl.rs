@@ -459,9 +459,16 @@ impl HardwareRenderer {
         font_provider: NativeSystemFont,
     ) -> Self {
         let driver: NativeGpuDriver = NativeGpuDriver::probe(backend);
+        let mut batches: Vec<GpuBatch> = Vec::with_capacity(16);
+        for _ in 0..8usize {
+            let mut batch: GpuBatch = GpuBatch::default();
+            batch.get_mut_instances().reserve(256);
+            batch.get_mut_primitives().reserve(256);
+            batches.push(batch);
+        }
         Self {
             driver,
-            batches: Vec::with_capacity(16),
+            batches,
             active_batches: 0,
             clip_stack: Vec::with_capacity(16),
             last_submitted_batches: 0,
@@ -477,7 +484,7 @@ impl HardwareRenderer {
             last_cpu_rgba_upload_bytes: 0,
             has_unsupported_effect: false,
             last_fence_id: 0,
-            blur_passes: Vec::with_capacity(4),
+            blur_passes: Vec::with_capacity(8),
             active_scroll_offset: [0.0, 0.0],
             active_layer_id: 0,
             last_uploaded_primitive_bytes: 0,
@@ -551,6 +558,21 @@ impl HardwareRenderer {
             self.get_last_uploaded_instances(),
             self.get_last_uploaded_bytes(),
         )
+    }
+
+    /// Returns the slice of active `GpuBatch` submissions populated for the latest rendered frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hardware renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[GpuBatch]` - Active order-preserving GPU draw batches.
+    #[must_use]
+    pub fn active_batches_slice(&self) -> &[GpuBatch] {
+        let active: usize = self.get_active_batches().min(self.get_batches().len());
+        &self.get_batches()[..active]
     }
 
     /// Computes a deterministic 64-bit FNV-1a hash over all compiled GPU batch instances.
@@ -1472,6 +1494,8 @@ impl HardwareRenderer {
             batch.set_scissor(scissor);
             batch.set_scroll_offset(tail_state.scroll_offset);
             batch.set_layer_id(tail_state.layer_id);
+            batch.get_mut_instances().reserve(512);
+            batch.get_mut_primitives().reserve(512);
             batch.get_mut_instances().push(instance);
             batch.get_mut_primitives().push(prim);
             batches.push(batch);

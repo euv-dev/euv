@@ -218,16 +218,25 @@ pub struct Context {
     #[get(type(copy))]
     #[set(skip)]
     pub(crate) immersive_fullscreen: Signal<bool>,
-    /// Nested immersive fullscreen entry counter enabling balanced RAII enter/exit calls.
+    /// Shared reference-counted context lifetime owner storing clock, fullscreen depth, and owned signals disposed on final drop.
     #[debug(skip)]
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) fullscreen_depth: Rc<Cell<u32>>,
+    pub(crate) shared: Rc<ContextShared>,
+}
+
+/// Shared interior-mutable runtime metadata and signal ownership table disposed automatically when the last `Context` clone drops.
+#[derive(Debug)]
+pub(crate) struct ContextShared {
+    /// Nested immersive fullscreen entry counter enabling balanced RAII enter/exit calls.
+    pub(crate) fullscreen_depth: Cell<u32>,
     /// Monotonic runtime clock in milliseconds advanced deterministically by `App` frame steps.
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) clock_ms: Rc<Cell<u64>>,
+    pub(crate) clock_ms: Cell<u64>,
+    /// Detached reactive signals created by `Context::new` and disposed on final drop to guarantee zero lifecycle leak.
+    pub(crate) owned_signals: [SignalId; 23],
+    /// Reactive runtime epoch active when `owned_signals` were allocated.
+    pub(crate) runtime_epoch: u64,
 }
 
 /// RAII scope guard restoring the previous ambient `Context` on drop.

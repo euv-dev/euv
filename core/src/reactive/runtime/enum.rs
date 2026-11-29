@@ -46,7 +46,7 @@ pub(crate) enum MemoReadPrep<T> {
     /// Memo was already `NodeState::Clean`; dependency tracked and value cloned in one borrow.
     Ready(Option<T>),
     /// Memo is `NodeState::Dirty`; compute closure and prior value staged with tracking frame pushed.
-    Compute(StagedMemo),
+    Compute(MemoComputeFn, SignalSlot),
     /// Memo is `NodeState::Check`; upstream memo dependencies extracted for pull verification.
     Check(MemoCheckDeps),
 }
@@ -56,7 +56,7 @@ pub(crate) enum MemoEvalPrep {
     /// Memo is already `NodeState::Clean` or disposed and requires no work.
     Clean,
     /// Memo is `NodeState::Dirty`; compute closure and prior value staged with tracking frame pushed.
-    Compute(StagedMemo),
+    Compute(MemoComputeFn, SignalSlot),
     /// Memo is `NodeState::Check`; upstream memo dependencies extracted for pull verification.
     Check(MemoCheckDeps),
 }

@@ -23,6 +23,9 @@ impl LayoutEngine {
         *track_damage = false;
         *damage_fallback = LAYOUT_FALLBACK_NONE;
         layout_snapshots.clear();
+        if layout_snapshots.capacity() < DIRTY_PAINT_FULL_THRESHOLD {
+            layout_snapshots.reserve(DIRTY_PAINT_FULL_THRESHOLD);
+        }
         self.compute_inner(tree, viewport)
     }
 

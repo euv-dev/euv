@@ -254,8 +254,8 @@ pub fn probe_system_font() -> SystemFontInfo {
 ///
 /// # Arguments
 ///
-/// - `ExternalGlyphRasterizer` - Anti-aliased native glyph rasterizer function pointer.
-pub fn register_external_glyph_rasterizer(rasterizer: ExternalGlyphRasterizer) {
+/// - `fn(GlyphKey) -> Option<RasterizedGlyph>` - Anti-aliased native glyph rasterizer function pointer.
+pub fn register_external_glyph_rasterizer(rasterizer: fn(GlyphKey) -> Option<RasterizedGlyph>) {
     let raw: *mut () = rasterizer as *mut ();
     EXTERNAL_GLYPH_RASTERIZER.store(raw, Ordering::Release);
 }
@@ -275,8 +275,8 @@ fn try_external_glyph_rasterizer(key: GlyphKey) -> Option<RasterizedGlyph> {
     if raw.is_null() {
         return None;
     }
-    // SAFETY: `raw` was exclusively stored by `register_external_glyph_rasterizer` from a valid `ExternalGlyphRasterizer` fn pointer.
-    let func: ExternalGlyphRasterizer = unsafe { transmute(raw) };
+    // SAFETY: `raw` was exclusively stored by `register_external_glyph_rasterizer` from a valid `fn(GlyphKey) -> Option<RasterizedGlyph>` pointer.
+    let func: fn(GlyphKey) -> Option<RasterizedGlyph> = unsafe { transmute(raw) };
     func(key)
 }
 

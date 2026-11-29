@@ -1149,6 +1149,51 @@ impl TerminalRenderer {
         (output, stats)
     }
 
+    /// Projects `tree` into a `cols x rows` character grid and returns a zero-allocation borrowed view of the encoded ANSI or plain-text payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal renderer.
+    /// - `&SceneTree` - Retained UI scene tree to project.
+    /// - `u16` - Terminal viewport width in columns.
+    /// - `u16` - Terminal viewport height in rows.
+    /// - `TerminalRenderMode` - Interactive TUI diff mode or static plain-text CLI mode.
+    ///
+    /// # Returns
+    ///
+    /// - `(&str, TerminalDiffStats)` - Borrowed UTF-8 terminal payload and cell-diff telemetry.
+    pub fn render_tree_borrowed(
+        &mut self,
+        tree: &SceneTree,
+        cols: u16,
+        rows: u16,
+        mode: TerminalRenderMode,
+    ) -> (&str, TerminalDiffStats) {
+        let clamped_cols: u16 = cols.max(TERMINAL_MIN_COLS);
+        let clamped_rows: u16 = rows.max(TERMINAL_MIN_ROWS);
+        let total_cells: usize = (clamped_cols as usize).saturating_mul(clamped_rows as usize);
+        if mode == TerminalRenderMode::InteractiveTui {
+            let fp: TerminalFrameFingerprint =
+                self.compute_fingerprint(tree, clamped_cols, clamped_rows, mode);
+            if self.get_previous_valid() && self.last_fingerprint() == Some(fp) {
+                self.set_last_projected_rows(0);
+                let next_skipped: u64 = self.get_skipped_idle_frames().saturating_add(1);
+                self.set_skipped_idle_frames(next_skipped);
+                let next_frames: u64 = self.get_frames_rendered().wrapping_add(1);
+                self.set_frames_rendered(next_frames);
+                self.get_mut_ansi_scratch().clear();
+                return (
+                    self.get_ansi_scratch().as_str(),
+                    TerminalDiffStats::new(total_cells, 0, 0, true, false),
+                );
+            }
+        }
+        let stats: TerminalDiffStats =
+            self.project_and_encode_into_scratch(tree, clamped_cols, clamped_rows, mode);
+        self.commit_after_write(tree, clamped_cols, clamped_rows, mode);
+        (self.get_ansi_scratch().as_str(), stats)
+    }
+
     /// Projects `tree`, encodes the batched output into an internal scratch buffer, flushes it in one write call to `writer`, and swaps double-buffer ownership ONLY when writing succeeds.
     ///
     /// # Arguments
@@ -1325,6 +1370,10 @@ impl TerminalRenderer {
             ..
         } = self;
         swap(current, previous);
+        let target_cells: usize = (clamped_cols as usize).saturating_mul(clamped_rows as usize);
+        if current.total_cells() != target_cells {
+            current.reset(clamped_cols, clamped_rows);
+        }
         *previous_valid = true;
         *last_fingerprint = Some(fp);
         true

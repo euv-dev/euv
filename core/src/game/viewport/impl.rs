@@ -326,6 +326,37 @@ impl<'a> GameRenderContext<'a> {
         });
     }
 
+    /// Draws HUD or debug text from a borrowed slice using the display list's recycled string pool for zero steady-state allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Point` - Top-left local position.
+    /// - `&str` - Borrowed UTF-8 text slice.
+    /// - `f32` - Font size in logical pixels.
+    /// - `Color` - Text color.
+    pub fn draw_text_str(&mut self, position: Point, text: &str, font_size: f32, color: Color) {
+        let Self {
+            bounds,
+            display_list,
+            ..
+        } = self;
+        let pooled: String = display_list.alloc_text(text);
+        let mut style: TextStyle = TextStyle::default();
+        style.set_font_size(font_size);
+        style.set_color(color);
+        display_list.push(DrawCommand::TextRun {
+            rect: Rect::new(
+                bounds.get_x() + position.get_x(),
+                bounds.get_y() + position.get_y(),
+                (bounds.get_width() - position.get_x()).max(0.0),
+                font_size * 1.6,
+            ),
+            text: pooled,
+            style,
+        });
+    }
+
     /// Blits an external 2D/3D engine RGBA8 `ImageBuffer` directly into the viewport.
     ///
     /// # Arguments
@@ -943,10 +974,27 @@ impl GameEngineHost {
     /// - `Vec<Rect>` - Visible viewport rectangles (empty when paused or not on screen).
     #[must_use]
     pub fn active_viewport_bounds(&self, tree: &SceneTree) -> Vec<Rect> {
-        if self.is_paused() {
-            return Vec::new();
-        }
         let mut rects: Vec<Rect> = Vec::new();
+        let _: bool = self.collect_active_viewport_bounds(tree, &mut rects);
+        rects
+    }
+
+    /// Appends screen-space bounds of all currently mounted, visible game viewports into `out` without heap allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    /// - `&SceneTree` - Active scene tree.
+    /// - `&mut Vec<Rect>` - Reusable caller-owned output vector receiving visible viewport rectangles.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one active visible viewport rectangle was appended.
+    pub fn collect_active_viewport_bounds(&self, tree: &SceneTree, out: &mut Vec<Rect>) -> bool {
+        if self.is_paused() {
+            return false;
+        }
+        let start_len: usize = out.len();
         if let Ok(mut nodes) = self.get_viewport_nodes().try_borrow_mut() {
             nodes.retain(|(_, id): &(SceneHandle, NodeId)| tree.get_node(*id).is_some());
             for (_, id) in nodes.iter() {
@@ -955,11 +1003,11 @@ impl GameEngineHost {
                     && bounds.get_width() > 0.0
                     && bounds.get_height() > 0.0
                 {
-                    rects.push(bounds);
+                    out.push(bounds);
                 }
             }
         }
-        rects
+        out.len() > start_len
     }
 
     /// Feeds a `WindowEvent` into the hosted game `InputState`.

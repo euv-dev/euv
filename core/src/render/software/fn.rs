@@ -1609,10 +1609,10 @@ pub(crate) fn apply_shadow_strip_span(
 ///
 /// - `&[u8]` - Source RGBA8 pixel byte slice.
 /// - `&mut [u8]` - Destination RGBA8 pixel byte slice of matching length.
-/// - `&RgbaLutQuad` - Precomputed per-channel lookup tables `(lut_r, lut_g, lut_b, lut_a)`.
+/// - `&[[u8; 256]; 4]` - Precomputed per-channel lookup tables `[lut_r, lut_g, lut_b, lut_a]`.
 #[inline(always)]
-pub(crate) fn apply_rgba_luts_copy(src: &[u8], dst: &mut [u8], luts: &RgbaLutQuad) {
-    let (lut_r, lut_g, lut_b, lut_a): &RgbaLutQuad = luts;
+pub(crate) fn apply_rgba_luts_copy(src: &[u8], dst: &mut [u8], luts: &[[u8; 256]; 4]) {
+    let [lut_r, lut_g, lut_b, lut_a]: &[[u8; 256]; 4] = luts;
     let src_px: &[[u8; 4]] = src.as_chunks::<4>().0;
     let dst_px: &mut [[u8; 4]] = dst.as_chunks_mut::<4>().0;
     let Some(&first_px) = src_px.first() else {
@@ -1708,13 +1708,13 @@ pub(crate) fn expand_opt_rect(acc: &mut Option<Rect>, rect: Rect) {
 /// - `&mut [u8]` - Destination horizontal band pixel buffer.
 /// - `&[u8]` - Matching source horizontal band pixel buffer from `base_cache_pixels`.
 /// - `(usize, usize, usize, usize)` - Row layout `(row_stride, height, x0_bytes, row_bytes)`.
-/// - `Option<&RgbaLutQuad>` - Optional 256-entry linear-light scrim LUT fused into the restore pass.
+/// - `Option<&[[u8; 256]; 4]>` - Optional 256-entry linear-light scrim LUT fused into the restore pass.
 #[inline(always)]
 pub(crate) fn restore_band_strip(
     dst: &mut [u8],
     src: &[u8],
     row_spec: (usize, usize, usize, usize),
-    scrim_luts: Option<&RgbaLutQuad>,
+    scrim_luts: Option<&[[u8; 256]; 4]>,
 ) {
     let (row_stride, height, x0_bytes, row_bytes): (usize, usize, usize, usize) = row_spec;
     if row_bytes == 0 || height == 0 || dst.len() != src.len() {
@@ -2347,6 +2347,46 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             }
             return;
         }
+        BandJobKind::HashTiles => {
+            let fb: &Framebuffer = unsafe { &*(job.tasks_ptr as *const Framebuffer) };
+            let total_chunks: usize = job.tasks_len;
+            let hash_tiles_ptr: *mut u64 = job.commands_ptr as *mut u64;
+            let total_tiles: usize = job.commands_len;
+            let dirty_bits_ptr: *const u64 = job.prepped_ptr as *const u64;
+            let tiles_x: usize = job.prepped_len.max(1);
+            loop {
+                let chunk_idx: usize = job.next_idx.value.fetch_add(1, Ordering::AcqRel);
+                if chunk_idx >= total_chunks {
+                    break;
+                }
+                let start_tile: usize = chunk_idx.saturating_mul(16);
+                let end_tile: usize = start_tile.saturating_add(16).min(total_tiles);
+                if dirty_bits_ptr.is_null() {
+                    for tile_idx in start_tile..end_tile {
+                        let ty: u32 = (tile_idx / tiles_x) as u32;
+                        let tx: u32 = (tile_idx % tiles_x) as u32;
+                        let h: u64 = fb.hash_tile_fnv1a(tx, ty);
+                        unsafe {
+                            *hash_tiles_ptr.add(tile_idx) = h;
+                        }
+                    }
+                } else {
+                    for tile_idx in start_tile..end_tile {
+                        let word: u64 = unsafe { *dirty_bits_ptr.add(tile_idx >> 6) };
+                        if ((word >> (tile_idx & 63)) & 1) == 0 {
+                            continue;
+                        }
+                        let ty: u32 = (tile_idx / tiles_x) as u32;
+                        let tx: u32 = (tile_idx % tiles_x) as u32;
+                        let h: u64 = fb.hash_tile_fnv1a(tx, ty);
+                        unsafe {
+                            *hash_tiles_ptr.add(tile_idx) = h;
+                        }
+                    }
+                }
+            }
+            return;
+        }
         BandJobKind::RasterBands => {}
     }
     let tasks: &[BandTaskSlice] =
@@ -2372,8 +2412,8 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
         )
     };
     let atlas: &GlyphAtlas = unsafe { &*(job.atlas_ptr as *const GlyphAtlas) };
-    let scrim_luts: Option<&RgbaLutQuad> = if job.scrim_luts_ptr != 0 {
-        Some(unsafe { &*(job.scrim_luts_ptr as *const RgbaLutQuad) })
+    let scrim_luts: Option<&[[u8; 256]; 4]> = if job.scrim_luts_ptr != 0 {
+        Some(unsafe { &*(job.scrim_luts_ptr as *const [[u8; 256]; 4]) })
     } else {
         None
     };
@@ -2412,7 +2452,12 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             &mut band,
             commands,
             prepped,
-            (positioned_glyphs, caret_rects, rounded_clips, corner_masks),
+            BandAuxSlices {
+                positioned_glyphs,
+                caret_rects,
+                rounded_clips,
+                corner_masks,
+            },
             atlas,
             (job.scale, job.aa),
         );

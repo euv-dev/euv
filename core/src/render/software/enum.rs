@@ -9,4 +9,6 @@ pub(crate) enum BandJobKind {
     BlurHoriz,
     /// Pass 2 of separable sliding-window `BackdropBlur` (vertical sliding sums -> `framebuffer`).
     BlurVert,
+    /// Parallel dirty-tile FNV-1a framebuffer hashing across `BandWorkerPool`.
+    HashTiles,
 }

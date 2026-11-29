@@ -885,7 +885,7 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document) {
     if let Ok(Some(mql)) = win.match_media(WEB_MEDIA_PREFERS_DARK) {
         let mql_cb: MediaQueryList = mql.clone();
         let on_theme: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-            let next_theme: SystemTheme = if mql_cb.matches() {
+            let next_theme: ThemeMode = if mql_cb.matches() {
                 ThemeMode::Dark
             } else {
                 ThemeMode::Light

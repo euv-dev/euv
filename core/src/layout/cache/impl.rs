@@ -859,6 +859,7 @@ impl SplitLayoutCache {
             text_hashes,
             subtree_bounds,
             subtree_flags,
+            snapshot_seen_gen,
             pass_epoch,
             ..
         } = self;
@@ -872,6 +873,7 @@ impl SplitLayoutCache {
             text_hashes.resize(new_len, NodeTextHashSlot::default());
             subtree_bounds.resize(new_len, Rect::default());
             subtree_flags.resize(new_len, 0);
+            snapshot_seen_gen.resize(new_len, 0);
         }
         if node_gens[idx] != node_gen {
             node_gens[idx] = node_gen;

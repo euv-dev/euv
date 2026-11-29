@@ -40,7 +40,20 @@ pub(crate) struct BandRestoreSpec<'a> {
     /// Exclusive physical end X column to restore on each row.
     pub(crate) x1: u32,
     /// Optional prebuilt 256-entry linear-light scrim LUT fused into backdrop restore.
-    pub(crate) scrim_luts: Option<&'a RgbaLutQuad>,
+    pub(crate) scrim_luts: Option<&'a [[u8; 256]; 4]>,
+}
+
+/// Read-only auxiliary frame slices passed to band rasterizers (glyphs, caret rects, rounded clips, and cached corner masks).
+#[derive(Clone, Copy)]
+pub(crate) struct BandAuxSlices<'a> {
+    /// Pre-positioned glyph instances for the active frame.
+    pub(crate) positioned_glyphs: &'a [PositionedGlyph],
+    /// Pre-measured caret bounding rectangles for the active frame.
+    pub(crate) caret_rects: &'a [Rect],
+    /// Active rounded clip masks for the frame.
+    pub(crate) rounded_clips: &'a [RoundedClipMask],
+    /// Cached quadrant corner anti-aliasing masks.
+    pub(crate) corner_masks: &'a [CachedCornerMask],
 }
 
 /// Precomputed 1D horizontal edge pixel sample reused across every vertical interior scanline of a rounded rectangle.
@@ -261,7 +274,7 @@ pub(crate) struct BandJob {
     pub(crate) corner_masks_len: usize,
     /// Base address of the shared read-only `GlyphAtlas`.
     pub(crate) atlas_ptr: usize,
-    /// Optional raw pointer to a stack-pinned `RgbaLutQuad` fused into backdrop restore (`0` when unused).
+    /// Optional raw pointer to a stack-pinned 4-channel RGBA blend LUT tuple fused into backdrop restore (`0` when unused).
     pub(crate) scrim_luts_ptr: usize,
     /// Active physical DPI scale factor.
     pub(crate) scale: f32,
@@ -421,28 +434,40 @@ pub(crate) struct PositionedGlyphRunSlot {
     pub(crate) entry_idx: u32,
 }
 
-/// Cached relative-offset glyph sequence reused across scrolling frames without touching `GlyphAtlas` LRU state.
-#[derive(Clone, Debug, Default)]
+/// Cached relative-offset glyph sequence range inside `PositionedGlyphRunCache::glyph_slab`.
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CachedPositionedGlyphRun {
-    /// Pre-positioned glyphs with `(x, y)` relative to the run's snapped physical origin `(base_x_phys, base_y_phys)`.
-    pub(crate) glyphs: Vec<PositionedGlyph>,
+    /// Start index inside `PositionedGlyphRunCache::glyph_slab`.
+    pub(crate) glyph_start: u32,
+    /// Number of relative `PositionedGlyph` entries owned by this run.
+    pub(crate) glyph_len: u32,
     /// True when any glyph had a non-integer relative X offset before rounding (guards negative-origin tie parity).
     pub(crate) has_fractional_x: bool,
     /// Maximum `GlyphAtlas` slot index referenced by this run for O(1) validity checks.
     pub(crate) max_glyph_slot: u32,
 }
 
-/// Bounded open-addressed cache of `CachedPositionedGlyphRun` entries keyed by `(text_hash, width_bits, phys_scale_milli)`.
+/// Bounded open-addressed flat-slab cache of `CachedPositionedGlyphRun` entries keyed by `(text_hash, width_bits, phys_scale_milli)`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PositionedGlyphRunCache {
     /// Power-of-two linear-probing slot table (`entry_idx == u32::MAX` marks an empty slot).
     pub(crate) slots: Vec<PositionedGlyphRunSlot>,
-    /// Contiguous arena of cached relative-positioned glyph runs.
+    /// Contiguous flat glyph slab eliminating per-entry `Vec<PositionedGlyph>` heap allocations.
+    pub(crate) glyph_slab: Vec<PositionedGlyph>,
+    /// Contiguous arena of cached relative-positioned glyph run descriptors.
     pub(crate) entries: Vec<CachedPositionedGlyphRun>,
     /// Lookup keys `(key_hash, width_bits, phys_scale_milli)` aligned 1:1 with `entries`.
     pub(crate) entry_keys: Vec<(u64, u32, u32)>,
     /// Monotonic LRU access ticks aligned 1:1 with `entries`.
     pub(crate) entry_last_used: Vec<u64>,
+    /// Pre-allocated keep-flag vector reused during zero-allocation LRU compaction.
+    pub(crate) evict_keep: Vec<bool>,
+    /// Pre-allocated destination slab reused during zero-allocation LRU compaction.
+    pub(crate) evict_slab_scratch: Vec<PositionedGlyph>,
+    /// Consecutive misses without any cache hit (detects streaming virtual-list text churn).
+    pub(crate) miss_streak: u32,
+    /// Misses observed during the current frame for streaming-churn decay on static frames.
+    pub(crate) frame_misses: u32,
     /// Monotonic access clock incremented on lookups.
     pub(crate) lru_clock: u64,
     /// `GlyphAtlas::evictions` watermark last observed when populating cached slot indices.
@@ -602,7 +627,7 @@ pub struct SoftwareRenderer {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) cached_scrim_luts: Option<Box<RgbaLutQuad>>,
+    pub(crate) cached_scrim_luts: Option<Box<[[u8; 256]; 4]>>,
     /// Cumulative number of rasterization passes executed serially on the calling thread.
     #[get(type(copy))]
     #[get_mut(skip)]
@@ -650,6 +675,31 @@ pub struct SoftwareRenderer {
     #[get(type(copy))]
     #[set(skip)]
     pub(crate) high_frequency_active: bool,
+    /// Cached per-tile (`128x16`) FNV-1a framebuffer hashes for O(dirty_tiles) bit-exact `incremental_framebuffer_hash`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hash_tiles: Vec<u64>,
+    /// Bitset marking `128x16` framebuffer tiles dirtied since the last `incremental_framebuffer_hash` computation.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hash_dirty_bits: Vec<u64>,
+    /// Framebuffer width in pixels matching `hash_tiles`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hash_tiles_w: u32,
+    /// Framebuffer height in pixels matching `hash_tiles`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hash_tiles_h: u32,
+    /// True once `hash_tiles` holds valid hashes for `(hash_tiles_w, hash_tiles_h)`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hash_tiles_valid: bool,
 }
 
 /// Compact 16-byte hot per-column cache entry reused across every vertical shadow strip scanline.
