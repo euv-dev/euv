@@ -30,3 +30,12 @@ pub(crate) const ALERT_DIALOG_OVERLAY_NAME: &str = "EuvAlertDialog";
 
 /// Slide counter string when `EuvCarousel` contains zero slides.
 pub(crate) const CAROUSEL_ZERO_COUNTER: &str = "0 / 0";
+
+/// Diameter in logical pixels of each `EuvCarousel` pagination dot.
+pub(crate) const CAROUSEL_DOT_SIZE: f32 = 8.0;
+
+/// Duration in seconds for `EuvAlertDialog` enter and exit transitions.
+pub(crate) const ALERT_TRANSITION_SECS: f32 = 0.18;
+
+/// Duration in seconds for `EuvHoverCard` enter and exit transitions.
+pub(crate) const HOVER_CARD_TRANSITION_SECS: f32 = 0.16;

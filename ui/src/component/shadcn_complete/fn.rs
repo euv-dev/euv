@@ -1,3 +1,5 @@
+use super::*;
+
 /// Returns `true` when pre-lowercased `haystack` contains the pre-lowercased `needle_lower` byte slice.
 ///
 /// # Arguments
@@ -149,4 +151,97 @@ fn estimate_data_cell_width(text: &str, font_size: f32, is_bold: bool) -> f32 {
         }
     }
     best_w
+}
+
+/// Parses an optional numeric or currency/percentage string into a finite `f64` for `EuvDataTable` sorting.
+///
+/// # Arguments
+///
+/// - `&str` - Raw cell text.
+///
+/// # Returns
+///
+/// - `Option<f64>` - Parsed finite numeric value when the cell represents a number.
+#[must_use]
+fn parse_sortable_number(raw: &str) -> Option<f64> {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let stripped: &str = trimmed
+        .strip_prefix('$')
+        .unwrap_or(trimmed)
+        .strip_suffix('%')
+        .unwrap_or(trimmed.strip_prefix('$').unwrap_or(trimmed))
+        .trim();
+    if stripped.is_empty() {
+        return None;
+    }
+    let parsed: Option<f64> = if stripped.contains(',') {
+        let cleaned: String = stripped.replace(',', "");
+        cleaned.parse::<f64>().ok()
+    } else {
+        stripped.parse::<f64>().ok()
+    };
+    parsed.filter(|v: &f64| v.is_finite())
+}
+
+/// Compares two `EuvDataTable` cell strings using numeric-aware, case-insensitive ordering.
+///
+/// # Arguments
+///
+/// - `&str` - First cell text.
+/// - `&str` - Second cell text.
+///
+/// # Returns
+///
+/// - `Ordering` - Deterministic ordering between the two cells.
+#[must_use]
+pub(crate) fn compare_data_table_cells(a: &str, b: &str) -> Ordering {
+    if let (Some(na), Some(nb)) = (parse_sortable_number(a), parse_sortable_number(b)) {
+        let num_ord: Ordering = na.total_cmp(&nb);
+        if num_ord != Ordering::Equal {
+            return num_ord;
+        }
+    }
+    if a.is_ascii() && b.is_ascii() {
+        for (ba, bb) in a.bytes().zip(b.bytes()) {
+            let ord: Ordering = ba.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        }
+        let len_ord: Ordering = a.len().cmp(&b.len());
+        if len_ord != Ordering::Equal {
+            return len_ord;
+        }
+        return a.cmp(b);
+    }
+    let la: String = a.to_lowercase();
+    let lb: String = b.to_lowercase();
+    let ord: Ordering = la.cmp(&lb);
+    if ord != Ordering::Equal {
+        return ord;
+    }
+    a.cmp(b)
+}
+
+/// Maps `EuvTone` to the matching contrast-guaranteed `SurfaceRole`.
+///
+/// # Arguments
+///
+/// - `EuvTone` - Semantic component tone.
+///
+/// # Returns
+///
+/// - `SurfaceRole` - Corresponding surface role for `ThemePalette::surface`.
+#[must_use]
+pub(crate) fn tone_to_surface_role(tone: EuvTone) -> SurfaceRole {
+    match tone {
+        EuvTone::Neutral => SurfaceRole::Secondary,
+        EuvTone::Primary => SurfaceRole::Primary,
+        EuvTone::Success => SurfaceRole::Success,
+        EuvTone::Warning => SurfaceRole::Warning,
+        EuvTone::Destructive => SurfaceRole::Destructive,
+    }
 }
