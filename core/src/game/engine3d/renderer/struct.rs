@@ -1,14 +1,5 @@
 use super::*;
 
-/// Cache-line-isolated `AtomicUsize` preventing false sharing on 128-byte Apple Silicon and 64-byte x86 cache lines.
-#[cfg(not(target_arch = "wasm32"))]
-#[repr(align(128))]
-#[derive(Debug, Default)]
-pub(crate) struct AlignedAtomicUsize {
-    /// Underlying atomic word occupying its own 128-byte cache line.
-    pub(crate) value: AtomicUsize,
-}
-
 /// Per-worker atomic wakeup epoch and condition variable slot eliminating shared-mutex contention and cache-line false sharing in `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 #[repr(align(128))]
