@@ -618,6 +618,7 @@ cat > "${BUILD_DIR}/main.m" <<'EOF'
 - (void)ensureLiveSession;
 - (void)shutdownSession;
 - (void)syncSafeArea;
+- (void)syncThemeTrait;
 - (void)syncViewportScaleAndBounds;
 - (void)presentFrameWithDt:(float)dt force:(BOOL)force;
 @end
@@ -1534,7 +1535,10 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             if (vc.canvasView.handle) {
                 [vc.canvasView setDisplayLinkPaused:NO];
                 euv_ios_system_lifecycle(vc.canvasView.handle, 1);
+                euv_ios_system_lifecycle(vc.canvasView.handle, 3);
+                [vc.canvasView syncViewportScaleAndBounds];
                 [vc.canvasView syncSafeArea];
+                [vc.canvasView syncThemeTrait];
             }
         }
     }
@@ -1590,6 +1594,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
     if (self.window && [self.window.rootViewController isKindOfClass:[EuvViewController class]]) {
         EuvViewController *vc = (EuvViewController *)self.window.rootViewController;
         if (vc.canvasView && vc.canvasView.handle) {
+            euv_ios_touch_cancel(vc.canvasView.handle, 0);
             [vc.canvasView stopDeviceMotionUpdates];
             [vc.canvasView setDisplayLinkPaused:YES];
             euv_ios_system_lifecycle(vc.canvasView.handle, 5);

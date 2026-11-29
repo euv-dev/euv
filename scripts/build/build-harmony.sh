@@ -437,6 +437,9 @@ export default class EntryAbility extends UIAbility {
   onForeground(): void {
     if (this.nativeHandle !== 0) {
       euvNative.euvHarmonyOnLifecycle(this.nativeHandle, 'onForeground', '');
+      if (this.mainWindow) {
+        this.pushAvoidArea(this.mainWindow);
+      }
       this.startMotionSensors();
     }
   }
@@ -472,6 +475,10 @@ export default class EntryAbility extends UIAbility {
 
   onConfigurationUpdate(newConfig: Configuration): void {
     if (this.nativeHandle === 0) return;
+    try {
+      const curDisplay = display.getDefaultDisplaySync();
+      this.density = Math.max(1.0, curDisplay.densityPixels || this.density);
+    } catch (_e) {}
     const isDark = newConfig.colorMode === 0;
     const locale = newConfig.language ?? 'en-US';
     const foldStatus = display.isFoldable() ? display.getFoldStatus() : 0;
@@ -482,6 +489,9 @@ export default class EntryAbility extends UIAbility {
       this.density,
       foldStatus
     );
+    if (this.mainWindow) {
+      this.pushAvoidArea(this.mainWindow);
+    }
   }
 }
 EOF
@@ -674,8 +684,42 @@ pub unsafe extern "C" fn euv_harmony_host_lifecycle(
         9 => HarmonyLifecycleHook::OnNewWant(text),
         _ => return,
     };
+    let cancel_pointers: bool = matches!(hook_tag, 4 | 5 | 6);
     let _ = host.platform.handle_lifecycle_hook(hook);
+    if cancel_pointers {
+        host.app
+            .dispatch_window_event(WindowEvent::PointerCancel(host.wid, 0));
+    }
     drain_platform_events(host);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_harmony_host_back_press(ptr: *mut EuvHarmonyHost) -> i32 {
+    if ptr.is_null() {
+        return 0;
+    }
+    let host: &mut EuvHarmonyHost = unsafe { &mut *ptr };
+    let _ = host
+        .platform
+        .handle_lifecycle_hook(HarmonyLifecycleHook::OnBackPress);
+    drain_platform_events(host);
+    if host.app.get_running() { 1 } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_harmony_host_resize(
+    ptr: *mut EuvHarmonyHost,
+    phys_width: u32,
+    phys_height: u32,
+    density: f32,
+) {
+    if ptr.is_null() {
+        return;
+    }
+    let host: &mut EuvHarmonyHost = unsafe { &mut *ptr };
+    let d: f32 = density.clamp(0.75, 4.5);
+    host.app
+        .set_exact_physical_viewport(phys_width.max(1), phys_height.max(1), d);
 }
 
 #[unsafe(no_mangle)]

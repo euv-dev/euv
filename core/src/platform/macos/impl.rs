@@ -535,6 +535,10 @@ impl PlatformBackend for MacOsPlatform {
             self.set_last_miniaturized(any_miniaturized);
             self.set_last_app_hidden(app_hidden);
             if in_background != was_background {
+                if in_background && let Some(wid) = primary_wid {
+                    self.get_mut_pending_events()
+                        .push(WindowEvent::PointerCancel(wid, 0));
+                }
                 let lc_ev: SystemEvent = if in_background {
                     SystemEvent::Background
                 } else {
@@ -586,6 +590,10 @@ impl PlatformBackend for MacOsPlatform {
                 self.set_last_pasteboard_count(cur_pb);
             }
             for (id, focused) in focus_events.into_iter() {
+                if !focused {
+                    self.get_mut_pending_events()
+                        .push(WindowEvent::PointerCancel(id, 0));
+                }
                 self.get_mut_pending_events()
                     .push(WindowEvent::Focused(id, focused));
             }

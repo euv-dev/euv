@@ -52,6 +52,60 @@ pub(crate) const WEB_KEY_ARROW_UP: &str = "ArrowUp";
 /// DOM KeyboardEvent key name for ArrowDown.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ARROW_DOWN: &str = "ArrowDown";
+/// DOM KeyboardEvent key name for Home.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEY_HOME: &str = "Home";
+/// DOM KeyboardEvent key name for End.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEY_END: &str = "End";
+/// DOM KeyboardEvent key name for PageUp.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEY_PAGE_UP: &str = "PageUp";
+/// DOM KeyboardEvent key name for PageDown.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEY_PAGE_DOWN: &str = "PageDown";
+/// DOM physical KeyboardEvent code for `W`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_W: &str = "KeyW";
+/// DOM physical KeyboardEvent code for `A`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_A: &str = "KeyA";
+/// DOM physical KeyboardEvent code for `S`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_S: &str = "KeyS";
+/// DOM physical KeyboardEvent code for `D`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_D: &str = "KeyD";
+/// DOM physical KeyboardEvent code for `E`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_E: &str = "KeyE";
+/// DOM physical KeyboardEvent code for `R`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_R: &str = "KeyR";
+/// DOM physical KeyboardEvent code for `P`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_P: &str = "KeyP";
+/// DOM physical KeyboardEvent code for `J`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_J: &str = "KeyJ";
+/// DOM physical KeyboardEvent code for `C`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_C: &str = "KeyC";
+/// DOM physical KeyboardEvent code for `V`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_V: &str = "KeyV";
+/// DOM physical KeyboardEvent code for `X`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_X: &str = "KeyX";
+/// DOM physical KeyboardEvent code for `Z`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_Z: &str = "KeyZ";
+/// DOM physical KeyboardEvent code for `K`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_K: &str = "KeyK";
+/// DOM physical KeyboardEvent code for Space.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_SPACE: &str = "Space";
 /// DOM event name for pointer movement.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_POINTER_MOVE: &str = "pointermove";
@@ -187,6 +241,42 @@ pub(crate) const WEB_EVENT_CHANGE: &str = "change";
 /// DOM event name for URL fragment hash navigation changes.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_HASH_CHANGE: &str = "hashchange";
+/// DOM event name for browser history back/forward traversal.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_POP_STATE: &str = "popstate";
+/// DOM event name for standard fullscreen state transitions.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_FULLSCREEN_CHANGE: &str = "fullscreenchange";
+/// DOM event name for WebKit-prefixed Safari fullscreen state transitions.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE: &str = "webkitfullscreenchange";
+/// DOM event name for mobile screen orientation changes.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_ORIENTATION_CHANGE: &str = "orientationchange";
+/// DOM event name for clipboard paste delivery.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_PASTE: &str = "paste";
+/// DOM event name for legacy touch cancellation.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_TOUCH_CANCEL: &str = "touchcancel";
+/// DOM `ClipboardEvent.clipboardData` property key.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_CLIPBOARD_DATA: &str = "clipboardData";
+/// DOM `DataTransfer.getData` method name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_GET_DATA: &str = "getData";
+/// Plain-text MIME type passed to `DataTransfer.getData`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_MIME_TEXT_PLAIN: &str = "text/plain";
+/// WebKit-prefixed `document.webkitFullscreenElement` property key.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT: &str = "webkitFullscreenElement";
+/// DOM `window.screen` property key.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_SCREEN: &str = "screen";
+/// DOM `screen.orientation` property key.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_ORIENTATION: &str = "orientation";
 /// CSS media query detecting browser dark color scheme preference.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_MEDIA_PREFERS_DARK: &str = "(prefers-color-scheme: dark)";
