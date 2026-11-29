@@ -90,10 +90,10 @@ pub struct EuvVirtualListHandle {
     pub(crate) ctx: Context,
     /// Active sliding window mapping logical indices to `(scope, node)`.
     #[debug(skip)]
-    pub(crate) window: VirtualRowWindow,
+    pub(crate) window: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>>,
     /// Shared row factory invoked only when a specific visible row is refreshed.
     #[debug(skip)]
-    pub(crate) builder: Rc<RefCell<VirtualRowBuilder>>,
+    pub(crate) builder: Rc<RefCell<dyn FnMut(usize) -> NodeId + 'static>>,
 }
 
 /// Simple structured cross-platform data table.

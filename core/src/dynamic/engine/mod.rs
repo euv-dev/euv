@@ -4,8 +4,7 @@ mod r#fn;
 mod r#impl;
 mod r#struct;
 mod r#trait;
-mod r#type;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*, r#trait::*, r#type::*};
+pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*, r#trait::*};
 
 use super::*;

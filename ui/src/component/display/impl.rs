@@ -396,9 +396,10 @@ impl EuvVirtualList {
             self.get_overscan()
         };
         let view_h: f32 = self.resolved_viewport_height().max(1.0);
-        let builder_cell: Rc<RefCell<VirtualRowBuilder>> =
-            Rc::new(RefCell::new(Box::new(row_builder)));
-        let builder_for_effect: Rc<RefCell<VirtualRowBuilder>> = Rc::clone(&builder_cell);
+        let builder_cell: Rc<RefCell<dyn FnMut(usize) -> NodeId + 'static>> =
+            Rc::new(RefCell::new(row_builder));
+        let builder_for_effect: Rc<RefCell<dyn FnMut(usize) -> NodeId + 'static>> =
+            Rc::clone(&builder_cell);
         let border_w: f32 = g.get_border_width();
         let inner_view_h: f32 = (view_h - border_w * 2.0).max(1.0);
         let item_h: f32 = self.get_item_height().max(1.0);
@@ -438,11 +439,12 @@ impl EuvVirtualList {
         let scene_for_handle: SceneHandle = scene_for_rows.clone();
         let ctx_for_rows: Context = ctx.clone();
         let ctx_for_handle: Context = ctx.clone();
-        let window: VirtualRowWindow = Rc::new(RefCell::new(VecDeque::new()));
-        let window_effect: VirtualRowWindow = Rc::clone(&window);
-        let window_handle: VirtualRowWindow = Rc::clone(&window);
+        let window: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> =
+            Rc::new(RefCell::new(VecDeque::new()));
+        let window_effect: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
+        let window_handle: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
         let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let window_cleanup: VirtualRowWindow = Rc::clone(&window);
+            let window_cleanup: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
             on_cleanup(move || {
                 if let Ok(mut guard) = window_cleanup.try_borrow_mut() {
                     while let Some((_, row_scope, _)) = guard.pop_front() {
@@ -621,6 +623,231 @@ impl EuvVirtualList {
     {
         self.mount_with_handle(row_builder).root()
     }
+
+    /// Mounts a zero-allocation pooled virtual list that recycles mounted row subtrees and rebinds them in place on scroll.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Virtual list configuration.
+    /// - `Init` - Factory constructing one reusable row subtree `(row_root, row_state)` per pool slot.
+    /// - `Bind` - In-place binder updating a recycled row's `row_state` for a new item index inside `SceneTree`.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted reactive scroll viewport handle.
+    pub fn mount_pooled<S, Init, Bind>(&self, mut create_row: Init, mut bind_row: Bind) -> NodeId
+    where
+        S: 'static,
+        Init: FnMut() -> (NodeId, S) + 'static,
+        Bind: FnMut(&mut S, usize, &mut SceneTree) + 'static,
+    {
+        let mut ctx: Context = current_context();
+        let p: ThemePalette = self.get_tokens().get_palette();
+        let g: ThemeGeometry = self.get_tokens().get_geometry();
+        let scroll_sig: Signal<f32> = self.get_scroll_y();
+        let total_items: usize = self.get_total_items();
+        let overscan: usize = if self.get_overscan() == 0 {
+            3
+        } else {
+            self.get_overscan()
+        };
+        let view_h: f32 = self.resolved_viewport_height().max(1.0);
+        let border_w: f32 = g.get_border_width();
+        let inner_view_h: f32 = (view_h - border_w * 2.0).max(1.0);
+        let item_h: f32 = self.get_item_height().max(1.0);
+        let vis_count: usize = (view_h / item_h).ceil() as usize;
+        let total_h: f32 = (total_items as f32) * item_h;
+        let max_scroll: f32 = (total_h - inner_view_h).max(0.0);
+        let max_scroll_range: f32 = self.max_scroll_y();
+        let on_vlist_scroll = move |ev: &UiEvent| {
+            if let UiEventKind::Scroll(delta) = ev.get_kind() {
+                let next: f32 = (scroll_sig.get_untracked() + delta.get_y()).clamp(0.0, max_scroll);
+                let _: bool = scroll_sig.set_if_changed(next);
+            }
+        };
+        let container: NodeId = view! {
+            scroll {
+                style: {
+                    Style::default().column()
+                    width: Length::Percent(100.0)
+                    height: Length::Px(view_h)
+                    background: p.get_card()
+                    border: (border_w, p.get_border())
+                    radius: g.get_radius_md()
+                }
+                on_scroll: on_vlist_scroll
+            }
+        };
+        let mut rows_host_style: Style = Style::default();
+        rows_host_style
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Percent(100.0));
+        let rows_host: NodeId = ctx.view(rows_host_style);
+        ctx.append(container, rows_host);
+        let init_scroll: f32 = scroll_sig.get_untracked().clamp(0.0, max_scroll);
+        ctx.set_virtual_scroll(container, init_scroll, total_h);
+        let _: usize = overscan;
+        let max_pool_slots: usize = vis_count.saturating_add(1).min(total_items);
+        let spare_pool_rc: Rc<RefCell<Vec<(NodeId, S)>>> =
+            Rc::new(RefCell::new(Vec::with_capacity(max_pool_slots)));
+        untracked(|| {
+            with_context(ctx.clone(), || {
+                let mut pool_guard: RefMut<'_, Vec<(NodeId, S)>> = spare_pool_rc.borrow_mut();
+                for _ in 0..max_pool_slots {
+                    pool_guard.push(create_row());
+                }
+            });
+        });
+        let scene_for_rows: SceneHandle = ctx.get_scene().clone();
+        let scene_for_cleanup: SceneHandle = ctx.get_scene().clone();
+        let spare_for_cleanup: Rc<RefCell<Vec<(NodeId, S)>>> = Rc::clone(&spare_pool_rc);
+        let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            on_cleanup(move || {
+                let detached: Vec<(NodeId, S)> = take(&mut *spare_for_cleanup.borrow_mut());
+                if !detached.is_empty() {
+                    scene_for_cleanup.with_write(
+                        |tree: &mut SceneTree| {
+                            for (node_id, _) in detached.into_iter() {
+                                tree.dispose_subtree(node_id);
+                            }
+                        },
+                        (),
+                    );
+                }
+            });
+            let mut active_window: VecDeque<(usize, NodeId, S)> =
+                VecDeque::with_capacity(max_pool_slots);
+            let mut next_children: Vec<NodeId> = Vec::with_capacity(max_pool_slots);
+            let mut current_range: (usize, usize) = (0, 0);
+            let mut initialized: bool = false;
+            Effect::new(move || {
+                let raw_scroll: f32 = scroll_sig.get();
+                let cur_scroll: f32 = raw_scroll.clamp(0.0, max_scroll);
+                let (new_start, new_end): (usize, usize) = if total_items == 0 {
+                    (0, 0)
+                } else {
+                    let clamped_for_range: f32 = raw_scroll.clamp(0.0, max_scroll_range);
+                    let first_vis: usize = (clamped_for_range / item_h).floor() as usize;
+                    let start: usize = first_vis.min(total_items.saturating_sub(max_pool_slots));
+                    let end: usize = start.saturating_add(max_pool_slots).min(total_items);
+                    (start, end)
+                };
+                let local_scroll_y: f32 = (cur_scroll - (new_start as f32) * item_h).max(0.0);
+                if initialized && (new_start, new_end) == current_range {
+                    scene_for_rows.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_virtual_scroll(container, cur_scroll, total_h);
+                            tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
+                        },
+                        (),
+                    );
+                    return;
+                }
+                let (old_start, old_end): (usize, usize) = current_range;
+                let new_len: usize = new_end.saturating_sub(new_start);
+                if initialized && new_len == active_window.len() {
+                    current_range = (new_start, new_end);
+                    scene_for_rows.with_write(
+                        |tree: &mut SceneTree| {
+                            for (entry, idx) in active_window.iter_mut().zip(new_start..new_end) {
+                                if entry.0 != idx {
+                                    entry.0 = idx;
+                                    bind_row(&mut entry.2, idx, tree);
+                                }
+                            }
+                            tree.set_virtual_scroll(container, cur_scroll, total_h);
+                            tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
+                        },
+                        (),
+                    );
+                    return;
+                }
+                let has_overlap: bool = initialized
+                    && old_start < old_end
+                    && new_start < new_end
+                    && new_start < old_end
+                    && old_start < new_end;
+                let (prefix_start, prefix_end, suffix_start, suffix_end): (
+                    usize,
+                    usize,
+                    usize,
+                    usize,
+                ) = {
+                    let Ok(mut spare_pool) = spare_pool_rc.try_borrow_mut() else {
+                        return;
+                    };
+                    if has_overlap {
+                        while let Some(&(idx, _, _)) = active_window.front() {
+                            if idx < new_start {
+                                if let Some((_, node_id, state)) = active_window.pop_front() {
+                                    spare_pool.push((node_id, state));
+                                }
+                            } else {
+                                break;
+                            }
+                        }
+                        while let Some(&(idx, _, _)) = active_window.back() {
+                            if idx >= new_end {
+                                if let Some((_, node_id, state)) = active_window.pop_back() {
+                                    spare_pool.push((node_id, state));
+                                }
+                            } else {
+                                break;
+                            }
+                        }
+                        let keep_start: usize = old_start.max(new_start);
+                        let keep_end: usize = old_end.min(new_end);
+                        (new_start, keep_start, keep_end, new_end)
+                    } else {
+                        while let Some((_, node_id, state)) = active_window.pop_front() {
+                            spare_pool.push((node_id, state));
+                        }
+                        (new_start, new_end, new_end, new_end)
+                    }
+                };
+                current_range = (new_start, new_end);
+                initialized = true;
+                scene_for_rows.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Ok(mut spare_pool) = spare_pool_rc.try_borrow_mut() {
+                            for idx in (prefix_start..prefix_end).rev() {
+                                if let Some((node_id, mut state)) = spare_pool.pop() {
+                                    bind_row(&mut state, idx, tree);
+                                    active_window.push_front((idx, node_id, state));
+                                }
+                            }
+                            for idx in suffix_start..suffix_end {
+                                if let Some((node_id, mut state)) = spare_pool.pop() {
+                                    bind_row(&mut state, idx, tree);
+                                    active_window.push_back((idx, node_id, state));
+                                }
+                            }
+                        }
+                        next_children.clear();
+                        for &(_, node_id, _) in active_window.iter() {
+                            next_children.push(node_id);
+                        }
+                        let _: bool =
+                            tree.set_children_detached(rows_host, next_children.as_slice());
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
+                        tree.mark_dirty(rows_host, dirty_l | dirty_c);
+                        tree.set_virtual_scroll(container, cur_scroll, total_h);
+                        tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(container, vlist_scope);
+            },
+            (),
+        );
+        container
+    }
 }
 
 /// Stable-ID O(1) single-row lookup, surgical patching, and isolated refresh operations for `EuvVirtualListHandle`.
@@ -728,12 +955,11 @@ impl EuvVirtualListHandle {
         };
         let built_opt: Option<(Scope, NodeId)> = untracked(|| {
             with_context(ctx.clone(), || {
-                builder
-                    .try_borrow_mut()
-                    .ok()
-                    .map(|mut build_row: RefMut<'_, VirtualRowBuilder>| {
+                builder.try_borrow_mut().ok().map(
+                    |mut build_row: RefMut<'_, dyn FnMut(usize) -> NodeId + 'static>| {
                         Scope::run(|_: Scope| build_row(index))
-                    })
+                    },
+                )
             })
         });
         let Some((new_scope, new_node)) = built_opt else {

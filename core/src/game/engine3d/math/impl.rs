@@ -314,8 +314,17 @@ impl Vec3 {
                     x,
                     den_inner,
                 );
+                let den_est: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vrecpeq_f32(den);
+                let inv_den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                    den_est,
+                    core::arch::aarch64::vrecpsq_f32(den, den_est),
+                );
                 let mapped: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                    core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(num, den), zero),
+                    core::arch::aarch64::vmaxq_f32(
+                        core::arch::aarch64::vmulq_f32(num, inv_den),
+                        zero,
+                    ),
                     one,
                 );
                 let scaled: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(

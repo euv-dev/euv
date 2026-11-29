@@ -177,7 +177,7 @@ impl Renderer {
         let font_service: FontAtlasService =
             FontAtlasService::with_font_provider(font_provider.clone());
         let mut display_list: DisplayList = DisplayList::default();
-        display_list.get_mut_commands().reserve(128);
+        display_list.reserve_steady_state();
         let active_backend_impl: ActiveRenderBackend = match active_mode {
             RenderMode::Software => ActiveRenderBackend::Software(Box::new(
                 SoftwareRenderer::with_font_provider(width, height, config, font_provider),
@@ -974,6 +974,9 @@ impl Renderer {
             display_list,
             paint_fragment_cache,
         );
+        if *frame_index == 0 && tree.has_scroll_nodes() {
+            display_list.prewarm_scroll_string_pool(24);
+        }
         let cmd_count: usize = display_list.len();
         let mut gpu_direct_draw: bool = false;
         let cpu_rgba_upload_bytes: usize;
@@ -988,7 +991,7 @@ impl Renderer {
                 let h: u64 = if p == 0 && hash_reusable {
                     last_stats.get_frame_hash()
                 } else if do_pixel_hash {
-                    sw.get_framebuffer().fnv1a_hash()
+                    sw.incremental_framebuffer_hash()
                 } else {
                     display_list.fast_hash()
                 };
@@ -1002,7 +1005,7 @@ impl Renderer {
                 let h: u64 = if p == 0 && hash_reusable {
                     last_stats.get_frame_hash()
                 } else if do_pixel_hash {
-                    hy.get_software().get_framebuffer().fnv1a_hash()
+                    hy.get_mut_software().incremental_framebuffer_hash()
                 } else {
                     display_list.fast_hash()
                 };
@@ -1028,7 +1031,7 @@ impl Renderer {
                             .saturating_mul(phys_h as usize)
                             .saturating_mul(4);
                         let h: u64 = if do_pixel_hash {
-                            sw.get_framebuffer().fnv1a_hash()
+                            sw.incremental_framebuffer_hash()
                         } else {
                             display_list.fast_hash()
                         };
@@ -1040,7 +1043,7 @@ impl Renderer {
                             last_stats.get_frame_hash()
                         } else if hw.get_enable_readback() {
                             if do_pixel_hash {
-                                hw.get_readback().get_framebuffer().fnv1a_hash()
+                                hw.get_mut_readback().incremental_framebuffer_hash()
                             } else {
                                 display_list.fast_hash()
                             }
@@ -1066,7 +1069,7 @@ impl Renderer {
                         .saturating_mul(phys_h as usize)
                         .saturating_mul(4);
                     let h: u64 = if do_pixel_hash {
-                        sw.get_framebuffer().fnv1a_hash()
+                        sw.incremental_framebuffer_hash()
                     } else {
                         display_list.fast_hash()
                     };

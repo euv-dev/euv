@@ -21,6 +21,7 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     env::consts::OS,
+    fmt::Write,
     rc::Rc,
     sync::{
         Mutex, MutexGuard, PoisonError,

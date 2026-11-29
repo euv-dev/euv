@@ -785,6 +785,29 @@ impl GlyphAtlas {
         let slot: u32 = self.get_or_rasterize_slot_with(key, provider);
         let Self { ascii_tables, .. } = self;
         ascii_tables[table_idx].slots[byte as usize] = slot;
+        if byte.is_ascii_digit() {
+            for digit in b'0'..=b'9' {
+                if digit == byte {
+                    continue;
+                }
+                let already_cached: bool = {
+                    let Self { ascii_tables, .. } = self;
+                    ascii_tables[table_idx].slots[digit as usize] != u32::MAX
+                };
+                if !already_cached {
+                    let d_key: GlyphKey = GlyphKey {
+                        codepoint: digit as char,
+                        size_tenths,
+                        bold,
+                        monospace,
+                        italic,
+                    };
+                    let d_slot: u32 = self.get_or_rasterize_slot_with(d_key, provider);
+                    let Self { ascii_tables, .. } = self;
+                    ascii_tables[table_idx].slots[digit as usize] = d_slot;
+                }
+            }
+        }
         slot
     }
 
@@ -867,6 +890,9 @@ impl GlyphAtlas {
                 }
             }
             if create_ascii_table && !updated {
+                if ascii_tables.is_empty() {
+                    ascii_tables.reserve(8);
+                }
                 let mut slots: [u32; 128] = [u32::MAX; 128];
                 slots[code as usize] = slot;
                 ascii_tables.push(AsciiGlyphStyleTable { style_sig, slots });

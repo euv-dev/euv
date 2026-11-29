@@ -943,18 +943,18 @@ impl World3D {
                 dynamic_tris_scratch,
             );
             if dynamic_tris_scratch.is_empty() {
-                *dynamic_bvh = Bvh3D::default();
+                dynamic_bvh.rebuild_in_place(&[]);
             } else if !topology_dirty
                 && dynamic_bvh.refit_from_source(dynamic_tris_scratch.as_slice())
             {
                 if dynamic_bvh.needs_rebuild_after_refit(1.65) {
-                    *dynamic_bvh = Bvh3D::build(dynamic_tris_scratch.clone());
+                    dynamic_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
                     *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
                 } else {
                     *dynamic_bvh_refits = dynamic_bvh_refits.saturating_add(1);
                 }
             } else {
-                *dynamic_bvh = Bvh3D::build(dynamic_tris_scratch.clone());
+                dynamic_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
                 *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
             }
             *dynamic_bvh_dirty = false;

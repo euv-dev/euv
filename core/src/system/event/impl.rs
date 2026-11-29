@@ -313,7 +313,7 @@ impl SystemEventNormalizer {
                 }
             }
             SystemEvent::ThemeChanged(theme) => {
-                let prev: Option<SystemTheme> = {
+                let prev: Option<ThemeMode> = {
                     let Self { last_theme, .. } = self;
                     *last_theme
                 };

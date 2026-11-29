@@ -5,7 +5,7 @@ use super::*;
 /// # Arguments
 ///
 /// - `UpdateClientConfig` - Client connection, negotiation, verification key, and budget configuration.
-/// - `SharedStateMigrator` - Pure background state migrator.
+/// - `Arc<dyn StateMigrator>` - Pure background state migrator.
 /// - `Option<ReleaseManifest>` - Optional currently active built-in or cached manifest baseline.
 ///
 /// # Returns
@@ -13,7 +13,7 @@ use super::*;
 /// - `Result<UpdateWorkerHandle, DynamicReleaseError>` - Running handle with non-blocking candidate mailbox.
 pub fn start_updates(
     config: UpdateClientConfig,
-    migrator: SharedStateMigrator,
+    migrator: Arc<dyn StateMigrator>,
     initial_manifest: Option<ReleaseManifest>,
 ) -> Result<UpdateWorkerHandle, DynamicReleaseError> {
     let initial_seq: u64 = initial_manifest

@@ -133,7 +133,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let r = min(r_quad, min(in.half_size.x, in.half_size.y));
     let cov_box = unit_cov(sdf_box(in.local_pos, in.half_size, r));
     if (kind == 1u) {
-        let dir = vec2<f32>(cos(in.params.y), sin(in.params.y));
+        let dir = vec2<f32>(sin(in.params.y), cos(in.params.y));
         let norm_p = in.local_pos / max(in.half_size, vec2<f32>(1.0, 1.0));
         let t = clamp(dot(norm_p, dir) * 0.5 + 0.5, 0.0, 1.0);
         let lin0 = in.color.rgb * in.color.rgb;
@@ -385,7 +385,7 @@ fragment float4 euv_ui_fragment(
     float r = min(r_quad, min(in.half_size.x, in.half_size.y));
     float cov_box = euv_unit_cov(euv_sdf_box(in.local_pos, in.half_size, r));
     if (kind == 1u) {
-        float2 dir = float2(cos(in.params.y), sin(in.params.y));
+        float2 dir = float2(sin(in.params.y), cos(in.params.y));
         float2 norm_p = in.local_pos / max(in.half_size, float2(1.0f));
         float t = clamp(dot(norm_p, dir) * 0.5f + 0.5f, 0.0f, 1.0f);
         float3 lin0 = in.color.rgb * in.color.rgb;
@@ -650,7 +650,7 @@ void main() {
     float r = min(r_quad, min(v_half_size.x, v_half_size.y));
     float cov_box = unit_cov(sdf_box(v_local_pos, v_half_size, r));
     if (kind == 1u) {
-        vec2 dir = vec2(cos(v_params.y), sin(v_params.y));
+        vec2 dir = vec2(sin(v_params.y), cos(v_params.y));
         vec2 norm_p = v_local_pos / max(v_half_size, vec2(1.0));
         float t = clamp(dot(norm_p, dir) * 0.5 + 0.5, 0.0, 1.0);
         vec3 lin0 = v_color.rgb * v_color.rgb;
@@ -895,7 +895,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     float r = min(r_quad, min(input.half_size.x, input.half_size.y));
     float cov_box = UnitCov(SdfBox(input.local_pos, input.half_size, r));
     if (kind == 1u) {
-        float2 dir = float2(cos(input.params.y), sin(input.params.y));
+        float2 dir = float2(sin(input.params.y), cos(input.params.y));
         float2 norm_p = input.local_pos / max(input.half_size, float2(1.0, 1.0));
         float t = saturate(dot(norm_p, dir) * 0.5 + 0.5);
         float3 lin0 = input.color.rgb * input.color.rgb;

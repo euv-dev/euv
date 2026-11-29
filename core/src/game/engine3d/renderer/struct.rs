@@ -194,35 +194,35 @@ pub(crate) struct RtProbeGridSoa {
     pub(crate) valid: Vec<u8>,
 }
 
-/// Fixed-capacity L1-stack single-row SoA probe buffer (`gw <= 256`) enabling zero-allocation streaming bilateral denoising inside `shade_deferred_band`.
+/// Fixed-capacity L1-stack single-row SoA probe buffer (`gw <= PROBE_ROW_STACK_CAP`) enabling zero-allocation streaming bilateral denoising inside `shade_deferred_band`.
 #[derive(Clone, Debug)]
 pub(crate) struct RtProbeRowStack {
     /// Sun visibility factor across one probe row.
-    pub(crate) shadow: [f32; 256],
+    pub(crate) shadow: [f32; PROBE_ROW_STACK_CAP],
     /// Reflection linear red radiance across one probe row.
-    pub(crate) refl_r: [f32; 256],
+    pub(crate) refl_r: [f32; PROBE_ROW_STACK_CAP],
     /// Reflection linear green radiance across one probe row.
-    pub(crate) refl_g: [f32; 256],
+    pub(crate) refl_g: [f32; PROBE_ROW_STACK_CAP],
     /// Reflection linear blue radiance across one probe row.
-    pub(crate) refl_b: [f32; 256],
+    pub(crate) refl_b: [f32; PROBE_ROW_STACK_CAP],
     /// Colored Lumen GI red radiance across one probe row.
-    pub(crate) gi_r: [f32; 256],
+    pub(crate) gi_r: [f32; PROBE_ROW_STACK_CAP],
     /// Colored Lumen GI green radiance across one probe row.
-    pub(crate) gi_g: [f32; 256],
+    pub(crate) gi_g: [f32; PROBE_ROW_STACK_CAP],
     /// Colored Lumen GI blue radiance across one probe row.
-    pub(crate) gi_b: [f32; 256],
+    pub(crate) gi_b: [f32; PROBE_ROW_STACK_CAP],
     /// Ambient occlusion factor across one probe row.
-    pub(crate) ao: [f32; 256],
+    pub(crate) ao: [f32; PROBE_ROW_STACK_CAP],
     /// Linear probe depth across one probe row.
-    pub(crate) depth: [f32; 256],
+    pub(crate) depth: [f32; PROBE_ROW_STACK_CAP],
     /// Surface normal X across one probe row.
-    pub(crate) nx: [f32; 256],
+    pub(crate) nx: [f32; PROBE_ROW_STACK_CAP],
     /// Surface normal Y across one probe row.
-    pub(crate) ny: [f32; 256],
+    pub(crate) ny: [f32; PROBE_ROW_STACK_CAP],
     /// Surface normal Z across one probe row.
-    pub(crate) nz: [f32; 256],
+    pub(crate) nz: [f32; PROBE_ROW_STACK_CAP],
     /// Validity flags (`0` sky, `1` geometry) across one probe row.
-    pub(crate) valid: [u8; 256],
+    pub(crate) valid: [u8; PROBE_ROW_STACK_CAP],
 }
 
 /// Per-thread persistent L1-hot 2-row probe denoise scratch avoiding 25 KB per-band stack zero-initialization and reusing denoised boundary rows across contiguous chunks.
@@ -417,8 +417,6 @@ pub(crate) struct TileRasterProbeInputs<'a> {
     pub(crate) dyn_instances: &'a [DynamicRayInstance],
     /// Local-space BVH4/BVH8 cache indexed by `mesh_id`.
     pub(crate) local_bvhs: &'a [Option<Bvh3D>],
-    /// Atomic visible-triangle bitset updated when triangles survive depth testing.
-    pub(crate) visible_tri_bits: &'a [AtomicU64],
     /// Tile edge dimension in pixels (`<= 64`, multiple of `rt_step` when RT active).
     pub(crate) tile_px: usize,
     /// Number of tiles horizontally.

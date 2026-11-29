@@ -3371,3 +3371,493 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
         fresh_sw.get_framebuffer().fnv1a_hash()
     );
 }
+
+fn decode_f16_bits(bits: u16) -> f32 {
+    let sign: u32 = ((bits as u32) & 0x8000) << 16;
+    let exp: u32 = ((bits as u32) >> 10) & 0x1F;
+    let mant: u32 = (bits as u32) & 0x03FF;
+    if exp == 0 {
+        if mant == 0 {
+            return f32::from_bits(sign);
+        }
+        let mut m: u32 = mant;
+        let mut e: i32 = -14;
+        while (m & 0x0400) == 0 {
+            m <<= 1;
+            e -= 1;
+        }
+        m &= 0x03FF;
+        let f_exp: u32 = ((e + 127) as u32) << 23;
+        return f32::from_bits((sign | f_exp) + (m << 13));
+    }
+    if exp == 31 {
+        return f32::from_bits((sign | 0x7F80_0000) + (mant << 13));
+    }
+    let f_exp: u32 = (exp + 112) << 23;
+    f32::from_bits((sign | f_exp) + (mant << 13))
+}
+
+fn eval_wgsl_sdf_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
+    let cr: f32 = r.min(hx.min(hy));
+    let qx: f32 = px.abs() - hx + cr;
+    let qy: f32 = py.abs() - hy + cr;
+    let ox: f32 = qx.max(0.0);
+    let oy: f32 = qy.max(0.0);
+    (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - cr
+}
+
+fn eval_wgsl_gaussian_falloff(dist: f32, sigma: f32) -> f32 {
+    let s: f32 = sigma.max(0.5);
+    let x: f32 = dist / (s * core::f32::consts::SQRT_2);
+    let ax: f32 = x.abs();
+    let t: f32 = 1.0 / (1.0 + 0.327_591_1 * ax);
+    let poly: f32 = t
+        * (0.254_829_6
+            + t * (-0.284_496_72 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
+    let erfc_abs: f32 = poly * (-ax * ax).exp();
+    if x >= 0.0 {
+        (0.5 * erfc_abs).clamp(0.0, 1.0)
+    } else {
+        (1.0 - 0.5 * erfc_abs).clamp(0.0, 1.0)
+    }
+}
+
+fn unpack_rgba8_f32(word: u32) -> [f32; 4] {
+    [
+        ((word & 0xFF) as f32) * (1.0 / 255.0),
+        (((word >> 8) & 0xFF) as f32) * (1.0 / 255.0),
+        (((word >> 16) & 0xFF) as f32) * (1.0 / 255.0),
+        (((word >> 24) & 0xFF) as f32) * (1.0 / 255.0),
+    ]
+}
+
+fn rasterize_gpu_primitives_wgsl_reference(
+    w: u32,
+    h: u32,
+    clear: Color,
+    batches: &[GpuBatch],
+) -> Vec<u8> {
+    let total_px: usize = (w as usize) * (h as usize);
+    let mut fb: Vec<u8> = vec![0u8; total_px * 4];
+    for idx in 0..total_px {
+        let off: usize = idx * 4;
+        fb[off] = clear.get_r();
+        fb[off + 1] = clear.get_g();
+        fb[off + 2] = clear.get_b();
+        fb[off + 3] = clear.get_a();
+    }
+    for batch in batches.iter() {
+        let scissor: Rect = batch.get_scissor();
+        let sc_x0: f32 = scissor.get_x();
+        let sc_y0: f32 = scissor.get_y();
+        let sc_x1: f32 = scissor.right();
+        let sc_y1: f32 = scissor.bottom();
+        for prim in batch.get_primitives().iter() {
+            let kind: PrimKind = prim.prim_kind();
+            let rect: [f32; 4] = prim.get_rect();
+            let clip: [f32; 4] = prim.get_clip_rect();
+            let cx0: f32 = rect[0].max(clip[0]).max(sc_x0).max(0.0);
+            let cy0: f32 = rect[1].max(clip[1]).max(sc_y0).max(0.0);
+            let cx1: f32 = (rect[0] + rect[2]).min(clip[2]).min(sc_x1).min(w as f32);
+            let cy1: f32 = (rect[1] + rect[3]).min(clip[3]).min(sc_y1).min(h as f32);
+            if cx1 <= cx0 || cy1 <= cy0 {
+                continue;
+            }
+            let x_start: u32 = cx0.floor() as u32;
+            let y_start: u32 = cy0.floor() as u32;
+            let x_end: u32 = (cx1.ceil() as u32).min(w);
+            let y_end: u32 = (cy1.ceil() as u32).min(h);
+            let half_x: f32 = rect[2] * 0.5;
+            let half_y: f32 = rect[3] * 0.5;
+            let center_x: f32 = rect[0] + half_x;
+            let center_y: f32 = rect[1] + half_y;
+            let col: [f32; 4] = unpack_rgba8_f32(prim.get_color_rgba());
+            let aux: [f32; 4] = unpack_rgba8_f32(prim.get_aux_color_rgba());
+            let rb: [u16; 4] = prim.get_radii_border();
+            let radii: [f32; 4] = [
+                (rb[0] as f32) * (1.0 / 16.0),
+                (rb[1] as f32) * (1.0 / 16.0),
+                (rb[2] as f32) * (1.0 / 16.0),
+                (rb[3] as f32) * (1.0 / 16.0),
+            ];
+            let extra: u32 = prim.get_extra_param();
+            let param_lo: f32 = decode_f16_bits((extra & 0xFFFF) as u16);
+            let param_hi: f32 = decode_f16_bits(((extra >> 16) & 0xFFFF) as u16);
+            for py in y_start..y_end {
+                let fy: f32 = (py as f32) + 0.5;
+                if fy < cy0 || fy > cy1 {
+                    continue;
+                }
+                let ly: f32 = fy - center_y;
+                for px in x_start..x_end {
+                    let fx: f32 = (px as f32) + 0.5;
+                    if fx < cx0 || fx > cx1 {
+                        continue;
+                    }
+                    let lx: f32 = fx - center_x;
+                    let r_top: f32 = if lx < 0.0 { radii[0] } else { radii[1] };
+                    let r_bot: f32 = if lx < 0.0 { radii[3] } else { radii[2] };
+                    let r_quad: f32 = if ly < 0.0 { r_top } else { r_bot };
+                    let r: f32 = r_quad.min(half_x.min(half_y));
+                    let cov_box: f32 =
+                        (0.5 - eval_wgsl_sdf_box(lx, ly, half_x, half_y, r)).clamp(0.0, 1.0);
+                    let out_rgba: [f32; 4] = match kind {
+                        PrimKind::LinearGradientRect => {
+                            let dx: f32 = param_hi.sin();
+                            let dy: f32 = param_hi.cos();
+                            let nx: f32 = lx / half_x.max(1.0);
+                            let ny: f32 = ly / half_y.max(1.0);
+                            let t: f32 = ((nx * dx + ny * dy) * 0.5 + 0.5).clamp(0.0, 1.0);
+                            let gr: f32 = (col[0] * col[0] * (1.0 - t) + aux[0] * aux[0] * t)
+                                .clamp(0.0, 1.0)
+                                .sqrt();
+                            let gg: f32 = (col[1] * col[1] * (1.0 - t) + aux[1] * aux[1] * t)
+                                .clamp(0.0, 1.0)
+                                .sqrt();
+                            let gb: f32 = (col[2] * col[2] * (1.0 - t) + aux[2] * aux[2] * t)
+                                .clamp(0.0, 1.0)
+                                .sqrt();
+                            let ga: f32 = (col[3] * (1.0 - t) + aux[3] * t) * cov_box;
+                            [gr, gg, gb, ga]
+                        }
+                        PrimKind::Shadow => {
+                            let chx: f32 = (half_x - param_hi).max(0.5);
+                            let chy: f32 = (half_y - param_hi).max(0.5);
+                            let sdist: f32 = eval_wgsl_sdf_box(lx, ly, chx, chy, r_quad);
+                            let sa: f32 = col[3] * eval_wgsl_gaussian_falloff(sdist, param_lo);
+                            [col[0], col[1], col[2], sa.clamp(0.0, 1.0)]
+                        }
+                        PrimKind::RoundedRect => {
+                            let bw: f32 = param_lo;
+                            let ihx: f32 = (half_x - bw).max(0.0);
+                            let ihy: f32 = (half_y - bw).max(0.0);
+                            let ir: f32 = (r - bw).max(0.0);
+                            let inner_cov: f32 = if bw > 0.0 {
+                                if ihx > 0.0 && ihy > 0.0 {
+                                    (0.5 - eval_wgsl_sdf_box(lx, ly, ihx, ihy, ir)).clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                }
+                            } else {
+                                cov_box
+                            };
+                            let border_cov: f32 = (cov_box - inner_cov).clamp(0.0, 1.0);
+                            let fill_a: f32 = col[3] * inner_cov;
+                            let border_a: f32 = aux[3] * border_cov;
+                            let total_a: f32 = (fill_a + border_a).clamp(0.0, 1.0);
+                            if total_a <= 0.0001 {
+                                [0.0, 0.0, 0.0, 0.0]
+                            } else {
+                                let lr: f32 = (col[0] * col[0] * fill_a
+                                    + aux[0] * aux[0] * border_a)
+                                    / total_a;
+                                let lg: f32 = (col[1] * col[1] * fill_a
+                                    + aux[1] * aux[1] * border_a)
+                                    / total_a;
+                                let lb: f32 = (col[2] * col[2] * fill_a
+                                    + aux[2] * aux[2] * border_a)
+                                    / total_a;
+                                [
+                                    lr.clamp(0.0, 1.0).sqrt(),
+                                    lg.clamp(0.0, 1.0).sqrt(),
+                                    lb.clamp(0.0, 1.0).sqrt(),
+                                    total_a,
+                                ]
+                            }
+                        }
+                        _ => continue,
+                    };
+                    let sa: f32 = out_rgba[3];
+                    if sa <= 0.0 {
+                        continue;
+                    }
+                    let off: usize = ((py as usize) * (w as usize) + (px as usize)) * 4;
+                    let dr: f32 = (fb[off] as f32) * (1.0 / 255.0);
+                    let dg: f32 = (fb[off + 1] as f32) * (1.0 / 255.0);
+                    let db: f32 = (fb[off + 2] as f32) * (1.0 / 255.0);
+                    let inv: f32 = 1.0 - sa;
+                    let nr: f32 = (out_rgba[0] * out_rgba[0] * sa + dr * dr * inv)
+                        .clamp(0.0, 1.0)
+                        .sqrt();
+                    let ng: f32 = (out_rgba[1] * out_rgba[1] * sa + dg * dg * inv)
+                        .clamp(0.0, 1.0)
+                        .sqrt();
+                    let nb: f32 = (out_rgba[2] * out_rgba[2] * sa + db * db * inv)
+                        .clamp(0.0, 1.0)
+                        .sqrt();
+                    fb[off] = (nr * 255.0).round().clamp(0.0, 255.0) as u8;
+                    fb[off + 1] = (ng * 255.0).round().clamp(0.0, 255.0) as u8;
+                    fb[off + 2] = (nb * 255.0).round().clamp(0.0, 255.0) as u8;
+                    fb[off + 3] = 255;
+                }
+            }
+        }
+    }
+    fb
+}
+
+fn compute_rgba_ssim(a: &[u8], b: &[u8], w: u32, h: u32) -> f64 {
+    assert_eq!(a.len(), b.len());
+    let ww: usize = w as usize;
+    let hh: usize = h as usize;
+    let c1: f64 = 6.5025;
+    let c2: f64 = 58.5225;
+    let mut ssim_sum: f64 = 0.0;
+    let mut win_count: usize = 0;
+    let mut y: usize = 0;
+    while y + 8 <= hh {
+        let mut x: usize = 0;
+        while x + 8 <= ww {
+            let mut sum_a: f64 = 0.0;
+            let mut sum_b: f64 = 0.0;
+            let mut sum_aa: f64 = 0.0;
+            let mut sum_bb: f64 = 0.0;
+            let mut sum_ab: f64 = 0.0;
+            for dy in 0..8usize {
+                for dx in 0..8usize {
+                    let off: usize = ((y + dy) * ww + (x + dx)) * 4;
+                    let la: f64 = 0.2126 * (a[off] as f64)
+                        + 0.7152 * (a[off + 1] as f64)
+                        + 0.0722 * (a[off + 2] as f64);
+                    let lb: f64 = 0.2126 * (b[off] as f64)
+                        + 0.7152 * (b[off + 1] as f64)
+                        + 0.0722 * (b[off + 2] as f64);
+                    sum_a += la;
+                    sum_b += lb;
+                    sum_aa += la * la;
+                    sum_bb += lb * lb;
+                    sum_ab += la * lb;
+                }
+            }
+            let n: f64 = 64.0;
+            let mu_a: f64 = sum_a / n;
+            let mu_b: f64 = sum_b / n;
+            let var_a: f64 = (sum_aa / n - mu_a * mu_a).max(0.0);
+            let var_b: f64 = (sum_bb / n - mu_b * mu_b).max(0.0);
+            let cov_ab: f64 = sum_ab / n - mu_a * mu_b;
+            let num: f64 = (2.0 * mu_a * mu_b + c1) * (2.0 * cov_ab + c2);
+            let den: f64 = (mu_a * mu_a + mu_b * mu_b + c1) * (var_a + var_b + c2);
+            ssim_sum += num / den;
+            win_count += 1;
+            x += 4;
+        }
+        y += 4;
+    }
+    ssim_sum / (win_count.max(1) as f64)
+}
+
+#[test]
+fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
+    let w: u32 = 320;
+    let h: u32 = 240;
+    let clear_color: Color = Color::rgb(241, 245, 249);
+    let mut full_dl: DisplayList = DisplayList::default();
+    full_dl.reset(Size::new(w as f32, h as f32), 1.0);
+    full_dl.push(DrawCommand::Clear(clear_color));
+    full_dl.push(DrawCommand::BoxShadow {
+        rect: Rect::new(20.0, 18.0, 132.0, 96.0),
+        radius: CornerRadius::all(12.0),
+        shadow: Shadow::new(0.0, 4.0, 12.0, 1.0, Color::rgba(15, 23, 42, 72)),
+    });
+    full_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(20.0, 18.0, 132.0, 96.0),
+        color: Color::rgb(255, 255, 255),
+        radius: CornerRadius::all(12.0),
+        border: Border::new(1.5, Color::rgb(203, 213, 225)),
+    });
+    let mut title_style: TextStyle = TextStyle::default();
+    title_style
+        .set_font_size(14.0)
+        .set_weight(FontWeight::Bold)
+        .set_color(Color::rgb(15, 23, 42));
+    full_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(32.0, 30.0, 108.0, 22.0),
+        text: "GPU Parity Card".to_string(),
+        style: title_style,
+    });
+    let mut body_style: TextStyle = TextStyle::default();
+    body_style
+        .set_font_size(12.0)
+        .set_color(Color::rgb(71, 85, 105));
+    full_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(32.0, 58.0, 108.0, 40.0),
+        text: "SSIM >= 0.998".to_string(),
+        style: body_style,
+    });
+    full_dl.push(DrawCommand::LinearGradientRect {
+        rect: Rect::new(168.0, 18.0, 132.0, 96.0),
+        gradient: LinearGradient::new(135.0, Color::rgb(37, 99, 235), Color::rgb(124, 58, 237)),
+        radius: CornerRadius::all(14.0),
+    });
+    full_dl.push(DrawCommand::PushClip(Rect::new(20.0, 132.0, 132.0, 88.0)));
+    full_dl.push(DrawCommand::PushRoundedClip {
+        rect: Rect::new(20.0, 132.0, 132.0, 88.0),
+        radius: CornerRadius::all(10.0),
+    });
+    full_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(8.0, 124.0, 156.0, 104.0),
+        color: Color::rgb(14, 116, 144),
+        radius: CornerRadius::all(6.0),
+        border: Border::new(2.0, Color::rgb(34, 211, 238)),
+    });
+    full_dl.push(DrawCommand::PopClip);
+    full_dl.push(DrawCommand::PopClip);
+    let blur_rect: Rect = Rect::new(146.0, 100.0, 150.0, 112.0);
+    let blur_radius_px: f32 = 10.0;
+    full_dl.push(DrawCommand::BackdropBlur {
+        rect: blur_rect,
+        radius: CornerRadius::all(14.0),
+        blur_radius: blur_radius_px,
+    });
+    full_dl.push(DrawCommand::FillRoundedRect {
+        rect: blur_rect,
+        color: Color::rgba(255, 255, 255, 110),
+        radius: CornerRadius::all(14.0),
+        border: Border::new(1.0, Color::rgba(255, 255, 255, 190)),
+    });
+
+    let mut sw_full: SoftwareRenderer =
+        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
+    let _: (usize, usize) = sw_full.render(&full_dl, DamageRegion::full());
+
+    let mut hw_metal: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        w,
+        h,
+        RenderConfig::hardware(),
+        true,
+    );
+    let (metal_batches, _): (usize, usize) =
+        hw_metal.render(&full_dl, DamageRegion::full()).unwrap();
+    let mut hw_webgpu: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::WebGpu,
+        w,
+        h,
+        RenderConfig::hardware(),
+        false,
+    );
+    let _: (usize, usize) = hw_webgpu.render(&full_dl, DamageRegion::full()).unwrap();
+    let mut hw_vulkan: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Vulkan,
+        w,
+        h,
+        RenderConfig::hardware(),
+        false,
+    );
+    let _: (usize, usize) = hw_vulkan.render(&full_dl, DamageRegion::full()).unwrap();
+    assert!(metal_batches >= 1);
+    assert_eq!(hw_metal.batch_hash(), hw_webgpu.batch_hash());
+    assert_eq!(hw_metal.batch_hash(), hw_vulkan.batch_hash());
+    assert_eq!(hw_webgpu.get_last_cpu_rgba_upload_bytes(), 0);
+    assert_eq!(
+        hw_metal.get_last_uploaded_primitive_bytes(),
+        hw_metal
+            .get_last_uploaded_instances()
+            .saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES)
+    );
+
+    let mut rounded_count: usize = 0;
+    let mut gradient_count: usize = 0;
+    let mut shadow_count: usize = 0;
+    let mut glyph_count: usize = 0;
+    for batch in hw_metal.active_batches_slice().iter() {
+        for prim in batch.get_primitives().iter() {
+            match prim.prim_kind() {
+                PrimKind::RoundedRect => rounded_count += 1,
+                PrimKind::LinearGradientRect => gradient_count += 1,
+                PrimKind::Shadow => shadow_count += 1,
+                PrimKind::GlyphAlpha8 => glyph_count += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(rounded_count >= 3);
+    assert_eq!(gradient_count, 1);
+    assert_eq!(shadow_count, 1);
+    assert_eq!(glyph_count, 2);
+
+    let blur_passes: &[GpuBackdropBlurPass] = hw_metal.get_blur_passes();
+    assert_eq!(blur_passes.len(), 1);
+    let blur_pass: GpuBackdropBlurPass = blur_passes[0];
+    assert!((blur_pass.get_blur_radius() - blur_radius_px).abs() <= 0.01);
+    assert_eq!(blur_pass.get_bounds(), blur_rect);
+    assert!(blur_pass.get_input_bounds().get_x() <= blur_rect.get_x() - blur_radius_px + 0.01);
+    assert!(blur_pass.get_input_bounds().get_y() <= blur_rect.get_y() - blur_radius_px + 0.01);
+    assert!(
+        blur_pass.get_input_bounds().get_width()
+            >= blur_rect.get_width() + blur_radius_px * 2.0 - 0.01
+    );
+
+    let ssim_readback: f64 = compute_rgba_ssim(
+        sw_full.get_framebuffer().get_pixels(),
+        hw_metal.get_readback().get_framebuffer().get_pixels(),
+        w,
+        h,
+    );
+    assert!(
+        ssim_readback >= 0.998,
+        "GPU readback vs Software SSIM below 0.998: {ssim_readback}"
+    );
+    assert_eq!(
+        sw_full.get_framebuffer().fnv1a_hash(),
+        hw_metal.get_readback().get_framebuffer().fnv1a_hash()
+    );
+
+    let mut shader_dl: DisplayList = DisplayList::default();
+    shader_dl.reset(Size::new(w as f32, h as f32), 1.0);
+    shader_dl.push(DrawCommand::Clear(clear_color));
+    shader_dl.push(DrawCommand::BoxShadow {
+        rect: Rect::new(22.0, 20.0, 128.0, 92.0),
+        radius: CornerRadius::all(12.0),
+        shadow: Shadow::new(0.0, 4.0, 10.0, 0.0, Color::rgba(15, 23, 42, 68)),
+    });
+    shader_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(22.0, 20.0, 128.0, 92.0),
+        color: Color::rgb(255, 255, 255),
+        radius: CornerRadius::all(12.0),
+        border: Border::new(2.0, Color::rgb(148, 163, 184)),
+    });
+    shader_dl.push(DrawCommand::LinearGradientRect {
+        rect: Rect::new(170.0, 20.0, 128.0, 92.0),
+        gradient: LinearGradient::new(90.0, Color::rgb(14, 165, 233), Color::rgb(99, 102, 241)),
+        radius: CornerRadius::all(14.0),
+    });
+    shader_dl.push(DrawCommand::PushClip(Rect::new(22.0, 134.0, 276.0, 84.0)));
+    shader_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(10.0, 126.0, 300.0, 100.0),
+        color: Color::rgb(30, 41, 59),
+        radius: CornerRadius::all(16.0),
+        border: Border::new(2.0, Color::rgb(56, 189, 248)),
+    });
+    shader_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(40.0, 152.0, 240.0, 48.0),
+        color: Color::rgba(56, 189, 248, 96),
+        radius: CornerRadius::all(8.0),
+        border: Border::new(1.0, Color::rgb(186, 230, 253)),
+    });
+    shader_dl.push(DrawCommand::PopClip);
+
+    let mut sw_shader: SoftwareRenderer =
+        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
+    let _: (usize, usize) = sw_shader.render(&shader_dl, DamageRegion::full());
+    let mut hw_shader: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::WebGpu,
+        w,
+        h,
+        RenderConfig::hardware(),
+        false,
+    );
+    let _: (usize, usize) = hw_shader.render(&shader_dl, DamageRegion::full()).unwrap();
+    let wgsl_pixels: Vec<u8> = rasterize_gpu_primitives_wgsl_reference(
+        w,
+        h,
+        clear_color,
+        hw_shader.active_batches_slice(),
+    );
+    let ssim_wgsl: f64 =
+        compute_rgba_ssim(sw_shader.get_framebuffer().get_pixels(), &wgsl_pixels, w, h);
+    assert!(
+        ssim_wgsl >= 0.998,
+        "WGSL GPU primitive shader vs Software SSIM below 0.998: {ssim_wgsl}"
+    );
+}

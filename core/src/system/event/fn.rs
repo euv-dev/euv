@@ -299,14 +299,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving updated `SystemTheme`.
+/// - `F` - Callback receiving updated `ThemeMode`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
 pub fn on_theme_change<F>(mut handler: F) -> SystemEventSubscription
 where
-    F: FnMut(SystemTheme) + 'static,
+    F: FnMut(ThemeMode) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::ThemeChanged(theme) = event {
@@ -485,13 +485,13 @@ pub fn use_app_state() -> Signal<AppState> {
     current_context().app_state_signal()
 }
 
-/// Returns the reactive `Signal<SystemTheme>` from the active ambient `Context`.
+/// Returns the reactive `Signal<ThemeMode>` from the active ambient `Context`.
 ///
 /// # Returns
 ///
-/// - `Signal<SystemTheme>` - Reactive OS light/dark theme signal.
+/// - `Signal<ThemeMode>` - Reactive OS light/dark theme signal.
 #[must_use]
-pub fn use_system_theme() -> Signal<SystemTheme> {
+pub fn use_system_theme() -> Signal<ThemeMode> {
     current_context().get_theme_mode()
 }
 

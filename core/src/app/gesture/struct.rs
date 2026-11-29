@@ -78,7 +78,7 @@ pub(crate) struct PointerDownPlan {
     /// Whether the press landed on an enabled editable `NodeKind::Input`.
     pub(crate) tapped_enabled_input: bool,
     /// Started text-selection metadata for primary desktop text clicks.
-    pub(crate) text_sel_started: Option<StartedTextSelection>,
+    pub(crate) text_sel_started: Option<(NodeId, usize, u8, bool)>,
     /// Leaf scene node initially hit by `hit_test`.
     pub(crate) origin_hit: Option<NodeId>,
     /// Interactive node marked pressed on `PointerDown`.

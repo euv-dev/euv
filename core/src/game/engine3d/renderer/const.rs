@@ -14,6 +14,9 @@ pub(crate) const ENGINE3D_WORKER_SPIN_LIMIT: u32 = 3072;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_CALLER_SPIN_LIMIT: u32 = 2048;
 
+/// Maximum coarse probe grid width (`gw`) handled in L1-stack single-row streaming denoising (`<= 2048px` wide viewports at `rt_step = 4`).
+pub(crate) const PROBE_ROW_STACK_CAP: usize = 512;
+
 /// Maximum pixel dimension for L1-resident stack tile rasterization buffers (`64x64`).
 pub(crate) const ENGINE3D_TILE_MAX_PX: usize = 64;
 

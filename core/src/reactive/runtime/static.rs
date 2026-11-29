@@ -12,4 +12,7 @@ thread_local! {
 
     /// Deferred dependency reads queued while inside nested shared `with_ref` borrows and flushed on exit.
     pub(crate) static PENDING_REF_TRACKS: RefCell<Vec<DependencyId>> = const { RefCell::new(Vec::new()) };
+
+    /// Monotonic per-thread reactive runtime epoch incremented on every `reset_reactive_runtime` call.
+    pub(crate) static RUNTIME_EPOCH: Cell<u64> = const { Cell::new(1) };
 }

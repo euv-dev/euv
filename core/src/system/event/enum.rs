@@ -89,7 +89,7 @@ pub enum SystemEvent {
     /// Device or window orientation changed.
     OrientationChanged(ScreenOrientation),
     /// Host OS/browser light or dark theme preference changed.
-    ThemeChanged(SystemTheme),
+    ThemeChanged(ThemeMode),
     /// Host OS/browser preferred BCP-47 locale changed.
     LocaleChanged(String),
     /// Soft virtual keyboard / IME visibility or covered height changed.

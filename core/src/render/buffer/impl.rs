@@ -388,7 +388,99 @@ impl Framebuffer {
         out
     }
 
-    /// Computes a deterministic 64-bit 4-lane word-folded FNV-1a hash of the framebuffer pixels.
+    /// Computes a deterministic 64-bit 4-lane word-folded FNV-1a hash of one `128x16` pixel tile `(tx, ty)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Framebuffer reference.
+    /// - `u32` - Tile column index (`0..width.div_ceil(128)`).
+    /// - `u32` - Tile row index (`0..height.div_ceil(16)`).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic endian-independent hash for tile `(tx, ty)`.
+    #[must_use]
+    pub(crate) fn hash_tile_fnv1a(&self, tx: u32, ty: u32) -> u64 {
+        let w: u32 = self.get_width();
+        let h: u32 = self.get_height();
+        let x0: usize = (tx.saturating_mul(FB_HASH_TILE_W) as usize).min(w as usize);
+        let x1: usize = (x0.saturating_add(FB_HASH_TILE_W as usize)).min(w as usize);
+        let y0: usize = (ty.saturating_mul(FB_HASH_TILE_H) as usize).min(h as usize);
+        let y1: usize = (y0.saturating_add(FB_HASH_TILE_H as usize)).min(h as usize);
+        let bytes: &[u8] = self.get_pixels().as_slice();
+        let row_stride: usize = (w as usize).saturating_mul(4);
+        let mut lanes: [u64; 8] = [
+            FNV1A_OFFSET_BASIS,
+            FNV1A_OFFSET_BASIS ^ 0x9E37_79B9_7F4A_7C15,
+            FNV1A_OFFSET_BASIS ^ 0xBF58_476D_1CE4_E5B9,
+            FNV1A_OFFSET_BASIS ^ 0x94D0_49BB_1331_11EB,
+            FNV1A_OFFSET_BASIS ^ 0xD6E8_FEB8_6659_FD93,
+            FNV1A_OFFSET_BASIS ^ 0xA076_1D64_78BD_642F,
+            FNV1A_OFFSET_BASIS ^ 0xE703_7ED1_A0B4_28DB,
+            FNV1A_OFFSET_BASIS ^ 0x8EBC_6AF0_9C88_C6E3,
+        ];
+        let mut tail_hash: u64 = FNV1A_OFFSET_BASIS;
+        let x0_b: usize = x0.saturating_mul(4);
+        let x1_b: usize = x1.saturating_mul(4);
+        for y in y0..y1 {
+            let base: usize = y.saturating_mul(row_stride);
+            let start: usize = base.saturating_add(x0_b);
+            let end: usize = base.saturating_add(x1_b);
+            if end > bytes.len() {
+                break;
+            }
+            let row_slice: &[u8] = &bytes[start..end];
+            let (blocks64, rem): (&[[u8; 64]], &[u8]) = row_slice.as_chunks::<64>();
+            for blk in blocks64.iter() {
+                fold_fnv1a_64(&mut lanes, blk);
+            }
+            if !rem.is_empty() {
+                let (words8, tail): (&[[u8; 8]], &[u8]) = rem.as_chunks::<8>();
+                for word in words8.iter() {
+                    tail_hash = (tail_hash ^ u64::from_le_bytes(*word)).wrapping_mul(FNV1A_PRIME);
+                }
+                for byte in tail.iter().copied() {
+                    tail_hash = (tail_hash ^ (byte as u64)).wrapping_mul(FNV1A_PRIME);
+                }
+            }
+        }
+        let lo: u64 = lanes[0]
+            ^ lanes[1].rotate_left(13)
+            ^ lanes[2].rotate_left(29)
+            ^ lanes[3].rotate_left(47);
+        let hi: u64 = lanes[4]
+            ^ lanes[5].rotate_left(17)
+            ^ lanes[6].rotate_left(31)
+            ^ lanes[7].rotate_left(53);
+        let mut hash: u64 = lo ^ hi.rotate_left(7) ^ tail_hash.rotate_left(11);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+        hash
+    }
+
+    /// Combines per-tile hashes in canonical row-major order into the exact framebuffer digest.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Framebuffer width in pixels.
+    /// - `u32` - Framebuffer height in pixels.
+    /// - `&[u64]` - Row-major slice of `128x16` tile hashes.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic framebuffer hash identical to `Framebuffer::fnv1a_hash`.
+    #[inline]
+    #[must_use]
+    pub(crate) fn fold_tile_hashes(width: u32, height: u32, tile_hashes: &[u64]) -> u64 {
+        let mut acc: u64 = FNV1A_OFFSET_BASIS;
+        acc = (acc ^ (width as u64)).wrapping_mul(FNV1A_PRIME);
+        acc = (acc ^ (height as u64)).wrapping_mul(FNV1A_PRIME);
+        for &tile_h in tile_hashes.iter() {
+            acc = (acc ^ tile_h).wrapping_mul(FNV1A_PRIME);
+        }
+        acc
+    }
+
+    /// Computes a deterministic 64-bit tile-folded FNV-1a hash of the framebuffer pixels.
     ///
     /// # Arguments
     ///
@@ -399,34 +491,23 @@ impl Framebuffer {
     /// - `u64` - Deterministic endian-independent pixel hash.
     #[must_use]
     pub fn fnv1a_hash(&self) -> u64 {
-        let bytes: &[u8] = self.get_pixels().as_slice();
-        let mut lanes: [u64; 4] = [
-            FNV1A_OFFSET_BASIS,
-            FNV1A_OFFSET_BASIS ^ 0x9E37_79B9_7F4A_7C15,
-            FNV1A_OFFSET_BASIS ^ 0xBF58_476D_1CE4_E5B9,
-            FNV1A_OFFSET_BASIS ^ 0x94D0_49BB_1331_11EB,
-        ];
-        let (blocks32, tail): (&[[u8; 32]], &[u8]) = bytes.as_chunks::<32>();
-        let (lines128, rem32): (&[[[u8; 32]; 4]], &[[u8; 32]]) = blocks32.as_chunks::<4>();
-        for line in lines128.iter() {
-            fold_fnv1a_32(&mut lanes, &line[0]);
-            fold_fnv1a_32(&mut lanes, &line[1]);
-            fold_fnv1a_32(&mut lanes, &line[2]);
-            fold_fnv1a_32(&mut lanes, &line[3]);
+        let w: u32 = self.get_width();
+        let h: u32 = self.get_height();
+        let mut acc: u64 = FNV1A_OFFSET_BASIS;
+        acc = (acc ^ (w as u64)).wrapping_mul(FNV1A_PRIME);
+        acc = (acc ^ (h as u64)).wrapping_mul(FNV1A_PRIME);
+        if w == 0 || h == 0 || self.get_pixels().is_empty() {
+            return acc;
         }
-        for blk in rem32.iter() {
-            fold_fnv1a_32(&mut lanes, blk);
+        let tiles_x: u32 = w.div_ceil(FB_HASH_TILE_W);
+        let tiles_y: u32 = h.div_ceil(FB_HASH_TILE_H);
+        for ty in 0..tiles_y {
+            for tx in 0..tiles_x {
+                let tile_h: u64 = self.hash_tile_fnv1a(tx, ty);
+                acc = (acc ^ tile_h).wrapping_mul(FNV1A_PRIME);
+            }
         }
-        let mut hash: u64 = lanes[0]
-            ^ lanes[1].rotate_left(13)
-            ^ lanes[2].rotate_left(29)
-            ^ lanes[3].rotate_left(47);
-        hash = hash.wrapping_mul(FNV1A_PRIME);
-        for byte in tail.iter().copied() {
-            hash ^= byte as u64;
-            hash = hash.wrapping_mul(FNV1A_PRIME);
-        }
-        hash
+        acc
     }
 
     /// Borrows the entire framebuffer as a single zero-copy mutable `PixelBand`.
@@ -792,14 +873,8 @@ impl<'a> PixelBand<'a> {
     /// - `u32` - Inclusive start X coordinate.
     /// - `u32` - Exclusive end X coordinate.
     /// - `u32` - Global physical Y coordinate.
-    /// - `&([u8; 256], [u8; 256], [u8; 256], [u8; 256])` - Precomputed per-channel lookup tables.
-    pub fn fill_span_linear_luts(
-        &mut self,
-        x0: u32,
-        x1: u32,
-        y: u32,
-        luts: &([u8; 256], [u8; 256], [u8; 256], [u8; 256]),
-    ) {
+    /// - `&[[u8; 256]; 4]` - Precomputed per-channel lookup tables.
+    pub fn fill_span_linear_luts(&mut self, x0: u32, x1: u32, y: u32, luts: &[[u8; 256]; 4]) {
         let Self {
             width,
             y_offset,
@@ -1327,7 +1402,12 @@ impl DamageRegion {
                     && cur.get_x() - 2.0 <= merged.right()
                     && merged.get_y() - 2.0 <= cur.bottom()
                     && cur.get_y() - 2.0 <= merged.bottom();
-                if touches {
+                let stacked_column: bool = !touches
+                    && (merged.get_x() - cur.get_x()).abs() <= 4.0
+                    && (merged.right() - cur.right()).abs() <= 4.0
+                    && merged.get_y() - 14.0 <= cur.bottom()
+                    && cur.get_y() - 14.0 <= merged.bottom();
+                if touches || stacked_column {
                     merged = merged.union(cur);
                     count -= 1;
                     let mut j: usize = i;
@@ -1358,9 +1438,47 @@ impl DamageRegion {
             rects[insert_at] = merged;
             *rect_count = (count + 1) as u8;
         } else {
-            *rects = [Rect::default(); 8];
-            rects[0] = next_bounds;
-            *rect_count = 1;
+            let mut candidates: [Rect; 9] = [Rect::default(); 9];
+            candidates[..8].copy_from_slice(rects);
+            candidates[8] = merged;
+            let mut best_a: usize = 0;
+            let mut best_b: usize = 1;
+            let mut best_waste: f32 = f32::INFINITY;
+            for a in 0..9usize {
+                let area_a: f32 = candidates[a].get_width() * candidates[a].get_height();
+                for b in (a + 1)..9usize {
+                    let area_b: f32 = candidates[b].get_width() * candidates[b].get_height();
+                    let u: Rect = candidates[a].union(candidates[b]);
+                    let waste: f32 = (u.get_width() * u.get_height()) - area_a - area_b;
+                    if waste < best_waste {
+                        best_waste = waste;
+                        best_a = a;
+                        best_b = b;
+                    }
+                }
+            }
+            candidates[best_a] = candidates[best_a].union(candidates[best_b]);
+            let mut out_len: usize = 0;
+            for (idx, item) in candidates.iter().copied().enumerate() {
+                if idx == best_b {
+                    continue;
+                }
+                let mut pos: usize = out_len;
+                while pos > 0 {
+                    let prev: Rect = rects[pos - 1];
+                    let goes_before: bool = item.get_y() < prev.get_y()
+                        || (item.get_y() == prev.get_y() && item.get_x() < prev.get_x());
+                    if goes_before {
+                        rects[pos] = prev;
+                        pos -= 1;
+                    } else {
+                        break;
+                    }
+                }
+                rects[pos] = item;
+                out_len += 1;
+            }
+            *rect_count = out_len as u8;
         }
     }
 

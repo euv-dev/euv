@@ -44,9 +44,11 @@ pub struct DisplayList {
     pub(crate) arena: DisplayListFrameArena,
 }
 
-/// Cross-frame retained `DrawCommand` fragment captured for one clean container/list-row subtree.
-#[derive(Clone, Debug)]
+/// Cross-frame retained `CachedDrawCommand` fragment descriptor referencing ranges inside `PaintFragmentCache`'s flat slabs.
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RetainedPaintFragment {
+    /// True once this slot holds an active cached subtree fragment.
+    pub(crate) occupied: bool,
     /// Stable node identity (index and generation) owning this fragment.
     pub(crate) node_id: NodeId,
     /// Quantized physical DPI scale (`(scale * 1000.0).round() as u32`) supporting fractional DPRs (`1.25x`, `1.5x`, `2.625x`, `3.0x`).
@@ -59,8 +61,16 @@ pub(crate) struct RetainedPaintFragment {
     pub(crate) geom_hash: u64,
     /// Deterministic fingerprint of container and descendant paint/text styles and content.
     pub(crate) style_text_hash: u64,
-    /// Exact ordered `DrawCommand` slice emitted for this subtree.
-    pub(crate) commands: Vec<DrawCommand>,
+    /// Start index into `PaintFragmentCache::cmd_slab`.
+    pub(crate) cmd_start: u32,
+    /// Active command count stored inside `cmd_slab`.
+    pub(crate) cmd_len: u32,
+    /// Reserved command capacity owned by this slot for zero-growth in-place updates.
+    pub(crate) cmd_cap: u32,
+    /// Start byte offset into `PaintFragmentCache::text_slab`.
+    pub(crate) text_start: u32,
+    /// Reserved UTF-8 byte capacity owned by this slot for zero-growth in-place updates.
+    pub(crate) text_cap: u32,
 }
 
 /// Per-canvas output stability record distinguishing static icon/brand vector canvases from animated/dynamic canvases.
@@ -123,9 +133,15 @@ pub struct PaintFragmentCache {
     /// True when the last rendered frame visited at least one dynamic (non-static) `NodeKind::Canvas`.
     #[get(skip)]
     pub(crate) last_has_canvas: bool,
-    /// Bounded power-of-two direct-mapped table of retained subtree `DrawCommand` fragments.
+    /// Bounded power-of-two direct-mapped table of retained subtree fragment descriptors.
     #[get(skip)]
-    pub(crate) slots: Vec<Option<RetainedPaintFragment>>,
+    pub(crate) slots: Vec<RetainedPaintFragment>,
+    /// Pre-allocated contiguous slab storing cached fragment commands without per-slot `Vec` allocations.
+    #[get(skip)]
+    pub(crate) cmd_slab: Vec<CachedDrawCommand>,
+    /// Pre-allocated contiguous UTF-8 byte slab storing cached fragment text without per-text `String` allocations.
+    #[get(skip)]
+    pub(crate) text_slab: Vec<u8>,
     /// Direct-mapped stability table allowing static vector icon/brand canvases to preserve whole-list reuse.
     #[get(skip)]
     pub(crate) canvas_stability: [CanvasStabilityEntry; CANVAS_STABILITY_SLOTS],

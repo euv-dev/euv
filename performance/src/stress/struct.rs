@@ -254,6 +254,8 @@ pub(crate) struct BenchGame2dScene {
     /// Cumulative interpolated visual frames rendered.
     #[get(type(copy))]
     pub(crate) rendered_frames: u64,
+    /// Persistent scratch buffer formatting HUD text without per-frame allocations.
+    pub(crate) hud_text_buf: String,
 }
 
 /// Deterministic 3D GPU direct-composite benchmark scene decoupling 60Hz simulation from 240Hz/480Hz HUD+GPU compositing.
@@ -276,4 +278,6 @@ pub(crate) struct BenchGame3dGpuScene {
     /// Cumulative interpolated visual frames rendered.
     #[get(type(copy))]
     pub(crate) rendered_frames: u64,
+    /// Persistent scratch buffer formatting HUD text without per-frame allocations.
+    pub(crate) hud_text_buf: String,
 }

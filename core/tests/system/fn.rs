@@ -304,12 +304,12 @@ fn system_event_normalizer_enforces_canonical_order_and_deduplicates_events() {
             .is_empty()
     );
     assert_eq!(
-        env_norm.normalize(SystemEvent::ThemeChanged(SystemTheme::Dark)),
-        vec![SystemEvent::ThemeChanged(SystemTheme::Dark)]
+        env_norm.normalize(SystemEvent::ThemeChanged(ThemeMode::Dark)),
+        vec![SystemEvent::ThemeChanged(ThemeMode::Dark)]
     );
     assert!(
         env_norm
-            .normalize(SystemEvent::ThemeChanged(SystemTheme::Dark))
+            .normalize(SystemEvent::ThemeChanged(ThemeMode::Dark))
             .is_empty()
     );
     assert!(
@@ -421,7 +421,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     let last_resize: Rc<Cell<(f32, f32, f32)>> = Rc::new(Cell::new((0.0, 0.0, 0.0)));
     let last_safe: Rc<Cell<SafeAreaInsets>> = Rc::new(Cell::new(SafeAreaInsets::default()));
     let last_orient: Rc<Cell<Option<ScreenOrientation>>> = Rc::new(Cell::new(None));
-    let last_theme: Rc<Cell<Option<SystemTheme>>> = Rc::new(Cell::new(None));
+    let last_theme: Rc<Cell<Option<ThemeMode>>> = Rc::new(Cell::new(None));
     let last_locale: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let last_kb: Rc<Cell<(bool, f32)>> = Rc::new(Cell::new((false, 0.0)));
     let last_mem: Rc<Cell<Option<MemoryPressure>>> = Rc::new(Cell::new(None));
@@ -434,7 +434,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     let active_terminate_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let manual_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let state_sig_cell: Rc<Cell<Option<Signal<AppState>>>> = Rc::new(Cell::new(None));
-    let theme_sig_cell: Rc<Cell<Option<Signal<SystemTheme>>>> = Rc::new(Cell::new(None));
+    let theme_sig_cell: Rc<Cell<Option<Signal<ThemeMode>>>> = Rc::new(Cell::new(None));
     let net_sig_cell: Rc<Cell<Option<Signal<NetworkStatus>>>> = Rc::new(Cell::new(None));
     let kb_sig_cell: Rc<Cell<Option<Signal<f32>>>> = Rc::new(Cell::new(None));
     let safe_sig_cell: Rc<Cell<Option<Signal<SafeAreaInsets>>>> = Rc::new(Cell::new(None));
@@ -452,7 +452,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     let res_c: Rc<Cell<(f32, f32, f32)>> = last_resize.clone();
     let safe_c: Rc<Cell<SafeAreaInsets>> = last_safe.clone();
     let ori_c: Rc<Cell<Option<ScreenOrientation>>> = last_orient.clone();
-    let thm_c: Rc<Cell<Option<SystemTheme>>> = last_theme.clone();
+    let thm_c: Rc<Cell<Option<ThemeMode>>> = last_theme.clone();
     let loc_c: Rc<RefCell<String>> = last_locale.clone();
     let kb_c: Rc<Cell<(bool, f32)>> = last_kb.clone();
     let mem_c: Rc<Cell<Option<MemoryPressure>>> = last_mem.clone();
@@ -465,7 +465,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     let act_term_c: Rc<Cell<u32>> = active_terminate_hits.clone();
     let man_c: Rc<Cell<u32>> = manual_hits.clone();
     let st_sig_c: Rc<Cell<Option<Signal<AppState>>>> = state_sig_cell.clone();
-    let th_sig_c: Rc<Cell<Option<Signal<SystemTheme>>>> = theme_sig_cell.clone();
+    let th_sig_c: Rc<Cell<Option<Signal<ThemeMode>>>> = theme_sig_cell.clone();
     let nt_sig_c: Rc<Cell<Option<Signal<NetworkStatus>>>> = net_sig_cell.clone();
     let kb_sig_c: Rc<Cell<Option<Signal<f32>>>> = kb_sig_cell.clone();
     let sf_sig_c: Rc<Cell<Option<Signal<SafeAreaInsets>>>> = safe_sig_cell.clone();
@@ -513,7 +513,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
                 on_orientation_change(move |orient: ScreenOrientation| {
                     ori_c.set(Some(orient));
                 });
-            let _: SystemEventSubscription = on_theme_change(move |theme: SystemTheme| {
+            let _: SystemEventSubscription = on_theme_change(move |theme: ThemeMode| {
                 thm_c.set(Some(theme));
             });
             let _: SystemEventSubscription = on_locale_change(move |loc: &str| {
@@ -559,14 +559,14 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
         ctx.view(Style::default())
     });
     let state_sig: Signal<AppState> = state_sig_cell.get().unwrap();
-    let theme_sig: Signal<SystemTheme> = theme_sig_cell.get().unwrap();
+    let theme_sig: Signal<ThemeMode> = theme_sig_cell.get().unwrap();
     let net_sig: Signal<NetworkStatus> = net_sig_cell.get().unwrap();
     let kb_sig: Signal<f32> = kb_sig_cell.get().unwrap();
     let safe_sig: Signal<SafeAreaInsets> = safe_sig_cell.get().unwrap();
     assert_eq!(app.app_state(), AppState::Active);
     assert_eq!(app.app_state_signal().get_untracked(), AppState::Active);
     assert_eq!(state_sig.get_untracked(), AppState::Active);
-    app.dispatch_window_event(PlatformEvent::System(SystemEvent::Background));
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::Background));
     assert_eq!(app.app_state(), AppState::Background);
     assert_eq!(state_sig.get_untracked(), AppState::Background);
     assert_eq!(inactive_count.get(), 1);
@@ -587,8 +587,8 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     assert_eq!(last_safe.get(), safe_insets);
     assert_eq!(safe_sig.get_untracked(), safe_insets);
     app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Dark));
-    assert_eq!(last_theme.get(), Some(SystemTheme::Dark));
-    assert_eq!(theme_sig.get_untracked(), SystemTheme::Dark);
+    assert_eq!(last_theme.get(), Some(ThemeMode::Dark));
+    assert_eq!(theme_sig.get_untracked(), ThemeMode::Dark);
     app.dispatch_system_event(SystemEvent::LocaleChanged("ja-JP".to_string()));
     assert_eq!(last_locale.borrow().as_str(), "ja-JP");
     app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {

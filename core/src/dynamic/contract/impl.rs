@@ -196,7 +196,7 @@ impl Context {
         let slot_id: String = slot_key.get_key().clone();
         let props_for_events: C::Props = props.clone();
         let slot_for_events: String = slot_id.clone();
-        let handler_rc: DynamicEventHandler<C::Event> = Rc::new(on_event);
+        let handler_rc: Rc<dyn Fn(C::Event)> = Rc::new(on_event);
         hub.on_action(move |ev: &DynamicActionEvent| {
             if ev.get_source_id().as_str() == slot_for_events.as_str()
                 && let Some(typed_event) = C::decode_action(ev, &props_for_events)

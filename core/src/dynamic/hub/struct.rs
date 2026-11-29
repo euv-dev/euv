@@ -207,6 +207,52 @@ pub(crate) struct DynamicHubState {
     /// Registered imperative action callbacks.
     #[debug(skip)]
     pub(crate) action_handlers: Vec<DynamicActionCallback>,
+    /// Reactive runtime epoch active when hub signals were allocated.
+    pub(crate) runtime_epoch: u64,
+}
+
+/// Internal staged commit payload returned after applying a page-level dynamic update.
+pub(crate) struct PageApplyCommit {
+    /// Revision signal for the updated route.
+    pub(crate) page_sig: Signal<u64>,
+    /// Revision signal tracking the dynamic route table.
+    pub(crate) routes_sig: Signal<u64>,
+    /// Telemetry snapshot signal.
+    pub(crate) tel_sig: Signal<DynamicTelemetry>,
+    /// Updated telemetry snapshot to publish.
+    pub(crate) tel: DynamicTelemetry,
+    /// Whether this commit introduced a new dynamic route.
+    pub(crate) is_new_route: bool,
+}
+
+/// Internal staged commit payload returned after rolling back a page-level dynamic update.
+pub(crate) struct PageRollbackCommit {
+    /// Restored version number (`0` when reverted to compiled fallback).
+    pub(crate) next_ver: u64,
+    /// Revision signal for the rolled-back route.
+    pub(crate) page_sig: Signal<u64>,
+    /// Revision signal tracking the dynamic route table.
+    pub(crate) routes_sig: Signal<u64>,
+    /// Telemetry snapshot signal.
+    pub(crate) tel_sig: Signal<DynamicTelemetry>,
+    /// Updated telemetry snapshot to publish.
+    pub(crate) tel: DynamicTelemetry,
+    /// Whether rolling back removed the dynamic route entry.
+    pub(crate) route_removed: bool,
+}
+
+/// Internal staged commit payload returned after validating and applying an atomic bundle.
+pub(crate) struct BundleApplyCommit {
+    /// Component and page revision signals dirtied by the bundle.
+    pub(crate) dirty_signals: Vec<Signal<u64>>,
+    /// Whether at least one new dynamic route was registered.
+    pub(crate) added_route: bool,
+    /// Revision signal tracking the dynamic route table.
+    pub(crate) routes_sig: Signal<u64>,
+    /// Telemetry snapshot signal.
+    pub(crate) tel_sig: Signal<DynamicTelemetry>,
+    /// Updated telemetry snapshot to publish.
+    pub(crate) tel: DynamicTelemetry,
 }
 
 /// Shared cross-platform hub orchestrating surgical component-level and page-level dynamic updates.
@@ -224,7 +270,7 @@ pub struct DynamicComponentSlot {
     /// Compiled fallback UI builder rendered when no dynamic update is active for `id`.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) fallback: DynamicBuilderFn,
+    pub(crate) fallback: Rc<dyn Fn() -> NodeId>,
     /// Optional explicit `DynamicUpdateHub` override (defaults to the ambient `Context` hub).
     #[new(skip)]
     #[get(skip)]
@@ -243,7 +289,7 @@ pub struct DynamicPageSlot {
     /// Compiled fallback page builder rendered when no dynamic page update is active.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) fallback: DynamicBuilderFn,
+    pub(crate) fallback: Rc<dyn Fn() -> NodeId>,
     /// Optional explicit `DynamicUpdateHub` override (defaults to the ambient `Context` hub).
     #[new(skip)]
     #[get(skip)]
@@ -263,7 +309,7 @@ pub struct DynamicPageOutlet {
     /// Fallback router closure invoked when the active route has no dynamic page override.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) fallback: DynamicRouteFallbackFn,
+    pub(crate) fallback: Rc<dyn Fn(&str) -> NodeId>,
     /// Optional explicit `DynamicUpdateHub` override (defaults to the ambient `Context` hub).
     #[new(skip)]
     #[get(skip)]
