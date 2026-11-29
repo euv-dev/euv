@@ -3998,11 +3998,29 @@ impl App {
             match active_gesture {
                 ActiveGesture::VerticalScroll(scroll_node) => {
                     let prev: Point = self.get_gesture_arena().get_last_pos();
+                    let raw_dx: f32 = prev.get_x() - pos.get_x();
                     let raw_dy: f32 = prev.get_y() - pos.get_y();
-                    let step_dist: f32 = raw_dy.abs();
+                    let allow_free_2d: bool = !is_touch && !is_stylus
+                        || (self.get_gesture_arena().overlay_barrier_node().is_some()
+                            && self.get_scene().with_read(
+                                |tree: &SceneTree| {
+                                    tree.get_node(scroll_node)
+                                        .map(|n: &SceneNode| {
+                                            let m: ScrollAxisMetrics = node_scroll_metrics(n);
+                                            m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                                && m.get_max_y() > SCROLL_OVERFLOW_EPS
+                                        })
+                                        .unwrap_or(false)
+                                },
+                                false,
+                            ));
+                    let dispatch_dx: f32 = if allow_free_2d { raw_dx } else { 0.0 };
+                    let step_dist: f32 = dispatch_dx.hypot(raw_dy);
                     if step_dist >= 0.05 {
-                        let outcome: ScrollDispatchOutcome = self
-                            .handle_scroll_on_target(Point::new(0.0, raw_dy), Some(scroll_node));
+                        let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
+                            Point::new(dispatch_dx, raw_dy),
+                            Some(scroll_node),
+                        );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
                                 && next_owner != scroll_node
@@ -4014,7 +4032,7 @@ impl App {
                             self.set_touch_drag_travel(self.get_touch_drag_travel() + step_dist);
                             let cur_accum: Point = self.get_touch_vel_accum_delta();
                             self.set_touch_vel_accum_delta(Point::new(
-                                cur_accum.get_x(),
+                                cur_accum.get_x() + dispatch_dx,
                                 cur_accum.get_y() + raw_dy,
                             ));
                             self.set_touch_vel_idle_secs(0.0);
@@ -4028,14 +4046,32 @@ impl App {
                 ActiveGesture::HorizontalScroll(scroll_node) => {
                     let prev: Point = self.get_gesture_arena().get_last_pos();
                     let raw_dx: f32 = prev.get_x() - pos.get_x();
-                    let step_dist: f32 = raw_dx.abs();
+                    let raw_dy: f32 = prev.get_y() - pos.get_y();
+                    let allow_free_2d: bool = !is_touch && !is_stylus
+                        || (self.get_gesture_arena().overlay_barrier_node().is_some()
+                            && self.get_scene().with_read(
+                                |tree: &SceneTree| {
+                                    tree.get_node(scroll_node)
+                                        .map(|n: &SceneNode| {
+                                            let m: ScrollAxisMetrics = node_scroll_metrics(n);
+                                            m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                                && m.get_max_y() > SCROLL_OVERFLOW_EPS
+                                        })
+                                        .unwrap_or(false)
+                                },
+                                false,
+                            ));
+                    let dispatch_dy: f32 = if allow_free_2d { raw_dy } else { 0.0 };
+                    let step_dist: f32 = raw_dx.hypot(dispatch_dy);
                     let _: bool = self
                         .get_context()
                         .get_swipe_drag_offset()
                         .set_if_changed(0.0);
                     if step_dist >= 0.05 {
-                        let outcome: ScrollDispatchOutcome = self
-                            .handle_scroll_on_target(Point::new(raw_dx, 0.0), Some(scroll_node));
+                        let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
+                            Point::new(raw_dx, dispatch_dy),
+                            Some(scroll_node),
+                        );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
                                 && next_owner != scroll_node
@@ -4048,7 +4084,7 @@ impl App {
                             let cur_accum: Point = self.get_touch_vel_accum_delta();
                             self.set_touch_vel_accum_delta(Point::new(
                                 cur_accum.get_x() + raw_dx,
-                                cur_accum.get_y(),
+                                cur_accum.get_y() + dispatch_dy,
                             ));
                             self.set_touch_vel_idle_secs(0.0);
                             self.set_scroll_fling_pos(pos);
@@ -4119,11 +4155,30 @@ impl App {
                                             .get_context()
                                             .get_swipe_drag_offset()
                                             .set_if_changed(0.0);
-                                        let excess: f32 = raw_dy.abs();
+                                        let free_2d: bool = self
+                                            .get_gesture_arena()
+                                            .overlay_barrier_node()
+                                            .is_some()
+                                            && self.get_scene().with_read(
+                                                |tree: &SceneTree| {
+                                                    tree.get_node(scroll_node)
+                                                        .map(|n: &SceneNode| {
+                                                            let m: ScrollAxisMetrics =
+                                                                node_scroll_metrics(n);
+                                                            m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                                                && m.get_max_y()
+                                                                    > SCROLL_OVERFLOW_EPS
+                                                        })
+                                                        .unwrap_or(false)
+                                                },
+                                                false,
+                                            );
+                                        let init_dx: f32 = if free_2d { raw_dx } else { 0.0 };
+                                        let excess: f32 = init_dx.hypot(raw_dy);
                                         if excess >= 0.05 {
                                             let outcome: ScrollDispatchOutcome = self
                                                 .handle_scroll_on_target(
-                                                    Point::new(0.0, raw_dy),
+                                                    Point::new(init_dx, raw_dy),
                                                     Some(scroll_node),
                                                 );
                                             if outcome.get_moved() {
@@ -4138,7 +4193,7 @@ impl App {
                                                 }
                                                 self.set_touch_drag_travel(excess);
                                                 self.set_touch_vel_accum_delta(Point::new(
-                                                    0.0, raw_dy,
+                                                    init_dx, raw_dy,
                                                 ));
                                             }
                                         }
@@ -4150,11 +4205,30 @@ impl App {
                                             .get_context()
                                             .get_swipe_drag_offset()
                                             .set_if_changed(0.0);
-                                        let excess: f32 = raw_dx.abs();
+                                        let free_2d: bool = self
+                                            .get_gesture_arena()
+                                            .overlay_barrier_node()
+                                            .is_some()
+                                            && self.get_scene().with_read(
+                                                |tree: &SceneTree| {
+                                                    tree.get_node(scroll_node)
+                                                        .map(|n: &SceneNode| {
+                                                            let m: ScrollAxisMetrics =
+                                                                node_scroll_metrics(n);
+                                                            m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                                                && m.get_max_y()
+                                                                    > SCROLL_OVERFLOW_EPS
+                                                        })
+                                                        .unwrap_or(false)
+                                                },
+                                                false,
+                                            );
+                                        let init_dy: f32 = if free_2d { raw_dy } else { 0.0 };
+                                        let excess: f32 = raw_dx.hypot(init_dy);
                                         if excess >= 0.05 {
                                             let outcome: ScrollDispatchOutcome = self
                                                 .handle_scroll_on_target(
-                                                    Point::new(raw_dx, 0.0),
+                                                    Point::new(raw_dx, init_dy),
                                                     Some(scroll_node),
                                                 );
                                             if outcome.get_moved() {
@@ -4169,7 +4243,7 @@ impl App {
                                                 }
                                                 self.set_touch_drag_travel(excess);
                                                 self.set_touch_vel_accum_delta(Point::new(
-                                                    raw_dx, 0.0,
+                                                    raw_dx, init_dy,
                                                 ));
                                             }
                                         }
@@ -4199,6 +4273,71 @@ impl App {
                                 return;
                             }
                             GestureResolution::StillPending => {
+                                self.get_mut_gesture_arena().set_last_pos(pos);
+                                self.set_touch_drag_last(Some(pos));
+                                return;
+                            }
+                        }
+                    } else if ptr.get_device() == PointerDevice::Mouse && ptr.get_pressure() > 0.0 {
+                        let origin: Point = self.get_gesture_arena().get_origin();
+                        let total_dx: f32 = pos.get_x() - origin.get_x();
+                        let total_dy: f32 = pos.get_y() - origin.get_y();
+                        let total_dist: f32 = total_dx.hypot(total_dy);
+                        if total_dist >= GESTURE_DIRECT_DRAG_PROMOTE_DP * 2.0 {
+                            let origin_hit: Option<NodeId> =
+                                self.get_gesture_arena().origin_hit_node();
+                            let pressed_opt: Option<NodeId> =
+                                self.get_gesture_arena().pressed_node();
+                            let in_overlay: bool =
+                                self.get_gesture_arena().overlay_barrier_node().is_some();
+                            let pan_target: Option<NodeId> = self.get_scene().with_read(
+                                |tree: &SceneTree| {
+                                    let hit_id: NodeId = origin_hit?;
+                                    let node: &SceneNode = tree.get_node(hit_id)?;
+                                    let is_passive_canvas: bool =
+                                        matches!(node.get_kind(), NodeKind::Canvas)
+                                            && (pressed_opt.is_none()
+                                                || pressed_opt == Some(hit_id));
+                                    let is_overlay_bg: bool = in_overlay
+                                        && pressed_opt.is_none()
+                                        && !tree.is_node_selectable(hit_id);
+                                    if !is_passive_canvas && !is_overlay_bg {
+                                        return None;
+                                    }
+                                    find_scroll_chain_target(
+                                        tree,
+                                        Some(hit_id),
+                                        Point::new(-total_dx, -total_dy),
+                                    )
+                                },
+                                None,
+                            );
+                            if let Some(scroll_node) = pan_target {
+                                let winner: ActiveGesture = if total_dx.abs() > total_dy.abs() {
+                                    ActiveGesture::HorizontalScroll(scroll_node)
+                                } else {
+                                    ActiveGesture::VerticalScroll(scroll_node)
+                                };
+                                self.get_mut_gesture_arena().claim(winner, true);
+                                self.set_gesture_hold_secs(0.0);
+                                self.set_long_press_fired(false);
+                                self.cancel_pressed_node_with_event();
+                                self.clear_hover_chain();
+                                let outcome: ScrollDispatchOutcome = self.handle_scroll_on_target(
+                                    Point::new(-total_dx, -total_dy),
+                                    Some(scroll_node),
+                                );
+                                if let Some(next_owner) = outcome.active_target()
+                                    && next_owner != scroll_node
+                                {
+                                    let next_winner: ActiveGesture =
+                                        if total_dx.abs() > total_dy.abs() {
+                                            ActiveGesture::HorizontalScroll(next_owner)
+                                        } else {
+                                            ActiveGesture::VerticalScroll(next_owner)
+                                        };
+                                    self.get_mut_gesture_arena().claim(next_winner, true);
+                                }
                                 self.get_mut_gesture_arena().set_last_pos(pos);
                                 self.set_touch_drag_last(Some(pos));
                                 return;
@@ -4713,9 +4852,6 @@ impl App {
                         let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
                             || node.get_style().get_layout().get_position() == Position::Fixed;
                         let is_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas);
-                        if is_canvas {
-                            has_canvas = true;
-                        }
                         let has_ptr_down: bool = node
                             .get_handlers()
                             .handler_for(&UiEventKind::PointerDown(pos))
@@ -4724,8 +4860,15 @@ impl App {
                             .get_handlers()
                             .handler_for(&UiEventKind::PointerMove(pos))
                             .is_some();
+                        let stops_scroll: bool =
+                            node.get_style().get_paint().get_stop_scroll_propagation();
+                        let is_interactive_canvas: bool =
+                            is_canvas && (stops_scroll || (has_ptr_down && has_ptr_move));
+                        if is_interactive_canvas {
+                            has_canvas = true;
+                        }
                         if direct_drag_target.is_none()
-                            && (is_canvas || (has_ptr_down && has_ptr_move))
+                            && (is_interactive_canvas || (has_ptr_down && has_ptr_move))
                         {
                             direct_drag_target = Some(aid);
                         }
@@ -5049,7 +5192,10 @@ impl App {
             }
         }
         let drag_travel: f32 = self.get_touch_drag_travel();
-        if is_scroll_winner && drag_travel >= TOUCH_MIN_FLING_DRAG_DP {
+        if is_scroll_winner
+            && ptr.get_device() != PointerDevice::Mouse
+            && drag_travel >= TOUCH_MIN_FLING_DRAG_DP
+        {
             let pending_accum: Point = self.get_touch_vel_accum_delta();
             let release_vel: Point = self.compute_touch_release_velocity(pending_accum);
             self.set_scroll_velocity(release_vel);
@@ -5201,10 +5347,28 @@ impl App {
                 Point::new(sx, 0.0)
             } else if sy.abs() >= sx.abs() * GESTURE_AXIS_HYSTERESIS_RATIO {
                 Point::new(0.0, sy)
-            } else if sx.abs() > sy.abs() {
-                Point::new(sx, 0.0)
             } else {
-                Point::new(0.0, sy)
+                let pos: Point = self.get_input_state().get_pointer_position();
+                let target_is_2d: bool = self.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        find_scroll_chain_target(tree, hit_test(tree, pos), shifted)
+                            .and_then(|id: NodeId| tree.get_node(id))
+                            .map(|n: &SceneNode| {
+                                let m: ScrollAxisMetrics = node_scroll_metrics(n);
+                                m.get_max_x() > SCROLL_OVERFLOW_EPS
+                                    && m.get_max_y() > SCROLL_OVERFLOW_EPS
+                            })
+                            .unwrap_or(false)
+                    },
+                    false,
+                );
+                if target_is_2d {
+                    shifted
+                } else if sx.abs() > sy.abs() {
+                    Point::new(sx, 0.0)
+                } else {
+                    Point::new(0.0, sy)
+                }
             }
         } else {
             shifted
@@ -5231,6 +5395,8 @@ impl App {
             .get_swipe_drag_offset()
             .set_if_changed(0.0);
         if self.platform_kind() == PlatformKind::Headless {
+            self.set_scroll_velocity(Point::default());
+            self.set_touch_scroll_target(None);
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_target(None);
             let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None);

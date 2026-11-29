@@ -111,67 +111,69 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
     let canvas_node: NodeId = w.canvas_node;
     let state_sig: Signal<EuvChartState> = w.state_sig;
     let opt_sig: Option<Signal<EuvChartOption>> = w.opt_sig;
-    let scene_down: SceneHandle = ctx.get_scene().clone();
-    let res_down: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
-    let b_down: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
-    let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
-    let opt_down: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
-    ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
-        let UiEventKind::PointerDown(raw_pt) = ev.get_kind() else {
-            return;
-        };
-        let Some(pt) = to_canvas_point(&scene_down, canvas_node, *raw_pt, &b_down) else {
-            return;
-        };
-        let cur_st: EuvChartState = state_sig.get_untracked();
-        if let Ok(r_guard) = res_down.try_borrow() {
-            if let Some(sl) = r_guard.slider_rects_opt() {
-                if rect_contains(sl.get_left_handle(), pt) {
-                    drag_down.set((
-                        ChartDragTarget::SliderLeft,
-                        pt.get_x(),
-                        cur_st.get_zoom_start_pct(),
-                        cur_st.get_zoom_end_pct(),
-                    ));
-                    return;
-                }
-                if rect_contains(sl.get_right_handle(), pt) {
-                    drag_down.set((
-                        ChartDragTarget::SliderRight,
-                        pt.get_x(),
-                        cur_st.get_zoom_start_pct(),
-                        cur_st.get_zoom_end_pct(),
-                    ));
-                    return;
-                }
-                if rect_contains(sl.get_window_rect(), pt) {
-                    drag_down.set((
-                        ChartDragTarget::SliderWindow,
-                        pt.get_x(),
-                        cur_st.get_zoom_start_pct(),
-                        cur_st.get_zoom_end_pct(),
-                    ));
-                    return;
-                }
-            }
-            let cur_opt: EuvChartOption = match opt_sig {
-                Some(sig) => sig.get_untracked(),
-                None => (*opt_down).clone(),
+    if w.enable_drag {
+        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let res_down: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
+        let b_down: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
+        let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
+        let opt_down: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
+        ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
+            let UiEventKind::PointerDown(raw_pt) = ev.get_kind() else {
+                return;
             };
-            let has_inside: bool = cur_opt
-                .get_data_zoom()
-                .iter()
-                .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Inside);
-            if has_inside && rect_contains(r_guard.get_plot_rect(), pt) {
-                drag_down.set((
-                    ChartDragTarget::InsidePan,
-                    pt.get_x(),
-                    cur_st.get_zoom_start_pct(),
-                    cur_st.get_zoom_end_pct(),
-                ));
+            let Some(pt) = to_canvas_point(&scene_down, canvas_node, *raw_pt, &b_down) else {
+                return;
+            };
+            let cur_st: EuvChartState = state_sig.get_untracked();
+            if let Ok(r_guard) = res_down.try_borrow() {
+                if let Some(sl) = r_guard.slider_rects_opt() {
+                    if rect_contains(sl.get_left_handle(), pt) {
+                        drag_down.set((
+                            ChartDragTarget::SliderLeft,
+                            pt.get_x(),
+                            cur_st.get_zoom_start_pct(),
+                            cur_st.get_zoom_end_pct(),
+                        ));
+                        return;
+                    }
+                    if rect_contains(sl.get_right_handle(), pt) {
+                        drag_down.set((
+                            ChartDragTarget::SliderRight,
+                            pt.get_x(),
+                            cur_st.get_zoom_start_pct(),
+                            cur_st.get_zoom_end_pct(),
+                        ));
+                        return;
+                    }
+                    if rect_contains(sl.get_window_rect(), pt) {
+                        drag_down.set((
+                            ChartDragTarget::SliderWindow,
+                            pt.get_x(),
+                            cur_st.get_zoom_start_pct(),
+                            cur_st.get_zoom_end_pct(),
+                        ));
+                        return;
+                    }
+                }
+                let cur_opt: EuvChartOption = match opt_sig {
+                    Some(sig) => sig.get_untracked(),
+                    None => (*opt_down).clone(),
+                };
+                let has_inside: bool = cur_opt
+                    .get_data_zoom()
+                    .iter()
+                    .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Inside);
+                if has_inside && rect_contains(r_guard.get_plot_rect(), pt) {
+                    drag_down.set((
+                        ChartDragTarget::InsidePan,
+                        pt.get_x(),
+                        cur_st.get_zoom_start_pct(),
+                        cur_st.get_zoom_end_pct(),
+                    ));
+                }
             }
-        }
-    });
+        });
+    }
     let scene_move: SceneHandle = ctx.get_scene().clone();
     let res_move: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
     let b_move: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);

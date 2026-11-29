@@ -24,6 +24,24 @@ pub(crate) const MERMAID_BTN_CLOSE: &str = "Close";
 pub(crate) const MERMAID_BTN_COPY: &str = "Copy";
 /// Button label confirming Mermaid source copy.
 pub(crate) const MERMAID_BTN_COPIED: &str = "Copied";
+/// Accessible label for the fullscreen Mermaid zoom-out button.
+pub(crate) const MERMAID_BTN_ZOOM_OUT: &str = "Zoom Out";
+/// Accessible label for the fullscreen Mermaid zoom-reset button.
+pub(crate) const MERMAID_BTN_ZOOM_RESET: &str = "Reset Zoom";
+/// Accessible label for the fullscreen Mermaid zoom-in button.
+pub(crate) const MERMAID_BTN_ZOOM_IN: &str = "Zoom In";
+/// Symbol displayed on the fullscreen zoom-out button.
+pub(crate) const MERMAID_ZOOM_MINUS: &str = "-";
+/// Symbol displayed on the fullscreen zoom-in button.
+pub(crate) const MERMAID_ZOOM_PLUS: &str = "+";
+/// Initial zoom percentage text displayed on the fullscreen reset button.
+pub(crate) const MERMAID_ZOOM_INIT_LABEL: &str = "100%";
+/// Minimum interactive zoom factor in fullscreen Mermaid mode.
+pub(crate) const MERMAID_ZOOM_MIN: f32 = 0.5;
+/// Maximum interactive zoom factor in fullscreen Mermaid mode.
+pub(crate) const MERMAID_ZOOM_MAX: f32 = 2.5;
+/// Zoom factor step applied per fullscreen zoom button click.
+pub(crate) const MERMAID_ZOOM_STEP: f32 = 0.25;
 /// Keyword identifying a Mermaid flowchart header.
 pub(crate) const MERMAID_KW_FLOWCHART: &str = "flowchart";
 /// Keyword identifying a Mermaid graph header.

@@ -18,6 +18,20 @@ pub enum CodeLang {
     Yaml,
 }
 
+/// Sizing policy controlling how `EuvCodeBlock` expands or constrains its inline width and height.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum EuvCodeBlockSizeMode {
+    /// Automatically expands width and height to display the full code block without cramped fixed-height clipping while staying bounded inside constrained parent cards or viewports with smooth horizontal scrolling.
+    #[default]
+    AutoExpand,
+    /// Expands height automatically to show all lines without vertical clipping while constraining width to the parent container with full-area horizontal scrolling.
+    AutoExpandHeight,
+    /// Expands width naturally to the longest code line while constraining height (`max_height`) with full-area vertical scrolling.
+    AutoExpandWidth,
+    /// Constrains both width and height (`max_height`) with full-area 2D horizontal and vertical scrolling.
+    Fixed,
+}
+
 /// Syntax token classification mapped directly to VS Code `Eva Light Bold` / `Eva Dark Bold` TextMate scopes.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum CodeTokenKind {

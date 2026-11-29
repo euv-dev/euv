@@ -231,7 +231,7 @@ impl EuvCodeBlock {
         self
     }
 
-    /// Sets the maximum inline viewport height before vertical scrolling activates.
+    /// Sets the maximum inline viewport height before vertical scrolling activates in `Fixed` and `AutoExpandWidth` modes.
     ///
     /// # Arguments
     ///
@@ -244,6 +244,22 @@ impl EuvCodeBlock {
     #[must_use]
     pub fn max_height(mut self, height: f32) -> Self {
         self.set_max_height(height);
+        self
+    }
+
+    /// Sets the inline width and height sizing mode (`EuvCodeBlockSizeMode::AutoExpand` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `EuvCodeBlockSizeMode` - Sizing mode controlling automatic width/height expansion vs constrained scrolling.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn size_mode(mut self, mode: EuvCodeBlockSizeMode) -> Self {
+        self.set_size_mode(mode);
         self
     }
 
@@ -677,11 +693,19 @@ impl EuvCodeBlock {
             show_line_numbers,
             highlight_lines,
             max_height,
+            size_mode,
             selectable,
             on_copy,
             ..
         } = self;
         let is_selectable: bool = selectable.unwrap_or(true);
+        let active_size_mode: EuvCodeBlockSizeMode = *size_mode;
+        let constrain_height: bool = matches!(
+            active_size_mode,
+            EuvCodeBlockSizeMode::AutoExpandWidth | EuvCodeBlockSizeMode::Fixed
+        );
+        let expand_width_unbounded: bool =
+            matches!(active_size_mode, EuvCodeBlockSizeMode::AutoExpandWidth);
         let inline_max_h: f32 = if *max_height > 0.0 {
             *max_height
         } else {
@@ -714,12 +738,25 @@ impl EuvCodeBlock {
         let radius_sm: CornerRadius = CornerRadius::all(g.get_radius_sm().max(0.0));
         let eva_bg: Color = eva.get_background();
         let eva_border: Border = Border::new(1.0, eva.get_border());
+        let expanded_w: f32 = (natural_w + SPACE_XS * 2.0 + 2.0).max(240.0);
         let mut root_st: Style = Style::default();
-        root_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Column)
-            .set_width(Length::Percent(100.0))
-            .set_overflow(Overflow::Hidden);
+        if expand_width_unbounded {
+            root_st
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Column)
+                .set_width(Length::Px(expanded_w))
+                .set_min_width(Length::Px(expanded_w))
+                .set_flex_shrink(0.0)
+                .set_overflow(Overflow::Hidden);
+        } else {
+            root_st
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Column)
+                .set_width(Length::Percent(100.0))
+                .set_max_width(Length::Percent(100.0))
+                .set_min_width(Length::Px(0.0))
+                .set_overflow(Overflow::Hidden);
+        }
         root_st
             .get_mut_paint()
             .set_background(Some(eva_bg))
@@ -891,8 +928,12 @@ impl EuvCodeBlock {
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Start)
             .set_width(Length::Percent(100.0))
-            .set_max_height(Length::Px(inline_max_h))
             .set_padding(Edges::symmetric(SPACE_SM, SPACE_XS));
+        if constrain_height {
+            scroll_st
+                .get_mut_layout()
+                .set_max_height(Length::Px(inline_max_h));
+        }
         let scroll_node: NodeId = tree.create_scroll_view(scroll_st);
         let mut code_col_st: Style = Style::default().selectable(is_selectable);
         code_col_st
@@ -3136,6 +3177,22 @@ impl EuvMarkdownImage {
 
 /// Fluent builder helpers for `EuvMarkdownDetails`.
 impl EuvMarkdownDetails {
+    /// Sets the default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks inside expanded details (`EuvCodeBlockSizeMode::AutoExpand` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source disclosure block.
+    /// - `EuvCodeBlockSizeMode` - Code block sizing mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated disclosure block.
+    #[must_use]
+    pub fn code_block_size_mode(mut self, mode: EuvCodeBlockSizeMode) -> Self {
+        self.set_code_block_size_mode(mode);
+        self
+    }
+
     /// Controls whether content inside `<details>` is selectable.
     ///
     /// # Arguments
@@ -3230,15 +3287,18 @@ impl EuvMarkdownDetails {
             summary,
             body,
             selectable,
+            code_block_size_mode,
             on_link,
             on_copy,
             on_toggle_task,
             ..
         } = self;
         let is_selectable: bool = selectable.unwrap_or(true);
+        let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let nested_src: String = body.join("\n");
-        let mut inner_md: EuvMarkdown =
-            EuvMarkdown::new(nested_src, tokens).selectable(is_selectable);
+        let mut inner_md: EuvMarkdown = EuvMarkdown::new(nested_src, tokens)
+            .selectable(is_selectable)
+            .code_block_size_mode(active_cb_mode);
         if let Some(cb) = on_link.clone() {
             inner_md.set_on_link(Some(cb));
         }
@@ -3263,6 +3323,22 @@ impl EuvMarkdownDetails {
 
 /// Fluent callback and selection builders for `EuvMarkdown`.
 impl EuvMarkdown {
+    /// Sets the default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks (`EuvCodeBlockSizeMode::AutoExpand` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `EuvCodeBlockSizeMode` - Code block sizing mode applied to all fenced code blocks in the document.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
+    #[must_use]
+    pub fn code_block_size_mode(mut self, mode: EuvCodeBlockSizeMode) -> Self {
+        self.set_code_block_size_mode(mode);
+        self
+    }
+
     /// Controls whether text inside the rendered Markdown document is selectable.
     ///
     /// # Arguments
@@ -3357,12 +3433,14 @@ impl EuvMarkdown {
         let Self {
             source,
             selectable,
+            code_block_size_mode,
             on_link,
             on_copy,
             on_toggle_task,
             ..
         } = self;
         let is_selectable: bool = selectable.unwrap_or(true);
+        let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(source);
         let all_pure: bool = blocks.iter().all(|blk: &EuvMarkdownBlock| {
             matches!(
@@ -3408,6 +3486,7 @@ impl EuvMarkdown {
                                 let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code, tokens)
                                     .language(language)
                                     .line_numbers(true)
+                                    .size_mode(active_cb_mode)
                                     .selectable(is_selectable);
                                 if let Some(cb) = on_copy.clone() {
                                     cb_block.set_on_copy(Some(cb));
@@ -3492,6 +3571,7 @@ impl EuvMarkdown {
                     let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code, tokens)
                         .language(language)
                         .line_numbers(true)
+                        .size_mode(active_cb_mode)
                         .selectable(is_selectable);
                     if let Some(cb) = on_copy.clone() {
                         cb_block.set_on_copy(Some(cb));
@@ -3581,7 +3661,8 @@ impl EuvMarkdown {
                     let open_sig: Signal<bool> = Signal::new(false);
                     let mut details: EuvMarkdownDetails =
                         EuvMarkdownDetails::new(summary, body, open_sig, tokens)
-                            .selectable(is_selectable);
+                            .selectable(is_selectable)
+                            .code_block_size_mode(active_cb_mode);
                     if let Some(cb) = on_link.clone() {
                         details.set_on_link(Some(cb));
                     }

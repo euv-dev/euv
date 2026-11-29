@@ -179,6 +179,147 @@ pub(crate) fn mermaid_diagram_title(diagram: &MermaidDiagram) -> String {
     }
 }
 
+/// Scales a `Rect` uniformly around `origin` by `zoom`.
+///
+/// # Arguments
+///
+/// - `Rect` - Source rectangle in logical coordinates.
+/// - `Point` - Scaling anchor origin.
+/// - `f32` - Uniform zoom factor.
+///
+/// # Returns
+///
+/// - `Rect` - Uniformly scaled rectangle.
+#[must_use]
+fn scale_rect_about(rect: Rect, origin: Point, zoom: f32) -> Rect {
+    Rect::new(
+        origin.get_x() + (rect.get_x() - origin.get_x()) * zoom,
+        origin.get_y() + (rect.get_y() - origin.get_y()) * zoom,
+        rect.get_width() * zoom,
+        rect.get_height() * zoom,
+    )
+}
+
+/// Scales a `Point` uniformly around `origin` by `zoom`.
+///
+/// # Arguments
+///
+/// - `Point` - Source point in logical coordinates.
+/// - `Point` - Scaling anchor origin.
+/// - `f32` - Uniform zoom factor.
+///
+/// # Returns
+///
+/// - `Point` - Uniformly scaled point.
+#[must_use]
+fn scale_point_about(pt: Point, origin: Point, zoom: f32) -> Point {
+    Point::new(
+        origin.get_x() + (pt.get_x() - origin.get_x()) * zoom,
+        origin.get_y() + (pt.get_y() - origin.get_y()) * zoom,
+    )
+}
+
+/// Scales a `CornerRadius` uniformly by `zoom`.
+///
+/// # Arguments
+///
+/// - `CornerRadius` - Source corner radii.
+/// - `f32` - Uniform zoom factor.
+///
+/// # Returns
+///
+/// - `CornerRadius` - Scaled corner radii.
+#[must_use]
+fn scale_corner_radius(radius: CornerRadius, zoom: f32) -> CornerRadius {
+    CornerRadius::new(
+        radius.get_top_left() * zoom,
+        radius.get_top_right() * zoom,
+        radius.get_bottom_right() * zoom,
+        radius.get_bottom_left() * zoom,
+    )
+}
+
+/// Uniformly scales emitted Mermaid `DrawCommand` primitives around `origin` for crisp fullscreen zoom.
+///
+/// # Arguments
+///
+/// - `&mut [DrawCommand]` - Mutable emitted draw command slice.
+/// - `Point` - Logical origin of the diagram canvas.
+/// - `f32` - Uniform zoom multiplier (`1.0` leaves commands untouched).
+pub(crate) fn scale_mermaid_display_list(commands: &mut [DrawCommand], origin: Point, zoom: f32) {
+    if (zoom - 1.0).abs() <= 0.001 {
+        return;
+    }
+    for cmd in commands.iter_mut() {
+        match cmd {
+            DrawCommand::FillRoundedRect {
+                rect,
+                radius,
+                border,
+                ..
+            } => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+                *radius = scale_corner_radius(*radius, zoom);
+                if border.get_width() > 0.0 {
+                    border.set_width((border.get_width() * zoom).max(0.75));
+                }
+            }
+            DrawCommand::LinearGradientRect { rect, radius, .. } => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+                *radius = scale_corner_radius(*radius, zoom);
+            }
+            DrawCommand::BoxShadow { rect, radius, .. } => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+                *radius = scale_corner_radius(*radius, zoom);
+            }
+            DrawCommand::BackdropBlur {
+                rect,
+                radius,
+                blur_radius,
+            } => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+                *radius = scale_corner_radius(*radius, zoom);
+                *blur_radius *= zoom;
+            }
+            DrawCommand::TextRun { rect, style, .. } => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+                style.set_font_size((style.get_font_size() * zoom).clamp(7.0, 48.0));
+            }
+            DrawCommand::Line {
+                from, to, width, ..
+            } => {
+                *from = scale_point_about(*from, origin, zoom);
+                *to = scale_point_about(*to, origin, zoom);
+                *width = (*width * zoom).max(0.75);
+            }
+            DrawCommand::Circle { center, radius, .. } => {
+                *center = scale_point_about(*center, origin, zoom);
+                *radius *= zoom;
+            }
+            DrawCommand::Triangle { p0, p1, p2, .. } => {
+                *p0 = scale_point_about(*p0, origin, zoom);
+                *p1 = scale_point_about(*p1, origin, zoom);
+                *p2 = scale_point_about(*p2, origin, zoom);
+            }
+            DrawCommand::Image { rect, radius, .. } => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+                *radius = scale_corner_radius(*radius, zoom);
+            }
+            DrawCommand::SpriteRegion { rect, .. } => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+            }
+            DrawCommand::PushClip(rect) => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+            }
+            DrawCommand::PushRoundedClip { rect, radius } => {
+                *rect = scale_rect_about(*rect, origin, zoom);
+                *radius = scale_corner_radius(*radius, zoom);
+            }
+            DrawCommand::Clear(_) | DrawCommand::TextCaret { .. } | DrawCommand::PopClip => {}
+        }
+    }
+}
+
 /// Parses a `flowchart` / `graph` Mermaid block including subgraphs, node shapes, and labeled connectors.
 ///
 /// # Arguments

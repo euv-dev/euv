@@ -89,6 +89,38 @@ impl GestureArena {
         *direct_drag_target
     }
 
+    /// Returns the interactive node marked pressed at `PointerDown`, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Gesture arena reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Pressed interactive node handle.
+    #[must_use]
+    pub(crate) fn pressed_node(&self) -> Option<NodeId> {
+        let Self { pressed_target, .. } = self;
+        *pressed_target
+    }
+
+    /// Returns the Tier 0 `Portal` or `Position::Fixed` barrier enclosing `origin_hit`, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Gesture arena reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Enclosing overlay barrier node handle.
+    #[must_use]
+    pub(crate) fn overlay_barrier_node(&self) -> Option<NodeId> {
+        let Self {
+            overlay_barrier, ..
+        } = self;
+        *overlay_barrier
+    }
+
     /// Returns the scene node currently owning the active gesture when applicable.
     ///
     /// # Arguments

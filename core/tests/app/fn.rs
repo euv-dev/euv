@@ -3514,3 +3514,311 @@ fn resource_accountant_deduplicates_owners_tracks_fence_release_and_attributes_l
         TrackedResourceKind::Subscription
     );
 }
+
+#[test]
+fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_keeps_direct_drag() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(360, 520).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_scroll_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let passive_canvas_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let interactive_scroll_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let interactive_canvas_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let interactive_drag_moves: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
+    let inner_c: Rc<Cell<NodeId>> = Rc::clone(&inner_scroll_slot);
+    let passive_c: Rc<Cell<NodeId>> = Rc::clone(&passive_canvas_slot);
+    let inter_scroll_c: Rc<Cell<NodeId>> = Rc::clone(&interactive_scroll_slot);
+    let inter_canvas_c: Rc<Cell<NodeId>> = Rc::clone(&interactive_canvas_slot);
+    let inter_moves_c: Rc<Cell<usize>> = Rc::clone(&interactive_drag_moves);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let scene: SceneHandle = ctx.get_scene().clone();
+        let mut page_st: Style = Style::default();
+        page_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Px(360.0))
+            .set_height(Length::Px(520.0));
+        let mut inner_st: Style = Style::default();
+        inner_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_align_items(AlignItems::Start)
+            .set_width(Length::Px(340.0))
+            .set_height(Length::Px(220.0))
+            .set_flex_shrink(0.0);
+        let mut passive_st: Style = Style::default();
+        passive_st
+            .get_mut_layout()
+            .set_width(Length::Px(720.0))
+            .set_height(Length::Px(520.0))
+            .set_flex_shrink(0.0);
+        let mut inter_scroll_st: Style = Style::default();
+        inter_scroll_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_align_items(AlignItems::Start)
+            .set_width(Length::Px(340.0))
+            .set_height(Length::Px(180.0))
+            .set_flex_shrink(0.0);
+        let mut inter_canvas_st: Style = Style::default();
+        inter_canvas_st
+            .get_mut_layout()
+            .set_width(Length::Px(640.0))
+            .set_height(Length::Px(420.0))
+            .set_flex_shrink(0.0);
+        let mut spacer_st: Style = Style::default();
+        spacer_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_height(Length::Px(900.0))
+            .set_flex_shrink(0.0);
+        let (root_id, inner_id, passive_id, inter_sc_id, inter_cv_id): (
+            NodeId,
+            NodeId,
+            NodeId,
+            NodeId,
+            NodeId,
+        ) = scene.with_write(
+            |tree: &mut SceneTree| {
+                let p_id: NodeId = tree.create_scroll_view(page_st);
+                let in_sc: NodeId = tree.create_scroll_view(inner_st);
+                let p_cv: NodeId = tree.create_canvas(
+                    passive_st,
+                    Rc::new(RefCell::new(|_b: Rect, _dl: &mut DisplayList| {})),
+                );
+                tree.append_child(in_sc, p_cv);
+                let it_sc: NodeId = tree.create_scroll_view(inter_scroll_st);
+                let it_cv: NodeId = tree.create_canvas(
+                    inter_canvas_st,
+                    Rc::new(RefCell::new(|_b: Rect, _dl: &mut DisplayList| {})),
+                );
+                tree.append_child(it_sc, it_cv);
+                let sp: NodeId = tree.create_view(spacer_st);
+                tree.append_children(p_id, &[in_sc, it_sc, sp]);
+                (p_id, in_sc, p_cv, it_sc, it_cv)
+            },
+            (
+                NodeId::default(),
+                NodeId::default(),
+                NodeId::default(),
+                NodeId::default(),
+                NodeId::default(),
+            ),
+        );
+        let moves_down: Rc<Cell<usize>> = Rc::clone(&inter_moves_c);
+        ctx.on_pointer_down(inter_cv_id, move |_: &UiEvent| {
+            let _: usize = moves_down.get();
+        });
+        ctx.on_pointer_move(inter_cv_id, move |_: &UiEvent| {
+            inter_moves_c.set(inter_moves_c.get() + 1);
+        });
+        page_c.set(root_id);
+        inner_c.set(inner_id);
+        passive_c.set(passive_id);
+        inter_scroll_c.set(inter_sc_id);
+        inter_canvas_c.set(inter_cv_id);
+        root_id
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_id: NodeId = page_slot.get();
+    let inner_id: NodeId = inner_scroll_slot.get();
+    let passive_id: NodeId = passive_canvas_slot.get();
+    let inter_sc_id: NodeId = interactive_scroll_slot.get();
+    let inter_cv_id: NodeId = interactive_canvas_slot.get();
+    let passive_center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let sc_b: Rect = tree.node_screen_bounds(inner_id).unwrap();
+            let cv_b: Rect = tree.node_screen_bounds(passive_id).unwrap();
+            let pt: Point = Point::new(
+                sc_b.get_x() + sc_b.get_width() * 0.5,
+                sc_b.get_y() + sc_b.get_height() * 0.5,
+            );
+            assert!(cv_b.contains(pt));
+            assert_eq!(hit_test(tree, pt), Some(passive_id));
+            pt
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(passive_center.get_x(), passive_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(48.0, 52.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let off_after_2d_wheel: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(inner_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(off_after_2d_wheel.get_x() > 30.0);
+    assert!(off_after_2d_wheel.get_y() > 30.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(inner_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, passive_center.get_x(), passive_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, passive_center.get_x() - 80.0, passive_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, passive_center.get_x() - 80.0, passive_center.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let off_after_touch_x: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(inner_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(off_after_touch_x.get_x() > 40.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, passive_center.get_x(), passive_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, passive_center.get_x(), passive_center.get_y() - 90.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, passive_center.get_x(), passive_center.get_y() - 90.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let off_after_touch_y: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(inner_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(off_after_touch_y.get_y() > 40.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(inner_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(passive_center.get_x(), passive_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(passive_center.get_x() - 60.0, passive_center.get_y() - 55.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(passive_center.get_x() - 60.0, passive_center.get_y() - 55.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let off_after_mouse_pan: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(inner_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(off_after_mouse_pan.get_x() > 30.0);
+    assert!(off_after_mouse_pan.get_y() > 30.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(inner_id, Point::new(0.0, 9999.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(3, passive_center.get_x(), passive_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(3, passive_center.get_x(), passive_center.get_y() - 90.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(3, passive_center.get_x(), passive_center.get_y() - 90.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_after_chain: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!(page_y_after_chain > 35.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let inter_center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let sc_b: Rect = tree.node_screen_bounds(inter_sc_id).unwrap();
+            let pt: Point = Point::new(
+                sc_b.get_x() + sc_b.get_width() * 0.5,
+                sc_b.get_y() + sc_b.get_height() * 0.5,
+            );
+            assert_eq!(hit_test(tree, pt), Some(inter_cv_id));
+            pt
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(4, inter_center.get_x(), inter_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(4, inter_center.get_x() - 75.0, inter_center.get_y() - 65.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(4, inter_center.get_x() - 75.0, inter_center.get_y() - 65.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let inter_scroll_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(inter_sc_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert_eq!(inter_scroll_off, Point::default());
+    assert!(interactive_drag_moves.get() >= 1);
+}
