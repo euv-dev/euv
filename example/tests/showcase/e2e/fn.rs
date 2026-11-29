@@ -501,6 +501,9 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
     assert!(!app.has_active_animations());
     let _: FrameStats = click_at(&mut app, Point::new(12.0, 12.0));
     assert!(!state.get_modal_open().get_untracked());
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     assert!(!app.has_active_animations());
     let _: FrameStats = click_label(&mut app, "Alert Dialog");
     for _ in 0..18 {
@@ -2150,7 +2153,8 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
                         }
                         if lay.get_position() == Position::Absolute
                             && lay.get_z_index() == 0
-                            && lay.get_height() == Length::Px(46.0)
+                            && lay.get_height() == Length::Percent(100.0)
+                            && b.get_height() >= 40.0
                             && lay.get_display() == Display::Flex
                         {
                             let tx: f32 =
@@ -2158,8 +2162,9 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
                             ind = Some((b, tx));
                         }
                         if lay.get_z_index() == 1
-                            && lay.get_height() == Length::Px(46.0)
+                            && lay.get_height() == Length::Percent(100.0)
                             && b.get_width() > 10.0
+                            && b.get_height() >= 40.0
                         {
                             t_list.push(b);
                         }
