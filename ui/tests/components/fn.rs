@@ -3238,6 +3238,9 @@ fn rapid_overlays_and_interrupted_route_swipe_never_leave_ui_unclickable() {
         let _: bool = select_open.set(false);
         let _: FrameStats = app.step_frame().unwrap();
     }
+    for _ in 0..18 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     assert_eq!(EuvOverlayStack::active_count(), 0);
     let any_visible_portal: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
