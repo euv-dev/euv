@@ -5808,10 +5808,21 @@ impl App {
                                 let has_parent: bool = parent_id.is_some();
                                 let next_pid: NodeId = parent_id.unwrap_or_default();
                                 let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-                                let blocks: bool =
-                                    node_blocks_scroll_chaining(node, metrics, rem_dx, rem_dy);
+                                let is_overlay_barrier: bool = is_overlay_scroll_barrier(node);
+                                let stop_prop: bool =
+                                    node.style_ref().paint_ref().get_stop_scroll_propagation();
                                 if metrics.get_is_scroll_box() {
                                     saw_scroll_box = true;
+                                    let can_x_before: bool = axis_can_scroll(
+                                        metrics.get_cur_x(),
+                                        metrics.get_max_x(),
+                                        rem_dx,
+                                    );
+                                    let can_y_before: bool = axis_can_scroll(
+                                        metrics.get_cur_y(),
+                                        metrics.get_max_y(),
+                                        rem_dy,
+                                    );
                                     let allow_x: bool = metrics.get_max_x() > SCROLL_OVERFLOW_EPS
                                         && rem_dx.abs() > SCROLL_DELTA_EPS
                                         && (metrics.get_max_y() <= SCROLL_OVERFLOW_EPS
@@ -5831,6 +5842,22 @@ impl App {
                                             metrics.get_max_y(),
                                             rem_dy,
                                         );
+                                    let absorb_x: f32 = if stop_prop
+                                        && can_x_before
+                                        && consumed_x.abs() > SCROLL_DELTA_EPS
+                                    {
+                                        rem_dx
+                                    } else {
+                                        consumed_x
+                                    };
+                                    let absorb_y: f32 = if stop_prop
+                                        && can_y_before
+                                        && consumed_y.abs() > SCROLL_DELTA_EPS
+                                    {
+                                        rem_dy
+                                    } else {
+                                        consumed_y
+                                    };
                                     let step_moved: bool = consumed_x.abs() > SCROLL_DELTA_EPS
                                         || consumed_y.abs() > SCROLL_DELTA_EPS;
                                     if step_moved
@@ -5859,36 +5886,29 @@ impl App {
                                                             .get_scroll_offset()
                                                             .get_y(),
                                                     ),
-                                                    consumed_x,
+                                                    absorb_x,
                                                     0.0,
                                                 ))
                                             } else {
                                                 None
                                             };
-                                        let virt_y: Option<(f32, f32, f32)> =
-                                            if consumed_y.abs() > SCROLL_DELTA_EPS {
-                                                Some((
-                                                    next_y,
-                                                    metrics.get_total_virtual_h(),
-                                                    consumed_y,
-                                                ))
-                                            } else {
-                                                None
-                                            };
+                                        let virt_y: Option<(f32, f32, f32)> = if consumed_y.abs()
+                                            > SCROLL_DELTA_EPS
+                                        {
+                                            Some((next_y, metrics.get_total_virtual_h(), absorb_y))
+                                        } else {
+                                            None
+                                        };
                                         ScrollStepOutcome {
                                             std_update: std_x,
                                             virtual_update: virt_y,
                                             has_next_parent: has_parent,
                                             next_parent_id: next_pid,
-                                            blocks_scroll: blocks,
+                                            blocks_scroll: is_overlay_barrier,
                                         }
                                     } else {
                                         let upd: Option<(Point, f32, f32)> = if step_moved {
-                                            Some((
-                                                Point::new(next_x, next_y),
-                                                consumed_x,
-                                                consumed_y,
-                                            ))
+                                            Some((Point::new(next_x, next_y), absorb_x, absorb_y))
                                         } else {
                                             None
                                         };
@@ -5897,10 +5917,12 @@ impl App {
                                             virtual_update: None,
                                             has_next_parent: has_parent,
                                             next_parent_id: next_pid,
-                                            blocks_scroll: blocks,
+                                            blocks_scroll: is_overlay_barrier,
                                         }
                                     }
                                 } else {
+                                    let blocks: bool =
+                                        node_blocks_scroll_chaining(node, metrics, rem_dx, rem_dy);
                                     if blocks
                                         && let Some(h) = node.get_handlers().handler_for(
                                             &UiEventKind::Scroll(Point::new(rem_dx, rem_dy)),

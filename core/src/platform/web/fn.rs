@@ -23,16 +23,98 @@ pub fn web_system_theme() -> ThemeMode {
     }
 }
 
-/// Queries the browser's `window.devicePixelRatio`.
+/// Queries the browser's `window.devicePixelRatio`, clamped to `[1.0, 4.5]` so mobile/web canvases never downscale below 1x physical pixels.
 ///
 /// # Returns
 ///
-/// - `f32` - Device pixel ratio clamped to at least `0.5`.
+/// - `f32` - Device pixel ratio clamped to `[1.0, 4.5]`.
 #[must_use]
 pub fn web_device_pixel_ratio() -> f32 {
     window()
-        .map(|w: Window| (w.device_pixel_ratio() as f32).max(0.5))
+        .map(|w: Window| {
+            let raw: f64 = w.device_pixel_ratio();
+            if raw.is_finite() && raw > 0.0 {
+                (raw as f32).clamp(1.0, 4.5)
+            } else {
+                1.0
+            }
+        })
         .unwrap_or(1.0)
+}
+
+/// Opens an external HTTP(S) URL in a new browser tab with `noopener,noreferrer`.
+///
+/// # Arguments
+///
+/// - `&str` - Validated `http://` or `https://` URL string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `window.open` succeeded without error.
+#[must_use]
+pub(crate) fn web_open_external_url(url: &str) -> bool {
+    let Some(win) = window() else {
+        return false;
+    };
+    win.open_with_url_and_target_and_features(url, WEB_OPEN_TARGET_BLANK, WEB_OPEN_FEATURES_SAFE)
+        .is_ok()
+}
+
+/// Queries the browser's live CSS viewport `(width, height)` preferring `visualViewport` and `documentElement.clientWidth/Height` before `innerWidth/Height`.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window.
+/// - `&Document` - Active browser document.
+/// - `f64` - Fallback logical width.
+/// - `f64` - Fallback logical height.
+///
+/// # Returns
+///
+/// - `(f64, f64)` - Live CSS viewport `(width, height)` in CSS pixels.
+#[must_use]
+fn web_query_viewport_css_size(
+    win: &Window,
+    doc: &Document,
+    fallback_w: f64,
+    fallback_h: f64,
+) -> (f64, f64) {
+    if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
+        && !vv.is_null()
+        && !vv.is_undefined()
+    {
+        let vw: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_WIDTH))
+            .ok()
+            .and_then(|v: JsValue| v.as_f64())
+            .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+        let vh: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_HEIGHT))
+            .ok()
+            .and_then(|v: JsValue| v.as_f64())
+            .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+        if let (Some(w), Some(h)) = (vw, vh) {
+            return (w, h);
+        }
+    }
+    if let Some(root) = doc.document_element() {
+        let cw: f64 = f64::from(root.client_width());
+        let ch: f64 = f64::from(root.client_height());
+        if cw >= 64.0 && ch >= 64.0 {
+            return (cw, ch);
+        }
+    }
+    let w: f64 = win
+        .inner_width()
+        .ok()
+        .and_then(|v: JsValue| v.as_f64())
+        .filter(|v: &f64| v.is_finite() && *v >= 64.0)
+        .unwrap_or(fallback_w.max(64.0));
+    let h: f64 = win
+        .inner_height()
+        .ok()
+        .and_then(|v: JsValue| v.as_f64())
+        .filter(|v: &f64| v.is_finite() && *v >= 64.0)
+        .unwrap_or(fallback_h.max(64.0));
+    (w, h)
 }
 
 /// Writes `text` to the browser's `navigator.clipboard` API when available.
@@ -229,7 +311,9 @@ pub fn web_disconnect_resize_observer(observer: &Object) {
     }
 }
 
-/// Builds the low-latency WebGL2 context options dictionary (`alpha: false`, `desynchronized: true`, `powerPreference: "high-performance"`).
+/// Builds the WebGL2 context options dictionary (`alpha: false`, `desynchronized: false`, `preserveDrawingBuffer: false`, `powerPreference: "high-performance"`).
+///
+/// Keeps `desynchronized: false` to prevent tile tearing and blocky mosaic artifacts on mobile Safari and Android Chrome.
 ///
 /// # Returns
 ///
@@ -255,7 +339,7 @@ fn web_gl2_context_options() -> Object {
     let _: Result<bool, JsValue> = Reflect::set(
         opts.as_ref(),
         &JsValue::from_str(WEB_GL_OPT_DESYNCHRONIZED),
-        &JsValue::from_bool(true),
+        &JsValue::from_bool(false),
     );
     let _: Result<bool, JsValue> = Reflect::set(
         opts.as_ref(),
@@ -270,7 +354,22 @@ fn web_gl2_context_options() -> Object {
     opts
 }
 
-/// Initializes a fullscreen triangle `WebGlProgram` and resident RGBA8 texture handle on `gl`.
+/// Applies canonical RGBA8 WebGL2 pixel unpack state (`UNPACK_ALIGNMENT = 4`, no flip-Y, no premultiply, no colorspace conversion).
+///
+/// # Arguments
+///
+/// - `&WebGl2RenderingContext` - Active WebGL2 context.
+fn web_configure_gl2_unpack_state(gl: &WebGl2RenderingContext) {
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ALIGNMENT, 4);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_FLIP_Y_WEBGL, 0);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    gl.pixel_storei(
+        WebGl2RenderingContext::UNPACK_COLORSPACE_CONVERSION_WEBGL,
+        WebGl2RenderingContext::NONE as i32,
+    );
+}
+
+/// Initializes a `highp` fullscreen triangle `WebGlProgram`, resident RGBA8 texture handle, and `u_view` uniform location on `gl`.
 ///
 /// # Arguments
 ///
@@ -278,25 +377,15 @@ fn web_gl2_context_options() -> Object {
 ///
 /// # Returns
 ///
-/// - `(Option<WebGlProgram>, Option<JsValue>)` - Compiled blit program and allocated WebGL2 texture object.
-fn web_init_gl2_blit_pipeline(
-    gl: &WebGl2RenderingContext,
-) -> (Option<WebGlProgram>, Option<JsValue>) {
-    let Some(vs): Option<WebGlShader> = gl.create_shader(WebGl2RenderingContext::VERTEX_SHADER)
-    else {
-        return (None, None);
-    };
+/// - `Option<WebGl2BlitPipeline>` - Compiled blit program, allocated WebGL2 texture object, and `u_view` uniform location.
+fn web_init_gl2_blit_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2BlitPipeline> {
+    let vs: WebGlShader = gl.create_shader(WebGl2RenderingContext::VERTEX_SHADER)?;
     gl.shader_source(&vs, WEB_GL2_BLIT_VERT_SHADER);
     gl.compile_shader(&vs);
-    let Some(fs): Option<WebGlShader> = gl.create_shader(WebGl2RenderingContext::FRAGMENT_SHADER)
-    else {
-        return (None, None);
-    };
+    let fs: WebGlShader = gl.create_shader(WebGl2RenderingContext::FRAGMENT_SHADER)?;
     gl.shader_source(&fs, WEB_GL2_BLIT_FRAG_SHADER);
     gl.compile_shader(&fs);
-    let Some(prog): Option<WebGlProgram> = gl.create_program() else {
-        return (None, None);
-    };
+    let prog: WebGlProgram = gl.create_program()?;
     gl.attach_shader(&prog, &vs);
     gl.attach_shader(&prog, &fs);
     gl.link_program(&prog);
@@ -304,6 +393,9 @@ fn web_init_gl2_blit_pipeline(
     if let Some(loc) = gl.get_uniform_location(&prog, WEB_GL2_UNIFORM_TEX) {
         gl.uniform1i(Some(&loc), 0);
     }
+    let view_loc: Option<WebGlUniformLocation> =
+        gl.get_uniform_location(&prog, WEB_GL2_UNIFORM_VIEW);
+    web_configure_gl2_unpack_state(gl);
     let texture: Option<JsValue> =
         Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_CREATE_TEXTURE))
             .ok()
@@ -320,19 +412,19 @@ fn web_init_gl2_blit_pipeline(
         if let Ok(param_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_TEX_PARAMETERI))
             && let Ok(param_fn) = param_val.dyn_into::<Function>()
         {
-            let nearest: JsValue = JsValue::from_f64(WebGl2RenderingContext::NEAREST as f64);
+            let linear: JsValue = JsValue::from_f64(WebGl2RenderingContext::LINEAR as f64);
             let clamp: JsValue = JsValue::from_f64(WebGl2RenderingContext::CLAMP_TO_EDGE as f64);
             drop(param_fn.call3(
                 gl.as_ref(),
                 &target,
                 &JsValue::from_f64(WebGl2RenderingContext::TEXTURE_MIN_FILTER as f64),
-                &nearest,
+                &linear,
             ));
             drop(param_fn.call3(
                 gl.as_ref(),
                 &target,
                 &JsValue::from_f64(WebGl2RenderingContext::TEXTURE_MAG_FILTER as f64),
-                &nearest,
+                &linear,
             ));
             drop(param_fn.call3(
                 gl.as_ref(),
@@ -348,7 +440,11 @@ fn web_init_gl2_blit_pipeline(
             ));
         }
     }
-    (Some(prog), texture)
+    Some(WebGl2BlitPipeline {
+        program: prog,
+        texture,
+        view_loc,
+    })
 }
 
 /// Invokes a zero-argument DOM method that may return a JS `Promise`, swallowing rejections so browser consoles stay clean.
@@ -393,12 +489,13 @@ pub fn web_set_fullscreen(enabled: bool) {
     }
 }
 
-/// Creates and attaches an `HTMLCanvasElement`, preferring WebGPU / WebGL2 hardware contexts and locking `"2d"` only if GPU contexts fail or `RenderMode::Software` is explicitly requested.
+/// Creates or reuses the mounted `HTMLCanvasElement`, preferring WebGPU / WebGL2 hardware contexts and locking `"2d"` only if GPU contexts fail or `RenderMode::Software` is explicitly requested.
 ///
 /// # Arguments
 ///
 /// - `&WindowConfig` - Declarative window configuration.
 /// - `f32` - Browser device pixel ratio.
+/// - `bool` - `true` when an existing DOM `<canvas>` may be reused to prevent duplicate stacked canvases.
 ///
 /// # Returns
 ///
@@ -406,6 +503,7 @@ pub fn web_set_fullscreen(enabled: bool) {
 pub(crate) fn web_create_canvas(
     config: &WindowConfig,
     dpr: f32,
+    reuse_existing: bool,
 ) -> Result<WebCanvasSurface, PlatformError> {
     let win: Window = window()
         .ok_or_else(|| PlatformError::InitializationFailed(ERR_WEB_WINDOW_MISSING.to_string()))?;
@@ -413,26 +511,35 @@ pub(crate) fn web_create_canvas(
         .document()
         .ok_or_else(|| PlatformError::InitializationFailed(ERR_WEB_WINDOW_MISSING.to_string()))?;
     doc.set_title(config.get_title());
-    let el: Element = doc.create_element(WEB_CANVAS_TAG).map_err(|_: JsValue| {
-        PlatformError::InitializationFailed(ERR_WEB_CANVAS_CREATE.to_string())
-    })?;
-    let canvas: HtmlCanvasElement = el.dyn_into::<HtmlCanvasElement>().map_err(|_: Element| {
-        PlatformError::InitializationFailed(ERR_WEB_CANVAS_CREATE.to_string())
-    })?;
-    let win_w: f64 = win
-        .inner_width()
-        .ok()
-        .and_then(|v: JsValue| v.as_f64())
-        .filter(|w: &f64| *w >= 320.0)
-        .unwrap_or_else(|| config.get_width() as f64);
-    let win_h: f64 = win
-        .inner_height()
-        .ok()
-        .and_then(|v: JsValue| v.as_f64())
-        .filter(|h: &f64| *h >= 320.0)
-        .unwrap_or_else(|| config.get_height() as f64);
-    let phys_w: u32 = (win_w * (dpr as f64)).round().max(1.0) as u32;
-    let phys_h: u32 = (win_h * (dpr as f64)).round().max(1.0) as u32;
+    let mut existing_canvas: Option<HtmlCanvasElement> = None;
+    if reuse_existing
+        && let Ok(Some(found)) = doc.query_selector(WEB_CANVAS_TAG)
+        && let Ok(existing) = found.dyn_into::<HtmlCanvasElement>()
+    {
+        existing_canvas = Some(existing);
+    }
+    let (canvas, needs_append): (HtmlCanvasElement, bool) = match existing_canvas {
+        Some(existing) => (existing, false),
+        None => {
+            let el: Element = doc.create_element(WEB_CANVAS_TAG).map_err(|_: JsValue| {
+                PlatformError::InitializationFailed(ERR_WEB_CANVAS_CREATE.to_string())
+            })?;
+            let created: HtmlCanvasElement =
+                el.dyn_into::<HtmlCanvasElement>().map_err(|_: Element| {
+                    PlatformError::InitializationFailed(ERR_WEB_CANVAS_CREATE.to_string())
+                })?;
+            (created, true)
+        }
+    };
+    let (win_w, win_h): (f64, f64) = web_query_viewport_css_size(
+        &win,
+        &doc,
+        config.get_width() as f64,
+        config.get_height() as f64,
+    );
+    let safe_dpr: f64 = f64::from(dpr.clamp(1.0, 4.5));
+    let phys_w: u32 = (win_w * safe_dpr).round().max(1.0) as u32;
+    let phys_h: u32 = (win_h * safe_dpr).round().max(1.0) as u32;
     canvas.set_width(phys_w);
     canvas.set_height(phys_h);
     let css_style: String =
@@ -441,7 +548,9 @@ pub(crate) fn web_create_canvas(
     drop(canvas.set_attribute(WEB_ATTR_TABINDEX, WEB_ATTR_TABINDEX_ZERO));
     if let Some(body) = doc.body() {
         drop(body.set_attribute(WEB_ATTR_STYLE, WEB_BODY_STYLE));
-        drop(body.append_child(&canvas));
+        if needs_append {
+            drop(body.append_child(&canvas));
+        }
     }
     let render_mode: RenderMode = config.get_render().get_mode();
     if render_mode == RenderMode::Hardware
@@ -455,6 +564,7 @@ pub(crate) fn web_create_canvas(
             gl2: None,
             gl2_program: None,
             gl2_texture: None,
+            gl2_view_loc: None,
             ctx2d: None,
         });
     }
@@ -464,8 +574,15 @@ pub(crate) fn web_create_canvas(
             canvas.get_context_with_context_options(WEB_CONTEXT_WEBGL2, gl_opts.as_ref())
             && let Ok(gl2) = raw_gl.dyn_into::<WebGl2RenderingContext>()
         {
-            let (gl2_program, gl2_texture): (Option<WebGlProgram>, Option<JsValue>) =
-                web_init_gl2_blit_pipeline(&gl2);
+            let pipeline: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl2);
+            let (gl2_program, gl2_texture, gl2_view_loc): (
+                Option<WebGlProgram>,
+                Option<JsValue>,
+                Option<WebGlUniformLocation>,
+            ) = match pipeline {
+                Some(p) => (Some(p.program), p.texture, p.view_loc),
+                None => (None, None, None),
+            };
             return Ok(WebCanvasSurface {
                 canvas,
                 context_kind: WebCanvasContextKind::WebGl2,
@@ -473,6 +590,7 @@ pub(crate) fn web_create_canvas(
                 gl2: Some(gl2),
                 gl2_program,
                 gl2_texture,
+                gl2_view_loc,
                 ctx2d: None,
             });
         }
@@ -491,6 +609,7 @@ pub(crate) fn web_create_canvas(
         gl2: None,
         gl2_program: None,
         gl2_texture: None,
+        gl2_view_loc: None,
         ctx2d: Some(ctx2d),
     })
 }
@@ -529,39 +648,68 @@ fn web_pack_rgba_subrect(
     out
 }
 
-/// Uploads full or dirty sub-rectangle RGBA8 pixels to WebGL2 (`texImage2D` / `texSubImage2D`) and draws a fullscreen triangle.
+/// Uploads full or dirty sub-rectangle RGBA8 pixels directly from WASM linear memory (zero-copy `Uint8Array::view` + WebGL2 `UNPACK_ROW_LENGTH` / `UNPACK_SKIP_*`) and draws a bit-exact `highp` fullscreen triangle.
 ///
 /// # Arguments
 ///
-/// - `&WebGl2RenderingContext` - Active WebGL2 context.
-/// - `&WebGlProgram` - Compiled fullscreen blit program.
-/// - `&JsValue` - Resident WebGL2 texture object.
-/// - `&mut u32` - Cached texture width in pixels.
-/// - `&mut u32` - Cached texture height in pixels.
+/// - `&mut WebWindowRecord` - Browser window record holding the WebGL2 context, program, resident texture, and canvas.
 /// - `&Framebuffer` - Source RGBA8 framebuffer.
 /// - `DamageRegion` - Damaged physical pixel region.
 ///
 /// # Returns
 ///
-/// - `Result<(), PlatformError>` - Presentation status.
+/// - `Result<bool, PlatformError>` - `Ok(true)` when presented via WebGL2; `Ok(false)` when no WebGL2 pipeline is bound.
 pub(crate) fn web_present_gl2_region(
-    gl: &WebGl2RenderingContext,
-    program: &WebGlProgram,
-    texture: &JsValue,
-    tex_w: &mut u32,
-    tex_h: &mut u32,
+    rec: &mut WebWindowRecord,
     framebuffer: &Framebuffer,
     damage: DamageRegion,
-) -> Result<(), PlatformError> {
+) -> Result<bool, PlatformError> {
+    let WebWindowRecord {
+        canvas,
+        gl2,
+        gl2_program,
+        gl2_texture,
+        gl2_view_loc,
+        gl2_tex_width,
+        gl2_tex_height,
+        ..
+    } = rec;
+    let (Some(gl), Some(program), Some(texture)) =
+        (gl2.as_ref(), gl2_program.as_ref(), gl2_texture.as_ref())
+    else {
+        return Ok(false);
+    };
     let fb_w: u32 = framebuffer.get_width();
     let fb_h: u32 = framebuffer.get_height();
-    let Some(rect) = damage.resolve(fb_w, fb_h) else {
-        return Ok(());
-    };
-    let target: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
-    let rgba: JsValue = JsValue::from_f64(WebGl2RenderingContext::RGBA as f64);
-    let u8_ty: JsValue = JsValue::from_f64(WebGl2RenderingContext::UNSIGNED_BYTE as f64);
-    let zero: JsValue = JsValue::from_f64(0.0);
+    if fb_w == 0 || fb_h == 0 {
+        return Ok(true);
+    }
+    let pixels: &[u8] = framebuffer.get_pixels().as_slice();
+    let required_bytes: usize = (fb_w as usize)
+        .saturating_mul(fb_h as usize)
+        .saturating_mul(4);
+    if pixels.len() < required_bytes {
+        return Err(PlatformError::SurfaceError(
+            ERR_WEB_PRESENT_FAILED.to_string(),
+        ));
+    }
+    let mut drawing_resized: bool =
+        gl.drawing_buffer_width() != (fb_w as i32) || gl.drawing_buffer_height() != (fb_h as i32);
+    if drawing_resized && let Some(el) = canvas.as_ref() {
+        if el.width() != fb_w {
+            el.set_width(fb_w);
+        }
+        if el.height() != fb_h {
+            el.set_height(fb_h);
+        }
+        drawing_resized = true;
+    }
+    let tex_dims_changed: bool = *gl2_tex_width != fb_w || *gl2_tex_height != fb_h;
+    let resolved_rect: Option<Rect> = damage.resolve(fb_w, fb_h);
+    if resolved_rect.is_none() && !drawing_resized && !tex_dims_changed {
+        return Ok(true);
+    }
+    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
     if let Ok(active_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_ACTIVE_TEXTURE))
         && let Ok(active_fn) = active_val.dyn_into::<Function>()
     {
@@ -573,35 +721,32 @@ pub(crate) fn web_present_gl2_region(
     if let Ok(bind_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_BIND_TEXTURE))
         && let Ok(bind_fn) = bind_val.dyn_into::<Function>()
     {
-        drop(bind_fn.call2(gl.as_ref(), &target, texture));
+        drop(bind_fn.call2(gl.as_ref(), &target_val, texture));
     }
-    let needs_full_upload: bool = damage.get_full_damage() || *tex_w != fb_w || *tex_h != fb_h;
+    web_configure_gl2_unpack_state(gl);
+    let surface_dirty: bool = drawing_resized || tex_dims_changed;
+    let needs_full_upload: bool = damage.get_full_damage() || surface_dirty;
     if needs_full_upload {
-        let clamped: Clamped<&[u8]> = Clamped(framebuffer.get_pixels().as_slice());
-        let img: ImageData = ImageData::new_with_u8_clamped_array_and_sh(clamped, fb_w, fb_h)
-            .map_err(|_: JsValue| {
-                PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
-            })?;
-        if let Ok(tex_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_TEX_IMAGE_2D))
-            && let Ok(tex_fn) = tex_val.dyn_into::<Function>()
-        {
-            let _: JsValue = tex_fn
-                .call6(
-                    gl.as_ref(),
-                    &target,
-                    &zero,
-                    &rgba,
-                    &rgba,
-                    &u8_ty,
-                    img.as_ref(),
-                )
-                .map_err(|_: JsValue| {
-                    PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
-                })?;
-        }
-        *tex_w = fb_w;
-        *tex_h = fb_h;
-    } else {
+        gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
+        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
+        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
+        // SAFETY: `pixels` stays valid and immovable in WASM linear memory for the synchronous WebGL2 upload call.
+        let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
+        gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
+            WebGl2RenderingContext::TEXTURE_2D,
+            0,
+            WebGl2RenderingContext::RGBA8 as i32,
+            fb_w as i32,
+            fb_h as i32,
+            0,
+            WebGl2RenderingContext::RGBA,
+            WebGl2RenderingContext::UNSIGNED_BYTE,
+            Some(view.as_ref()),
+        )
+        .map_err(|_: JsValue| PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string()))?;
+        *gl2_tex_width = fb_w;
+        *gl2_tex_height = fb_h;
+    } else if let Some(rect) = resolved_rect {
         let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(fb_w);
         let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(fb_h);
         let x1: u32 = (rect.right().ceil().max(0.0) as u32).min(fb_w);
@@ -609,37 +754,40 @@ pub(crate) fn web_present_gl2_region(
         if x1 > x0 && y1 > y0 {
             let rw: u32 = x1 - x0;
             let rh: u32 = y1 - y0;
-            let sub: Vec<u8> = web_pack_rgba_subrect(framebuffer, x0, y0, rw, rh);
-            let clamped: Clamped<&[u8]> = Clamped(sub.as_slice());
-            let img: ImageData = ImageData::new_with_u8_clamped_array_and_sh(clamped, rw, rh)
-                .map_err(|_: JsValue| {
-                    PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
-                })?;
-            if let Ok(sub_val) =
-                Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_TEX_SUB_IMAGE_2D))
-                && let Ok(sub_fn) = sub_val.dyn_into::<Function>()
-            {
-                let _: JsValue = sub_fn
-                    .call7(
-                        gl.as_ref(),
-                        &target,
-                        &zero,
-                        &JsValue::from_f64(x0 as f64),
-                        &JsValue::from_f64(y0 as f64),
-                        &rgba,
-                        &u8_ty,
-                        img.as_ref(),
-                    )
-                    .map_err(|_: JsValue| {
-                        PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
-                    })?;
-            }
+            gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, fb_w as i32);
+            gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, x0 as i32);
+            gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, y0 as i32);
+            // SAFETY: `pixels` stays valid and immovable in WASM linear memory for the synchronous WebGL2 upload call.
+            let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
+            let upload_res: Result<(), JsValue> = gl
+                .tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_array_buffer_view(
+                    WebGl2RenderingContext::TEXTURE_2D,
+                    0,
+                    x0 as i32,
+                    y0 as i32,
+                    rw as i32,
+                    rh as i32,
+                    WebGl2RenderingContext::RGBA,
+                    WebGl2RenderingContext::UNSIGNED_BYTE,
+                    Some(view.as_ref()),
+                );
+            gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
+            gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
+            gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
+            upload_res.map_err(|_: JsValue| {
+                PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
+            })?;
         }
     }
-    gl.viewport(0, 0, fb_w as i32, fb_h as i32);
+    let draw_w: i32 = gl.drawing_buffer_width().max(1);
+    let draw_h: i32 = gl.drawing_buffer_height().max(1);
+    gl.viewport(0, 0, draw_w, draw_h);
     gl.use_program(Some(program));
+    if let Some(loc) = gl2_view_loc.as_ref() {
+        gl.uniform2f(Some(loc), draw_w as f32, draw_h as f32);
+    }
     gl.draw_arrays(WebGl2RenderingContext::TRIANGLES, 0, 3);
-    Ok(())
+    Ok(true)
 }
 
 /// Blits only the damaged physical rectangle of an RGBA8 `Framebuffer` onto a browser `CanvasRenderingContext2d`.

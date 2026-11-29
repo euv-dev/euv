@@ -1057,3 +1057,50 @@ fn with_current_context_bind_children_scope_cleanup_and_keyed_reconciliation_wor
     assert_ne!(reordered_keyed[2], initial_keyed[1]);
     assert_eq!(keyed_drops.get(), 1);
 }
+
+#[test]
+fn open_external_url_validates_scheme_and_dispatches_bridge() {
+    static LAST_CALL: Mutex<Option<(String, String, String)>> = Mutex::new(None);
+    fn capture_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
+        if let Ok(mut guard) = LAST_CALL.lock() {
+            *guard = Some((kind.to_string(), arg1.to_string(), arg2.to_string()));
+        }
+        kind == NATIVE_ACTION_OPEN_URL
+    }
+    assert!(is_valid_external_url("https://github.com/euv-dev/euv"));
+    assert!(is_valid_external_url("http://localhost:8080/docs?v=1#top"));
+    assert!(!is_valid_external_url(""));
+    assert!(!is_valid_external_url("   "));
+    assert!(!is_valid_external_url("javascript:alert(1)"));
+    assert!(!is_valid_external_url("file:///etc/passwd"));
+    assert!(!is_valid_external_url("https://"));
+    assert!(!is_valid_external_url("https:///only-path"));
+    assert!(!is_valid_external_url("https://github.com/euv\nnewline"));
+    assert!(!is_valid_external_url("https://github.com/has space"));
+    if let Ok(mut guard) = LAST_CALL.lock() {
+        *guard = None;
+    }
+    register_native_action_bridge(capture_bridge);
+    assert!(!open_external_url("javascript:alert(1)"));
+    assert!(!open_external_url(""));
+    assert!(!open_external_url("https://example.com/\r\nbad"));
+    let invalid_captured: Option<(String, String, String)> = LAST_CALL
+        .lock()
+        .ok()
+        .and_then(|g: MutexGuard<'_, Option<(String, String, String)>>| g.clone());
+    assert!(invalid_captured.is_none());
+    assert!(open_external_url("  https://github.com/euv-dev/euv  "));
+    let captured: Option<(String, String, String)> = LAST_CALL
+        .lock()
+        .ok()
+        .and_then(|g: MutexGuard<'_, Option<(String, String, String)>>| g.clone());
+    assert_eq!(
+        captured,
+        Some((
+            NATIVE_ACTION_OPEN_URL.to_string(),
+            "https://github.com/euv-dev/euv".to_string(),
+            String::new(),
+        ))
+    );
+    EXTERNAL_NATIVE_ACTION_BRIDGE.store(null_mut(), Ordering::Release);
+}

@@ -630,6 +630,14 @@ pub fn euv_web_boot() {
     drop(
         win.add_event_listener_with_callback(WEB_EVENT_RESIZE, on_resize.as_ref().unchecked_ref()),
     );
+    if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
+        && let Ok(vv_target) = vv.dyn_into::<EventTarget>()
+    {
+        drop(vv_target.add_event_listener_with_callback(
+            WEB_EVENT_RESIZE,
+            on_resize.as_ref().unchecked_ref(),
+        ));
+    }
     on_resize.forget();
     let win_ro: Window = win.clone();
     let canvas_ro: HtmlCanvasElement = canvas.clone();
@@ -1087,24 +1095,37 @@ fn web_pointer_from_dom(ev: &web_sys::PointerEvent, force_pressed: Option<bool>)
     )
 }
 
-/// Enqueues a browser pointer move into the active WebAssembly runtime without synchronous full-frame rasterization.
+/// Enqueues a browser pointer move into the active WebAssembly runtime without forcing redundant repaints on no-op hover movement.
 ///
 /// # Arguments
 ///
 /// - `PointerEvent` - Normalized pointer move event.
 #[cfg(target_arch = "wasm32")]
 fn web_queue_pointer_move_event(ptr: PointerEvent) {
-    let mut queued: bool = false;
+    let mut needs_redraw: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
+            let rev_before: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
+            let cursor_before: CursorIcon = app.get_last_cursor();
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr));
-            queued = true;
+            let rev_after: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
+            let cursor_after: CursorIcon = app.get_last_cursor();
+            let active_drag: bool =
+                ptr.get_pressure() > 0.0 || ptr.get_device() != PointerDevice::Mouse;
+            let has_anim: bool = app
+                .get_scene()
+                .with_read(SceneTree::has_active_transitions, false);
+            needs_redraw = rev_after != rev_before
+                || cursor_after != cursor_before
+                || active_drag
+                || has_anim
+                || is_frame_needed();
         }
     });
-    if queued {
+    if needs_redraw {
         web_mark_needs_frame();
     }
 }
@@ -1354,12 +1375,12 @@ fn web_attach_ime_proxy(doc: &Document) {
     });
 }
 
-/// Handles `euv` native action requests in the browser, focusing or blurring the hidden IME proxy input.
+/// Handles `euv` native action requests in the browser (fullscreen, external URL open, and hidden IME proxy focus).
 ///
 /// # Arguments
 ///
-/// - `&str` - Action category (e.g. `NATIVE_ACTION_IME`).
-/// - `&str` - Action subcommand (`"show"` or `"hide"`).
+/// - `&str` - Action category (e.g. `NATIVE_ACTION_FULLSCREEN`, `NATIVE_ACTION_OPEN_URL`, `NATIVE_ACTION_IME`).
+/// - `&str` - Action subcommand (`"show"` / `"hide"` / `"on"` / `"off"` or external URL).
 /// - `&str` - Secondary payload argument.
 ///
 /// # Returns
@@ -1377,6 +1398,21 @@ fn web_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
             return true;
         }
         return false;
+    }
+    if kind == NATIVE_ACTION_OPEN_URL {
+        if !is_valid_external_url(arg1) {
+            return false;
+        }
+        let Some(win) = window() else {
+            return false;
+        };
+        return win
+            .open_with_url_and_target_and_features(
+                arg1.trim(),
+                WEB_OPEN_TARGET_BLANK,
+                WEB_OPEN_FEATURES_SAFE,
+            )
+            .is_ok();
     }
     if kind != NATIVE_ACTION_IME {
         return false;
@@ -1434,6 +1470,58 @@ fn web_queue_key_up(key: &str, code_str: &str) {
     });
 }
 
+/// Reads the browser's live CSS viewport `(width, height)` preferring `visualViewport` and `documentElement.clientWidth/Height` before `innerWidth/Height`.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window.
+///
+/// # Returns
+///
+/// - `(f64, f64)` - Measured CSS viewport `(width, height)`.
+#[cfg(target_arch = "wasm32")]
+fn web_read_window_css_viewport(win: &Window) -> (f64, f64) {
+    if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
+        && !vv.is_null()
+        && !vv.is_undefined()
+    {
+        let vw: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_WIDTH))
+            .ok()
+            .and_then(|v: JsValue| v.as_f64())
+            .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+        let vh: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_HEIGHT))
+            .ok()
+            .and_then(|v: JsValue| v.as_f64())
+            .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+        if let (Some(w), Some(h)) = (vw, vh) {
+            return (w, h);
+        }
+    }
+    if let Some(root) = win
+        .document()
+        .and_then(|doc: Document| doc.document_element())
+    {
+        let cw: f64 = f64::from(root.client_width());
+        let ch: f64 = f64::from(root.client_height());
+        if cw >= 64.0 && ch >= 64.0 {
+            return (cw, ch);
+        }
+    }
+    let w: f64 = win
+        .inner_width()
+        .ok()
+        .and_then(|v: JsValue| v.as_f64())
+        .filter(|w: &f64| w.is_finite() && *w >= 64.0)
+        .unwrap_or(SHOWCASE_WINDOW_WIDTH as f64);
+    let h: f64 = win
+        .inner_height()
+        .ok()
+        .and_then(|v: JsValue| v.as_f64())
+        .filter(|h: &f64| h.is_finite() && *h >= 64.0)
+        .unwrap_or(SHOWCASE_WINDOW_HEIGHT as f64);
+    (w, h)
+}
+
 /// Queries browser `<canvas>` geometry and `devicePixelRatio` once before constructing `App` so Frame 1 renders directly at exact physical pixels.
 ///
 /// # Returns
@@ -1452,7 +1540,7 @@ fn web_query_initial_viewport() -> (f64, f64, f64, f64, f32) {
     };
     let dpr_raw: f64 = win.device_pixel_ratio();
     let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
-        dpr_raw.clamp(0.5, 4.5) as f32
+        dpr_raw.clamp(1.0, 4.5) as f32
     } else {
         1.0
     };
@@ -1470,21 +1558,12 @@ fn web_query_initial_viewport() -> (f64, f64, f64, f64, f32) {
         css_w = rect.width();
         css_h = rect.height();
     }
-    if css_w < 320.0 {
-        css_w = win
-            .inner_width()
-            .ok()
-            .and_then(|v: JsValue| v.as_f64())
-            .filter(|w: &f64| *w >= 320.0)
-            .unwrap_or(SHOWCASE_WINDOW_WIDTH as f64);
+    let (win_w, win_h): (f64, f64) = web_read_window_css_viewport(&win);
+    if !css_w.is_finite() || css_w < 64.0 {
+        css_w = win_w;
     }
-    if css_h < 320.0 {
-        css_h = win
-            .inner_height()
-            .ok()
-            .and_then(|v: JsValue| v.as_f64())
-            .filter(|h: &f64| *h >= 320.0)
-            .unwrap_or(SHOWCASE_WINDOW_HEIGHT as f64);
+    if !css_h.is_finite() || css_h < 64.0 {
+        css_h = win_h;
     }
     (left, top, css_w, css_h, dpr)
 }
@@ -1504,27 +1583,20 @@ fn web_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool
     let rect: DomRect = canvas.get_bounding_client_rect();
     let left: f64 = rect.left();
     let top: f64 = rect.top();
-    let css_w: f64 = if rect.width() >= 320.0 {
+    let (win_w, win_h): (f64, f64) = web_read_window_css_viewport(win);
+    let css_w: f64 = if rect.width().is_finite() && rect.width() >= 64.0 {
         rect.width()
     } else {
-        win.inner_width()
-            .ok()
-            .and_then(|v: JsValue| v.as_f64())
-            .filter(|w: &f64| *w >= 320.0)
-            .unwrap_or(SHOWCASE_WINDOW_WIDTH as f64)
+        win_w
     };
-    let css_h: f64 = if rect.height() >= 320.0 {
+    let css_h: f64 = if rect.height().is_finite() && rect.height() >= 64.0 {
         rect.height()
     } else {
-        win.inner_height()
-            .ok()
-            .and_then(|v: JsValue| v.as_f64())
-            .filter(|h: &f64| *h >= 320.0)
-            .unwrap_or(SHOWCASE_WINDOW_HEIGHT as f64)
+        win_h
     };
     let dpr_raw: f64 = win.device_pixel_ratio();
     let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
-        dpr_raw.clamp(0.5, 4.5) as f32
+        dpr_raw.clamp(1.0, 4.5) as f32
     } else {
         1.0
     };
@@ -1684,8 +1756,8 @@ pub fn euv_example_web_start() -> u64 {
         cell.set((left, top, css_w, css_h, dpr));
     });
     WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
-    let logical_w: u32 = css_w.round().max(320.0) as u32;
-    let logical_h: u32 = css_h.round().max(320.0) as u32;
+    let logical_w: u32 = css_w.round().max(64.0) as u32;
+    let logical_h: u32 = css_h.round().max(64.0) as u32;
     let phys_w: u32 = (css_w * f64::from(dpr)).round().max(1.0) as u32;
     let phys_h: u32 = (css_h * f64::from(dpr)).round().max(1.0) as u32;
     if let Some(win) = window()
@@ -2007,10 +2079,10 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
         let Some((app, _)) = borrow.as_mut() else {
             return 0;
         };
-        let w: u32 = width.max(320);
-        let h: u32 = height.max(320);
+        let w: u32 = width.max(64);
+        let h: u32 = height.max(64);
         let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
-            dpr.clamp(0.5, 4.5)
+            dpr.clamp(1.0, 4.5)
         } else {
             1.0
         };

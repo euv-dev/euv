@@ -124,10 +124,8 @@ pub(crate) fn node_blocks_scroll_chaining(
     if !metrics.get_is_scroll_box() {
         return true;
     }
-    let blocks_x: bool =
-        rem_dx.abs() > SCROLL_DELTA_EPS && metrics.get_max_x() > SCROLL_OVERFLOW_EPS;
-    let blocks_y: bool =
-        rem_dy.abs() > SCROLL_DELTA_EPS && metrics.get_max_y() > SCROLL_OVERFLOW_EPS;
+    let blocks_x: bool = axis_can_scroll(metrics.get_cur_x(), metrics.get_max_x(), rem_dx);
+    let blocks_y: bool = axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), rem_dy);
     blocks_x || blocks_y
 }
 

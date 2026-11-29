@@ -72,33 +72,26 @@ pub(crate) const WEB_GL_BIND_TEXTURE: &str = "bindTexture";
 /// WebGL2 `texParameteri` method name.
 pub(crate) const WEB_GL_TEX_PARAMETERI: &str = "texParameteri";
 
-/// WebGL2 `texImage2D` method name.
-pub(crate) const WEB_GL_TEX_IMAGE_2D: &str = "texImage2D";
+/// `window.visualViewport` property name.
+pub(crate) const WEB_PROP_VISUAL_VIEWPORT: &str = "visualViewport";
 
-/// WebGL2 `texSubImage2D` method name.
-pub(crate) const WEB_GL_TEX_SUB_IMAGE_2D: &str = "texSubImage2D";
+/// `VisualViewport.width` property name.
+pub(crate) const WEB_PROP_WIDTH: &str = "width";
 
-/// Fullscreen triangle vertex shader for WebGL2 GPU-composited framebuffer/dirty-rect presentation.
-pub(crate) const WEB_GL2_BLIT_VERT_SHADER: &str = "#version 300 es\n\
-out vec2 v_uv;\n\
-void main() {\n\
-    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n\
-    v_uv = vec2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);\n\
-    gl_Position = vec4(pos, 0.0, 1.0);\n\
-}\n";
+/// `VisualViewport.height` property name.
+pub(crate) const WEB_PROP_HEIGHT: &str = "height";
 
-/// Fullscreen triangle fragment shader sampling the uploaded RGBA8 WebGL2 texture.
-pub(crate) const WEB_GL2_BLIT_FRAG_SHADER: &str = "#version 300 es\n\
-precision mediump float;\n\
-in vec2 v_uv;\n\
-uniform sampler2D u_tex;\n\
-out vec4 out_color;\n\
-void main() {\n\
-    out_color = texture(u_tex, v_uv);\n\
-}\n";
+/// `window.open` target name opening external links in a new browser tab.
+pub(crate) const WEB_OPEN_TARGET_BLANK: &str = "_blank";
+
+/// `window.open` feature flags preventing reverse tabnabbing on external links.
+pub(crate) const WEB_OPEN_FEATURES_SAFE: &str = "noopener,noreferrer";
 
 /// Uniform name binding sampler unit 0 in `WEB_GL2_BLIT_FRAG_SHADER`.
 pub(crate) const WEB_GL2_UNIFORM_TEX: &str = "u_tex";
+
+/// Uniform name carrying the physical drawing-buffer size (`vec2`) in `WEB_GL2_BLIT_FRAG_SHADER`.
+pub(crate) const WEB_GL2_UNIFORM_VIEW: &str = "u_view";
 
 /// CSS pixel unit suffix stripped when parsing `getComputedStyle` inset strings.
 pub(crate) const WEB_CSS_PX_SUFFIX: &str = "px";
