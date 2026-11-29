@@ -1,0 +1,54 @@
+/// Default minimum inset in logical pixels between a bordered rounded parent card and a nested bordered child panel/table.
+pub const ANOMALY_DEFAULT_MIN_NESTED_INSET: f32 = 4.0;
+/// Default WCAG 2.1 hard error contrast floor ratio (`3.0:1`).
+pub const ANOMALY_DEFAULT_MIN_CONTRAST_ERROR: f32 = 3.0;
+/// Default tolerance in logical pixels for safe-area collision checks.
+pub const ANOMALY_DEFAULT_SAFE_AREA_TOLERANCE: f32 = 1.0;
+/// Default tolerance in logical pixels for unscrollable `Overflow::Hidden` clipping checks.
+pub const ANOMALY_DEFAULT_CLIP_OVERFLOW_TOLERANCE: f32 = 2.0;
+/// Default maximum allowed height delta in logical pixels among sibling toolbar controls.
+pub const ANOMALY_DEFAULT_MAX_CONTROL_HEIGHT_DELTA: f32 = 2.5;
+/// Default WCAG 2.1 AA normal-body text contrast warning threshold (`4.5:1`).
+pub const ANOMALY_DEFAULT_MIN_CONTRAST_NORMAL_TEXT: f32 = 4.5;
+/// Default tolerance in logical pixels for normal-flow sibling overlap checks.
+pub const ANOMALY_DEFAULT_SIBLING_OVERLAP_TOLERANCE: f32 = 1.0;
+/// Default tolerance in logical pixels for child protrusion beyond a bordered parent card.
+pub const ANOMALY_DEFAULT_EDGE_PROTRUSION_TOLERANCE: f32 = 1.0;
+
+pub(crate) const RULE_CODE_CONTRAST_FLOOR: &str = "contrast_floor";
+pub(crate) const RULE_CODE_SIBLING_OVERLAP: &str = "sibling_overlap";
+pub(crate) const RULE_CODE_EDGE_FLUSH_INSET: &str = "edge_flush_inset";
+pub(crate) const RULE_CODE_SAFE_AREA_COLLISION: &str = "safe_area_collision";
+pub(crate) const RULE_CODE_DISPLAY_LIST_Z_ORDER: &str = "display_list_z_order";
+pub(crate) const RULE_CODE_REACTIVE_RENDER_COHERENCY: &str = "reactive_render_coherency";
+pub(crate) const RULE_CODE_SCROLL_TRAP_WITHOUT_CHAINING: &str = "scroll_trap_without_chaining";
+pub(crate) const RULE_CODE_CLIPPED_OR_OVERFLOWING_CONTENT: &str = "clipped_or_overflowing_content";
+pub(crate) const RULE_CODE_SIBLING_CONTROL_HEIGHT_PARITY: &str = "sibling_control_height_parity";
+
+pub(crate) const CMD_LABEL_IMAGE: &str = "Image";
+pub(crate) const CMD_LABEL_CIRCLE: &str = "Circle";
+pub(crate) const CMD_LABEL_TRIANGLE: &str = "Triangle";
+pub(crate) const CMD_LABEL_SHARED_IMAGE: &str = "SharedImage";
+pub(crate) const CMD_LABEL_SPRITE_REGION: &str = "SpriteRegion";
+pub(crate) const CMD_LABEL_FILL_ROUNDED_RECT: &str = "FillRoundedRect";
+pub(crate) const CMD_LABEL_LINEAR_GRADIENT_RECT: &str = "LinearGradientRect";
+
+pub(crate) const SEVERITY_LABEL_ERROR: &str = "ERROR";
+pub(crate) const SEVERITY_LABEL_WARNING: &str = "WARNING";
+
+pub(crate) const ERR_NO_FRAMEBUFFER: &str =
+    "Reactive render coherency check requires an active software/readback RGBA framebuffer";
+
+pub(crate) const ANOMALY_MIN_PARENT_CARD_W: f32 = 48.0;
+pub(crate) const ANOMALY_MIN_PARENT_CARD_H: f32 = 32.0;
+pub(crate) const ANOMALY_MIN_CHILD_PANEL_W: f32 = 24.0;
+pub(crate) const ANOMALY_MIN_CHILD_PANEL_H: f32 = 16.0;
+pub(crate) const ANOMALY_MAX_PILL_CONTROL_H: f32 = 64.0;
+pub(crate) const ANOMALY_LARGE_TEXT_MIN_PX: f32 = 18.0;
+pub(crate) const ANOMALY_LARGE_BOLD_MIN_PX: f32 = 14.0;
+pub(crate) const ANOMALY_SCROLL_PROBE_DELTA: f32 = 120.0;
+pub(crate) const ANOMALY_SCROLL_MOVED_EPS: f32 = 0.5;
+pub(crate) const ANOMALY_OPAQUE_FILL_ALPHA: u8 = 180;
+pub(crate) const ANOMALY_Z_ORDER_OVERLAP_TOL: f32 = 2.0;
+pub(crate) const ANOMALY_FNV1A_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+pub(crate) const ANOMALY_FNV1A_PRIME: u64 = 0x00000100000001b3;
