@@ -1,6 +1,60 @@
 use super::*;
 
-/// Mutates text selectability flags in-place across a mounted subtree without tearing down `bind_children` or Mermaid canvases.
+/// Maps a segmented selector index (`0..=3`) to its corresponding `EuvCodeBlockSizeMode` variant.
+///
+/// # Arguments
+///
+/// - `usize` - Active size-mode selector index.
+///
+/// # Returns
+///
+/// - `EuvCodeBlockSizeMode` - Resolved sizing policy for `EuvCodeBlock`.
+fn resolve_code_block_size_mode(idx: usize) -> EuvCodeBlockSizeMode {
+    match idx {
+        1 => EuvCodeBlockSizeMode::AutoExpandHeight,
+        2 => EuvCodeBlockSizeMode::AutoExpandWidth,
+        3 => EuvCodeBlockSizeMode::Fixed,
+        _ => EuvCodeBlockSizeMode::AutoExpand,
+    }
+}
+
+/// Returns the human-readable description for a `EuvCodeBlockSizeMode` selector index.
+///
+/// # Arguments
+///
+/// - `usize` - Active size-mode selector index.
+///
+/// # Returns
+///
+/// - `&'static str` - Concise explanation of the selected sizing mode.
+fn size_mode_description(idx: usize) -> &'static str {
+    match idx {
+        1 => MD_SIZE_DESC_AUTO_H,
+        2 => MD_SIZE_DESC_AUTO_W,
+        3 => MD_SIZE_DESC_FIXED,
+        _ => MD_SIZE_DESC_AUTO,
+    }
+}
+
+/// Returns the canonical variant label for a `EuvCodeBlockSizeMode` selector index.
+///
+/// # Arguments
+///
+/// - `usize` - Active size-mode selector index.
+///
+/// # Returns
+///
+/// - `&'static str` - Enum variant display label.
+fn size_mode_label(idx: usize) -> &'static str {
+    match idx {
+        1 => MD_SIZE_MODE_AUTO_H,
+        2 => MD_SIZE_MODE_AUTO_W,
+        3 => MD_SIZE_MODE_FIXED,
+        _ => MD_SIZE_MODE_AUTO,
+    }
+}
+
+/// Mutates text selectability flags in-place across a mounted subtree without tearing down `bind_children` or mounted canvases.
 ///
 /// # Arguments
 ///
@@ -48,7 +102,7 @@ pub(crate) fn apply_subtree_selectable_in_place(
     }
 }
 
-/// Mounts the Markdown & Code Studio page showcasing exact VS Code `Eva Light Bold` / `Eva Dark Bold` `EuvCodeBlock` and the complete native GFM Markdown component suite.
+/// Mounts the dedicated Markdown & Code Studio page showcasing GFM prose, alerts, math, footnotes, no-ellipsis fullscreen tables, and Eva Bold `EuvCodeBlock` with interactive `EuvCodeBlockSizeMode` switching.
 ///
 /// # Arguments
 ///
@@ -59,11 +113,10 @@ pub(crate) fn apply_subtree_selectable_in_place(
 ///
 /// - `NodeId` - Mounted Markdown & Code Studio page handle.
 pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
     let st_toggle: ShowcaseState = state.clone();
     let theme_mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let lang_tab: Signal<usize> = state.get_markdown_lang_tab();
+    let size_mode_sig: Signal<usize> = Signal::new(0);
     let selectable_sig: Signal<bool> = state.get_markdown_selectable();
     let copy_log: Signal<String> = state.get_markdown_copy_log();
     let link_log: Signal<String> = state.get_markdown_link_log();
@@ -79,6 +132,43 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             ThemeMode::Light => MD_THEME_DESC_LIGHT.to_string(),
             ThemeMode::Dark => MD_THEME_DESC_DARK.to_string(),
         }
+    };
+    let theme_desc_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let live_eva: CodeThemePalette = CodeThemePalette::resolve(live.get_mode());
+        Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(12.0)
+            .font_family(FontFamily::Monospace)
+            .font_weight(FontWeight::SemiBold)
+            .color(live_eva.get_keyword())
+    };
+    let mode_label_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(12.0)
+            .font_weight(FontWeight::SemiBold)
+            .color(live.get_palette().get_foreground())
+    };
+    let mode_desc_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(12.0)
+            .color(live.get_palette().get_muted_foreground())
+    };
+    let telemetry_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(12.0)
+            .font_family(FontFamily::Monospace)
+            .color(live.get_palette().get_primary())
+    };
+    let active_mode_desc = move || -> String {
+        let idx: usize = size_mode_sig.get();
+        size_mode_description(idx).to_string()
     };
     let swatch_nodes: Vec<NodeId> = (0usize..6usize)
         .map(|slot: usize| {
@@ -118,6 +208,8 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let code_ctx: Context = md_ctx.clone();
     let build_code_tab = move || -> Vec<NodeId> {
         let tab: usize = lang_tab.get();
+        let mode_idx: usize = size_mode_sig.get();
+        let mode: EuvCodeBlockSizeMode = resolve_code_block_size_mode(mode_idx);
         let is_sel: bool = selectable_sig.get_untracked();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let (src, lang, fname): (&str, &str, &str) = match tab {
@@ -131,7 +223,9 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             .language(lang)
             .filename(fname)
             .line_numbers(true)
-            .max_height(260.0)
+            .highlight_lines(vec![1, 4])
+            .size_mode(mode)
+            .max_height(MD_CODE_MAX_HEIGHT)
             .selectable(true)
             .on_copy(move |txt: &str| {
                 let _: bool = cb_log.set(format!(
@@ -151,15 +245,28 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 );
             }
         });
-        vec![block]
+        if mode == EuvCodeBlockSizeMode::AutoExpandWidth {
+            let wrapped: NodeId = view! {
+                scroll {
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
+                    { block }
+                }
+            };
+            vec![wrapped]
+        } else {
+            vec![block]
+        }
     };
     let telemetry_text = move || -> String {
         format!(
-            "Copy: {} | Link: {} | Tasks Toggled: {} | Selectable: {}",
-            copy_log.get(),
-            link_log.get(),
+            "Mode: {} | Selectable: {} | Tasks: {} | Copy: {} | Link: {}",
+            size_mode_label(size_mode_sig.get()),
+            selectable_sig.get(),
             tasks_toggled.get(),
-            selectable_sig.get()
+            copy_log.get(),
+            link_log.get()
         )
     };
     let live_tok_doc: ThemeTokens = live_tokens_untracked(tokens);
@@ -177,22 +284,31 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         })
         .mount();
     let mut code_host_id: NodeId = NodeId::default();
-    let page_node: NodeId = view! {
-        EuvPage {
-            title: MD_STUDIO_TITLE.to_string()
-            subtitle: MD_STUDIO_SUBTITLE.to_string()
+    let main_col: NodeId = view! {
+        EuvCard {
+            title: MD_DOC_CARD_TITLE.to_string()
             tokens: tokens
+            subtitle: MD_DOC_CARD_SUB
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                }
+                { md_doc_node }
+            }
+        }
+    };
+    let rail_col: NodeId = view! {
+        column {
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_MD
+            }
             EuvCard {
                 title: MD_THEME_CARD_TITLE.to_string()
                 tokens: tokens
                 subtitle: MD_THEME_CARD_SUB
                 text {
-                    style: {
-                        font_size: 12.5
-                        font_family: FontFamily::Monospace
-                        font_weight: FontWeight::SemiBold
-                        color: eva.get_keyword()
-                    }
+                    bind_style: theme_desc_style
                     { active_theme_desc }
                 }
                 row {
@@ -218,11 +334,11 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                         sm()
                         on_click: on_emit_pulse
                     }
-                    EuvSwitch {
-                        checked: selectable_sig
-                        label: MD_SELECTABLE_LABEL.to_string()
-                        tokens: tokens
-                    }
+                }
+                EuvSwitch {
+                    checked: selectable_sig
+                    label: MD_SELECTABLE_LABEL.to_string()
+                    tokens: tokens
                 }
             }
             EuvCard {
@@ -239,6 +355,24 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     selected: lang_tab
                     tokens: tokens
                 }
+                text {
+                    bind_style: mode_label_style
+                    { MD_SIZE_MODE_LABEL }
+                }
+                EuvSegmented {
+                    options: vec![
+                        MD_SIZE_MODE_AUTO.to_string(),
+                        MD_SIZE_MODE_AUTO_H.to_string(),
+                        MD_SIZE_MODE_AUTO_W.to_string(),
+                        MD_SIZE_MODE_FIXED.to_string(),
+                    ]
+                    selected: size_mode_sig
+                    tokens: tokens
+                }
+                text {
+                    bind_style: mode_desc_style
+                    { active_mode_desc }
+                }
                 column {
                     node_ref: code_host_id
                     style: {
@@ -246,26 +380,25 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     }
                     bind_children: build_code_tab
                 }
+            }
+            EuvCard {
+                title: MD_TELEMETRY_CARD_TITLE.to_string()
+                tokens: tokens
+                subtitle: MD_TELEMETRY_CARD_SUB
                 text {
-                    style: {
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_primary()
-                    }
+                    bind_style: telemetry_style
                     { telemetry_text }
                 }
             }
-            EuvCard {
-                title: MD_DOC_CARD_TITLE.to_string()
-                tokens: tokens
-                subtitle: MD_DOC_CARD_SUB
-                column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
-                    { md_doc_node }
-                }
-            }
+        }
+    };
+    let studio_node: NodeId = mount_studio_layout(main_col, rail_col);
+    let page_node: NodeId = view! {
+        EuvPage {
+            title: MD_STUDIO_TITLE.to_string()
+            subtitle: MD_STUDIO_SUBTITLE.to_string()
+            tokens: tokens
+            { studio_node }
         }
     };
     let prev_sel: Rc<Cell<bool>> = Rc::new(Cell::new(true));
