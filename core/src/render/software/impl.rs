@@ -3604,11 +3604,7 @@ impl SoftwareRenderer {
                     Self::raster_rgba_bytes(
                         band,
                         phys_rect,
-                        (
-                            buffer.get_width(),
-                            buffer.get_height(),
-                            buffer.get_pixels(),
-                        ),
+                        (buffer.get_width(), buffer.get_height(), buffer.get_pixels()),
                         phys_radius,
                         active_clip,
                         aa,

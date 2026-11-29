@@ -1966,8 +1966,11 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| {
+                .enumerate()
+                .filter(|(idx, n): &(usize, &SceneNode)| {
+                    let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
                     n.get_alive()
+                        && tree.is_node_visible(nid)
                         && matches!(n.get_kind(), NodeKind::Canvas)
                         && n.get_layout_box().get_bounds().get_height() >= 240.0
                 })
@@ -1995,8 +1998,11 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
             |tree: &SceneTree| {
                 tree.get_nodes()
                     .iter()
-                    .filter(|n: &&SceneNode| {
+                    .enumerate()
+                    .filter(|(idx, n): &(usize, &SceneNode)| {
+                        let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
                         n.get_alive()
+                            && tree.is_node_visible(nid)
                             && matches!(n.get_kind(), NodeKind::Canvas)
                             && n.get_layout_box().get_bounds().get_height() >= 240.0
                     })

@@ -903,6 +903,8 @@ impl SceneTree {
 
     /// Computes screen-space logical bounds for `id` after applying ancestor scroll offsets and transforms.
     ///
+    /// Returns `Some(Rect::default())` when `id` or any ancestor has `Display::None`, preserving zero-area semantics even when descendants retain warm layout caches.
+    ///
     /// # Arguments
     ///
     /// - `&Self` - Scene tree reference.
@@ -914,9 +916,12 @@ impl SceneTree {
     #[must_use]
     pub fn node_screen_bounds(&self, id: NodeId) -> Option<Rect> {
         let node: &SceneNode = self.get_node(id)?;
-        let raw: Rect = node.get_layout_box().get_bounds();
         let (off, tx, ty, sx, sy): (Point, f32, f32, f32, f32) =
-            self.node_scroll_and_transform(node);
+            match self.node_scroll_and_transform(node) {
+                Some(vals) => vals,
+                None => return Some(Rect::default()),
+            };
+        let raw: Rect = node.get_layout_box().get_bounds();
         Some(Rect::new(
             raw.get_x() - off.get_x() + tx,
             raw.get_y() - off.get_y() + ty,
@@ -934,42 +939,51 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `(Point, f32, f32, f32, f32)` - Tuple `(scroll_offset, tx, ty, scale_x, scale_y)`.
+    /// - `Option<(Point, f32, f32, f32, f32)>` - Tuple `(scroll_offset, tx, ty, scale_x, scale_y)`, or `None` when `node` or any ancestor has `Display::None`.
     #[inline]
-    fn node_scroll_and_transform(&self, node: &SceneNode) -> (Point, f32, f32, f32, f32) {
+    fn node_scroll_and_transform(&self, node: &SceneNode) -> Option<(Point, f32, f32, f32, f32)> {
         let style: &Style = node.style_ref();
-        let tr: Transform2D = style.get_paint().get_transform();
+        if style.layout_ref().get_display() == Display::None {
+            return None;
+        }
+        let tr: Transform2D = style.paint_ref().get_transform();
         let mut tx: f32 = tr.get_translate_x();
         let mut ty: f32 = tr.get_translate_y();
         let sx_scale: f32 = tr.get_scale_x();
         let sy_scale: f32 = tr.get_scale_y();
         let start_top_layer: bool = matches!(node.get_kind(), NodeKind::Portal)
-            || style.get_layout().get_position() == Position::Fixed;
+            || style.layout_ref().get_position() == Position::Fixed;
+        let mut stop_transform: bool = false;
         let mut scroll_x: f32 = 0.0;
         let mut scroll_y: f32 = 0.0;
         let mut cursor: Option<NodeId> = node.parent_id();
         while let Some(pid) = cursor {
             if let Some(pnode) = self.get_node(pid) {
                 let pstyle: &Style = pnode.style_ref();
-                let ptr: Transform2D = pstyle.get_paint().get_transform();
-                tx += ptr.get_translate_x();
-                ty += ptr.get_translate_y();
-                if !start_top_layer {
-                    let off: Point = pnode.get_layout_box().get_scroll_offset();
-                    scroll_x += off.get_x();
-                    scroll_y += off.get_y();
+                if pstyle.layout_ref().get_display() == Display::None {
+                    return None;
                 }
-                let parent_top_layer: bool = matches!(pnode.get_kind(), NodeKind::Portal)
-                    || pstyle.get_layout().get_position() == Position::Fixed;
-                if parent_top_layer {
-                    break;
+                if !stop_transform {
+                    let ptr: Transform2D = pstyle.paint_ref().get_transform();
+                    tx += ptr.get_translate_x();
+                    ty += ptr.get_translate_y();
+                    if !start_top_layer {
+                        let off: Point = pnode.get_layout_box().get_scroll_offset();
+                        scroll_x += off.get_x();
+                        scroll_y += off.get_y();
+                    }
+                    let parent_top_layer: bool = matches!(pnode.get_kind(), NodeKind::Portal)
+                        || pstyle.layout_ref().get_position() == Position::Fixed;
+                    if parent_top_layer {
+                        stop_transform = true;
+                    }
                 }
                 cursor = pnode.parent_id();
             } else {
                 break;
             }
         }
-        (Point::new(scroll_x, scroll_y), tx, ty, sx_scale, sy_scale)
+        Some((Point::new(scroll_x, scroll_y), tx, ty, sx_scale, sy_scale))
     }
 
     /// Computes a conservative logical screen-space paint rectangle for `id` including ancestor scroll, transform, border, focus ring, and `3 * sigma` shadow halo.
