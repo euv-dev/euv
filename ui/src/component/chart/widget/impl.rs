@@ -271,8 +271,12 @@ impl EuvEChart {
         let drag_state: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
             Rc::new(Cell::new((ChartDragTarget::None, 0.0, 0.0, 100.0)));
         let has_data_zoom: bool = !initial_opt.get_data_zoom().is_empty();
+        let min_content_sz: Size = compute_chart_min_content_size(&initial_opt);
         let toolbox_cfg: Option<EuvChartToolbox> = initial_opt.toolbox_opt().cloned();
         let show_toolbox: bool = toolbox_cfg.as_ref().is_some_and(EuvChartToolbox::get_show);
+        let inline_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let inline_scroll_paint: Rc<Cell<NodeId>> = Rc::clone(&inline_scroll_cell);
+        let scene_inline_paint: SceneHandle = ctx.get_scene().clone();
         let paint_opt_rc: Rc<EuvChartOption> = Rc::clone(&static_opt_rc);
         let paint_res: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&last_render);
         let paint_bounds: Rc<RefCell<Rect>> = Rc::clone(&last_bounds);
@@ -282,12 +286,32 @@ impl EuvEChart {
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let cur_state: EuvChartState = state_sig.get_untracked();
             let cur_rev: u64 = paint_opt_rev.get();
+            let sc_node: NodeId = inline_scroll_paint.get();
+            let scroll_info: Option<(Point, Size)> = if sc_node == NodeId::default() {
+                None
+            } else {
+                scene_inline_paint.with_read(
+                    |tree: &SceneTree| {
+                        tree.get_node(sc_node).map(|n: &SceneNode| {
+                            let lb: LayoutBox = n.get_layout_box();
+                            let cb: Rect = lb.get_content_bounds();
+                            (
+                                lb.get_scroll_offset(),
+                                Size::new(cb.get_width(), cb.get_height()),
+                            )
+                        })
+                    },
+                    None,
+                )
+            };
+            let vis_vp: Rect = compute_visible_chart_viewport(bounds, scroll_info);
             if let Ok(mut b_guard) = paint_bounds.try_borrow_mut() {
                 *b_guard = bounds;
             }
             if let Ok(guard) = inline_cache.try_borrow()
                 && let Some(cached) = guard.as_ref()
                 && cached.bounds == bounds
+                && cached.visible_viewport == vis_vp
                 && cached.tokens == live_tok
                 && cached.state == cur_state
                 && cached.rev == cur_rev
@@ -301,10 +325,11 @@ impl EuvEChart {
                 None => (*paint_opt_rc).clone(),
             };
             let mut scratch: DisplayList = DisplayList::default();
-            let res: EuvChartRenderResult = render_echart_to_display_list(
+            let res: EuvChartRenderResult = render_echart_in_viewport(
                 &opt_snapshot,
                 &cur_state,
                 bounds,
+                vis_vp,
                 live_tok,
                 &mut scratch,
             );
@@ -316,6 +341,7 @@ impl EuvEChart {
             if let Ok(mut guard) = inline_cache.try_borrow_mut() {
                 *guard = Some(ChartPaintCache {
                     bounds,
+                    visible_viewport: vis_vp,
                     tokens: live_tok,
                     state: cur_state,
                     rev: cur_rev,
@@ -334,103 +360,180 @@ impl EuvEChart {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
-            let dv_inner_r: f32 = concentric_radius(live_g.get_radius_md(), CONTROL_INSET);
             let opt_snapshot: EuvChartOption = match opt_sig_opt {
                 Some(sig) => sig.get(),
                 None => (*dv_opt_rc).clone(),
             };
             let table: EuvChartDataViewTable = extract_data_view_table(&opt_snapshot, &st);
+            let (col_widths, total_w): (Vec<f32>, f32) = compute_data_view_col_widths(&table);
+            let mut dv_scroll_st: Style = Style::default();
+            dv_scroll_st
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Column)
+                .set_align_items(AlignItems::Start);
             let mut header_row: NodeId = NodeId::default();
             let mut body_col: NodeId = NodeId::default();
-            let panel: NodeId = view! {
+            let wrapper: NodeId = view! {
                 column {
                     style: {
                         width: Length::Percent(100.0)
-                        padding: Edges::all(CONTROL_INSET)
-                        gap: CONTROL_INSET
-                        background: live_p.get_muted().multiply_alpha(0.35)
-                        border: (1.0, live_p.get_border())
-                        radius: live_g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
-                    text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            font_weight: FontWeight::SemiBold
-                            color: live_p.get_foreground()
-                        }
-                        { ECHART_DATA_VIEW_TITLE }
-                    }
-                    row {
-                        node_ref: header_row
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::symmetric(4.0, SPACE_SM)
-                            gap: SPACE_SM
-                            background: live_p.get_card()
-                            radius: dv_inner_r
-                            overflow: Overflow::Hidden
-                        }
+                        padding: Edges::new(SPACE_SM, SPACE_MD, SPACE_MD, SPACE_MD)
                     }
                     column {
-                        node_ref: body_col
                         style: {
                             width: Length::Percent(100.0)
-                            gap: 2.0
+                            background: live_p.get_muted().multiply_alpha(0.32)
+                            border: (1.0, live_p.get_border())
+                            radius: live_g.get_radius_md()
+                            overflow: Overflow::Hidden
+                        }
+                        row {
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::symmetric(SPACE_XS + 2.0, SPACE_MD)
+                                justify: JustifyContent::SpaceBetween
+                                align: AlignItems::Center
+                                background: live_p.get_card()
+                            }
+                            text {
+                                style: {
+                                    flex_shrink: 1.0
+                                    min_width: Length::Px(0.0)
+                                    font_size: 11.5
+                                    font_weight: FontWeight::SemiBold
+                                    color: live_p.get_foreground()
+                                }
+                                { ECHART_DATA_VIEW_TITLE }
+                            }
+                        }
+                        view {
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Px(1.0)
+                                background: live_p.get_border()
+                            }
+                        }
+                        scroll {
+                            style: {
+                                dv_scroll_st
+                                width: Length::Percent(100.0)
+                                max_height: Length::Px(ECHART_DATA_VIEW_MAX_HEIGHT)
+                            }
+                            column {
+                                style: {
+                                    min_width: Length::Px(total_w)
+                                    width: Length::Percent(100.0)
+                                    flex_shrink: 0.0
+                                }
+                                row {
+                                    node_ref: header_row
+                                    style: {
+                                        width: Length::Percent(100.0)
+                                        background: live_p.get_muted().multiply_alpha(0.55)
+                                        align: AlignItems::Stretch
+                                    }
+                                }
+                                column {
+                                    node_ref: body_col
+                                    style: {
+                                        width: Length::Percent(100.0)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             };
-            for h in table.get_headers().iter() {
+            let safe_total_w: f32 = total_w.max(1.0);
+            for (ci, h) in table.get_headers().iter().enumerate() {
+                let cw: f32 = col_widths
+                    .get(ci)
+                    .copied()
+                    .unwrap_or(ECHART_DATA_VIEW_MIN_COL_W);
+                let pct: f32 = (cw / safe_total_w) * 100.0;
                 let h_txt: String = h.clone();
                 let cell: NodeId = view! {
-                    text {
+                    row {
                         style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: 11.0
-                            font_weight: FontWeight::SemiBold
-                            color: live_p.get_foreground()
-                            text_overflow: TextOverflow::Ellipsis
+                            width: Length::Percent(pct)
+                            min_width: Length::Px(cw)
+                            flex_shrink: 0.0
+                            padding: Edges::symmetric(6.0, SPACE_SM)
+                            align: AlignItems::Center
+                            overflow: Overflow::Hidden
                         }
-                        { h_txt }
+                        text {
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 11.0
+                                font_weight: FontWeight::SemiBold
+                                color: live_p.get_foreground()
+                                text_overflow: TextOverflow::Wrap
+                            }
+                            { h_txt }
+                        }
                     }
                 };
                 local_ctx.append(header_row, cell);
             }
-            for row in table.get_rows().iter().take(40) {
+            for (ri, row) in table.get_rows().iter().take(40).enumerate() {
+                let row_bg: Color = if ri % 2 == 1 {
+                    live_p.get_muted().multiply_alpha(0.30)
+                } else {
+                    live_p.get_card()
+                };
+                let div_node: NodeId = view! {
+                    view {
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(1.0)
+                            background: live_p.get_border().multiply_alpha(0.5)
+                        }
+                    }
+                };
+                local_ctx.append(body_col, div_node);
                 let row_node: NodeId = view! {
                     row {
                         style: {
                             width: Length::Percent(100.0)
-                            padding: Edges::symmetric(4.0, SPACE_SM)
-                            gap: SPACE_SM
-                            border: (1.0, live_p.get_border().multiply_alpha(0.35))
+                            background: row_bg
+                            align: AlignItems::Stretch
                         }
                     }
                 };
-                for c in row.iter() {
+                for (ci, c) in row.iter().enumerate() {
+                    let cw: f32 = col_widths
+                        .get(ci)
+                        .copied()
+                        .unwrap_or(ECHART_DATA_VIEW_MIN_COL_W);
+                    let pct: f32 = (cw / safe_total_w) * 100.0;
                     let c_txt: String = c.clone();
                     let cell: NodeId = view! {
-                        text {
+                        row {
                             style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: 11.0
-                                color: live_p.get_muted_foreground()
-                                text_overflow: TextOverflow::Ellipsis
+                                width: Length::Percent(pct)
+                                min_width: Length::Px(cw)
+                                flex_shrink: 0.0
+                                padding: Edges::symmetric(6.0, SPACE_SM)
+                                align: AlignItems::Center
+                                overflow: Overflow::Hidden
                             }
-                            { c_txt }
+                            text {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 11.0
+                                    color: live_p.get_muted_foreground()
+                                    text_overflow: TextOverflow::Wrap
+                                }
+                                { c_txt }
+                            }
                         }
                     };
                     local_ctx.append(row_node, cell);
                 }
                 local_ctx.append(body_col, row_node);
             }
-            vec![panel]
+            vec![wrapper]
         };
         let mut toolbox_nodes: Vec<NodeId> = Vec::new();
         if show_toolbox && let Some(tb) = toolbox_cfg.as_ref() {
@@ -519,6 +622,7 @@ impl EuvEChart {
                 .unwrap_or_else(|| ECHART_DEFAULT_MODAL_TITLE.to_string());
             let modal_opt_rc: Rc<EuvChartOption> = Rc::new(cur_opt);
             let modal_opt_wire: Rc<EuvChartOption> = Rc::clone(&modal_opt_rc);
+            let modal_min_sz: Size = compute_chart_min_content_size(&modal_opt_rc);
             let modal_render: Rc<RefCell<EuvChartRenderResult>> =
                 Rc::new(RefCell::new(EuvChartRenderResult::default()));
             let modal_bounds: Rc<RefCell<Rect>> = Rc::new(RefCell::new(Rect::default()));
@@ -527,17 +631,40 @@ impl EuvEChart {
             let modal_render_paint: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&modal_render);
             let modal_bounds_paint: Rc<RefCell<Rect>> = Rc::clone(&modal_bounds);
             let modal_rev_paint: Rc<Cell<u64>> = Rc::clone(&fs_opt_rev);
+            let body_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let body_scroll_paint: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
+            let scene_modal_paint: SceneHandle = local_fs_ctx.get_scene().clone();
             let modal_cache: RefCell<Option<ChartPaintCache>> = RefCell::new(None);
             let paint_modal = move |bounds: Rect, dl: &mut DisplayList| {
                 let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
                 let cur_st: EuvChartState = state_sig.get_untracked();
                 let cur_rev: u64 = modal_rev_paint.get();
+                let sc_node: NodeId = body_scroll_paint.get();
+                let scroll_info: Option<(Point, Size)> = if sc_node == NodeId::default() {
+                    None
+                } else {
+                    scene_modal_paint.with_read(
+                        |tree: &SceneTree| {
+                            tree.get_node(sc_node).map(|n: &SceneNode| {
+                                let lb: LayoutBox = n.get_layout_box();
+                                let cb: Rect = lb.get_content_bounds();
+                                (
+                                    lb.get_scroll_offset(),
+                                    Size::new(cb.get_width(), cb.get_height()),
+                                )
+                            })
+                        },
+                        None,
+                    )
+                };
+                let vis_vp: Rect = compute_visible_chart_viewport(bounds, scroll_info);
                 if let Ok(mut b_guard) = modal_bounds_paint.try_borrow_mut() {
                     *b_guard = bounds;
                 }
                 if let Ok(guard) = modal_cache.try_borrow()
                     && let Some(cached) = guard.as_ref()
                     && cached.bounds == bounds
+                    && cached.visible_viewport == vis_vp
                     && cached.tokens == cur_tok
                     && cached.state == cur_st
                     && cached.rev == cur_rev
@@ -551,10 +678,11 @@ impl EuvEChart {
                     None => (*modal_opt_rc).clone(),
                 };
                 let mut scratch: DisplayList = DisplayList::default();
-                let res: EuvChartRenderResult = render_echart_to_display_list(
+                let res: EuvChartRenderResult = render_echart_in_viewport(
                     &live_opt,
                     &cur_st,
                     bounds,
+                    vis_vp,
                     cur_tok,
                     &mut scratch,
                 );
@@ -566,6 +694,7 @@ impl EuvEChart {
                 if let Ok(mut guard) = modal_cache.try_borrow_mut() {
                     *guard = Some(ChartPaintCache {
                         bounds,
+                        visible_viewport: vis_vp,
                         tokens: cur_tok,
                         state: cur_st,
                         rev: cur_rev,
@@ -592,7 +721,6 @@ impl EuvEChart {
                     *z = (*z + ECHART_ZOOM_STEP).clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
                 });
             };
-            let body_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let body_scroll_reset: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
             let scene_reset: SceneHandle = local_fs_ctx.get_scene().clone();
             let on_zoom_reset = move |_: &UiEvent| {
@@ -609,12 +737,14 @@ impl EuvEChart {
             let vp_sig: Signal<Size> = local_fs_ctx.get_viewport_size();
             let init_safe: SafeAreaInsets = safe_sig.get_untracked();
             let init_vp: Size = vp_sig.get_untracked();
+            let modal_base_min_w: f32 = ECHART_MODAL_MIN_WIDTH.max(modal_min_sz.get_width());
+            let modal_base_min_h: f32 = ECHART_MODAL_MIN_HEIGHT.max(modal_min_sz.get_height());
             let init_canvas_w: f32 =
                 (init_vp.get_width() - init_safe.get_left() - init_safe.get_right())
-                    .max(ECHART_MODAL_MIN_WIDTH);
+                    .max(modal_base_min_w);
             let init_canvas_h: f32 =
                 (init_vp.get_height() - 56.0 - init_safe.get_top() - init_safe.get_bottom())
-                    .max(ECHART_MODAL_MIN_HEIGHT);
+                    .max(modal_base_min_h);
             let mut modal_scroll_st: Style = Style::default();
             modal_scroll_st
                 .get_mut_layout()
@@ -804,8 +934,6 @@ impl EuvEChart {
                                 height: Length::Px(init_canvas_h)
                                 flex_shrink: 0.0
                                 cursor: if has_data_zoom { CursorIcon::Pointer } else { CursorIcon::Grab }
-                                stop_scroll_propagation: has_data_zoom
-                                stop_event_propagation: has_data_zoom
                             }
                             painter: paint_modal
                         }
@@ -813,6 +941,10 @@ impl EuvEChart {
                 }
             };
             body_scroll_cell.set(body_host_node);
+            let scene_modal_scroll: SceneHandle = local_fs_ctx.get_scene().clone();
+            local_fs_ctx.on_scroll(body_host_node, move |_: &UiEvent| {
+                scene_modal_scroll.mark_dirty(modal_canvas, DIRTY_PAINT);
+            });
             if interactive {
                 wire_chart_pointer_events(
                     &mut local_fs_ctx,
@@ -856,10 +988,10 @@ impl EuvEChart {
                     let vp: Size = vp_sig.get();
                     let z: f32 = zoom_sig.get();
                     let next_w: f32 = (vp.get_width() - safe.get_left() - safe.get_right())
-                        .max(ECHART_MODAL_MIN_WIDTH)
+                        .max(modal_base_min_w)
                         * z;
                     let next_h: f32 = (vp.get_height() - 56.0 - safe.get_top() - safe.get_bottom())
-                        .max(ECHART_MODAL_MIN_HEIGHT)
+                        .max(modal_base_min_h)
                         * z;
                     let pct_label: String = format!("{}%", (z * 100.0).round() as u32);
                     handle_safe.with_write(
@@ -903,7 +1035,13 @@ impl EuvEChart {
             );
             panel
         };
+        let mut inline_scroll_st: Style = Style::default();
+        inline_scroll_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_align_items(AlignItems::Start);
         let mut toolbox_row: NodeId = NodeId::default();
+        let mut chart_scroll: NodeId = NodeId::default();
         let mut chart_canvas: NodeId = NodeId::default();
         let mut fs_portal: NodeId = NodeId::default();
         let root: NodeId = view! {
@@ -922,20 +1060,28 @@ impl EuvEChart {
                         display: if show_toolbox { Display::Flex } else { Display::None }
                         justify: JustifyContent::End
                         align: AlignItems::Center
-                        padding: Edges::new(SPACE_XS, SPACE_SM, 0.0, SPACE_SM)
+                        padding: Edges::new(SPACE_SM, SPACE_SM, 0.0, SPACE_SM)
                         gap: SPACE_XS
                     }
                 }
-                canvas {
-                    node_ref: chart_canvas
+                scroll {
+                    node_ref: chart_scroll
                     style: {
+                        inline_scroll_st
                         width: Length::Percent(100.0)
-                        height: height
-                        cursor: if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
-                        stop_scroll_propagation: has_data_zoom
-                        stop_event_propagation: has_data_zoom
                     }
-                    painter: paint_inline
+                    canvas {
+                        node_ref: chart_canvas
+                        style: {
+                            width: Length::Percent(100.0)
+                            min_width: Length::Px(min_content_sz.get_width())
+                            height: height
+                            min_height: Length::Px(min_content_sz.get_height())
+                            flex_shrink: 0.0
+                            cursor: if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
+                        }
+                        painter: paint_inline
+                    }
                 }
                 column {
                     style: {
@@ -968,6 +1114,11 @@ impl EuvEChart {
                 }
             }
         };
+        inline_scroll_cell.set(chart_scroll);
+        let scene_inline_scroll: SceneHandle = ctx.get_scene().clone();
+        ctx.on_scroll(chart_scroll, move |_: &UiEvent| {
+            scene_inline_scroll.mark_dirty(chart_canvas, DIRTY_PAINT);
+        });
         for tb_node in toolbox_nodes.into_iter() {
             ctx.append(toolbox_row, tb_node);
         }
@@ -1022,9 +1173,22 @@ impl EuvEChart {
             if let Some(sig) = opt_sig_opt {
                 let scene_opt: SceneHandle = scene_dirty.clone();
                 let _: Effect = Effect::new(move || {
-                    let _: EuvChartOption = sig.get();
+                    let cur_opt: EuvChartOption = sig.get();
+                    let next_min: Size = compute_chart_min_content_size(&cur_opt);
                     rev_watch.set(rev_watch.get().wrapping_add(1));
-                    scene_opt.mark_dirty(chart_canvas, DIRTY_PAINT);
+                    scene_opt.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(n) = tree.get_node_mut(chart_canvas) {
+                                n.get_mut_style()
+                                    .get_mut_layout()
+                                    .set_min_width(Length::Px(next_min.get_width()))
+                                    .set_min_height(Length::Px(next_min.get_height()));
+                            }
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(chart_canvas, dirty_l | DIRTY_PAINT);
+                        },
+                        (),
+                    );
                 });
             }
             Effect::new(move || {
@@ -1062,7 +1226,11 @@ impl EuvEChart {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                             tree.start_transition(NodeTransition::fade(
-                                fs_portal, from_op, 1.0, 0.18, false,
+                                fs_portal,
+                                from_op,
+                                1.0,
+                                ECHART_MODAL_FADE_SECS,
+                                false,
                             ));
                         },
                         (),
@@ -1085,7 +1253,11 @@ impl EuvEChart {
                             }
                             tree.mark_dirty(fs_portal, DIRTY_PAINT);
                             tree.start_transition(NodeTransition::fade(
-                                fs_portal, cur_op, 0.0, 0.18, true,
+                                fs_portal,
+                                cur_op,
+                                0.0,
+                                ECHART_MODAL_FADE_SECS,
+                                true,
                             ));
                         },
                         (),

@@ -75,6 +75,8 @@ pub(crate) struct ChartPointerWiring {
 pub(crate) struct ChartPaintCache {
     /// Logical bounds associated with this cached display list.
     pub(crate) bounds: Rect,
+    /// Visible scroll viewport associated with this cached display list.
+    pub(crate) visible_viewport: Rect,
     /// Theme tokens active when cached.
     pub(crate) tokens: ThemeTokens,
     /// Chart interaction state active when cached.

@@ -5,7 +5,7 @@ pub(crate) const DRAW_CURVE_SEGMENTS: usize = 10;
 pub(crate) const DRAW_BEZIER_SEGMENTS: usize = 18;
 
 /// Maximum arc segments per full 360-degree sweep for wedges, gauges, and sunbursts.
-pub(crate) const DRAW_ARC_FULL_STEPS: usize = 64;
+pub(crate) const DRAW_ARC_FULL_STEPS: usize = 96;
 
 /// Default dash length in logical pixels for dashed reference lines.
 pub(crate) const DRAW_DASH_LEN: f32 = 5.0;

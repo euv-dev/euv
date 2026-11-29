@@ -414,7 +414,7 @@ pub(crate) fn draw_annular_sector(
     }
     let steps: usize = ((sweep.abs() / TAU) * (DRAW_ARC_FULL_STEPS as f32))
         .ceil()
-        .max(3.0) as usize;
+        .max(6.0) as usize;
     let r_in: f32 = inner_r.max(0.0);
     for i in 0..steps {
         let a0: f32 = start_rad + sweep * ((i as f32) / (steps as f32));
@@ -459,6 +459,35 @@ pub(crate) fn draw_annular_sector(
     }
 }
 
+/// Renders a true analytical circle centered at `center` with exact uniform radius `radius`.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target draw command buffer.
+/// - `Point` - Circle center `(cx, cy)`.
+/// - `f32` - Uniform circle radius `rx == ry`.
+/// - `Color` - Fill color.
+/// - `Border` - Optional circular stroke border.
+pub(crate) fn draw_exact_circle(
+    dl: &mut DisplayList,
+    center: Point,
+    radius: f32,
+    color: Color,
+    border: Border,
+) {
+    let r: f32 = radius.max(0.0);
+    if r <= 0.25 {
+        return;
+    }
+    let dia: f32 = r * 2.0;
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(center.get_x() - r, center.get_y() - r, dia, dia),
+        color,
+        radius: CornerRadius::all(r),
+        border,
+    });
+}
+
 /// Strokes a circular arc centered at `center` from `start_rad` to `end_rad`.
 ///
 /// # Arguments
@@ -483,9 +512,19 @@ pub(crate) fn draw_arc_stroke(
     if sweep.abs() < 1e-4 || radius <= 0.5 {
         return;
     }
+    if sweep.abs() >= TAU - 1e-3 {
+        draw_exact_circle(
+            dl,
+            center,
+            radius,
+            COLOR_TRANSPARENT,
+            Border::new(width.max(0.75), color),
+        );
+        return;
+    }
     let steps: usize = ((sweep.abs() / TAU) * (DRAW_ARC_FULL_STEPS as f32))
         .ceil()
-        .max(4.0) as usize;
+        .max(6.0) as usize;
     let mut prev: Point = Point::new(
         center.get_x() + radius * start_rad.cos(),
         center.get_y() + radius * start_rad.sin(),

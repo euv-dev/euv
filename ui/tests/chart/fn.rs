@@ -1075,7 +1075,7 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
     let close_btn: Point =
         find_chart_a11y_center(&app, "Close").expect("chart fullscreen close icon");
     click_chart_point(&mut app, close_btn);
-    for _ in 0..15 {
+    for _ in 0..24 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     assert!(!is_fullscreen_active());
@@ -1480,4 +1480,630 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
     let close_btn: Point = find_chart_a11y_center(&app, "Close").expect("close btn");
     click_chart_point(&mut app, close_btn);
     assert!(!is_fullscreen_active());
+}
+
+fn drag_chart_mouse(app: &mut App, from: Point, to: Point) -> FrameStats {
+    let wid: WindowId = app.get_window_state().get_id();
+    let mid: Point = Point::new(
+        (from.get_x() + to.get_x()) * 0.5,
+        (from.get_y() + to.get_y()) * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(from.get_x(), from.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(from.get_x(), from.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(mid.get_x(), mid.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(to.get_x(), to.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(to.get_x(), to.get_y()),
+    ));
+    app.step_frame().unwrap()
+}
+
+fn find_inline_chart_canvas_bounds(app: &App) -> (NodeId, Rect) {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() || !matches!(n.get_kind(), NodeKind::Canvas(_)) {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() >= 200.0
+                    && b.get_height() >= 150.0
+                {
+                    return (nid, b);
+                }
+            }
+            panic!("inline chart canvas not found");
+        },
+        (NodeId::default(), Rect::default()),
+    )
+}
+
+#[test]
+fn data_zoom_slider_handles_window_brush_track_click_and_pixel_repaint_work() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("DataZoom Interactive"))
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .toolbox(EuvChartToolbox::full())
+        .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Cross))
+        .data_zoom(EuvChartDataZoom::inside())
+        .data_zoom(EuvChartDataZoom::slider().range(20.0, 80.0))
+        .x_axis(EuvChartAxis::category(
+            (1..=10usize).map(|i: usize| format!("D{i}")).collect(),
+        ))
+        .y_axis(EuvChartAxis::value())
+        .add_series(EuvChartSeries::new(
+            "Orders",
+            EuvChartSeriesData::Line(
+                EuvChartLineSeries::from_values(vec![
+                    12.0, 48.0, 22.0, 86.0, 64.0, 95.0, 30.0, 74.0, 52.0, 99.0,
+                ])
+                .smooth(true),
+            ),
+        ));
+    let zoom_log: Rc<RefCell<Vec<(f32, f32)>>> = Rc::new(RefCell::new(Vec::new()));
+    let zoom_log_cb: Rc<RefCell<Vec<(f32, f32)>>> = Rc::clone(&zoom_log);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(720, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let on_zoom: Rc<dyn Fn(f32, f32)> = Rc::new(move |lo: f32, hi: f32| {
+            zoom_log_cb.borrow_mut().push((lo, hi));
+        });
+        view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(12.0)
+                }
+                EuvEChart {
+                    option: opt
+                    tokens: tokens
+                    width: Length::Percent(100.0)
+                    height: Length::Px(320.0)
+                    on_zoom_change: on_zoom
+                }
+            }
+        }
+    });
+    let f0: FrameStats = app.step_frame().unwrap();
+    let (_, cb): (NodeId, Rect) = find_inline_chart_canvas_bounds(&app);
+    let track_x: f32 = cb.get_x() + 20.0;
+    let track_w: f32 = cb.get_width() - 40.0;
+    let slider_y: f32 = cb.bottom() - 27.0;
+    let left_x: f32 = track_x + track_w * 0.20;
+    let f1: FrameStats = drag_chart_mouse(
+        &mut app,
+        Point::new(left_x, slider_y),
+        Point::new(track_x + track_w * 0.35, slider_y),
+    );
+    let (lo1, hi1): (f32, f32) = *zoom_log.borrow().last().expect("left handle drag");
+    assert!(lo1 > 28.0 && lo1 < 42.0);
+    assert!((hi1 - 80.0).abs() < 1.5);
+    assert_ne!(f1.get_frame_hash(), f0.get_frame_hash());
+    let right_x: f32 = track_x + track_w * 0.80;
+    let f2: FrameStats = drag_chart_mouse(
+        &mut app,
+        Point::new(right_x, slider_y),
+        Point::new(track_x + track_w * 0.65, slider_y),
+    );
+    let (lo2, hi2): (f32, f32) = *zoom_log.borrow().last().expect("right handle drag");
+    assert!(hi2 > 58.0 && hi2 < 72.0);
+    assert!((lo2 - lo1).abs() < 1.5);
+    assert_ne!(f2.get_frame_hash(), f1.get_frame_hash());
+    let mid_x: f32 = track_x + track_w * ((lo2 + hi2) * 0.005);
+    let f3: FrameStats = drag_chart_mouse(
+        &mut app,
+        Point::new(mid_x, slider_y),
+        Point::new(mid_x + track_w * 0.15, slider_y),
+    );
+    let (lo3, hi3): (f32, f32) = *zoom_log.borrow().last().expect("window pan drag");
+    assert!(lo3 > lo2 + 8.0);
+    assert!(hi3 > hi2 + 8.0);
+    assert_ne!(f3.get_frame_hash(), f2.get_frame_hash());
+    let before_track_clicks: usize = zoom_log.borrow().len();
+    click_chart_point(&mut app, Point::new(track_x + track_w * 0.10, slider_y));
+    assert!(zoom_log.borrow().len() > before_track_clicks);
+    let (lo4, _hi4): (f32, f32) = *zoom_log.borrow().last().expect("track click jump");
+    assert!(lo4 < lo3 - 5.0);
+}
+
+#[test]
+fn data_zoom_full_span_brush_drag_and_out_of_bounds_continuation_after_page_scroll() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Full Span Brush"))
+        .toolbox(EuvChartToolbox::full())
+        .data_zoom(EuvChartDataZoom::inside())
+        .data_zoom(EuvChartDataZoom::slider().range(0.0, 100.0))
+        .x_axis(EuvChartAxis::category(
+            (1..=12usize).map(|i: usize| format!("M{i}")).collect(),
+        ))
+        .y_axis(EuvChartAxis::value())
+        .add_series(EuvChartSeries::new(
+            "Sales",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                40.0, 55.0, 72.0, 61.0, 88.0, 94.0, 70.0, 83.0, 91.0, 65.0, 77.0, 98.0,
+            ])),
+        ));
+    let zoom_log: Rc<RefCell<Vec<(f32, f32)>>> = Rc::new(RefCell::new(Vec::new()));
+    let zoom_log_cb: Rc<RefCell<Vec<(f32, f32)>>> = Rc::clone(&zoom_log);
+    let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(720, 520).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let on_zoom: Rc<dyn Fn(f32, f32)> = Rc::new(move |lo: f32, hi: f32| {
+            zoom_log_cb.borrow_mut().push((lo, hi));
+        });
+        let mut page_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            scroll {
+                node_ref: page_id
+                style: {
+                    Style::default().column()
+                    width: Length::Px(720.0)
+                    height: Length::Px(520.0)
+                    padding: Edges::all(12.0)
+                    gap: 12.0
+                }
+                view {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(240.0)
+                        flex_shrink: 0.0
+                    }
+                }
+                EuvEChart {
+                    option: opt
+                    tokens: tokens
+                    width: Length::Percent(100.0)
+                    height: Length::Px(320.0)
+                    on_zoom_change: on_zoom
+                }
+                view {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(600.0)
+                        flex_shrink: 0.0
+                    }
+                }
+            }
+        };
+        page_c.set(page_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_id: NodeId = page_slot.get();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_id, Point::new(0.0, 180.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let (_, cb): (NodeId, Rect) = find_inline_chart_canvas_bounds(&app);
+    let track_x: f32 = cb.get_x() + 20.0;
+    let track_w: f32 = cb.get_width() - 40.0;
+    let slider_y: f32 = cb.bottom() - 27.0;
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(track_x + track_w * 0.25, slider_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(track_x + track_w * 0.25, slider_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(track_x + track_w * 0.65, cb.bottom() + 24.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(track_x + track_w * 0.65, cb.bottom() + 24.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (lo, hi): (f32, f32) = *zoom_log.borrow().last().expect("full-span brush zoom");
+    assert!((18.0..=32.0).contains(&lo));
+    assert!((58.0..=72.0).contains(&hi));
+    let center_pt: Point = Point::new(
+        cb.get_x() + cb.get_width() * 0.5,
+        cb.get_y() + cb.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(center_pt.get_x(), center_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 90.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!(page_y_after >= 240.0);
+}
+
+#[test]
+fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_with_data_zoom() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let cats: Vec<String> = (1..=18usize).map(|i: usize| format!("Cat{i}")).collect();
+    let vals: Vec<f32> = (1..=18usize).map(|i: usize| (i as f32) * 14.0).collect();
+    let opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Dense Categories"))
+        .toolbox(EuvChartToolbox::full())
+        .data_zoom(EuvChartDataZoom::inside())
+        .data_zoom(EuvChartDataZoom::slider().range(10.0, 80.0))
+        .x_axis(EuvChartAxis::category(cats))
+        .y_axis(EuvChartAxis::value())
+        .add_series(EuvChartSeries::new(
+            "SeriesAlpha",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vals.clone())),
+        ))
+        .add_series(EuvChartSeries::new(
+            "SeriesBeta",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vals)),
+        ));
+    let chart_root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chart_root_c: Rc<Cell<NodeId>> = Rc::clone(&chart_root_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 700).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let chart_node: NodeId = EuvEChart::new(opt, tokens)
+            .width(Length::Px(366.0))
+            .height(Length::Px(280.0))
+            .mount();
+        chart_root_c.set(chart_node);
+        view! {
+            scroll {
+                style: {
+                    Style::default().column()
+                    width: Length::Px(390.0)
+                    height: Length::Px(700.0)
+                    padding: Edges::all(12.0)
+                }
+                { chart_node }
+            }
+        }
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let chart_root: NodeId = chart_root_slot.get();
+    let (inner_scroll, canvas_w, scroll_w): (NodeId, f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut sc: Option<NodeId> = None;
+            let mut cv_w: f32 = 0.0;
+            let mut sc_w: f32 = 0.0;
+            let mut stack: Vec<NodeId> = vec![chart_root];
+            while let Some(id) = stack.pop() {
+                if let Some(n) = tree.get_node(id) {
+                    if matches!(n.get_kind(), NodeKind::ScrollView) && sc.is_none() {
+                        sc = Some(id);
+                        sc_w = n.get_layout_box().get_content_bounds().get_width();
+                    }
+                    if matches!(n.get_kind(), NodeKind::Canvas(_))
+                        && let Some(b) = tree.node_screen_bounds(id)
+                        && b.get_height() >= 150.0
+                    {
+                        cv_w = b.get_width();
+                    }
+                    for ch in tree.children_iter(id) {
+                        stack.push(ch);
+                    }
+                }
+            }
+            (sc.expect("inner chart scroll"), cv_w, sc_w)
+        },
+        (NodeId::default(), 0.0, 0.0),
+    );
+    assert!(canvas_w > scroll_w + 100.0);
+    let scroll_bounds: Rect = app.get_scene().node_screen_bounds(inner_scroll).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            scroll_bounds.get_x() + scroll_bounds.get_width() * 0.5,
+            scroll_bounds.get_y() + scroll_bounds.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(80.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let scrolled_x: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(inner_scroll)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x()
+        },
+        0.0,
+    );
+    assert!(scrolled_x > 30.0);
+    let dv_btn: Point = find_chart_a11y_center(&app, "Data View").expect("data view btn");
+    click_chart_point(&mut app, dv_btn);
+    let (outer_b, dv_panel_b): (Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let ob: Rect = tree.node_screen_bounds(chart_root).expect("chart root");
+            let mut found_panel: Option<Rect> = None;
+            let mut stack: Vec<NodeId> = vec![chart_root];
+            while let Some(id) = stack.pop() {
+                if let Some(n) = tree.get_node(id) {
+                    if matches!(n.get_kind(), NodeKind::Text(t) if t == "Data View") {
+                        let mut cur: Option<NodeId> = n.parent_id();
+                        while let Some(pid) = cur {
+                            if let Some(pn) = tree.get_node(pid) {
+                                if pn.style_ref().get_paint().get_border().get_width() > 0.0
+                                    && pid != chart_root
+                                {
+                                    found_panel = tree.node_screen_bounds(pid);
+                                    break;
+                                }
+                                cur = pn.parent_id();
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    for ch in tree.children_iter(id) {
+                        stack.push(ch);
+                    }
+                }
+            }
+            (ob, found_panel.expect("bordered dataview panel"))
+        },
+        (Rect::default(), Rect::default()),
+    );
+    assert!(dv_panel_b.get_x() - outer_b.get_x() >= SPACE_SM);
+    assert!(outer_b.right() - dv_panel_b.right() >= SPACE_SM);
+    assert!(outer_b.bottom() - dv_panel_b.bottom() >= SPACE_SM);
+    let fs_btn: Point = find_chart_a11y_center(&app, "Fullscreen").expect("fullscreen btn");
+    click_chart_point(&mut app, fs_btn);
+    assert!(is_fullscreen_active());
+    let zoom_in_btn: Point = find_chart_a11y_center(&app, "Zoom In").expect("zoom in btn");
+    click_chart_point(&mut app, zoom_in_btn);
+    let (fs_scroll, fs_pt): (NodeId, Point) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut sc_opt: Option<NodeId> = None;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                if matches!(n.get_kind(), NodeKind::Portal)
+                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                    && n.style_ref().get_layout().get_display() == Display::Flex
+                {
+                    let mut stack: Vec<NodeId> = vec![NodeId::new(idx as u32, n.get_generation())];
+                    while let Some(cur) = stack.pop() {
+                        if let Some(cn) = tree.get_node(cur) {
+                            if matches!(cn.get_kind(), NodeKind::ScrollView) {
+                                sc_opt = Some(cur);
+                                break;
+                            }
+                            for ch in tree.children_iter(cur) {
+                                stack.push(ch);
+                            }
+                        }
+                    }
+                }
+            }
+            let sc: NodeId = sc_opt.expect("fullscreen scroll");
+            let b: Rect = tree
+                .node_screen_bounds(sc)
+                .expect("fullscreen scroll bounds");
+            (
+                sc,
+                Point::new(
+                    b.get_x() + b.get_width() * 0.5,
+                    b.get_y() + b.get_height() * 0.5,
+                ),
+            )
+        },
+        (NodeId::default(), Point::default()),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(fs_pt.get_x(), fs_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(60.0, 60.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(fs_off.get_x() > 20.0);
+    assert!(fs_off.get_y() > 20.0);
+}
+
+#[test]
+fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Pinned Axes"))
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .tooltip(EuvChartTooltip::axis(EuvChartAxisPointerType::Line))
+        .data_zoom(EuvChartDataZoom::slider().range(0.0, 100.0))
+        .x_axis(EuvChartAxis::category(vec![
+            "Jan".to_string(),
+            "Feb".to_string(),
+            "Mar".to_string(),
+            "Apr".to_string(),
+            "May".to_string(),
+            "Jun".to_string(),
+            "Jul".to_string(),
+            "Aug".to_string(),
+        ]))
+        .y_axis(EuvChartAxis::value())
+        .add_series(EuvChartSeries::new(
+            "Revenue",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                100.0, 140.0, 180.0, 120.0, 210.0, 190.0, 240.0, 260.0,
+            ])),
+        ));
+    let mut state: EuvChartState = EuvChartState::from_option(&opt);
+    let full_bounds: Rect = Rect::new(0.0, 0.0, 760.0, 320.0);
+    let scrolled_vp: Rect = Rect::new(160.0, 0.0, 360.0, 320.0);
+    state.set_hover_pos(Some(Point::new(340.0, 140.0)));
+    let mut dl: DisplayList = DisplayList::default();
+    let res: EuvChartRenderResult =
+        render_echart_in_viewport(&opt, &state, full_bounds, scrolled_vp, tokens, &mut dl);
+    let sl: EuvChartSliderRects = res.slider_rects_opt().expect("slider rects");
+    assert!(sl.get_track_rect().get_x() >= scrolled_vp.get_x());
+    assert!(sl.get_track_rect().right() <= scrolled_vp.right());
+    let mut last_series_clip_end: usize = 0;
+    let mut first_axis_text_idx: Option<usize> = None;
+    let mut pinned_y_label_found: bool = false;
+    let mut x_label_in_band_found: bool = false;
+    let mut tooltip_in_vp_found: bool = false;
+    for (idx, cmd) in dl.get_commands().iter().enumerate() {
+        if matches!(cmd, DrawCommand::PopClip) {
+            last_series_clip_end = idx;
+        }
+        if let DrawCommand::TextRun { rect, text, style } = cmd {
+            if matches!(
+                text.as_str(),
+                "Jan" | "Feb" | "Mar" | "Apr" | "May" | "Jun" | "Jul" | "Aug"
+            ) {
+                if style.get_weight() == FontWeight::SemiBold {
+                    assert!(rect.get_x() >= scrolled_vp.get_x());
+                    assert!(rect.right() <= scrolled_vp.right());
+                    tooltip_in_vp_found = true;
+                } else {
+                    if first_axis_text_idx.is_none() {
+                        first_axis_text_idx = Some(idx);
+                    }
+                    assert!(rect.get_y() >= res.get_plot_rect().bottom());
+                    assert!(rect.bottom() <= sl.get_track_rect().get_y() + 8.0);
+                    x_label_in_band_found = true;
+                }
+            }
+            if text == "0" || text == "100" || text == "200" || text == "300" {
+                if first_axis_text_idx.is_none() {
+                    first_axis_text_idx = Some(idx);
+                }
+                if rect.get_x() >= scrolled_vp.get_x() && rect.right() <= scrolled_vp.get_x() + 64.0
+                {
+                    pinned_y_label_found = true;
+                }
+            }
+        }
+    }
+    assert!(x_label_in_band_found);
+    assert!(pinned_y_label_found);
+    assert!(tooltip_in_vp_found);
+    assert!(first_axis_text_idx.expect("axis text") > last_series_clip_end);
+    assert!(!res.get_active_tooltip_hits().is_empty());
+    let donut_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+        "Share",
+        EuvChartSeriesData::Pie(
+            EuvChartPieSeries::new(vec![
+                EuvChartPieSlice::new("A", 60.0),
+                EuvChartPieSlice::new("B", 40.0),
+            ])
+            .donut(0.42),
+        ),
+    ));
+    let mut dl_donut: DisplayList = DisplayList::default();
+    let _: EuvChartRenderResult = render_echart_to_display_list(
+        &donut_opt,
+        &EuvChartState::default(),
+        Rect::new(0.0, 0.0, 480.0, 260.0),
+        tokens,
+        &mut dl_donut,
+    );
+    let donut_has_circle: bool = dl_donut.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(
+            cmd,
+            DrawCommand::FillRoundedRect { rect, radius, .. }
+                if rect.get_width() >= 20.0
+                    && (rect.get_width() - rect.get_height()).abs() < 0.05
+                    && (radius.get_top_left() - rect.get_width() * 0.5).abs() < 0.1
+        )
+    });
+    assert!(donut_has_circle);
+    let sun_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+        "Tax",
+        EuvChartSeriesData::Sunburst(EuvChartSunburstSeries::new(vec![
+            EuvChartHierarchyNode::branch("Root", vec![EuvChartHierarchyNode::leaf("Leaf", 10.0)]),
+        ])),
+    ));
+    let mut dl_sun: DisplayList = DisplayList::default();
+    let _: EuvChartRenderResult = render_echart_to_display_list(
+        &sun_opt,
+        &EuvChartState::default(),
+        Rect::new(0.0, 0.0, 480.0, 260.0),
+        tokens,
+        &mut dl_sun,
+    );
+    let sun_has_circle: bool = dl_sun.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(
+            cmd,
+            DrawCommand::FillRoundedRect { rect, radius, .. }
+                if rect.get_width() >= 10.0
+                    && (rect.get_width() - rect.get_height()).abs() < 0.05
+                    && (radius.get_top_left() - rect.get_width() * 0.5).abs() < 0.1
+        )
+    });
+    assert!(sun_has_circle);
+    let gauge_opt: EuvChartOption = EuvChartOption::new().add_series(EuvChartSeries::new(
+        "Dial",
+        EuvChartSeriesData::Gauge(EuvChartGaugeSeries::new(72.0, 0.0, 100.0)),
+    ));
+    let mut dl_gauge: DisplayList = DisplayList::default();
+    let _: EuvChartRenderResult = render_echart_to_display_list(
+        &gauge_opt,
+        &EuvChartState::default(),
+        Rect::new(0.0, 0.0, 480.0, 260.0),
+        tokens,
+        &mut dl_gauge,
+    );
+    let gauge_has_hub: bool = dl_gauge.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(
+            cmd,
+            DrawCommand::FillRoundedRect { rect, radius, .. }
+                if (rect.get_width() - 12.0).abs() < 0.1
+                    && (rect.get_height() - 12.0).abs() < 0.1
+                    && (radius.get_top_left() - 6.0).abs() < 0.1
+        )
+    });
+    assert!(gauge_has_hub);
 }
