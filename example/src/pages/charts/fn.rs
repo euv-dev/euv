@@ -1190,7 +1190,6 @@ fn build_filtered_chart_cards(
 /// - `NodeId` - Mounted ECharts Studio page node.
 pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.ensure_charts_loaded();
-    let p: ThemePalette = tokens.get_palette();
     let cat_sig: Signal<usize> = state.get_charts_category_idx();
     let event_log: Signal<String> = state.get_charts_event_log();
     let build_filter_bar = move || -> Vec<NodeId> {
@@ -1198,10 +1197,19 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         vec![build_category_filter_row(cat_sig, live_tok)]
     };
     let status_text = move || -> String { event_log.get() };
+    let status_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        Style::default()
+            .width(Length::Percent(100.0))
+            .font_size(12.5)
+            .font_weight(FontWeight::Medium)
+            .color(live.get_palette().get_primary())
+    };
     let build_gallery = move || -> Vec<NodeId> {
         let cat_idx: usize = cat_sig.get();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        build_filtered_chart_cards(cat_idx, live_tok, event_log)
+        let cards: Vec<NodeId> = build_filtered_chart_cards(cat_idx, live_tok, event_log);
+        vec![mount_responsive_grid(cards, CHARTS_GRID_MAX_COLS)]
     };
     view! {
         EuvPage {
@@ -1219,12 +1227,7 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     bind_children: build_filter_bar
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::Medium
-                        color: p.get_primary()
-                    }
+                    bind_style: status_style
                     { status_text }
                 }
             }

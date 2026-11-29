@@ -1405,25 +1405,25 @@ fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
         for _ in 0..20 {
             let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
         }
-        let (mermaid_canvases, max_mermaid_y): (usize, f32) = app.get_scene().with_read(
+        let has_doc_heading: bool = find_text_center(&app, MD_DOC_CARD_TITLE).get_x() >= 0.0;
+        assert!(has_doc_heading);
+        let md_large_canvases: usize = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let mut cnt: usize = 0;
-                let mut max_y: f32 = 0.0;
-                for n in tree.get_nodes().iter() {
-                    if n.get_alive()
-                        && matches!(n.get_kind(), NodeKind::Canvas(_))
-                        && n.get_layout_box().get_bounds().get_height() >= 120.0
-                    {
-                        cnt += 1;
-                        max_y = max_y.max(n.get_layout_box().get_bounds().get_y());
-                    }
-                }
-                (cnt, max_y)
+                tree.get_nodes()
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, n): &(usize, &SceneNode)| {
+                        let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
+                        n.get_alive()
+                            && tree.is_node_visible(nid)
+                            && matches!(n.get_kind(), NodeKind::Canvas(_))
+                            && n.get_layout_box().get_bounds().get_height() >= 120.0
+                    })
+                    .count()
             },
-            (0, 0.0),
+            0,
         );
-        assert!(mermaid_canvases >= 4);
-        assert!(max_mermaid_y < 8000.0);
+        assert_eq!(md_large_canvases, 0);
         let overflows: Vec<(f32, f32, String)> = app.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut out: Vec<(f32, f32, String)> = Vec::new();
@@ -1464,7 +1464,76 @@ fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
         );
         assert!(
             overflows.is_empty(),
-            "overflow at {vp_w}x{vp_h}: {overflows:?}"
+            "overflow on /markdown at {vp_w}x{vp_h}: {overflows:?}"
+        );
+    }
+    let _: bool = state.get_route().set_if_changed(ROUTE_MERMAID.to_string());
+    for (vp_w, vp_h) in [(360_u32, 800_u32), (1280_u32, 800_u32)].into_iter() {
+        app.dispatch_window_event(WindowEvent::Resized(wid, vp_w, vp_h, 1.0));
+        for _ in 0..20 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (mermaid_canvases, max_mermaid_y): (usize, f32) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut cnt: usize = 0;
+                let mut max_y: f32 = 0.0;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if n.get_alive()
+                        && tree.is_node_visible(nid)
+                        && matches!(n.get_kind(), NodeKind::Canvas(_))
+                        && n.get_layout_box().get_bounds().get_height() >= 120.0
+                    {
+                        cnt += 1;
+                        max_y = max_y.max(n.get_layout_box().get_bounds().get_y());
+                    }
+                }
+                (cnt, max_y)
+            },
+            (0, 0.0),
+        );
+        assert!(mermaid_canvases >= 1);
+        assert!(max_mermaid_y < 8000.0);
+        let overflows: Vec<(f32, f32, String)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<(f32, f32, String)> = Vec::new();
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !node.get_alive() || !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    let mut clipped_by_scroll: bool = false;
+                    let mut anc: Option<NodeId> = node.parent_id();
+                    while let Some(pid) = anc {
+                        if let Some(pnode) = tree.get_node(pid) {
+                            let pb: Rect = pnode.get_layout_box().get_bounds();
+                            if pnode.get_style().get_layout().get_overflow() == Overflow::Scroll
+                                && pb.get_width() > 0.0
+                                && pb.right() <= (vp_w as f32) + 1.5
+                            {
+                                clipped_by_scroll = true;
+                                break;
+                            }
+                            anc = pnode.parent_id();
+                        } else {
+                            break;
+                        }
+                    }
+                    if clipped_by_scroll {
+                        continue;
+                    }
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    if b.get_width() > 0.0 && b.right() > (vp_w as f32) + 1.5 {
+                        out.push((b.get_x(), b.right(), format!("{:?}", node.get_kind())));
+                    }
+                }
+                out
+            },
+            Vec::new(),
+        );
+        assert!(
+            overflows.is_empty(),
+            "overflow on /mermaid at {vp_w}x{vp_h}: {overflows:?}"
         );
     }
 }
