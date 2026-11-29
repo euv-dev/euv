@@ -21,20 +21,25 @@ pub(crate) fn build_toolbox_icon_btn<F>(
 where
     F: FnMut(&UiEvent) + 'static,
 {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let p: ThemePalette = init_tok.get_palette();
+    let g: ThemeGeometry = init_tok.get_geometry();
+    let btn_sz: f32 = g.get_control_sm();
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_euv_icon(icon, bounds, dl, live_p.get_muted_foreground());
+        let eff_bg: Color = blend_over(live_p.get_muted().multiply_alpha(0.55), live_p.get_card());
+        let fg: Color = live_p.readable_foreground_with(live_p.get_muted_foreground(), eff_bg);
+        draw_euv_icon(icon, bounds, dl, fg);
     };
     view! {
         row {
             style: {
-                width: Length::Px(26.0)
-                height: Length::Px(26.0)
+                width: Length::Px(btn_sz)
+                height: Length::Px(btn_sz)
                 justify: JustifyContent::Center
                 align: AlignItems::Center
                 radius: g.get_radius_sm()
+                overflow: Overflow::Hidden
                 background: p.get_muted().multiply_alpha(0.55)
                 border: (1.0, p.get_border())
                 cursor: CursorIcon::Pointer

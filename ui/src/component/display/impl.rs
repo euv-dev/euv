@@ -15,16 +15,15 @@ impl EuvTone {
     #[inline(always)]
     #[must_use]
     pub fn colors(&self, palette: ThemePalette) -> (Color, Color) {
-        match *self {
-            Self::Neutral => (palette.get_secondary(), palette.get_secondary_foreground()),
-            Self::Primary => (palette.get_primary(), palette.get_primary_foreground()),
-            Self::Success => (palette.get_success(), palette.get_success_foreground()),
-            Self::Warning => (palette.get_warning(), palette.get_warning_foreground()),
-            Self::Destructive => (
-                palette.get_destructive(),
-                palette.get_destructive_foreground(),
-            ),
-        }
+        let role: SurfaceRole = match *self {
+            Self::Neutral => SurfaceRole::Secondary,
+            Self::Primary => SurfaceRole::Primary,
+            Self::Success => SurfaceRole::Success,
+            Self::Warning => SurfaceRole::Warning,
+            Self::Destructive => SurfaceRole::Destructive,
+        };
+        let surface: SurfaceColors = palette.surface(role);
+        (surface.get_bg(), surface.get_fg())
     }
 }
 
@@ -62,7 +61,7 @@ impl EuvBadge {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let (bg, fg): (Color, Color) = self.get_tone().colors(p);
@@ -79,8 +78,11 @@ impl EuvBadge {
         row_st
             .get_mut_paint()
             .set_background(Some(bg))
-            .set_border(Border::new(1.0, p.get_border().with_alpha(72)))
-            .set_radius(CornerRadius::all(g.get_radius_sm().max(0.0)));
+            .set_border(Border::new(
+                g.get_border_width(),
+                p.get_border().with_alpha(72),
+            ))
+            .set_radius(CornerRadius::all(RADIUS_PILL));
         let mut txt_st: Style = Style::default();
         txt_st
             .get_mut_text()
@@ -135,11 +137,12 @@ impl EuvAlert {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let is_selectable: bool = self.get_selectable();
         let (accent, _): (Color, Color) = self.get_tone().colors(p);
+        let muted_surface: SurfaceColors = p.surface(SurfaceRole::Muted);
         let border_col: Color = match self.get_tone() {
             EuvTone::Primary | EuvTone::Neutral => p.get_border(),
             _ => accent.with_alpha(152),
@@ -158,7 +161,7 @@ impl EuvAlert {
             .set_overflow(Overflow::Hidden);
         col_st
             .get_mut_paint()
-            .set_background(Some(p.get_muted()))
+            .set_background(Some(muted_surface.get_bg()))
             .set_border(Border::new(g.get_border_width().max(0.0), border_col))
             .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)));
         let mut title_st: Style = Style::default();
@@ -167,7 +170,7 @@ impl EuvAlert {
             .get_mut_text()
             .set_font_size(14.0)
             .set_weight(FontWeight::SemiBold)
-            .set_color(p.get_foreground());
+            .set_color(muted_surface.get_fg());
         let mut desc_st: Style = Style::default();
         desc_st.get_mut_layout().set_width(Length::Percent(100.0));
         desc_st
@@ -212,6 +215,10 @@ impl EuvProgress {
 impl EuvProgress {
     /// Renders `EuvProgress` into the ambient framework-managed `Context`.
     ///
+    /// Track and fill share `RADIUS_PILL` with crisp, fringe-free end caps: `pct <= 0.001` renders track only,
+    /// `pct >= 0.999` renders fill only, and intermediate percentages paint non-overlapping clipped pill halves
+    /// while always reading live theme tokens.
+    ///
     /// # Arguments
     ///
     /// - `&Self` - Component descriptor reference.
@@ -220,44 +227,90 @@ impl EuvProgress {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
+        let base_tokens: ThemeTokens = self.get_tokens();
         let h: f32 = if self.get_height() > 0.0 {
             self.get_height().max(4.0)
         } else {
             8.0
         };
-        let pct: f32 = self.get_value().clamp(0.0, 1.0) * 100.0;
-        let radius: CornerRadius = CornerRadius::all((h * 0.5).max(0.0));
-        let mut track_st: Style = Style::default();
-        track_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(h))
-            .set_overflow(Overflow::Hidden);
-        track_st
-            .get_mut_paint()
-            .set_background(Some(p.get_secondary()))
-            .set_radius(radius);
-        let mut fill_st: Style = Style::default();
-        fill_st
-            .get_mut_layout()
-            .set_width(Length::Percent(pct))
-            .set_height(Length::Percent(100.0));
-        fill_st
-            .get_mut_paint()
-            .set_background(Some(p.get_primary()))
-            .set_radius(radius);
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                let track: NodeId = tree.create_view(track_st);
-                let fill: NodeId = tree.create_view(fill_st);
-                tree.append_child(track, fill);
-                track
-            },
-            NodeId::default(),
-        )
+        let frac: f32 = self.get_value().clamp(0.0, 1.0);
+        let paint_progress = move |bounds: Rect, dl: &mut DisplayList| {
+            let p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+            let pill: CornerRadius = CornerRadius::all(RADIUS_PILL);
+            if frac <= 0.001 {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: p.get_secondary(),
+                    radius: pill,
+                    border: Border::default(),
+                });
+                return;
+            }
+            if frac >= 0.999 {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: p.get_primary(),
+                    radius: pill,
+                    border: Border::default(),
+                });
+                return;
+            }
+            let total_w: f32 = bounds.get_width();
+            let split_w: f32 = (total_w * frac).round().clamp(0.0, total_w);
+            if split_w <= 0.0 {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: p.get_secondary(),
+                    radius: pill,
+                    border: Border::default(),
+                });
+                return;
+            }
+            if split_w >= total_w {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: bounds,
+                    color: p.get_primary(),
+                    radius: pill,
+                    border: Border::default(),
+                });
+                return;
+            }
+            let x: f32 = bounds.get_x();
+            let y: f32 = bounds.get_y();
+            let track_h: f32 = bounds.get_height();
+            dl.push(DrawCommand::PushClip(Rect::new(x, y, split_w, track_h)));
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: bounds,
+                color: p.get_primary(),
+                radius: pill,
+                border: Border::default(),
+            });
+            dl.push(DrawCommand::PopClip);
+            dl.push(DrawCommand::PushClip(Rect::new(
+                x + split_w,
+                y,
+                (total_w - split_w).max(0.0),
+                track_h,
+            )));
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: bounds,
+                color: p.get_secondary(),
+                radius: pill,
+                border: Border::default(),
+            });
+            dl.push(DrawCommand::PopClip);
+        };
+        view! {
+            canvas {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(h)
+                    radius: RADIUS_PILL
+                    overflow: Overflow::Hidden
+                }
+                painter: paint_progress
+            }
+        }
     }
 }
 
@@ -386,8 +439,9 @@ impl EuvVirtualList {
         F: FnMut(usize) -> NodeId + 'static,
     {
         let mut ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
-        let g: ThemeGeometry = self.get_tokens().get_geometry();
+        let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let p: ThemePalette = live_tok.get_palette();
+        let g: ThemeGeometry = live_tok.get_geometry();
         let scroll_sig: Signal<f32> = self.get_scroll_y();
         let total_items: usize = self.get_total_items();
         let overscan: usize = if self.get_overscan() == 0 {
@@ -642,8 +696,9 @@ impl EuvVirtualList {
         Bind: FnMut(&mut S, usize, &mut SceneTree) + 'static,
     {
         let mut ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
-        let g: ThemeGeometry = self.get_tokens().get_geometry();
+        let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let p: ThemePalette = live_tok.get_palette();
+        let g: ThemeGeometry = live_tok.get_geometry();
         let scroll_sig: Signal<f32> = self.get_scroll_y();
         let total_items: usize = self.get_total_items();
         let overscan: usize = if self.get_overscan() == 0 {
@@ -1044,7 +1099,8 @@ impl EuvTable {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
-            .set_align_items(AlignItems::Stretch);
+            .set_align_items(AlignItems::Stretch)
+            .set_overflow(Overflow::Hidden);
         head_row_st
             .get_mut_paint()
             .set_background(Some(p.get_muted()));
@@ -1104,7 +1160,8 @@ impl EuvTable {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
-            .set_align_items(AlignItems::Stretch);
+            .set_align_items(AlignItems::Stretch)
+            .set_overflow(Overflow::Hidden);
         let even_bg: Color = p.get_card();
         let odd_bg: Color = p.get_muted().with_alpha(96);
         let mut all_rows: Vec<NodeId> = Vec::with_capacity(rows.len() * 2 + 1);
@@ -1179,8 +1236,10 @@ impl EuvTable {
         };
         let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
             let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-            draw_euv_icon(EuvIconName::Close, bounds, dl, cur_p.get_foreground());
+            let close_fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
+            draw_euv_icon(EuvIconName::Close, bounds, dl, close_fg);
         };
+        let close_btn_sz: f32 = live_g.get_control_sm();
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let card: NodeId = view! {
@@ -1210,6 +1269,7 @@ impl EuvTable {
                         align: AlignItems::Center
                         gap: SPACE_SM
                         background: live_p.get_muted()
+                        overflow: Overflow::Hidden
                     }
                     text {
                         style: {
@@ -1225,14 +1285,15 @@ impl EuvTable {
                     }
                     row {
                         style: {
-                            width: Length::Px(28.0)
-                            height: Length::Px(28.0)
+                            width: Length::Px(close_btn_sz)
+                            height: Length::Px(close_btn_sz)
                             flex_shrink: 0.0
                             justify: JustifyContent::Center
                             align: AlignItems::Center
                             background: live_p.get_card()
                             border: (live_g.get_border_width(), live_p.get_border())
                             radius: live_g.get_radius_sm()
+                            overflow: Overflow::Hidden
                             cursor: CursorIcon::Pointer
                         }
                         role: A11yRole::Button
@@ -1330,7 +1391,8 @@ impl EuvTable {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let tokens: ThemeTokens = self.get_tokens();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let Self { headers, rows, .. } = self;
@@ -1352,6 +1414,7 @@ impl EuvTable {
         let radius_md: CornerRadius = CornerRadius::all(g.get_radius_md().max(0.0));
         let radius_sm: CornerRadius = CornerRadius::all(g.get_radius_sm().max(0.0));
         let border_w: f32 = g.get_border_width().max(1.0);
+        let ctrl_sm: f32 = g.get_control_sm();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let mut root_st: Style = Style::default();
@@ -1375,7 +1438,8 @@ impl EuvTable {
                     .set_justify_content(JustifyContent::SpaceBetween)
                     .set_align_items(AlignItems::Center)
                     .set_row_gap(SPACE_SM)
-                    .set_column_gap(SPACE_SM);
+                    .set_column_gap(SPACE_SM)
+                    .set_overflow(Overflow::Hidden);
                 toolbar_st
                     .get_mut_paint()
                     .set_background(Some(p.get_muted()));
@@ -1397,11 +1461,12 @@ impl EuvTable {
                 fs_btn_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
-                    .set_width(Length::Px(26.0))
-                    .set_height(Length::Px(26.0))
+                    .set_width(Length::Px(ctrl_sm))
+                    .set_height(Length::Px(ctrl_sm))
                     .set_flex_shrink(0.0)
                     .set_justify_content(JustifyContent::Center)
-                    .set_align_items(AlignItems::Center);
+                    .set_align_items(AlignItems::Center)
+                    .set_overflow(Overflow::Hidden);
                 fs_btn_st
                     .get_mut_paint()
                     .set_background(Some(p.get_card()))
@@ -1416,8 +1481,9 @@ impl EuvTable {
                     .set_height(Length::Px(13.0));
                 let paint_fs_icon: CanvasDrawCallback =
                     Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
-                        let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-                        draw_euv_icon(EuvIconName::Maximize, bounds, dl, cur_p.get_foreground());
+                        let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+                        let fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
+                        draw_euv_icon(EuvIconName::Maximize, bounds, dl, fg);
                     }));
                 let fs_icon: NodeId = tree.create_canvas(icon_st, paint_fs_icon);
                 tree.append_child(fs_btn, fs_icon);
@@ -1513,11 +1579,11 @@ impl EuvTable {
                                     enter_fullscreen();
                                 }
                                 let live_bg: Color =
-                                    live_tokens_untracked(tokens).get_palette().get_card();
+                                    live_tokens_untracked(base_tokens).get_palette().get_card();
                                 let modal_card: NodeId = with_context(ctx_build.clone(), || {
                                     Self::mount_fullscreen_modal_card(
                                         &ctx_build,
-                                        tokens,
+                                        base_tokens,
                                         &headers_build,
                                         &rows_build,
                                         &widths_build,
@@ -1527,6 +1593,16 @@ impl EuvTable {
                                 });
                                 handle_ov.with_write(
                                     |t: &mut SceneTree| {
+                                        let from_op: f32 = t
+                                            .get_node(fs_portal)
+                                            .filter(|n: &&SceneNode| {
+                                                n.style_ref().get_layout().get_display()
+                                                    != Display::None
+                                            })
+                                            .map(|n: &SceneNode| {
+                                                n.style_ref().get_paint().get_opacity()
+                                            })
+                                            .unwrap_or(0.0);
                                         t.cancel_subtree_transitions(fs_portal);
                                         t.replace_children(fs_portal, vec![modal_card]);
                                         if let Some(n) = t.get_node_mut(fs_portal) {
@@ -1535,11 +1611,14 @@ impl EuvTable {
                                             st.get_mut_paint()
                                                 .set_background(Some(live_bg))
                                                 .set_pointer_events(PointerEvents::Auto)
-                                                .set_opacity(1.0)
+                                                .set_opacity(from_op)
                                                 .set_transform(Transform2D::default());
                                         }
                                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                         t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                        t.start_transition(NodeTransition::fade(
+                                            fs_portal, from_op, 1.0, 0.18, false,
+                                        ));
                                     },
                                     (),
                                 );
@@ -1549,18 +1628,22 @@ impl EuvTable {
                                 }
                                 handle_ov.with_write(
                                     |t: &mut SceneTree| {
+                                        let cur_op: f32 = t
+                                            .get_node(fs_portal)
+                                            .map(|n: &SceneNode| {
+                                                n.style_ref().get_paint().get_opacity()
+                                            })
+                                            .unwrap_or(1.0);
                                         t.cancel_subtree_transitions(fs_portal);
-                                        t.replace_children(fs_portal, Vec::new());
                                         if let Some(n) = t.get_node_mut(fs_portal) {
-                                            let st: &mut Style = n.get_mut_style();
-                                            st.get_mut_layout().set_display(Display::None);
-                                            st.get_mut_paint()
-                                                .set_pointer_events(PointerEvents::None)
-                                                .set_opacity(1.0)
-                                                .set_transform(Transform2D::default());
+                                            n.get_mut_style()
+                                                .get_mut_paint()
+                                                .set_pointer_events(PointerEvents::None);
                                         }
-                                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                        t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                        t.mark_dirty(fs_portal, DIRTY_PAINT);
+                                        t.start_transition(NodeTransition::fade(
+                                            fs_portal, cur_op, 0.0, 0.18, true,
+                                        ));
                                     },
                                     (),
                                 );

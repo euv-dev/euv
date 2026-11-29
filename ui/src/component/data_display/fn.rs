@@ -249,7 +249,7 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             dl.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(ox + 2.4 * u, oy + 2.4 * u, d, d),
                 color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all(d * 0.5),
+                radius: CornerRadius::all(RADIUS_PILL),
                 border: Border::new(sw, color),
             });
             icon_line(
@@ -265,7 +265,7 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             dl.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(ox + 5.2 * u, oy + 5.2 * u, d, d),
                 color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all(d * 0.5),
+                radius: CornerRadius::all(RADIUS_PILL),
                 border: Border::new(sw, color),
             });
             icon_line(
@@ -347,7 +347,7 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             dl.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(ox + 2.2 * u, oy + 2.2 * u, d, d),
                 color: COLOR_TRANSPARENT,
-                radius: CornerRadius::all(d * 0.5),
+                radius: CornerRadius::all(RADIUS_PILL),
                 border: Border::new(sw, color),
             });
             let dot_r: f32 = (1.35 * u).max(1.2);

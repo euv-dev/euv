@@ -15,10 +15,16 @@ impl EuvTag {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let (accent, _): (Color, Color) = self.get_tone().colors(p);
+        let muted_surface: SurfaceColors = p.surface(SurfaceRole::Muted);
+        let border_col: Color = if self.get_tone() == EuvTone::Neutral {
+            p.get_border()
+        } else {
+            accent
+        };
         let Self { label, .. } = self;
         let mut row_st: Style = Style::default();
         row_st
@@ -31,15 +37,15 @@ impl EuvTag {
             .set_overflow(Overflow::Hidden);
         row_st
             .get_mut_paint()
-            .set_background(Some(p.get_muted()))
-            .set_border(Border::new(g.get_border_width().max(0.0), accent))
-            .set_radius(CornerRadius::all(g.get_radius_sm().max(0.0)));
+            .set_background(Some(muted_surface.get_bg()))
+            .set_border(Border::new(g.get_border_width().max(0.0), border_col))
+            .set_radius(CornerRadius::all(RADIUS_PILL));
         let mut txt_st: Style = Style::default();
         txt_st
             .get_mut_text()
             .set_font_size(12.0)
             .set_weight(FontWeight::Medium)
-            .set_color(p.get_foreground())
+            .set_color(muted_surface.get_fg())
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Ellipsis);
         ctx.get_scene().with_write(
@@ -69,7 +75,8 @@ impl EuvAvatar {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let p: ThemePalette = self.get_tokens().get_palette();
+        let p: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
+        let primary_surface: SurfaceColors = p.surface(SurfaceRole::Primary);
         let sz: f32 = self.get_size();
         let Self { initials, .. } = self;
         let mut row_st: Style = Style::default();
@@ -79,17 +86,18 @@ impl EuvAvatar {
             .set_width(Length::Px(sz))
             .set_height(Length::Px(sz))
             .set_justify_content(JustifyContent::Center)
-            .set_align_items(AlignItems::Center);
+            .set_align_items(AlignItems::Center)
+            .set_overflow(Overflow::Hidden);
         row_st
             .get_mut_paint()
-            .set_background(Some(p.get_primary()))
-            .set_radius(CornerRadius::all((sz * 0.5).max(0.0)));
+            .set_background(Some(primary_surface.get_bg()))
+            .set_radius(CornerRadius::all(RADIUS_PILL));
         let mut txt_st: Style = Style::default();
         txt_st
             .get_mut_text()
             .set_font_size((sz * 0.42).max(10.0))
             .set_weight(FontWeight::Bold)
-            .set_color(p.get_primary_foreground())
+            .set_color(primary_surface.get_fg())
             .set_align(TextAlign::Center);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -200,9 +208,10 @@ impl EuvKbd {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
+        let muted_surface: SurfaceColors = p.surface(SurfaceRole::Muted);
         let Self { key, .. } = self;
         let mut row_st: Style = Style::default();
         row_st
@@ -210,10 +219,11 @@ impl EuvKbd {
             .set_flex_direction(FlexDirection::Row)
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
-            .set_padding(Edges::symmetric(2.0, 6.0));
+            .set_padding(Edges::symmetric(2.0, 6.0))
+            .set_overflow(Overflow::Hidden);
         row_st
             .get_mut_paint()
-            .set_background(Some(p.get_muted()))
+            .set_background(Some(muted_surface.get_bg()))
             .set_border(Border::new(g.get_border_width().max(0.0), p.get_border()))
             .set_radius(CornerRadius::all(g.get_radius_sm().max(0.0)));
         let mut txt_st: Style = Style::default();
@@ -221,7 +231,7 @@ impl EuvKbd {
             .get_mut_text()
             .set_family(FontFamily::Monospace)
             .set_font_size(11.0)
-            .set_color(p.get_foreground())
+            .set_color(muted_surface.get_fg())
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Clip);
         ctx.get_scene().with_write(
@@ -250,7 +260,7 @@ impl EuvTypography {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let variant: EuvTypographyVariant = self.get_variant();
@@ -304,7 +314,7 @@ impl EuvEmpty {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let Self {
@@ -319,6 +329,7 @@ impl EuvEmpty {
                     gap: SPACE_SM
                     border: (g.get_border_width(), p.get_border())
                     radius: g.get_radius_lg()
+                    overflow: Overflow::Hidden
                 }
                 text {
                     style: {
@@ -329,16 +340,20 @@ impl EuvEmpty {
                 }
                 text {
                     style: {
+                        width: Length::Percent(100.0)
                         font_size: 15.0
                         font_weight: FontWeight::SemiBold
                         color: p.get_foreground()
+                        text_align: TextAlign::Center
                     }
                     { title.as_str() }
                 }
                 text {
                     style: {
+                        width: Length::Percent(100.0)
                         font_size: 13.0
                         color: p.get_muted_foreground()
+                        text_align: TextAlign::Center
                     }
                     { description.as_str() }
                 }
@@ -361,8 +376,9 @@ impl EuvSkeleton {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let p: ThemePalette = self.get_tokens().get_palette();
-        let g: ThemeGeometry = self.get_tokens().get_geometry();
+        let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let p: ThemePalette = live_tok.get_palette();
+        let g: ThemeGeometry = live_tok.get_geometry();
         let w: f32 = self.get_width();
         let h: f32 = self.get_height();
         view! {
@@ -393,10 +409,12 @@ impl EuvSpinner {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let p: ThemePalette = self.get_tokens().get_palette();
+        let base_tokens: ThemeTokens = self.get_tokens();
         let sz: f32 = self.get_size();
-        let primary: Color = p.get_primary();
         let paint_spinner = move |bounds: Rect, dl: &mut DisplayList| {
+            let primary: Color = live_tokens_untracked(base_tokens)
+                .get_palette()
+                .get_primary();
             let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
             let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
             let outer_r: f32 = (bounds.get_width().min(bounds.get_height()) * 0.42).max(4.0);
@@ -416,6 +434,7 @@ impl EuvSpinner {
                 style: {
                     width: Length::Px(sz)
                     height: Length::Px(sz)
+                    radius: RADIUS_PILL
                 }
                 painter: paint_spinner
             }
@@ -437,7 +456,7 @@ impl EuvTimeline {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let p: ThemePalette = self.get_tokens().get_palette();
+        let p: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
         let Self { items, .. } = self;
         view! {
             column {
@@ -455,17 +474,21 @@ impl EuvTimeline {
                             style: {
                                 width: Length::Px(10.0)
                                 height: Length::Px(10.0)
+                                flex_shrink: 0.0
                                 background: p.get_primary()
-                                radius: 5.0
+                                radius: RADIUS_PILL
                             }
                         }
                         column {
                             style: {
                                 flex_grow: 1.0
+                                flex_shrink: 1.0
+                                min_width: Length::Px(0.0)
                                 gap: 2.0
                             }
                             text {
                                 style: {
+                                    width: Length::Percent(100.0)
                                     font_size: 14.0
                                     font_weight: FontWeight::SemiBold
                                     color: p.get_foreground()
@@ -474,6 +497,7 @@ impl EuvTimeline {
                             }
                             text {
                                 style: {
+                                    width: Length::Percent(100.0)
                                     font_size: 11.0
                                     color: p.get_muted_foreground()
                                 }
@@ -481,6 +505,7 @@ impl EuvTimeline {
                             }
                             text {
                                 style: {
+                                    width: Length::Percent(100.0)
                                     font_size: 13.0
                                     color: p.get_muted_foreground()
                                 }
@@ -508,7 +533,7 @@ impl EuvList {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let Self { items, .. } = self;
@@ -535,9 +560,11 @@ impl EuvList {
                         style: {
                             width: Length::Percent(100.0)
                             padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                            overflow: Overflow::Hidden
                         }
                         text {
                             style: {
+                                width: Length::Percent(100.0)
                                 font_size: 13.0
                                 color: p.get_foreground()
                             }
@@ -550,8 +577,29 @@ impl EuvList {
     }
 }
 
-/// Builder and recursive rendering methods for `EuvTree`.
+/// Builder, state-color helpers, and recursive rendering methods for `EuvTree`.
 impl EuvTree {
+    /// Resolves `(row_bg, label_fg)` colors for a tree row under `palette` and `is_selected`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether the tree row is selected.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color)` - Contrast-safe row background and label foreground colors.
+    #[must_use]
+    pub fn row_colors(palette: ThemePalette, is_selected: bool) -> (Color, Color) {
+        if is_selected {
+            let surface: SurfaceColors = palette.surface(SurfaceRole::Accent);
+            (surface.get_bg(), surface.get_fg())
+        } else {
+            let card_surface: SurfaceColors = palette.surface(SurfaceRole::Card);
+            (COLOR_TRANSPARENT, card_surface.get_fg())
+        }
+    }
+
     /// Binds an optional controlled signal receiving the most recently selected tree node label.
     ///
     /// # Arguments
@@ -576,7 +624,8 @@ impl EuvTree {
     /// - `usize` - Current indentation depth.
     /// - `(ThemePalette, ThemeGeometry)` - Active theme palette and geometry.
     /// - `Option<Signal<Option<String>>>` - Optional active selection signal.
-    /// - `&mut Vec<(NodeId, String)>` - Collector of `(row_node, label)` pairs for O(1) selector binding.
+    /// - `Option<&str>` - Initial selected label snapshot for first-paint styling.
+    /// - `&mut Vec<(NodeId, NodeId, String)>` - Collector of `(row_node, label_node, label)` tuples for O(1) selector binding.
     ///
     /// # Returns
     ///
@@ -586,9 +635,11 @@ impl EuvTree {
         depth: usize,
         theme: (ThemePalette, ThemeGeometry),
         selected: Option<Signal<Option<String>>>,
-        bound_rows: &mut Vec<(NodeId, String)>,
+        init_selected: Option<&str>,
+        bound_rows: &mut Vec<(NodeId, NodeId, String)>,
     ) -> Vec<NodeId> {
         let (palette, geom): (ThemePalette, ThemeGeometry) = theme;
+        let row_radius: f32 = concentric_radius(geom.get_radius_lg(), CONTROL_INSET);
         let mut out: Vec<NodeId> = Vec::with_capacity(nodes.len() * 2);
         for node in nodes.iter() {
             let has_children: bool = !node.get_children().is_empty();
@@ -596,6 +647,8 @@ impl EuvTree {
             let indent: f32 = (depth as f32) * 16.0;
             let label_str: &str = node.get_label().as_str();
             let lbl_click: String = node.get_label().clone();
+            let is_init_sel: bool = init_selected == Some(label_str);
+            let (init_bg, init_fg): (Color, Color) = Self::row_colors(palette, is_init_sel);
             let on_row_click = move |_: &UiEvent| {
                 if has_children {
                     let _: bool = expanded.update(|v: &mut bool| *v = !*v);
@@ -617,9 +670,12 @@ impl EuvTree {
                 view! {
                     text {
                         style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
                             font_size: 13.0
                             font_weight: FontWeight::Medium
-                            color: palette.get_foreground()
+                            color: init_fg
                         }
                         { branch_label }
                     }
@@ -629,8 +685,11 @@ impl EuvTree {
                 view! {
                     text {
                         style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
                             font_size: 13.0
-                            color: palette.get_foreground()
+                            color: init_fg
                         }
                         { leaf_label }
                     }
@@ -640,9 +699,12 @@ impl EuvTree {
                 row {
                     style: {
                         width: Length::Percent(100.0)
+                        min_height: Length::Px(geom.get_control_sm())
+                        align: AlignItems::Center
                         padding: Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM + indent)
-                        radius: geom.get_radius_sm()
-                        background: COLOR_TRANSPARENT
+                        radius: row_radius
+                        background: init_bg
+                        overflow: Overflow::Hidden
                         cursor: CursorIcon::Pointer
                     }
                     on_click: on_row_click
@@ -650,17 +712,25 @@ impl EuvTree {
                 }
             };
             if selected.is_some() {
-                bound_rows.push((row, node.get_label().clone()));
+                bound_rows.push((row, label_node, node.get_label().clone()));
             }
             out.push(row);
             if has_children {
-                let child_nodes: Vec<NodeId> =
-                    Self::build_branch(node.get_children(), depth + 1, theme, selected, bound_rows);
+                let child_nodes: Vec<NodeId> = Self::build_branch(
+                    node.get_children(),
+                    depth + 1,
+                    theme,
+                    selected,
+                    init_selected,
+                    bound_rows,
+                );
                 let mut branch_base: Style = Style::default();
                 branch_base
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Column)
-                    .set_width(Length::Percent(100.0));
+                    .set_width(Length::Percent(100.0))
+                    .set_row_gap(CONTROL_INSET)
+                    .set_column_gap(CONTROL_INSET);
                 let branch_style = move || -> Style {
                     let mut st: Style = branch_base;
                     st.get_mut_layout().set_display(if expanded.get() {
@@ -689,6 +759,9 @@ impl EuvTree {
 impl EuvTree {
     /// Renders `EuvTree` into the ambient framework-managed `Context`.
     ///
+    /// Selected rows and their labels are theme-owned and repainted from `use_live_tokens()` with contrast-safe
+    /// `SurfaceRole::Accent` pairing so selection state stays crisp across live theme switches.
+    ///
     /// # Arguments
     ///
     /// - `&Self` - Component descriptor reference.
@@ -697,23 +770,33 @@ impl EuvTree {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let tokens: ThemeTokens = self.get_tokens();
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        let p: ThemePalette = init_tok.get_palette();
+        let g: ThemeGeometry = init_tok.get_geometry();
         let Self {
             roots, selected, ..
         } = self;
-        let mut bound_rows: Vec<(NodeId, String)> = Vec::new();
-        let branch_nodes: Vec<NodeId> =
-            Self::build_branch(roots, 0, (p, g), *selected, &mut bound_rows);
+        let init_selected: Option<String> =
+            selected.and_then(|sig: Signal<Option<String>>| sig.get_untracked());
+        let mut bound_rows: Vec<(NodeId, NodeId, String)> = Vec::new();
+        let branch_nodes: Vec<NodeId> = Self::build_branch(
+            roots,
+            0,
+            (p, g),
+            *selected,
+            init_selected.as_deref(),
+            &mut bound_rows,
+        );
         let root: NodeId = view! {
             column {
                 style: {
                     width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
+                    padding: Edges::all(CONTROL_INSET)
+                    gap: CONTROL_INSET
                     background: p.get_card()
                     border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
+                    radius: g.get_radius_lg()
                     overflow: Overflow::Hidden
                 }
                 ..branch_nodes
@@ -724,7 +807,11 @@ impl EuvTree {
         {
             let ctx: Context = current_context();
             let scene: SceneHandle = ctx.get_scene().clone();
-            let accent_col: Color = p.get_accent();
+            let owned_nodes: Vec<NodeId> = bound_rows
+                .iter()
+                .flat_map(|&(row_id, lbl_id, _): &(NodeId, NodeId, String)| [row_id, lbl_id])
+                .collect();
+            let init_key: ThemeKey = init_tok.key();
             let (tree_scope, _): (Scope, ()) = Scope::run(|_: Scope| {
                 let sel: Rc<Selector<Option<String>>> =
                     Rc::new(Selector::new(move || sel_sig.get()));
@@ -732,31 +819,33 @@ impl EuvTree {
                 on_cleanup(move || {
                     sel_cleanup.dispose();
                 });
-                for (row_node, lbl_cmp) in bound_rows.into_iter() {
+                for (row_node, label_node, lbl_cmp) in bound_rows.into_iter() {
                     let sel_row: Rc<Selector<Option<String>>> = Rc::clone(&sel);
                     let scene_row: SceneHandle = scene.clone();
-                    let mut prev_sel: bool = false;
-                    let mut has_synced: bool = false;
+                    let init_is_sel: bool = init_selected.as_deref() == Some(lbl_cmp.as_str());
+                    let prev_state: Cell<(bool, ThemeKey)> = Cell::new((init_is_sel, init_key));
                     let _: Effect = Effect::new(move || {
                         let is_sel: bool = sel_row.is_selected(Some(lbl_cmp.clone()));
-                        if has_synced && is_sel == prev_sel {
+                        let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                        let (prev_sel, prev_key): (bool, ThemeKey) =
+                            prev_state.replace((is_sel, live_tok.key()));
+                        if prev_sel == is_sel && prev_key == live_tok.key() {
                             return;
                         }
-                        prev_sel = is_sel;
-                        has_synced = true;
-                        let bg: Color = if is_sel {
-                            accent_col
-                        } else {
-                            COLOR_TRANSPARENT
-                        };
+                        let (bg, fg): (Color, Color) =
+                            Self::row_colors(live_tok.get_palette(), is_sel);
                         scene_row.with_write(
                             |tree: &mut SceneTree| {
                                 if let Some(node) = tree.get_node_mut(row_node) {
-                                    let mut st: Style = node.get_style();
-                                    st.get_mut_paint().set_background(Some(bg));
-                                    node.set_style(st);
+                                    node.get_mut_style()
+                                        .get_mut_paint()
+                                        .set_background(Some(bg));
+                                    tree.mark_dirty(row_node, DIRTY_PAINT);
                                 }
-                                tree.mark_dirty(row_node, DIRTY_PAINT);
+                                if let Some(node) = tree.get_node_mut(label_node) {
+                                    node.get_mut_style().get_mut_text().set_color(fg);
+                                    tree.mark_dirty(label_node, DIRTY_PAINT);
+                                }
                             },
                             (),
                         );
@@ -765,6 +854,7 @@ impl EuvTree {
             });
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
+                    mark_theme_owned(tree, owned_nodes.as_slice());
                     tree.attach_scope(root, tree_scope);
                 },
                 (),

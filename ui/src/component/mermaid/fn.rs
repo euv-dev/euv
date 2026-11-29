@@ -3419,7 +3419,7 @@ fn draw_flowchart_node(
             dl.push(DrawCommand::FillRoundedRect {
                 rect: r,
                 color: fill,
-                radius: CornerRadius::all(r.get_height() * 0.5),
+                radius: CornerRadius::all(RADIUS_PILL),
                 border: Border::new(1.6, custom_stroke.unwrap_or_else(|| eva.get_diff_add())),
             });
             draw_centered_label(

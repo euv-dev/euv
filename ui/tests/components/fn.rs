@@ -1992,7 +1992,9 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
     assert!(has_close_btn);
     assert!(open_portal_ok);
     assert!(EuvOverlayStack::dismiss_top());
-    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..15 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     assert_eq!(EuvOverlayStack::active_count(), 0);
     assert!(!is_fullscreen_active());
     let portal_rehidden: bool = app.get_scene().with_read(
@@ -2945,6 +2947,9 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
     let close_pt: Point =
         find_a11y_button_center(&app, "Close", 0).expect("code fullscreen close icon button");
     click_point_in_ui(&mut app, close_pt);
+    for _ in 0..15 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     assert!(!is_fullscreen_active());
     assert!(!app.is_immersive_fullscreen());
     assert_eq!(EuvOverlayStack::active_count(), 0);

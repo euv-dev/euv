@@ -1075,6 +1075,9 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
     let close_btn: Point =
         find_chart_a11y_center(&app, "Close").expect("chart fullscreen close icon");
     click_chart_point(&mut app, close_btn);
+    for _ in 0..15 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     assert!(!is_fullscreen_active());
     assert!(!app.is_immersive_fullscreen());
     assert_eq!(EuvOverlayStack::active_count(), 0);
