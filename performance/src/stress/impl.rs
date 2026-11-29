@@ -1,5 +1,6 @@
 use super::*;
 
+/// Accessors and builder methods for `StressMatrixReport`.
 impl StressMatrixReport {
     /// Returns the optional interleaved A/B partial-layout damage summary if that scenario ran.
     ///
@@ -16,6 +17,189 @@ impl StressMatrixReport {
             partial_damage_ab, ..
         } = self;
         partial_damage_ab.as_ref()
+    }
+
+    /// Returns the optional cold-start TTFF stage breakdown report when that scenario ran.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Stress-matrix report instance.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ColdStartTtffReport>` - Borrowed TTFF breakdown when present.
+    #[must_use]
+    pub fn cold_start_ttff(&self) -> Option<&ColdStartTtffReport> {
+        let Self {
+            cold_start_ttff, ..
+        } = self;
+        cold_start_ttff.as_ref()
+    }
+
+    /// Attaches a completed `ColdStartTtffReport` to this stress-matrix report.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Stress-matrix report builder.
+    /// - `ColdStartTtffReport` - Stage-attributed cold-start TTFF report.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated stress-matrix report carrying the TTFF breakdown.
+    #[must_use]
+    pub fn with_cold_start_ttff(mut self, report: ColdStartTtffReport) -> Self {
+        let Self {
+            cold_start_ttff, ..
+        } = &mut self;
+        *cold_start_ttff = Some(report);
+        self
+    }
+}
+
+/// Pre-allocated frame timing, allocation, and layout/paint accumulation helpers for `FrameMeasureAccum`.
+impl FrameMeasureAccum {
+    /// Allocates a `FrameMeasureAccum` with pre-sized buffers for `capacity` frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Expected number of measured frames.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Pre-allocated telemetry accumulator.
+    #[must_use]
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            samples_us: Vec::with_capacity(capacity),
+            dirty_ratios: Vec::with_capacity(capacity),
+            full_redraw_count: 0,
+            alloc_count_total: 0,
+            free_count_total: 0,
+            bytes_allocated_total: 0,
+            max_allocs_per_frame: 0,
+            max_bytes_per_frame: 0,
+            peak_live_bytes: 0,
+            layout_invalidations: 0,
+            layout_passes: 0,
+            layout_changed_passes: 0,
+            layout_changed_nodes_total: 0,
+            draw_commands_total: 0,
+            pixels_shaded_total: 0,
+        }
+    }
+
+    /// Records one measured frame's wall duration and exact heap allocation delta.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable telemetry accumulator.
+    /// - `f64` - Elapsed frame wall time in microseconds.
+    /// - `AllocationSnapshot` - Exact heap allocation delta for this frame.
+    pub(crate) fn record_frame(&mut self, elapsed_us: f64, alloc_delta: AllocationSnapshot) {
+        let Self {
+            samples_us,
+            alloc_count_total,
+            free_count_total,
+            bytes_allocated_total,
+            max_allocs_per_frame,
+            max_bytes_per_frame,
+            peak_live_bytes,
+            ..
+        } = self;
+        samples_us.push(elapsed_us);
+        let frame_allocs: u64 = alloc_delta.get_alloc_count();
+        let frame_bytes: u64 = alloc_delta.get_bytes_allocated();
+        *alloc_count_total = alloc_count_total.saturating_add(frame_allocs);
+        *free_count_total = free_count_total.saturating_add(alloc_delta.get_free_count());
+        *bytes_allocated_total = bytes_allocated_total.saturating_add(frame_bytes);
+        *max_allocs_per_frame = (*max_allocs_per_frame).max(frame_allocs);
+        *max_bytes_per_frame = (*max_bytes_per_frame).max(frame_bytes);
+        *peak_live_bytes = (*peak_live_bytes).max(alloc_delta.get_peak_live_bytes());
+    }
+
+    /// Records per-frame damage telemetry from `FrameTelemetry`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable telemetry accumulator.
+    /// - `&FrameTelemetry` - Frame telemetry snapshot captured after `step_frame`.
+    pub(crate) fn record_frame_telemetry(&mut self, telemetry: &FrameTelemetry) {
+        let Self {
+            dirty_ratios,
+            full_redraw_count,
+            draw_commands_total,
+            pixels_shaded_total,
+            ..
+        } = self;
+        dirty_ratios.push(telemetry.get_dirty_area_ratio());
+        if telemetry.get_full_redraw_reason() != FullRedrawReason::None {
+            *full_redraw_count = full_redraw_count.saturating_add(1);
+        }
+        *draw_commands_total =
+            draw_commands_total.saturating_add(telemetry.get_draw_commands() as u64);
+        *pixels_shaded_total =
+            pixels_shaded_total.saturating_add(telemetry.get_pixels_shaded() as u64);
+    }
+
+    /// Records explicit draw-command and shaded-pixel counts for scenarios that render outside `App`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable telemetry accumulator.
+    /// - `usize` - Display-list draw commands recorded this frame.
+    /// - `usize` - Physical pixels shaded this frame.
+    pub(crate) fn record_paint_counts(&mut self, draw_commands: usize, pixels_shaded: usize) {
+        let Self {
+            draw_commands_total,
+            pixels_shaded_total,
+            ..
+        } = self;
+        *draw_commands_total = draw_commands_total.saturating_add(draw_commands as u64);
+        *pixels_shaded_total = pixels_shaded_total.saturating_add(pixels_shaded as u64);
+    }
+
+    /// Stores the exact cumulative `LayoutTelemetry` delta between window start and window end.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable telemetry accumulator.
+    /// - `LayoutTelemetry` - Snapshot taken immediately before the measured window.
+    /// - `LayoutTelemetry` - Snapshot taken immediately after the measured window.
+    pub(crate) fn set_layout_delta(&mut self, before: LayoutTelemetry, after: LayoutTelemetry) {
+        let Self {
+            layout_invalidations,
+            layout_passes,
+            layout_changed_passes,
+            layout_changed_nodes_total,
+            ..
+        } = self;
+        let passes: u64 = after.get_passes().saturating_sub(before.get_passes());
+        let changed_passes: u64 = after
+            .get_changed_passes()
+            .saturating_sub(before.get_changed_passes())
+            .min(passes);
+        *layout_invalidations = after
+            .get_invalidations()
+            .saturating_sub(before.get_invalidations());
+        *layout_passes = passes;
+        *layout_changed_passes = changed_passes;
+        *layout_changed_nodes_total = after
+            .get_changed_nodes_total()
+            .saturating_sub(before.get_changed_nodes_total());
+    }
+
+    /// Finalizes all recorded samples into a `LatencyDistribution`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Completed telemetry accumulator.
+    ///
+    /// # Returns
+    ///
+    /// - `LatencyDistribution` - Computed percentiles (`p50..p99.9`), 240/360/480Hz budgets, allocations, and layout counts.
+    #[must_use]
+    pub(crate) fn finish(&self) -> LatencyDistribution {
+        summarize_accumulated_latency(self)
     }
 }
 
@@ -141,7 +325,7 @@ impl BenchGame2dScene {
     }
 }
 
-/// Fixed-step simulation and 240Hz+ interpolated rendering for `BenchGame2dScene`.
+/// Fixed-step simulation and 240Hz/480Hz interpolated rendering for `BenchGame2dScene`.
 impl GameScene for BenchGame2dScene {
     /// Advances deterministic 2D physics, particle emission, camera follow, and double-buffered snapshot commit.
     ///
@@ -184,7 +368,7 @@ impl GameScene for BenchGame2dScene {
         snapshots.commit(snap);
     }
 
-    /// Renders the interpolated 2D arena, tilemap, particles, and HUD at 240Hz+ without redundant allocations.
+    /// Renders the interpolated 2D arena, tilemap, particles, and HUD at 240Hz/480Hz cadence.
     ///
     /// # Arguments
     ///
@@ -266,7 +450,7 @@ impl GameScene for BenchGame3dGpuScene {
         self.get_mut_gpu_target().mark_world_dirty();
     }
 
-    /// Emits a zero-readback `GpuCompositeTarget` texture bind and lightweight HUD overlay at 240Hz+.
+    /// Emits a zero-readback `GpuCompositeTarget` texture bind and lightweight HUD overlay at 240Hz/480Hz cadence.
     ///
     /// # Arguments
     ///
