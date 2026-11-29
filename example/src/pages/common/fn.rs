@@ -15,38 +15,6 @@ style! {
     }
 }
 
-/// Mounts a responsive 2-column Bento card pair (2 columns on desktop `Expanded`, 1 column on tablet/mobile).
-///
-/// # Arguments
-///
-/// - `NodeId` - First card node.
-/// - `NodeId` - Second card node.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted responsive Bento container node.
-pub(crate) fn mount_bento_pair(left: NodeId, right: NodeId) -> NodeId {
-    let bp_sig: Signal<Breakpoint> = use_breakpoint();
-    let grid_style = move || -> Style {
-        let cols: u16 = if bp_sig.get() == Breakpoint::Expanded {
-            2
-        } else {
-            1
-        };
-        Style::default()
-            .grid(cols)
-            .width(Length::Percent(100.0))
-            .gap(SPACE_MD)
-    };
-    view! {
-        grid {
-            bind_style: grid_style
-            { left }
-            { right }
-        }
-    }
-}
-
 /// Resolves the adaptive column count for a fluid card grid from the live viewport width (1 column on compact phones, 2 on tablets/laptops, 3 on desktops, 4 on wide/ultrawide displays), capped at `max_cols`.
 ///
 /// # Arguments
