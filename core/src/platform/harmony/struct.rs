@@ -1,5 +1,79 @@
 use super::*;
 
+/// Visual-equivalence invariant checklist gating channel selection across HarmonyOS, Wearables, MiniApps, and QuickApps.
+#[derive(Clone, Copy, Data, Debug, Eq, PartialEq)]
+pub struct HostVisualEquivalenceGate {
+    /// Font shaping and glyph metrics match across candidate channels.
+    #[get(type(copy))]
+    pub(crate) fonts_equivalent: bool,
+    /// Layout geometry and wrapping match across candidate channels.
+    #[get(type(copy))]
+    pub(crate) layout_equivalent: bool,
+    /// Color space and premultiplication match across candidate channels.
+    #[get(type(copy))]
+    pub(crate) color_equivalent: bool,
+    /// Anti-aliasing quality matches across candidate channels.
+    #[get(type(copy))]
+    pub(crate) aa_equivalent: bool,
+    /// Box and text shadows match across candidate channels.
+    #[get(type(copy))]
+    pub(crate) shadow_equivalent: bool,
+    /// Backdrop and Gaussian blur fidelity match across candidate channels.
+    #[get(type(copy))]
+    pub(crate) blur_equivalent: bool,
+    /// Visible tiles and clipping regions match across candidate channels.
+    #[get(type(copy))]
+    pub(crate) visible_tiles_equivalent: bool,
+    /// Embedded media/image decoding quality matches across candidate channels.
+    #[get(type(copy))]
+    pub(crate) media_quality_equivalent: bool,
+}
+
+/// Host-declared channel capability matrix unifying HarmonyOS, Wearables, MiniApps, and QuickApps.
+#[derive(Clone, Data, Debug, Eq, PartialEq)]
+pub struct HostChannelCapabilities {
+    /// Lowercase host or vendor runtime identifier.
+    #[get(type(copy))]
+    pub(crate) host_name: &'static str,
+    /// Exact rendering channels declared available by the host (length `<= 1` locks single-channel mode with zero probing).
+    pub(crate) supported_channels: Vec<HostRenderChannel>,
+    /// Default preferred channel when no override is requested.
+    #[get(type(copy))]
+    pub(crate) preferred_channel: HostRenderChannel,
+    /// Visual-equivalence contract gating channel switching.
+    #[get(type(copy))]
+    pub(crate) visual_equivalence: HostVisualEquivalenceGate,
+    /// True when executing against a host-simulated or off-device profile rather than live hardware.
+    #[get(type(copy))]
+    pub(crate) simulated_profile: bool,
+    /// True ONLY when direct GPU presentation has been verified on real hardware (always `false` when `simulated_profile == true`).
+    #[get(type(copy))]
+    pub(crate) direct_gpu_verified_on_device: bool,
+}
+
+/// Resolved channel selection decision enforcing single-channel non-probing, visual equivalence, and simulated-profile honesty.
+#[derive(Clone, Copy, Data, Debug, Eq, PartialEq)]
+pub struct HostChannelSelection {
+    /// Concrete rendering channel selected for execution.
+    #[get(type(copy))]
+    pub(crate) selected: HostRenderChannel,
+    /// True when `supported_channels.len() <= 1` locked the host to its sole channel.
+    #[get(type(copy))]
+    pub(crate) single_channel_locked: bool,
+    /// True when probing alternate rendering modes is strictly forbidden.
+    #[get(type(copy))]
+    pub(crate) probing_disabled: bool,
+    /// True when all 8 visual-equivalence invariants hold for this channel.
+    #[get(type(copy))]
+    pub(crate) visual_equivalence_passed: bool,
+    /// True when running on a simulated or off-device profile.
+    #[get(type(copy))]
+    pub(crate) simulated_profile: bool,
+    /// True ONLY when direct GPU presentation was verified on a real physical device (`false` on simulated profiles).
+    #[get(type(copy))]
+    pub(crate) direct_gpu_verified_on_device: bool,
+}
+
 /// Opaque OpenHarmony `OHNativeWindow` FFI handle from `libnative_window.so`.
 #[repr(C)]
 pub struct OhNativeWindow {

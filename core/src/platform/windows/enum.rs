@@ -1,5 +1,27 @@
 use super::*;
 
+/// Active Windows presentation path distinguishing native DXGI/D3D GPU swapchain direct present from GDI software fallback.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum WindowsPresentationPath {
+    /// Native DXGI/D3D11/D3D12 swapchain direct GPU presentation (`cpu_mirror_active = false`).
+    GpuDirect,
+    /// Software GDI dirty-rect `StretchDIBits` fallback (`cpu_mirror_active = true`).
+    #[default]
+    SoftwareGdi,
+}
+
+/// Truthful presentation timing source reported by Windows frame telemetry.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum WindowsPresentTimingSource {
+    /// Hardware compositor presentation timestamp from `DXGI_FRAME_STATISTICS.SyncQPCTime`.
+    DxgiFrameStatistics,
+    /// CPU-side submission proxy timestamp without compositor scanout proof.
+    SubmissionProxy,
+    /// Presentation timing could not be observed.
+    #[default]
+    Unobservable,
+}
+
 /// Decoded Win32 `WndProc` callback event queued for `WindowsPlatform::poll_events`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Win32EventPayload {

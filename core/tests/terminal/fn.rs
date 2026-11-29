@@ -486,3 +486,152 @@ fn terminal_scroll_view_visible_range_virtualization_and_cli_pipe_mode() {
     );
     assert_eq!(broken_status, CliWriteStatus::BrokenPipe);
 }
+
+#[test]
+fn terminal_opts_out_of_gpu_routing_and_reports_non_hz_tui_and_cli_backpressure_telemetry() {
+    struct BackpressureWriter {
+        output: Vec<u8>,
+        max_chunk: usize,
+        would_block_remaining: usize,
+        interrupted_remaining: usize,
+        broken_pipe_after: Option<usize>,
+        flushes: usize,
+    }
+
+    impl Write for BackpressureWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if let Some(limit) = self.broken_pipe_after
+                && self.output.len() >= limit
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "downstream closed",
+                ));
+            }
+            if self.would_block_remaining > 0 {
+                self.would_block_remaining -= 1;
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "tty busy"));
+            }
+            if self.interrupted_remaining > 0 {
+                self.interrupted_remaining -= 1;
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "eintr"));
+            }
+            let take_len: usize = buf.len().min(self.max_chunk.max(1));
+            self.output.extend_from_slice(&buf[..take_len]);
+            Ok(take_len)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    let mut plat: TerminalPlatform = TerminalPlatform::interactive(48, 12);
+    assert!(plat.opts_out_of_gpu_routing());
+    let mut renderer: TerminalRenderer = TerminalRenderer::default();
+    assert!(renderer.opts_out_of_gpu_routing());
+
+    let (mut tree, status, _, _, _, _): (SceneTree, NodeId, NodeId, NodeId, NodeId, Rc<Cell<u32>>) =
+        build_sample_terminal_scene();
+    let mut sink: Vec<u8> = Vec::new();
+    let first: TerminalWriteResult = renderer.render_tree_to_writer(
+        &tree,
+        48,
+        12,
+        TerminalRenderMode::InteractiveTui,
+        &mut sink,
+    );
+    assert_eq!(first.get_status(), CliWriteStatus::Written);
+    assert!(first.get_swapped());
+    let tel1: TerminalNonGpuTelemetry = first.get_telemetry();
+    assert!(tel1.get_gpu_routing_opted_out());
+    assert!(!tel1.get_uses_screen_hz());
+    assert!(tel1.input_to_output_ms().is_none());
+    assert!(tel1.get_flush_latency_ms() >= 0.0);
+    assert!(tel1.get_bytes_written() > 0);
+    assert!(!tel1.get_unchanged_frame_skipped());
+    assert_eq!(tel1.get_batched_flush_count(), 1);
+
+    let idle: TerminalWriteResult = renderer.render_tree_to_writer(
+        &tree,
+        48,
+        12,
+        TerminalRenderMode::InteractiveTui,
+        &mut sink,
+    );
+    assert_eq!(idle.get_status(), CliWriteStatus::Written);
+    assert!(!idle.get_swapped());
+    let tel_idle: TerminalNonGpuTelemetry = idle.get_telemetry();
+    assert!(tel_idle.get_gpu_routing_opted_out());
+    assert!(!tel_idle.get_uses_screen_hz());
+    assert!(tel_idle.get_unchanged_frame_skipped());
+    assert_eq!(tel_idle.get_bytes_written(), 0);
+    assert_eq!(tel_idle.get_changed_cells(), 0);
+
+    renderer.record_input_received();
+    tree.set_text(status, "Status: Done!".to_string());
+    let mut diff_sink: Vec<u8> = Vec::new();
+    let diff: TerminalWriteResult = renderer.render_tree_to_writer(
+        &tree,
+        48,
+        12,
+        TerminalRenderMode::InteractiveTui,
+        &mut diff_sink,
+    );
+    assert_eq!(diff.get_status(), CliWriteStatus::Written);
+    let tel_diff: TerminalNonGpuTelemetry = diff.get_telemetry();
+    assert!(tel_diff.get_gpu_routing_opted_out());
+    assert!(!tel_diff.get_uses_screen_hz());
+    assert!(tel_diff.input_to_output_ms().is_some());
+    assert!(tel_diff.get_bytes_written() > 0);
+    assert!(tel_diff.get_bytes_written() < tel1.get_bytes_written());
+
+    let mut bp_writer: BackpressureWriter = BackpressureWriter {
+        output: Vec::new(),
+        max_chunk: 10,
+        would_block_remaining: 2,
+        interrupted_remaining: 1,
+        broken_pipe_after: None,
+        flushes: 0,
+    };
+    let cli_res: TerminalWriteResult =
+        write_cli_batched_output(&mut bp_writer, &["line-1\n", "line-2\n", "line-3\n"], 16);
+    assert_eq!(cli_res.get_status(), CliWriteStatus::Written);
+    assert_eq!(
+        String::from_utf8(bp_writer.output).unwrap(),
+        "line-1\nline-2\nline-3\n"
+    );
+    let cli_tel: TerminalNonGpuTelemetry = cli_res.get_telemetry();
+    assert!(cli_tel.get_gpu_routing_opted_out());
+    assert!(!cli_tel.get_uses_screen_hz());
+    assert_eq!(cli_tel.get_bytes_written(), 21);
+    assert!(cli_tel.get_backpressure_events() >= 3);
+    assert_eq!(cli_tel.get_batched_flush_count(), 2);
+
+    let mut pipe_writer: BackpressureWriter = BackpressureWriter {
+        output: Vec::new(),
+        max_chunk: 8,
+        would_block_remaining: 0,
+        interrupted_remaining: 0,
+        broken_pipe_after: Some(6),
+        flushes: 0,
+    };
+    let pipe_res: TerminalWriteResult =
+        write_cli_batched_output(&mut pipe_writer, &["abcdef", "ghijkl"], 64);
+    assert_eq!(pipe_res.get_status(), CliWriteStatus::BrokenPipe);
+    assert!(pipe_res.get_telemetry().get_backpressure_events() >= 1);
+
+    let _: usize = plat.push_raw_input(b"a");
+    plat.set_cli_batch_limit_bytes(10);
+    let plat_tel: TerminalNonGpuTelemetry = plat
+        .write_stdout_batched(&["hello ", "world", "!"])
+        .unwrap();
+    assert!(plat_tel.get_gpu_routing_opted_out());
+    assert!(!plat_tel.get_uses_screen_hz());
+    assert!(plat_tel.input_to_output_ms().is_some());
+    assert_eq!(plat_tel.get_bytes_written(), 12);
+    assert!(plat_tel.get_batched_flush_count() >= 2);
+    assert!(plat_tel.get_backpressure_events() >= 1);
+    assert_eq!(plat.stdout_text(), "hello world!");
+}

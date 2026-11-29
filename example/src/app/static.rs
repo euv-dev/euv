@@ -31,4 +31,6 @@ thread_local! {
     pub(crate) static WEB_SHOULD_PUMP: Cell<bool> = const { Cell::new(true) };
     /// Re-entrancy guard suppressing outbound `location.set_hash` writes while syncing route state from browser `popstate`/`hashchange`.
     pub(crate) static WEB_SYNCING_FROM_HISTORY: Cell<bool> = const { Cell::new(false) };
+    /// Dual-canvas independent presentation coordinator tracking active/standby `<canvas>` handoffs and `SubmissionProxy` rAF telemetry.
+    pub(crate) static WEB_DUAL_CANVAS_COORDINATOR: RefCell<ShowcaseWebDualCanvasCoordinator> = RefCell::new(ShowcaseWebDualCanvasCoordinator::default());
 }

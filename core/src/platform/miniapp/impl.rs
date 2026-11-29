@@ -938,3 +938,59 @@ impl PlatformHostAdapter for MiniAppPlatform {
         self.get_system_info().get_vendor().as_str()
     }
 }
+
+/// Unified host-channel capability and visual-equivalence queries for `MiniAppPlatform`.
+impl MiniAppPlatform {
+    /// Returns the truthful `HostChannelCapabilities` declared by this Mini-Program host.
+    ///
+    /// A `Canvas2d`-only host locks single-channel mode (`supported_channels.len() == 1`) and NEVER probes WebGL;
+    /// off-device/simulated profiles ALWAYS set `simulated_profile = true` and `direct_gpu_verified_on_device = false`.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelCapabilities` - Declared MiniApp channels, visual gate, and honesty flags.
+    #[must_use]
+    pub fn host_channel_capabilities(&self) -> HostChannelCapabilities {
+        let simulated: bool = !cfg!(target_arch = "wasm32");
+        let (channels, preferred): (Vec<HostRenderChannel>, HostRenderChannel) =
+            match self.get_system_info().get_canvas_mode() {
+                MiniAppCanvasMode::Canvas2d => (
+                    vec![HostRenderChannel::Canvas2d],
+                    HostRenderChannel::Canvas2d,
+                ),
+                MiniAppCanvasMode::WebGl => (
+                    vec![HostRenderChannel::WebGl, HostRenderChannel::Canvas2d],
+                    HostRenderChannel::WebGl,
+                ),
+                MiniAppCanvasMode::WebGl2 => (
+                    vec![HostRenderChannel::WebGl2, HostRenderChannel::Canvas2d],
+                    HostRenderChannel::WebGl2,
+                ),
+            };
+        HostChannelCapabilities::from_host_declaration(
+            self.host_vendor_name(),
+            channels,
+            preferred,
+            HostVisualEquivalenceGate::default(),
+            simulated,
+            false,
+        )
+    }
+
+    /// Resolves the MiniApp rendering channel under unified visual-equivalence and single-channel non-probing rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<HostRenderChannel>` - Optional requested channel.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelSelection` - Resolved channel decision.
+    #[must_use]
+    pub fn select_render_channel(
+        &self,
+        requested: Option<HostRenderChannel>,
+    ) -> HostChannelSelection {
+        self.host_channel_capabilities().select_channel(requested)
+    }
+}

@@ -1187,3 +1187,76 @@ impl PlatformHostAdapter for WearablePlatform {
         self.get_profile().get_vendor().as_str()
     }
 }
+
+/// Unified host-channel capability and visual-equivalence queries for `WearablePlatform`.
+impl WearablePlatform {
+    /// Returns the truthful `HostChannelCapabilities` for this smartwatch vendor profile.
+    ///
+    /// Single-channel wearable hosts (`GarminConnectIq`, `AmazfitZeppOs`, `HyperOsVela`, `VivoBlueOsWatch`, `GenericWearable`)
+    /// declare a single channel and NEVER probe alternate modes; simulated/off-device profiles always report
+    /// `simulated_profile = true` and `direct_gpu_verified_on_device = false`.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelCapabilities` - Declared wearable channels, visual gate, and honesty flags.
+    #[must_use]
+    pub fn host_channel_capabilities(&self) -> HostChannelCapabilities {
+        let has_live_surface: bool = self
+            .get_windows()
+            .values()
+            .any(|rec: &WearableWindowRecord| rec.get_native_surface() != 0);
+        let simulated: bool = !has_live_surface;
+        let vendor: WearableVendor = self.get_profile().get_vendor();
+        let (channels, preferred): (Vec<HostRenderChannel>, HostRenderChannel) = match vendor {
+            WearableVendor::WearOs
+            | WearableVendor::WatchOs
+            | WearableVendor::HarmonyWatch
+            | WearableVendor::OppoColorOsWatch => (
+                vec![
+                    HostRenderChannel::GpuDirect,
+                    HostRenderChannel::SoftwareBuffer,
+                ],
+                if has_live_surface {
+                    HostRenderChannel::GpuDirect
+                } else {
+                    HostRenderChannel::SoftwareBuffer
+                },
+            ),
+            WearableVendor::HyperOsVela
+            | WearableVendor::VivoBlueOsWatch
+            | WearableVendor::GarminConnectIq
+            | WearableVendor::AmazfitZeppOs
+            | WearableVendor::GenericWearable => (
+                vec![HostRenderChannel::SoftwareBuffer],
+                HostRenderChannel::SoftwareBuffer,
+            ),
+        };
+        let gpu_verified: bool =
+            !simulated && channels.contains(&HostRenderChannel::GpuDirect) && has_live_surface;
+        HostChannelCapabilities::from_host_declaration(
+            self.host_vendor_name(),
+            channels,
+            preferred,
+            HostVisualEquivalenceGate::default(),
+            simulated,
+            gpu_verified,
+        )
+    }
+
+    /// Resolves the wearable rendering channel under unified visual-equivalence and single-channel non-probing rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<HostRenderChannel>` - Optional requested channel.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelSelection` - Resolved channel decision.
+    #[must_use]
+    pub fn select_render_channel(
+        &self,
+        requested: Option<HostRenderChannel>,
+    ) -> HostChannelSelection {
+        self.host_channel_capabilities().select_channel(requested)
+    }
+}

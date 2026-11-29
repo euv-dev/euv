@@ -136,6 +136,460 @@ impl WebPlatform {
             .get(&id)
             .map(WebWindowRecord::get_context_kind)
     }
+
+    /// Returns the active Web presentation mode (`GpuDirect`, `GpuUpload`, or `Software`) for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Web window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WebPresentationMode>` - Active presentation mode.
+    #[must_use]
+    pub fn presentation_mode(&self, id: WindowId) -> Option<WebPresentationMode> {
+        self.get_windows()
+            .get(&id)
+            .map(WebWindowRecord::get_presentation_mode)
+    }
+
+    /// Returns whether a CPU software framebuffer mirror is currently active on Web window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Web window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `false` on `GpuDirect`; `true` on `GpuUpload` or `Software`.
+    #[must_use]
+    pub fn cpu_mirror_active(&self, id: WindowId) -> bool {
+        self.get_windows()
+            .get(&id)
+            .map(WebWindowRecord::get_cpu_mirror_active)
+            .unwrap_or(true)
+    }
+
+    /// Returns the latest truthful browser presentation telemetry snapshot for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Web window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WebPresentTelemetry>` - Latest presentation telemetry with `SubmissionProxy` timing tag.
+    #[must_use]
+    pub fn last_present_telemetry(&self, id: WindowId) -> Option<WebPresentTelemetry> {
+        self.get_windows()
+            .get(&id)
+            .map(WebWindowRecord::get_last_telemetry)
+    }
+
+    /// Records a browser `requestAnimationFrame` callback strictly as `WebPresentTimingSource::SubmissionProxy` (never fake compositor proof).
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window identifier.
+    pub fn record_raf_submission_proxy(&mut self, id: WindowId) {
+        if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+            let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+            tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
+            tel.set_raf_callback_count(tel.get_raf_callback_count().saturating_add(1));
+            rec.set_last_telemetry(tel);
+        }
+    }
+
+    /// Renders GPU primitive `batches` directly via WebGL2 uber-shader (`GpuDirect`, `cpu_mirror_active = false`, `upload_bytes = 0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window identifier.
+    /// - `u32` - Physical surface width in pixels.
+    /// - `u32` - Physical surface height in pixels.
+    /// - `Color` - Surface clear color.
+    /// - `&[GpuBatch]` - Ordered GPU primitive draw batches.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<WebPresentTelemetry, PlatformError>` - Direct GPU presentation telemetry (`cpu_mirror_active = false`).
+    pub fn present_gl2_direct_batches(
+        &mut self,
+        id: WindowId,
+        width: u32,
+        height: u32,
+        clear_color: Color,
+        batches: &[GpuBatch],
+    ) -> Result<WebPresentTelemetry, PlatformError> {
+        let rec: &mut WebWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let drawn: u32 = {
+            let WebWindowRecord {
+                canvas,
+                gl2,
+                gl2_direct_program,
+                gl2_direct_view_loc,
+                gl2_direct_rect_loc,
+                gl2_direct_color_loc,
+                ..
+            } = rec;
+            let (Some(gl), Some(prog)) = (gl2.as_ref(), gl2_direct_program.as_ref()) else {
+                return Err(PlatformError::SurfaceError(
+                    ERR_WEB_GL2_DIRECT_MISSING.to_string(),
+                ));
+            };
+            if let Some(el) = canvas.as_ref() {
+                if el.width() != width.max(1) {
+                    el.set_width(width.max(1));
+                }
+                if el.height() != height.max(1) {
+                    el.set_height(height.max(1));
+                }
+            }
+            web_draw_gl2_direct_batches(
+                gl,
+                prog,
+                gl2_direct_view_loc.as_ref(),
+                gl2_direct_rect_loc.as_ref(),
+                gl2_direct_color_loc.as_ref(),
+                width,
+                height,
+                clear_color,
+                batches,
+            )
+        };
+        let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+        tel.set_mode(WebPresentationMode::GpuDirect);
+        tel.set_cpu_mirror_active(false);
+        tel.set_upload_bytes(0);
+        tel.set_primitive_count(drawn);
+        tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
+        tel.set_active_canvas_generation(rec.get_active_canvas_generation());
+        rec.set_presentation_mode(WebPresentationMode::GpuDirect);
+        rec.set_cpu_mirror_active(false);
+        rec.set_last_telemetry(tel);
+        Ok(tel)
+    }
+
+    /// Starts an independent-canvas handoff to `target_mode`, creating a hidden sibling `<canvas>` whenever switching context families (`WebGl2` <-> `Canvas2d`).
+    ///
+    /// NEVER calls `getContext("2d")` and `getContext("webgl2")` on the same `<canvas>`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window identifier.
+    /// - `WebPresentationMode` - Candidate presentation mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, PlatformError>` - `Ok(true)` when a hidden standby `<canvas>` was allocated; `Ok(false)` when mode switched in-place on the same WebGL2 context.
+    pub fn begin_canvas_handoff(
+        &mut self,
+        id: WindowId,
+        target_mode: WebPresentationMode,
+    ) -> Result<bool, PlatformError> {
+        let rec: &mut WebWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let target_ctx_kind: WebCanvasContextKind = match target_mode {
+            WebPresentationMode::GpuDirect | WebPresentationMode::GpuUpload => {
+                WebCanvasContextKind::WebGl2
+            }
+            WebPresentationMode::Software => WebCanvasContextKind::Canvas2d,
+        };
+        if rec.get_context_kind() == target_ctx_kind {
+            if target_mode == WebPresentationMode::GpuDirect && rec.gl2_direct_program.is_none() {
+                return Err(PlatformError::SurfaceError(
+                    ERR_WEB_GL2_DIRECT_MISSING.to_string(),
+                ));
+            }
+            let cpu_mirror: bool = target_mode != WebPresentationMode::GpuDirect;
+            rec.set_presentation_mode(target_mode);
+            rec.set_cpu_mirror_active(cpu_mirror);
+            let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+            tel.set_mode(target_mode);
+            tel.set_cpu_mirror_active(cpu_mirror);
+            tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
+            rec.set_last_telemetry(tel);
+            return Ok(false);
+        }
+        let phys_w: u32 = rec.get_state().get_physical_width().max(1);
+        let phys_h: u32 = rec.get_state().get_physical_height().max(1);
+        let next_gen: u64 = rec.get_active_canvas_generation().saturating_add(1);
+        let parent_el: Option<Element> = rec
+            .canvas
+            .as_ref()
+            .and_then(|c: &HtmlCanvasElement| c.parent_element());
+        let standby_surface: WebCanvasSurface = match web_create_independent_standby_canvas(
+            parent_el.as_ref(),
+            target_mode,
+            phys_w,
+            phys_h,
+        ) {
+            Ok(surface) => surface,
+            Err(err) => {
+                let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+                tel.set_handoff_aborts(tel.get_handoff_aborts().saturating_add(1));
+                rec.set_last_telemetry(tel);
+                return Err(err);
+            }
+        };
+        let WebWindowRecord { standby_canvas, .. } = rec;
+        if let Some(prev) = standby_canvas.take() {
+            prev.canvas.remove();
+        }
+        *standby_canvas = Some(WebStandbyCanvasTarget {
+            generation: next_gen,
+            target_mode,
+            context_kind: standby_surface.context_kind,
+            canvas: standby_surface.canvas,
+            webgpu_ctx: standby_surface.webgpu_ctx,
+            gl2: standby_surface.gl2,
+            gl2_direct_program: standby_surface.gl2_direct_program,
+            gl2_direct_view_loc: standby_surface.gl2_direct_view_loc,
+            gl2_direct_rect_loc: standby_surface.gl2_direct_rect_loc,
+            gl2_direct_color_loc: standby_surface.gl2_direct_color_loc,
+            gl2_program: standby_surface.gl2_program,
+            gl2_texture: standby_surface.gl2_texture,
+            gl2_view_loc: standby_surface.gl2_view_loc,
+            gl2_tex_width: 0,
+            gl2_tex_height: 0,
+            ctx2d: standby_surface.ctx2d,
+            ready: false,
+            ready_width: 0,
+            ready_height: 0,
+            ready_scene_version: 0,
+        });
+        Ok(true)
+    }
+
+    /// Pre-warms the hidden standby `<canvas>` with a complete candidate first frame matching `(width, height, scene_version)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window identifier.
+    /// - `Option<&Framebuffer>` - Rendered CPU framebuffer for `GpuUpload` or `Software` standby pre-warming.
+    /// - `Option<&[GpuBatch]>` - GPU batches for `GpuDirect` standby pre-warming.
+    /// - `Color` - Clear color for `GpuDirect` pre-warming.
+    /// - `u64` - Active scene version bound to this candidate first frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, PlatformError>` - `Ok(true)` when the standby canvas rendered cleanly and is ready for frame-boundary swap.
+    pub fn prewarm_standby_canvas(
+        &mut self,
+        id: WindowId,
+        framebuffer: Option<&Framebuffer>,
+        batches: Option<&[GpuBatch]>,
+        clear_color: Color,
+        scene_version: u64,
+    ) -> Result<bool, PlatformError> {
+        let rec: &mut WebWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let rec_state: WindowState = rec.get_state();
+        let phys_w: u32 = rec_state.get_physical_width().max(1);
+        let phys_h: u32 = rec_state.get_physical_height().max(1);
+        let WebWindowRecord { standby_canvas, .. } = rec;
+        let Some(standby) = standby_canvas.as_mut() else {
+            return Ok(false);
+        };
+        let warm_res: Result<(), PlatformError> = match standby.target_mode {
+            WebPresentationMode::GpuDirect => {
+                if let (Some(gl), Some(prog)) =
+                    (standby.gl2.as_ref(), standby.gl2_direct_program.as_ref())
+                {
+                    let slice: &[GpuBatch] = batches.unwrap_or(&[]);
+                    let _: u32 = web_draw_gl2_direct_batches(
+                        gl,
+                        prog,
+                        standby.gl2_direct_view_loc.as_ref(),
+                        standby.gl2_direct_rect_loc.as_ref(),
+                        standby.gl2_direct_color_loc.as_ref(),
+                        phys_w,
+                        phys_h,
+                        clear_color,
+                        slice,
+                    );
+                    Ok(())
+                } else {
+                    Err(PlatformError::SurfaceError(
+                        ERR_WEB_GL2_DIRECT_MISSING.to_string(),
+                    ))
+                }
+            }
+            WebPresentationMode::GpuUpload => {
+                if let Some(fb) = framebuffer {
+                    let mut tmp: WebWindowRecord = WebWindowRecord {
+                        config: WindowConfig::default(),
+                        state: rec_state,
+                        canvas_id: 0,
+                        context_kind: standby.context_kind,
+                        presentation_mode: WebPresentationMode::GpuUpload,
+                        cpu_mirror_active: true,
+                        active_canvas_generation: standby.generation,
+                        canvas: Some(standby.canvas.clone()),
+                        webgpu_ctx: None,
+                        gl2: standby.gl2.clone(),
+                        gl2_direct_program: None,
+                        gl2_direct_view_loc: None,
+                        gl2_direct_rect_loc: None,
+                        gl2_direct_color_loc: None,
+                        gl2_program: standby.gl2_program.clone(),
+                        gl2_texture: standby.gl2_texture.clone(),
+                        gl2_view_loc: standby.gl2_view_loc.clone(),
+                        gl2_tex_width: standby.gl2_tex_width,
+                        gl2_tex_height: standby.gl2_tex_height,
+                        ctx2d: None,
+                        standby_canvas: None,
+                        last_telemetry: WebPresentTelemetry::default(),
+                        resize_observer: None,
+                    };
+                    let uploaded: Option<u64> =
+                        web_present_gl2_region(&mut tmp, fb, DamageRegion::full())?;
+                    standby.gl2_tex_width = tmp.get_gl2_tex_width();
+                    standby.gl2_tex_height = tmp.get_gl2_tex_height();
+                    if uploaded.is_some() {
+                        Ok(())
+                    } else {
+                        Err(PlatformError::SurfaceError(
+                            ERR_WEB_GL2_CONTEXT_MISSING.to_string(),
+                        ))
+                    }
+                } else {
+                    Err(PlatformError::SurfaceError(
+                        ERR_WEB_PRESENT_FAILED.to_string(),
+                    ))
+                }
+            }
+            WebPresentationMode::Software => {
+                if let (Some(ctx2d), Some(fb)) = (standby.ctx2d.as_ref(), framebuffer) {
+                    let _: u64 = web_present_image_data_region(ctx2d, fb, DamageRegion::full())?;
+                    Ok(())
+                } else {
+                    Err(PlatformError::SurfaceError(
+                        ERR_WEB_CTX2D_MISSING.to_string(),
+                    ))
+                }
+            }
+        };
+        match warm_res {
+            Ok(()) => {
+                standby.ready = true;
+                standby.ready_width = phys_w;
+                standby.ready_height = phys_h;
+                standby.ready_scene_version = scene_version;
+                Ok(true)
+            }
+            Err(err) => {
+                self.abort_canvas_handoff(id);
+                Err(err)
+            }
+        }
+    }
+
+    /// Atomically swaps visibility/z-index from the active `<canvas>` to the pre-warmed standby `<canvas>` at a frame boundary and retires the old canvas only after commit.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window identifier.
+    /// - `u32` - Current expected physical surface width.
+    /// - `u32` - Current expected physical surface height.
+    /// - `u64` - Current expected scene revision.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, PlatformError>` - `Ok(true)` when atomic swap committed; `Ok(false)` when standby was missing, stale, or mismatched (keeping old canvas active).
+    pub fn commit_canvas_handoff_at_frame_boundary(
+        &mut self,
+        id: WindowId,
+        expected_width: u32,
+        expected_height: u32,
+        expected_scene_version: u64,
+    ) -> Result<bool, PlatformError> {
+        let rec: &mut WebWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let WebWindowRecord { standby_canvas, .. } = rec;
+        let is_valid: bool = standby_canvas
+            .as_ref()
+            .map(|s: &WebStandbyCanvasTarget| {
+                s.ready
+                    && s.ready_width == expected_width.max(1)
+                    && s.ready_height == expected_height.max(1)
+                    && s.ready_scene_version == expected_scene_version
+            })
+            .unwrap_or(false);
+        if !is_valid {
+            self.abort_canvas_handoff(id);
+            return Ok(false);
+        }
+        let Some(standby) = standby_canvas.take() else {
+            return Ok(false);
+        };
+        let active_style: String =
+            format!("{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_POINTER}{WEB_CANVAS_STYLE_SUFFIX}");
+        drop(standby.canvas.set_attribute(WEB_ATTR_STYLE, &active_style));
+        drop(
+            standby
+                .canvas
+                .set_attribute(WEB_ATTR_CANVAS_ROLE, WEB_CANVAS_ROLE_ACTIVE),
+        );
+        let old_canvas: Option<HtmlCanvasElement> = rec.canvas.replace(standby.canvas);
+        if let Some(prev) = old_canvas {
+            drop(prev.set_attribute(WEB_ATTR_STYLE, WEB_STANDBY_CANVAS_STYLE));
+            drop(prev.set_attribute(WEB_ATTR_CANVAS_ROLE, WEB_CANVAS_ROLE_STANDBY));
+            prev.remove();
+        }
+        let cpu_mirror: bool = standby.target_mode != WebPresentationMode::GpuDirect;
+        rec.set_context_kind(standby.context_kind);
+        rec.set_presentation_mode(standby.target_mode);
+        rec.set_cpu_mirror_active(cpu_mirror);
+        rec.set_active_canvas_generation(standby.generation);
+        rec.webgpu_ctx = standby.webgpu_ctx;
+        rec.gl2 = standby.gl2;
+        rec.gl2_direct_program = standby.gl2_direct_program;
+        rec.gl2_direct_view_loc = standby.gl2_direct_view_loc;
+        rec.gl2_direct_rect_loc = standby.gl2_direct_rect_loc;
+        rec.gl2_direct_color_loc = standby.gl2_direct_color_loc;
+        rec.gl2_program = standby.gl2_program;
+        rec.gl2_texture = standby.gl2_texture;
+        rec.gl2_view_loc = standby.gl2_view_loc;
+        rec.set_gl2_tex_width(standby.gl2_tex_width);
+        rec.set_gl2_tex_height(standby.gl2_tex_height);
+        rec.ctx2d = standby.ctx2d;
+        let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+        tel.set_mode(standby.target_mode);
+        tel.set_cpu_mirror_active(cpu_mirror);
+        tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
+        tel.set_active_canvas_generation(standby.generation);
+        tel.set_handoff_swaps_completed(tel.get_handoff_swaps_completed().saturating_add(1));
+        rec.set_last_telemetry(tel);
+        Ok(true)
+    }
+
+    /// Aborts any pending standby canvas handoff, removing the hidden candidate `<canvas>` without disturbing the active canvas.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window identifier.
+    pub fn abort_canvas_handoff(&mut self, id: WindowId) {
+        if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+            let WebWindowRecord { standby_canvas, .. } = rec;
+            if let Some(prev) = standby_canvas.take() {
+                prev.canvas.remove();
+                let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+                tel.set_handoff_aborts(tel.get_handoff_aborts().saturating_add(1));
+                rec.set_last_telemetry(tel);
+            }
+        }
+    }
+
     /// Updates the measured browser `requestAnimationFrame` refresh rate across open web windows.
     ///
     /// # Arguments
@@ -453,6 +907,7 @@ impl PlatformBackend for WebPlatform {
         self.set_last_safe_area(safe_area);
         self.set_needs_frame(true);
         let _: bool = web_attach_device_motion_listeners();
+        let cpu_mirror: bool = surface.presentation_mode != WebPresentationMode::GpuDirect;
         self.get_mut_windows().insert(
             id,
             WebWindowRecord {
@@ -460,15 +915,34 @@ impl PlatformBackend for WebPlatform {
                 state,
                 canvas_id: raw_id as u32,
                 context_kind: surface.context_kind,
+                presentation_mode: surface.presentation_mode,
+                cpu_mirror_active: cpu_mirror,
+                active_canvas_generation: 1,
                 canvas: Some(surface.canvas),
                 webgpu_ctx: surface.webgpu_ctx,
                 gl2: surface.gl2,
+                gl2_direct_program: surface.gl2_direct_program,
+                gl2_direct_view_loc: surface.gl2_direct_view_loc,
+                gl2_direct_rect_loc: surface.gl2_direct_rect_loc,
+                gl2_direct_color_loc: surface.gl2_direct_color_loc,
                 gl2_program: surface.gl2_program,
                 gl2_texture: surface.gl2_texture,
                 gl2_view_loc: surface.gl2_view_loc,
                 gl2_tex_width: 0,
                 gl2_tex_height: 0,
                 ctx2d: surface.ctx2d,
+                standby_canvas: None,
+                last_telemetry: WebPresentTelemetry {
+                    mode: surface.presentation_mode,
+                    cpu_mirror_active: cpu_mirror,
+                    upload_bytes: 0,
+                    primitive_count: 0,
+                    present_timing_source: WebPresentTimingSource::SubmissionProxy,
+                    active_canvas_generation: 1,
+                    handoff_swaps_completed: 0,
+                    handoff_aborts: 0,
+                    raf_callback_count: 0,
+                },
                 resize_observer: None,
             },
         );
@@ -634,12 +1108,38 @@ impl PlatformBackend for WebPlatform {
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        if web_present_gl2_region(rec, framebuffer, damage)? {
+        if let Some(upload_bytes) = web_present_gl2_region(rec, framebuffer, damage)? {
+            let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+            tel.set_mode(WebPresentationMode::GpuUpload);
+            tel.set_cpu_mirror_active(true);
+            tel.set_upload_bytes(upload_bytes);
+            tel.set_primitive_count(0);
+            tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
+            tel.set_active_canvas_generation(rec.get_active_canvas_generation());
+            rec.set_presentation_mode(WebPresentationMode::GpuUpload);
+            rec.set_cpu_mirror_active(true);
+            rec.set_last_telemetry(tel);
             return Ok(());
         }
-        let WebWindowRecord { ctx2d, .. } = rec;
-        if let Some(ctx) = ctx2d.as_ref() {
-            web_present_image_data_region(ctx, framebuffer, damage)?;
+        let uploaded_2d: Option<u64> = {
+            let WebWindowRecord { ctx2d, .. } = rec;
+            if let Some(ctx) = ctx2d.as_ref() {
+                Some(web_present_image_data_region(ctx, framebuffer, damage)?)
+            } else {
+                None
+            }
+        };
+        if let Some(upload_bytes) = uploaded_2d {
+            let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+            tel.set_mode(WebPresentationMode::Software);
+            tel.set_cpu_mirror_active(true);
+            tel.set_upload_bytes(upload_bytes);
+            tel.set_primitive_count(0);
+            tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
+            tel.set_active_canvas_generation(rec.get_active_canvas_generation());
+            rec.set_presentation_mode(WebPresentationMode::Software);
+            rec.set_cpu_mirror_active(true);
+            rec.set_last_telemetry(tel);
         }
         Ok(())
     }

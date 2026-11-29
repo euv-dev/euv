@@ -842,6 +842,7 @@ pub fn euv_web_boot() {
                 let needs_redraw: bool = animating || dirty;
                 if needs_continuous || needs_redraw {
                     let _: u64 = web_flush_frame(dt);
+                    web_record_raf_submission_proxy_tick(&canvas_raf);
                 }
                 let calibrated: bool = WEB_RAF_CALIBRATED.with(Cell::get);
                 let still_active: bool = on_game
@@ -862,6 +863,93 @@ pub fn euv_web_boot() {
     } else {
         web_start_raf_pump(&win);
     }
+}
+
+/// Records a browser `requestAnimationFrame` callback strictly as `ShowcaseWebTimingSource::SubmissionProxy` without claiming hardware compositor proof.
+///
+/// # Arguments
+///
+/// - `&HtmlCanvasElement` - Active showcase canvas element providing current physical pixel dimensions.
+#[cfg(target_arch = "wasm32")]
+fn web_record_raf_submission_proxy_tick(canvas: &HtmlCanvasElement) {
+    let pixel_bytes: u64 = u64::from(canvas.width())
+        .saturating_mul(u64::from(canvas.height()))
+        .saturating_mul(4);
+    WEB_DUAL_CANVAS_COORDINATOR.with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| {
+        if let Ok(mut coord) = cell.try_borrow_mut() {
+            coord.record_raf_proxy_tick(pixel_bytes);
+        }
+    });
+}
+
+/// Starts switching the Web showcase presentation path (`GpuDirect` / `GpuUpload` / `Canvas2d`) using an independent hidden `<canvas>` whenever switching context families.
+///
+/// # Arguments
+///
+/// - `ShowcaseWebPresentationPath` - Target Web presentation mode.
+/// - `u32` - Physical canvas width in pixels.
+/// - `u32` - Physical canvas height in pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an independent hidden standby `<canvas>` was allocated for pre-warming.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn web_begin_independent_canvas_switch(
+    target: ShowcaseWebPresentationPath,
+    width: u32,
+    height: u32,
+) -> bool {
+    WEB_DUAL_CANVAS_COORDINATOR.with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| {
+        cell.try_borrow_mut()
+            .map(|mut coord: RefMut<'_, ShowcaseWebDualCanvasCoordinator>| {
+                coord.begin_switch(target, width, height)
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// Commits a pre-warmed independent standby `<canvas>` at a frame boundary once dimensions and scene revision match, retiring the previous canvas only after commit.
+///
+/// # Arguments
+///
+/// - `u32` - Expected physical width in pixels.
+/// - `u32` - Expected physical height in pixels.
+/// - `u64` - Expected scene revision.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the atomic visibility/z-index swap committed cleanly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn web_commit_independent_canvas_switch(
+    expected_width: u32,
+    expected_height: u32,
+    expected_scene_version: u64,
+) -> bool {
+    WEB_DUAL_CANVAS_COORDINATOR.with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| {
+        cell.try_borrow_mut()
+            .map(|mut coord: RefMut<'_, ShowcaseWebDualCanvasCoordinator>| {
+                coord.commit_at_frame_boundary(
+                    expected_width,
+                    expected_height,
+                    expected_scene_version,
+                )
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// Returns a snapshot of the live Web showcase dual-canvas handoff coordinator and honest `SubmissionProxy` telemetry.
+///
+/// # Returns
+///
+/// - `ShowcaseWebDualCanvasCoordinator` - Current coordinator snapshot.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn web_dual_canvas_snapshot() -> ShowcaseWebDualCanvasCoordinator {
+    WEB_DUAL_CANVAS_COORDINATOR
+        .with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| cell.borrow().clone())
 }
 
 /// Returns `true` when the active WebAssembly `App` should pump `requestAnimationFrame` frames.

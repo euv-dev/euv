@@ -1,5 +1,741 @@
 use super::*;
 
+/// Default initialization for an unallocated `WaylandShmBufferSlot`.
+impl Default for WaylandShmBufferSlot {
+    /// Creates an empty Wayland shared-memory slot with no backing FD or mapping.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty unallocated buffer slot.
+    fn default() -> Self {
+        Self {
+            fd: -1,
+            mapped_ptr: 0,
+            mapped_len: 0,
+            width: 0,
+            height: 0,
+            stride: 0,
+            format: WL_SHM_FORMAT_XRGB8888,
+            wl_pool: 0,
+            wl_buffer: 0,
+            busy: Box::new(AtomicBool::new(false)),
+            has_full_copy: false,
+        }
+    }
+}
+
+/// Automatically unmaps POSIX shared memory and closes its FD when a `WaylandShmBufferSlot` is dropped.
+impl Drop for WaylandShmBufferSlot {
+    /// Releases the slot's POSIX `mmap` mapping and file descriptor.
+    fn drop(&mut self) {
+        let Self {
+            fd,
+            mapped_ptr,
+            mapped_len,
+            ..
+        } = self;
+        linux_free_shm_file(*fd, *mapped_ptr, *mapped_len);
+        *fd = -1;
+        *mapped_ptr = 0;
+        *mapped_len = 0;
+    }
+}
+
+/// Shared-memory lifecycle and busy-tracking helpers for `WaylandShmBufferSlot`.
+impl WaylandShmBufferSlot {
+    /// Returns whether the compositor still holds this buffer awaiting `wl_buffer.release`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when busy.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        let Self { busy, .. } = self;
+        busy.load(Ordering::Acquire)
+    }
+
+    /// Marks this buffer slot as busy after `wl_surface.attach` + `wl_surface.commit`.
+    pub fn mark_busy(&mut self) {
+        let Self { busy, .. } = self;
+        busy.store(true, Ordering::Release);
+    }
+
+    /// Clears the busy flag when `wl_buffer.release` arrives from the compositor.
+    pub fn release(&mut self) {
+        let Self { busy, .. } = self;
+        busy.store(false, Ordering::Release);
+    }
+
+    /// Returns the pinned raw pointer to the slot's `AtomicBool` release flag for `wl_buffer_listener`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Stable heap pointer to `AtomicBool`.
+    #[must_use]
+    pub fn release_flag_ptr(&self) -> usize {
+        let Self { busy, .. } = self;
+        (&raw const **busy) as usize
+    }
+
+    /// Returns an immutable slice over the slot's `mmap`ped shared-memory bytes, if allocated.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&[u8]>` - Mapped pixel buffer slice.
+    #[must_use]
+    pub fn mapped_bytes(&self) -> Option<&[u8]> {
+        let Self {
+            mapped_ptr,
+            mapped_len,
+            ..
+        } = self;
+        if *mapped_ptr == 0 || *mapped_len == 0 {
+            return None;
+        }
+        // SAFETY: `mapped_ptr` points to a valid `mmap`ped region of `*mapped_len` bytes owned by `self`.
+        Some(unsafe { from_raw_parts(*mapped_ptr as *const u8, *mapped_len) })
+    }
+
+    /// Returns a mutable slice over the slot's `mmap`ped shared-memory bytes, if allocated.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&mut [u8]>` - Mutable mapped pixel buffer slice.
+    fn mapped_bytes_mut(&mut self) -> Option<&mut [u8]> {
+        let Self {
+            mapped_ptr,
+            mapped_len,
+            ..
+        } = self;
+        if *mapped_ptr == 0 || *mapped_len == 0 {
+            return None;
+        }
+        // SAFETY: `mapped_ptr` points to an exclusively borrowed `mmap`ped region of `*mapped_len` bytes.
+        Some(unsafe { from_raw_parts_mut(*mapped_ptr as *mut u8, *mapped_len) })
+    }
+
+    /// Ensures this slot holds an `mmap`ped POSIX shared-memory buffer and Wayland `wl_buffer` matching `(req_width, req_height, req_format)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Required physical pixel width.
+    /// - `u32` - Required physical pixel height.
+    /// - `u32` - Required Wayland shm pixel format.
+    /// - `&mut T` - Wayland pool/buffer transport.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - `Ok(())` when mapped and ready to write.
+    fn ensure_allocated<T>(
+        &mut self,
+        req_width: u32,
+        req_height: u32,
+        req_format: u32,
+        ops: &mut T,
+    ) -> Result<(), PlatformError>
+    where
+        T: WaylandShmCommitOps,
+    {
+        let Self {
+            fd,
+            mapped_ptr,
+            mapped_len,
+            width,
+            height,
+            stride,
+            format,
+            wl_pool,
+            wl_buffer,
+            busy,
+            has_full_copy,
+        } = self;
+        let needed_stride: u32 = req_width.saturating_mul(4);
+        let needed_bytes: usize = (needed_stride as usize).saturating_mul(req_height as usize);
+        if *fd >= 0
+            && *mapped_ptr != 0
+            && *mapped_len == needed_bytes
+            && *width == req_width
+            && *height == req_height
+            && *format == req_format
+            && *wl_buffer != 0
+        {
+            return Ok(());
+        }
+        if *wl_pool != 0 || *wl_buffer != 0 {
+            ops.destroy_pool_and_buffer(*wl_pool, *wl_buffer);
+            *wl_pool = 0;
+            *wl_buffer = 0;
+        }
+        linux_free_shm_file(*fd, *mapped_ptr, *mapped_len);
+        *fd = -1;
+        *mapped_ptr = 0;
+        *mapped_len = 0;
+        *has_full_copy = false;
+        let (new_fd, new_ptr, new_len): (i32, usize, usize) = linux_alloc_shm_file(needed_bytes)?;
+        let flag_ptr: usize = (&raw const **busy) as usize;
+        let desc: WaylandShmBufferDescriptor = WaylandShmBufferDescriptor::new(
+            new_fd,
+            new_len as i32,
+            req_width as i32,
+            req_height as i32,
+            needed_stride as i32,
+            req_format,
+            flag_ptr,
+        );
+        match ops.create_pool_and_buffer(desc) {
+            Ok((pool, buffer)) => {
+                if buffer == 0 {
+                    linux_free_shm_file(new_fd, new_ptr, new_len);
+                    return Err(PlatformError::SurfaceError(
+                        ERR_LINUX_WL_BUFFER_CREATE.to_string(),
+                    ));
+                }
+                *fd = new_fd;
+                *mapped_ptr = new_ptr;
+                *mapped_len = new_len;
+                *width = req_width;
+                *height = req_height;
+                *stride = needed_stride;
+                *format = req_format;
+                *wl_pool = pool;
+                *wl_buffer = buffer;
+                busy.store(false, Ordering::Release);
+                Ok(())
+            }
+            Err(err) => {
+                linux_free_shm_file(new_fd, new_ptr, new_len);
+                Err(err)
+            }
+        }
+    }
+}
+
+/// Default initialization for `WaylandShmSwapchain` using opaque `WL_SHM_FORMAT_XRGB8888`.
+impl Default for WaylandShmSwapchain {
+    /// Creates an unallocated double-buffered Wayland shm swapchain.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized swapchain.
+    fn default() -> Self {
+        Self::with_format(WL_SHM_FORMAT_XRGB8888)
+    }
+}
+
+/// Double-buffered Wayland `wl_shm` software presentation, dirty-rect copying, and release tracking.
+impl WaylandShmSwapchain {
+    /// Creates a double-buffered Wayland `wl_shm` swapchain targeting `pixel_format` (`XRGB8888` or `ARGB8888`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Wayland shm pixel format code.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized double-buffered swapchain.
+    #[must_use]
+    pub fn with_format(pixel_format: u32) -> Self {
+        Self {
+            slots: [
+                WaylandShmBufferSlot::default(),
+                WaylandShmBufferSlot::default(),
+            ],
+            pixel_format,
+            previous_dirty_rects: Vec::new(),
+            last_committed_slot: 1,
+            submitted_frames: 0,
+            skipped_unchanged_frames: 0,
+            failed_frames: 0,
+        }
+    }
+
+    /// Marks buffer slot `slot` (`0` or `1`) as released by the compositor.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Slot index (`0` or `1`).
+    pub fn release_slot(&mut self, slot: usize) {
+        let Self { slots, .. } = self;
+        if let Some(target) = slots.get_mut(slot) {
+            target.release();
+        }
+    }
+
+    /// Returns whether buffer slot `slot` (`0` or `1`) is currently held busy by the compositor.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Slot index (`0` or `1`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the slot is busy.
+    #[must_use]
+    pub fn is_slot_busy(&self, slot: usize) -> bool {
+        let Self { slots, .. } = self;
+        slots
+            .get(slot)
+            .map(WaylandShmBufferSlot::is_busy)
+            .unwrap_or(false)
+    }
+
+    /// Returns an immutable slice over the `mmap`ped pixel bytes of slot `slot` (`0` or `1`), if allocated.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Slot index (`0` or `1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&[u8]>` - Mapped XRGB8888/ARGB8888 shared-memory bytes.
+    #[must_use]
+    pub fn slot_bytes(&self, slot: usize) -> Option<&[u8]> {
+        let Self { slots, .. } = self;
+        slots.get(slot).and_then(WaylandShmBufferSlot::mapped_bytes)
+    }
+
+    /// Presents `framebuffer` over Wayland `wl_shm` with double-buffering, dirty-rect copying, and explicit `Submitted`/`SkippedUnchanged`/`Failed` outcomes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Framebuffer` - Source RGBA8 framebuffer.
+    /// - `DamageRegion` - Frame damage region.
+    /// - `&mut T` - Wayland shm/surface commit transport.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LinuxPresentTelemetry, PlatformError>` - Presentation telemetry on `Submitted` or `SkippedUnchanged`, or `Err` on `Failed`.
+    pub fn present_framebuffer<T>(
+        &mut self,
+        framebuffer: &Framebuffer,
+        damage: DamageRegion,
+        ops: &mut T,
+    ) -> Result<LinuxPresentTelemetry, PlatformError>
+    where
+        T: WaylandShmCommitOps,
+    {
+        let Self {
+            slots,
+            pixel_format,
+            previous_dirty_rects,
+            last_committed_slot,
+            submitted_frames,
+            skipped_unchanged_frames,
+            failed_frames,
+        } = self;
+        let fb_w: u32 = framebuffer.get_width();
+        let fb_h: u32 = framebuffer.get_height();
+        let required_bytes: usize = (fb_w as usize)
+            .saturating_mul(fb_h as usize)
+            .saturating_mul(4);
+        if fb_w == 0 || fb_h == 0 || framebuffer.get_pixels().len() < required_bytes {
+            *failed_frames = failed_frames.saturating_add(1);
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_INVALID_FRAMEBUFFER.to_string(),
+            ));
+        }
+        let dirty_rects: Vec<(u32, u32, u32, u32)> =
+            linux_normalize_damage_rects(framebuffer, damage);
+        if dirty_rects.is_empty() {
+            *skipped_unchanged_frames = skipped_unchanged_frames.saturating_add(1);
+            return Ok(LinuxPresentTelemetry {
+                mode: LinuxPresentationMode::WaylandShmSoftware,
+                outcome: LinuxPresentOutcome::SkippedUnchanged,
+                cpu_mirror_active: true,
+                upload_bytes: 0,
+                dirty_rect_count: 0,
+                committed_buffer_slot: *last_committed_slot,
+                submitted_frames: *submitted_frames,
+                skipped_unchanged_frames: *skipped_unchanged_frames,
+                failed_frames: *failed_frames,
+            });
+        }
+        if let Err(err) = ops.dispatch_pending() {
+            *failed_frames = failed_frames.saturating_add(1);
+            return Err(err);
+        }
+        let preferred_slot: usize = usize::from(*last_committed_slot == 0);
+        let fallback_slot: usize = 1 - preferred_slot;
+        let chosen_idx: usize = if !slots[preferred_slot].is_busy() {
+            preferred_slot
+        } else if !slots[fallback_slot].is_busy() {
+            fallback_slot
+        } else {
+            *failed_frames = failed_frames.saturating_add(1);
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_WL_NO_FREE_BUFFER.to_string(),
+            ));
+        };
+        let slot: &mut WaylandShmBufferSlot = &mut slots[chosen_idx];
+        if let Err(err) = slot.ensure_allocated(fb_w, fb_h, *pixel_format, ops) {
+            *failed_frames = failed_frames.saturating_add(1);
+            return Err(err);
+        }
+        let copy_rects: Vec<(u32, u32, u32, u32)> = if !slot.has_full_copy {
+            vec![(0, 0, fb_w, fb_h)]
+        } else {
+            let mut merged: Vec<(u32, u32, u32, u32)> =
+                Vec::with_capacity(previous_dirty_rects.len() + dirty_rects.len());
+            for &(px, py, pw, ph) in previous_dirty_rects.iter() {
+                if px < fb_w && py < fb_h {
+                    let cw: u32 = pw.min(fb_w - px);
+                    let ch: u32 = ph.min(fb_h - py);
+                    if cw > 0 && ch > 0 {
+                        merged.push((px, py, cw, ch));
+                    }
+                }
+            }
+            merged.extend_from_slice(&dirty_rects);
+            merged
+        };
+        let stride: usize = slot.stride as usize;
+        let buffer_handle: usize = slot.wl_buffer;
+        let fmt: u32 = *pixel_format;
+        let upload_bytes: u64 = match slot.mapped_bytes_mut() {
+            Some(dst) => linux_copy_rgba_to_wayland_shm(framebuffer, dst, stride, &copy_rects, fmt),
+            None => {
+                *failed_frames = failed_frames.saturating_add(1);
+                return Err(PlatformError::SurfaceError(
+                    ERR_LINUX_WL_SHM_ALLOC.to_string(),
+                ));
+            }
+        };
+        let wl_damage: Vec<(i32, i32, i32, i32)> = dirty_rects
+            .iter()
+            .map(|&(x, y, w, h): &(u32, u32, u32, u32)| (x as i32, y as i32, w as i32, h as i32))
+            .collect();
+        if let Err(err) = ops.attach_damage_commit_flush(buffer_handle, &wl_damage) {
+            *failed_frames = failed_frames.saturating_add(1);
+            return Err(err);
+        }
+        slot.has_full_copy = true;
+        slot.mark_busy();
+        *last_committed_slot = chosen_idx as u8;
+        *previous_dirty_rects = dirty_rects;
+        *submitted_frames = submitted_frames.saturating_add(1);
+        Ok(LinuxPresentTelemetry {
+            mode: LinuxPresentationMode::WaylandShmSoftware,
+            outcome: LinuxPresentOutcome::Submitted,
+            cpu_mirror_active: true,
+            upload_bytes,
+            dirty_rect_count: wl_damage.len() as u32,
+            committed_buffer_slot: chosen_idx as u8,
+            submitted_frames: *submitted_frames,
+            skipped_unchanged_frames: *skipped_unchanged_frames,
+            failed_frames: *failed_frames,
+        })
+    }
+}
+
+/// Native `libwayland-client.so.0` protocol marshaling for `WaylandShmCommitOps`.
+impl WaylandShmCommitOps for NativeWaylandShmTransport {
+    /// Allocates a `wl_shm_pool` and `wl_buffer` over `libwayland-client.so.0` and binds `WL_BUFFER_LISTENER`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable native Wayland transport.
+    /// - `WaylandShmBufferDescriptor` - Shared-memory FD, geometry, format, and release flag pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(usize, usize), PlatformError>` - `(wl_shm_pool*, wl_buffer*)` handles on success.
+    fn create_pool_and_buffer(
+        &mut self,
+        desc: WaylandShmBufferDescriptor,
+    ) -> Result<(usize, usize), PlatformError> {
+        let wl: &LinuxWaylandSyms = linux_wayland_syms();
+        if self.get_display() == 0
+            || self.get_surface() == 0
+            || self.get_wl_shm() == 0
+            || wl.proxy_marshal_flags == 0
+            || wl.shm_pool_interface == 0
+            || wl.buffer_interface == 0
+        {
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_WL_SURFACE_MISSING.to_string(),
+            ));
+        }
+        // SAFETY: Invokes `wl_proxy_marshal_flags` for `wl_shm.create_pool` and `wl_shm_pool.create_buffer` using exact Wayland C ABI.
+        unsafe {
+            let marshal_pool: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+                *mut c_void,
+                i32,
+                i32,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            let pool: *mut c_void = marshal_pool(
+                self.get_wl_shm() as *mut c_void,
+                WL_OPCODE_SHM_CREATE_POOL,
+                wl.shm_pool_interface as *const c_void,
+                WL_SHM_MAX_VERSION,
+                0,
+                null_mut(),
+                desc.get_fd(),
+                desc.get_size(),
+            );
+            if pool.is_null() {
+                return Err(PlatformError::SurfaceError(
+                    ERR_LINUX_WL_BUFFER_CREATE.to_string(),
+                ));
+            }
+            let marshal_buffer: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+                *mut c_void,
+                i32,
+                i32,
+                i32,
+                i32,
+                u32,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            let buffer: *mut c_void = marshal_buffer(
+                pool,
+                WL_OPCODE_SHM_POOL_CREATE_BUFFER,
+                wl.buffer_interface as *const c_void,
+                WL_SHM_MAX_VERSION,
+                0,
+                null_mut(),
+                0,
+                desc.get_width(),
+                desc.get_height(),
+                desc.get_stride(),
+                desc.get_format(),
+            );
+            if buffer.is_null() {
+                self.destroy_pool_and_buffer(pool as usize, 0);
+                return Err(PlatformError::SurfaceError(
+                    ERR_LINUX_WL_BUFFER_CREATE.to_string(),
+                ));
+            }
+            if wl.proxy_add_listener != 0 && desc.get_release_flag_ptr() != 0 {
+                let add_listener: unsafe extern "C" fn(
+                    *mut c_void,
+                    *const c_void,
+                    *mut c_void,
+                ) -> i32 = transmute(wl.proxy_add_listener as *const c_void);
+                let _: i32 = add_listener(
+                    buffer,
+                    (&raw const WL_BUFFER_LISTENER).cast::<c_void>(),
+                    desc.get_release_flag_ptr() as *mut c_void,
+                );
+            }
+            Ok((pool as usize, buffer as usize))
+        }
+    }
+
+    /// Calls `wl_surface_attach`, `wl_surface_damage_buffer` per dirty rect, `wl_surface_commit`, and `wl_display_flush`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable native Wayland transport.
+    /// - `usize` - Live `wl_buffer*` handle.
+    /// - `&[(i32, i32, i32, i32)]` - Buffer-space damage rectangles.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - `Err` on missing handles, flush failure, or `wl_display_get_error != 0`.
+    fn attach_damage_commit_flush(
+        &mut self,
+        buffer: usize,
+        damage_rects: &[(i32, i32, i32, i32)],
+    ) -> Result<(), PlatformError> {
+        let wl: &LinuxWaylandSyms = linux_wayland_syms();
+        if self.get_display() == 0
+            || self.get_surface() == 0
+            || buffer == 0
+            || wl.proxy_marshal_flags == 0
+            || wl.display_flush == 0
+        {
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_WL_SURFACE_MISSING.to_string(),
+            ));
+        }
+        let surface_ver: u32 = self.get_surface_version().max(1);
+        let damage_opcode: u32 = if surface_ver >= WL_COMPOSITOR_MAX_VERSION {
+            WL_OPCODE_SURFACE_DAMAGE_BUFFER
+        } else {
+            WL_OPCODE_SURFACE_DAMAGE
+        };
+        // SAFETY: Marshals `wl_surface.attach`, `wl_surface.damage_buffer`/`damage`, `wl_surface.commit`, and `wl_display_flush`.
+        unsafe {
+            let surface_ptr: *mut c_void = self.get_surface() as *mut c_void;
+            let marshal_attach: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+                *mut c_void,
+                i32,
+                i32,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            let _: *mut c_void = marshal_attach(
+                surface_ptr,
+                WL_OPCODE_SURFACE_ATTACH,
+                null(),
+                surface_ver,
+                0,
+                buffer as *mut c_void,
+                0,
+                0,
+            );
+            let marshal_damage: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+                i32,
+                i32,
+                i32,
+                i32,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            for &(x, y, w, h) in damage_rects.iter() {
+                let _: *mut c_void = marshal_damage(
+                    surface_ptr,
+                    damage_opcode,
+                    null(),
+                    surface_ver,
+                    0,
+                    x,
+                    y,
+                    w,
+                    h,
+                );
+            }
+            let marshal_commit: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            let _: *mut c_void = marshal_commit(
+                surface_ptr,
+                WL_OPCODE_SURFACE_COMMIT,
+                null(),
+                surface_ver,
+                0,
+            );
+            let wl_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(wl.display_flush as *const c_void);
+            let flushed: i32 = wl_flush(self.get_display() as *mut c_void);
+            if flushed < 0 {
+                return Err(PlatformError::SurfaceError(
+                    ERR_LINUX_WL_DISPLAY_FLUSH.to_string(),
+                ));
+            }
+            if wl.display_get_error != 0 {
+                let get_err: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(wl.display_get_error as *const c_void);
+                if get_err(self.get_display() as *mut c_void) != 0 {
+                    return Err(PlatformError::SurfaceError(
+                        ERR_LINUX_WL_DISPLAY_FLUSH.to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Dispatches pending incoming Wayland compositor events such as `wl_buffer.release`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable native Wayland transport.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - `Err` on missing display or protocol error.
+    fn dispatch_pending(&mut self) -> Result<(), PlatformError> {
+        let wl: &LinuxWaylandSyms = linux_wayland_syms();
+        if self.get_display() == 0 || self.get_surface() == 0 || self.get_wl_shm() == 0 {
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_WL_SURFACE_MISSING.to_string(),
+            ));
+        }
+        if wl.display_dispatch_pending != 0 {
+            // SAFETY: Non-blocking dispatch of queued Wayland events on a live `wl_display*`.
+            unsafe {
+                let dispatch: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(wl.display_dispatch_pending as *const c_void);
+                if dispatch(self.get_display() as *mut c_void) < 0 {
+                    return Err(PlatformError::SurfaceError(
+                        ERR_LINUX_WL_DISPLAY_FLUSH.to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Destroys a previously allocated `wl_buffer*` and `wl_shm_pool*` pair cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable native Wayland transport.
+    /// - `usize` - `wl_shm_pool*` proxy handle.
+    /// - `usize` - `wl_buffer*` proxy handle.
+    fn destroy_pool_and_buffer(&mut self, pool: usize, buffer: usize) {
+        let wl: &LinuxWaylandSyms = linux_wayland_syms();
+        if wl.proxy_marshal_flags == 0 {
+            return;
+        }
+        // SAFETY: Sends `wl_buffer.destroy` and `wl_shm_pool.destroy` with `WL_MARSHAL_FLAG_DESTROY`.
+        unsafe {
+            let marshal_destroy: unsafe extern "C" fn(
+                *mut c_void,
+                u32,
+                *const c_void,
+                u32,
+                u32,
+            ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+            if buffer != 0 {
+                let _: *mut c_void = marshal_destroy(
+                    buffer as *mut c_void,
+                    WL_OPCODE_BUFFER_DESTROY,
+                    null(),
+                    WL_SHM_MAX_VERSION,
+                    WL_MARSHAL_FLAG_DESTROY,
+                );
+            }
+            if pool != 0 {
+                let _: *mut c_void = marshal_destroy(
+                    pool as *mut c_void,
+                    WL_OPCODE_SHM_POOL_DESTROY,
+                    null(),
+                    WL_SHM_MAX_VERSION,
+                    WL_MARSHAL_FLAG_DESTROY,
+                );
+            }
+        }
+    }
+}
+
+/// Wayland `wl_shm` swapchain accessors on `LinuxWindowRecord`.
+impl LinuxWindowRecord {
+    /// Returns (initializing on demand) the shared double-buffered `WaylandShmSwapchain` handle for this window.
+    ///
+    /// # Returns
+    ///
+    /// - `Arc<Mutex<WaylandShmSwapchain>>` - Shared Wayland shm swapchain handle.
+    pub(crate) fn wayland_shm_handle(&mut self) -> Arc<Mutex<WaylandShmSwapchain>> {
+        let Self { wayland_shm, .. } = self;
+        Arc::clone(wayland_shm.get_or_insert_with(|| {
+            Arc::new(Mutex::new(WaylandShmSwapchain::with_format(
+                WL_SHM_FORMAT_XRGB8888,
+            )))
+        }))
+    }
+}
+
 /// Default initialization for `LinuxPlatform`.
 impl Default for LinuxPlatform {
     /// Creates an empty Linux X11 / Wayland platform backend.
@@ -73,6 +809,151 @@ impl LinuxPlatform {
         if let Some(rec) = self.get_mut_windows().get_mut(&id) {
             rec.set_wayland_presentation_time_ns(timestamp_ns);
         }
+    }
+
+    /// Marks Wayland shm double-buffer slot `slot` (`0` or `1`) as released by the compositor for window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Wayland window identifier.
+    /// - `usize` - Released double-buffer slot index (`0` or `1`).
+    pub fn on_wayland_buffer_release(&mut self, id: WindowId, slot: usize) {
+        if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+            let shm_arc: Arc<Mutex<WaylandShmSwapchain>> = rec.wayland_shm_handle();
+            if let Ok(mut guard) = shm_arc.lock() {
+                guard.release_slot(slot);
+            }
+        }
+    }
+
+    /// Returns whether a CPU software framebuffer mirror is currently active on Linux window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Linux window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when presenting via Wayland `wl_shm` or X11 software blitting; `false` when direct GPU Vulkan WSI is active.
+    #[must_use]
+    pub fn cpu_mirror_active(&self, id: WindowId) -> bool {
+        self.get_windows()
+            .get(&id)
+            .map(LinuxWindowRecord::get_cpu_mirror_active)
+            .unwrap_or(true)
+    }
+
+    /// Returns the most recent Linux presentation telemetry snapshot for window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Linux window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<LinuxPresentTelemetry>` - Latest presentation telemetry, if the window exists.
+    #[must_use]
+    pub fn last_present_telemetry(&self, id: WindowId) -> Option<LinuxPresentTelemetry> {
+        self.get_windows()
+            .get(&id)
+            .map(LinuxWindowRecord::get_last_telemetry)
+    }
+
+    /// Presents `framebuffer` (or only `damage`) on Linux window `id` and returns explicit `Submitted`/`SkippedUnchanged`/`Failed` telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target window handle.
+    /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+    /// - `DamageRegion` - Damaged pixel region updated this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LinuxPresentTelemetry, PlatformError>` - Presentation telemetry on commit or skip; `Err` on failure.
+    pub fn present_framebuffer_with_outcome(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+        damage: DamageRegion,
+    ) -> Result<LinuxPresentTelemetry, PlatformError> {
+        let (res, should_map, display, window): (
+            Result<LinuxPresentTelemetry, PlatformError>,
+            bool,
+            usize,
+            u64,
+        ) = {
+            let rec: &mut LinuxWindowRecord = self
+                .get_mut_windows()
+                .get_mut(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let present_res: Result<LinuxPresentTelemetry, PlatformError> =
+                linux_present_window_region(rec, framebuffer, damage);
+            let should_map_x11: bool =
+                !rec.get_is_wayland() && !rec.get_revealed() && rec.get_config().get_visible();
+            (
+                present_res,
+                should_map_x11,
+                rec.get_display(),
+                rec.get_window(),
+            )
+        };
+        if let Ok(telemetry) = res {
+            if telemetry.get_outcome() == LinuxPresentOutcome::Submitted && should_map {
+                linux_x11_map_window(display, window);
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    rec.set_revealed(true);
+                }
+            }
+            Ok(telemetry)
+        } else {
+            res
+        }
+    }
+
+    /// Records a direct Vulkan WSI GPU presentation on Wayland (`VK_KHR_wayland_surface`) or X11 (`VK_KHR_xlib_surface`) with `cpu_mirror_active = false`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Linux window handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LinuxPresentTelemetry, PlatformError>` - Direct GPU telemetry (`cpu_mirror_active = false`), or `Err` when WSI is unavailable.
+    pub fn present_gpu_direct_hook(
+        &mut self,
+        id: WindowId,
+    ) -> Result<LinuxPresentTelemetry, PlatformError> {
+        let rec: &mut LinuxWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let wsi_ready: bool = if rec.get_is_wayland() {
+            rec.get_wayland_vulkan_wsi() && rec.get_display() != 0 && rec.get_window() != 0
+        } else {
+            rec.get_xlib_vulkan_wsi() && rec.get_display() != 0 && rec.get_window() != 0
+        };
+        let mut telemetry: LinuxPresentTelemetry = rec.get_last_telemetry();
+        if !wsi_ready {
+            telemetry.set_mode(LinuxPresentationMode::GpuDirect);
+            telemetry.set_outcome(LinuxPresentOutcome::Failed);
+            telemetry.set_upload_bytes(0);
+            telemetry.set_dirty_rect_count(0);
+            telemetry.set_failed_frames(telemetry.get_failed_frames().saturating_add(1));
+            rec.set_last_telemetry(telemetry);
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_GPU_DIRECT_UNAVAILABLE.to_string(),
+            ));
+        }
+        telemetry.set_mode(LinuxPresentationMode::GpuDirect);
+        telemetry.set_outcome(LinuxPresentOutcome::Submitted);
+        telemetry.set_cpu_mirror_active(false);
+        telemetry.set_upload_bytes(0);
+        telemetry.set_dirty_rect_count(0);
+        telemetry.set_submitted_frames(telemetry.get_submitted_frames().saturating_add(1));
+        rec.set_presentation_mode(LinuxPresentationMode::GpuDirect);
+        rec.set_cpu_mirror_active(false);
+        rec.set_last_telemetry(telemetry);
+        Ok(telemetry)
     }
 }
 
@@ -233,6 +1114,22 @@ impl PlatformBackend for LinuxPlatform {
         state
             .get_mut_display()
             .set_refresh_rate_hz(hz.round() as u32);
+        let initial_mode: LinuxPresentationMode = if native.get_is_wayland() {
+            if native.get_wayland_vulkan_wsi()
+                && config.get_render().get_mode() != RenderMode::Software
+            {
+                LinuxPresentationMode::GpuDirect
+            } else {
+                LinuxPresentationMode::WaylandShmSoftware
+            }
+        } else if native.get_xlib_vulkan_wsi()
+            && config.get_render().get_mode() != RenderMode::Software
+        {
+            LinuxPresentationMode::GpuDirect
+        } else {
+            LinuxPresentationMode::X11Software
+        };
+        let initial_cpu_mirror: bool = initial_mode != LinuxPresentationMode::GpuDirect;
         self.get_mut_windows().insert(
             id,
             LinuxWindowRecord {
@@ -248,9 +1145,33 @@ impl PlatformBackend for LinuxPlatform {
                 revealed: native.get_is_wayland(),
                 mit_shm_available: native.get_mit_shm_available(),
                 wayland_vulkan_wsi: native.get_wayland_vulkan_wsi(),
+                xlib_vulkan_wsi: native.get_xlib_vulkan_wsi(),
+                wl_compositor: native.get_wl_compositor(),
+                wl_shm: native.get_wl_shm(),
+                wl_surface_version: native.get_wl_surface_version(),
                 wayland_output_refresh_milli_hz: 0,
                 wayland_presentation_time_ns: 0,
                 wayland_frame_callback_pending: false,
+                presentation_mode: initial_mode,
+                cpu_mirror_active: initial_cpu_mirror,
+                last_telemetry: LinuxPresentTelemetry {
+                    mode: initial_mode,
+                    outcome: LinuxPresentOutcome::SkippedUnchanged,
+                    cpu_mirror_active: initial_cpu_mirror,
+                    upload_bytes: 0,
+                    dirty_rect_count: 0,
+                    committed_buffer_slot: 0,
+                    submitted_frames: 0,
+                    skipped_unchanged_frames: 0,
+                    failed_frames: 0,
+                },
+                wayland_shm: if native.get_is_wayland() {
+                    Some(Arc::new(Mutex::new(WaylandShmSwapchain::with_format(
+                        WL_SHM_FORMAT_XRGB8888,
+                    ))))
+                } else {
+                    None
+                },
             },
         );
         Ok(state)
@@ -396,32 +1317,9 @@ impl PlatformBackend for LinuxPlatform {
         framebuffer: &Framebuffer,
         damage: DamageRegion,
     ) -> Result<(), PlatformError> {
-        let dirty_rect: Option<Rect> = if damage.get_full_damage() {
-            None
-        } else {
-            damage.bounds_rect()
-        };
-        let (res, should_map, display, window): (Result<(), PlatformError>, bool, usize, u64) = {
-            let rec: &LinuxWindowRecord = self
-                .get_windows()
-                .get(&id)
-                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-            let present_res: Result<(), PlatformError> =
-                linux_x11_present_framebuffer(rec, framebuffer, dirty_rect);
-            (
-                present_res,
-                !rec.get_is_wayland() && !rec.get_revealed() && rec.get_config().get_visible(),
-                rec.get_display(),
-                rec.get_window(),
-            )
-        };
-        if res.is_ok() && should_map {
-            linux_x11_map_window(display, window);
-            if let Some(rec) = self.get_mut_windows().get_mut(&id) {
-                rec.set_revealed(true);
-            }
-        }
-        res
+        let _: LinuxPresentTelemetry =
+            self.present_framebuffer_with_outcome(id, framebuffer, damage)?;
+        Ok(())
     }
 
     /// Reads cached clipboard text.

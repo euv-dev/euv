@@ -780,3 +780,243 @@ pub(crate) fn hash_terminal_row(cells: &[TerminalCell]) -> u64 {
     }
     hash
 }
+
+/// Writes `payload` to `writer` and flushes with explicit backpressure handling (`WouldBlock` / `Interrupted` retry budget and partial-write tracking).
+///
+/// # Arguments
+///
+/// - `&mut W` - Target output writer (PTY, pipe, or test sink).
+/// - `&[u8]` - Coalesced UTF-8 output payload.
+///
+/// # Returns
+///
+/// - `Result<(u64, u64), (io::Error, u64, u64)>` - `Ok((bytes_written, backpressure_events))` or `Err((error, bytes_written, backpressure_events))`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_all_with_backpressure<W>(
+    writer: &mut W,
+    payload: &[u8],
+) -> Result<(u64, u64), (io::Error, u64, u64)>
+where
+    W: Write,
+{
+    let mut offset: usize = 0;
+    let mut backpressure_events: u64 = 0;
+    let mut retries: usize = 0;
+    while offset < payload.len() {
+        match writer.write(&payload[offset..]) {
+            Ok(0) => {
+                return Err((
+                    io::Error::new(ErrorKind::WriteZero, ERR_TERMINAL_WRITE_ZERO),
+                    offset as u64,
+                    backpressure_events,
+                ));
+            }
+            Ok(written) => {
+                offset = offset.saturating_add(written);
+                retries = 0;
+                if offset < payload.len() {
+                    backpressure_events = backpressure_events.saturating_add(1);
+                }
+            }
+            Err(err)
+                if matches!(err.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock)
+                    && retries < TERMINAL_BACKPRESSURE_MAX_RETRIES =>
+            {
+                backpressure_events = backpressure_events.saturating_add(1);
+                retries = retries.saturating_add(1);
+            }
+            Err(err) => {
+                return Err((err, offset as u64, backpressure_events));
+            }
+        }
+    }
+    let mut flush_retries: usize = 0;
+    loop {
+        match writer.flush() {
+            Ok(()) => break,
+            Err(err)
+                if matches!(err.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock)
+                    && flush_retries < TERMINAL_BACKPRESSURE_MAX_RETRIES =>
+            {
+                backpressure_events = backpressure_events.saturating_add(1);
+                flush_retries = flush_retries.saturating_add(1);
+            }
+            Err(err) => {
+                return Err((err, offset as u64, backpressure_events));
+            }
+        }
+    }
+    Ok((offset as u64, backpressure_events))
+}
+
+/// Coalesces CLI output `chunks` into bounded batches up to `max_batch_bytes` with explicit backpressure handling and non-Hz telemetry.
+///
+/// # Arguments
+///
+/// - `&mut W` - Destination CLI writer (stdout, pipe, or deterministic buffer).
+/// - `&[&str]` - Ordered UTF-8 output chunks to batch.
+/// - `usize` - Maximum byte size per flushed batch (`>= 1`).
+///
+/// # Returns
+///
+/// - `TerminalWriteResult` - Write status and explicit non-GPU, non-Hz telemetry (`flush_latency_ms`, `bytes_written`, `backpressure_events`, `batched_flush_count`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_cli_batched_output<W>(
+    writer: &mut W,
+    chunks: &[&str],
+    max_batch_bytes: usize,
+) -> TerminalWriteResult
+where
+    W: Write,
+{
+    let batch_cap: usize = max_batch_bytes.max(1);
+    let mut batch_buf: Vec<u8> =
+        Vec::with_capacity(batch_cap.min(TERMINAL_CLI_DEFAULT_BATCH_LIMIT));
+    let mut total_written: u64 = 0;
+    let mut total_bp: u64 = 0;
+    let mut flush_count: u64 = 0;
+    let start: Instant = Instant::now();
+    for chunk in chunks.iter() {
+        let bytes: &[u8] = chunk.as_bytes();
+        if bytes.is_empty() {
+            continue;
+        }
+        if !batch_buf.is_empty() && batch_buf.len().saturating_add(bytes.len()) > batch_cap {
+            match write_all_with_backpressure(writer, batch_buf.as_slice()) {
+                Ok((written, bp)) => {
+                    total_written = total_written.saturating_add(written);
+                    total_bp = total_bp.saturating_add(bp);
+                    flush_count = flush_count.saturating_add(1);
+                }
+                Err((err, written, bp)) => {
+                    let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
+                    total_written = total_written.saturating_add(written);
+                    total_bp = total_bp.saturating_add(bp).saturating_add(1);
+                    let status: CliWriteStatus = classify_io_error(&err);
+                    let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
+                        mode: TerminalRenderMode::StaticPlainText,
+                        gpu_routing_opted_out: true,
+                        uses_screen_hz: false,
+                        input_to_output_ms: None,
+                        flush_latency_ms: elapsed_ms,
+                        bytes_written: total_written,
+                        total_bytes_written: total_written,
+                        changed_cells: 0,
+                        unchanged_frame_skipped: false,
+                        backpressure_events: total_bp,
+                        batched_flush_count: flush_count,
+                    };
+                    return TerminalWriteResult {
+                        status,
+                        stats: TerminalDiffStats::new(0, 0, total_written as usize, false, false),
+                        swapped: false,
+                        error_message: Some(err.to_string()),
+                        telemetry,
+                    };
+                }
+            }
+            batch_buf.clear();
+        }
+        if bytes.len() > batch_cap {
+            for slice in bytes.chunks(batch_cap) {
+                match write_all_with_backpressure(writer, slice) {
+                    Ok((written, bp)) => {
+                        total_written = total_written.saturating_add(written);
+                        total_bp = total_bp.saturating_add(bp);
+                        flush_count = flush_count.saturating_add(1);
+                    }
+                    Err((err, written, bp)) => {
+                        let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
+                        total_written = total_written.saturating_add(written);
+                        total_bp = total_bp.saturating_add(bp).saturating_add(1);
+                        let status: CliWriteStatus = classify_io_error(&err);
+                        let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
+                            mode: TerminalRenderMode::StaticPlainText,
+                            gpu_routing_opted_out: true,
+                            uses_screen_hz: false,
+                            input_to_output_ms: None,
+                            flush_latency_ms: elapsed_ms,
+                            bytes_written: total_written,
+                            total_bytes_written: total_written,
+                            changed_cells: 0,
+                            unchanged_frame_skipped: false,
+                            backpressure_events: total_bp,
+                            batched_flush_count: flush_count,
+                        };
+                        return TerminalWriteResult {
+                            status,
+                            stats: TerminalDiffStats::new(
+                                0,
+                                0,
+                                total_written as usize,
+                                false,
+                                false,
+                            ),
+                            swapped: false,
+                            error_message: Some(err.to_string()),
+                            telemetry,
+                        };
+                    }
+                }
+            }
+        } else {
+            batch_buf.extend_from_slice(bytes);
+        }
+    }
+    if !batch_buf.is_empty() {
+        match write_all_with_backpressure(writer, batch_buf.as_slice()) {
+            Ok((written, bp)) => {
+                total_written = total_written.saturating_add(written);
+                total_bp = total_bp.saturating_add(bp);
+                flush_count = flush_count.saturating_add(1);
+            }
+            Err((err, written, bp)) => {
+                let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
+                total_written = total_written.saturating_add(written);
+                total_bp = total_bp.saturating_add(bp).saturating_add(1);
+                let status: CliWriteStatus = classify_io_error(&err);
+                let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
+                    mode: TerminalRenderMode::StaticPlainText,
+                    gpu_routing_opted_out: true,
+                    uses_screen_hz: false,
+                    input_to_output_ms: None,
+                    flush_latency_ms: elapsed_ms,
+                    bytes_written: total_written,
+                    total_bytes_written: total_written,
+                    changed_cells: 0,
+                    unchanged_frame_skipped: false,
+                    backpressure_events: total_bp,
+                    batched_flush_count: flush_count,
+                };
+                return TerminalWriteResult {
+                    status,
+                    stats: TerminalDiffStats::new(0, 0, total_written as usize, false, false),
+                    swapped: false,
+                    error_message: Some(err.to_string()),
+                    telemetry,
+                };
+            }
+        }
+    }
+    let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
+    let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
+        mode: TerminalRenderMode::StaticPlainText,
+        gpu_routing_opted_out: true,
+        uses_screen_hz: false,
+        input_to_output_ms: None,
+        flush_latency_ms: elapsed_ms,
+        bytes_written: total_written,
+        total_bytes_written: total_written,
+        changed_cells: 0,
+        unchanged_frame_skipped: total_written == 0,
+        backpressure_events: total_bp,
+        batched_flush_count: flush_count,
+    };
+    TerminalWriteResult {
+        status: CliWriteStatus::Written,
+        stats: TerminalDiffStats::new(0, 0, total_written as usize, total_written == 0, false),
+        swapped: false,
+        error_message: None,
+        telemetry,
+    }
+}

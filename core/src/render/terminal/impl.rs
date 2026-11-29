@@ -1232,45 +1232,110 @@ impl TerminalRenderer {
                 self.set_skipped_idle_frames(next_skipped);
                 let next_frames: u64 = self.get_frames_rendered().wrapping_add(1);
                 self.set_frames_rendered(next_frames);
+                let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
+                    mode,
+                    gpu_routing_opted_out: true,
+                    uses_screen_hz: false,
+                    input_to_output_ms: None,
+                    flush_latency_ms: 0.0,
+                    bytes_written: 0,
+                    total_bytes_written: self.get_total_bytes_written(),
+                    changed_cells: 0,
+                    unchanged_frame_skipped: true,
+                    backpressure_events: self.get_backpressure_events(),
+                    batched_flush_count: self.get_batched_flush_count(),
+                };
+                self.set_last_telemetry(telemetry);
                 return TerminalWriteResult {
                     status: CliWriteStatus::Written,
                     stats: TerminalDiffStats::new(total_cells, 0, 0, true, false),
                     swapped: false,
                     error_message: None,
+                    telemetry,
                 };
             }
         }
         let stats: TerminalDiffStats =
             self.project_and_encode_into_scratch(tree, clamped_cols, clamped_rows, mode);
         let payload_bytes: &[u8] = self.get_ansi_scratch().as_bytes();
+        let mut bytes_written: u64 = 0;
+        let mut flush_latency_ms: f64 = 0.0;
+        let mut bp_delta: u64 = 0;
+        let mut flushed_batch: bool = false;
         if !payload_bytes.is_empty() {
-            if let Err(err) = writer.write_all(payload_bytes) {
-                let status: CliWriteStatus = classify_io_error(&err);
-                self.invalidate();
-                return TerminalWriteResult {
-                    status,
-                    stats,
-                    swapped: false,
-                    error_message: Some(err.to_string()),
-                };
-            }
-            if let Err(err) = writer.flush() {
-                let status: CliWriteStatus = classify_io_error(&err);
-                self.invalidate();
-                return TerminalWriteResult {
-                    status,
-                    stats,
-                    swapped: false,
-                    error_message: Some(err.to_string()),
-                };
+            let flush_start: Instant = Instant::now();
+            match write_all_with_backpressure(writer, payload_bytes) {
+                Ok((written, bp_events)) => {
+                    flush_latency_ms = flush_start.elapsed().as_secs_f64() * 1000.0;
+                    bytes_written = written;
+                    bp_delta = bp_events;
+                    flushed_batch = true;
+                }
+                Err((err, written, bp_events)) => {
+                    flush_latency_ms = flush_start.elapsed().as_secs_f64() * 1000.0;
+                    let status: CliWriteStatus = classify_io_error(&err);
+                    let next_total: u64 = self.get_total_bytes_written().saturating_add(written);
+                    let next_bp: u64 = self
+                        .get_backpressure_events()
+                        .saturating_add(bp_events)
+                        .saturating_add(1);
+                    self.set_total_bytes_written(next_total);
+                    self.set_backpressure_events(next_bp);
+                    let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
+                        mode,
+                        gpu_routing_opted_out: true,
+                        uses_screen_hz: false,
+                        input_to_output_ms: self.take_input_to_output_ms(),
+                        flush_latency_ms,
+                        bytes_written: written,
+                        total_bytes_written: next_total,
+                        changed_cells: stats.get_changed_cells(),
+                        unchanged_frame_skipped: false,
+                        backpressure_events: next_bp,
+                        batched_flush_count: self.get_batched_flush_count(),
+                    };
+                    self.set_last_telemetry(telemetry);
+                    self.invalidate();
+                    return TerminalWriteResult {
+                        status,
+                        stats,
+                        swapped: false,
+                        error_message: Some(err.to_string()),
+                        telemetry,
+                    };
+                }
             }
         }
+        let next_total: u64 = self.get_total_bytes_written().saturating_add(bytes_written);
+        let next_bp: u64 = self.get_backpressure_events().saturating_add(bp_delta);
+        let next_batches: u64 = self
+            .get_batched_flush_count()
+            .saturating_add(u64::from(flushed_batch));
+        self.set_total_bytes_written(next_total);
+        self.set_backpressure_events(next_bp);
+        self.set_batched_flush_count(next_batches);
+        let input_to_output_ms: Option<f64> = self.take_input_to_output_ms();
+        let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
+            mode,
+            gpu_routing_opted_out: true,
+            uses_screen_hz: false,
+            input_to_output_ms,
+            flush_latency_ms,
+            bytes_written,
+            total_bytes_written: next_total,
+            changed_cells: stats.get_changed_cells(),
+            unchanged_frame_skipped: stats.get_is_idle(),
+            backpressure_events: next_bp,
+            batched_flush_count: next_batches,
+        };
+        self.set_last_telemetry(telemetry);
         let swapped: bool = self.commit_after_write(tree, clamped_cols, clamped_rows, mode);
         TerminalWriteResult {
             status: CliWriteStatus::Written,
             stats,
             swapped,
             error_message: None,
+            telemetry,
         }
     }
 
@@ -2278,5 +2343,61 @@ impl TerminalRenderer {
             probe = probe.saturating_add(1);
         }
         false
+    }
+
+    /// Explicitly signals that TUI/CLI rendering opts out of graphical GPU routing.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Always `true`.
+    #[must_use]
+    pub fn opts_out_of_gpu_routing(&self) -> bool {
+        true
+    }
+
+    /// Records the arrival timestamp of a terminal input event for subsequent `input_to_output_ms` measurement.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn record_input_received(&mut self) {
+        let Self { last_input_at, .. } = self;
+        *last_input_at = Some(Instant::now());
+    }
+
+    /// Consumes the pending input timestamp and returns elapsed `input_to_output_ms` (`None` when unobservable).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f64>` - Elapsed milliseconds since the recorded input event.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_input_to_output_ms(&mut self) -> Option<f64> {
+        let Self { last_input_at, .. } = self;
+        last_input_at
+            .take()
+            .map(|ts: Instant| ts.elapsed().as_secs_f64() * 1000.0)
+    }
+
+    /// Returns the most recent non-GPU, non-Hz TUI/CLI telemetry snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `TerminalNonGpuTelemetry` - Latest telemetry (`input_to_output_ms`, `flush_latency_ms`, `bytes_written`, backpressure).
+    #[must_use]
+    pub fn last_telemetry_report(&self) -> TerminalNonGpuTelemetry {
+        self.get_last_telemetry()
+    }
+}
+
+/// Accessors for `TerminalNonGpuTelemetry`.
+impl TerminalNonGpuTelemetry {
+    /// Returns the measured input-to-output latency in milliseconds (`None` when no input preceded the flush).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f64>` - Input-to-output latency in milliseconds.
+    #[must_use]
+    pub fn input_to_output_ms(&self) -> Option<f64> {
+        let Self {
+            input_to_output_ms, ..
+        } = self;
+        *input_to_output_ms
     }
 }

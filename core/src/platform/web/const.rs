@@ -113,9 +113,57 @@ pub(crate) const WEB_BODY_STYLE: &str =
 pub(crate) const WEB_CANVAS_STYLE_PREFIX: &str =
     "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;cursor:";
 
-/// Inline CSS suffix disabling browser touch panning and text selection on the canvas surface.
-pub(crate) const WEB_CANVAS_STYLE_SUFFIX: &str =
-    ";margin:0;touch-action:none;user-select:none;-webkit-user-select:none;";
+/// Inline CSS suffix disabling browser touch panning and text selection on the active foreground canvas surface.
+pub(crate) const WEB_CANVAS_STYLE_SUFFIX: &str = ";margin:0;touch-action:none;user-select:none;-webkit-user-select:none;z-index:1;visibility:visible;opacity:1;pointer-events:auto;";
+
+/// Inline CSS style keeping a pre-warming standby `<canvas>` hidden underneath the active canvas until atomic frame-boundary handoff.
+pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
+
+/// HTML `data-euv-canvas-role` attribute name marking active vs standby presentation canvases.
+pub(crate) const WEB_ATTR_CANVAS_ROLE: &str = "data-euv-canvas-role";
+
+/// Role attribute value applied to the visible foreground `<canvas>`.
+pub(crate) const WEB_CANVAS_ROLE_ACTIVE: &str = "active";
+
+/// Role attribute value applied to a hidden pre-warming standby `<canvas>`.
+pub(crate) const WEB_CANVAS_ROLE_STANDBY: &str = "standby";
+
+/// Error message when WebGL2 direct GPU presentation is requested without a live WebGL2 direct pipeline.
+pub(crate) const ERR_WEB_GL2_DIRECT_MISSING: &str =
+    "WebGL2 direct GPU primitive pipeline unavailable on active canvas";
+
+/// Error message when a WebGL2 context cannot be acquired on a fresh independent canvas.
+pub(crate) const ERR_WEB_GL2_CONTEXT_MISSING: &str =
+    "failed to acquire independent webgl2 canvas rendering context";
+
+/// WebGL2 direct GPU primitive vertex shader (`#version 300 es`, `precision highp float`) drawing screen-space rectangles without CPU framebuffer upload.
+pub(crate) const WEB_GL2_DIRECT_VERT_SHADER: &str = "#version 300 es\n\
+precision highp float;\n\
+precision highp int;\n\
+uniform highp vec2 u_view;\n\
+uniform highp vec4 u_rect;\n\
+void main() {\n\
+    vec2 corner = vec2((gl_VertexID == 1 || gl_VertexID == 4 || gl_VertexID == 5) ? 1.0 : 0.0,\n\
+                       (gl_VertexID == 2 || gl_VertexID == 3 || gl_VertexID == 5) ? 1.0 : 0.0);\n\
+    vec2 px = u_rect.xy + corner * u_rect.zw;\n\
+    vec2 ndc = vec2((px.x / max(u_view.x, 1.0)) * 2.0 - 1.0, 1.0 - (px.y / max(u_view.y, 1.0)) * 2.0);\n\
+    gl_Position = vec4(ndc, 0.0, 1.0);\n\
+}\n";
+
+/// WebGL2 direct GPU primitive fragment shader (`#version 300 es`, `precision highp float`).
+pub(crate) const WEB_GL2_DIRECT_FRAG_SHADER: &str = "#version 300 es\n\
+precision highp float;\n\
+uniform highp vec4 u_color;\n\
+out highp vec4 out_color;\n\
+void main() {\n\
+    out_color = u_color;\n\
+}\n";
+
+/// Uniform name carrying the primitive bounds `[x, y, w, h]` in `WEB_GL2_DIRECT_VERT_SHADER`.
+pub(crate) const WEB_GL2_DIRECT_UNIFORM_RECT: &str = "u_rect";
+
+/// Uniform name carrying the normalized RGBA primitive color in `WEB_GL2_DIRECT_FRAG_SHADER`.
+pub(crate) const WEB_GL2_DIRECT_UNIFORM_COLOR: &str = "u_color";
 
 /// Default canvas tabindex value enabling keyboard focus.
 pub(crate) const WEB_ATTR_TABINDEX_ZERO: &str = "0";

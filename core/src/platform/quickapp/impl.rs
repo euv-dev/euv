@@ -858,3 +858,44 @@ impl PlatformHostAdapter for QuickAppPlatform {
         self.get_device_metrics().get_vendor().as_str()
     }
 }
+
+/// Unified host-channel capability and visual-equivalence queries for `QuickAppPlatform`.
+impl QuickAppPlatform {
+    /// Returns the truthful `HostChannelCapabilities` declared by this QuickApp runtime.
+    ///
+    /// QuickApp hosts expose a single `<canvas>` 2D channel by default (`supported_channels.len() == 1`, zero probing),
+    /// and simulated/off-device profiles ALWAYS set `simulated_profile = true` and `direct_gpu_verified_on_device = false`.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelCapabilities` - Declared QuickApp channels, visual gate, and honesty flags.
+    #[must_use]
+    pub fn host_channel_capabilities(&self) -> HostChannelCapabilities {
+        let simulated: bool = !cfg!(target_arch = "wasm32");
+        HostChannelCapabilities::from_host_declaration(
+            self.host_vendor_name(),
+            vec![HostRenderChannel::Canvas2d],
+            HostRenderChannel::Canvas2d,
+            HostVisualEquivalenceGate::default(),
+            simulated,
+            false,
+        )
+    }
+
+    /// Resolves the QuickApp rendering channel under unified visual-equivalence and single-channel non-probing rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<HostRenderChannel>` - Optional requested channel.
+    ///
+    /// # Returns
+    ///
+    /// - `HostChannelSelection` - Resolved channel decision.
+    #[must_use]
+    pub fn select_render_channel(
+        &self,
+        requested: Option<HostRenderChannel>,
+    ) -> HostChannelSelection {
+        self.host_channel_capabilities().select_channel(requested)
+    }
+}

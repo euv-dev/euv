@@ -686,6 +686,26 @@ impl TerminalPlatform {
             route_stack: vec![TERMINAL_DEFAULT_ROUTE.to_string()],
             theme: ThemeMode::Dark,
             pump_paused: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            last_input_at: None,
+            cli_batch_limit_bytes: TERMINAL_CLI_DEFAULT_BATCH_LIMIT,
+            last_telemetry: TerminalNonGpuTelemetry {
+                mode: if resolved == TerminalHostMode::InteractiveTui {
+                    TerminalRenderMode::InteractiveTui
+                } else {
+                    TerminalRenderMode::StaticPlainText
+                },
+                gpu_routing_opted_out: true,
+                uses_screen_hz: false,
+                input_to_output_ms: None,
+                flush_latency_ms: 0.0,
+                bytes_written: 0,
+                total_bytes_written: 0,
+                changed_cells: 0,
+                unchanged_frame_skipped: false,
+                backpressure_events: 0,
+                batched_flush_count: 0,
+            },
         }
     }
 
@@ -755,6 +775,11 @@ impl TerminalPlatform {
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
         let decoded: Vec<WindowEvent> = self.get_mut_parser().feed(wid, bytes);
         let count: usize = decoded.len();
+        #[cfg(not(target_arch = "wasm32"))]
+        if count > 0 {
+            let Self { last_input_at, .. } = self;
+            *last_input_at = Some(Instant::now());
+        }
         self.get_mut_pending_events().extend(decoded);
         count
     }
@@ -1425,5 +1450,135 @@ impl PlatformHostAdapter for TerminalPlatform {
         } else {
             TERMINAL_VENDOR_CLI
         }
+    }
+}
+
+/// Explicit non-GPU routing contract and batched CLI output with backpressure telemetry for `TerminalPlatform`.
+impl TerminalPlatform {
+    /// Explicitly signals that TUI and CLI hosts opt out of graphical GPU routing and screen-Hz pacing.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Always `true`.
+    #[must_use]
+    pub fn opts_out_of_gpu_routing(&self) -> bool {
+        true
+    }
+
+    /// Returns the most recent non-GPU, non-Hz terminal telemetry report (`input_to_output_ms`, `flush_latency_ms`, `bytes_written`).
+    ///
+    /// # Returns
+    ///
+    /// - `TerminalNonGpuTelemetry` - Latest terminal telemetry snapshot.
+    #[must_use]
+    pub fn telemetry_report(&self) -> TerminalNonGpuTelemetry {
+        self.get_last_telemetry()
+    }
+
+    /// Writes `chunks` to `stdout` as bounded coalesced batches respecting `cli_batch_limit_bytes` and backpressure, updating non-Hz telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[&str]` - Ordered UTF-8 CLI output chunks to coalesce and flush.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<TerminalNonGpuTelemetry, PlatformError>` - Updated non-GPU telemetry on success, or `Err` on broken pipe.
+    pub fn write_stdout_batched(
+        &mut self,
+        chunks: &[&str],
+    ) -> Result<TerminalNonGpuTelemetry, PlatformError> {
+        let mode: TerminalRenderMode = self.render_mode();
+        if self.get_broken_pipe() {
+            let mut prev: TerminalNonGpuTelemetry = self.get_last_telemetry();
+            prev.set_mode(mode);
+            prev.set_gpu_routing_opted_out(true);
+            prev.set_uses_screen_hz(false);
+            prev.set_bytes_written(0);
+            prev.set_backpressure_events(prev.get_backpressure_events().saturating_add(1));
+            self.set_last_telemetry(prev);
+            return Err(PlatformError::SurfaceError(
+                ERR_TERMINAL_BROKEN_PIPE.to_string(),
+            ));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let flush_start: Instant = Instant::now();
+        let batch_limit: usize = self.get_cli_batch_limit_bytes().max(1);
+        let mut coalesced: String = String::new();
+        let mut written_this_call: u64 = 0;
+        let mut flush_count: u64 = 0;
+        let mut bp_events: u64 = 0;
+        for chunk in chunks.iter() {
+            if chunk.is_empty() {
+                continue;
+            }
+            if !coalesced.is_empty() && coalesced.len().saturating_add(chunk.len()) > batch_limit {
+                let batch_len: u64 = coalesced.len() as u64;
+                self.write_stdout(&coalesced)?;
+                written_this_call = written_this_call.saturating_add(batch_len);
+                flush_count = flush_count.saturating_add(1);
+                bp_events = bp_events.saturating_add(1);
+                coalesced.clear();
+            }
+            if chunk.len() > batch_limit {
+                let mut start_idx: usize = 0;
+                while start_idx < chunk.len() {
+                    let mut end_idx: usize = (start_idx + batch_limit).min(chunk.len());
+                    while end_idx > start_idx && !chunk.is_char_boundary(end_idx) {
+                        end_idx -= 1;
+                    }
+                    if end_idx == start_idx {
+                        end_idx = chunk.len();
+                    }
+                    let slice: &str = &chunk[start_idx..end_idx];
+                    self.write_stdout(slice)?;
+                    written_this_call = written_this_call.saturating_add(slice.len() as u64);
+                    flush_count = flush_count.saturating_add(1);
+                    if end_idx < chunk.len() {
+                        bp_events = bp_events.saturating_add(1);
+                    }
+                    start_idx = end_idx;
+                }
+            } else {
+                coalesced.push_str(chunk);
+            }
+        }
+        if !coalesced.is_empty() {
+            let batch_len: u64 = coalesced.len() as u64;
+            self.write_stdout(&coalesced)?;
+            written_this_call = written_this_call.saturating_add(batch_len);
+            flush_count = flush_count.saturating_add(1);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let flush_latency_ms: f64 = flush_start.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(target_arch = "wasm32")]
+        let flush_latency_ms: f64 = 0.0;
+        #[cfg(not(target_arch = "wasm32"))]
+        let input_to_output_ms: Option<f64> = {
+            let Self { last_input_at, .. } = self;
+            last_input_at
+                .take()
+                .map(|ts: Instant| ts.elapsed().as_secs_f64() * 1000.0)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let input_to_output_ms: Option<f64> = None;
+        let prev: TerminalNonGpuTelemetry = self.get_last_telemetry();
+        let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
+            mode,
+            gpu_routing_opted_out: true,
+            uses_screen_hz: false,
+            input_to_output_ms,
+            flush_latency_ms,
+            bytes_written: written_this_call,
+            total_bytes_written: prev
+                .get_total_bytes_written()
+                .saturating_add(written_this_call),
+            changed_cells: 0,
+            unchanged_frame_skipped: written_this_call == 0,
+            backpressure_events: prev.get_backpressure_events().saturating_add(bp_events),
+            batched_flush_count: prev.get_batched_flush_count().saturating_add(flush_count),
+        };
+        self.set_last_telemetry(telemetry);
+        Ok(telemetry)
     }
 }
