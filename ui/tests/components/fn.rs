@@ -7008,3 +7008,132 @@ fn app_shell_reactive_auto_hide_fps_and_swipe_signals_toggle_live() {
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(route_sig.get_untracked(), "/docs");
 }
+
+#[test]
+fn router_page_switch_prewarms_and_preserves_scroll_focus_timeline_and_retained_layers() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mounts_a: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let input_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let anim_card_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let ma: Rc<Cell<u32>> = Rc::clone(&mounts_a);
+    let inp_c: Rc<Cell<NodeId>> = Rc::clone(&input_a_cell);
+    let anim_c: Rc<Cell<NodeId>> = Rc::clone(&anim_card_cell);
+    let router: EuvRouter = EuvRouter::new("/a")
+        .with_default_retention(PageRetention::Freeze)
+        .route("/a", "Page A", move |_: &EuvRouteMatch| {
+            ma.set(ma.get().saturating_add(1));
+            let mut ctx: Context = current_context();
+            let mut inp_state: InputNodeState = InputNodeState::default();
+            inp_state.set_value("draft-a".to_string());
+            let input_node: NodeId = ctx.input(
+                inp_state,
+                Style::default()
+                    .width(Length::Percent(100.0))
+                    .height(Length::Px(36.0)),
+            );
+            let anim_card: NodeId = ctx.view(
+                Style::default()
+                    .width(Length::Percent(100.0))
+                    .height(Length::Px(64.0))
+                    .background(tokens.get_palette().get_card()),
+            );
+            let tall_filler: NodeId = ctx.view(
+                Style::default()
+                    .width(Length::Percent(100.0))
+                    .height(Length::Px(1400.0)),
+            );
+            let col: NodeId = ctx.view(
+                Style::default()
+                    .column()
+                    .width(Length::Percent(100.0))
+                    .gap(SPACE_SM),
+            );
+            ctx.append_many(col, &[input_node, anim_card, tall_filler]);
+            inp_c.set(input_node);
+            anim_c.set(anim_card);
+            col
+        })
+        .route("/b", "Page B", move |_: &EuvRouteMatch| {
+            view! {
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(800.0)
+                    }
+                    text { "Page B content" }
+                }
+            }
+        });
+    let router_c: EuvRouter = router.clone();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 420).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let outlet_id: NodeId = app.mount(move || {
+        router_c
+            .outlet(|_: &EuvRouteMatch| view! { text { "Fallback" } })
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(mounts_a.get(), 1);
+    assert!(router.retained_layer_prewarm_count() >= 1);
+    let layer_gen_before: u64 = router
+        .retained_layer("/a")
+        .expect("initial /a layer should be prewarmed")
+        .get_layer_generation();
+    let wrapper_a: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| tree.first_child(outlet_id).unwrap(),
+        NodeId::default(),
+    );
+    let input_a: NodeId = input_a_cell.get();
+    let anim_a: NodeId = anim_card_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(wrapper_a, Point::new(0.0, 240.0));
+            tree.get_mut_focus().set_focused(Some(input_a));
+            let mut tr: NodeTransition = NodeTransition::fade(anim_a, 0.2, 1.0, 1.2, false);
+            tr.set_elapsed(0.35);
+            tree.start_transition(tr);
+        },
+        (),
+    );
+    let prewarm_app_report: PagePrewarmReport =
+        app.prewarm_page_resources("/a", wrapper_a, &["Page A"]);
+    assert!(prewarm_app_report.get_layout_nodes_warmed() >= 4);
+    assert!(prewarm_app_report.get_scroll_layers_preserved() >= 1);
+    router.push("/b");
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(router.retained_layer_prewarm_count() >= 2);
+    router.push("/a");
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(mounts_a.get(), 1);
+    assert!(router.retained_layer_reuse_count() >= 1);
+    let layer_after: RetainedScrollLayer = router
+        .retained_layer("/a")
+        .expect("/a retained layer must remain registered");
+    assert_eq!(layer_after.get_layer_generation(), layer_gen_before);
+    let (scroll_y, focused_now, resumed_elapsed): (f32, Option<NodeId>, Option<f32>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let sy: f32 = tree
+                    .get_node(wrapper_a)
+                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .unwrap_or(-1.0);
+                let foc: Option<NodeId> = tree.get_focus().focused_node();
+                let el: Option<f32> = tree
+                    .get_transitions()
+                    .iter()
+                    .find(|t: &&NodeTransition| t.get_node() == anim_a)
+                    .map(|t: &NodeTransition| t.get_elapsed());
+                (sy, foc, el)
+            },
+            (-1.0, None, None),
+        );
+    assert!((scroll_y - 240.0).abs() <= 1.0);
+    assert_eq!(focused_now, Some(input_a));
+    assert!(resumed_elapsed.is_some_and(|e: f32| e >= 0.34));
+}

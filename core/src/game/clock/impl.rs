@@ -182,3 +182,159 @@ impl FrameClock {
         self.tick_ns(dt_ns)
     }
 }
+
+/// Default 60Hz fixed simulation / 60Hz presentation `FixedTimestep3DSession`.
+impl Default for FixedTimestep3DSession {
+    /// Creates a `FixedTimestep3DSession` with 60Hz fixed simulation, 8 max substeps, and 60Hz presentation cadence.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default decoupled 3D simulation session.
+    fn default() -> Self {
+        Self::new(60, CLOCK_DEFAULT_MAX_SUBSTEPS, 60.0)
+    }
+}
+
+/// Decoupled fixed-timestep simulation stepping and render interpolation helpers for `FixedTimestep3DSession`.
+impl FixedTimestep3DSession {
+    /// Constructs a `FixedTimestep3DSession` with explicit fixed simulation frequency, substep cap, and presentation cadence.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Fixed simulation frequency in Hertz (`1..=1000`).
+    /// - `u32` - Maximum fixed substeps allowed per presentation frame to prevent spiral-of-death stalls.
+    /// - `f32` - Display presentation cadence in Hertz (e.g. `60.0`, `120.0`, `144.0`, `240.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured decoupled 3D simulation session.
+    #[must_use]
+    pub fn new(sim_hz: u32, max_substeps: u32, present_hz: f32) -> Self {
+        let safe_present_hz: f32 = if present_hz.is_finite() {
+            present_hz.clamp(1.0, 1000.0)
+        } else {
+            60.0
+        };
+        Self {
+            clock: FrameClock::for_sim_hz(sim_hz, max_substeps),
+            present_hz: safe_present_hz,
+            sim_steps_total: 0,
+            present_frames_total: 0,
+            interpolated_only_frames: 0,
+            clamped_stall_frames: 0,
+            last_alpha: 0.0,
+            last_steps: 0,
+        }
+    }
+
+    /// Updates the display presentation cadence in Hertz without altering the fixed simulation timestep or accumulator.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable simulation session.
+    /// - `f32` - New presentation cadence in Hertz (`1.0..=1000.0`).
+    pub fn set_present_cadence_hz(&mut self, present_hz: f32) {
+        if present_hz.is_finite() {
+            self.set_present_hz(present_hz.clamp(1.0, 1000.0));
+        }
+    }
+
+    /// Advances the decoupled loop by `present_dt_ns` nanoseconds, executing only the required fixed simulation steps and returning render interpolation `alpha`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable simulation session.
+    /// - `u64` - Elapsed presentation interval in integer nanoseconds.
+    /// - `F` - Fixed-timestep simulation callback invoked once per fixed substep with `fixed_dt_secs`.
+    ///
+    /// # Returns
+    ///
+    /// - `SimPresentFrame` - Per-present step count, interpolation alpha, and clamp flags.
+    pub fn advance_present_ns<F>(&mut self, present_dt_ns: u64, mut step_sim: F) -> SimPresentFrame
+    where
+        F: FnMut(f32),
+    {
+        let fixed_ns: u64 = self
+            .get_clock()
+            .get_fixed_step_ns()
+            .max(CLOCK_MIN_FIXED_STEP_NS);
+        let max_substeps: u32 = self.get_clock().get_max_substeps().max(1);
+        let pre_acc_ns: u64 = self.get_clock().get_accumulator_ns();
+        let clamped_dt_ns: u64 = present_dt_ns.min(CLOCK_MAX_FRAME_DT_NS);
+        let uncapped_steps: u64 = pre_acc_ns.saturating_add(clamped_dt_ns) / fixed_ns;
+        let hit_clamp: bool =
+            present_dt_ns > CLOCK_MAX_FRAME_DT_NS || uncapped_steps > (max_substeps as u64);
+        let steps: u32 = self.get_mut_clock().tick_ns(present_dt_ns);
+        let fixed_dt: f32 = self.get_clock().get_fixed_dt();
+        let alpha: f32 = self.get_clock().get_alpha();
+        let present_dt_secs: f32 = self.get_clock().get_delta_secs();
+        for _ in 0..steps {
+            step_sim(fixed_dt);
+        }
+        let interpolated_only: bool = steps == 0;
+        self.set_sim_steps_total(self.get_sim_steps_total().saturating_add(steps as u64));
+        self.set_present_frames_total(self.get_present_frames_total().saturating_add(1));
+        if interpolated_only {
+            self.set_interpolated_only_frames(
+                self.get_interpolated_only_frames().saturating_add(1),
+            );
+        }
+        if hit_clamp {
+            self.set_clamped_stall_frames(self.get_clamped_stall_frames().saturating_add(1));
+        }
+        self.set_last_alpha(alpha);
+        self.set_last_steps(steps);
+        SimPresentFrame::new(
+            steps,
+            alpha,
+            fixed_dt,
+            present_dt_secs,
+            interpolated_only,
+            hit_clamp,
+        )
+    }
+
+    /// Advances the decoupled loop by `present_dt_secs` seconds (converted to integer nanoseconds) and returns render interpolation metadata.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable simulation session.
+    /// - `f32` - Elapsed presentation interval in seconds.
+    /// - `F` - Fixed-timestep simulation callback invoked once per fixed substep with `fixed_dt_secs`.
+    ///
+    /// # Returns
+    ///
+    /// - `SimPresentFrame` - Per-present step count, interpolation alpha, and clamp flags.
+    pub fn advance_present<F>(&mut self, present_dt_secs: f32, step_sim: F) -> SimPresentFrame
+    where
+        F: FnMut(f32),
+    {
+        let dt_ns: u64 = if present_dt_secs.is_finite() && present_dt_secs > 0.0 {
+            ((present_dt_secs.min(1.0) as f64) * CLOCK_NS_PER_SEC_F64).round() as u64
+        } else {
+            0
+        };
+        self.advance_present_ns(dt_ns, step_sim)
+    }
+
+    /// Linearly interpolates between `prev` and `next` simulation scalar values using `alpha` clamped to `[0.0, 1.0]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Previous fixed simulation scalar value.
+    /// - `f32` - Latest fixed simulation scalar value.
+    /// - `f32` - Render interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Smoothly interpolated render scalar value.
+    #[must_use]
+    pub fn interpolate_scalar(prev: f32, next: f32, alpha: f32) -> f32 {
+        let t: f32 = if alpha.is_finite() {
+            alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        prev + (next - prev) * t
+    }
+}

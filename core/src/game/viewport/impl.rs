@@ -80,6 +80,25 @@ impl<'a> GameRenderContext<'a> {
         gpu_composite.take()
     }
 
+    /// Composes a `GpuSharedSurface` directly onto the shared GPU present chain with zero CPU readback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `&mut GpuSharedSurface` - Shared 3D+HUD GPU presentation surface.
+    /// - `u64` - Active compositor logical GPU device identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `SharedGpuCompositeReceipt` - Honest receipt reporting zero-readback GPU compositing telemetry.
+    pub fn compose_shared_gpu_surface(
+        &mut self,
+        surface: &mut GpuSharedSurface,
+        compositor_device_id: u64,
+    ) -> SharedGpuCompositeReceipt {
+        surface.compose_frame(compositor_device_id, self)
+    }
+
     /// Blits a pooled CPU fallback frame lease into `rect` inside this game viewport with zero per-frame pixel copy.
     ///
     /// # Arguments
@@ -1046,6 +1065,62 @@ impl GameEngineHost {
         self.dispatch_step_with_counts(steps, fixed_dt, dt_secs);
         self.mark_viewports_dirty();
         steps
+    }
+
+    /// Advances the hosted game scene by `present_dt_ns` nanoseconds decoupled from presentation cadence, returning exact step counts and render interpolation `alpha`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Engine host reference.
+    /// - `u64` - Elapsed presentation nanoseconds since the previous present tick.
+    ///
+    /// # Returns
+    ///
+    /// - `SimPresentFrame` - Per-present step count, interpolation `alpha`, and substep clamp telemetry.
+    pub fn step_decoupled_ns(&self, present_dt_ns: u64) -> SimPresentFrame {
+        if self.is_paused() {
+            let alpha: f32 = self
+                .get_clock()
+                .try_borrow()
+                .map(|c: Ref<'_, FrameClock>| c.get_alpha())
+                .unwrap_or(0.0);
+            let fixed_dt: f32 = self
+                .get_clock()
+                .try_borrow()
+                .map(|c: Ref<'_, FrameClock>| c.get_fixed_dt())
+                .unwrap_or(1.0 / 60.0);
+            return SimPresentFrame::new(0, alpha, fixed_dt, 0.0, true, false);
+        }
+        let (steps, fixed_dt, dt_secs, alpha, hit_clamp): (u32, f32, f32, f32, bool) =
+            match self.get_clock().try_borrow_mut() {
+                Ok(mut clock) => {
+                    let fixed_ns: u64 = clock.get_fixed_step_ns().max(CLOCK_MIN_FIXED_STEP_NS);
+                    let max_sub: u32 = clock.get_max_substeps().max(1);
+                    let pre_acc: u64 = clock.get_accumulator_ns();
+                    let clamped_ns: u64 = present_dt_ns.min(CLOCK_MAX_FRAME_DT_NS);
+                    let uncapped: u64 = pre_acc.saturating_add(clamped_ns) / fixed_ns;
+                    let clamped: bool =
+                        present_dt_ns > CLOCK_MAX_FRAME_DT_NS || uncapped > (max_sub as u64);
+                    let s: u32 = clock.tick_ns(present_dt_ns);
+                    (
+                        s,
+                        clock.get_fixed_dt(),
+                        clock.get_delta_secs(),
+                        clock.get_alpha(),
+                        clamped,
+                    )
+                }
+                Err(_) => (
+                    0,
+                    1.0 / 60.0,
+                    ((present_dt_ns as f64) / CLOCK_NS_PER_SEC_F64) as f32,
+                    0.0,
+                    false,
+                ),
+            };
+        self.dispatch_step_with_counts(steps, fixed_dt, dt_secs);
+        self.mark_viewports_dirty();
+        SimPresentFrame::new(steps, alpha, fixed_dt, dt_secs, steps == 0, hit_clamp)
     }
 
     /// Advances the hosted game scene by `dt_secs` using fixed-timestep accumulation.

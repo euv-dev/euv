@@ -737,6 +737,356 @@ pub(crate) fn mount_settings_runtime_card(
     }
 }
 
+/// Mounts the Adaptive Rendering diagnostics and switch-mode control card on `/settings`.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared reactive showcase state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted adaptive rendering card node.
+pub(crate) fn mount_settings_adaptive_render_card(
+    state: &ShowcaseState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let p: ThemePalette = tokens.get_palette();
+    let g: ThemeGeometry = tokens.get_geometry();
+    let auto_switch_sig: Signal<bool> = state.get_adaptive_auto_switch();
+    let active_backend_sig: Signal<String> = state.get_adaptive_active_backend();
+    let rec_backend_sig: Signal<String> = state.get_adaptive_recommended_backend();
+    let cpu_mirror_sig: Signal<bool> = state.get_adaptive_cpu_mirror_active();
+    let timing_src_sig: Signal<String> = state.get_adaptive_present_timing_source();
+    let upload_strat_sig: Signal<String> = state.get_adaptive_upload_strategy();
+    let attempts_sig: Signal<u64> = state.get_adaptive_handoff_attempts();
+    let successes_sig: Signal<u64> = state.get_adaptive_handoff_successes();
+    let aborts_sig: Signal<u64> = state.get_adaptive_handoff_aborts();
+    let init_idx: usize = if auto_switch_sig.get_untracked() {
+        1
+    } else {
+        0
+    };
+    let switch_sel_sig: Signal<usize> = Signal::new(init_idx);
+    let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let expected: usize = if auto_switch_sig.get() { 1 } else { 0 };
+            let _: bool = switch_sel_sig.set_if_changed(expected);
+        });
+        Effect::new(move || {
+            let next_auto: bool = switch_sel_sig.get() == 1;
+            let _: bool = auto_switch_sig.set_if_changed(next_auto);
+        })
+    });
+    let switch_options: Vec<String> = vec![
+        SETTINGS_ADAPTIVE_OPT_RECOMMEND.to_string(),
+        SETTINGS_ADAPTIVE_OPT_AUTO.to_string(),
+    ];
+    let switch_segmented: NodeId = view! {
+        EuvSegmented {
+            options: switch_options
+            selected: switch_sel_sig
+            tokens: tokens
+        }
+    };
+    let switch_mode_val = move || -> String {
+        if auto_switch_sig.get() {
+            SETTINGS_ADAPTIVE_OPT_AUTO.to_string()
+        } else {
+            SETTINGS_ADAPTIVE_OPT_RECOMMEND.to_string()
+        }
+    };
+    let active_backend_val = move || -> String { active_backend_sig.get() };
+    let rec_backend_val = move || -> String { rec_backend_sig.get() };
+    let cpu_mirror_val = move || -> String {
+        if cpu_mirror_sig.get() {
+            SETTINGS_ADAPTIVE_MIRROR_YES.to_string()
+        } else {
+            SETTINGS_ADAPTIVE_MIRROR_NO.to_string()
+        }
+    };
+    let timing_src_val = move || -> String { timing_src_sig.get() };
+    let upload_strat_val = move || -> String { upload_strat_sig.get() };
+    let handoffs_val = move || -> String {
+        format!(
+            "{} / {} / {}",
+            attempts_sig.get(),
+            successes_sig.get(),
+            aborts_sig.get()
+        )
+    };
+    let card_node: NodeId = view! {
+        EuvCard {
+            title: SETTINGS_ADAPTIVE_TITLE.to_string()
+            tokens: tokens
+            subtitle: SETTINGS_ADAPTIVE_SUB
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_SM
+                }
+                text {
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 13.5
+                        font_weight: FontWeight::SemiBold
+                        color: p.get_foreground()
+                    }
+                    { SETTINGS_ADAPTIVE_MODE_HEADING }
+                }
+                text {
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.0
+                        color: p.get_muted_foreground()
+                    }
+                    { SETTINGS_ADAPTIVE_MODE_SUB }
+                }
+                { switch_segmented }
+            }
+            grid {
+                style: {
+                    width: Length::Percent(100.0)
+                    columns: 2
+                    gap: SPACE_SM
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_KPI_SWITCH_MODE }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
+                        { switch_mode_val }
+                    }
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_KPI_ACTIVE_BACKEND }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
+                        { active_backend_val }
+                    }
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_KPI_RECOMMENDED_BACKEND }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
+                        { rec_backend_val }
+                    }
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_KPI_CPU_MIRROR }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
+                        { cpu_mirror_val }
+                    }
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_KPI_TIMING_SOURCE }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
+                        { timing_src_val }
+                    }
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_KPI_UPLOAD_STRATEGY }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
+                        { upload_strat_val }
+                    }
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_KPI_HANDOFFS }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
+                        { handoffs_val }
+                    }
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 11.5
+                            color: p.get_muted_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_KPI_EQUIVALENCE }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 13.0
+                            font_weight: FontWeight::SemiBold
+                            color: p.get_foreground()
+                        }
+                        { SETTINGS_ADAPTIVE_EQUIVALENCE_VAL }
+                    }
+                }
+            }
+        }
+    };
+    let ctx: Context = current_context();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(card_node, sync_scope);
+        },
+        (),
+    );
+    card_node
+}
+
 /// Mounts the unified showcase `/settings` preferences page.
 ///
 /// # Arguments
@@ -752,6 +1102,7 @@ pub fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let appearance_card: NodeId = mount_settings_appearance_card(state, tokens);
     let chrome_card: NodeId = mount_settings_chrome_card(state, tokens);
     let motion_card: NodeId = mount_settings_motion_card(state, tokens);
+    let adaptive_card: NodeId = mount_settings_adaptive_render_card(state, tokens);
     let runtime_card: NodeId = mount_settings_runtime_card(state, action_log, tokens);
     let top_grid: NodeId = mount_responsive_grid(vec![chrome_card, motion_card], 2);
     view! {
@@ -761,6 +1112,7 @@ pub fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             tokens: tokens
             { appearance_card }
             { top_grid }
+            { adaptive_card }
             { runtime_card }
         }
     }

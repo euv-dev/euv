@@ -185,6 +185,8 @@ pub struct EuvRouter {
     pub(crate) lifecycle_entries: Signal<Vec<EuvRouteLifecycleEntry>>,
     /// Shared mutable route table and history stack.
     pub(crate) inner: Rc<RefCell<EuvRouterInner>>,
+    /// Shared retained page/scroll layer registry preserving scroll offsets, input focus, and animation timelines across route transitions.
+    pub(crate) retained_layers: Rc<RefCell<RetainedLayerRegistry>>,
 }
 
 /// Declarative animated router outlet lazily mounting only the active page and enforcing `PageRetention` (`Destroy` / `Freeze` / `Alive`).

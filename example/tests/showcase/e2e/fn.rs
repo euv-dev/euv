@@ -3096,3 +3096,103 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
     );
     set_reduced_motion(false);
 }
+
+#[test]
+fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1440, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let state: ShowcaseState = ShowcaseState::new();
+    state.set_default_host_platform_idx(0);
+    let wid: WindowId = app.get_window_state().get_id();
+    let state_m: ShowcaseState = state.clone();
+    let _: NodeId = app.mount(move || mount_showcase_root(&state_m));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
+    for _ in 0..40 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app.has_active_animations() {
+            break;
+        }
+    }
+    assert!(!state.get_adaptive_auto_switch().get_untracked());
+    state.sync_adaptive_render_diagnostics(
+        "Metal (GPU Direct)",
+        "Metal (GPU Direct)",
+        false,
+        "Compositor Measured",
+        "Direct GPU",
+        (3, 2, 1),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let mut violations: Vec<String> = Vec::new();
+    let matrix: [(&str, u32, u32, ThemeMode, bool); 8] = [
+        (
+            "desktop-light-recommend",
+            1440,
+            900,
+            ThemeMode::Light,
+            false,
+        ),
+        ("desktop-light-auto", 1440, 900, ThemeMode::Light, true),
+        ("desktop-dark-recommend", 1440, 900, ThemeMode::Dark, false),
+        ("desktop-dark-auto", 1440, 900, ThemeMode::Dark, true),
+        ("mobile-light-recommend", 390, 844, ThemeMode::Light, false),
+        ("mobile-light-auto", 390, 844, ThemeMode::Light, true),
+        ("mobile-dark-recommend", 390, 844, ThemeMode::Dark, false),
+        ("mobile-dark-auto", 390, 844, ThemeMode::Dark, true),
+    ];
+    for (label, w, h, mode, auto_sw) in matrix.into_iter() {
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, 1.0));
+        let _: bool = state.get_theme().get_mode().set_if_changed(mode);
+        let _: bool = state.get_adaptive_auto_switch().set_if_changed(auto_sw);
+        for _ in 0..20 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            if !app.has_active_animations() {
+                break;
+            }
+        }
+        let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        for f in report.get_findings().iter() {
+            if f.get_severity() == UiAnomalySeverity::Error {
+                violations.push(format!(
+                    "[{label}] {:?} bounds={:?}: {}",
+                    f.get_rule(),
+                    f.get_bounds(),
+                    f.get_message()
+                ));
+            }
+        }
+    }
+    let has_adaptive_title: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && matches!(n.get_kind(), NodeKind::Text(t) if t == "Adaptive Rendering")
+            })
+        },
+        false,
+    );
+    let has_handoff_text: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive() && matches!(n.get_kind(), NodeKind::Text(t) if t == "3 / 2 / 1")
+            })
+        },
+        false,
+    );
+    assert!(has_adaptive_title);
+    assert!(has_handoff_text);
+    state.reset_preferences_to_defaults();
+    assert!(!state.get_adaptive_auto_switch().get_untracked());
+    assert!(
+        violations.is_empty(),
+        "UiAnomalyAuditor found {} errors on /settings adaptive card:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}

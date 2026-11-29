@@ -473,6 +473,14 @@ impl ShowcaseState {
             Rc::new(wasm_registry.clone()),
             WasmSandboxConfig::default(),
         );
+        let (
+            default_active_backend,
+            default_rec_backend,
+            default_cpu_mirror,
+            default_timing,
+            default_upload,
+        ): (&str, &str, bool, &str, &str) =
+            Self::default_adaptive_render_profile(current_platform());
         let state: Self = Self {
             route: Signal::new(ROUTE_OVERVIEW.to_string()),
             state_scope,
@@ -490,6 +498,15 @@ impl ShowcaseState {
             show_fps_hud: Signal::new(true),
             swipe_routing: Signal::new(true),
             reduced_motion: Signal::new(false),
+            adaptive_auto_switch: Signal::new(false),
+            adaptive_active_backend: Signal::new(default_active_backend.to_string()),
+            adaptive_recommended_backend: Signal::new(default_rec_backend.to_string()),
+            adaptive_cpu_mirror_active: Signal::new(default_cpu_mirror),
+            adaptive_present_timing_source: Signal::new(default_timing.to_string()),
+            adaptive_upload_strategy: Signal::new(default_upload.to_string()),
+            adaptive_handoff_attempts: Signal::new(0),
+            adaptive_handoff_successes: Signal::new(0),
+            adaptive_handoff_aborts: Signal::new(0),
             router,
             router_ready: Rc::new(Cell::new(false)),
             lifecycle_mounts: Signal::new(0),
@@ -556,6 +573,171 @@ impl ShowcaseState {
         self.get_bg_workers_enabled().set(enabled);
     }
 
+    /// Resolves honest baseline adaptive render diagnostics for `platform` without faking unverified GPU direct present or hardware compositor timing.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Active host platform classification.
+    ///
+    /// # Returns
+    ///
+    /// - `(&'static str, &'static str, bool, &'static str, &'static str)` - `(active_backend, recommended_backend, cpu_mirror_active, timing_source, upload_strategy)`.
+    #[must_use]
+    fn default_adaptive_render_profile(
+        platform: PlatformKind,
+    ) -> (&'static str, &'static str, bool, &'static str, &'static str) {
+        let cfg: RenderConfig = RenderConfig::default();
+        let direct_gpu: bool = cfg.get_direct_gpu_present();
+        match platform {
+            PlatformKind::MacOs | PlatformKind::Ios | PlatformKind::IpadOs => {
+                if direct_gpu {
+                    (
+                        ADAPTIVE_BACKEND_METAL_DIRECT,
+                        ADAPTIVE_BACKEND_METAL_DIRECT,
+                        false,
+                        ADAPTIVE_TIMING_COMPOSITOR,
+                        ADAPTIVE_UPLOAD_DIRECT_GPU,
+                    )
+                } else {
+                    (
+                        ADAPTIVE_BACKEND_SOFTWARE_CPU,
+                        ADAPTIVE_BACKEND_METAL_DIRECT,
+                        true,
+                        ADAPTIVE_TIMING_PROXY,
+                        ADAPTIVE_UPLOAD_MULTI_RECT,
+                    )
+                }
+            }
+            PlatformKind::Android | PlatformKind::HarmonyOs => {
+                if direct_gpu {
+                    (
+                        ADAPTIVE_BACKEND_GLES3_DIRECT,
+                        ADAPTIVE_BACKEND_GLES3_DIRECT,
+                        false,
+                        ADAPTIVE_TIMING_COMPOSITOR,
+                        ADAPTIVE_UPLOAD_DIRECT_GPU,
+                    )
+                } else {
+                    (
+                        ADAPTIVE_BACKEND_SOFTWARE_CPU,
+                        ADAPTIVE_BACKEND_GLES3_DIRECT,
+                        true,
+                        ADAPTIVE_TIMING_PROXY,
+                        ADAPTIVE_UPLOAD_MULTI_RECT,
+                    )
+                }
+            }
+            PlatformKind::Windows => {
+                if direct_gpu {
+                    (
+                        ADAPTIVE_BACKEND_D3D11_DIRECT,
+                        ADAPTIVE_BACKEND_D3D11_DIRECT,
+                        false,
+                        ADAPTIVE_TIMING_COMPOSITOR,
+                        ADAPTIVE_UPLOAD_DIRECT_GPU,
+                    )
+                } else {
+                    (
+                        ADAPTIVE_BACKEND_SOFTWARE_CPU,
+                        ADAPTIVE_BACKEND_D3D11_DIRECT,
+                        true,
+                        ADAPTIVE_TIMING_PROXY,
+                        ADAPTIVE_UPLOAD_MULTI_RECT,
+                    )
+                }
+            }
+            PlatformKind::Linux => {
+                if direct_gpu {
+                    (
+                        ADAPTIVE_BACKEND_VULKAN_DIRECT,
+                        ADAPTIVE_BACKEND_VULKAN_DIRECT,
+                        false,
+                        ADAPTIVE_TIMING_COMPOSITOR,
+                        ADAPTIVE_UPLOAD_DIRECT_GPU,
+                    )
+                } else {
+                    (
+                        ADAPTIVE_BACKEND_SOFTWARE_CPU,
+                        ADAPTIVE_BACKEND_VULKAN_DIRECT,
+                        true,
+                        ADAPTIVE_TIMING_PROXY,
+                        ADAPTIVE_UPLOAD_MULTI_RECT,
+                    )
+                }
+            }
+            PlatformKind::Web => (
+                ADAPTIVE_BACKEND_WEBGL2_UPLOAD,
+                ADAPTIVE_BACKEND_WEBGL2_UPLOAD,
+                true,
+                ADAPTIVE_TIMING_PROXY,
+                ADAPTIVE_UPLOAD_MULTI_RECT,
+            ),
+            PlatformKind::Terminal | PlatformKind::TerminalCli => (
+                ADAPTIVE_BACKEND_TERMINAL,
+                ADAPTIVE_BACKEND_TERMINAL,
+                false,
+                ADAPTIVE_TIMING_UNOBSERVABLE,
+                ADAPTIVE_UPLOAD_NONE,
+            ),
+            PlatformKind::Wearable
+            | PlatformKind::MiniApp
+            | PlatformKind::QuickApp
+            | PlatformKind::Headless => (
+                ADAPTIVE_BACKEND_SOFTWARE_CPU,
+                ADAPTIVE_BACKEND_SOFTWARE_CPU,
+                true,
+                ADAPTIVE_TIMING_PROXY,
+                ADAPTIVE_UPLOAD_MULTI_RECT,
+            ),
+        }
+    }
+
+    /// Synchronizes live adaptive render router telemetry into reactive `/settings` diagnostics signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `&str` - Active backend display label.
+    /// - `&str` - Recommended backend display label.
+    /// - `bool` - Whether a CPU software mirror is active.
+    /// - `&str` - Honest presentation timing source label.
+    /// - `&str` - Active upload/submission strategy label.
+    /// - `(u64, u64, u64)` - `(attempts, successes, aborts)` handoff counters.
+    pub fn sync_adaptive_render_diagnostics(
+        &self,
+        active_backend: &str,
+        recommended_backend: &str,
+        cpu_mirror_active: bool,
+        timing_source: &str,
+        upload_strategy: &str,
+        handoff_counts: (u64, u64, u64),
+    ) {
+        let _: bool = self
+            .get_adaptive_active_backend()
+            .set_if_changed(active_backend.to_string());
+        let _: bool = self
+            .get_adaptive_recommended_backend()
+            .set_if_changed(recommended_backend.to_string());
+        let _: bool = self
+            .get_adaptive_cpu_mirror_active()
+            .set_if_changed(cpu_mirror_active);
+        let _: bool = self
+            .get_adaptive_present_timing_source()
+            .set_if_changed(timing_source.to_string());
+        let _: bool = self
+            .get_adaptive_upload_strategy()
+            .set_if_changed(upload_strategy.to_string());
+        let _: bool = self
+            .get_adaptive_handoff_attempts()
+            .set_if_changed(handoff_counts.0);
+        let _: bool = self
+            .get_adaptive_handoff_successes()
+            .set_if_changed(handoff_counts.1);
+        let _: bool = self
+            .get_adaptive_handoff_aborts()
+            .set_if_changed(handoff_counts.2);
+    }
+
     /// Resets all reactive shell and runtime preferences to canonical showcase defaults.
     ///
     /// # Arguments
@@ -566,6 +748,7 @@ impl ShowcaseState {
         let _: bool = self.get_show_fps_hud().set_if_changed(true);
         let _: bool = self.get_swipe_routing().set_if_changed(true);
         let _: bool = self.get_reduced_motion().set_if_changed(false);
+        let _: bool = self.get_adaptive_auto_switch().set_if_changed(false);
         let _: bool = self
             .get_theme()
             .get_scheme()

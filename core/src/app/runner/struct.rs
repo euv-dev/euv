@@ -393,13 +393,21 @@ pub struct App {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) last_scroll_ts_ns: u64,
+    /// Bounded multi-rect dirty set computed during the most recent rendered frame.
+    #[get(type(copy))]
+    pub(crate) last_dirty_rect_set: DirtyRectSet,
+    /// Adaptive dirty-region submission strategy selected for the most recent rendered frame.
+    #[get(type(copy))]
+    pub(crate) last_dirty_strategy: DirtyRectStrategy,
+    /// Bounded retained page/scroll layer registry preserving scroll offsets, focus, and animation timelines across route switches.
+    pub(crate) retained_layers: RetainedLayerRegistry,
 }
 
 /// Persistent reusable scratch vectors owned by `App` so steady-state frames allocate zero heap buffers.
 #[derive(CustomDebug, Default)]
 pub(crate) struct AppFrameArena {
-    /// Reusable visible portal `(is_dirty, screen_bounds)` scratch list.
-    pub(crate) visible_portals: Vec<(bool, Rect)>,
+    /// Reusable visible portal and backdrop-blur descriptor scratch list.
+    pub(crate) visible_portals: Vec<PortalBackdropRegion>,
     /// Reusable active game viewport dirty rect scratch list.
     pub(crate) game_damage_rects: Vec<Rect>,
     /// Reusable active `GameEngineHost` index scratch list.

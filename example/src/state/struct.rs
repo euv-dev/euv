@@ -483,6 +483,33 @@ pub struct ShowcaseState {
     /// Reactive accessibility preference minimizing non-essential animations.
     #[get(type(copy))]
     pub(crate) reduced_motion: Signal<bool>,
+    /// Adaptive render router switch mode (`false` = Recommend Only, `true` = Auto Switch).
+    #[get(type(copy))]
+    pub(crate) adaptive_auto_switch: Signal<bool>,
+    /// Active render backend reported honestly for the current host session.
+    #[get(type(copy))]
+    pub(crate) adaptive_active_backend: Signal<String>,
+    /// Recommended render backend selected by the adaptive router.
+    #[get(type(copy))]
+    pub(crate) adaptive_recommended_backend: Signal<String>,
+    /// Whether a CPU software mirror is currently active in the presentation path.
+    #[get(type(copy))]
+    pub(crate) adaptive_cpu_mirror_active: Signal<bool>,
+    /// Honest present timing source (`Compositor Measured`, `Submission Proxy`, or `Unobservable`).
+    #[get(type(copy))]
+    pub(crate) adaptive_present_timing_source: Signal<String>,
+    /// Active dirty-region upload strategy (`Direct GPU`, `Multi-Rect Dirty`, `Merged BBox`, `Full Frame`).
+    #[get(type(copy))]
+    pub(crate) adaptive_upload_strategy: Signal<String>,
+    /// Cumulative seamless backend handoff attempts.
+    #[get(type(copy))]
+    pub(crate) adaptive_handoff_attempts: Signal<u64>,
+    /// Cumulative seamless backend handoff successes.
+    #[get(type(copy))]
+    pub(crate) adaptive_handoff_successes: Signal<u64>,
+    /// Cumulative seamless backend handoff aborts.
+    #[get(type(copy))]
+    pub(crate) adaptive_handoff_aborts: Signal<u64>,
     /// Persistent lazy-loading page-lifecycle router shared across the showcase shell.
     pub(crate) router: EuvRouter,
     /// Guard flag ensuring routes are registered on `router` once.
