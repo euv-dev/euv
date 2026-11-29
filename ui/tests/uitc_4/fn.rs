@@ -809,7 +809,7 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
     );
     for (sig, target, name) in popup_targets.into_iter() {
         let _: bool = sig.set(true);
-        tick_and_step(&mut app, 0.25);
+        tick_and_step(&mut app, 0.40);
         let (open_disp, open_pe): (Display, PointerEvents) = app.get_scene().with_read(
             |tree: &SceneTree| {
                 let n: &SceneNode = tree.get_node(target).unwrap();
@@ -841,7 +841,7 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
             "{name} must disable pointer events during exit"
         );
         let _: bool = sig.set(true);
-        tick_and_step(&mut app, 0.25);
+        tick_and_step(&mut app, 0.40);
         let (reopen_disp, reopen_pe): (Display, PointerEvents) = app.get_scene().with_read(
             |tree: &SceneTree| {
                 let n: &SceneNode = tree.get_node(target).unwrap();
@@ -863,7 +863,7 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
             "{name} must restore pointer events"
         );
         let _: bool = sig.set(false);
-        tick_and_step(&mut app, 0.25);
+        tick_and_step(&mut app, 0.40);
         let end_disp: Display = app.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.get_node(target)
@@ -982,4 +982,192 @@ fn uitc_4_data_table_numeric_header_sort_unicode_filter_and_resizable_drag() {
         (split_ratio.get_untracked() - dragged_ratio).abs() <= 0.01,
         "EuvResizable must stop dragging after PointerUp"
     );
+}
+
+#[test]
+fn unified_motion_tokens_and_reduced_motion_close_timing() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    set_reduced_motion(false);
+    let mut app: App = headless_app(600, 600);
+    let tokens: ThemeTokens = ThemeTokens::default();
+    let modal_open: Signal<bool> = Signal::new(false);
+    let drawer_open: Signal<bool> = Signal::new(false);
+    let modal_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let drawer_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let modal_c: Rc<Cell<NodeId>> = Rc::clone(&modal_ref);
+    let drawer_c: Rc<Cell<NodeId>> = Rc::clone(&drawer_ref);
+    let m_body: NodeId = view! {
+        text {
+            { "Modal Body" }
+        }
+    };
+    let d_body: NodeId = view! {
+        text {
+            { "Drawer Body" }
+        }
+    };
+    let _: NodeId = app.mount(move || {
+        let mut m_id: NodeId = NodeId::default();
+        let mut dr_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Px(600.0)
+                    height: Length::Px(600.0)
+                }
+                EuvModal {
+                    open: modal_open
+                    title: "Test Modal".to_string()
+                    body: m_body
+                    tokens: tokens
+                    node_ref: m_id
+                }
+                EuvDrawer {
+                    open: drawer_open
+                    title: "Test Drawer".to_string()
+                    body: d_body
+                    tokens: tokens
+                    node_ref: dr_id
+                }
+            }
+        };
+        modal_c.set(m_id);
+        drawer_c.set(dr_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = modal_open.set(true);
+    tick_and_step(&mut app, MOTION_STANDARD_SECS + 0.05);
+    let m_disp_open: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(modal_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(m_disp_open, Display::Flex, "Modal should open");
+    let _: bool = modal_open.set(false);
+    tick_and_step(&mut app, 0.04);
+    let m_disp_mid: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(modal_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(
+        m_disp_mid,
+        Display::Flex,
+        "Modal mid-close should still be animating"
+    );
+    tick_and_step(&mut app, MOTION_STANDARD_SECS + 0.06);
+    let m_disp_closed: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(modal_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::Flex,
+    );
+    assert_eq!(
+        m_disp_closed,
+        Display::None,
+        "Modal close completes within MOTION_STANDARD_SECS + 0.1s"
+    );
+    let _: bool = drawer_open.set(true);
+    tick_and_step(&mut app, MOTION_EMPHASIZED_SECS + 0.05);
+    let dr_disp_open: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(drawer_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(dr_disp_open, Display::Flex, "Drawer should open");
+    let _: bool = drawer_open.set(false);
+    tick_and_step(&mut app, 0.04);
+    let dr_disp_mid: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(drawer_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(
+        dr_disp_mid,
+        Display::Flex,
+        "Drawer mid-close should still be animating"
+    );
+    tick_and_step(&mut app, MOTION_EMPHASIZED_SECS + 0.06);
+    let dr_disp_closed: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(drawer_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::Flex,
+    );
+    assert_eq!(
+        dr_disp_closed,
+        Display::None,
+        "Drawer close completes within MOTION_EMPHASIZED_SECS + 0.1s"
+    );
+    set_reduced_motion(true);
+    let _: bool = modal_open.set(true);
+    tick_and_step(&mut app, 0.02);
+    let _: bool = modal_open.set(false);
+    tick_and_step(&mut app, 0.02);
+    let m_disp_red: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(modal_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::Flex,
+    );
+    assert_eq!(
+        m_disp_red,
+        Display::None,
+        "Modal in reduced motion closes in one ~0.02s step"
+    );
+    let _: bool = drawer_open.set(true);
+    tick_and_step(&mut app, 0.02);
+    let _: bool = drawer_open.set(false);
+    tick_and_step(&mut app, 0.02);
+    let dr_disp_red: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(drawer_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::Flex,
+    );
+    assert_eq!(
+        dr_disp_red,
+        Display::None,
+        "Drawer in reduced motion closes in one ~0.02s step"
+    );
+    set_reduced_motion(false);
+    clear_provided_theme();
 }

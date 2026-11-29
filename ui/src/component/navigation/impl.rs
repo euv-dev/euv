@@ -993,10 +993,10 @@ impl EuvBottomNav {
                                         Point::new(0.0, 0.0),
                                         1.0,
                                         1.0,
-                                        NAV_INDICATOR_SLIDE_SECS,
+                                        motion_duration(MOTION_STANDARD_SECS),
                                         false,
                                     )
-                                    .with_easing(Easing::EaseOutCubic),
+                                    .with_easing(MOTION_EASE_ENTER),
                                 );
                             } else if from_x.abs() > 0.5 {
                                 tree.start_transition(
@@ -1006,10 +1006,10 @@ impl EuvBottomNav {
                                         Point::new(0.0, 0.0),
                                         1.0,
                                         1.0,
-                                        NAV_INDICATOR_CANCEL_SECS,
+                                        motion_duration(MOTION_STANDARD_SECS),
                                         false,
                                     )
-                                    .with_easing(Easing::EaseOutCubic),
+                                    .with_easing(MOTION_EASE_EXIT),
                                 );
                             }
                         } else {
@@ -1130,10 +1130,10 @@ impl EuvBottomNav {
                                         Point::new(0.0, 0.0),
                                         1.0,
                                         1.0,
-                                        NAV_INDICATOR_CANCEL_SECS,
+                                        motion_duration(MOTION_STANDARD_SECS),
                                         false,
                                     )
-                                    .with_easing(Easing::EaseOutCubic),
+                                    .with_easing(MOTION_EASE_EXIT),
                                 );
                             },
                             (),

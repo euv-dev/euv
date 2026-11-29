@@ -34,8 +34,5 @@ pub(crate) const ATTACHMENT_REMOVE_LABEL: &str = "Remove";
 /// Overlay stack identifier for `EuvContextMenu`.
 pub(crate) const CONTEXT_MENU_OVERLAY_NAME: &str = "EuvContextMenu";
 
-/// Duration in seconds for popup enter and exit transitions in `shadcn_complete`.
-pub(crate) const POPUP_TRANSITION_SECS: f32 = 0.16;
-
 /// Accessible label for `EuvNativeSelect` trigger buttons.
 pub(crate) const NATIVE_SELECT_A11Y_LABEL: &str = "Native Select";

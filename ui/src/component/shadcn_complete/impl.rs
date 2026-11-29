@@ -434,15 +434,18 @@ impl EuvCombobox {
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(panel, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::slide_fade(
-                                panel,
-                                Point::new(0.0, start_ty),
-                                Point::new(0.0, 0.0),
-                                start_op,
-                                1.0,
-                                POPUP_TRANSITION_SECS,
-                                false,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    panel,
+                                    Point::new(0.0, start_ty),
+                                    Point::new(0.0, 0.0),
+                                    start_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
                         },
                         (),
                     );
@@ -463,15 +466,18 @@ impl EuvCombobox {
                                     .set_pointer_events(PointerEvents::None);
                             }
                             tree.mark_dirty(panel, DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::slide_fade(
-                                panel,
-                                Point::new(0.0, cur_ty),
-                                Point::new(0.0, -6.0),
-                                cur_op,
-                                0.0,
-                                POPUP_TRANSITION_SECS,
-                                true,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    panel,
+                                    Point::new(0.0, cur_ty),
+                                    Point::new(0.0, -6.0),
+                                    cur_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
                         },
                         (),
                     );
@@ -667,6 +673,7 @@ impl EuvDataTable {
                         width: Length::Percent(100.0)
                         border: (g.get_border_width(), p.get_border())
                         radius: g.get_radius_md()
+                        overflow: Overflow::Hidden
                     }
                     column {
                         node_ref: table_box
@@ -1163,15 +1170,18 @@ impl EuvDatePicker {
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(cal_wrap, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::slide_fade(
-                                cal_wrap,
-                                Point::new(0.0, start_ty),
-                                Point::new(0.0, 0.0),
-                                start_op,
-                                1.0,
-                                POPUP_TRANSITION_SECS,
-                                false,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    cal_wrap,
+                                    Point::new(0.0, start_ty),
+                                    Point::new(0.0, 0.0),
+                                    start_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
                         },
                         (),
                     );
@@ -1192,15 +1202,18 @@ impl EuvDatePicker {
                                     .set_pointer_events(PointerEvents::None);
                             }
                             tree.mark_dirty(cal_wrap, DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::slide_fade(
-                                cal_wrap,
-                                Point::new(0.0, cur_ty),
-                                Point::new(0.0, -6.0),
-                                cur_op,
-                                0.0,
-                                POPUP_TRANSITION_SECS,
-                                true,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    cal_wrap,
+                                    Point::new(0.0, cur_ty),
+                                    Point::new(0.0, -6.0),
+                                    cur_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
                         },
                         (),
                     );
@@ -3138,15 +3151,18 @@ impl EuvContextMenu {
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(menu, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::slide_fade(
-                                menu,
-                                Point::new(0.0, start_ty),
-                                Point::new(0.0, 0.0),
-                                start_op,
-                                1.0,
-                                POPUP_TRANSITION_SECS,
-                                false,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    menu,
+                                    Point::new(0.0, start_ty),
+                                    Point::new(0.0, 0.0),
+                                    start_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
                         },
                         (),
                     );
@@ -3167,15 +3183,18 @@ impl EuvContextMenu {
                                     .set_pointer_events(PointerEvents::None);
                             }
                             tree.mark_dirty(menu, DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::slide_fade(
-                                menu,
-                                Point::new(0.0, cur_ty),
-                                Point::new(0.0, -6.0),
-                                cur_op,
-                                0.0,
-                                POPUP_TRANSITION_SECS,
-                                true,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    menu,
+                                    Point::new(0.0, cur_ty),
+                                    Point::new(0.0, -6.0),
+                                    cur_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
                         },
                         (),
                     );

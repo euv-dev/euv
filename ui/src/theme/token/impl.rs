@@ -618,7 +618,7 @@ impl ThemeTokens {
         style
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
-            .set_padding(Edges::all(SPACE_LG))
+            .set_padding(Edges::all(SPACE_MD))
             .set_row_gap(SPACE_MD)
             .set_column_gap(SPACE_MD)
             .set_overflow(Overflow::Hidden);
