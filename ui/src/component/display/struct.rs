@@ -27,11 +27,11 @@ pub struct EuvAlert {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Whether alert text is selectable (`false` by default).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
-    #[get(type(copy))]
+    #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: bool,
+    pub(crate) text_select: Option<TextSelectMode>,
 }
 
 /// Linear progress bar displaying normalized completion in `[0.0, 1.0]`.
@@ -106,4 +106,9 @@ pub struct EuvTable {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) text_select: Option<TextSelectMode>,
 }

@@ -158,11 +158,11 @@ pub struct EuvCodeBlock {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) size_mode: EuvCodeBlockSizeMode,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional text selection and copy mode for code lines (`None` defaults to `TextSelectMode::SelectAndCopy`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional callback invoked with the raw code when the user clicks Copy.
     #[new(skip)]
     #[debug(skip)]
@@ -182,11 +182,11 @@ pub struct EuvMarkdownHeading {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
 }
 
 /// Native Markdown inline code pill styled with exact VS Code Eva inline-code colors.
@@ -207,11 +207,11 @@ pub struct EuvMarkdownMath {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
 }
 
 /// Native Markdown rich inline paragraph supporting bold, italic, bold-italic, strikethrough, highlight, sup/sub, inline code, math, footnotes, images, links, hard breaks, and `<kbd>` caps.
@@ -222,11 +222,11 @@ pub struct EuvMarkdownParagraph {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional callback invoked when a user taps a Markdown hyperlink.
     #[new(skip)]
     #[debug(skip)]
@@ -246,11 +246,11 @@ pub struct EuvMarkdownQuote {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional link-click callback propagated to paragraphs inside the callout.
     #[new(skip)]
     #[debug(skip)]
@@ -275,11 +275,11 @@ pub struct EuvMarkdownList {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) start: usize,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional link-click handler for hyperlinks inside list items.
     #[new(skip)]
     #[debug(skip)]
@@ -306,11 +306,11 @@ pub struct EuvMarkdownTable {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional link-click handler for links inside table cells.
     #[new(skip)]
     #[debug(skip)]
@@ -327,11 +327,11 @@ pub struct EuvMarkdownDefList {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional link-click handler for links inside definitions.
     #[new(skip)]
     #[debug(skip)]
@@ -348,11 +348,11 @@ pub struct EuvMarkdownFootnotes {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional link-click handler for links inside footnotes.
     #[new(skip)]
     #[debug(skip)]
@@ -394,11 +394,11 @@ pub struct EuvMarkdownDetails {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks inside expanded details (`EuvCodeBlockSizeMode::AutoExpand` by default).
     #[new(skip)]
     #[get(type(copy))]
@@ -432,11 +432,11 @@ pub struct EuvMarkdown {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text-selectability override (`None` defaults to `true`).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: Option<bool>,
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks (`EuvCodeBlockSizeMode::AutoExpand` by default).
     #[new(skip)]
     #[get(type(copy))]

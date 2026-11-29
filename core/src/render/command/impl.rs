@@ -1357,11 +1357,15 @@ impl PaintPass {
         if sel.is_empty() {
             return 0;
         }
-        let (start, end): (usize, usize) = sel.ordered_range();
-        let nid: NodeId = sel.get_node_id();
-        let mut h: u64 = ((nid.get_index() as u64) << 32) | (nid.get_generation() as u64);
-        h = (h ^ (start as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
-        h = (h ^ (end as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+        let anchor_id: NodeId = sel.get_anchor_node();
+        let focus_id: NodeId = sel.get_focus_node();
+        let mut h: u64 =
+            ((anchor_id.get_index() as u64) << 32) | (anchor_id.get_generation() as u64);
+        h = (h ^ (sel.get_anchor_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+        let focus_bits: u64 =
+            ((focus_id.get_index() as u64) << 32) | (focus_id.get_generation() as u64);
+        h = (h ^ focus_bits).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+        h = (h ^ (sel.get_focus_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
         if h == 0 { 1 } else { h }
     }
 
@@ -1495,7 +1499,7 @@ impl PaintPass {
     /// - `NodeId` - Parent container node handle whose children are fingerprinted.
     /// - `usize` - Current nesting depth (`1..=PAINT_FRAGMENT_MAX_DEPTH`).
     /// - `Option<(Point, Rect, f32, f32)>` - Optional `(offset_phys, cull_rect, scale, inv_scale)` when ancestor overflow is unclipped.
-    /// - `(Option<NodeId>, Option<NodeId>)` - Active `(hover_target, text_selection_node)` handles.
+    /// - `(Option<NodeId>, bool)` - Active `(hover_target, has_text_selection)` state.
     /// - `&mut (usize, u64, u64)` - Mutable `(nodes_visited, geom_hash, style_text_hash)` accumulator.
     ///
     /// # Returns
@@ -1508,19 +1512,19 @@ impl PaintPass {
         parent: NodeId,
         depth: usize,
         unclipped_cull: Option<(Point, Rect, f32, f32)>,
-        focus_pair: (Option<NodeId>, Option<NodeId>),
+        focus_pair: (Option<NodeId>, bool),
         acc: &mut (usize, u64, u64),
     ) -> bool {
         let child_count: usize = tree.child_count(parent);
         if depth > PAINT_FRAGMENT_MAX_DEPTH || child_count > PAINT_FRAGMENT_MAX_CHILDREN {
             return false;
         }
-        let (active_hover_target, selection_node): (Option<NodeId>, Option<NodeId>) = focus_pair;
+        let (active_hover_target, has_text_sel): (Option<NodeId>, bool) = focus_pair;
         Self::fx_fold(&mut acc.1, child_count as u64);
         for cid in tree.children_iter(parent) {
             if acc.0 >= PAINT_FRAGMENT_MAX_NODES
                 || active_hover_target == Some(cid)
-                || selection_node == Some(cid)
+                || (has_text_sel && tree.text_selection_range_for(cid).is_some())
                 || tree.backdrop_blur_radius(cid) > 0.0
             {
                 return false;
@@ -1658,7 +1662,7 @@ impl PaintPass {
     /// - `NodeId` - Candidate container node handle.
     /// - `&SceneNode` - Candidate container node reference.
     /// - `Option<(Point, Rect, f32, f32)>` - Optional child cull-verification context when container overflow is unclipped.
-    /// - `(Option<NodeId>, Option<NodeId>)` - Active `(hover_target, text_selection_node)` handles.
+    /// - `(Option<NodeId>, bool)` - Active `(hover_target, has_text_selection)` state.
     ///
     /// # Returns
     ///
@@ -1670,7 +1674,7 @@ impl PaintPass {
         node_id: NodeId,
         node: &SceneNode,
         unclipped_cull: Option<(Point, Rect, f32, f32)>,
-        focus_pair: (Option<NodeId>, Option<NodeId>),
+        focus_pair: (Option<NodeId>, bool),
     ) -> Option<(u64, u64)> {
         let child_count: usize = tree.child_count(node_id);
         if child_count == 0
@@ -2646,10 +2650,7 @@ impl PaintPass {
             let vis_y_in: bool = self_vis_rect.get_y() >= cull_rect.get_y()
                 && self_vis_rect.bottom() <= cull_rect.bottom();
             if vis_x_in && vis_y_in {
-                let sel_node: Option<NodeId> = tree
-                    .text_selection()
-                    .filter(|s: &SelectionState| !s.is_empty())
-                    .map(|s: SelectionState| s.get_node_id());
+                let has_text_sel: bool = !tree.text_selection_spans_ref().is_empty();
                 let unclipped_cull: Option<(Point, Rect, f32, f32)> =
                     if layout.get_overflow() == Overflow::Hidden {
                         None
@@ -2666,7 +2667,7 @@ impl PaintPass {
                     node_id,
                     node,
                     unclipped_cull,
-                    (active_hover_target, sel_node),
+                    (active_hover_target, has_text_sel),
                 ) {
                     let slot_idx: usize =
                         (node_id.get_index() as usize) & (PAINT_FRAGMENT_CACHE_SLOTS - 1);
@@ -2781,10 +2782,7 @@ impl PaintPass {
                         content_b.get_width(),
                         content_b.get_height(),
                     );
-                    if let Some(sel) = tree.text_selection()
-                        && sel.get_node_id() == node_id
-                        && !sel.is_empty()
-                    {
+                    if let Some(sel_range) = tree.text_selection_range_for(node_id) {
                         let sel_color: Color = tree
                             .effective_selection_color(node_id)
                             .multiply_alpha(opacity);
@@ -2792,7 +2790,7 @@ impl PaintPass {
                             text.as_str(),
                             text_style,
                             shifted_content,
-                            sel.ordered_range(),
+                            sel_range,
                         );
                         for sel_rect in sel_rects.into_iter() {
                             display_list.push(DrawCommand::FillRoundedRect {

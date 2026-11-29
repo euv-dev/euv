@@ -462,6 +462,7 @@ impl PlatformBackend for HeadlessPlatform {
     /// - `Result<(), PlatformError>` - Always succeeds.
     fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError> {
         self.set_clipboard(Some(text.to_string()));
+        let _: bool = dispatch_native_action(NATIVE_ACTION_CLIPBOARD, CLIPBOARD_ACTION_WRITE, text);
         Ok(())
     }
 

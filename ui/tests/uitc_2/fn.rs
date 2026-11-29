@@ -1095,3 +1095,244 @@ fn drawer_and_sheet_drag_to_close_animates_from_live_offset_zero_overshoot() {
     assert_eq!(sh_df, Display::None);
     assert_eq!(sh_pef, PointerEvents::None);
 }
+
+#[test]
+fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_partial_multi_line_copy()
+ {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let sample_code: String =
+        "pub fn add(lhs: i32, rhs: i32) -> i32 {\n    let sum: i32 = lhs + rhs;\n    sum\n}"
+            .to_string();
+    let sample_md: String =
+        "# Default Heading\n\nDefault paragraph body.\n\n> Default quote line\n\n- Default list item\n\n| ColA | ColB |\n| --- | --- |\n| ValA | ValB |\n\n```rust\nlet embedded_code = 7;\n```"
+            .to_string();
+    let copied_text: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let copied_c: Rc<RefCell<String>> = Rc::clone(&copied_text);
+    let mut app: App = build_headless_app(720, 960);
+    let code_clone: String = sample_code.clone();
+    let _: NodeId = app.mount(move || {
+        let on_copy_cb = move |s: &str| {
+            *copied_c.borrow_mut() = s.to_string();
+        };
+        view! {
+            scroll {
+                style: {
+                    Style::default().column()
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                }
+                EuvCodeBlock {
+                    code: code_clone
+                    tokens: tokens
+                    language: "rust"
+                    filename: "math.rs"
+                    line_numbers: true
+                    on_copy: on_copy_cb
+                }
+                EuvCard {
+                    title: "DefaultCardTitle".to_string()
+                    tokens: tokens
+                    EuvAlert {
+                        title: "DefaultAlertTitle".to_string()
+                        description: "DefaultAlertDesc".to_string()
+                        tone: EuvTone::Primary
+                        tokens: tokens
+                    }
+                    EuvTable {
+                        headers: vec!["Key".to_string(), "Val".to_string()]
+                        rows: vec![vec!["DefaultCellKey".to_string(), "DefaultCellVal".to_string()]]
+                        tokens: tokens
+                    }
+                }
+                EuvCard {
+                    title: "OptInCardTitle".to_string()
+                    tokens: tokens
+                    text_select: TextSelectMode::SelectAndCopy
+                    EuvTable {
+                        headers: vec!["OptK".to_string()]
+                        rows: vec![vec!["OptInTableVal".to_string()]]
+                        tokens: tokens
+                        text_select: TextSelectMode::SelectAndCopy
+                    }
+                }
+                EuvMarkdown {
+                    source: sample_md
+                    tokens: tokens
+                }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (modes, tok_add, tok_sum, copy_btn): (
+        [TextSelectMode; 9],
+        Option<Rect>,
+        Option<Rect>,
+        Option<Point>,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut m: [TextSelectMode; 9] = [
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::None,
+                TextSelectMode::None,
+                TextSelectMode::None,
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::SelectAndCopy,
+            ];
+            let mut tok_add: Option<Rect> = None;
+            let mut tok_sum: Option<Rect> = None;
+            let mut copy_btn: Option<Point> = None;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if let Some(a11y) = n.a11y_props_ref()
+                    && a11y.get_label() == "Copy"
+                    && copy_btn.is_none()
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                {
+                    copy_btn = Some(Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    ));
+                }
+                if let NodeKind::Text(t) = n.get_kind() {
+                    let mode: TextSelectMode = tree.effective_text_select_mode(nid);
+                    match t.as_str() {
+                        "DefaultCardTitle" => m[0] = mode,
+                        "DefaultAlertDesc" => m[1] = mode,
+                        "DefaultCellKey" => m[2] = mode,
+                        "Default paragraph body." => m[3] = mode,
+                        "OptInCardTitle" => m[5] = mode,
+                        "OptInTableVal" => m[6] = mode,
+                        "math.rs" => m[7] = mode,
+                        "1" if m[8] == TextSelectMode::SelectAndCopy => m[8] = mode,
+                        _ => {}
+                    }
+                    if t.contains("embedded_code") {
+                        m[4] = mode;
+                    }
+                    if t == "add" && tok_add.is_none() && mode == TextSelectMode::SelectAndCopy {
+                        tok_add = tree.node_screen_bounds(nid);
+                    }
+                    if t.contains("lhs") && tok_sum.is_none() && tok_add.is_some() {
+                        let b_opt: Option<Rect> = tree.node_screen_bounds(nid);
+                        if let (Some(add_r), Some(b)) = (tok_add, b_opt)
+                            && b.get_y() > add_r.get_y() + 8.0
+                        {
+                            tok_sum = Some(b);
+                        }
+                    }
+                }
+            }
+            (m, tok_add, tok_sum, copy_btn)
+        },
+        (
+            [
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::None,
+                TextSelectMode::None,
+                TextSelectMode::None,
+                TextSelectMode::SelectAndCopy,
+                TextSelectMode::SelectAndCopy,
+            ],
+            None,
+            None,
+            None,
+        ),
+    );
+    assert_eq!(modes[0], TextSelectMode::None);
+    assert_eq!(modes[1], TextSelectMode::None);
+    assert_eq!(modes[2], TextSelectMode::None);
+    assert_eq!(modes[3], TextSelectMode::None);
+    assert_eq!(modes[4], TextSelectMode::SelectAndCopy);
+    assert_eq!(modes[5], TextSelectMode::SelectAndCopy);
+    assert_eq!(modes[6], TextSelectMode::SelectAndCopy);
+    assert_eq!(modes[7], TextSelectMode::None);
+    assert_eq!(modes[8], TextSelectMode::None);
+    let add_rect: Rect = tok_add.expect("code token 'add' must exist");
+    let sum_rect: Rect = tok_sum.expect("line 2 code token 'lhs' must exist");
+    let cp_pt: Point = copy_btn.expect("code block copy button must exist");
+    let wid: WindowId = app.get_window_state().get_id();
+    let no_mods: Modifiers = Modifiers::default();
+    let cmd_mods: Modifiers = Modifiers::new(false, false, false, true);
+    let start_pt: Point = Point::new(
+        add_rect.get_x() + 0.5,
+        add_rect.get_y() + add_rect.get_height() * 0.5,
+    );
+    let end_pt: Point = Point::new(
+        sum_rect.right() - 0.5,
+        sum_rect.get_y() + sum_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            start_pt,
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            end_pt,
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            end_pt,
+            PointerButton::Primary,
+            0.0,
+            no_mods,
+        ),
+    ));
+    let selected_code: String = app
+        .get_scene()
+        .get_selected_text()
+        .expect("partial multi-line drag in EuvCodeBlock must select text");
+    assert!(selected_code.contains("add"));
+    assert!(selected_code.contains('\n'));
+    assert!(selected_code.contains("let sum"));
+    assert!(selected_code.len() < sample_code.len());
+    assert!(!selected_code.contains("\n2"));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), cmd_mods, false),
+    ));
+    assert_eq!(
+        app.read_clipboard().as_deref(),
+        Some(selected_code.as_str())
+    );
+    dispatch_click(&mut app, cp_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(copied_text.borrow().as_str(), selected_code.as_str());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, no_mods, false),
+    ));
+    assert_eq!(app.get_scene().get_selected_text(), None);
+    dispatch_click(&mut app, cp_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(copied_text.borrow().as_str(), sample_code.as_str());
+}

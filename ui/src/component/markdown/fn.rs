@@ -392,7 +392,7 @@ fn format_usize_fast(mut n: usize) -> String {
 /// - `CodeLang` - Pre-resolved syntax highlighting language.
 /// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
 /// - `&[usize]` - 1-based highlighted line numbers.
-/// - `(bool, f32, bool)` - Rendering options `(show_nums, code_font_size, is_selectable)`.
+/// - `(bool, f32, TextSelectMode)` - Rendering options `(show_nums, code_font_size, text_select)`.
 ///
 /// # Returns
 ///
@@ -403,13 +403,13 @@ pub(crate) fn build_code_line_nodes_in_tree(
     code_lang: CodeLang,
     eva: CodeThemePalette,
     highlight_lines: &[usize],
-    opts: (bool, f32, bool),
+    opts: (bool, f32, TextSelectMode),
 ) -> (f32, usize, Vec<NodeId>) {
-    let (show_nums, code_font_size, is_selectable): (bool, f32, bool) = opts;
+    let (show_nums, code_font_size, _text_select): (bool, f32, TextSelectMode) = opts;
     let mono_cell_w: f32 = code_font_size * MONOSPACE_ADVANCE_RATIO;
     let gutter_w: f32 = if show_nums { CODE_GUTTER_WIDTH } else { 0.0 };
     let has_highlights: bool = !highlight_lines.is_empty();
-    let mut base_span_style: Style = Style::default().selectable(is_selectable);
+    let mut base_span_style: Style = Style::default();
     base_span_style.get_mut_layout().set_flex_shrink(0.0);
     base_span_style
         .get_mut_text()
@@ -427,7 +427,7 @@ pub(crate) fn build_code_line_nodes_in_tree(
     base_row_style
         .get_mut_paint()
         .set_background(Some(COLOR_TRANSPARENT));
-    let mut gutter_row_style: Style = Style::default().selectable(false);
+    let mut gutter_row_style: Style = Style::default().text_select(TextSelectMode::None);
     gutter_row_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
@@ -436,14 +436,14 @@ pub(crate) fn build_code_line_nodes_in_tree(
         .set_padding(Edges::new(0.0, SPACE_SM, 0.0, 0.0))
         .set_justify_content(JustifyContent::End)
         .set_align_items(AlignItems::Center);
-    let mut base_gutter_text_style: Style = Style::default().selectable(false);
+    let mut base_gutter_text_style: Style = Style::default().text_select(TextSelectMode::None);
     base_gutter_text_style
         .get_mut_text()
         .set_font_size((code_font_size - 1.0).max(10.5))
         .set_family(FontFamily::Monospace)
         .set_color(eva.get_line_number())
         .set_overflow(TextOverflow::Clip);
-    let mut base_code_row_style: Style = Style::default().selectable(is_selectable);
+    let mut base_code_row_style: Style = Style::default();
     base_code_row_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
@@ -572,7 +572,7 @@ pub(crate) fn build_code_line_nodes_in_tree(
 /// - `bool` - Whether the line-number gutter is visible.
 /// - `&[usize]` - 1-based highlighted line numbers.
 /// - `f32` - Monospace font size in logical pixels.
-/// - `bool` - Whether code text is selectable.
+/// - `TextSelectMode` - Active text selection and copy mode for code lines.
 ///
 /// # Returns
 ///
@@ -584,7 +584,7 @@ pub(crate) fn build_code_line_nodes(
     show_nums: bool,
     highlight_lines: &[usize],
     code_font_size: f32,
-    is_selectable: bool,
+    text_select: TextSelectMode,
 ) -> (f32, usize, Vec<NodeId>) {
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
@@ -595,7 +595,7 @@ pub(crate) fn build_code_line_nodes(
                 code_lang,
                 eva,
                 highlight_lines,
-                (show_nums, code_font_size, is_selectable),
+                (show_nums, code_font_size, text_select),
             )
         },
         (0.0, 0, Vec::new()),

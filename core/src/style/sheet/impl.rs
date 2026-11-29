@@ -1005,6 +1005,23 @@ impl Style {
         self
     }
 
+    /// Configures interactive text selection and copy mode on this node and its descendant text subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `TextSelectMode` - Selection mode (`None` disables and opts out, `SelectAndCopy` enables drag selection, `All` selects full block on click).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    #[inline(always)]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.get_mut_text().set_text_select(Some(mode));
+        self
+    }
+
     /// Enables or disables native text selection on this node and its descendant text subtree.
     ///
     /// # Arguments
@@ -1017,11 +1034,13 @@ impl Style {
     /// - `Self` - Updated style.
     #[must_use]
     #[inline(always)]
-    pub fn selectable(mut self, selectable: bool) -> Self {
-        self.get_mut_text()
-            .set_selectable(selectable)
-            .set_selectable_explicit(true);
-        self
+    pub fn selectable(self, selectable: bool) -> Self {
+        let mode: TextSelectMode = if selectable {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 
     /// Sets the translucent highlight fill color used when rendering selected text ranges.

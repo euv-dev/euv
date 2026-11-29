@@ -94,11 +94,16 @@ pub struct SceneTree {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) extra_logical_damage: Vec<Rect>,
-    /// Active native text selection state on a selectable `NodeKind::Text` node, if any.
+    /// Active native text selection state across one or more selectable `NodeKind::Text` nodes, if any.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) text_selection: Option<SelectionState>,
+    /// Precomputed ordered per-node `(node_id, start_char, end_char)` spans for the active `text_selection`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) text_selection_spans: Vec<(NodeId, usize, usize)>,
     /// Registry of live nodes with active backdrop-blur radii `(node_id, blur_radius)` for effect-dependency damage propagation.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

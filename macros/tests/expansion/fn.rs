@@ -678,6 +678,71 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
         .get_scene()
         .with_read(|tree: &SceneTree| tree.is_node_selectable(target), false);
     assert!(is_sel);
+    let (sel_copy, sel_all, sel_none): (NodeId, NodeId, NodeId) = {
+        let copy_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let all_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let none_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let cc: Rc<Cell<NodeId>> = Rc::clone(&copy_cell);
+        let ac: Rc<Cell<NodeId>> = Rc::clone(&all_cell);
+        let nc: Rc<Cell<NodeId>> = Rc::clone(&none_cell);
+        let _: NodeId = app.mount(move || {
+            let mut copy_id: NodeId = NodeId::default();
+            let mut all_id: NodeId = NodeId::default();
+            let mut none_id: NodeId = NodeId::default();
+            let root: NodeId = view! {
+                column {
+                    style: {
+                        text_select: TextSelectMode::SelectAndCopy
+                    }
+                    text {
+                        node_ref: copy_id
+                        "Copyable"
+                    }
+                    text {
+                        node_ref: all_id
+                        style: {
+                            text_select: TextSelectMode::All
+                        }
+                        "Select All"
+                    }
+                    text {
+                        node_ref: none_id
+                        style: {
+                            text_select: TextSelectMode::None
+                        }
+                        "Opt Out"
+                    }
+                }
+            };
+            cc.set(copy_id);
+            ac.set(all_id);
+            nc.set(none_id);
+            root
+        });
+        (copy_cell.get(), all_cell.get(), none_cell.get())
+    };
+    let modes: (TextSelectMode, TextSelectMode, TextSelectMode) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.effective_text_select_mode(sel_copy),
+                tree.effective_text_select_mode(sel_all),
+                tree.effective_text_select_mode(sel_none),
+            )
+        },
+        (
+            TextSelectMode::None,
+            TextSelectMode::None,
+            TextSelectMode::SelectAndCopy,
+        ),
+    );
+    assert_eq!(
+        modes,
+        (
+            TextSelectMode::SelectAndCopy,
+            TextSelectMode::All,
+            TextSelectMode::None
+        )
+    );
 }
 
 #[derive(Clone)]

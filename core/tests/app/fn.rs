@@ -3822,3 +3822,381 @@ fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_kee
     assert_eq!(inter_scroll_off, Point::default());
     assert!(interactive_drag_moves.get() >= 1);
 }
+
+#[test]
+fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 420).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let sel_tint: Color = Color::rgba(37, 99, 235, 96);
+    let ids: (
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+    ) = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let col: NodeId = tree.create_view(
+                Style::default()
+                    .column()
+                    .width(Length::Px(600.0))
+                    .padding(Edges::all(16.0))
+                    .gap(10.0),
+            );
+            let default_txt: NodeId = tree.create_text(
+                "Default disabled text".to_string(),
+                Style::default().font_size(14.0).color(COLOR_BLACK),
+            );
+            let code_box: NodeId = tree.create_view(
+                Style::default()
+                    .column()
+                    .gap(4.0)
+                    .text_select(TextSelectMode::SelectAndCopy)
+                    .selection_color(sel_tint),
+            );
+            fn make_span(t: &mut SceneTree, s: &str) -> NodeId {
+                t.create_text(
+                    s.to_string(),
+                    Style::default()
+                        .font_size(14.0)
+                        .font_family(FontFamily::Monospace)
+                        .color(COLOR_BLACK),
+                )
+            }
+            fn make_gutter(t: &mut SceneTree, num: &str) -> NodeId {
+                let g_row: NodeId = t.create_view(
+                    Style::default()
+                        .row()
+                        .width(Length::Px(32.0))
+                        .text_select(TextSelectMode::None),
+                );
+                let g_txt: NodeId = t.create_text(
+                    num.to_string(),
+                    Style::default()
+                        .font_size(13.0)
+                        .font_family(FontFamily::Monospace)
+                        .color(COLOR_BLACK)
+                        .text_select(TextSelectMode::None),
+                );
+                t.append_child(g_row, g_txt);
+                g_row
+            }
+            let row1: NodeId = tree.create_view(Style::default().row());
+            let g1: NodeId = make_gutter(tree, "1");
+            let r1_code: NodeId = tree.create_view(Style::default().row());
+            let s1_a: NodeId = make_span(tree, "pub ");
+            let s1_b: NodeId = make_span(tree, "fn ");
+            let s1_c: NodeId = make_span(tree, "demo()");
+            tree.append_children(r1_code, &[s1_a, s1_b, s1_c]);
+            tree.append_children(row1, &[g1, r1_code]);
+            let row2: NodeId = tree.create_view(Style::default().row());
+            let g2: NodeId = make_gutter(tree, "2");
+            let r2_code: NodeId = tree.create_view(Style::default().row());
+            let s2_a: NodeId = make_span(tree, "let ");
+            let s2_b: NodeId = make_span(tree, "val = 42;");
+            tree.append_children(r2_code, &[s2_a, s2_b]);
+            tree.append_children(row2, &[g2, r2_code]);
+            let row3: NodeId = tree.create_view(Style::default().row());
+            let g3: NodeId = make_gutter(tree, "3");
+            let r3_code: NodeId = tree.create_view(Style::default().row());
+            let s3_a: NodeId = make_span(tree, "val + 1");
+            tree.append_child(r3_code, s3_a);
+            tree.append_children(row3, &[g3, r3_code]);
+            tree.append_children(code_box, &[row1, row2, row3]);
+            let all_box: NodeId = tree.create_view(
+                Style::default()
+                    .row()
+                    .gap(4.0)
+                    .text_select(TextSelectMode::All),
+            );
+            let all_badge: NodeId = tree.create_text(
+                "SKIP".to_string(),
+                Style::default()
+                    .font_size(12.0)
+                    .color(COLOR_BLACK)
+                    .text_select(TextSelectMode::None),
+            );
+            let all_a: NodeId = make_span(tree, "token_alpha");
+            let all_b: NodeId = make_span(tree, "_beta");
+            tree.append_children(all_box, &[all_badge, all_a, all_b]);
+            tree.append_children(col, &[default_txt, code_box, all_box]);
+            tree.replace_children(root, vec![col]);
+            (default_txt, g1, s1_a, s1_c, s2_a, s2_b, s3_a, all_a)
+        },
+        (
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+            NodeId::default(),
+        ),
+    );
+    let (default_txt, g1, s1_a, s1_c, s2_a, s2_b, s3_a, all_a): (
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+    ) = ids;
+    let _: FrameStats = app.step_frame().unwrap();
+    let (m_def, m_gut, m_code, m_all): (
+        TextSelectMode,
+        TextSelectMode,
+        TextSelectMode,
+        TextSelectMode,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.effective_text_select_mode(default_txt),
+                tree.effective_text_select_mode(g1),
+                tree.effective_text_select_mode(s1_a),
+                tree.effective_text_select_mode(all_a),
+            )
+        },
+        (
+            TextSelectMode::SelectAndCopy,
+            TextSelectMode::SelectAndCopy,
+            TextSelectMode::None,
+            TextSelectMode::None,
+        ),
+    );
+    assert_eq!(m_def, TextSelectMode::None);
+    assert_eq!(m_gut, TextSelectMode::None);
+    assert_eq!(m_code, TextSelectMode::SelectAndCopy);
+    assert_eq!(m_all, TextSelectMode::All);
+    let wid: WindowId = app.get_window_state().get_id();
+    let no_mods: Modifiers = Modifiers::default();
+    let cmd_mods: Modifiers = Modifiers::new(false, false, false, true);
+    let def_b: Rect = app.get_scene().node_screen_bounds(default_txt).unwrap();
+    let def_y: f32 = def_b.get_y() + def_b.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(def_b.get_x() + 1.0, def_y),
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(def_b.right() - 1.0, def_y),
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(def_b.right() - 1.0, def_y),
+            PointerButton::Primary,
+            0.0,
+            no_mods,
+        ),
+    ));
+    assert_eq!(app.get_scene().get_selected_text(), None);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), cmd_mods, false),
+    ));
+    assert_eq!(app.read_clipboard(), None);
+    let b1_a: Rect = app.get_scene().node_screen_bounds(s1_a).unwrap();
+    let b1_c: Rect = app.get_scene().node_screen_bounds(s1_c).unwrap();
+    let b2_a: Rect = app.get_scene().node_screen_bounds(s2_a).unwrap();
+    let b2_b: Rect = app.get_scene().node_screen_bounds(s2_b).unwrap();
+    let b3_a: Rect = app.get_scene().node_screen_bounds(s3_a).unwrap();
+    let y1: f32 = b1_a.get_y() + b1_a.get_height() * 0.5;
+    let y2: f32 = b2_a.get_y() + b2_a.get_height() * 0.5;
+    let y3: f32 = b3_a.get_y() + b3_a.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Mouse,
+            Point::new(b1_a.get_x() + 0.5, y1),
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Mouse,
+            Point::new(b1_c.right() - 0.5, y1),
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Mouse,
+            Point::new(b1_c.right() - 0.5, y1),
+            PointerButton::Primary,
+            0.0,
+            no_mods,
+        ),
+    ));
+    let row1_sel: String = app.get_scene().get_selected_text().unwrap();
+    assert!(row1_sel.contains("fn "));
+    assert!(!row1_sel.contains('\n'));
+    assert!(!row1_sel.starts_with('1'));
+    let _: FrameStats = app.step_game_frame(1.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Mouse,
+            Point::new(b1_a.get_x(), y1),
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Mouse,
+            Point::new(b3_a.right() - 0.5, y3),
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Mouse,
+            Point::new(b3_a.right() - 0.5, y3),
+            PointerButton::Primary,
+            0.0,
+            no_mods,
+        ),
+    ));
+    let multi_sel: String = app.get_scene().get_selected_text().unwrap();
+    assert!(multi_sel.contains("pub fn demo()\nlet val = 42;\n"));
+    assert!(!multi_sel.contains("1pub"));
+    assert!(!multi_sel.contains("2let"));
+    assert!(!multi_sel.contains("3val"));
+    let mut dl: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(640.0, 420.0), 1.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    let hl_count: usize = dl
+        .get_commands()
+        .iter()
+        .filter(|cmd: &&DrawCommand| {
+            matches!(cmd, DrawCommand::FillRoundedRect { color, .. } if *color == sel_tint)
+        })
+        .count();
+    assert!(hl_count >= 5);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), cmd_mods, false),
+    ));
+    assert_eq!(app.read_clipboard().as_deref(), Some(multi_sel.as_str()));
+    let r2_pt: Point = Point::new(b2_b.get_x() + 4.0, y2);
+    for idx in 0_u64..3 {
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::new(
+                10 + idx,
+                PointerDevice::Mouse,
+                r2_pt,
+                PointerButton::Primary,
+                1.0,
+                no_mods,
+            ),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::new(
+                10 + idx,
+                PointerDevice::Mouse,
+                r2_pt,
+                PointerButton::Primary,
+                0.0,
+                no_mods,
+            ),
+        ));
+    }
+    assert_eq!(
+        app.get_scene().get_selected_text().as_deref(),
+        Some("let val = 42;")
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), cmd_mods, false),
+    ));
+    assert_eq!(
+        app.get_scene().get_selected_text().as_deref(),
+        Some("pub fn demo()\nlet val = 42;\nval + 1")
+    );
+    let all_b: Rect = app.get_scene().node_screen_bounds(all_a).unwrap();
+    let all_pt: Point = Point::new(
+        all_b.get_x() + all_b.get_width() * 0.5,
+        all_b.get_y() + all_b.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            20,
+            PointerDevice::Mouse,
+            all_pt,
+            PointerButton::Primary,
+            1.0,
+            no_mods,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            20,
+            PointerDevice::Mouse,
+            all_pt,
+            PointerButton::Primary,
+            0.0,
+            no_mods,
+        ),
+    ));
+    assert_eq!(
+        app.get_scene().get_selected_text().as_deref(),
+        Some("token_alpha_beta")
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), cmd_mods, false),
+    ));
+    assert_eq!(app.read_clipboard().as_deref(), Some("token_alpha_beta"));
+}

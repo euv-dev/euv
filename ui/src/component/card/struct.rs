@@ -15,11 +15,11 @@ pub struct EuvCard {
     /// Pre-mounted child nodes appended inside the card body.
     #[new(skip)]
     pub(crate) children: Vec<NodeId>,
-    /// Whether text inside this card is selectable (`false` by default).
+    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
-    #[get(type(copy))]
+    #[get(skip)]
     #[prop(custom)]
-    pub(crate) selectable: bool,
+    pub(crate) text_select: Option<TextSelectMode>,
 }
 
 /// Page header banner component displaying title and subtitle consistently across all pages.
