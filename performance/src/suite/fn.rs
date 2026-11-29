@@ -243,6 +243,11 @@ pub fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
         }
     });
     let wid: WindowId = app.get_window_state().get_id();
+    for _ in 0..BENCH_RENDER_WARMUP_FRAMES {
+        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+    }
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut last_hash: u64 = 0;
     let mut last_batches: usize = 0;
@@ -253,12 +258,25 @@ pub fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
             last_batches = stats.get_draw_batches();
         }
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    assert!(
+        last_batches > 0,
+        "render_software_full_redraw must execute non-zero draw batches"
+    );
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_SW_FULL_NAME,
         count,
-        start.elapsed(),
-        format!("batches={last_batches} hash={last_hash:#018x}"),
+        elapsed,
+        format!(
+            "batches={last_batches} allocs={:.1}/f bytes={:.0}B/f hash={last_hash:#018x}",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Benchmarks 256 dynamic 2D rigid bodies stepping through spatial-hash broad-phase and narrow-phase collision resolution.
@@ -299,21 +317,34 @@ pub fn bench_game_ecs_physics(iterations: usize) -> BenchMetric {
     let mut phys_cfg: PhysicsConfig = PhysicsConfig::default();
     phys_cfg.set_arena_bounds(Some(Rect::new(0.0, 0.0, 960.0, 720.0)));
     let mut physics: PhysicsWorld2D = PhysicsWorld2D::with_config(phys_cfg);
+    for _ in 0..2usize {
+        let _: Vec<CollisionEvent> = physics.step(&mut world, 1.0 / 60.0);
+    }
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut total_collisions: usize = 0;
     for _ in 0..count {
         let evs: Vec<CollisionEvent> = physics.step(&mut world, 1.0 / 60.0);
         total_collisions += evs.len();
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_GAME_PHYSICS_NAME,
         count,
-        start.elapsed(),
-        format!("entities=256 collisions={total_collisions}"),
+        elapsed,
+        format!(
+            "entities=256 collisions={total_collisions} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
-/// Benchmarks updating 1,024 active zero-allocation pooled particles per frame.
+/// Benchmarks updating 1,024 continuously replenished zero-allocation pooled particles per frame.
 ///
 /// # Arguments
 ///
@@ -321,93 +352,223 @@ pub fn bench_game_ecs_physics(iterations: usize) -> BenchMetric {
 ///
 /// # Returns
 ///
-/// - `BenchMetric` - Measured particle update latency and throughput.
+/// - `BenchMetric` - Measured particle update latency, sustained active count, and allocation telemetry.
 #[must_use]
 pub fn bench_game_particles(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
-    let mut system: ParticleSystem = ParticleSystem::with_capacity(1024);
+    let origin: Point = Point::new(400.0, 300.0);
+    let mut system: ParticleSystem = ParticleSystem::with_capacity(BENCH_PARTICLE_TARGET_ACTIVE);
     let mut cfg: ParticleEmitterConfig = ParticleEmitterConfig::default();
-    cfg.set_min_life(10.0).set_max_life(20.0);
-    system.emit_burst(Point::new(400.0, 300.0), 1024, cfg);
+    cfg.set_min_life(2.0).set_max_life(4.0);
+    system.emit_burst(origin, BENCH_PARTICLE_TARGET_ACTIVE, cfg);
+    for _ in 0..2usize {
+        let warm_live: usize = system.update(1.0 / 60.0);
+        if warm_live < BENCH_PARTICLE_TARGET_ACTIVE {
+            system.emit_burst(origin, BENCH_PARTICLE_TARGET_ACTIVE - warm_live, cfg);
+        }
+    }
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
-    let mut live: usize = 0;
+    let mut live: usize = system.get_active_count();
+    let mut min_active: usize = live;
     for _ in 0..count {
         live = system.update(1.0 / 60.0);
+        if live < BENCH_PARTICLE_TARGET_ACTIVE {
+            system.emit_burst(origin, BENCH_PARTICLE_TARGET_ACTIVE - live, cfg);
+            live = system.get_active_count();
+        }
+        min_active = min_active.min(live);
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    assert_eq!(
+        live, BENCH_PARTICLE_TARGET_ACTIVE,
+        "particle benchmark must sustain full active pool without decay"
+    );
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_GAME_PARTICLES_NAME,
         count,
-        start.elapsed(),
-        format!("active_particles={live}"),
+        elapsed,
+        format!(
+            "active_particles={live} min_active={min_active} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
-/// Benchmarks the AAA 3D open-world PBR + BVH ray-traced shadows and reflections pipeline.
+/// Applies deterministic throttle and alternating steering inputs so 3D benchmarks animate vehicle and camera motion.
 ///
 /// # Arguments
 ///
-/// - `usize` - Number of 3D ray-traced frames to measure.
+/// - `&mut InputState` - Mutable game input state updated per frame.
+/// - `usize` - Current simulation frame index.
+fn drive_game3d_camera_input(input: &mut InputState, step: usize) {
+    let wid: WindowId = WindowId::new(1);
+    if step == 0 {
+        input.ingest(&WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+        ));
+    }
+    let phase: usize = (step / 15) % 4;
+    match phase {
+        0 => {
+            input.ingest(&WindowEvent::KeyUp(
+                wid,
+                KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+            ));
+            input.ingest(&WindowEvent::KeyDown(
+                wid,
+                KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+            ));
+        }
+        2 => {
+            input.ingest(&WindowEvent::KeyUp(
+                wid,
+                KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+            ));
+            input.ingest(&WindowEvent::KeyDown(
+                wid,
+                KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+            ));
+        }
+        _ => {
+            input.ingest(&WindowEvent::KeyUp(
+                wid,
+                KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+            ));
+            input.ingest(&WindowEvent::KeyUp(
+                wid,
+                KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+            ));
+        }
+    }
+}
+
+/// Benchmarks the AAA 3D open-world PBR + BVH ray-traced shadows and reflections pipeline with warmup and live camera animation.
+///
+/// # Arguments
+///
+/// - `usize` - Number of warmed animated 3D ray-traced frames to measure.
 ///
 /// # Returns
 ///
-/// - `BenchMetric` - Measured 3D frame latency, triangle throughput, and BVH ray count.
+/// - `BenchMetric` - Measured 3D frame latency, triangle throughput, BVH ray count, and allocation telemetry.
 #[must_use]
 pub fn bench_game3d_pbr_bvh_raytrace(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
+    let warmup: usize = if count >= 10 {
+        BENCH_GAME3D_WARMUP_ITERS
+    } else {
+        1
+    };
     let mut world: World3D = World3D::create_open_world_city();
+    world.ensure_bvh();
     let mut renderer: Renderer3D = Renderer3D::default();
     let cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let actions: ActionMap = ActionMap::default();
+    let mut input: InputState = InputState::new();
+    for warm_step in 0..warmup {
+        drive_game3d_camera_input(&mut input, warm_step);
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        world.ensure_bvh();
+        let _: ImageBuffer = renderer.render_world(&mut world, 480, 270, &cfg);
+    }
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut last_rays: usize = 0;
     let mut last_tris: usize = 0;
-    for _ in 0..count {
+    for step in 0..count {
+        drive_game3d_camera_input(&mut input, warmup + step);
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        world.ensure_bvh();
         let _: ImageBuffer = renderer.render_world(&mut world, 480, 270, &cfg);
         let st: RenderStats3D = renderer.get_last_stats();
         last_rays = st.get_rays_traced();
         last_tris = st.get_triangles_drawn();
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_GAME_3D_RT_NAME,
         count,
-        start.elapsed(),
-        format!("tris={last_tris} rays={last_rays}"),
+        elapsed,
+        format!(
+            "warmup={warmup} tris={last_tris} rays={last_rays} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
-/// Benchmarks maxed-out `Cinematic` + `FullPathTracedGi` + `125%` scale 3D ray tracing at HD resolution.
+/// Benchmarks maxed-out `Cinematic` + `FullPathTracedGi` + `125%` scale animated 3D ray tracing after warmup.
 ///
 /// # Arguments
 ///
-/// - `usize` - Number of max-settings 3D frames to measure.
+/// - `usize` - Number of warmed animated max-settings 3D frames to measure.
 ///
 /// # Returns
 ///
-/// - `BenchMetric` - Measured frame latency, FPS throughput, resolution, and ray count.
+/// - `BenchMetric` - Measured frame latency, FPS throughput, resolution, ray count, and allocation telemetry.
 #[must_use]
 pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
+    let warmup: usize = if count >= 10 {
+        BENCH_GAME3D_WARMUP_ITERS
+    } else {
+        1
+    };
     let mut world: World3D = World3D::create_open_world_city();
+    world.ensure_bvh();
     let mut renderer: Renderer3D = Renderer3D::default();
     let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
     cfg.set_ray_tracing(RayTracingMode::FullPathTracedGi)
         .set_resolution_scale(1.25);
+    let actions: ActionMap = ActionMap::default();
+    let mut input: InputState = InputState::new();
+    for warm_step in 0..warmup {
+        drive_game3d_camera_input(&mut input, warm_step);
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        world.ensure_bvh();
+        let _: ImageBuffer = renderer.render_world(&mut world, 960, 480, &cfg);
+    }
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut last_rays: usize = 0;
     let mut last_w: u32 = 0;
     let mut last_h: u32 = 0;
-    for _ in 0..count {
+    for step in 0..count {
+        drive_game3d_camera_input(&mut input, warmup + step);
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        world.ensure_bvh();
         let _: ImageBuffer = renderer.render_world(&mut world, 960, 480, &cfg);
         let st: RenderStats3D = renderer.get_last_stats();
         last_rays = st.get_rays_traced();
         last_w = st.get_render_width();
         last_h = st.get_render_height();
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_GAME_3D_MAX_RT_NAME,
         count,
-        start.elapsed(),
-        format!("res={last_w}x{last_h} rays={last_rays}"),
+        elapsed,
+        format!(
+            "warmup={warmup} res={last_w}x{last_h} rays={last_rays} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Stress-benchmarks continuous scrolling of a 100,000-row `EuvVirtualList` through full layout and software rasterization.
@@ -464,6 +625,7 @@ pub fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
         })
     });
     let _: Result<FrameStats, PlatformError> = app.step_frame();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut last_shaded: usize = 0;
     for step in 1..=count {
@@ -473,15 +635,22 @@ pub fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
             last_shaded = stats.get_pixels_shaded();
         }
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_STRESS_LONG_LIST_NAME,
         count,
-        start.elapsed(),
+        elapsed,
         format!(
-            "rows=100000 scroll_y={:.0}px shaded={last_shaded}",
-            scroll_y.get_untracked()
+            "rows=100000 scroll_y={:.0}px shaded={last_shaded} allocs={:.1}/f bytes={:.0}B/f",
+            scroll_y.get_untracked(),
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
         ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Stress-benchmarks a deeply nested 2,000-node Flex/Grid layout tree under repeated full and dirty-subtree layout passes.
@@ -840,6 +1009,7 @@ pub fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
     });
     app.set_exact_physical_viewport(1440, 3168, 4.0);
     let _: Result<FrameStats, PlatformError> = app.step_frame();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut last_shaded: usize = 0;
     for step in 1..=count {
@@ -854,12 +1024,21 @@ pub fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
             last_shaded = stats.get_pixels_shaded();
         }
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_STRESS_HIDPI_4X_NAME,
         count,
-        start.elapsed(),
-        format!("res=1440x3168@4x shaded={last_shaded}"),
+        elapsed,
+        format!(
+            "res=1440x3168@4x shaded={last_shaded} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Stress-benchmarks 240Hz touch-pan scroll physics, thumb-lift anti-reversal filtering, and 1,000-node scene hit-testing.
@@ -912,6 +1091,7 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
     });
     let wid: WindowId = app.get_window_state().get_id();
     let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 120.0);
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut hits: usize = 0;
     app.dispatch_window_event(WindowEvent::PointerDown(
@@ -939,12 +1119,21 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
         wid,
         PointerEvent::touch(1, 180.0, 240.0),
     ));
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_STRESS_INPUT_HITTEST_NAME,
         count,
-        start.elapsed(),
-        format!("nodes=1000 hits={hits}"),
+        elapsed,
+        format!(
+            "nodes=1000 hits={hits} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Benchmarks forced 800x600 software redraw of 12 `Overflow::Hidden` rounded cards with borders, shadows, badges, progress bars, and wrapped text.
@@ -1364,6 +1553,7 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
     app.set_exact_physical_viewport(720, 1280, 2.0);
     let _: Result<FrameStats, PlatformError> = app.step_frame();
     let toggle_step: usize = (count / 2).max(1);
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut last_hash: u64 = 0;
     let mut last_shaded: usize = 0;
@@ -1377,12 +1567,21 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
             last_shaded = stats.get_pixels_shaded();
         }
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_SW_PORTAL_ANIM_NAME,
         count,
-        start.elapsed(),
-        format!("res=720x1280@2x shaded={last_shaded} hash={last_hash:#018x}"),
+        elapsed,
+        format!(
+            "res=720x1280@2x shaded={last_shaded} allocs={:.1}/f bytes={:.0}B/f hash={last_hash:#018x}",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Benchmarks active per-frame dirty mutation through `PaintPass::build` and `HardwareRenderer::render` on every iteration.
@@ -1464,6 +1663,7 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
         }
     });
     let _: Result<FrameStats, PlatformError> = app.step_frame();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut last_batches: usize = 0;
     let mut total_batches: usize = 0;
@@ -1484,12 +1684,21 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
             total_batches += last_batches;
         }
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_HW_ACTIVE_BATCH_NAME,
         count,
-        start.elapsed(),
-        format!("batches={last_batches} total_batches={total_batches}"),
+        elapsed,
+        format!(
+            "batches={last_batches} total_batches={total_batches} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Benchmarks `DeterministicTextMeasurer::measure` and `measure_size` on mixed ASCII/CJK paragraphs alongside hot `GlyphAtlas` hits.
@@ -1588,6 +1797,7 @@ pub fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
     });
     let wid: WindowId = app.get_window_state().get_id();
     let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 120.0);
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut total_layout_nodes: usize = 0;
     let mut total_batches: usize = 0;
@@ -1603,12 +1813,21 @@ pub fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
             total_batches += stats.get_draw_batches();
         }
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
     build_metric(
         BENCH_APP_SMOOTH_SCROLL_NAME,
         count,
-        start.elapsed(),
-        format!("rows=1000 layout_nodes={total_layout_nodes} batches={total_batches}"),
+        elapsed,
+        format!(
+            "rows=1000 layout_nodes={total_layout_nodes} batches={total_batches} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Benchmarks parsing, mounting, and disposing a full GFM `EuvMarkdown` document containing a 6x4 table, task list, alert, and 60-line Rust `EuvCodeBlock`.
@@ -1988,85 +2207,134 @@ pub fn run_full_benchmark_suite() -> BenchReport {
 ///
 /// # Arguments
 ///
-/// - `Option<&str>` - Optional case-sensitive substring filter; `None` executes all 27 benchmarks.
+/// - `Option<&str>` - Optional case-sensitive substring filter; `None` executes all 28 benchmarks.
 ///
 /// # Returns
 ///
 /// - `BenchReport` - Aggregated results for all matching benchmarks.
 #[must_use]
 pub fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
-    let entries: [BenchEntry; 27] = [
-        (BENCH_REACTIVE_NAME, || {
-            bench_reactive_signals_and_memos(10_000)
-        }),
-        (BENCH_SELECTOR_NAME, || bench_selector_o1(10_000)),
-        (BENCH_LAYOUT_CACHE_NAME, || bench_layout_cache(1_000)),
-        (BENCH_GLYPH_ATLAS_NAME, || bench_unicode_glyph_atlas(100)),
-        (BENCH_SW_FULL_NAME, || bench_software_full_redraw(20)),
-        (BENCH_SW_RASTER_NAME, || bench_software_rasterizer(20)),
-        (BENCH_HW_BATCH_NAME, || bench_hardware_gpu_batching(200)),
-        (BENCH_GAME_PHYSICS_NAME, || bench_game_ecs_physics(200)),
-        (BENCH_GAME_PARTICLES_NAME, || bench_game_particles(1_000)),
-        (BENCH_GAME_3D_RT_NAME, || bench_game3d_pbr_bvh_raytrace(10)),
-        (BENCH_GAME_3D_MAX_RT_NAME, || {
-            bench_game3d_cinematic_max_rt(10)
-        }),
-        (BENCH_STRESS_LONG_LIST_NAME, || {
-            bench_stress_long_list_100k(30)
-        }),
-        (BENCH_STRESS_COMPLEX_LAYOUT_NAME, || {
-            bench_stress_complex_layout_2000(40)
-        }),
-        (BENCH_STRESS_BULK_REACTIVE_NAME, || {
-            bench_stress_bulk_reactive_1000(20)
-        }),
-        (BENCH_STRESS_WASM_LOAD_NAME, || {
-            bench_stress_wasm_dynamic_hotswap(30)
-        }),
-        (BENCH_STRESS_HIDPI_4X_NAME, || {
-            bench_stress_hidpi_4x_1440x3168(15)
-        }),
-        (BENCH_STRESS_INPUT_HITTEST_NAME, || {
-            bench_stress_scroll_physics_and_hittest(240)
-        }),
-        (BENCH_SW_ROUNDED_CLIP_NAME, || {
-            bench_software_rounded_clip_cards(20)
-        }),
-        (BENCH_SW_PRIMITIVES_NAME, || {
-            bench_software_primitives_image_vec(25)
-        }),
-        (BENCH_SW_PORTAL_ANIM_NAME, || {
-            bench_software_portal_overlay_anim(30)
-        }),
-        (BENCH_HW_ACTIVE_BATCH_NAME, || {
-            bench_hardware_active_batching(200)
-        }),
-        (BENCH_FONT_WRAP_CACHE_NAME, || {
-            bench_font_text_wrap_measure_cache(2_000)
-        }),
-        (BENCH_APP_SMOOTH_SCROLL_NAME, || {
-            bench_app_smooth_scroll_fractional(240)
-        }),
-        (BENCH_UI_MARKDOWN_MOUNT_NAME, || {
-            bench_ui_markdown_codeblock_mount(40)
-        }),
-        (BENCH_UI_VIEW_MOUNT_500_NAME, || {
-            bench_ui_view_macro_mount_500_nodes(50)
-        }),
-        (BENCH_UI_ROUTER_FREEZE_NAME, || {
-            bench_ui_router_freeze_switch(100)
-        }),
-        (BENCH_UI_DATATABLE_NAME, || {
-            bench_ui_datatable_filter_select(100)
-        }),
+    let entries: [BenchCase; 28] = [
+        BenchCase {
+            name: BENCH_REACTIVE_NAME,
+            runner: || bench_reactive_signals_and_memos(10_000),
+        },
+        BenchCase {
+            name: BENCH_SELECTOR_NAME,
+            runner: || bench_selector_o1(10_000),
+        },
+        BenchCase {
+            name: BENCH_LAYOUT_CACHE_NAME,
+            runner: || bench_layout_cache(1_000),
+        },
+        BenchCase {
+            name: BENCH_GLYPH_ATLAS_NAME,
+            runner: || bench_unicode_glyph_atlas(100),
+        },
+        BenchCase {
+            name: BENCH_SW_FULL_NAME,
+            runner: || bench_software_full_redraw(20),
+        },
+        BenchCase {
+            name: BENCH_SW_RASTER_NAME,
+            runner: || bench_software_rasterizer(20),
+        },
+        BenchCase {
+            name: BENCH_HW_BATCH_NAME,
+            runner: || bench_hardware_gpu_batching(200),
+        },
+        BenchCase {
+            name: BENCH_GAME_PHYSICS_NAME,
+            runner: || bench_game_ecs_physics(200),
+        },
+        BenchCase {
+            name: BENCH_GAME_PARTICLES_NAME,
+            runner: || bench_game_particles(1_000),
+        },
+        BenchCase {
+            name: BENCH_GAME_3D_RT_NAME,
+            runner: || bench_game3d_pbr_bvh_raytrace(BENCH_GAME3D_DEFAULT_ITERS),
+        },
+        BenchCase {
+            name: BENCH_GAME_3D_MAX_RT_NAME,
+            runner: || bench_game3d_cinematic_max_rt(BENCH_GAME3D_DEFAULT_ITERS),
+        },
+        BenchCase {
+            name: BENCH_STRESS_LONG_LIST_NAME,
+            runner: || bench_stress_long_list_100k(30),
+        },
+        BenchCase {
+            name: BENCH_STRESS_COMPLEX_LAYOUT_NAME,
+            runner: || bench_stress_complex_layout_2000(40),
+        },
+        BenchCase {
+            name: BENCH_STRESS_BULK_REACTIVE_NAME,
+            runner: || bench_stress_bulk_reactive_1000(20),
+        },
+        BenchCase {
+            name: BENCH_STRESS_WASM_LOAD_NAME,
+            runner: || bench_stress_wasm_dynamic_hotswap(30),
+        },
+        BenchCase {
+            name: BENCH_STRESS_HIDPI_4X_NAME,
+            runner: || bench_stress_hidpi_4x_1440x3168(15),
+        },
+        BenchCase {
+            name: BENCH_STRESS_INPUT_HITTEST_NAME,
+            runner: || bench_stress_scroll_physics_and_hittest(240),
+        },
+        BenchCase {
+            name: BENCH_SW_ROUNDED_CLIP_NAME,
+            runner: || bench_software_rounded_clip_cards(20),
+        },
+        BenchCase {
+            name: BENCH_SW_PRIMITIVES_NAME,
+            runner: || bench_software_primitives_image_vec(25),
+        },
+        BenchCase {
+            name: BENCH_SW_PORTAL_ANIM_NAME,
+            runner: || bench_software_portal_overlay_anim(30),
+        },
+        BenchCase {
+            name: BENCH_HW_ACTIVE_BATCH_NAME,
+            runner: || bench_hardware_active_batching(200),
+        },
+        BenchCase {
+            name: BENCH_FONT_WRAP_CACHE_NAME,
+            runner: || bench_font_text_wrap_measure_cache(2_000),
+        },
+        BenchCase {
+            name: BENCH_APP_SMOOTH_SCROLL_NAME,
+            runner: || bench_app_smooth_scroll_fractional(240),
+        },
+        BenchCase {
+            name: BENCH_UI_MARKDOWN_MOUNT_NAME,
+            runner: || bench_ui_markdown_codeblock_mount(40),
+        },
+        BenchCase {
+            name: BENCH_UI_VIEW_MOUNT_500_NAME,
+            runner: || bench_ui_view_macro_mount_500_nodes(50),
+        },
+        BenchCase {
+            name: BENCH_UI_ROUTER_FREEZE_NAME,
+            runner: || bench_ui_router_freeze_switch(100),
+        },
+        BenchCase {
+            name: BENCH_UI_DATATABLE_NAME,
+            runner: || bench_ui_datatable_filter_select(100),
+        },
+        BenchCase {
+            name: TTFF_BENCH_NAME,
+            runner: || bench_cold_start_ttff(TTFF_DEFAULT_ITERS),
+        },
     ];
     let mut metrics: Vec<BenchMetric> = Vec::with_capacity(entries.len());
-    for (name, runner) in entries.iter() {
+    for entry in entries.iter() {
         let selected: bool = filter
-            .map(|substr: &str| name.contains(substr))
+            .map(|substr: &str| entry.name.contains(substr))
             .unwrap_or(true);
         if selected {
-            metrics.push(runner());
+            metrics.push((entry.runner)());
         }
     }
     BenchReport::new(metrics)
@@ -2111,11 +2379,13 @@ pub fn format_bench_report(report: &BenchReport) -> String {
     let mut out: String = String::from(REPORT_HEADER);
     for m in report.get_metrics().iter() {
         out.push_str(&format!(
-            "{:32} iters={:6} avg={:10.1} ns/op  throughput={:10.0} ops/s  {}\n",
+            "{:32} iters={:6} avg={:10.1} ns/op  throughput={:10.0} ops/s  allocs={:6.1}/op ({:8.0}B/op)  {}\n",
             m.get_name(),
             m.get_iterations(),
             m.get_ns_per_op(),
             m.get_ops_per_sec(),
+            m.get_allocs_per_op(),
+            m.get_bytes_per_op(),
             m.get_detail()
         ));
     }
@@ -2136,21 +2406,23 @@ pub fn report_to_json(report: &BenchReport) -> String {
     to_string_pretty(report).unwrap_or_default()
 }
 
-/// Shared rendering benchmark harness supporting both Software and Hardware modes.
+/// Shared rendering benchmark harness executing real filled, stroked, shadowed, and text batches on every measured frame.
 ///
 /// # Arguments
 ///
 /// - `&str` - Benchmark name.
 /// - `RenderConfig` - Renderer pipeline configuration.
-/// - `usize` - Number of frames to step.
+/// - `usize` - Number of active frames to measure.
 ///
 /// # Returns
 ///
-/// - `BenchMetric` - Measured frame telemetry.
+/// - `BenchMetric` - Measured frame telemetry guaranteed to execute non-zero draw batches.
 fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) -> BenchMetric {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let p: ThemePalette = tokens.get_palette();
+    let g: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(render);
     let mut cfg: AppConfig = AppConfig::default();
@@ -2158,51 +2430,134 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
     let Ok(mut app) = App::headless(cfg) else {
         return build_metric(name, count, Duration::ZERO, String::new());
     };
+    let mut accent_node: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         view! {
             column {
                 style: {
                     width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_LG)
-                    gap: SPACE_MD
+                    height: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                    overflow: Overflow::Hidden
+                    background: p.get_background()
                 }
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
                     tokens: tokens
                 }
-                EuvCard {
-                    title: BENCH_TITLE.to_string()
-                    tokens: tokens
-                    subtitle: BENCH_SUBTITLE
-                    EuvBadge {
-                        label: BENCH_BADGE.to_string()
-                        tone: EuvTone::Primary
-                        tokens: tokens
+                view {
+                    node_ref: accent_node
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(10.0)
+                        radius: 5.0
+                        background: p.get_primary()
+                        border: (g.get_border_width(), p.get_border())
                     }
-                    EuvProgress {
-                        value: 0.72
-                        tokens: tokens
+                }
+                grid {
+                    style: {
+                        columns: 2
+                        width: Length::Percent(100.0)
+                        gap: SPACE_SM
+                    }
+                    for idx in 0..4usize {
+                        column {
+                            style: {
+                                width: Length::Percent(100.0)
+                                padding: Edges::all(SPACE_SM)
+                                gap: SPACE_XS
+                                overflow: Overflow::Hidden
+                                background: p.get_card()
+                                border: (g.get_border_width(), p.get_border())
+                                radius: g.get_radius_md()
+                                shadow: g.get_shadow_md()
+                            }
+                            text {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 13.0
+                                    font_weight: FontWeight::SemiBold
+                                    color: p.get_card_foreground()
+                                }
+                                { format!("{BENCH_TITLE} #{idx}") }
+                            }
+                            text {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 11.0
+                                    color: p.get_muted_foreground()
+                                }
+                                { BENCH_CARD_WRAP_COPY }
+                            }
+                            EuvBadge {
+                                label: BENCH_BADGE.to_string()
+                                tone: EuvTone::Primary
+                                tokens: tokens
+                            }
+                            EuvProgress {
+                                value: 0.72
+                                tokens: tokens
+                            }
+                        }
                     }
                 }
             }
         }
     });
+    let wid: WindowId = app.get_window_state().get_id();
+    for _ in 0..BENCH_RENDER_WARMUP_FRAMES {
+        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+    }
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
     let mut last_hash: u64 = 0;
     let mut last_batches: usize = 0;
-    for _ in 0..count {
+    let mut min_batches: usize = usize::MAX;
+    let mut total_batches: usize = 0;
+    for step in 0..count {
+        let next_opacity: f32 = if step % 2 == 0 { 0.85 } else { 1.0 };
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: bool = tree.mutate_style(accent_node, |st: &mut Style| {
+                    let _: &mut PaintStyle = st.get_mut_paint().set_opacity(next_opacity);
+                });
+            },
+            (),
+        );
+        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
         if let Ok(stats) = app.step_frame() {
             last_hash = stats.get_frame_hash();
             last_batches = stats.get_draw_batches();
+            min_batches = min_batches.min(last_batches);
+            total_batches = total_batches.saturating_add(last_batches);
         }
     }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    if min_batches == usize::MAX {
+        min_batches = 0;
+    }
+    assert!(
+        last_batches > 0 && min_batches > 0,
+        "render benchmark {name} must execute non-zero draw batches (last={last_batches}, min={min_batches})"
+    );
+    let denom: f64 = count as f64;
     build_metric(
         name,
         count,
-        start.elapsed(),
-        format!("batches={last_batches} hash={last_hash:#018x}"),
+        elapsed,
+        format!(
+            "batches={last_batches} min_batches={min_batches} total_batches={total_batches} allocs={:.1}/f bytes={:.0}B/f hash={last_hash:#018x}",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
     )
+    .with_allocations(alloc_snap)
 }
 
 /// Constructs a `BenchMetric` from elapsed wall time and iteration count.
@@ -2218,15 +2573,5 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
 ///
 /// - `BenchMetric` - Computed timing metric.
 fn build_metric(name: &str, iterations: usize, elapsed: Duration, detail: String) -> BenchMetric {
-    let total_nanos: f64 = elapsed.as_nanos().max(1) as f64;
-    let ns_per_op: f64 = total_nanos / (iterations.max(1) as f64);
-    let ops_per_sec: f64 = 1_000_000_000.0 / ns_per_op.max(1.0);
-    BenchMetric::new(
-        name.to_string(),
-        iterations,
-        elapsed.as_micros() as u64,
-        ns_per_op,
-        ops_per_sec,
-        detail,
-    )
+    BenchMetric::from_elapsed(name, iterations, elapsed, detail)
 }

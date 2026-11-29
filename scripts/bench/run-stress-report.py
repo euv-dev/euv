@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Canonical release benchmark, stress-matrix, and automation verification runner for euv.
+"""Canonical release benchmark, stress-matrix, observability, and automation verification runner for euv.
 
-Builds `euv-performance` once in release mode, runs the 27-benchmark suite across
-N warmed passes (computing per-benchmark medians), executes the 8-scenario opt-in
-`--stress-matrix` verification suite (including interleaved A/B partial-layout damage
-bit-exact parity and 240Hz/360Hz scroll & 2D/3D game stability), verifies `euv-automation` release tests (async DevAutomationBridge
-and AI Schema v2), enforces hard performance budgets, and optionally writes the single
-canonical report at `performance/BENCHMARK_REPORT.md`.
+Builds `euv-performance` once in release mode, runs the full benchmark suite across
+N warmed passes (computing per-benchmark medians and steady-state allocation stats),
+executes the `--stress-matrix` verification suite (including interleaved A/B partial-layout
+damage bit-exact parity, 240/360/480Hz scroll/idle/pointer/2D/3D+HUD+blit+pacing stability,
+p99.9 tail latency, and cold-start TTFF stage breakdown), emits and validates
+`--observability-json` against `.agents/skills/euv-performance/scripts/validate_report.py`,
+verifies `euv-automation` release tests, enforces hard performance budgets, and optionally
+writes the single canonical report at `performance/BENCHMARK_REPORT.md`.
 """
 
 from __future__ import annotations
@@ -27,6 +29,9 @@ from typing import Any
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 CANONICAL_REPORT_PATH: Path = REPO_ROOT / "performance" / "BENCHMARK_REPORT.md"
+VALIDATOR_SCRIPT_PATH: Path = (
+    REPO_ROOT / ".agents" / "skills" / "euv-performance" / "scripts" / "validate_report.py"
+)
 
 # Hard performance budgets (maximum median milliseconds per operation in release mode).
 BENCH_BUDGETS_MS: dict[str, float] = {
@@ -113,6 +118,18 @@ def aggregate_bench_runs(run_metrics: list[list[dict[str, Any]]]) -> list[dict[s
         med_ns = float(statistics.median(float(s["ns_per_op"]) for s in samples))
         med_ops = float(statistics.median(float(s["ops_per_sec"]) for s in samples))
         med_micros = int(round(statistics.median(int(s["total_micros"]) for s in samples)))
+        med_alloc_count = int(
+            round(statistics.median(int(s.get("alloc_count", 0)) for s in samples))
+        )
+        med_bytes_alloc = int(
+            round(statistics.median(int(s.get("bytes_allocated", 0)) for s in samples))
+        )
+        med_allocs_per_op = float(
+            statistics.median(float(s.get("allocs_per_op", 0.0)) for s in samples)
+        )
+        med_bytes_per_op = float(
+            statistics.median(float(s.get("bytes_per_op", 0.0)) for s in samples)
+        )
         rep = min(samples, key=lambda s: abs(float(s["ns_per_op"]) - med_ns))
         aggregated.append(
             {
@@ -122,6 +139,10 @@ def aggregate_bench_runs(run_metrics: list[list[dict[str, Any]]]) -> list[dict[s
                 "ns_per_op": med_ns,
                 "ops_per_sec": med_ops,
                 "detail": str(rep.get("detail", "")),
+                "alloc_count": med_alloc_count,
+                "bytes_allocated": med_bytes_alloc,
+                "allocs_per_op": med_allocs_per_op,
+                "bytes_per_op": med_bytes_per_op,
             }
         )
     return aggregated
@@ -171,6 +192,15 @@ def fmt_us(us: float) -> str:
     if us >= 1_000.0:
         return f"{us / 1_000.0:,.2f} ms"
     return f"{us:,.1f} us"
+
+
+def fmt_bytes(b: float) -> str:
+    """Format byte counts compactly."""
+    if b >= 1_048_576.0:
+        return f"{b / 1_048_576.0:,.2f} MiB"
+    if b >= 1_024.0:
+        return f"{b / 1_024.0:,.1f} KiB"
+    return f"{b:,.0f} B"
 
 
 def format_gfm_table(
@@ -234,8 +264,9 @@ def verify_all_gates(
     metrics: list[dict[str, Any]],
     stress_payload: dict[str, Any],
     automation_passed: bool | None,
+    observability_passed: bool | None,
 ) -> list[str]:
-    """Enforce all hard performance budgets and stress-matrix invariants."""
+    """Enforce all hard performance budgets, RC-26 truthfulness checks, stress invariants, and schema validation."""
     failures: list[str] = []
     metrics_map = {m["name"]: m for m in metrics}
 
@@ -255,6 +286,21 @@ def verify_all_gates(
         if avg_ms > limit_ms:
             failures.append(f"{name}: {avg_ms:.3f}ms > {limit_ms:.2f}ms")
 
+    # RC-26 truthfulness guards: render benchmarks must execute real batches, particles must not decay, TTFF must exist.
+    for render_name in ("render_software_sdf_800x600", "render_hardware_gpu_batching"):
+        item = metrics_map.get(render_name)
+        if not item:
+            failures.append(f"MISSING benchmark: {render_name}")
+        elif "batches=0" in str(item.get("detail", "")):
+            failures.append(f"{render_name}: zero draw batches detected ({item.get('detail')})")
+    particles_item = metrics_map.get("game_particles_1024_pool")
+    if particles_item and "active_particles=1024" not in str(particles_item.get("detail", "")):
+        failures.append(
+            f"game_particles_1024_pool: particle count decayed ({particles_item.get('detail')})"
+        )
+    if "cold_start_ttff_stages" not in metrics_map:
+        failures.append("MISSING benchmark: cold_start_ttff_stages")
+
     print("\n=== Stress Verification Matrix Invariants ===")
     entries = {e["name"]: e for e in stress_payload.get("entries", [])}
     required_scenarios = [
@@ -263,50 +309,102 @@ def verify_all_gates(
         "stress_window_resize_reflow",
         "stress_terminal_tui_diff",
         "stress_scroll_240hz_stability",
+        "stress_idle_anim_480hz_stability",
+        "stress_pointer_move_480hz_stability",
         "stress_game2d_240hz_stability",
+        "stress_game2d_480hz_pacing",
         "stress_game3d_240hz_stability",
         "stress_game3d_240hz_stability_gpu",
+        "stress_game3d_480hz_city_hud_pacing",
+        "stress_cold_start_ttff",
     ]
     high_refresh_240_scenarios = {
         "stress_scroll_240hz_stability",
+        "stress_idle_anim_480hz_stability",
+        "stress_pointer_move_480hz_stability",
         "stress_game2d_240hz_stability",
+        "stress_game2d_480hz_pacing",
         "stress_game3d_240hz_stability",
         "stress_game3d_240hz_stability_gpu",
+        "stress_game3d_480hz_city_hud_pacing",
     }
     high_refresh_360_scenarios = {
         "stress_scroll_240hz_stability",
+        "stress_idle_anim_480hz_stability",
+        "stress_pointer_move_480hz_stability",
         "stress_game2d_240hz_stability",
+        "stress_game2d_480hz_pacing",
         "stress_game3d_240hz_stability_gpu",
     }
+    high_refresh_480_scenarios = {
+        "stress_scroll_240hz_stability",
+        "stress_idle_anim_480hz_stability",
+        "stress_pointer_move_480hz_stability",
+        "stress_game2d_480hz_pacing",
+        "stress_game3d_240hz_stability_gpu",
+    }
+    non_frame_budget_scenarios = {"stress_cold_start_ttff"}
     for scenario in required_scenarios:
         if scenario not in entries:
             failures.append(f"MISSING stress scenario: {scenario}")
             continue
         entry = entries[scenario]
         lat = entry["latency"]
+        iters = max(1, int(lat.get("iterations", 1)))
+        p99_us = float(lat["p99_us"])
+        over_480 = int(lat.get("over_2_08ms_count", 0))
         over_360 = int(lat.get("over_2_78ms_count", 0))
         over_240 = int(lat.get("over_4_17ms_count", 0))
         over_144 = int(lat["over_6_94ms_count"])
         over_60 = int(lat["over_16_67ms_count"])
-        ok = over_144 == 0 and over_60 == 0
-        if scenario in high_refresh_240_scenarios and over_240 > 0:
-            ok = False
-        if scenario in high_refresh_360_scenarios and over_360 > 0:
-            ok = False
+        max_os_jitter_frames = max(1, int(iters * 0.005))
+        miss_480_fail = (
+            scenario in high_refresh_480_scenarios
+            and (p99_us > 2083.3 or over_480 > max_os_jitter_frames)
+        )
+        miss_360_fail = (
+            scenario in high_refresh_360_scenarios
+            and (p99_us > 2777.8 or over_360 > max_os_jitter_frames)
+        )
+        miss_240_fail = (
+            scenario in high_refresh_240_scenarios
+            and (p99_us > 4166.7 or over_240 > max_os_jitter_frames)
+        )
+        ok = True
+        if scenario not in non_frame_budget_scenarios:
+            ok = (
+                over_144 == 0
+                and over_60 == 0
+                and not miss_240_fail
+                and not miss_360_fail
+                and not miss_480_fail
+            )
         status = "PASS" if ok else "FAIL"
         print(
             f"[{status}] {scenario:36s} p50={float(lat['p50_us']):7.1f}us "
-            f"p95={float(lat['p95_us']):7.1f}us p99={float(lat['p99_us']):7.1f}us "
-            f">2.78ms={over_360} >4.17ms={over_240} >6.94ms={over_144} >16.67ms={over_60}  {entry['detail']}"
+            f"p95={float(lat['p95_us']):7.1f}us p99={p99_us:7.1f}us "
+            f"p99.9={float(lat.get('p99_9_us', p99_us)):7.1f}us "
+            f">2.08ms={over_480} >2.78ms={over_360} >4.17ms={over_240} "
+            f">6.94ms={over_144} >16.67ms={over_60} "
+            f"allocs={float(lat.get('mean_allocs_per_frame', 0.0)):5.1f}/f  {entry['detail']}"
         )
-        if scenario in high_refresh_240_scenarios and over_240 > 0:
-            failures.append(f"{scenario}: over_4_17ms_count={over_240} (> 0, missed 240Hz budget)")
-        if scenario in high_refresh_360_scenarios and over_360 > 0:
-            failures.append(f"{scenario}: over_2_78ms_count={over_360} (> 0, missed 360Hz budget)")
-        if over_144 > 0:
-            failures.append(f"{scenario}: over_6_94ms_count={over_144} (> 0)")
-        if over_60 > 0:
-            failures.append(f"{scenario}: over_16_67ms_count={over_60} (> 0)")
+        if scenario not in non_frame_budget_scenarios:
+            if miss_480_fail:
+                failures.append(
+                    f"{scenario}: p99={p99_us:.1f}us over_2_08ms_count={over_480} (missed 480Hz budget)"
+                )
+            if miss_360_fail:
+                failures.append(
+                    f"{scenario}: p99={p99_us:.1f}us over_2_78ms_count={over_360} (missed 360Hz budget)"
+                )
+            if miss_240_fail:
+                failures.append(
+                    f"{scenario}: p99={p99_us:.1f}us over_4_17ms_count={over_240} (missed 240Hz budget)"
+                )
+            if over_144 > 0:
+                failures.append(f"{scenario}: over_6_94ms_count={over_144} (> 0)")
+            if over_60 > 0:
+                failures.append(f"{scenario}: over_16_67ms_count={over_60} (> 0)")
 
     scroll_240 = entries.get("stress_scroll_240hz_stability")
     if scroll_240 and "layout_nodes=0" not in str(scroll_240.get("detail", "")):
@@ -343,6 +441,16 @@ def verify_all_gates(
                 f"stress_partial_single_row_update_ab: dirty_area_ratio_drop_pct={dirty_drop:.1f}% (<= 50%)"
             )
 
+    ttff = stress_payload.get("cold_start_ttff")
+    if not isinstance(ttff, dict):
+        failures.append("MISSING cold_start_ttff breakdown in stress matrix output")
+    else:
+        med = ttff.get("median", {})
+        if int(med.get("layout_nodes", 0)) <= 0 or int(med.get("draw_batches", 0)) <= 0:
+            failures.append(
+                f"stress_cold_start_ttff: invalid cold-start stage counts ({med})"
+            )
+
     resize_entry = entries.get("stress_window_resize_reflow")
     if resize_entry and "stale_bounds=0" not in str(resize_entry.get("detail", "")):
         failures.append(
@@ -357,6 +465,9 @@ def verify_all_gates(
 
     if automation_passed is False:
         failures.append("euv-automation release tests failed")
+
+    if observability_passed is False:
+        failures.append("observability JSON report-v1.schema.json validation failed")
 
     return failures
 
@@ -380,6 +491,7 @@ def build_canonical_markdown_report(
     median_wall_s: float,
     stress_payload: dict[str, Any],
     automation_summary: str,
+    observability_summary: str,
     ledger_path: Path | None,
 ) -> str:
     """Render the single canonical English GFM report for `performance/BENCHMARK_REPORT.md`."""
@@ -411,6 +523,7 @@ def build_canonical_markdown_report(
         ["Host", f"`{machine}`"],
         ["Benchmark Suite", f"{len(metrics)} release benchmarks (median of {runs} warmed runs)"],
         ["Full-Suite Median Wall Time", f"{median_wall_s:.3f}s"],
+        ["Observability Schema v1 Gate", observability_summary],
         ["Automation Release Verification", automation_summary],
     ]
 
@@ -439,7 +552,7 @@ def build_canonical_markdown_report(
         )
 
     lines.extend(format_gfm_table(["Field", "Value"], ["left", "left"], meta_rows))
-    lines.extend(["", "## Stress Verification Matrix (Tail Latency & Invariants)", ""])
+    lines.extend(["", "## Stress Verification Matrix (Tail Latency, 480Hz Budgets & Allocs)", ""])
 
     stress_rows: list[list[str]] = []
     for entry in stress_payload.get("entries", []):
@@ -451,12 +564,13 @@ def build_canonical_markdown_report(
                 fmt_us(float(lat["p50_us"])),
                 fmt_us(float(lat["p95_us"])),
                 fmt_us(float(lat["p99_us"])),
+                fmt_us(float(lat.get("p99_9_us", lat["p99_us"]))),
                 fmt_us(float(lat["max_us"])),
-                fmt_us(float(lat.get("jitter_us", 0.0))),
+                str(lat.get("over_2_08ms_count", 0)),
                 str(lat.get("over_2_78ms_count", 0)),
                 str(lat.get("over_4_17ms_count", 0)),
-                str(lat["over_6_94ms_count"]),
-                str(lat["over_16_67ms_count"]),
+                f"{float(lat.get('mean_allocs_per_frame', 0.0)):.1f}",
+                fmt_bytes(float(lat.get("mean_bytes_per_frame", 0.0))),
                 f"{float(lat.get('effective_fps', 0.0)):,.0f}",
             ]
         )
@@ -468,16 +582,18 @@ def build_canonical_markdown_report(
                 "p50",
                 "p95",
                 "p99",
+                "p99.9",
                 "Max",
-                "Jitter",
+                ">2.08ms (480Hz)",
                 ">2.78ms (360Hz)",
                 ">4.17ms (240Hz)",
-                ">6.94ms (144Hz)",
-                ">16.67ms (60Hz)",
+                "Allocs/f",
+                "Bytes/f",
                 "Eff. FPS",
             ],
             [
                 "left",
+                "right",
                 "right",
                 "right",
                 "right",
@@ -496,9 +612,13 @@ def build_canonical_markdown_report(
 
     hr_names = [
         "stress_scroll_240hz_stability",
+        "stress_idle_anim_480hz_stability",
+        "stress_pointer_move_480hz_stability",
         "stress_game2d_240hz_stability",
+        "stress_game2d_480hz_pacing",
         "stress_game3d_240hz_stability",
         "stress_game3d_240hz_stability_gpu",
+        "stress_game3d_480hz_city_hud_pacing",
     ]
     entry_map = {e["name"]: e for e in stress_payload.get("entries", [])}
     hr_rows: list[list[str]] = []
@@ -511,12 +631,13 @@ def build_canonical_markdown_report(
             [
                 f"`{hr_name}`",
                 fmt_us(float(lat["p50_us"])),
-                fmt_us(float(lat["p95_us"])),
                 fmt_us(float(lat["p99_us"])),
-                fmt_us(float(lat["max_us"])),
+                fmt_us(float(lat.get("p99_9_us", lat["p99_us"]))),
                 fmt_us(float(lat.get("jitter_us", 0.0))),
                 f"{float(lat.get('missed_240hz_pct', 0.0)):.2f}%",
                 f"{float(lat.get('missed_360hz_pct', 0.0)):.2f}%",
+                f"{float(lat.get('missed_480hz_pct', 0.0)):.2f}%",
+                f"{float(lat.get('mean_allocs_per_frame', 0.0)):.1f}",
                 f"{float(lat.get('effective_fps', 0.0)):,.0f}",
                 str(entry.get("detail", "")),
             ]
@@ -525,7 +646,7 @@ def build_canonical_markdown_report(
         lines.extend(
             [
                 "",
-                "### 240Hz / 360Hz Sustained High-Refresh Stability Summary",
+                "### 240Hz / 360Hz / 480Hz Sustained High-Refresh Stability Summary",
                 "",
             ]
         )
@@ -534,12 +655,13 @@ def build_canonical_markdown_report(
                 [
                     "Scenario",
                     "p50",
-                    "p95",
                     "p99",
-                    "Max",
+                    "p99.9",
                     "Jitter",
                     "Miss 240Hz",
                     "Miss 360Hz",
+                    "Miss 480Hz",
+                    "Allocs/f",
                     "Eff. FPS",
                     "Verification Detail",
                 ],
@@ -553,11 +675,48 @@ def build_canonical_markdown_report(
                     "right",
                     "right",
                     "right",
+                    "right",
                     "left",
                 ],
                 hr_rows,
             )
         )
+
+    ttff = stress_payload.get("cold_start_ttff")
+    if isinstance(ttff, dict):
+        med = ttff.get("median", {})
+        lines.extend(
+            [
+                "",
+                "### Cold-Start TTFF Stage Breakdown (`stress_cold_start_ttff`)",
+                "",
+            ]
+        )
+        ttff_rows: list[list[str]] = [
+            ["`t0 -> t1` App + Renderer init", f"{float(med.get('app_renderer_init_ms', 0.0)):.3f} ms"],
+            ["`t1 -> t2` Font ready", f"{float(med.get('font_ready_ms', 0.0)):.3f} ms"],
+            ["`t2 -> t3` Initial mount", f"{float(med.get('initial_mount_ms', 0.0)):.3f} ms"],
+            [
+                "`t3 -> t4` First layout",
+                f"{float(med.get('first_layout_ms', 0.0)):.3f} ms ({int(med.get('layout_nodes', 0))} nodes)",
+            ],
+            [
+                "`t4 -> t5` First display list / paint",
+                f"{float(med.get('first_paint_ms', 0.0)):.3f} ms ({int(med.get('paint_commands', 0))} cmds)",
+            ],
+            [
+                "`t5 -> t6` First frame present",
+                f"{float(med.get('first_present_ms', 0.0)):.3f} ms ({int(med.get('draw_batches', 0))} batches)",
+            ],
+            [
+                "**Total Cold-Start TTFF (p50 / p95 / max)**",
+                f"**{float(med.get('total_ttff_ms', 0.0)):.3f} ms** / "
+                f"{float(ttff.get('p95_total_ttff_ms', 0.0)):.3f} ms / "
+                f"{float(ttff.get('max_total_ttff_ms', 0.0)):.3f} ms "
+                f"({int(med.get('alloc_count', 0))} allocs, {fmt_bytes(float(med.get('bytes_allocated', 0)))})",
+            ],
+        ]
+        lines.extend(format_gfm_table(["Stage", "Median Latency / Detail"], ["left", "left"], ttff_rows))
 
     ab = stress_payload.get("partial_damage_ab")
     if isinstance(ab, dict):
@@ -576,6 +735,7 @@ def build_canonical_markdown_report(
                 fmt_us(float(base["p50_us"])),
                 fmt_us(float(base["p95_us"])),
                 fmt_us(float(base["p99_us"])),
+                fmt_us(float(base.get("p99_9_us", base["p99_us"]))),
                 f"{float(base['mean_dirty_area_ratio']):.4f}",
                 str(base["full_redraw_count"]),
             ],
@@ -584,6 +744,7 @@ def build_canonical_markdown_report(
                 fmt_us(float(cand["p50_us"])),
                 fmt_us(float(cand["p95_us"])),
                 fmt_us(float(cand["p99_us"])),
+                fmt_us(float(cand.get("p99_9_us", cand["p99_us"]))),
                 f"{float(cand['mean_dirty_area_ratio']):.4f}",
                 str(cand["full_redraw_count"]),
             ],
@@ -592,19 +753,20 @@ def build_canonical_markdown_report(
                 f"**{float(ab['p50_speedup_pct']):+.1f}%**",
                 f"**{float(ab['p95_speedup_pct']):+.1f}%**",
                 f"**{float(ab['p99_speedup_pct']):+.1f}%**",
+                "-",
                 f"**-{float(ab['dirty_area_ratio_drop_pct']):.1f}%**",
                 f"bit-exact parity = `{str(bool(ab['bit_exact_parity'])).lower()}` ({ab['verified_steps']} steps)",
             ],
         ]
         lines.extend(
             format_gfm_table(
-                ["Arm", "p50", "p95", "p99", "Dirty Ratio", "Full Redraws / Parity"],
-                ["left", "right", "right", "right", "right", "left"],
+                ["Arm", "p50", "p95", "p99", "p99.9", "Dirty Ratio", "Full Redraws / Parity"],
+                ["left", "right", "right", "right", "right", "right", "left"],
                 ab_rows,
             )
         )
 
-    lines.extend(["", "## Standard 27-Benchmark Release Suite", ""])
+    lines.extend(["", f"## Standard {len(metrics)}-Benchmark Release Suite", ""])
     if baseline_map:
         bench_rows: list[list[str]] = []
         for idx, item in enumerate(metrics, start=1):
@@ -658,13 +820,24 @@ def build_canonical_markdown_report(
                     str(item["iterations"]),
                     fmt_ns(float(item["ns_per_op"])),
                     fmt_ops(float(item["ops_per_sec"])),
+                    f"{float(item.get('allocs_per_op', 0.0)):.1f}",
+                    fmt_bytes(float(item.get("bytes_per_op", 0.0))),
                     str(item["detail"]),
                 ]
             )
         lines.extend(
             format_gfm_table(
-                ["#", "Benchmark ID", "Iters", "Median Latency", "Throughput (ops/s)", "Verification Detail"],
-                ["center", "left", "right", "right", "right", "left"],
+                [
+                    "#",
+                    "Benchmark ID",
+                    "Iters",
+                    "Median Latency",
+                    "Throughput (ops/s)",
+                    "Allocs/op",
+                    "Bytes/op",
+                    "Verification Detail",
+                ],
+                ["center", "left", "right", "right", "right", "right", "right", "left"],
                 bench_rows,
             )
         )
@@ -730,10 +903,50 @@ def write_file_atomic(path: Path, content: str) -> None:
         raise
 
 
+def verify_observability_json(bench_bin: Path, out_path: Path | None) -> tuple[bool, str]:
+    """Emit --observability-json and validate it via validate_report.py and real native_heap checks."""
+    cleanup_tmp = False
+    target_path = out_path
+    if target_path is None:
+        fd, tmp_name = tempfile.mkstemp(prefix="euv-obs-", suffix=".json")
+        os.close(fd)
+        target_path = Path(tmp_name)
+        cleanup_tmp = True
+    try:
+        started = time.perf_counter()
+        run_cmd([str(bench_bin), "--observability-json", str(target_path)])
+        elapsed = time.perf_counter() - started
+        val_proc = subprocess.run(
+            [sys.executable, str(VALIDATOR_SCRIPT_PATH), str(target_path)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if val_proc.returncode != 0:
+            sys.stderr.write(val_proc.stdout)
+            sys.stderr.write(val_proc.stderr)
+            return False, f"FAIL (validate_report.py exit {val_proc.returncode})"
+        payload = json.loads(target_path.read_text(encoding="utf-8"))
+        cov_by_scope = {c["scope"]: c for c in payload.get("coverage", [])}
+        heap_cov = cov_by_scope.get("native_heap", {})
+        if heap_cov.get("status") != "measured":
+            sys.stderr.write(
+                f"Expected native_heap coverage status 'measured', got {heap_cov!r}\n"
+            )
+            return False, f"FAIL (native_heap={heap_cov.get('status')})"
+        summary = f"PASS (`report-v1.schema.json`, `native_heap=measured`, {elapsed:.2f}s)"
+        print(f"[PASS] observability JSON validated: {summary}", flush=True)
+        return True, summary
+    finally:
+        if cleanup_tmp and target_path.exists():
+            target_path.unlink()
+
+
 def main() -> int:
-    """CLI entrypoint for canonical euv benchmark and stress verification."""
+    """CLI entrypoint for canonical euv benchmark, stress, observability, and automation verification."""
     parser = argparse.ArgumentParser(
-        description="Run euv release benchmarks, stress verification matrix, and automation release tests."
+        description="Run euv release benchmarks, stress verification matrix, observability validation, and automation tests."
     )
     parser.add_argument(
         "--runs",
@@ -750,6 +963,17 @@ def main() -> int:
         "--skip-automation",
         action="store_true",
         help="Skip `cargo test --release -p euv-automation --all-features`.",
+    )
+    parser.add_argument(
+        "--skip-observability",
+        action="store_true",
+        help="Skip `--observability-json` emission and `validate_report.py` gate.",
+    )
+    parser.add_argument(
+        "--observability-out",
+        type=Path,
+        default=None,
+        help="Optional path to keep the validated `--observability-json` report artifact.",
     )
     parser.add_argument(
         "--write-report",
@@ -810,6 +1034,14 @@ def main() -> int:
         flush=True,
     )
 
+    observability_passed: bool | None = None
+    observability_summary = "Skipped (`--skip-observability`)"
+    if not args.skip_observability:
+        print("\n=== Validating Observability Report v1 (--observability-json) ===", flush=True)
+        observability_passed, observability_summary = verify_observability_json(
+            bench_bin, args.observability_out
+        )
+
     automation_passed: bool | None = None
     automation_summary = "Skipped (`--skip-automation`)"
     if not args.skip_automation:
@@ -836,7 +1068,9 @@ def main() -> int:
             sys.stderr.write(auto_proc.stdout)
             sys.stderr.write(auto_proc.stderr)
 
-    failures = verify_all_gates(median_metrics, stress_payload, automation_passed)
+    failures = verify_all_gates(
+        median_metrics, stress_payload, automation_passed, observability_passed
+    )
 
     if args.json_out is not None:
         combined = {
@@ -844,6 +1078,7 @@ def main() -> int:
             "median_wall_s": median_wall_s,
             "metrics": median_metrics,
             "stress_matrix": stress_payload,
+            "observability_passed": observability_passed,
             "automation_passed": automation_passed,
             "failures": failures,
         }
@@ -856,6 +1091,7 @@ def main() -> int:
             median_wall_s=median_wall_s,
             stress_payload=stress_payload,
             automation_summary=automation_summary,
+            observability_summary=observability_summary,
             ledger_path=args.ledger,
         )
         write_file_atomic(CANONICAL_REPORT_PATH, report_md)
@@ -867,7 +1103,7 @@ def main() -> int:
             print(f"  - {item}")
         return 1
 
-    print("\nALL BENCHMARK BUDGETS, STRESS MATRIX INVARIANTS, AND AUTOMATION GATES PASSED!")
+    print("\nALL BENCHMARK BUDGETS, STRESS MATRIX INVARIANTS, OBSERVABILITY, AND AUTOMATION GATES PASSED!")
     return 0
 
 

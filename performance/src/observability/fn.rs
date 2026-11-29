@@ -1,17 +1,36 @@
 use super::*;
 
-/// Resolves the current host platform enum and OS display name without dead-code cfg gaps.
+/// Resolves the current host platform enum, lowercase schema platform key, and OS display name.
 ///
 /// # Returns
 ///
-/// - `(ObservabilityPlatform, &'static str)` - Host platform enum and OS name.
+/// - `(ObservabilityPlatform, &'static str, &'static str)` - Host platform enum, schema key, and OS name.
 #[must_use]
-pub(crate) fn host_observability_platform() -> (ObservabilityPlatform, &'static str) {
+pub(crate) fn host_observability_platform() -> (ObservabilityPlatform, &'static str, &'static str) {
     match OS {
-        OBS_OS_KEY_MACOS => (ObservabilityPlatform::Macos, OBS_OS_MACOS),
-        OBS_OS_KEY_WINDOWS => (ObservabilityPlatform::Windows, OBS_OS_WINDOWS),
-        _ => (ObservabilityPlatform::Linux, OBS_OS_LINUX),
+        OBS_OS_KEY_MACOS => (ObservabilityPlatform::Macos, OBS_OS_KEY_MACOS, OBS_OS_MACOS),
+        OBS_OS_KEY_WINDOWS => (
+            ObservabilityPlatform::Windows,
+            OBS_OS_KEY_WINDOWS,
+            OBS_OS_WINDOWS,
+        ),
+        _ => (ObservabilityPlatform::Linux, OBS_OS_KEY_LINUX, OBS_OS_LINUX),
     }
+}
+
+/// Formats a schema-compliant `platform.<platform>.<suffix>` extension metric ID.
+///
+/// # Arguments
+///
+/// - `&str` - Lowercase platform key (`macos`, `linux`, `windows`).
+/// - `&str` - Extension metric suffix.
+///
+/// # Returns
+///
+/// - `String` - Canonical extension metric identifier.
+#[must_use]
+fn platform_ext_id(platform_key: &str, suffix: &str) -> String {
+    format!("platform.{platform_key}.{suffix}")
 }
 
 /// Runs a deterministic reactive owner-dispose verification probe and returns remaining live subscribers.
@@ -42,14 +61,15 @@ pub(crate) fn probe_destroyed_owner_live_objects() -> u64 {
 ///
 /// # Returns
 ///
-/// - `ObservabilityReportV1` - Validatable observability report with honest scope coverage and zero fabricated metrics.
+/// - `ObservabilityReportV1` - Validatable observability report with real layout, TTFF, 240/360/480Hz, and native heap metrics.
 #[must_use]
 pub fn emit_stress_observability_report(
     report: &StressMatrixReport,
     commit: &str,
     profile: &str,
 ) -> ObservabilityReportV1 {
-    let (platform, os_name): (ObservabilityPlatform, &'static str) = host_observability_platform();
+    let (platform, platform_key, os_name): (ObservabilityPlatform, &'static str, &'static str) =
+        host_observability_platform();
     let resolved_commit: String = if commit.trim().is_empty() {
         OBSERVABILITY_DEFAULT_COMMIT.to_string()
     } else {
@@ -77,9 +97,62 @@ pub fn emit_stress_observability_report(
         .unwrap_or_default();
     let primary_iters: u64 = primary_latency.get_iterations().max(1) as u64;
     let frame_p95_ms: f64 = primary_latency.get_p95_us() / 1_000.0;
+    let frame_p99_ms: f64 = primary_latency.get_p99_us() / 1_000.0;
+    let frame_p99_9_ms: f64 = primary_latency.get_p99_9_us() / 1_000.0;
     let dirty_ratio: f64 = primary_latency.get_mean_dirty_area_ratio().clamp(0.0, 1.0);
     let full_redraws: u64 = primary_latency.get_full_redraw_count() as u64;
+    let partial_redraws: u64 = primary_iters.saturating_sub(full_redraws);
+    let mut layout_invalidations: u64 = 0;
+    let mut layout_passes: u64 = 0;
+    let mut layout_changed_passes: u64 = 0;
+    let mut layout_changed_nodes: u64 = 0;
+    let mut draw_commands_total: u64 = 0;
+    let mut pixels_shaded_total: u64 = 0;
+    let mut steady_frames: u64 = 0;
+    let mut steady_allocs: u64 = 0;
+    let mut steady_frees: u64 = 0;
+    let mut steady_bytes: u64 = 0;
+    let mut peak_live_bytes: u64 = 0;
+    let mut over_240_steady: u64 = 0;
+    let mut over_360_steady: u64 = 0;
+    let mut over_480_steady: u64 = 0;
+    for entry in report.get_entries().iter() {
+        let lat: LatencyDistribution = entry.get_latency();
+        layout_invalidations = layout_invalidations.saturating_add(lat.get_layout_invalidations());
+        layout_passes = layout_passes.saturating_add(lat.get_layout_passes());
+        layout_changed_passes =
+            layout_changed_passes.saturating_add(lat.get_layout_changed_passes());
+        layout_changed_nodes =
+            layout_changed_nodes.saturating_add(lat.get_layout_changed_nodes_total());
+        draw_commands_total = draw_commands_total.saturating_add(lat.get_draw_commands_total());
+        pixels_shaded_total = pixels_shaded_total.saturating_add(lat.get_pixels_shaded_total());
+        peak_live_bytes = peak_live_bytes.max(lat.get_peak_live_bytes());
+        if entry.get_name().as_str() != STRESS_COLD_START_TTFF_NAME {
+            steady_frames = steady_frames.saturating_add(lat.get_iterations() as u64);
+            steady_allocs = steady_allocs.saturating_add(lat.get_alloc_count_total());
+            steady_frees = steady_frees.saturating_add(lat.get_free_count_total());
+            steady_bytes = steady_bytes.saturating_add(lat.get_bytes_allocated_total());
+            over_240_steady = over_240_steady.saturating_add(lat.get_over_4_17ms_count() as u64);
+            over_360_steady = over_360_steady.saturating_add(lat.get_over_2_78ms_count() as u64);
+            over_480_steady = over_480_steady.saturating_add(lat.get_over_2_08ms_count() as u64);
+        }
+    }
+    let layout_changed_passes_clamped: u64 = layout_changed_passes.min(layout_passes);
+    let steady_denom: f64 = steady_frames.max(1) as f64;
+    let missed_240hz_pct: f64 =
+        (((over_240_steady as f64) / steady_denom) * 100.0).clamp(0.0, 100.0);
+    let missed_360hz_pct: f64 =
+        (((over_360_steady as f64) / steady_denom) * 100.0).clamp(0.0, 100.0);
+    let missed_480hz_pct: f64 =
+        (((over_480_steady as f64) / steady_denom) * 100.0).clamp(0.0, 100.0);
+    let ttff_owned: ColdStartTtffReport = match report.cold_start_ttff() {
+        Some(existing) => existing.clone(),
+        None => run_cold_start_ttff_report(1),
+    };
+    let ttff_med: ColdStartTtffStages = ttff_owned.get_median();
+    let ttff_samples: u64 = ttff_owned.get_iterations() as u64;
     let destroyed_live: u64 = probe_destroyed_owner_live_objects();
+    let alloc_tracked: bool = allocation_tracking_active();
     let ev_refs: Vec<String> = vec![OBS_EVIDENCE_ID_STRESS.to_string()];
     let mut findings: Vec<ObservabilityFinding> = Vec::new();
     let mut failed: bool = false;
@@ -97,7 +170,7 @@ pub fn emit_stress_observability_report(
     if frame_p95_ms > OBS_THRESHOLD_FRAME_P95_MS || destroyed_live > 0 {
         failed = true;
     }
-    let metrics: Vec<ObservabilityMetric> = vec![
+    let mut metrics: Vec<ObservabilityMetric> = vec![
         ObservabilityMetric::measured_common(
             OBS_METRIC_FRAME_INTERVAL,
             OBS_SCOPE_FRAME,
@@ -115,6 +188,26 @@ pub fn emit_stress_observability_report(
         ))
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_FRAME_P99_MS),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::P99,
+            frame_p99_ms,
+        )
+        .with_samples(primary_iters)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_FRAME_P99_9_MS),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Value,
+            frame_p99_9_ms,
+        )
+        .with_samples(primary_iters)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
             OBS_METRIC_FRAME_COUNT,
             OBS_SCOPE_FRAME,
             ObservabilityUnit::Count,
@@ -125,14 +218,134 @@ pub fn emit_stress_observability_report(
         .with_samples(total_cycles)
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_common(
+            OBS_METRIC_FRAME_MISSED_VSYNC,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Percent,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Value,
+            missed_240hz_pct,
+        )
+        .with_samples(steady_frames)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_MISSED_240HZ_PCT),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Percent,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Value,
+            missed_240hz_pct,
+        )
+        .with_samples(steady_frames)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_MISSED_360HZ_PCT),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Percent,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Value,
+            missed_360hz_pct,
+        )
+        .with_samples(steady_frames)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_MISSED_480HZ_PCT),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Percent,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Value,
+            missed_480hz_pct,
+        )
+        .with_samples(steady_frames)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_STARTUP_READY_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_COLD_START,
+            ObservabilityStatistic::P50,
+            ttff_med.get_ready_ms(),
+        )
+        .with_samples(ttff_samples)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_STARTUP_FIRST_PRESENT_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_COLD_START,
+            ObservabilityStatistic::P50,
+            ttff_med.get_total_ttff_ms(),
+        )
+        .with_samples(ttff_samples)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_TTFF_INIT_MS),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_COLD_START,
+            ObservabilityStatistic::P50,
+            ttff_med.get_app_renderer_init_ms(),
+        )
+        .with_samples(ttff_samples)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_TTFF_FONT_MS),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_COLD_START,
+            ObservabilityStatistic::P50,
+            ttff_med.get_font_ready_ms(),
+        )
+        .with_samples(ttff_samples)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_TTFF_MOUNT_MS),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_COLD_START,
+            ObservabilityStatistic::P50,
+            ttff_med.get_initial_mount_ms(),
+        )
+        .with_samples(ttff_samples)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_TTFF_LAYOUT_MS),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_COLD_START,
+            ObservabilityStatistic::P50,
+            ttff_med.get_first_layout_ms(),
+        )
+        .with_samples(ttff_samples)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_TTFF_PAINT_MS),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_COLD_START,
+            ObservabilityStatistic::P50,
+            ttff_med.get_first_paint_ms(),
+        )
+        .with_samples(ttff_samples)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            &platform_ext_id(platform_key, OBS_EXT_TTFF_PRESENT_MS),
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_COLD_START,
+            ObservabilityStatistic::P50,
+            ttff_med.get_first_present_ms(),
+        )
+        .with_samples(ttff_samples)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
             OBS_METRIC_LAYOUT_INVALIDATIONS,
             OBS_SCOPE_LAYOUT,
             ObservabilityUnit::Count,
             OBS_WINDOW_STRESS_ITERS,
             ObservabilityStatistic::Total,
-            primary_iters as f64,
+            layout_invalidations as f64,
         )
-        .with_samples(primary_iters)
+        .with_samples(total_cycles)
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_common(
             OBS_METRIC_LAYOUT_PASSES,
@@ -140,9 +353,9 @@ pub fn emit_stress_observability_report(
             ObservabilityUnit::Count,
             OBS_WINDOW_STRESS_ITERS,
             ObservabilityStatistic::Total,
-            primary_iters as f64,
+            layout_passes as f64,
         )
-        .with_samples(primary_iters)
+        .with_samples(total_cycles)
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_common(
             OBS_METRIC_LAYOUT_CHANGED_PASSES,
@@ -150,9 +363,9 @@ pub fn emit_stress_observability_report(
             ObservabilityUnit::Count,
             OBS_WINDOW_STRESS_ITERS,
             ObservabilityStatistic::Total,
-            primary_iters as f64,
+            layout_changed_passes_clamped as f64,
         )
-        .with_samples(primary_iters)
+        .with_samples(total_cycles)
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_common(
             OBS_METRIC_LAYOUT_CHANGED_NODES,
@@ -160,9 +373,9 @@ pub fn emit_stress_observability_report(
             ObservabilityUnit::Count,
             OBS_WINDOW_STRESS_ITERS,
             ObservabilityStatistic::Total,
-            primary_iters as f64,
+            layout_changed_nodes as f64,
         )
-        .with_samples(primary_iters)
+        .with_samples(total_cycles)
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_common(
             OBS_METRIC_DIRTY_AREA_RATIO,
@@ -181,6 +394,16 @@ pub fn emit_stress_observability_report(
         ))
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_common(
+            OBS_METRIC_PARTIAL_REDRAW_COUNT,
+            OBS_SCOPE_LAYOUT,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Total,
+            partial_redraws as f64,
+        )
+        .with_samples(primary_iters)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
             OBS_METRIC_FULL_REDRAW_COUNT,
             OBS_SCOPE_LAYOUT,
             ObservabilityUnit::Count,
@@ -195,6 +418,26 @@ pub fn emit_stress_observability_report(
             OBS_UNIT_COUNT.to_string(),
             OBSERVABILITY_BUDGET_VERSION_V1.to_string(),
         ))
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_DRAW_COMMANDS,
+            OBS_SCOPE_LAYOUT,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Total,
+            draw_commands_total as f64,
+        )
+        .with_samples(total_cycles)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_PIXELS_SHADED,
+            OBS_SCOPE_LAYOUT,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Total,
+            pixels_shaded_total as f64,
+        )
+        .with_samples(total_cycles)
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_leak(
             OBS_METRIC_DESTROYED_OWNERS,
@@ -212,8 +455,131 @@ pub fn emit_stress_observability_report(
             OBS_UNIT_COUNT.to_string(),
             OBSERVABILITY_BUDGET_VERSION_V1.to_string(),
         ))
-        .with_evidence_refs(ev_refs),
+        .with_evidence_refs(ev_refs.clone()),
     ];
+    let native_heap_coverage: ObservabilityCoverage = if alloc_tracked {
+        let heap_probe: NativeHeapLifecycleProbe =
+            probe_native_heap_lifecycle(OBS_HEAP_PROBE_CYCLES);
+        let peak_bytes_all: u64 = peak_live_bytes.max(heap_probe.get_peak_live_bytes());
+        let mean_allocs_per_frame: f64 = (steady_allocs as f64) / steady_denom;
+        let mean_bytes_per_frame: f64 = (steady_bytes as f64) / steady_denom;
+        metrics.push(
+            ObservabilityMetric::measured_leak(
+                OBS_METRIC_HEAP_LIVE_BYTES,
+                OBS_SCOPE_NATIVE_HEAP,
+                ObservabilityUnit::Bytes,
+                OBS_WINDOW_POST_DRAIN,
+                heap_probe.get_baseline_live_bytes() as f64,
+                heap_probe.get_after_drain_live_bytes() as f64,
+                heap_probe.get_live_bytes_slope_per_cycle(),
+            )
+            .with_samples(heap_probe.get_cycles())
+            .with_evidence_refs(ev_refs.clone()),
+        );
+        metrics.push(
+            ObservabilityMetric::measured_leak(
+                OBS_METRIC_HEAP_LIVE_ALLOCS,
+                OBS_SCOPE_NATIVE_HEAP,
+                ObservabilityUnit::Count,
+                OBS_WINDOW_POST_DRAIN,
+                heap_probe.get_baseline_live_allocations() as f64,
+                heap_probe.get_after_drain_live_allocations() as f64,
+                heap_probe.get_live_allocations_slope_per_cycle(),
+            )
+            .with_samples(heap_probe.get_cycles())
+            .with_evidence_refs(ev_refs.clone()),
+        );
+        metrics.push(
+            ObservabilityMetric::measured_common(
+                OBS_METRIC_HEAP_ALLOC_COUNT,
+                OBS_SCOPE_NATIVE_HEAP,
+                ObservabilityUnit::Count,
+                OBS_WINDOW_STRESS_ITERS,
+                ObservabilityStatistic::Total,
+                steady_allocs as f64,
+            )
+            .with_samples(steady_frames)
+            .with_evidence_refs(ev_refs.clone()),
+        );
+        metrics.push(
+            ObservabilityMetric::measured_common(
+                OBS_METRIC_HEAP_FREE_COUNT,
+                OBS_SCOPE_NATIVE_HEAP,
+                ObservabilityUnit::Count,
+                OBS_WINDOW_STRESS_ITERS,
+                ObservabilityStatistic::Total,
+                steady_frees as f64,
+            )
+            .with_samples(steady_frames)
+            .with_evidence_refs(ev_refs.clone()),
+        );
+        metrics.push(
+            ObservabilityMetric::measured_common(
+                OBS_METRIC_MEMORY_PEAK_BYTES,
+                OBS_SCOPE_NATIVE_HEAP,
+                ObservabilityUnit::Bytes,
+                OBS_WINDOW_STRESS_ITERS,
+                ObservabilityStatistic::Max,
+                peak_bytes_all as f64,
+            )
+            .with_samples(total_cycles)
+            .with_evidence_refs(ev_refs.clone()),
+        );
+        metrics.push(
+            ObservabilityMetric::measured_common(
+                &platform_ext_id(platform_key, OBS_EXT_HEAP_BYTES_ALLOCATED),
+                OBS_SCOPE_NATIVE_HEAP,
+                ObservabilityUnit::Bytes,
+                OBS_WINDOW_STRESS_ITERS,
+                ObservabilityStatistic::Total,
+                steady_bytes as f64,
+            )
+            .with_samples(steady_frames)
+            .with_evidence_refs(ev_refs.clone()),
+        );
+        metrics.push(
+            ObservabilityMetric::measured_common(
+                &platform_ext_id(platform_key, OBS_EXT_STEADY_ALLOCS_PER_FRAME),
+                OBS_SCOPE_NATIVE_HEAP,
+                ObservabilityUnit::Count,
+                OBS_WINDOW_STRESS_ITERS,
+                ObservabilityStatistic::Mean,
+                mean_allocs_per_frame,
+            )
+            .with_samples(steady_frames)
+            .with_evidence_refs(ev_refs.clone()),
+        );
+        metrics.push(
+            ObservabilityMetric::measured_common(
+                &platform_ext_id(platform_key, OBS_EXT_STEADY_BYTES_PER_FRAME),
+                OBS_SCOPE_NATIVE_HEAP,
+                ObservabilityUnit::Bytes,
+                OBS_WINDOW_STRESS_ITERS,
+                ObservabilityStatistic::Mean,
+                mean_bytes_per_frame,
+            )
+            .with_samples(steady_frames)
+            .with_evidence_refs(ev_refs),
+        );
+        ObservabilityCoverage::new(
+            OBS_SCOPE_NATIVE_HEAP.to_string(),
+            true,
+            ObservabilityCoverageStatus::Measured,
+            None,
+        )
+    } else {
+        ObservabilityCoverage::new(
+            OBS_SCOPE_NATIVE_HEAP.to_string(),
+            false,
+            ObservabilityCoverageStatus::Missing,
+            Some(OBS_REASON_ALLOC_TRACKER_DISABLED.to_string()),
+        )
+    };
+    let tool_scope: &'static str = if alloc_tracked {
+        OBS_TOOL_SCOPE_WITH_HEAP
+    } else {
+        OBS_TOOL_SCOPE
+    };
     let status: ObservabilityStatus = if failed {
         ObservabilityStatus::Fail
     } else {
@@ -237,7 +603,7 @@ pub fn emit_stress_observability_report(
         tools: vec![ObservabilityTool::new(
             OBS_TOOL_NAME.to_string(),
             OBS_TOOL_VERSION.to_string(),
-            OBS_TOOL_SCOPE.to_string(),
+            tool_scope.to_string(),
         )],
         workload: ObservabilityWorkload::new(
             OBS_FIXTURE_STRESS_MATRIX.to_string(),
@@ -266,17 +632,12 @@ pub fn emit_stress_observability_report(
                 ObservabilityCoverageStatus::Measured,
                 None,
             ),
+            native_heap_coverage,
             ObservabilityCoverage::new(
                 OBS_SCOPE_GPU.to_string(),
                 false,
                 ObservabilityCoverageStatus::NotApplicable,
                 Some(OBS_REASON_NO_GPU_HEADLESS.to_string()),
-            ),
-            ObservabilityCoverage::new(
-                OBS_SCOPE_NATIVE_HEAP.to_string(),
-                false,
-                ObservabilityCoverageStatus::Missing,
-                Some(OBS_REASON_NO_EXT_HEAP_PROFILER.to_string()),
             ),
         ],
         metrics,
@@ -366,9 +727,12 @@ pub fn validate_observability_report(report: &ObservabilityReportV1) -> Result<(
         if metric.get_status() == ObservabilityMetricStatus::Measured && !scope_unmeasured {
             let mid: &str = metric.get_id().as_str();
             let _: bool = measured_ids.insert(mid);
-            if mid == OBS_METRIC_DESTROYED_OWNERS {
+            let is_leak_metric: bool = mid == OBS_METRIC_DESTROYED_OWNERS
+                || mid == OBS_METRIC_HEAP_LIVE_BYTES
+                || mid == OBS_METRIC_HEAP_LIVE_ALLOCS;
+            if is_leak_metric {
                 if metric.baseline_value().is_none() || metric.after_drain_value().is_none() {
-                    errors.push(OBS_ERR_LEAK_MISSING_BOUNDS.to_string());
+                    errors.push(format!("{}: {mid}", OBS_ERR_LEAK_MISSING_BOUNDS));
                 }
             } else if metric.scalar_value().is_none() {
                 errors.push(format!("{}: {mid}", OBS_ERR_COMMON_MISSING_VALUE));
@@ -433,6 +797,15 @@ pub fn validate_observability_report(report: &ObservabilityReportV1) -> Result<(
         {
             errors.push(format!(
                 "{}: {OBS_METRIC_DESTROYED_OWNERS}",
+                OBS_ERR_PASS_MISSING_REQUIRED_METRIC
+            ));
+        }
+        if coverage_status.get(OBS_SCOPE_NATIVE_HEAP)
+            == Some(&ObservabilityCoverageStatus::Measured)
+            && !measured_ids.contains(OBS_METRIC_HEAP_LIVE_BYTES)
+        {
+            errors.push(format!(
+                "{}: {OBS_METRIC_HEAP_LIVE_BYTES}",
                 OBS_ERR_PASS_MISSING_REQUIRED_METRIC
             ));
         }

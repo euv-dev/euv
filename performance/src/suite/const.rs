@@ -178,4 +178,8 @@ pub fn synthesize_samples(count: usize) -> Vec<RenderTelemetry> {
 }
 ```
 "##;
+pub(crate) const BENCH_GAME3D_WARMUP_ITERS: usize = 6;
+pub(crate) const BENCH_GAME3D_DEFAULT_ITERS: usize = 60;
+pub(crate) const BENCH_PARTICLE_TARGET_ACTIVE: usize = 1_024;
+pub(crate) const BENCH_RENDER_WARMUP_FRAMES: usize = 2;
 pub(crate) const REPORT_HEADER: &str = "euv Cross-Platform Native Benchmark & Stress Suite\n-------------------------------------------------------------------------------\n";
