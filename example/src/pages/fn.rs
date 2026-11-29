@@ -58,6 +58,124 @@ fn ensure_showcase_routes_registered(state: &ShowcaseState) {
     let _: EuvRouter = router;
 }
 
+/// Lazily mounts the global Command Palette `EuvCommand` + `EuvModal` subtree on first open so Frame 1 mounts zero hidden portals.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared reactive showcase state.
+/// - `ThemeTokens` - Active design tokens at first open.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvModal` handle with selection and in-place theme-remap scopes attached.
+fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let cmd_open: Signal<bool> = state.get_cmd_palette_open();
+    let cmd_query: Signal<String> = state.get_cmd_palette_query();
+    let cmd_items: Vec<String> = vec![
+        CMD_ITEM_OVERVIEW.to_string(),
+        CMD_ITEM_MARKDOWN.to_string(),
+        CMD_ITEM_LAB.to_string(),
+        CMD_ITEM_GAME_3D.to_string(),
+        CMD_ITEM_MEDIA.to_string(),
+        CMD_ITEM_DYNAMIC.to_string(),
+        CMD_ITEM_STRESS.to_string(),
+        CMD_ITEM_WINDOW.to_string(),
+        CMD_ITEM_THEMES.to_string(),
+        CMD_ITEM_CHARTS.to_string(),
+        CMD_ITEM_TOGGLE_MODE.to_string(),
+    ];
+    let cmd_sel: Signal<Option<usize>> = Signal::new(None);
+    let cmd_route: Signal<String> = state.get_route();
+    let cmd_state: ShowcaseState = state.clone();
+    let cmd_list: NodeId = view! {
+        EuvCommand {
+            items: cmd_items
+            selected: cmd_sel
+            tokens: tokens
+            query: cmd_query
+            placeholder: CMD_PLACEHOLDER
+        }
+    };
+    let (cmd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            if let Some(idx) = cmd_sel.get() {
+                match idx {
+                    0 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_OVERVIEW.to_string());
+                    }
+                    1 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_MARKDOWN.to_string());
+                    }
+                    2 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_LAB.to_string());
+                    }
+                    3 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_GAME_3D.to_string());
+                    }
+                    4 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_MEDIA.to_string());
+                    }
+                    5 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_DYNAMIC.to_string());
+                    }
+                    6 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_STRESS.to_string());
+                    }
+                    7 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_WINDOW.to_string());
+                    }
+                    8 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_THEMES.to_string());
+                    }
+                    9 => {
+                        let _: bool = cmd_route.set_if_changed(ROUTE_CHARTS.to_string());
+                    }
+                    _ => {
+                        cmd_state.toggle_theme_mode();
+                    }
+                }
+                let _: bool = cmd_sel.set_if_changed(None);
+                let _: bool = cmd_open.set_if_changed(false);
+            }
+        })
+    });
+    let cmd_modal: NodeId = view! {
+        EuvModal {
+            open: cmd_open
+            title: CMD_MODAL_TITLE.to_string()
+            body: cmd_list
+            tokens: tokens
+        }
+    };
+    let rctx: Context = current_context();
+    let cmd_theme_sig: Memo<ThemeTokens> = state.get_theme().get_tokens();
+    let prev_cmd_tok: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(tokens));
+    let cmd_theme_ctx: Context = rctx.clone();
+    let (cmd_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_tok: ThemeTokens = cmd_theme_sig.get();
+            let old_tok: ThemeTokens = prev_cmd_tok.replace(next_tok);
+            if old_tok == next_tok {
+                return;
+            }
+            cmd_theme_ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    remap_subtree_theme_in_place(tree, cmd_modal, old_tok, next_tok);
+                },
+                (),
+            );
+        })
+    });
+    rctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(cmd_modal, cmd_scope);
+            tree.attach_scope(cmd_modal, cmd_theme_scope);
+        },
+        (),
+    );
+    cmd_modal
+}
+
 /// Mounts the fully reactive showcase application shell with lazy `PageRetention::Freeze` routing and cross-component events.
 ///
 /// # Arguments
@@ -123,97 +241,36 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                 let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
                 let _: u64 = hub.routes_signal().get();
                 let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
-                let cmd_query: Signal<String> = state_c.get_cmd_palette_query();
-                let cmd_items: Vec<String> = vec![
-                    CMD_ITEM_OVERVIEW.to_string(),
-                    CMD_ITEM_MARKDOWN.to_string(),
-                    CMD_ITEM_LAB.to_string(),
-                    CMD_ITEM_GAME_3D.to_string(),
-                    CMD_ITEM_MEDIA.to_string(),
-                    CMD_ITEM_DYNAMIC.to_string(),
-                    CMD_ITEM_STRESS.to_string(),
-                    CMD_ITEM_WINDOW.to_string(),
-                    CMD_ITEM_THEMES.to_string(),
-                    CMD_ITEM_CHARTS.to_string(),
-                    CMD_ITEM_TOGGLE_MODE.to_string(),
-                ];
-                let cmd_sel: Signal<Option<usize>> = Signal::new(None);
-                let cmd_route: Signal<String> = state_c.get_route();
-                let cmd_state: ShowcaseState = state_c.clone();
-                let cmd_list: NodeId = view! {
-                    EuvCommand {
-                        items: cmd_items
-                        selected: cmd_sel
-                        tokens: tokens
-                        query: cmd_query
-                        placeholder: CMD_PLACEHOLDER
-                    }
-                };
-                let (cmd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                    Effect::new(move || {
-                        if let Some(idx) = cmd_sel.get() {
-                            match idx {
-                                0 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_OVERVIEW.to_string());
-                                }
-                                1 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_MARKDOWN.to_string());
-                                }
-                                2 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_LAB.to_string());
-                                }
-                                3 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_GAME_3D.to_string());
-                                }
-                                4 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_MEDIA.to_string());
-                                }
-                                5 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_DYNAMIC.to_string());
-                                }
-                                6 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_STRESS.to_string());
-                                }
-                                7 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_WINDOW.to_string());
-                                }
-                                8 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_THEMES.to_string());
-                                }
-                                9 => {
-                                    let _: bool = cmd_route.set_if_changed(ROUTE_CHARTS.to_string());
-                                }
-                                _ => {
-                                    cmd_state.toggle_theme_mode();
-                                }
-                            }
-                            let _: bool = cmd_sel.set_if_changed(None);
-                            let _: bool = cmd_open.set_if_changed(false);
+                let cmd_slot: NodeId = view! {
+                    column {
+                        style: {
+                            position: Position::Absolute
+                            width: Length::Px(0.0)
+                            height: Length::Px(0.0)
                         }
-                    })
-                });
-                let cmd_modal: NodeId = view! {
-                    EuvModal {
-                        open: cmd_open
-                        title: CMD_MODAL_TITLE.to_string()
-                        body: cmd_list
-                        tokens: tokens
                     }
                 };
+                let cmd_mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+                let cmd_state_lazy: ShowcaseState = state_c.clone();
                 let rctx: Context = current_context();
-                let cmd_theme_sig: Memo<ThemeTokens> = state_c.get_theme().get_tokens();
-                let prev_cmd_tok: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(tokens));
-                let cmd_theme_ctx: Context = rctx.clone();
-                let (cmd_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                let cmd_ctx: Context = rctx.clone();
+                let (cmd_lazy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                     Effect::new(move || {
-                        let next_tok: ThemeTokens = cmd_theme_sig.get();
-                        let old_tok: ThemeTokens = prev_cmd_tok.replace(next_tok);
-                        if old_tok == next_tok {
+                        if !cmd_open.get() || cmd_mounted.get() {
                             return;
                         }
-                        cmd_theme_ctx.get_scene().with_write(
+                        cmd_mounted.set(true);
+                        let live_tok: ThemeTokens =
+                            untracked(|| cmd_state_lazy.get_theme().get_tokens().get());
+                        let modal_node: NodeId = with_context(cmd_ctx.clone(), || {
+                            mount_lazy_cmd_palette_modal(&cmd_state_lazy, live_tok)
+                        });
+                        cmd_ctx.get_scene().with_write(
                             |tree: &mut SceneTree| {
-                                remap_subtree_theme_in_place(tree, cmd_modal, old_tok, next_tok);
+                                let dirty_mask: u16 =
+                                    DIRTY_CHILDREN + DIRTY_LAYOUT + DIRTY_PAINT;
+                                tree.append_child(cmd_slot, modal_node);
+                                tree.mark_dirty(cmd_slot, dirty_mask);
                             },
                             (),
                         );
@@ -221,8 +278,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                 });
                 rctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
-                        tree.attach_scope(cmd_modal, cmd_scope);
-                        tree.attach_scope(cmd_modal, cmd_theme_scope);
+                        tree.attach_scope(cmd_slot, cmd_lazy_scope);
                     },
                     (),
                 );
@@ -558,7 +614,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                         }
                     }
                 };
-                vec![global_wasm_slot, cmd_modal]
+                vec![global_wasm_slot, cmd_slot]
             }
         }
     };
@@ -1147,6 +1203,56 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     }
 }
 
+/// Mutates text selectability flags in-place across a mounted subtree without tearing down `bind_children` or Mermaid canvases.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Active retained scene tree.
+/// - `NodeId` - Root node of the subtree to update.
+/// - `bool` - Target selectability state (`true` restores content nodes, `false` disables selectable content nodes).
+/// - `&mut Vec<NodeId>` - Stored list of content node IDs disabled while `enabled == false`.
+fn apply_subtree_selectable_in_place(
+    tree: &mut SceneTree,
+    root: NodeId,
+    enabled: bool,
+    disabled_ids: &mut Vec<NodeId>,
+) {
+    if !enabled {
+        disabled_ids.clear();
+        let mut stack: Vec<NodeId> = vec![root];
+        while let Some(id) = stack.pop() {
+            let mut should_disable: bool = false;
+            if let Some(node) = tree.get_node(id) {
+                if !node.get_alive() {
+                    continue;
+                }
+                should_disable = node.style_ref().get_text().get_selectable();
+                for &child in node.get_children().iter() {
+                    stack.push(child);
+                }
+            }
+            if should_disable && let Some(node_mut) = tree.get_node_mut(id) {
+                node_mut
+                    .get_mut_style()
+                    .get_mut_text()
+                    .set_selectable(false);
+                disabled_ids.push(id);
+                tree.mark_dirty(id, DIRTY_PAINT);
+            }
+        }
+        tree.clear_text_selection();
+    } else {
+        for id in disabled_ids.drain(..) {
+            if let Some(node_mut) = tree.get_node_mut(id)
+                && node_mut.get_alive()
+            {
+                node_mut.get_mut_style().get_mut_text().set_selectable(true);
+                tree.mark_dirty(id, DIRTY_PAINT);
+            }
+        }
+    }
+}
+
 /// Mounts the Markdown & Code Studio page showcasing exact VS Code `Eva Light Bold` / `Eva Dark Bold` `EuvCodeBlock` and the complete native GFM Markdown component suite.
 ///
 /// # Arguments
@@ -1170,6 +1276,9 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let copy_log_doc: Signal<String> = copy_log;
     let link_log_doc: Signal<String> = link_log;
     let tasks_doc: Signal<u32> = tasks_toggled;
+    let disabled_code_ids: Signal<Vec<NodeId>> = Signal::new(Vec::new());
+    let disabled_doc_ids: Signal<Vec<NodeId>> = Signal::new(Vec::new());
+    let md_ctx: Context = current_context();
     let active_theme_desc = move || -> String {
         match theme_mode_sig.get() {
             ThemeMode::Light => MD_THEME_DESC_LIGHT.to_string(),
@@ -1211,9 +1320,10 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             seq: 1,
         });
     };
+    let code_ctx: Context = md_ctx.clone();
     let build_code_tab = move || -> Vec<NodeId> {
         let tab: usize = lang_tab.get();
-        let is_sel: bool = selectable_sig.get();
+        let is_sel: bool = selectable_sig.get_untracked();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let (src, lang, fname): (&str, &str, &str) = match tab {
             1 => (MD_SAMPLE_TS, MD_LANG_TS, MD_FILE_TS),
@@ -1227,7 +1337,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             .filename(fname)
             .line_numbers(true)
             .max_height(260.0)
-            .selectable(is_sel)
+            .selectable(true)
             .on_copy(move |txt: &str| {
                 let _: bool = cb_log.set(format!(
                     "Copied {} bytes ({lang}) via Eva Bold EuvCodeBlock",
@@ -1235,6 +1345,17 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 ));
             })
             .mount();
+        let _: bool = disabled_code_ids.update(|ids: &mut Vec<NodeId>| {
+            ids.clear();
+            if !is_sel {
+                code_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        apply_subtree_selectable_in_place(tree, block, false, ids);
+                    },
+                    (),
+                );
+            }
+        });
         vec![block]
     };
     let telemetry_text = move || -> String {
@@ -1246,25 +1367,22 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             selectable_sig.get()
         )
     };
-    let build_md_doc = move || -> Vec<NodeId> {
-        let is_sel: bool = selectable_sig.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let doc_node: NodeId = EuvMarkdown::new(MD_FULL_DOCUMENT.to_string(), live_tok)
-            .selectable(is_sel)
-            .on_link(move |url: &str| {
-                let _: bool = link_log_doc.set(url.to_string());
-            })
-            .on_copy(move |code: &str| {
-                let _: bool =
-                    copy_log_doc.set(format!("Copied {} bytes from Markdown block", code.len()));
-            })
-            .on_toggle_task(move |_idx: usize, _checked: bool| {
-                let _: bool = tasks_doc.update(|n: &mut u32| *n += 1);
-            })
-            .mount();
-        vec![doc_node]
-    };
-    view! {
+    let live_tok_doc: ThemeTokens = live_tokens_untracked(tokens);
+    let md_doc_node: NodeId = EuvMarkdown::new(MD_FULL_DOCUMENT.to_string(), live_tok_doc)
+        .selectable(true)
+        .on_link(move |url: &str| {
+            let _: bool = link_log_doc.set(url.to_string());
+        })
+        .on_copy(move |code: &str| {
+            let _: bool =
+                copy_log_doc.set(format!("Copied {} bytes from Markdown block", code.len()));
+        })
+        .on_toggle_task(move |_idx: usize, _checked: bool| {
+            let _: bool = tasks_doc.update(|n: &mut u32| *n += 1);
+        })
+        .mount();
+    let mut code_host_id: NodeId = NodeId::default();
+    let page_node: NodeId = view! {
         EuvPage {
             title: MD_STUDIO_TITLE.to_string()
             subtitle: MD_STUDIO_SUBTITLE.to_string()
@@ -1327,6 +1445,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     tokens: tokens
                 }
                 column {
+                    node_ref: code_host_id
                     style: {
                         width: Length::Percent(100.0)
                     }
@@ -1349,11 +1468,44 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     style: {
                         width: Length::Percent(100.0)
                     }
-                    bind_children: build_md_doc
+                    { md_doc_node }
                 }
             }
         }
-    }
+    };
+    let prev_sel: Rc<Cell<bool>> = Rc::new(Cell::new(true));
+    let sel_ctx: Context = md_ctx.clone();
+    let (sel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_sel: bool = selectable_sig.get();
+            if prev_sel.replace(next_sel) == next_sel {
+                return;
+            }
+            let _: bool = disabled_code_ids.update(|ids: &mut Vec<NodeId>| {
+                sel_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        apply_subtree_selectable_in_place(tree, code_host_id, next_sel, ids);
+                    },
+                    (),
+                );
+            });
+            let _: bool = disabled_doc_ids.update(|ids: &mut Vec<NodeId>| {
+                sel_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        apply_subtree_selectable_in_place(tree, md_doc_node, next_sel, ids);
+                    },
+                    (),
+                );
+            });
+        })
+    });
+    md_ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(page_node, sel_scope);
+        },
+        (),
+    );
+    page_node
 }
 
 /// Mounts the fine-grained reactivity showcase demonstrating `Signal`, `computed!`, `batch`, and `view!`.
@@ -1553,9 +1705,7 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
 /// - `NodeId` - Mounted window & OS services page node.
 pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let p: ThemePalette = tokens.get_palette();
-    let font_info: SystemFontInfo = NativeSystemFont::system().font_info();
-    let gpu_driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
-    let gpu_info: &GpuAdapterInfo = gpu_driver.get_adapter();
+    let (font_info, gpu_info): (SystemFontInfo, GpuAdapterInfo) = cached_window_hardware_probe();
     let platform: PlatformKind = current_platform();
     let caps: PlatformCapabilities = PlatformCapabilities::for_platform(platform);
     let hub: PlatformServiceHub = PlatformServiceHub::new(platform);
@@ -5168,7 +5318,15 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.ensure_media_loaded();
     let p: ThemePalette = tokens.get_palette();
     let link_log: Signal<String> = state.get_media_html_link_log();
+    let media_loading: Signal<bool> = state.get_media_loading();
     let link_log_cb: Signal<String> = link_log;
+    let media_status_text = move || -> String {
+        if media_loading.get() {
+            MEDIA_LOADING_STATUS.to_string()
+        } else {
+            MEDIA_READY_STATUS.to_string()
+        }
+    };
     let photo_card: NodeId = view! {
         EuvImage {
             asset: ImageAsset::sample_photo("Hero Raster Photo (PNG/BMP/WebP)")
@@ -5227,6 +5385,14 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             title: "Full Cross-Platform Media Studio".to_string()
             subtitle: "Pure-Rust aspect-preserving Image, SVG, animated GIF, LIVE Photo, Video, WAV Audio waveform, multi-page PDF, and sanitized zero-JS HTML5.".to_string()
             tokens: tokens
+            text {
+                style: {
+                    width: Length::Percent(100.0)
+                    font_size: 12.0
+                    color: p.get_primary()
+                }
+                { media_status_text }
+            }
             { mount_bento_pair(photo_card, svg_card) }
             { mount_bento_pair(gif_card, live_card) }
             { mount_bento_pair(video_card, audio_card) }

@@ -127,6 +127,17 @@ pub struct ThemeGeometry {
     pub(crate) shadow_lg: Shadow,
 }
 
+/// Compact 2-byte theme identifier pairing a `DesignScheme` and `ThemeMode` for zero-copy static LUT lookup.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ThemeKey {
+    /// Active design scheme (`1` byte).
+    #[get(type(copy))]
+    pub(crate) scheme: DesignScheme,
+    /// Active appearance mode (`1` byte).
+    #[get(type(copy))]
+    pub(crate) mode: ThemeMode,
+}
+
 /// Complete compiled cross-platform design token bundle passed across all UI components.
 #[derive(Clone, Copy, Data, Debug, PartialEq)]
 pub struct ThemeTokens {

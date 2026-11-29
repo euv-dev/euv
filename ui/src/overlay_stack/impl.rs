@@ -111,7 +111,7 @@ impl EuvOverlayStack {
     ///
     /// - `bool` - `true` if an active overlay was dismissed; `false` if the overlay stack is empty.
     pub fn dismiss_top() -> bool {
-        let top_cb: Option<OverlayDismissCallback> =
+        let top_cb: Option<Rc<RefCell<dyn FnMut()>>> =
             OVERLAY_STACK_ENTRIES.with(|stack: &RefCell<Vec<OverlayStackEntry>>| {
                 let Ok(mut list) = stack.try_borrow_mut() else {
                     return None;

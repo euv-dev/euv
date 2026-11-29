@@ -16,3 +16,11 @@ pub(crate) const EXIT_TOAST_RADIUS: f32 = 12.0;
 pub(crate) const ROUTE_COUPLED_SLIDE_SECS: f32 = 0.26;
 /// Maximum duration in seconds for monotonic cancel snap-back after an uncommitted swipe drag.
 pub(crate) const ROUTE_DRAG_CANCEL_SECS: f32 = 0.22;
+/// Bounded cold `PageRetention::Freeze` page cache capacity enforced by `PageLifecycleController` LRU eviction.
+pub(crate) const ROUTER_DEFAULT_MAX_FROZEN_PAGES: usize = 8;
+/// Estimated core retained memory footprint per cached frozen route in bytes (`512 KiB`).
+pub(crate) const ROUTER_ESTIMATED_PAGE_BYTES: usize = 512 * 1024;
+/// Maximum retained byte budget across all frozen router pages (`32 MiB`).
+pub(crate) const ROUTER_MAX_RETAINED_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum snapshot byte budget per frozen router page (`64 KiB`).
+pub(crate) const ROUTER_MAX_SNAPSHOT_BYTES: usize = 64 * 1024;

@@ -12,6 +12,25 @@ impl Default for EuvRouter {
     }
 }
 
+/// Invocation helper for `EuvRouteBuilderFn`.
+impl EuvRouteBuilderFn {
+    /// Executes the underlying page builder closure against `matched`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Builder wrapper reference.
+    /// - `&EuvRouteMatch` - Matched route metadata.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted page root node handle.
+    #[must_use]
+    pub fn build(&self, matched: &EuvRouteMatch) -> NodeId {
+        let Self { func } = self;
+        func(matched)
+    }
+}
+
 /// History stack navigation, pattern matching, lazy page lifecycle, and system-back integration for `EuvRouter`.
 impl EuvRouter {
     /// Creates a new `EuvRouter` initialized at `initial_path` with `PageRetention::Freeze` as default retention.
@@ -487,9 +506,9 @@ impl EuvRouter {
     ///
     /// # Returns
     ///
-    /// - `EuvRouteResolvePolicy` - Match metadata, optional builder, and optional retention policy.
+    /// - `EuvResolvedRoute` - Match metadata, optional builder, and optional retention policy.
     #[must_use]
-    pub fn resolve_with_policy(&self, raw_path: &str) -> EuvRouteResolvePolicy {
+    pub fn resolve_with_policy(&self, raw_path: &str) -> EuvResolvedRoute {
         let (clean_path, query_part): (&str, &str) = match raw_path.split_once('?') {
             Some((p, q)) => (p, q),
             None => (raw_path, ""),
@@ -521,31 +540,33 @@ impl EuvRouter {
                     let EuvRouteDef {
                         builder, retention, ..
                     } = def;
-                    return (
-                        EuvRouteMatch {
+                    return EuvResolvedRoute {
+                        matched: EuvRouteMatch {
                             path: clean_path.to_string(),
                             pattern: def.get_pattern().clone(),
                             title: def.get_title().clone(),
                             params,
                             query,
                         },
-                        Some(Rc::clone(builder)),
-                        *retention,
-                    );
+                        builder: Some(EuvRouteBuilderFn {
+                            func: Rc::clone(builder),
+                        }),
+                        retention: *retention,
+                    };
                 }
             }
         }
-        (
-            EuvRouteMatch {
+        EuvResolvedRoute {
+            matched: EuvRouteMatch {
                 path: clean_path.to_string(),
                 pattern: String::new(),
                 title: String::new(),
                 params: HashMap::new(),
                 query,
             },
-            None,
-            None,
-        )
+            builder: None,
+            retention: None,
+        }
     }
 
     /// Parses and matches `raw_path` against registered routes, extracting `:param` and `?query` values.
@@ -557,14 +578,12 @@ impl EuvRouter {
     ///
     /// # Returns
     ///
-    /// - `(EuvRouteMatch, Option<EuvRouteBuilder>)` - Parsed match metadata and matched builder if found.
+    /// - `(EuvRouteMatch, Option<EuvRouteBuilderFn>)` - Parsed match metadata and matched builder if found.
     #[must_use]
-    pub fn resolve(&self, raw_path: &str) -> (EuvRouteMatch, Option<EuvRouteBuilder>) {
-        let (matched, builder, _): (
-            EuvRouteMatch,
-            Option<EuvRouteBuilder>,
-            Option<PageRetention>,
-        ) = self.resolve_with_policy(raw_path);
+    pub fn resolve(&self, raw_path: &str) -> (EuvRouteMatch, Option<EuvRouteBuilderFn>) {
+        let EuvResolvedRoute {
+            matched, builder, ..
+        } = self.resolve_with_policy(raw_path);
         (matched, builder)
     }
 
@@ -696,6 +715,146 @@ impl EuvRouterOutlet {
             .unwrap_or_else(|| vp_sig.get_untracked().get_width().max(320.0))
     }
 
+    /// Checks in a single early-exit iterative pass whether any node inside `root`'s subtree has attached `Lifecycle` observers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Subtree root node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one descendant holds a `Lifecycle` observer.
+    #[must_use]
+    fn subtree_has_lifecycle(tree: &SceneTree, root: NodeId) -> bool {
+        let mut stack: Vec<NodeId> = vec![root];
+        while let Some(nid) = stack.pop() {
+            if let Some(node) = tree.get_node(nid) {
+                if !node.lifecycle_observers().is_empty() {
+                    return true;
+                }
+                stack.extend_from_slice(node.get_children().as_slice());
+            }
+        }
+        false
+    }
+
+    /// Lazily mounts the double-back exit snackbar `portal` on first root Back press so zero portals exist at boot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Active build context.
+    /// - `NodeId` - Router outlet host container handle.
+    /// - `Signal<SafeAreaInsets>` - Active safe-area insets signal.
+    /// - `&str` - Prompt message text.
+    /// - `&Rc<Cell<Option<NodeId>>>` - Lazy cache cell storing the mounted portal `NodeId`.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted exit toast portal handle.
+    fn ensure_exit_toast(
+        ctx: &Context,
+        host: NodeId,
+        safe_area_sig: Signal<SafeAreaInsets>,
+        prompt_text: &str,
+        toast_cell: &Rc<Cell<Option<NodeId>>>,
+    ) -> NodeId {
+        if let Some(existing) = toast_cell.get() {
+            return existing;
+        }
+        let toast_text: String = prompt_text.to_string();
+        let bottom_inset: f32 =
+            EXIT_TOAST_BOTTOM_OFFSET + safe_area_sig.get_untracked().get_bottom();
+        let mut ctx_local: Context = ctx.clone();
+        let toast_node: NodeId = with_context(ctx.clone(), || {
+            view! {
+                portal {
+                    style: {
+                        display: Display::None
+                        position: Position::Fixed
+                        inset: (None, Some(0.0), Some(bottom_inset), Some(0.0))
+                        width: Length::Percent(100.0)
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        pointer_events: PointerEvents::None
+                        z_index: Z_INDEX_EXIT_TOAST
+                    }
+                    row {
+                        style: {
+                            padding: Edges::symmetric(10.0, 20.0)
+                            background: Color::rgba(17, 24, 39, 236)
+                            border: (1.0, Color::rgba(255, 255, 255, 36))
+                            radius: EXIT_TOAST_RADIUS
+                            shadow: Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84))
+                        }
+                        text {
+                            style: {
+                                font_size: 13.5
+                                font_weight: FontWeight::Medium
+                                color: Color::rgb(248, 250, 252)
+                                text_align: TextAlign::Center
+                            }
+                            { toast_text }
+                        }
+                    }
+                }
+            }
+        });
+        ctx_local.append(host, toast_node);
+        toast_cell.set(Some(toast_node));
+        toast_node
+    }
+
+    /// Enforces `PageLifecycleController` LRU cold-page budgets, disposing evicted frozen wrappers cleanly outside borrows.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Rc<RefCell<PageLifecycleController>>` - Shared page lifecycle budget controller.
+    /// - `&Rc<RefCell<HashMap<String, EuvCachedPage>>>` - Cached page registry.
+    /// - `&SceneHandle` - Retained scene handle.
+    /// - `NodeId` - Router outlet host handle.
+    /// - `&str` - Currently active route path protected from eviction.
+    fn enforce_frozen_lru_budget(
+        lifecycle: &Rc<RefCell<PageLifecycleController>>,
+        cache: &Rc<RefCell<HashMap<String, EuvCachedPage>>>,
+        scene: &SceneHandle,
+        host: NodeId,
+        active_path: &str,
+    ) {
+        let evicted_ids: Vec<u64> = lifecycle
+            .try_borrow_mut()
+            .ok()
+            .map(|mut ctrl: RefMut<'_, PageLifecycleController>| {
+                ctrl.enforce_budget().get_evicted_page_ids().clone()
+            })
+            .unwrap_or_default();
+        if evicted_ids.is_empty() {
+            return;
+        }
+        let mut evicted_entries: Vec<EuvCachedPage> = Vec::new();
+        if let Ok(mut map) = cache.try_borrow_mut() {
+            let mut drop_keys: Vec<String> = Vec::new();
+            for (path, entry) in map.iter() {
+                if path.as_str() != active_path
+                    && entry.retention == PageRetention::Freeze
+                    && entry.phase == LifecyclePhase::Frozen
+                    && evicted_ids.contains(&entry.page_id)
+                {
+                    drop_keys.push(path.clone());
+                }
+            }
+            for key in drop_keys.into_iter() {
+                if let Some(removed) = map.remove(&key) {
+                    evicted_entries.push(removed);
+                }
+            }
+        }
+        for evicted in evicted_entries.into_iter() {
+            scene.remove_and_dispose_child(host, evicted.wrapper);
+            evicted.scope.dispose();
+        }
+    }
+
     /// Builds a new cached page record with its own `ScrollView` wrapper and reactive ownership `Scope`.
     ///
     /// # Arguments
@@ -718,12 +877,12 @@ impl EuvRouterOutlet {
         page_pad: Edges,
         as_preview: bool,
     ) -> EuvCachedPage {
-        let (matched, builder_opt, route_ret): (
-            EuvRouteMatch,
-            Option<EuvRouteBuilder>,
-            Option<PageRetention>,
-        ) = env.router.resolve_with_policy(target_path);
-        let fb_c: EuvRouteBuilder = Rc::clone(&env.fallback);
+        let EuvResolvedRoute {
+            matched,
+            builder: builder_opt,
+            retention: route_ret,
+        } = env.router.resolve_with_policy(target_path);
+        let fb_c: Rc<dyn Fn(&EuvRouteMatch) -> NodeId> = Rc::clone(&env.fallback);
         let hub_c: Option<DynamicUpdateHub> = env.hub_opt.clone();
         let target_p_c: String = target_path.to_string();
         let (page_scope, page_node): (Scope, NodeId) = Scope::run(|_: Scope| {
@@ -731,14 +890,14 @@ impl EuvRouterOutlet {
                 if let Some(hub) = hub_c.as_ref() {
                     let local_fb: Rc<dyn Fn() -> NodeId> = Rc::new(move || {
                         if let Some(builder) = builder_opt.as_ref() {
-                            builder(&matched)
+                            builder.build(&matched)
                         } else {
                             fb_c(&matched)
                         }
                     });
                     hub.mount_page_or_fallback(&target_p_c, &local_fb)
                 } else if let Some(builder) = builder_opt {
-                    builder(&matched)
+                    builder.build(&matched)
                 } else {
                     fb_c(&matched)
                 }
@@ -748,68 +907,89 @@ impl EuvRouterOutlet {
             cur_tokens.map(|t: ThemeTokens| t.get_palette().get_background());
         let host_id: NodeId = env.host;
         let default_ret: PageRetention = env.default_ret;
-        let (wrapper, resolved_ret): (NodeId, PageRetention) = env.scene.with_write(
-            |tree: &mut SceneTree| {
-                let comp_ret: Option<PageRetention> =
-                    tree.get_node(page_node).and_then(|n: &SceneNode| {
-                        n.lifecycle_observers()
-                            .last()
-                            .map(|h: &Rc<dyn Lifecycle>| h.retention_policy())
-                    });
-                let mut w_style: Style = Style::default();
-                let w_layout: &mut LayoutStyle = w_style.get_mut_layout();
-                w_layout
-                    .set_flex_direction(FlexDirection::Column)
-                    .set_width(Length::Percent(100.0))
-                    .set_height(Length::Percent(100.0))
-                    .set_padding(page_pad)
-                    .set_align_items(AlignItems::Center)
-                    .set_row_gap(SPACE_LG)
-                    .set_column_gap(SPACE_LG)
-                    .set_overflow(Overflow::Scroll)
-                    .set_z_index(1);
-                if let Some(bg) = cur_bg {
-                    w_style.get_mut_paint().set_background(Some(bg));
-                }
+        let (wrapper, resolved_ret, has_lifecycle): (NodeId, PageRetention, bool) =
+            env.scene.with_write(
+                |tree: &mut SceneTree| {
+                    let comp_ret: Option<PageRetention> =
+                        tree.get_node(page_node).and_then(|n: &SceneNode| {
+                            n.lifecycle_observers()
+                                .last()
+                                .map(|h: &Rc<dyn Lifecycle>| h.retention_policy())
+                        });
+                    let has_lc: bool = Self::subtree_has_lifecycle(tree, page_node);
+                    let mut w_style: Style = Style::default();
+                    let w_layout: &mut LayoutStyle = w_style.get_mut_layout();
+                    w_layout
+                        .set_flex_direction(FlexDirection::Column)
+                        .set_width(Length::Percent(100.0))
+                        .set_height(Length::Percent(100.0))
+                        .set_padding(page_pad)
+                        .set_align_items(AlignItems::Center)
+                        .set_row_gap(SPACE_LG)
+                        .set_column_gap(SPACE_LG)
+                        .set_overflow(Overflow::Scroll)
+                        .set_z_index(0);
+                    if let Some(bg) = cur_bg {
+                        w_style.get_mut_paint().set_background(Some(bg));
+                    }
+                    if as_preview {
+                        w_style
+                            .get_mut_layout()
+                            .set_position(Position::Absolute)
+                            .set_top(Some(0.0))
+                            .set_right(Some(0.0))
+                            .set_bottom(Some(0.0))
+                            .set_left(Some(0.0))
+                            .set_z_index(2);
+                        w_style
+                            .get_mut_paint()
+                            .set_pointer_events(PointerEvents::None);
+                    }
+                    let w: NodeId = tree.create_scroll_view(w_style);
+                    let scene_scroll_clamp: SceneHandle = env.scene.clone();
+                    let clamp_handler: UiEventHandler =
+                        Rc::new(RefCell::new(move |_: &UiEvent| {
+                            scene_scroll_clamp.with_write(
+                                |t: &mut SceneTree| {
+                                    if let Some(cur) = t
+                                        .get_node(w)
+                                        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                                        && cur.get_x().abs() > 0.01
+                                    {
+                                        t.set_scroll_offset(w, Point::new(0.0, cur.get_y()));
+                                    }
+                                },
+                                (),
+                            );
+                        }));
+                    if let Some(wn) = tree.get_node_mut(w) {
+                        wn.get_mut_handlers().set_on_scroll(Some(clamp_handler));
+                    }
+                    tree.attach_scope(w, page_scope);
+                    tree.append_child(w, page_node);
+                    tree.append_child(host_id, w);
+                    (w, route_ret.or(comp_ret).unwrap_or(default_ret), has_lc)
+                },
+                (NodeId::default(), default_ret, false),
+            );
+        let page_id: u64 = env
+            .lifecycle
+            .try_borrow_mut()
+            .ok()
+            .map(|mut ctrl: RefMut<'_, PageLifecycleController>| {
+                let tok: PageGenerationToken = ctrl.register_page(
+                    target_path.to_string(),
+                    resolved_ret,
+                    None,
+                    ROUTER_ESTIMATED_PAGE_BYTES,
+                    0,
+                );
                 if as_preview {
-                    w_style
-                        .get_mut_layout()
-                        .set_position(Position::Absolute)
-                        .set_top(Some(0.0))
-                        .set_right(Some(0.0))
-                        .set_bottom(Some(0.0))
-                        .set_left(Some(0.0))
-                        .set_z_index(2);
-                    w_style
-                        .get_mut_paint()
-                        .set_pointer_events(PointerEvents::None);
+                    let _: Vec<u64> = ctrl.freeze_page(tok.get_page_id(), None);
                 }
-                let w: NodeId = tree.create_scroll_view(w_style);
-                let scene_scroll_clamp: SceneHandle = env.scene.clone();
-                let clamp_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
-                    scene_scroll_clamp.with_write(
-                        |t: &mut SceneTree| {
-                            if let Some(cur) = t
-                                .get_node(w)
-                                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
-                                && cur.get_x().abs() > 0.01
-                            {
-                                t.set_scroll_offset(w, Point::new(0.0, cur.get_y()));
-                            }
-                        },
-                        (),
-                    );
-                }));
-                if let Some(wn) = tree.get_node_mut(w) {
-                    wn.get_mut_handlers().set_on_scroll(Some(clamp_handler));
-                }
-                tree.attach_scope(w, page_scope);
-                tree.append_child(w, page_node);
-                tree.append_child(host_id, w);
-                (w, route_ret.or(comp_ret).unwrap_or(default_ret))
-            },
-            (NodeId::default(), default_ret),
-        );
+                tok.get_page_id()
+            })
+            .unwrap_or(0);
         let phase: LifecyclePhase = if as_preview {
             page_scope.freeze();
             LifecyclePhase::Frozen
@@ -826,6 +1006,8 @@ impl EuvRouterOutlet {
             has_applied_tokens: cur_tokens.is_some(),
             dynamic_rev: cur_dyn_rev,
             activations: if as_preview { 0 } else { 1 },
+            page_id,
+            has_lifecycle,
         }
     }
 }
@@ -866,7 +1048,7 @@ impl EuvRouterOutlet {
         let fs_active_sig: Signal<bool> = use_fullscreen_active();
         let ctx_fs_sig: Signal<bool> = ctx.immersive_fullscreen_signal();
         let overlay_count_sig: Signal<usize> = EuvOverlayStack::active_count_signal();
-        let fallback: EuvRouteBuilder = {
+        let fallback: Rc<dyn Fn(&EuvRouteMatch) -> NodeId> = {
             let Self { fallback, .. } = self;
             Rc::clone(fallback)
         };
@@ -883,50 +1065,11 @@ impl EuvRouterOutlet {
         }
         let double_back_enabled: bool = self.get_double_back_exit();
         let exit_prompt_text: String = self.get_exit_prompt().clone();
-        let exit_toast_opt: Option<NodeId> = if double_back_enabled {
-            let toast_text_clone: String = exit_prompt_text.clone();
-            let toast_node: NodeId = view! {
-                portal {
-                    style: {
-                        display: Display::None
-                        position: Position::Fixed
-                        inset: (
-                            None,
-                            Some(0.0),
-                            Some(EXIT_TOAST_BOTTOM_OFFSET + safe_area_sig.get_untracked().get_bottom()),
-                            Some(0.0)
-                        )
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        pointer_events: PointerEvents::None
-                        z_index: Z_INDEX_EXIT_TOAST
-                    }
-                    row {
-                        style: {
-                            padding: Edges::symmetric(10.0, 20.0)
-                            background: Color::rgba(17, 24, 39, 236)
-                            border: (1.0, Color::rgba(255, 255, 255, 36))
-                            radius: EXIT_TOAST_RADIUS
-                            shadow: Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84))
-                        }
-                        text {
-                            style: {
-                                font_size: 13.5
-                                font_weight: FontWeight::Medium
-                                color: Color::rgb(248, 250, 252)
-                                text_align: TextAlign::Center
-                            }
-                            { toast_text_clone }
-                        }
-                    }
-                }
-            };
-            ctx.append(host, toast_node);
-            Some(toast_node)
-        } else {
-            None
-        };
+        let exit_toast_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+        let exit_toast_safe: Rc<Cell<Option<NodeId>>> = Rc::clone(&exit_toast_cell);
+        let exit_toast_state: Rc<Cell<Option<NodeId>>> = Rc::clone(&exit_toast_cell);
+        let exit_toast_back: Rc<Cell<Option<NodeId>>> = Rc::clone(&exit_toast_cell);
+        let exit_toast_route: Rc<Cell<Option<NodeId>>> = Rc::clone(&exit_toast_cell);
         let router_back: EuvRouter = router.clone();
         let sys_back_sig: Signal<u64> = ctx.get_system_back();
         let last_back_seq: Rc<Cell<u64>> = Rc::new(Cell::new(sys_back_sig.get_untracked()));
@@ -952,6 +1095,13 @@ impl EuvRouterOutlet {
         let scene_back: SceneHandle = scene.clone();
         let cache: Rc<RefCell<HashMap<String, EuvCachedPage>>> =
             Rc::new(RefCell::new(HashMap::new()));
+        let lifecycle_ctrl: Rc<RefCell<PageLifecycleController>> = Rc::new(RefCell::new(
+            PageLifecycleController::with_budget(PageBudgetPolicy::new(
+                ROUTER_DEFAULT_MAX_FROZEN_PAGES,
+                ROUTER_MAX_RETAINED_BYTES,
+                ROUTER_MAX_SNAPSHOT_BYTES,
+            )),
+        ));
         let active_key_cell: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let drag_preview_cell: Rc<RefCell<Option<EuvDragPreviewState>>> =
             Rc::new(RefCell::new(None));
@@ -965,6 +1115,7 @@ impl EuvRouterOutlet {
             Rc::clone(&drag_preview_cell);
         let released_drag_route: Rc<RefCell<Option<EuvDragPreviewState>>> =
             Rc::clone(&released_drag_cell);
+        let lifecycle_route: Rc<RefCell<PageLifecycleController>> = Rc::clone(&lifecycle_ctrl);
         let mount_env: EuvOutletMountEnv = EuvOutletMountEnv {
             router: router.clone(),
             fallback: Rc::clone(&fallback),
@@ -973,6 +1124,7 @@ impl EuvRouterOutlet {
             ctx: ctx_spawn,
             scene: scene.clone(),
             host,
+            lifecycle: Rc::clone(&lifecycle_ctrl),
         };
         let mount_env_drag: EuvOutletMountEnv = EuvOutletMountEnv {
             router: router.clone(),
@@ -982,6 +1134,7 @@ impl EuvRouterOutlet {
             ctx: ctx_drag,
             scene: scene_drag.clone(),
             host,
+            lifecycle: lifecycle_ctrl,
         };
         let hub_drag: Option<DynamicUpdateHub> = hub_opt.clone();
         let theme_drag: Option<UiThemeState> = theme_opt.clone();
@@ -1021,28 +1174,32 @@ impl EuvRouterOutlet {
                     );
                 });
             }
-            if let Some(tid) = exit_toast_opt {
+            if double_back_enabled {
                 let scene_toast_safe: SceneHandle = scene.clone();
                 let _: Effect = Effect::new(move || {
                     let safe: SafeAreaInsets = safe_area_sig.get();
-                    scene_toast_safe.with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(n) = tree.get_node_mut(tid) {
-                                n.get_mut_style()
-                                    .get_mut_layout()
-                                    .set_bottom(Some(EXIT_TOAST_BOTTOM_OFFSET + safe.get_bottom()));
-                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(tid, dirty_l | DIRTY_PAINT);
-                            }
-                        },
-                        (),
-                    );
+                    if let Some(tid) = exit_toast_safe.get() {
+                        scene_toast_safe.with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(n) = tree.get_node_mut(tid) {
+                                    n.get_mut_style().get_mut_layout().set_bottom(Some(
+                                        EXIT_TOAST_BOTTOM_OFFSET + safe.get_bottom(),
+                                    ));
+                                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                    tree.mark_dirty(tid, dirty_l | DIRTY_PAINT);
+                                }
+                            },
+                            (),
+                        );
+                    }
                 });
                 let scene_toast_state: SceneHandle = scene.clone();
                 let _: Effect = Effect::new(move || {
                     if app_state_sig.get() != AppState::Active {
                         armed_exit_state.set(None);
-                        if toast_visible_state.replace(false) {
+                        if toast_visible_state.replace(false)
+                            && let Some(tid) = exit_toast_state.get()
+                        {
                             scene_toast_state.with_write(
                                 |tree: &mut SceneTree| {
                                     tree.cancel_subtree_transitions(tid);
@@ -1125,7 +1282,7 @@ impl EuvRouterOutlet {
                                             .set_right(None)
                                             .set_bottom(None)
                                             .set_left(None)
-                                            .set_z_index(1);
+                                            .set_z_index(0);
                                         st.get_mut_paint()
                                             .set_pointer_events(PointerEvents::Auto)
                                             .set_opacity(1.0)
@@ -1319,7 +1476,7 @@ impl EuvRouterOutlet {
                                     .set_transform(Transform2D::new(
                                         clamped_dx, 0.0, 1.0, 1.0, 0.0,
                                     ));
-                                tree.mark_dirty(active_wrapper, DIRTY_PAINT);
+                                tree.mark_dirty(active_wrapper, DIRTY_COMPOSITE);
                             }
                             if let Some(pn) = tree.get_node_mut(adj_wrapper) {
                                 let st: &mut Style = pn.get_mut_style();
@@ -1341,7 +1498,7 @@ impl EuvRouterOutlet {
                                 let mask: u16 = if was_hidden {
                                     layout_dirty | DIRTY_PAINT
                                 } else {
-                                    DIRTY_PAINT
+                                    DIRTY_COMPOSITE
                                 };
                                 tree.mark_dirty(adj_wrapper, mask);
                             }
@@ -1409,7 +1566,7 @@ impl EuvRouterOutlet {
                     if consumed {
                         armed_exit_at_ms.set(None);
                         if toast_visible.replace(false)
-                            && let Some(tid) = exit_toast_opt
+                            && let Some(tid) = exit_toast_back.get()
                         {
                             scene_back.with_write(
                                 |tree: &mut SceneTree| {
@@ -1435,7 +1592,7 @@ impl EuvRouterOutlet {
                         if second_press {
                             armed_exit_at_ms.set(None);
                             if toast_visible.replace(false)
-                                && let Some(tid) = exit_toast_opt
+                                && let Some(tid) = exit_toast_back.get()
                             {
                                 scene_back.with_write(
                                     |tree: &mut SceneTree| {
@@ -1455,7 +1612,14 @@ impl EuvRouterOutlet {
                             armed_exit_at_ms.set(Some(now_ms));
                             let handled_by_os: bool =
                                 dispatch_native_action(NATIVE_ACTION_TOAST, &exit_prompt_text, "");
-                            if !handled_by_os && let Some(tid) = exit_toast_opt {
+                            if !handled_by_os {
+                                let tid: NodeId = Self::ensure_exit_toast(
+                                    &ctx_back,
+                                    host,
+                                    safe_area_sig,
+                                    exit_prompt_text.as_str(),
+                                    &exit_toast_back,
+                                );
                                 toast_visible.set(true);
                                 scene_back.with_write(
                                     |tree: &mut SceneTree| {
@@ -1524,7 +1688,7 @@ impl EuvRouterOutlet {
                     }
                     armed_exit_route.set(None);
                     if toast_visible_route.replace(false)
-                        && let Some(tid) = exit_toast_opt
+                        && let Some(tid) = exit_toast_route.get()
                     {
                         scene.with_write(
                             |tree: &mut SceneTree| {
@@ -1634,82 +1798,97 @@ impl EuvRouterOutlet {
                     if prev_entry.retention == PageRetention::Freeze {
                         prev_entry.scope.freeze();
                     }
-                    let (prev_obs, page_obs): (LifecycleObserverList, LifecycleObserverList) =
-                        scene.with_write(
-                            |tree: &mut SceneTree| {
-                                let cur_slide_w: f32 = if slide_dir.abs() > 0.01 {
-                                    tree.node_screen_bounds(host)
-                                        .map(|rect: Rect| rect.get_width())
-                                        .filter(|w: &f32| *w > 40.0)
-                                        .unwrap_or_else(|| {
-                                            vp_sig.get_untracked().get_width().max(320.0)
-                                        })
-                                } else {
-                                    0.0
-                                };
-                                let (slide_w, start_exit_tx, start_enter_tx, slide_dur): (
-                                    f32,
-                                    f32,
-                                    f32,
-                                    f32,
-                                ) = if slide_dir.abs() > 0.01 {
-                                    if let Some(drag) = active_drag_opt.as_ref()
-                                        && drag.target_path == active_path
-                                        && (drag.direction - slide_dir).abs() < 0.01
-                                    {
-                                        let w_used: f32 = drag.width.max(cur_slide_w);
-                                        let rem: f32 = (1.0
-                                            - (drag.offset_x.abs() / w_used.max(1.0)))
-                                        .clamp(0.15, 1.0);
-                                        let dur: f32 = (ROUTE_COUPLED_SLIDE_SECS * rem)
-                                            .clamp(0.10, ROUTE_COUPLED_SLIDE_SECS);
-                                        (
-                                            cur_slide_w,
-                                            drag.offset_x,
-                                            drag.offset_x + slide_dir * w_used,
-                                            dur,
-                                        )
-                                    } else {
-                                        if let Some(stray) = active_drag_opt.as_ref()
-                                            && stray.target_path != active_path
-                                        {
-                                            let sw: NodeId = stray.target_wrapper;
-                                            tree.cancel_subtree_transitions(sw);
-                                            if let Some(n) = tree.get_node_mut(sw) {
-                                                let st: &mut Style = n.get_mut_style();
-                                                st.get_mut_layout().set_display(Display::None);
-                                                st.get_mut_paint()
-                                                    .set_transform(Transform2D::default());
-                                                tree.mark_dirty(sw, DIRTY_LAYOUT | DIRTY_PAINT);
-                                            }
-                                        }
-                                        (
-                                            cur_slide_w,
-                                            0.0,
-                                            slide_dir * cur_slide_w,
-                                            ROUTE_COUPLED_SLIDE_SECS,
-                                        )
-                                    }
-                                } else {
-                                    (0.0, 0.0, 0.0, ROUTE_COUPLED_SLIDE_SECS)
-                                };
-                                let coupled_exit: NodeTransition = NodeTransition::slide_fade(
-                                    prev_entry.wrapper,
-                                    Point::new(start_exit_tx, 0.0),
-                                    Point::new(-slide_dir * slide_w, 0.0),
-                                    1.0,
-                                    1.0,
-                                    slide_dur,
-                                    true,
-                                )
-                                .with_easing(Easing::EaseOutCubic);
-                                let leaving_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = if prev_entry
-                                    .retention
-                                    == PageRetention::Freeze
+                    let EuvFusedSwapState {
+                        prev_obs,
+                        page_obs,
+                        prev_scroll,
+                    } = scene.with_write(
+                        |tree: &mut SceneTree| {
+                            let has_trans: bool = tree.has_active_transitions();
+                            let prev_off: Point = tree
+                                .get_node(prev_entry.wrapper)
+                                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                                .unwrap_or_default();
+                            let cur_slide_w: f32 = if slide_dir.abs() > 0.01 {
+                                tree.node_screen_bounds(host)
+                                    .map(|rect: Rect| rect.get_width())
+                                    .filter(|w: &f32| *w > 40.0)
+                                    .unwrap_or_else(|| {
+                                        vp_sig.get_untracked().get_width().max(320.0)
+                                    })
+                            } else {
+                                0.0
+                            };
+                            let (slide_w, start_exit_tx, start_enter_tx, slide_dur): (
+                                f32,
+                                f32,
+                                f32,
+                                f32,
+                            ) = if slide_dir.abs() > 0.01 {
+                                if let Some(drag) = active_drag_opt.as_ref()
+                                    && drag.target_path == active_path
+                                    && (drag.direction - slide_dir).abs() < 0.01
                                 {
+                                    let w_used: f32 = drag.width.max(cur_slide_w);
+                                    let rem: f32 = (1.0 - (drag.offset_x.abs() / w_used.max(1.0)))
+                                        .clamp(0.15, 1.0);
+                                    let dur: f32 = (ROUTE_COUPLED_SLIDE_SECS * rem)
+                                        .clamp(0.10, ROUTE_COUPLED_SLIDE_SECS);
+                                    (
+                                        cur_slide_w,
+                                        drag.offset_x,
+                                        drag.offset_x + slide_dir * w_used,
+                                        dur,
+                                    )
+                                } else {
+                                    if let Some(stray) = active_drag_opt.as_ref()
+                                        && stray.target_path != active_path
+                                    {
+                                        let sw: NodeId = stray.target_wrapper;
+                                        if has_trans {
+                                            tree.cancel_subtree_transitions(sw);
+                                        }
+                                        if let Some(n) = tree.get_node_mut(sw) {
+                                            let st: &mut Style = n.get_mut_style();
+                                            st.get_mut_layout()
+                                                .set_display(Display::None)
+                                                .set_z_index(0);
+                                            st.get_mut_paint()
+                                                .set_transform(Transform2D::default());
+                                            tree.mark_dirty(sw, DIRTY_LAYOUT | DIRTY_PAINT);
+                                        }
+                                    }
+                                    (
+                                        cur_slide_w,
+                                        0.0,
+                                        slide_dir * cur_slide_w,
+                                        ROUTE_COUPLED_SLIDE_SECS,
+                                    )
+                                }
+                            } else {
+                                (0.0, 0.0, 0.0, ROUTE_COUPLED_SLIDE_SECS)
+                            };
+                            let coupled_exit: NodeTransition = NodeTransition::slide_fade(
+                                prev_entry.wrapper,
+                                Point::new(start_exit_tx, 0.0),
+                                Point::new(-slide_dir * slide_w, 0.0),
+                                1.0,
+                                1.0,
+                                slide_dur,
+                                true,
+                            )
+                            .with_easing(Easing::EaseOutCubic);
+                            let leaving_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
+                                if prev_entry.retention == PageRetention::Freeze {
                                     let obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
-                                        tree.collect_subtree_lifecycles(prev_entry.wrapper);
-                                    tree.cancel_subtree_transitions(prev_entry.wrapper);
+                                        if prev_entry.has_lifecycle {
+                                            tree.collect_subtree_lifecycles(prev_entry.wrapper)
+                                        } else {
+                                            Vec::new()
+                                        };
+                                    if has_trans {
+                                        tree.cancel_subtree_transitions(prev_entry.wrapper);
+                                    }
                                     if let Some(n) = tree.get_node_mut(prev_entry.wrapper) {
                                         let st: &mut Style = n.get_mut_style();
                                         st.get_mut_layout()
@@ -1725,7 +1904,9 @@ impl EuvRouterOutlet {
                                     tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
                                     obs
                                 } else {
-                                    tree.cancel_subtree_transitions(prev_entry.wrapper);
+                                    if has_trans {
+                                        tree.cancel_subtree_transitions(prev_entry.wrapper);
+                                    }
                                     if let Some(n) = tree.get_node_mut(prev_entry.wrapper) {
                                         let st: &mut Style = n.get_mut_style();
                                         st.get_mut_layout()
@@ -1743,50 +1924,81 @@ impl EuvRouterOutlet {
                                     tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
                                     Vec::new()
                                 };
+                            if has_trans {
                                 tree.cancel_subtree_transitions(hit.wrapper);
-                                if let Some(n) = tree.get_node_mut(hit.wrapper) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout()
-                                        .set_display(Display::Flex)
-                                        .set_position(Position::Relative)
-                                        .set_top(None)
-                                        .set_right(None)
-                                        .set_bottom(None)
-                                        .set_left(None)
-                                        .set_z_index(1);
-                                    st.get_mut_paint()
-                                        .set_pointer_events(PointerEvents::Auto)
-                                        .set_opacity(1.0)
-                                        .set_transform(Transform2D::default());
-                                }
-                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(hit.wrapper, dirty_l | DIRTY_PAINT);
-                                if theme_changed
-                                    && let (Some(old_t), Some(new_t)) = (prev_tok_opt, cur_tokens)
-                                {
-                                    remap_subtree_theme_in_place(tree, hit.wrapper, old_t, new_t);
-                                }
-                                let tr: NodeTransition = if slide_dir.abs() > 0.01 {
-                                    NodeTransition::slide_fade(
-                                        hit.wrapper,
-                                        Point::new(start_enter_tx, 0.0),
-                                        Point::new(0.0, 0.0),
-                                        1.0,
-                                        1.0,
-                                        slide_dur,
-                                        false,
-                                    )
-                                    .with_easing(Easing::EaseOutCubic)
+                            }
+                            if let Some(n) = tree.get_node_mut(hit.wrapper) {
+                                let st: &mut Style = n.get_mut_style();
+                                st.get_mut_layout()
+                                    .set_display(Display::Flex)
+                                    .set_position(Position::Relative)
+                                    .set_top(None)
+                                    .set_right(None)
+                                    .set_bottom(None)
+                                    .set_left(None)
+                                    .set_z_index(0);
+                                st.get_mut_paint()
+                                    .set_pointer_events(PointerEvents::Auto)
+                                    .set_opacity(1.0)
+                                    .set_transform(Transform2D::default());
+                            }
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(hit.wrapper, dirty_l | DIRTY_PAINT);
+                            if theme_changed
+                                && let (Some(old_t), Some(new_t)) = (prev_tok_opt, cur_tokens)
+                            {
+                                remap_subtree_theme_in_place(tree, hit.wrapper, old_t, new_t);
+                            }
+                            let tr: NodeTransition = if slide_dir.abs() > 0.01 {
+                                NodeTransition::slide_fade(
+                                    hit.wrapper,
+                                    Point::new(start_enter_tx, 0.0),
+                                    Point::new(0.0, 0.0),
+                                    1.0,
+                                    1.0,
+                                    slide_dur,
+                                    false,
+                                )
+                                .with_easing(Easing::EaseOutCubic)
+                            } else {
+                                NodeTransition::route_enter(hit.wrapper)
+                            };
+                            tree.start_transition(tr);
+                            let entering_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
+                                if hit.has_lifecycle {
+                                    tree.collect_subtree_lifecycles(hit.page_node)
                                 } else {
-                                    NodeTransition::route_enter(hit.wrapper)
+                                    Vec::new()
                                 };
-                                tree.start_transition(tr);
-                                let entering_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
-                                    tree.collect_subtree_lifecycles(hit.page_node);
-                                (leaving_obs, entering_obs)
-                            },
-                            (Vec::new(), Vec::new()),
+                            EuvFusedSwapState {
+                                prev_obs: leaving_obs,
+                                page_obs: entering_obs,
+                                prev_scroll: prev_off,
+                            }
+                        },
+                        EuvFusedSwapState::default(),
+                    );
+                    if prev_entry.retention == PageRetention::Freeze
+                        && prev_entry.page_id != 0
+                        && let Ok(mut ctrl) = lifecycle_route.try_borrow_mut()
+                    {
+                        let snap: PageSnapshot = PageSnapshot::capture(
+                            prev_path_opt.clone().unwrap_or_default(),
+                            1,
+                            prev_scroll,
+                            None,
+                            String::new(),
+                            (false, false),
+                            1,
                         );
+                        let _: Vec<u64> = ctrl.freeze_page(prev_entry.page_id, Some(snap));
+                    }
+                    if hit.page_id != 0
+                        && let Ok(mut ctrl) = lifecycle_route.try_borrow_mut()
+                    {
+                        let _: Option<(PageGenerationToken, Option<PageSnapshot>, bool)> =
+                            ctrl.resume_page(hit.page_id, 1);
+                    }
                     if !prev_obs.is_empty() {
                         dispatch_lifecycle_freeze(&prev_obs);
                     }
@@ -1806,6 +2018,13 @@ impl EuvRouterOutlet {
                         entry.phase = LifecyclePhase::Active;
                         entry.activations = entry.activations.saturating_add(1);
                     }
+                    Self::enforce_frozen_lru_budget(
+                        &lifecycle_route,
+                        &cache,
+                        &scene,
+                        host,
+                        active_path.as_str(),
+                    );
                     if !page_obs.is_empty() {
                         dispatch_lifecycle_activate(&page_obs);
                     }
@@ -1879,10 +2098,40 @@ impl EuvRouterOutlet {
                     .with_easing(Easing::EaseOutCubic);
                     match prev_entry.retention {
                         PageRetention::Destroy => {
+                            if prev_entry.page_id != 0
+                                && let Ok(mut ctrl) = lifecycle_route.try_borrow_mut()
+                            {
+                                let _: Vec<PageGenerationToken> =
+                                    ctrl.destroy_page(prev_entry.page_id);
+                            }
                             scene.remove_and_dispose_child(host, prev_entry.wrapper);
                             prev_entry.scope.dispose();
                         }
                         PageRetention::Freeze => {
+                            if prev_entry.page_id != 0
+                                && let Ok(mut ctrl) = lifecycle_route.try_borrow_mut()
+                            {
+                                let scroll_off: Point = scene.with_read(
+                                    |tree: &SceneTree| {
+                                        tree.get_node(prev_entry.wrapper)
+                                            .map(|n: &SceneNode| {
+                                                n.get_layout_box().get_scroll_offset()
+                                            })
+                                            .unwrap_or_default()
+                                    },
+                                    Point::default(),
+                                );
+                                let snap: PageSnapshot = PageSnapshot::capture(
+                                    prev_path_opt.clone().unwrap_or_default(),
+                                    1,
+                                    scroll_off,
+                                    None,
+                                    String::new(),
+                                    (false, false),
+                                    1,
+                                );
+                                let _: Vec<u64> = ctrl.freeze_page(prev_entry.page_id, Some(snap));
+                            }
                             prev_entry.scope.freeze();
                             scene.freeze_subtree_animated(prev_entry.wrapper, coupled_exit);
                         }
@@ -1931,7 +2180,7 @@ impl EuvRouterOutlet {
                                         .set_right(None)
                                         .set_bottom(None)
                                         .set_left(None)
-                                        .set_z_index(1);
+                                        .set_z_index(0);
                                     st.get_mut_paint()
                                         .set_pointer_events(PointerEvents::Auto)
                                         .set_opacity(1.0)
@@ -1961,7 +2210,11 @@ impl EuvRouterOutlet {
                                     NodeTransition::route_enter(hit.wrapper)
                                 };
                                 tree.start_transition(tr);
-                                tree.collect_subtree_lifecycles(hit.page_node)
+                                if hit.has_lifecycle {
+                                    tree.collect_subtree_lifecycles(hit.page_node)
+                                } else {
+                                    Vec::new()
+                                }
                             } else {
                                 Vec::new()
                             }
@@ -1987,6 +2240,12 @@ impl EuvRouterOutlet {
                         }
                     }
                     if route_changed {
+                        if hit.page_id != 0
+                            && let Ok(mut ctrl) = lifecycle_route.try_borrow_mut()
+                        {
+                            let _: Option<(PageGenerationToken, Option<PageSnapshot>, bool)> =
+                                ctrl.resume_page(hit.page_id, 1);
+                        }
                         if !page_obs.is_empty() {
                             dispatch_lifecycle_activate(&page_obs);
                         }
@@ -1994,6 +2253,11 @@ impl EuvRouterOutlet {
                     }
                 } else {
                     if let Some(stale) = cached_hit {
+                        if stale.page_id != 0
+                            && let Ok(mut ctrl) = lifecycle_route.try_borrow_mut()
+                        {
+                            let _: Vec<PageGenerationToken> = ctrl.destroy_page(stale.page_id);
+                        }
                         if let Ok(mut map) = cache.try_borrow_mut() {
                             let _: Option<EuvCachedPage> = map.remove(&active_path);
                         }
@@ -2013,10 +2277,13 @@ impl EuvRouterOutlet {
                     );
                     let wrapper: NodeId = mounted.wrapper;
                     let page_node: NodeId = mounted.page_node;
+                    let has_lc: bool = mounted.has_lifecycle;
                     if let Ok(mut map) = cache.try_borrow_mut() {
                         let _: Option<EuvCachedPage> = map.insert(active_path.clone(), mounted);
                     }
-                    scene.activate_subtree(page_node);
+                    if has_lc {
+                        scene.activate_subtree(page_node);
+                    }
                     mount_env.ctx.emit_subtree_appear(wrapper);
                     let is_initial: bool = active_key_cell
                         .try_borrow()
@@ -2040,6 +2307,15 @@ impl EuvRouterOutlet {
                         };
                         scene.start_transition(tr);
                     }
+                }
+                if route_changed {
+                    Self::enforce_frozen_lru_budget(
+                        &lifecycle_route,
+                        &cache,
+                        &scene,
+                        host,
+                        active_path.as_str(),
+                    );
                 }
                 if let Ok(mut active_slot) = active_key_cell.try_borrow_mut() {
                     *active_slot = Some(active_path);

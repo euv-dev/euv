@@ -471,13 +471,12 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
         if excluded.contains(&nid) {
             continue;
         }
-        let children: Vec<NodeId> = match tree.get_node(nid) {
-            Some(node) if node.get_alive() => node.get_children().clone(),
-            _ => continue,
-        };
-        stack.extend(children);
         let mut paint_dirty: bool = false;
         if let Some(node) = tree.get_node_mut(nid) {
+            if !node.get_alive() {
+                continue;
+            }
+            stack.extend_from_slice(node.get_children().as_slice());
             let mut st: Style = node.get_style();
             let mut changed: bool = false;
             if let Some(bg) = st.get_paint().background_color()

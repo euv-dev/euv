@@ -28,7 +28,37 @@ pub struct EuvRouteDef {
     /// Page builder invoked lazily when this route first becomes active.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) builder: EuvRouteBuilder,
+    pub(crate) builder: Rc<dyn Fn(&EuvRouteMatch) -> NodeId>,
+}
+
+/// Shared lazy page builder wrapper avoiding verbose closure type signatures across router APIs.
+#[derive(Clone, CustomDebug)]
+pub struct EuvRouteBuilderFn {
+    /// Underlying shared route page factory closure.
+    #[debug(skip)]
+    pub(crate) func: Rc<dyn Fn(&EuvRouteMatch) -> NodeId>,
+}
+
+/// Resolved route lookup result pairing matched metadata, optional builder, and optional retention override.
+#[derive(Clone, CustomDebug)]
+pub struct EuvResolvedRoute {
+    /// Matched path, pattern, dynamic params, and query map.
+    pub(crate) matched: EuvRouteMatch,
+    /// Optional matched page builder wrapper.
+    pub(crate) builder: Option<EuvRouteBuilderFn>,
+    /// Optional explicit retention override.
+    pub(crate) retention: Option<PageRetention>,
+}
+
+/// Lifecycle observer vectors and departed scroll offset collected during a fused router swap.
+#[derive(Default)]
+pub(crate) struct EuvFusedSwapState {
+    /// Leaving page lifecycle observers to freeze outside the scene write lock.
+    pub(crate) prev_obs: Vec<(NodeId, Rc<dyn Lifecycle>)>,
+    /// Entering page lifecycle observers to resume or activate outside the scene write lock.
+    pub(crate) page_obs: Vec<(NodeId, Rc<dyn Lifecycle>)>,
+    /// Scroll offset captured from the leaving page wrapper before hiding it.
+    pub(crate) prev_scroll: Point,
 }
 
 /// Snapshot describing a cached route's retention policy and live `LifecyclePhase`.
@@ -68,6 +98,10 @@ pub(crate) struct EuvCachedPage {
     pub(crate) dynamic_rev: u64,
     /// Cumulative activation counter.
     pub(crate) activations: u32,
+    /// Monotonic `PageLifecycleController` page identifier for deterministic LRU budget eviction.
+    pub(crate) page_id: u64,
+    /// True when the mounted page subtree contains at least one `Lifecycle` observer node.
+    pub(crate) has_lifecycle: bool,
 }
 
 /// Internal snapshot of an active or just-released interactive horizontal page drag preview.
@@ -91,7 +125,7 @@ pub(crate) struct EuvOutletMountEnv {
     /// Bound router handle.
     pub(crate) router: EuvRouter,
     /// Fallback route builder.
-    pub(crate) fallback: EuvRouteBuilder,
+    pub(crate) fallback: Rc<dyn Fn(&EuvRouteMatch) -> NodeId>,
     /// Optional dynamic OTA update hub.
     pub(crate) hub_opt: Option<DynamicUpdateHub>,
     /// Default retention policy when unspecified by route or component.
@@ -102,6 +136,8 @@ pub(crate) struct EuvOutletMountEnv {
     pub(crate) scene: SceneHandle,
     /// Outlet host node handle.
     pub(crate) host: NodeId,
+    /// Shared page lifecycle controller enforcing bounded cold-page LRU eviction.
+    pub(crate) lifecycle: Rc<RefCell<PageLifecycleController>>,
 }
 
 /// Internal mutable history stack shared across cloned `EuvRouter` handles.
@@ -159,7 +195,7 @@ pub struct EuvRouterOutlet {
     /// Fallback page builder invoked when no registered route matches.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) fallback: EuvRouteBuilder,
+    pub(crate) fallback: Rc<dyn Fn(&EuvRouteMatch) -> NodeId>,
     /// Optional reactive theme state enabling in-place theme updates without page teardown or scroll loss.
     #[debug(skip)]
     #[get(skip)]

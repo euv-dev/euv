@@ -1,5 +1,88 @@
 use super::*;
 
+/// Compact 2-byte theme key helpers resolving directly into `THEME_TOKENS_LUT`.
+impl ThemeKey {
+    /// Constructs a 2-byte `ThemeKey` from `scheme` and `mode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `DesignScheme` - Target design language.
+    /// - `ThemeMode` - Light or Dark appearance.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Compact 2-byte theme key.
+    #[inline(always)]
+    #[must_use]
+    pub const fn new(scheme: DesignScheme, mode: ThemeMode) -> Self {
+        Self { scheme, mode }
+    }
+
+    /// Extracts a 2-byte `ThemeKey` from an existing `ThemeTokens` bundle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ThemeTokens` - Source theme tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Matching 2-byte theme key.
+    #[inline(always)]
+    #[must_use]
+    pub const fn from_tokens(tokens: &ThemeTokens) -> Self {
+        Self {
+            scheme: tokens.scheme,
+            mode: tokens.mode,
+        }
+    }
+
+    /// Returns the canonical `0..34` index into `THEME_TOKENS_LUT`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Compact 2-byte theme key.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Lookup table slot index in `0..34`.
+    #[inline(always)]
+    #[must_use]
+    pub const fn lut_index(self) -> usize {
+        let Self { scheme, mode } = self;
+        (ThemeTokens::scheme_index(scheme) << 1) | ThemeTokens::mode_index(mode)
+    }
+
+    /// Resolves a zero-copy `'static` reference into `THEME_TOKENS_LUT` in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Compact 2-byte theme key.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static ThemeTokens` - Borrowed static token bundle.
+    #[inline(always)]
+    #[must_use]
+    pub fn resolve_static(self) -> &'static ThemeTokens {
+        ThemeTokens::resolve_static(self)
+    }
+
+    /// Copies the matching `ThemeTokens` bundle from `THEME_TOKENS_LUT` in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Compact 2-byte theme key.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeTokens` - Compiled token bundle.
+    #[inline(always)]
+    #[must_use]
+    pub fn resolve(self) -> ThemeTokens {
+        *ThemeTokens::resolve_static(self)
+    }
+}
+
 /// Default theme tokens resolving from the active compile-time feature scheme in Light mode.
 impl Default for ThemeTokens {
     /// Creates default `ThemeTokens`.
@@ -433,7 +516,7 @@ impl ThemeTokens {
         lut
     }
 
-    /// Resolves complete `ThemeTokens` for any `(DesignScheme, ThemeMode)` pair via O(1) compile-time LUT lookup.
+    /// Builds one complete `ThemeTokens` entry from compile-time palette and geometry LUTs.
     ///
     /// # Arguments
     ///
@@ -442,10 +525,8 @@ impl ThemeTokens {
     ///
     /// # Returns
     ///
-    /// - `Self` - Compiled zero-allocation token bundle.
-    #[inline(always)]
-    #[must_use]
-    pub fn resolve(scheme: DesignScheme, mode: ThemeMode) -> Self {
+    /// - `Self` - Resolved token bundle.
+    fn build_tokens(scheme: DesignScheme, mode: ThemeMode) -> Self {
         let scheme_idx: usize = Self::scheme_index(scheme);
         let dark_idx: usize = Self::mode_index(mode);
         let palette: ThemePalette = THEME_PALETTE_LUT[(scheme_idx << 1) | dark_idx];
@@ -498,6 +579,68 @@ impl ThemeTokens {
             palette,
             geometry,
         }
+    }
+
+    /// Populates all 34 `(DesignScheme, ThemeMode)` complete `ThemeTokens` entries into the static lookup table.
+    ///
+    /// # Returns
+    ///
+    /// - `[Self; 34]` - Static tokens LUT indexed by `(scheme_idx << 1) | dark_idx`.
+    pub(crate) fn build_tokens_lut() -> [Self; 34] {
+        let schemes: [DesignScheme; 17] = DesignScheme::all();
+        let placeholder: Self = Self::build_tokens(DesignScheme::Shadcn, ThemeMode::Light);
+        let mut lut: [Self; 34] = [placeholder; 34];
+        for (idx, scheme) in schemes.into_iter().enumerate() {
+            lut[idx << 1] = Self::build_tokens(scheme, ThemeMode::Light);
+            lut[(idx << 1) | 1] = Self::build_tokens(scheme, ThemeMode::Dark);
+        }
+        lut
+    }
+
+    /// Resolves a zero-copy `'static` reference to the `ThemeTokens` entry for `key` in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeKey` - Compact 2-byte `(DesignScheme, ThemeMode)` lookup key.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static Self` - Static reference into `THEME_TOKENS_LUT`.
+    #[inline(always)]
+    #[must_use]
+    pub fn resolve_static(key: ThemeKey) -> &'static Self {
+        &THEME_TOKENS_LUT.get_or_init(Self::build_tokens_lut)[key.lut_index()]
+    }
+
+    /// Returns the compact 2-byte `ThemeKey` identifying this token bundle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active theme tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeKey` - Compact 2-byte `(scheme, mode)` key.
+    #[inline(always)]
+    #[must_use]
+    pub const fn key(&self) -> ThemeKey {
+        ThemeKey::from_tokens(self)
+    }
+
+    /// Resolves complete `ThemeTokens` for any `(DesignScheme, ThemeMode)` pair via O(1) static LUT lookup.
+    ///
+    /// # Arguments
+    ///
+    /// - `DesignScheme` - Target design language.
+    /// - `ThemeMode` - Light or Dark appearance.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Compiled zero-allocation token bundle.
+    #[inline(always)]
+    #[must_use]
+    pub fn resolve(scheme: DesignScheme, mode: ThemeMode) -> Self {
+        *Self::resolve_static(ThemeKey::new(scheme, mode))
     }
 
     /// Returns a standard card surface `Style` honoring the active scheme and theme.
