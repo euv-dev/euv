@@ -49,6 +49,9 @@ pub const MAX_REFRESH_RATE_HZ: f32 = 1000.0;
 /// Fallback display refresh rate in Hertz when the OS reports unknown.
 pub const FALLBACK_REFRESH_RATE_HZ: f32 = 60.0;
 
+/// Default high-refresh initialization rate in Hertz for GPU-capable platforms prior to live display query.
+pub const HIGH_REFRESH_DEFAULT_HZ: f32 = 120.0;
+
 /// Minimum preferred ProMotion active refresh floor in Hertz on 120Hz+ displays.
 pub const PRO_MOTION_MIN_ACTIVE_HZ: f32 = 80.0;
 

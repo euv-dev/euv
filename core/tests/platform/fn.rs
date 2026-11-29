@@ -188,24 +188,17 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
         3200,
         RenderConfig::software(),
     );
-    assert_eq!(renderer.get_software().get_framebuffer().get_width(), 1440);
-    assert_eq!(renderer.get_software().get_framebuffer().get_height(), 3200);
     assert_eq!(
-        renderer
-            .get_hybrid()
-            .get_software()
-            .get_framebuffer()
-            .get_width(),
-        1
+        renderer.software().unwrap().get_framebuffer().get_width(),
+        1440
     );
     assert_eq!(
-        renderer
-            .get_hybrid()
-            .get_software()
-            .get_framebuffer()
-            .get_height(),
-        1
+        renderer.software().unwrap().get_framebuffer().get_height(),
+        3200
     );
+    assert!(renderer.hybrid().is_none());
+    assert!(renderer.hardware().is_none());
+    assert!(!renderer.has_fallback_software());
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let child: NodeId = tree.create_node(
@@ -219,6 +212,8 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
     let mut engine: LayoutEngine = LayoutEngine::default();
     let lstats: LayoutStats = engine.compute(&mut tree, Size::new(360.0, 640.0));
     renderer.switch_mode(PlatformKind::Android, caps, RenderMode::Hybrid);
+    assert!(renderer.hybrid().is_some());
+    assert!(renderer.hardware().is_none());
     let stats: FrameStats = renderer
         .render_frame(
             &tree,
@@ -232,7 +227,8 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
     assert!(stats.get_pixels_shaded() > 0);
     assert_eq!(
         renderer
-            .get_hybrid()
+            .hybrid()
+            .unwrap()
             .get_software()
             .get_framebuffer()
             .get_width(),
@@ -240,7 +236,8 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
     );
     assert_eq!(
         renderer
-            .get_hybrid()
+            .hybrid()
+            .unwrap()
             .get_software()
             .get_framebuffer()
             .get_height(),
@@ -426,7 +423,7 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
     let mut policy: FallbackPolicyEngine = FallbackPolicyEngine::with_display_hz(360.0, baseline);
     assert!((policy.get_active_cadence_hz() - 360.0).abs() < 0.01);
     let mut stepped_hz: Option<f32> = None;
-    for i in 0..6u64 {
+    for i in 0..u64::from(FALLBACK_DEFAULT_OVERRUN_STREAK) + 2 {
         if let FallbackAction::AdjustPresentCadence { target_hz } =
             policy.record_frame_duration_ms(4.5, 100 + i * 5)
         {

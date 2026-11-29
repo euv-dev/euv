@@ -24,6 +24,20 @@ impl Framebuffer {
         }
     }
 
+    /// Returns the number of allocated RGBA8 pixel bytes currently resident in this framebuffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Framebuffer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Resident RGBA8 pixel byte count (`0` when unallocated).
+    #[must_use]
+    pub fn allocated_bytes(&self) -> usize {
+        self.get_pixels().len()
+    }
+
     /// Resizes the framebuffer only when dimensions changed, avoiding per-frame reallocation.
     ///
     /// # Arguments

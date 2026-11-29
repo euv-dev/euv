@@ -48,6 +48,22 @@ pub enum FallbackTrigger {
     AllocationFailed,
 }
 
+/// Strictly non-degrading 4-step fallback ladder state tracked by `FallbackPolicyEngine`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum FallbackLadderStep {
+    /// Normal full-cadence GPU direct-draw execution with full prefetch and cache retention.
+    #[default]
+    Normal,
+    /// Tier 1: Speculative route prefetch cancelled and cold/offscreen caches trimmed.
+    Tier1CacheAndPrefetchTrim,
+    /// Tier 2: Presentation cadence stepped down along display-compatible tiers with hysteresis.
+    Tier2CadenceStepDown,
+    /// Tier 3: Isolated missing GPU effect layer rasterized through CPU reference with exact fidelity.
+    Tier3IsolatedCpuEffect,
+    /// Tier 4: Full-frame CPU software reference backend active after GPU init/device-loss or unisolatable effect.
+    Tier4FullCpuReference,
+}
+
 /// Strictly non-degrading action produced by `FallbackPolicyEngine` (never modifies shadows, blur, AA, clipping, or resolution).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FallbackAction {

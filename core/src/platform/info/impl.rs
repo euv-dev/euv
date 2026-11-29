@@ -111,6 +111,35 @@ impl PlatformKind {
         }
     }
 
+    /// Returns the initial display refresh rate heuristic in Hertz before live OS display polling completes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Initial display refresh rate in Hertz clamped to `MIN_REFRESH_RATE_HZ..=MAX_REFRESH_RATE_HZ`.
+    #[must_use]
+    pub const fn default_refresh_rate_hz(&self) -> f32 {
+        match *self {
+            Self::MacOs
+            | Self::Ios
+            | Self::IpadOs
+            | Self::Android
+            | Self::Windows
+            | Self::Linux
+            | Self::HarmonyOs
+            | Self::Web => HIGH_REFRESH_DEFAULT_HZ,
+            Self::Wearable
+            | Self::MiniApp
+            | Self::QuickApp
+            | Self::Terminal
+            | Self::TerminalCli
+            | Self::Headless => FALLBACK_REFRESH_RATE_HZ,
+        }
+    }
+
     /// Returns true for mobile or tablet touch-first platforms (`Android`, `Ios`, `IpadOs`, `HarmonyOs`).
     ///
     /// # Arguments

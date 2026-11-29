@@ -86,15 +86,15 @@ impl Default for FallbackPolicyConfig {
     }
 }
 
-/// Default fallback policy engine bound to a 60 Hz display baseline.
+/// Default fallback policy engine bound to `HIGH_REFRESH_DEFAULT_HZ` until synchronized with live OS display Hz.
 impl Default for FallbackPolicyEngine {
-    /// Creates a fallback policy engine initialized for 60 Hz with full cache retention.
+    /// Creates a fallback policy engine initialized for high-refresh displays with full cache retention.
     ///
     /// # Returns
     ///
     /// - `Self` - Initialized fallback policy engine.
     fn default() -> Self {
-        Self::with_display_hz(60.0, RenderSemanticsContract::default())
+        Self::with_display_hz(HIGH_REFRESH_DEFAULT_HZ, RenderSemanticsContract::default())
     }
 }
 
@@ -115,7 +115,7 @@ impl FallbackPolicyEngine {
         let clamped_hz: f32 = if display_refresh_hz.is_finite() {
             display_refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
         } else {
-            FALLBACK_REFRESH_RATE_HZ
+            HIGH_REFRESH_DEFAULT_HZ
         };
         Self {
             config: FallbackPolicyConfig::default(),
@@ -130,6 +130,7 @@ impl FallbackPolicyEngine {
             gpu_recovery_attempts: 0,
             cpu_reference_forced: false,
             last_action: FallbackAction::None,
+            active_ladder_step: FallbackLadderStep::Normal,
             total_cadence_steps: 0,
             total_cache_trims: 0,
             total_cpu_fallbacks: 0,
@@ -144,7 +145,7 @@ impl FallbackPolicyEngine {
     /// - `&Self` - Mutable fallback engine.
     /// - `f32` - New display refresh rate in Hertz.
     pub fn update_display_refresh_hz(&mut self, display_refresh_hz: f32) {
-        if !display_refresh_hz.is_finite() || display_refresh_hz < 24.0 {
+        if !display_refresh_hz.is_finite() || display_refresh_hz < MIN_REFRESH_RATE_HZ {
             return;
         }
         let clamped: f32 = display_refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
@@ -154,6 +155,16 @@ impl FallbackPolicyEngine {
         {
             self.set_active_cadence_hz(clamped);
         }
+    }
+
+    /// Returns the ordered 9-tier display-compatible cadence ladder (`[480..30]` Hz).
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 9]` - Supported presentation cadence tiers from highest to lowest.
+    #[must_use]
+    pub const fn cadence_tiers_hz() -> [f32; 9] {
+        FALLBACK_CADENCE_TIERS_HZ
     }
 
     /// Returns the next lower display-compatible cadence tier strictly below `current_hz`.
@@ -211,7 +222,7 @@ impl FallbackPolicyEngine {
     ///
     /// - `FallbackAction` - Strictly non-degrading action (`None`, `TrimPrefetchAndColdCache`, or `AdjustPresentCadence`).
     pub fn record_frame_duration_ms(&mut self, frame_ms: f32, now_ms: u64) -> FallbackAction {
-        let active_hz: f32 = self.get_active_cadence_hz().max(24.0);
+        let active_hz: f32 = self.get_active_cadence_hz().max(MIN_REFRESH_RATE_HZ);
         let budget_ms: f32 = 1000.0 / active_hz;
         let cfg: FallbackPolicyConfig = self.get_config();
         let dwell_elapsed: bool = !self.get_has_cadence_changed()
@@ -228,6 +239,9 @@ impl FallbackPolicyEngine {
                 );
                 let trims: u64 = self.get_total_cache_trims().saturating_add(1);
                 self.set_total_cache_trims(trims);
+                if self.get_active_ladder_step() < FallbackLadderStep::Tier1CacheAndPrefetchTrim {
+                    self.set_active_ladder_step(FallbackLadderStep::Tier1CacheAndPrefetchTrim);
+                }
                 let action: FallbackAction = FallbackAction::TrimPrefetchAndColdCache {
                     retain_ratio: self.get_cache_retain_ratio(),
                 };
@@ -246,6 +260,9 @@ impl FallbackPolicyEngine {
                 self.set_under_budget_streak(0);
                 let steps: u64 = self.get_total_cadence_steps().saturating_add(1);
                 self.set_total_cadence_steps(steps);
+                if self.get_active_ladder_step() < FallbackLadderStep::Tier2CadenceStepDown {
+                    self.set_active_ladder_step(FallbackLadderStep::Tier2CadenceStepDown);
+                }
                 let action: FallbackAction = FallbackAction::AdjustPresentCadence {
                     target_hz: lower_hz,
                 };
@@ -268,6 +285,16 @@ impl FallbackPolicyEngine {
                     self.set_under_budget_streak(0);
                     let steps: u64 = self.get_total_cadence_steps().saturating_add(1);
                     self.set_total_cadence_steps(steps);
+                    if !self.get_cpu_reference_forced()
+                        && higher_hz >= self.get_display_refresh_hz() - 0.5
+                    {
+                        let next_step: FallbackLadderStep = if self.get_prefetch_enabled() {
+                            FallbackLadderStep::Normal
+                        } else {
+                            FallbackLadderStep::Tier1CacheAndPrefetchTrim
+                        };
+                        self.set_active_ladder_step(next_step);
+                    }
                     let action: FallbackAction = FallbackAction::AdjustPresentCadence {
                         target_hz: higher_hz,
                     };
@@ -283,6 +310,9 @@ impl FallbackPolicyEngine {
             if next_under >= cfg.get_recovery_streak_threshold() && !self.get_prefetch_enabled() {
                 self.set_prefetch_enabled(true);
                 self.set_cache_retain_ratio(1.0);
+                if !self.get_cpu_reference_forced() {
+                    self.set_active_ladder_step(FallbackLadderStep::Normal);
+                }
             }
         }
         self.set_last_action(FallbackAction::None);
@@ -305,6 +335,11 @@ impl FallbackPolicyEngine {
             FallbackTrigger::MemoryPressure(MemoryPressure::Normal) => {
                 self.set_prefetch_enabled(true);
                 self.set_cache_retain_ratio(1.0);
+                if !self.get_cpu_reference_forced()
+                    && self.get_active_cadence_hz() >= self.get_display_refresh_hz() - 0.5
+                {
+                    self.set_active_ladder_step(FallbackLadderStep::Normal);
+                }
                 FallbackAction::None
             }
             FallbackTrigger::MemoryPressure(MemoryPressure::Warning)
@@ -315,6 +350,9 @@ impl FallbackPolicyEngine {
                     .min(FALLBACK_MODERATE_RETAIN_RATIO);
                 self.set_cache_retain_ratio(next_ratio);
                 self.set_total_cache_trims(self.get_total_cache_trims().saturating_add(1));
+                if self.get_active_ladder_step() < FallbackLadderStep::Tier1CacheAndPrefetchTrim {
+                    self.set_active_ladder_step(FallbackLadderStep::Tier1CacheAndPrefetchTrim);
+                }
                 FallbackAction::TrimPrefetchAndColdCache {
                     retain_ratio: next_ratio,
                 }
@@ -323,12 +361,15 @@ impl FallbackPolicyEngine {
                 self.set_prefetch_enabled(false);
                 self.set_cache_retain_ratio(FALLBACK_CRITICAL_RETAIN_RATIO);
                 self.set_total_cache_trims(self.get_total_cache_trims().saturating_add(1));
+                if self.get_active_ladder_step() < FallbackLadderStep::Tier1CacheAndPrefetchTrim {
+                    self.set_active_ladder_step(FallbackLadderStep::Tier1CacheAndPrefetchTrim);
+                }
                 FallbackAction::TrimPrefetchAndColdCache {
                     retain_ratio: FALLBACK_CRITICAL_RETAIN_RATIO,
                 }
             }
             FallbackTrigger::SustainedFrameOverrun => {
-                let active_hz: f32 = self.get_active_cadence_hz().max(24.0);
+                let active_hz: f32 = self.get_active_cadence_hz().max(MIN_REFRESH_RATE_HZ);
                 let cfg: FallbackPolicyConfig = self.get_config();
                 let dwell_elapsed: bool = !self.get_has_cadence_changed()
                     || now_ms.saturating_sub(self.get_last_cadence_change_ms())
@@ -343,6 +384,9 @@ impl FallbackPolicyEngine {
                     self.set_overrun_streak(0);
                     self.set_under_budget_streak(0);
                     self.set_total_cadence_steps(self.get_total_cadence_steps().saturating_add(1));
+                    if self.get_active_ladder_step() < FallbackLadderStep::Tier2CadenceStepDown {
+                        self.set_active_ladder_step(FallbackLadderStep::Tier2CadenceStepDown);
+                    }
                     FallbackAction::AdjustPresentCadence {
                         target_hz: lower_hz,
                     }
@@ -351,10 +395,14 @@ impl FallbackPolicyEngine {
                 }
             }
             FallbackTrigger::MissingGpuEffectPath { isolatable: true } => {
+                if self.get_active_ladder_step() < FallbackLadderStep::Tier3IsolatedCpuEffect {
+                    self.set_active_ladder_step(FallbackLadderStep::Tier3IsolatedCpuEffect);
+                }
                 FallbackAction::RouteLayerToCpuReference
             }
             FallbackTrigger::MissingGpuEffectPath { isolatable: false } => {
                 self.set_cpu_reference_forced(true);
+                self.set_active_ladder_step(FallbackLadderStep::Tier4FullCpuReference);
                 self.set_total_cpu_fallbacks(self.get_total_cpu_fallbacks().saturating_add(1));
                 FallbackAction::SwitchToCpuReference {
                     reason: FallbackCpuReason::UnisolatableEffectPath,
@@ -362,6 +410,7 @@ impl FallbackPolicyEngine {
             }
             FallbackTrigger::GpuInitFailed => {
                 self.set_cpu_reference_forced(true);
+                self.set_active_ladder_step(FallbackLadderStep::Tier4FullCpuReference);
                 self.set_total_cpu_fallbacks(self.get_total_cpu_fallbacks().saturating_add(1));
                 FallbackAction::SwitchToCpuReference {
                     reason: FallbackCpuReason::GpuInitFailed,
@@ -372,6 +421,7 @@ impl FallbackPolicyEngine {
                 self.set_gpu_recovery_attempts(attempts);
                 if attempts > self.get_config().get_max_gpu_recovery_attempts() {
                     self.set_cpu_reference_forced(true);
+                    self.set_active_ladder_step(FallbackLadderStep::Tier4FullCpuReference);
                     self.set_total_cpu_fallbacks(self.get_total_cpu_fallbacks().saturating_add(1));
                     FallbackAction::SwitchToCpuReference {
                         reason: FallbackCpuReason::DeviceLost,
@@ -380,6 +430,10 @@ impl FallbackPolicyEngine {
                     self.set_prefetch_enabled(false);
                     self.set_cache_retain_ratio(FALLBACK_CRITICAL_RETAIN_RATIO);
                     self.set_total_cache_trims(self.get_total_cache_trims().saturating_add(1));
+                    if self.get_active_ladder_step() < FallbackLadderStep::Tier1CacheAndPrefetchTrim
+                    {
+                        self.set_active_ladder_step(FallbackLadderStep::Tier1CacheAndPrefetchTrim);
+                    }
                     FallbackAction::TrimPrefetchAndColdCache {
                         retain_ratio: FALLBACK_CRITICAL_RETAIN_RATIO,
                     }
@@ -390,11 +444,16 @@ impl FallbackPolicyEngine {
                     self.set_prefetch_enabled(false);
                     self.set_cache_retain_ratio(FALLBACK_CRITICAL_RETAIN_RATIO);
                     self.set_total_cache_trims(self.get_total_cache_trims().saturating_add(1));
+                    if self.get_active_ladder_step() < FallbackLadderStep::Tier1CacheAndPrefetchTrim
+                    {
+                        self.set_active_ladder_step(FallbackLadderStep::Tier1CacheAndPrefetchTrim);
+                    }
                     FallbackAction::TrimPrefetchAndColdCache {
                         retain_ratio: FALLBACK_CRITICAL_RETAIN_RATIO,
                     }
                 } else {
                     self.set_cpu_reference_forced(true);
+                    self.set_active_ladder_step(FallbackLadderStep::Tier4FullCpuReference);
                     self.set_total_cpu_fallbacks(self.get_total_cpu_fallbacks().saturating_add(1));
                     FallbackAction::SwitchToCpuReference {
                         reason: FallbackCpuReason::CriticalAllocationFailed,
@@ -432,7 +491,20 @@ impl SurfacePresentState {
     /// - `&Self` - Mutable surface presentation tracker.
     pub fn record_skipped_no_damage(&mut self) {
         self.set_last_outcome(FrameSubmitOutcome::SkippedNoDamage);
+        self.set_last_present_outcome(PresentOutcome::SkippedNoDamage);
         self.set_total_skipped(self.get_total_skipped().saturating_add(1));
+    }
+
+    /// Records a bounded pipelining tick skipped because the in-flight frame queue was full.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable surface presentation tracker.
+    pub fn record_wait_in_flight(&mut self) {
+        self.set_last_outcome(FrameSubmitOutcome::SkippedNoDamage);
+        self.set_last_present_outcome(PresentOutcome::WaitInFlight);
+        self.set_total_wait_in_flight(self.get_total_wait_in_flight().saturating_add(1));
+        self.set_has_present_timestamp(false);
     }
 
     /// Records a successful frame submission with an optional monotonic presentation timestamp in nanoseconds.
@@ -443,6 +515,7 @@ impl SurfacePresentState {
     /// - `Option<u64>` - Optional monotonic presentation timestamp in nanoseconds.
     pub fn record_submitted(&mut self, present_timestamp_ns: Option<u64>) {
         self.set_last_outcome(FrameSubmitOutcome::Submitted);
+        self.set_last_present_outcome(PresentOutcome::Presented);
         self.set_has_pending_retry(false);
         self.set_retry_attempts(0);
         self.set_total_submitted(self.get_total_submitted().saturating_add(1));
@@ -465,11 +538,32 @@ impl SurfacePresentState {
     pub fn record_submit_failed(&mut self) {
         let gen_id: u64 = self.get_surface_generation();
         self.set_last_outcome(FrameSubmitOutcome::SubmitFailed);
+        self.set_last_present_outcome(PresentOutcome::PresentFailedRetry);
         self.set_pending_retry_generation(gen_id);
         self.set_has_pending_retry(true);
         self.set_retry_attempts(self.get_retry_attempts().saturating_add(1));
         self.set_total_failed(self.get_total_failed().saturating_add(1));
         self.set_has_present_timestamp(false);
+    }
+
+    /// Records a unified `PresentOutcome` directly, updating retry state, counters, and optional presentation timestamp.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable surface presentation tracker.
+    /// - `PresentOutcome` - Observed presentation outcome for the current tick.
+    /// - `Option<u64>` - Optional monotonic presentation timestamp in nanoseconds for `Presented`.
+    pub fn record_present_outcome(
+        &mut self,
+        outcome: PresentOutcome,
+        present_timestamp_ns: Option<u64>,
+    ) {
+        match outcome {
+            PresentOutcome::Presented => self.record_submitted(present_timestamp_ns),
+            PresentOutcome::SkippedNoDamage => self.record_skipped_no_damage(),
+            PresentOutcome::WaitInFlight => self.record_wait_in_flight(),
+            PresentOutcome::PresentFailedRetry => self.record_submit_failed(),
+        }
     }
 
     /// Advances the OS surface generation on surface loss/recreation and clears stale retries from old generations.

@@ -1,5 +1,26 @@
 use super::*;
 
+/// Shared font, glyph atlas, and text shaping constructors for `FontAtlasService`.
+impl FontAtlasService {
+    /// Creates a shared font and glyph service bound to `font_provider` with zero eager glyph allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `NativeSystemFont` - Native OS or deterministic font provider.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized shared font service.
+    #[must_use]
+    pub fn with_font_provider(font_provider: NativeSystemFont) -> Self {
+        Self {
+            font_provider,
+            glyph_atlas: GlyphAtlas::default(),
+            text_shaping_cache: TextShapingCache::default(),
+        }
+    }
+}
+
 /// Fluent builder helpers for `FrameRenderParams`.
 impl FrameRenderParams {
     /// Creates frame render parameters for `viewport` with `1.0` scale, white clear color, and full damage.
@@ -87,9 +108,9 @@ impl FrameRenderParams {
     }
 }
 
-/// Multi-mode pipeline construction, live mode switching, and frame rendering for `Renderer`.
+/// Single-backend pipeline construction, live mode switching, and frame rendering for `Renderer`.
 impl Renderer {
-    /// Creates a `Renderer` resolving the optimal backend for `platform` and `config`.
+    /// Creates a `Renderer` instantiating strictly ONE active backend for `platform` and `config`.
     ///
     /// # Arguments
     ///
@@ -101,7 +122,7 @@ impl Renderer {
     ///
     /// # Returns
     ///
-    /// - `Self` - Initialized multi-mode renderer facade.
+    /// - `Self` - Initialized single-backend renderer facade with zero eager fallback allocation.
     #[must_use]
     pub fn new(
         platform: PlatformKind,
@@ -109,6 +130,39 @@ impl Renderer {
         width: u32,
         height: u32,
         config: RenderConfig,
+    ) -> Self {
+        Self::with_display_hz(
+            platform,
+            capabilities,
+            width,
+            height,
+            config,
+            platform.default_refresh_rate_hz(),
+        )
+    }
+
+    /// Creates a `Renderer` bound to live `display_refresh_hz` and instantiating strictly ONE active backend.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Active execution platform.
+    /// - `PlatformCapabilities` - Hardware capabilities reported by the platform backend.
+    /// - `u32` - Initial physical width.
+    /// - `u32` - Initial physical height.
+    /// - `RenderConfig` - Requested rendering configuration.
+    /// - `f32` - Live native display refresh rate in Hertz.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized single-backend renderer facade.
+    #[must_use]
+    pub fn with_display_hz(
+        platform: PlatformKind,
+        capabilities: PlatformCapabilities,
+        width: u32,
+        height: u32,
+        config: RenderConfig,
+        display_refresh_hz: f32,
     ) -> Self {
         let (active_mode, active_backend): (RenderMode, GraphicsBackend) =
             Self::resolve_mode_and_backend(platform, capabilities, config);
@@ -120,23 +174,38 @@ impl Renderer {
         } else {
             NativeSystemFont::system()
         };
+        let font_service: FontAtlasService =
+            FontAtlasService::with_font_provider(font_provider.clone());
         let mut display_list: DisplayList = DisplayList::default();
         display_list.get_mut_commands().reserve(128);
-        let (sw_w, sw_h): (u32, u32) = if active_mode == RenderMode::Software {
-            (width, height)
-        } else {
-            (1, 1)
-        };
-        let (hw_w, hw_h, hw_backend): (u32, u32, GraphicsBackend) =
-            if matches!(active_mode, RenderMode::Hardware | RenderMode::Auto) {
-                (width, height, active_backend)
-            } else {
-                (1, 1, GraphicsBackend::Headless)
-            };
-        let (hy_w, hy_h): (u32, u32) = if active_mode == RenderMode::Hybrid {
-            (width, height)
-        } else {
-            (1, 1)
+        let active_backend_impl: ActiveRenderBackend = match active_mode {
+            RenderMode::Software => ActiveRenderBackend::Software(Box::new(
+                SoftwareRenderer::with_font_provider(width, height, config, font_provider),
+            )),
+            RenderMode::Hybrid => {
+                ActiveRenderBackend::Hybrid(Box::new(HybridRenderer::with_backend_and_font(
+                    active_backend,
+                    width,
+                    height,
+                    config,
+                    font_provider,
+                )))
+            }
+            RenderMode::Hardware | RenderMode::Auto => {
+                let (hw_w, hw_h): (u32, u32) = if readback_mirror {
+                    (width, height)
+                } else {
+                    (0, 0)
+                };
+                ActiveRenderBackend::Hardware(Box::new(HardwareRenderer::with_backend_and_font(
+                    active_backend,
+                    hw_w,
+                    hw_h,
+                    config,
+                    readback_mirror,
+                    font_provider,
+                )))
+            }
         };
         let semantics: RenderSemanticsContract =
             RenderSemanticsContract::from_render_config(config, 1.0);
@@ -144,38 +213,270 @@ impl Renderer {
             config,
             active_mode,
             active_backend,
-            software: SoftwareRenderer::with_font_provider(
-                sw_w,
-                sw_h,
-                config,
-                font_provider.clone(),
-            ),
-            hardware: HardwareRenderer::with_backend_and_font(
-                hw_backend,
-                hw_w,
-                hw_h,
-                config,
-                readback_mirror,
-                font_provider.clone(),
-            ),
-            hybrid: HybridRenderer::with_backend_and_font(
-                active_backend,
-                hy_w,
-                hy_h,
-                config,
-                font_provider,
-            ),
+            active_backend_impl,
+            fallback_software: None,
+            font_service,
+            surface_width: width,
+            surface_height: height,
             paint_pass: PaintPass,
             paint_fragment_cache: PaintFragmentCache::default(),
             display_list,
             frame_index: 0,
             compute_pixel_hash,
+            telemetry_enabled: false,
             last_hashed_mode: None,
             last_hashed_dims: (0, 0),
             last_stats: FrameStats::default(),
-            fallback_policy: FallbackPolicyEngine::with_display_hz(60.0, semantics),
+            fallback_policy: FallbackPolicyEngine::with_display_hz(display_refresh_hz, semantics),
             composite_fast_path_frames: 0,
             cpu_fallback_frames: 0,
+        }
+    }
+
+    /// Returns an immutable reference to the single active rendering backend enum.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&ActiveRenderBackend` - Active backend variant.
+    #[must_use]
+    pub fn active_backend_ref(&self) -> &ActiveRenderBackend {
+        let Self {
+            active_backend_impl,
+            ..
+        } = self;
+        active_backend_impl
+    }
+
+    /// Returns a reference to the active or lazily-instantiated `SoftwareRenderer`, if one exists.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&SoftwareRenderer>` - Software renderer reference when active or lazily allocated.
+    #[must_use]
+    pub fn software(&self) -> Option<&SoftwareRenderer> {
+        let Self {
+            active_backend_impl,
+            fallback_software,
+            ..
+        } = self;
+        match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => Some(sw.as_ref()),
+            ActiveRenderBackend::Hybrid(hy) => Some(hy.get_software()),
+            ActiveRenderBackend::Hardware(_) => fallback_software.as_deref(),
+        }
+    }
+
+    /// Returns a reference to the active `HardwareRenderer` when hardware mode is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&HardwareRenderer>` - Active hardware renderer, or `None` when inactive.
+    #[must_use]
+    pub fn hardware(&self) -> Option<&HardwareRenderer> {
+        let Self {
+            active_backend_impl,
+            ..
+        } = self;
+        match active_backend_impl {
+            ActiveRenderBackend::Hardware(hw) => Some(hw.as_ref()),
+            ActiveRenderBackend::Software(_) | ActiveRenderBackend::Hybrid(_) => None,
+        }
+    }
+
+    /// Returns a reference to the active `HybridRenderer` when hybrid mode is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&HybridRenderer>` - Active hybrid renderer, or `None` when inactive.
+    #[must_use]
+    pub fn hybrid(&self) -> Option<&HybridRenderer> {
+        let Self {
+            active_backend_impl,
+            ..
+        } = self;
+        match active_backend_impl {
+            ActiveRenderBackend::Hybrid(hy) => Some(hy.as_ref()),
+            ActiveRenderBackend::Software(_) | ActiveRenderBackend::Hardware(_) => None,
+        }
+    }
+
+    /// Returns `true` when the lazy CPU fallback `SoftwareRenderer` has been instantiated.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `fallback_software` is currently allocated.
+    #[must_use]
+    pub fn has_fallback_software(&self) -> bool {
+        let Self {
+            fallback_software, ..
+        } = self;
+        fallback_software.is_some()
+    }
+
+    /// Returns total CPU RGBA8 framebuffer bytes currently allocated across active and fallback renderers (`0` in GPU direct-draw mode).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total allocated CPU framebuffer pixel bytes.
+    #[must_use]
+    pub fn allocated_cpu_framebuffer_bytes(&self) -> usize {
+        let Self {
+            active_backend_impl,
+            fallback_software,
+            ..
+        } = self;
+        let active_bytes: usize = match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => sw.allocated_framebuffer_bytes(),
+            ActiveRenderBackend::Hybrid(hy) => hy.get_software().allocated_framebuffer_bytes(),
+            ActiveRenderBackend::Hardware(hw) => hw.get_readback().allocated_framebuffer_bytes(),
+        };
+        let fallback_bytes: usize = fallback_software
+            .as_deref()
+            .map_or(0, SoftwareRenderer::allocated_framebuffer_bytes);
+        active_bytes.saturating_add(fallback_bytes)
+    }
+
+    /// Lazily allocates `fallback_software` if unset and returns a mutable reference to it, reusing `font_service`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a mut Option<Box<SoftwareRenderer>>` - Fallback slot to populate lazily.
+    /// - `&mut FontAtlasService` - Shared font and glyph atlas service.
+    /// - `(RenderConfig, u32, u32, bool)` - Tuple `(config, width, height, telemetry_enabled)`.
+    ///
+    /// # Returns
+    ///
+    /// - `&'a mut SoftwareRenderer` - Mutable reference to the lazy CPU reference renderer.
+    fn ensure_fallback_software<'a>(
+        fallback_slot: &'a mut Option<Box<SoftwareRenderer>>,
+        font_service: &mut FontAtlasService,
+        opts: (RenderConfig, u32, u32, bool),
+    ) -> &'a mut SoftwareRenderer {
+        let (config, width, height, telemetry_enabled): (RenderConfig, u32, u32, bool) = opts;
+        let sw_box: &mut Box<SoftwareRenderer> = fallback_slot.get_or_insert_with(|| {
+            let mut sw_cfg: RenderConfig = config;
+            sw_cfg.set_mode(RenderMode::Software);
+            sw_cfg.set_direct_gpu_present(false);
+            let mut sw: SoftwareRenderer = SoftwareRenderer::with_font_provider(
+                width,
+                height,
+                sw_cfg,
+                font_service.get_font_provider().clone(),
+            );
+            swap(sw.get_mut_glyph_atlas(), font_service.get_mut_glyph_atlas());
+            sw.set_telemetry_enabled(telemetry_enabled);
+            Box::new(sw)
+        });
+        sw_box.as_mut()
+    }
+
+    /// Returns a mutable reference to the active software renderer, lazily instantiating `fallback_software` only when in hardware mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut SoftwareRenderer` - Mutable software renderer reference.
+    pub fn get_mut_software(&mut self) -> &mut SoftwareRenderer {
+        let Self {
+            active_backend_impl,
+            fallback_software,
+            font_service,
+            config,
+            surface_width,
+            surface_height,
+            telemetry_enabled,
+            ..
+        } = self;
+        match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => sw.as_mut(),
+            ActiveRenderBackend::Hybrid(hy) => hy.get_mut_software(),
+            ActiveRenderBackend::Hardware(_) => Self::ensure_fallback_software(
+                fallback_software,
+                font_service,
+                (*config, *surface_width, *surface_height, *telemetry_enabled),
+            ),
+        }
+    }
+
+    /// Updates whether timing instrumentation (`Instant::now`) is active inside software band scheduling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer.
+    /// - `bool` - `true` to enable per-dispatch microsecond timing instrumentation.
+    pub fn set_timing_telemetry_enabled(&mut self, enabled: bool) {
+        self.set_telemetry_enabled(enabled);
+        let Self {
+            active_backend_impl,
+            fallback_software,
+            ..
+        } = self;
+        match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => {
+                sw.set_telemetry_enabled(enabled);
+            }
+            ActiveRenderBackend::Hybrid(hy) => {
+                hy.get_mut_software().set_telemetry_enabled(enabled);
+            }
+            ActiveRenderBackend::Hardware(hw) => {
+                hw.get_mut_readback().set_telemetry_enabled(enabled);
+            }
+        }
+        if let Some(sw) = fallback_software.as_deref_mut() {
+            sw.set_telemetry_enabled(enabled);
+        }
+    }
+
+    /// Updates adaptive worker-pool spin behavior for active animation/scroll vs idle periods.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer.
+    /// - `bool` - `true` during active animation or scrolling; `false` when idle to drop worker spin to `0`.
+    pub fn set_high_frequency_active(&mut self, active: bool) {
+        let Self {
+            active_backend_impl,
+            fallback_software,
+            ..
+        } = self;
+        match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => sw.set_high_frequency_active(active),
+            ActiveRenderBackend::Hybrid(hy) => {
+                hy.get_mut_software().set_high_frequency_active(active);
+            }
+            ActiveRenderBackend::Hardware(hw) => {
+                hw.get_mut_readback().set_high_frequency_active(active);
+            }
+        }
+        if let Some(sw) = fallback_software.as_deref_mut() {
+            sw.set_high_frequency_active(active);
         }
     }
 
@@ -190,11 +491,16 @@ impl Renderer {
         cfg.set_direct_gpu_present(enabled);
         self.set_config(cfg);
         let Self {
-            hardware,
+            active_backend_impl,
             last_hashed_mode,
             ..
         } = self;
-        hardware.set_enable_readback(!enabled);
+        if let ActiveRenderBackend::Hardware(hw) = active_backend_impl {
+            hw.set_enable_readback(!enabled);
+            if enabled {
+                hw.get_mut_readback().release_framebuffer();
+            }
+        }
         *last_hashed_mode = None;
     }
 
@@ -236,21 +542,34 @@ impl Renderer {
     /// - `&Framebuffer` - Rendered full-fidelity CPU reference RGBA8 framebuffer.
     pub fn capture_reference_framebuffer(&mut self, damage: DamageRegion) -> &Framebuffer {
         let Self {
-            active_mode,
-            software,
-            hardware,
-            hybrid,
+            active_backend_impl,
+            fallback_software,
+            font_service,
+            config,
+            surface_width,
+            surface_height,
+            telemetry_enabled,
             display_list,
             ..
         } = self;
-        match *active_mode {
-            RenderMode::Software => {
-                let (_, _): (usize, usize) = software.render(display_list, damage);
-                software.get_framebuffer()
+        match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => {
+                let (_, _): (usize, usize) = sw.render(display_list, damage);
+                sw.get_framebuffer()
             }
-            RenderMode::Hybrid => hybrid.get_software().get_framebuffer(),
-            RenderMode::Hardware | RenderMode::Auto => {
-                hardware.capture_reference_readback(display_list, damage)
+            ActiveRenderBackend::Hybrid(hy) => hy.get_software().get_framebuffer(),
+            ActiveRenderBackend::Hardware(hw) => {
+                if hw.get_enable_readback() {
+                    hw.capture_reference_readback(display_list, damage)
+                } else {
+                    let sw: &mut SoftwareRenderer = Self::ensure_fallback_software(
+                        fallback_software,
+                        font_service,
+                        (*config, *surface_width, *surface_height, *telemetry_enabled),
+                    );
+                    let (_, _): (usize, usize) = sw.render(display_list, damage);
+                    sw.get_framebuffer()
+                }
             }
         }
     }
@@ -277,21 +596,36 @@ impl Renderer {
         match action {
             FallbackAction::TrimPrefetchAndColdCache { retain_ratio } => {
                 let Self {
-                    software,
-                    hardware,
+                    active_backend_impl,
+                    fallback_software,
+                    font_service,
                     paint_fragment_cache,
                     ..
                 } = self;
-                let _: usize = hardware.trim_gpu_caches(retain_ratio);
                 let budget: usize =
                     ((GLYPH_ATLAS_DEFAULT_BUDGET_BYTES as f32) * retain_ratio.clamp(0.1, 1.0))
                         .round()
                         .max(GLYPH_ATLAS_MIN_BUDGET_BYTES as f32) as usize;
-                software.get_mut_glyph_atlas().set_memory_budget(budget);
-                hardware
-                    .get_mut_readback()
-                    .get_mut_glyph_atlas()
-                    .set_memory_budget(budget);
+                font_service.get_mut_glyph_atlas().set_memory_budget(budget);
+                match active_backend_impl {
+                    ActiveRenderBackend::Software(sw) => {
+                        sw.get_mut_glyph_atlas().set_memory_budget(budget);
+                    }
+                    ActiveRenderBackend::Hybrid(hy) => {
+                        hy.get_mut_software()
+                            .get_mut_glyph_atlas()
+                            .set_memory_budget(budget);
+                    }
+                    ActiveRenderBackend::Hardware(hw) => {
+                        let _: usize = hw.trim_gpu_caches(retain_ratio);
+                        hw.get_mut_readback()
+                            .get_mut_glyph_atlas()
+                            .set_memory_budget(budget);
+                    }
+                }
+                if let Some(sw) = fallback_software.as_deref_mut() {
+                    sw.get_mut_glyph_atlas().set_memory_budget(budget);
+                }
                 if retain_ratio <= FALLBACK_CRITICAL_RETAIN_RATIO + 0.01 {
                     paint_fragment_cache.clear();
                 }
@@ -299,12 +633,37 @@ impl Renderer {
             FallbackAction::SwitchToCpuReference { .. } => {
                 let mut next_cfg: RenderConfig = self.get_config();
                 next_cfg.set_mode(RenderMode::Software);
+                next_cfg.set_direct_gpu_present(false);
                 self.set_config(next_cfg);
                 self.set_active_mode(RenderMode::Software);
                 self.set_active_backend(GraphicsBackend::SoftwareCpu);
                 let Self {
-                    last_hashed_mode, ..
+                    active_backend_impl,
+                    fallback_software,
+                    font_service,
+                    surface_width,
+                    surface_height,
+                    telemetry_enabled,
+                    last_hashed_mode,
+                    ..
                 } = self;
+                if !matches!(active_backend_impl, ActiveRenderBackend::Software(_)) {
+                    let next_sw: Box<SoftwareRenderer> = match fallback_software.take() {
+                        Some(existing) => existing,
+                        None => {
+                            let mut sw: SoftwareRenderer = SoftwareRenderer::with_font_provider(
+                                *surface_width,
+                                *surface_height,
+                                next_cfg,
+                                font_service.get_font_provider().clone(),
+                            );
+                            swap(sw.get_mut_glyph_atlas(), font_service.get_mut_glyph_atlas());
+                            sw.set_telemetry_enabled(*telemetry_enabled);
+                            Box::new(sw)
+                        }
+                    };
+                    *active_backend_impl = ActiveRenderBackend::Software(next_sw);
+                }
                 *last_hashed_mode = None;
             }
             FallbackAction::None
@@ -357,7 +716,7 @@ impl Renderer {
         (mode, backend)
     }
 
-    /// Dynamically switches the active rendering mode at runtime without rebuilding the scene tree.
+    /// Dynamically switches the active rendering mode at runtime, instantiating only the target backend and transferring the shared glyph atlas.
     ///
     /// # Arguments
     ///
@@ -379,16 +738,118 @@ impl Renderer {
         self.set_active_mode(resolved_mode);
         self.set_active_backend(resolved_backend);
         let Self {
-            hardware,
-            hybrid,
+            active_backend_impl,
+            fallback_software,
+            font_service,
+            surface_width,
+            surface_height,
+            telemetry_enabled,
             last_hashed_mode,
             ..
         } = self;
         *last_hashed_mode = None;
-        hardware.get_mut_driver().switch_backend(resolved_backend);
-        hybrid
-            .get_mut_compositor()
-            .set_backend_kind(resolved_backend);
+        let same_variant: bool = matches!(
+            (&*active_backend_impl, resolved_mode),
+            (ActiveRenderBackend::Software(_), RenderMode::Software)
+                | (
+                    ActiveRenderBackend::Hardware(_),
+                    RenderMode::Hardware | RenderMode::Auto
+                )
+                | (ActiveRenderBackend::Hybrid(_), RenderMode::Hybrid)
+        );
+        if same_variant {
+            match active_backend_impl {
+                ActiveRenderBackend::Hardware(hw) => {
+                    hw.get_mut_driver().switch_backend(resolved_backend);
+                }
+                ActiveRenderBackend::Hybrid(hy) => {
+                    hy.get_mut_compositor().set_backend_kind(resolved_backend);
+                }
+                ActiveRenderBackend::Software(_) => {}
+            }
+            return;
+        }
+        let mut carried_atlas: GlyphAtlas = take(font_service.get_mut_glyph_atlas());
+        match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => {
+                if !sw.get_glyph_atlas().is_empty() {
+                    carried_atlas = take(sw.get_mut_glyph_atlas());
+                }
+            }
+            ActiveRenderBackend::Hybrid(hy) => {
+                if !hy.get_software().get_glyph_atlas().is_empty() {
+                    carried_atlas = take(hy.get_mut_software().get_mut_glyph_atlas());
+                }
+            }
+            ActiveRenderBackend::Hardware(hw) => {
+                if !hw.get_readback().get_glyph_atlas().is_empty() {
+                    carried_atlas = take(hw.get_mut_readback().get_mut_glyph_atlas());
+                }
+            }
+        }
+        let font_provider: NativeSystemFont = font_service.get_font_provider().clone();
+        let next_backend: ActiveRenderBackend = match resolved_mode {
+            RenderMode::Software => {
+                let mut sw: Box<SoftwareRenderer> = match fallback_software.take() {
+                    Some(existing) => existing,
+                    None => {
+                        let mut sw_cfg: RenderConfig = next_cfg;
+                        sw_cfg.set_direct_gpu_present(false);
+                        Box::new(SoftwareRenderer::with_font_provider(
+                            *surface_width,
+                            *surface_height,
+                            sw_cfg,
+                            font_provider,
+                        ))
+                    }
+                };
+                if !carried_atlas.is_empty() {
+                    sw.set_glyph_atlas(carried_atlas);
+                }
+                sw.set_telemetry_enabled(*telemetry_enabled);
+                ActiveRenderBackend::Software(sw)
+            }
+            RenderMode::Hybrid => {
+                let mut hy_cfg: RenderConfig = next_cfg;
+                hy_cfg.set_direct_gpu_present(false);
+                let mut hy: HybridRenderer = HybridRenderer::with_backend_and_font(
+                    resolved_backend,
+                    *surface_width,
+                    *surface_height,
+                    hy_cfg,
+                    font_provider,
+                );
+                if !carried_atlas.is_empty() {
+                    hy.get_mut_software().set_glyph_atlas(carried_atlas);
+                }
+                hy.get_mut_software()
+                    .set_telemetry_enabled(*telemetry_enabled);
+                ActiveRenderBackend::Hybrid(Box::new(hy))
+            }
+            RenderMode::Hardware | RenderMode::Auto => {
+                let readback_mirror: bool = !next_cfg.get_direct_gpu_present();
+                let (hw_w, hw_h): (u32, u32) = if readback_mirror {
+                    (*surface_width, *surface_height)
+                } else {
+                    (0, 0)
+                };
+                let mut hw: HardwareRenderer = HardwareRenderer::with_backend_and_font(
+                    resolved_backend,
+                    hw_w,
+                    hw_h,
+                    next_cfg,
+                    readback_mirror,
+                    font_provider,
+                );
+                if !carried_atlas.is_empty() {
+                    hw.get_mut_readback().set_glyph_atlas(carried_atlas);
+                }
+                hw.get_mut_readback()
+                    .set_telemetry_enabled(*telemetry_enabled);
+                ActiveRenderBackend::Hardware(Box::new(hw))
+            }
+        };
+        *active_backend_impl = next_backend;
     }
 
     /// Compiles `tree` into a `DisplayList`, executes the active render backend, and returns `FrameStats`.
@@ -450,24 +911,29 @@ impl Renderer {
         let phys_h: u32 = ((viewport.get_height() * scale).round() as u32).max(1);
         let phys_dims: (u32, u32) = (phys_w, phys_h);
         let Self {
+            config,
             active_mode,
             active_backend,
-            software,
-            hardware,
-            hybrid,
+            active_backend_impl,
+            fallback_software,
+            font_service,
+            surface_width,
+            surface_height,
             paint_pass,
             paint_fragment_cache,
             display_list,
             frame_index,
             compute_pixel_hash,
+            telemetry_enabled,
             last_hashed_mode,
             last_hashed_dims,
             last_stats,
             fallback_policy,
             composite_fast_path_frames,
             cpu_fallback_frames,
-            ..
         } = self;
+        *surface_width = phys_w;
+        *surface_height = phys_h;
         let mode: RenderMode = *active_mode;
         let backend: GraphicsBackend = *active_backend;
         let do_pixel_hash: bool = *compute_pixel_hash;
@@ -488,6 +954,7 @@ impl Renderer {
                 gpu_direct_draw: false,
                 cpu_rgba_upload_bytes: 0,
                 submit_outcome: FrameSubmitOutcome::SkippedNoDamage,
+                wait_in_flight: false,
             };
             *last_stats = stats;
             return Ok(stats);
@@ -512,92 +979,100 @@ impl Renderer {
         let cpu_rgba_upload_bytes: usize;
         let mut effective_mode: RenderMode = mode;
         let mut effective_backend: GraphicsBackend = backend;
-        let (batches, pixels, hash): (usize, usize, u64) = match mode {
-            RenderMode::Software => {
-                let (b, p): (usize, usize) = software.render(display_list, damage);
+        let (batches, pixels, hash): (usize, usize, u64) = match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => {
+                let (b, p): (usize, usize) = sw.render(display_list, damage);
                 cpu_rgba_upload_bytes = (phys_w as usize)
                     .saturating_mul(phys_h as usize)
                     .saturating_mul(4);
                 let h: u64 = if p == 0 && hash_reusable {
                     last_stats.get_frame_hash()
                 } else if do_pixel_hash {
-                    software.get_framebuffer().fnv1a_hash()
+                    sw.get_framebuffer().fnv1a_hash()
                 } else {
                     display_list.fast_hash()
                 };
                 (b, p, h)
             }
-            RenderMode::Hybrid => {
-                let (b, p): (usize, usize) = hybrid.render(display_list, damage)?;
+            ActiveRenderBackend::Hybrid(hy) => {
+                let (b, p): (usize, usize) = hy.render(display_list, damage)?;
                 cpu_rgba_upload_bytes = (phys_w as usize)
                     .saturating_mul(phys_h as usize)
                     .saturating_mul(4);
                 let h: u64 = if p == 0 && hash_reusable {
                     last_stats.get_frame_hash()
                 } else if do_pixel_hash {
-                    hybrid.get_software().get_framebuffer().fnv1a_hash()
+                    hy.get_software().get_framebuffer().fnv1a_hash()
                 } else {
                     display_list.fast_hash()
                 };
                 (b, p, h)
             }
-            RenderMode::Hardware | RenderMode::Auto => {
-                match hardware.render(display_list, damage) {
-                    Ok((b, p)) => {
-                        if hardware.get_has_unsupported_effect() {
-                            let _: FallbackAction = fallback_policy.evaluate_trigger(
-                                FallbackTrigger::MissingGpuEffectPath { isolatable: false },
-                                0,
-                            );
-                            *cpu_fallback_frames = cpu_fallback_frames.saturating_add(1);
-                            let (sb, sp): (usize, usize) = software.render(display_list, damage);
-                            effective_mode = RenderMode::Software;
-                            effective_backend = GraphicsBackend::SoftwareCpu;
-                            cpu_rgba_upload_bytes = (phys_w as usize)
-                                .saturating_mul(phys_h as usize)
-                                .saturating_mul(4);
-                            let h: u64 = if do_pixel_hash {
-                                software.get_framebuffer().fnv1a_hash()
-                            } else {
-                                display_list.fast_hash()
-                            };
-                            (sb, sp, h)
-                        } else {
-                            gpu_direct_draw = !hardware.get_enable_readback();
-                            cpu_rgba_upload_bytes = hardware.get_last_cpu_rgba_upload_bytes();
-                            let h: u64 = if p == 0 && hash_reusable {
-                                last_stats.get_frame_hash()
-                            } else if hardware.get_enable_readback() {
-                                if do_pixel_hash {
-                                    hardware.get_readback().get_framebuffer().fnv1a_hash()
-                                } else {
-                                    display_list.fast_hash()
-                                }
-                            } else {
-                                hardware.batch_hash()
-                            };
-                            (b, p, h)
-                        }
-                    }
-                    Err(_) => {
-                        let _: FallbackAction =
-                            fallback_policy.evaluate_trigger(FallbackTrigger::DeviceLost, 0);
+            ActiveRenderBackend::Hardware(hw) => match hw.render(display_list, damage) {
+                Ok((b, p)) => {
+                    if hw.get_has_unsupported_effect() {
+                        let _: FallbackAction = fallback_policy.evaluate_trigger(
+                            FallbackTrigger::MissingGpuEffectPath { isolatable: false },
+                            0,
+                        );
                         *cpu_fallback_frames = cpu_fallback_frames.saturating_add(1);
-                        let (sb, sp): (usize, usize) = software.render(display_list, damage);
+                        let sw: &mut SoftwareRenderer = Self::ensure_fallback_software(
+                            fallback_software,
+                            font_service,
+                            (*config, phys_w, phys_h, *telemetry_enabled),
+                        );
+                        let (sb, sp): (usize, usize) = sw.render(display_list, damage);
                         effective_mode = RenderMode::Software;
                         effective_backend = GraphicsBackend::SoftwareCpu;
                         cpu_rgba_upload_bytes = (phys_w as usize)
                             .saturating_mul(phys_h as usize)
                             .saturating_mul(4);
                         let h: u64 = if do_pixel_hash {
-                            software.get_framebuffer().fnv1a_hash()
+                            sw.get_framebuffer().fnv1a_hash()
                         } else {
                             display_list.fast_hash()
                         };
                         (sb, sp, h)
+                    } else {
+                        gpu_direct_draw = !hw.get_enable_readback();
+                        cpu_rgba_upload_bytes = hw.get_last_cpu_rgba_upload_bytes();
+                        let h: u64 = if p == 0 && hash_reusable {
+                            last_stats.get_frame_hash()
+                        } else if hw.get_enable_readback() {
+                            if do_pixel_hash {
+                                hw.get_readback().get_framebuffer().fnv1a_hash()
+                            } else {
+                                display_list.fast_hash()
+                            }
+                        } else {
+                            hw.batch_hash()
+                        };
+                        (b, p, h)
                     }
                 }
-            }
+                Err(_) => {
+                    let _: FallbackAction =
+                        fallback_policy.evaluate_trigger(FallbackTrigger::DeviceLost, 0);
+                    *cpu_fallback_frames = cpu_fallback_frames.saturating_add(1);
+                    let sw: &mut SoftwareRenderer = Self::ensure_fallback_software(
+                        fallback_software,
+                        font_service,
+                        (*config, phys_w, phys_h, *telemetry_enabled),
+                    );
+                    let (sb, sp): (usize, usize) = sw.render(display_list, damage);
+                    effective_mode = RenderMode::Software;
+                    effective_backend = GraphicsBackend::SoftwareCpu;
+                    cpu_rgba_upload_bytes = (phys_w as usize)
+                        .saturating_mul(phys_h as usize)
+                        .saturating_mul(4);
+                    let h: u64 = if do_pixel_hash {
+                        sw.get_framebuffer().fnv1a_hash()
+                    } else {
+                        display_list.fast_hash()
+                    };
+                    (sb, sp, h)
+                }
+            },
         };
         *last_hashed_mode = Some(effective_mode);
         *last_hashed_dims = phys_dims;
@@ -616,6 +1091,7 @@ impl Renderer {
             gpu_direct_draw,
             cpu_rgba_upload_bytes,
             submit_outcome: FrameSubmitOutcome::Submitted,
+            wait_in_flight: false,
         };
         *last_stats = stats;
         Ok(stats)
@@ -648,7 +1124,7 @@ impl Renderer {
         )
     }
 
-    /// Advances the frame counter for an undamaged idle frame without rasterizing or hashing pixels.
+    /// Advances the frame counter for an undamaged idle frame without rasterizing or hashing pixels and drops worker spin to `0`.
     ///
     /// # Arguments
     ///
@@ -658,6 +1134,7 @@ impl Renderer {
     ///
     /// - `FrameStats` - Lightweight telemetry preserving the last rendered `frame_hash` with zero shaded pixels.
     pub fn record_skipped_frame(&mut self) -> FrameStats {
+        self.set_high_frequency_active(false);
         let next_idx: u64 = self.get_frame_index().wrapping_add(1);
         self.set_frame_index(next_idx);
         let mut stats: FrameStats = self.get_last_stats();
@@ -668,7 +1145,7 @@ impl Renderer {
         stats.set_composite_only(false);
         stats.set_gpu_direct_draw(false);
         stats.set_cpu_rgba_upload_bytes(0);
-        stats.set_submit_outcome(FrameSubmitOutcome::SkippedNoDamage);
+        stats.record_present_outcome(PresentOutcome::SkippedNoDamage);
         self.set_last_stats(stats);
         stats
     }
@@ -687,7 +1164,7 @@ impl Renderer {
         self.get_paint_fragment_cache().stats()
     }
 
-    /// Returns a reference to the latest CPU-accessible `Framebuffer` for software/hybrid/readback presentation.
+    /// Returns a reference to the latest CPU-accessible `Framebuffer` for software/hybrid/readback presentation (`None` when GPU direct-draw is active with 0 CPU FB bytes).
     ///
     /// # Arguments
     ///
@@ -695,15 +1172,25 @@ impl Renderer {
     ///
     /// # Returns
     ///
-    /// - `Option<&Framebuffer>` - Active RGBA8 framebuffer if available in host memory.
+    /// - `Option<&Framebuffer>` - Active RGBA8 framebuffer if resident in host memory.
     #[must_use]
     pub fn framebuffer(&self) -> Option<&Framebuffer> {
-        match self.get_active_mode() {
-            RenderMode::Software => Some(self.get_software().get_framebuffer()),
-            RenderMode::Hybrid => Some(self.get_hybrid().get_software().get_framebuffer()),
-            RenderMode::Hardware | RenderMode::Auto => {
-                if self.get_hardware().get_enable_readback() {
-                    Some(self.get_hardware().get_readback().get_framebuffer())
+        let Self {
+            active_backend_impl,
+            fallback_software,
+            last_stats,
+            ..
+        } = self;
+        match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => sw.framebuffer_opt(),
+            ActiveRenderBackend::Hybrid(hy) => hy.get_software().framebuffer_opt(),
+            ActiveRenderBackend::Hardware(hw) => {
+                if last_stats.get_active_mode() == RenderMode::Software {
+                    fallback_software
+                        .as_deref()
+                        .and_then(SoftwareRenderer::framebuffer_opt)
+                } else if hw.get_enable_readback() {
+                    hw.get_readback().framebuffer_opt()
                 } else {
                     None
                 }
