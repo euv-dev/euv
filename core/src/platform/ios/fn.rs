@@ -392,7 +392,7 @@ pub(crate) fn uikit_configure_display_link_refresh(display_link: usize, max_hz: 
     let pacing: FramePacingConfig = compute_frame_pacing(max_hz);
     let range: CaFrameRateRange = CaFrameRateRange {
         minimum: pacing.get_min_hz(),
-        maximum: pacing.get_max_hz(),
+        maximum: pacing.get_max_hz().max(240.0),
         preferred: pacing.get_preferred_hz(),
     };
     // SAFETY: Checks `respondsToSelector:` before sending iOS 15+ `CAFrameRateRange` or fallback `NSInteger` FPS.

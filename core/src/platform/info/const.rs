@@ -43,8 +43,8 @@ pub const PLATFORM_NAME_QUICKAPP: &str = "quickapp";
 /// Minimum supported display refresh rate in Hertz.
 pub const MIN_REFRESH_RATE_HZ: f32 = 24.0;
 
-/// Maximum supported display refresh rate in Hertz.
-pub const MAX_REFRESH_RATE_HZ: f32 = 480.0;
+/// Maximum supported display refresh rate in Hertz (supports 240Hz / 360Hz / 480Hz / 540Hz+ hardware displays).
+pub const MAX_REFRESH_RATE_HZ: f32 = 1000.0;
 
 /// Fallback display refresh rate in Hertz when the OS reports unknown.
 pub const FALLBACK_REFRESH_RATE_HZ: f32 = 60.0;

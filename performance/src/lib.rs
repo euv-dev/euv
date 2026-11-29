@@ -32,7 +32,7 @@ use std::{
 use {
     euv::*,
     euv_ui::*,
-    lombok_macros::{Getter, New},
+    lombok_macros::{Data, Getter, New},
     serde::{Deserialize, Serialize},
     serde_json::to_string_pretty,
 };

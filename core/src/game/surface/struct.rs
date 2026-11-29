@@ -84,8 +84,11 @@ pub struct GpuCompositeTarget {
 /// Single reusable RGBA8 backing slot inside a bounded `RenderBufferPool`.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct PooledRenderBufferSlot {
-    /// Persistent pixel buffer reused across frames without per-frame heap allocation.
-    pub(crate) pixels: Vec<u8>,
+    /// Persistent shared pixel buffer reused across frames without per-frame heap allocation or blit memcpy.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pixels: Arc<Vec<u8>>,
     /// Current logical frame width stored in `pixels`.
     #[get(type(copy))]
     pub(crate) width: u32,
@@ -183,8 +186,11 @@ pub struct PooledFrameLease {
     /// Slot acquisition generation.
     #[get(type(copy))]
     pub(crate) generation: u64,
-    /// Checked-out pixel storage buffer swapped back into the pool slot upon release.
-    pub(crate) pixels: Vec<u8>,
+    /// Checked-out shared pixel storage buffer swapped back into the pool slot upon release.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pixels: Arc<Vec<u8>>,
     /// Whether this lease has already been returned to the pool.
     #[get(type(copy))]
     pub(crate) released: bool,

@@ -236,6 +236,9 @@ impl FramePacingController {
                 stats.get_missed_vsync_intervals().saturating_add(missed),
             );
         }
+        if timestamp_ns > prev_ns {
+            self.set_last_vsync_ns(timestamp_ns);
+        }
         if self.get_in_flight_frames() >= self.get_max_in_flight_frames() {
             stats.set_in_flight_waits(stats.get_in_flight_waits().saturating_add(1));
             self.set_stats(stats);
@@ -267,8 +270,14 @@ impl FramePacingController {
                 );
             }
         }
-        let sim_dt_secs: f32 =
-            ((dt_ns as f64) / NS_PER_SEC_F64).clamp(0.0, PACING_MAX_FRAME_DT_SECS as f64) as f32;
+        let prev_present_ns: u64 = self.get_last_present_ns();
+        let sim_dt_ns: u64 = if prev_present_ns != 0 && timestamp_ns > prev_present_ns {
+            timestamp_ns - prev_present_ns
+        } else {
+            dt_ns
+        };
+        let sim_dt_secs: f32 = ((sim_dt_ns as f64) / NS_PER_SEC_F64)
+            .clamp(0.0, PACING_MAX_FRAME_DT_SECS as f64) as f32;
         let input_age_ms: f32 = if self.get_oldest_pending_input_ns() != 0
             && timestamp_ns >= self.get_oldest_pending_input_ns()
         {
@@ -276,7 +285,6 @@ impl FramePacingController {
         } else {
             0.0
         };
-        self.set_last_vsync_ns(timestamp_ns);
         self.set_last_present_ns(timestamp_ns);
         self.set_oldest_pending_input_ns(0);
         self.set_pending_input_dirty(false);

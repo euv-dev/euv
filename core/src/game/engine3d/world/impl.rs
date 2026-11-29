@@ -216,6 +216,61 @@ impl Transform3D {
         self.rotate_vec(n).normalize()
     }
 
+    /// Precomputes the 3x3 orthonormal rotation basis `(col_x, col_y, col_z)` once per object so vertex/normal loops incur zero per-vertex trigonometry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Transform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec3, Vec3, Vec3)` - Precomputed rotation basis columns.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn rotation_basis(&self) -> (Vec3, Vec3, Vec3) {
+        let pitch: f32 = self.get_pitch_rad();
+        let roll: f32 = self.get_roll_rad();
+        let yaw: f32 = self.get_yaw_rad();
+        let (cy, sy): (f32, f32) = (yaw.cos(), yaw.sin());
+        if pitch.abs() < 1e-6 && roll.abs() < 1e-6 {
+            return (
+                Vec3::new(cy, 0.0, -sy),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(sy, 0.0, cy),
+            );
+        }
+        let (cr, sr): (f32, f32) = (roll.cos(), roll.sin());
+        let (cp, sp): (f32, f32) = (pitch.cos(), pitch.sin());
+        let col_x: Vec3 = Vec3::new(cr * cy + sr * sp * sy, sr * cp, -cr * sy + sr * sp * cy);
+        let col_y: Vec3 = Vec3::new(-sr * cy + cr * sp * sy, cr * cp, sr * sy + cr * sp * cy);
+        let col_z: Vec3 = Vec3::new(cp * sy, -sp, cp * cy);
+        (col_x, col_y, col_z)
+    }
+
+    /// Rotates local vector `v` using a precomputed `rotation_basis` tuple without invoking trigonometry.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Input vector.
+    /// - `(Vec3, Vec3, Vec3)` - Precomputed rotation basis `(col_x, col_y, col_z)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Rotated vector.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn rotate_with_basis(v: Vec3, basis: (Vec3, Vec3, Vec3)) -> Vec3 {
+        let (bx, by, bz): (Vec3, Vec3, Vec3) = basis;
+        let vx: f32 = v.get_x();
+        let vy: f32 = v.get_y();
+        let vz: f32 = v.get_z();
+        Vec3::new(
+            vx.mul_add(bx.get_x(), vy.mul_add(by.get_x(), vz * bz.get_x())),
+            vx.mul_add(bx.get_y(), vy.mul_add(by.get_y(), vz * bz.get_y())),
+            vx.mul_add(bx.get_z(), vy.mul_add(by.get_z(), vz * bz.get_z())),
+        )
+    }
+
     /// Transforms a local `Aabb3D` into an enclosing world-space `Aabb3D`.
     ///
     /// # Arguments

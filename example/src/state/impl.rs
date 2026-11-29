@@ -48,6 +48,7 @@ impl ShowcaseState {
             counter,
             doubled,
             render_mode_index: Signal::new(0),
+            demo_fps_cap_index: Signal::new(0),
             theme: UiThemeState::new(active_feature_scheme(), ThemeMode::Light),
             username: Signal::new(DEFAULT_USERNAME.to_string()),
             bio: Signal::new("Zero-WebView native Rust UI".to_string()),
@@ -728,7 +729,7 @@ impl ShowcaseState {
         ]
     }
 
-    /// Resolves the currently selected `RenderMode` from `render_mode_index`.
+    /// Resolves the currently selected component-scoped demo `RenderMode` from `render_mode_index`.
     ///
     /// # Arguments
     ///
@@ -736,7 +737,7 @@ impl ShowcaseState {
     ///
     /// # Returns
     ///
-    /// - `RenderMode` - Active render pipeline mode.
+    /// - `RenderMode` - Component-scoped demo render pipeline mode.
     #[must_use]
     pub fn selected_render_mode(&self) -> RenderMode {
         match self.get_render_mode_index().get_untracked() {
@@ -744,6 +745,28 @@ impl ShowcaseState {
             2 => RenderMode::Hardware,
             3 => RenderMode::Hybrid,
             _ => RenderMode::Auto,
+        }
+    }
+
+    /// Resolves the currently selected component-scoped demo FPS cap from `demo_fps_cap_index`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - State reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Demo card FPS target (`None` = Native Uncapped).
+    #[must_use]
+    pub fn selected_demo_fps_cap(&self) -> Option<u32> {
+        match self.get_demo_fps_cap_index().get_untracked() {
+            1 => Some(30),
+            2 => Some(60),
+            3 => Some(120),
+            4 => Some(144),
+            5 => Some(240),
+            6 => Some(360),
+            _ => None,
         }
     }
 
@@ -1388,12 +1411,7 @@ impl GameScene for DemoPhysicsScene {
             ctx.draw_line(s0, s1, 1.5, Color::rgba(56, 189, 248, 120));
             ctx.fill_circle(s1, 3.5, Color::hex(0x38BDF8));
         }
-        let drawn_entities: usize = ctx.render_interpolated_world(
-            self.get_world(),
-            self.get_snapshots().get_prev_state(),
-            self.get_snapshots().get_curr_state(),
-            alpha,
-        );
+        let drawn_entities: usize = ctx.render_snapshot_world(self.get_world(), &interp);
         let drawn_particles: usize = ctx.render_particles(self.get_particles(), &cam);
         if self.get_show_colliders() {
             ctx.draw_debug_colliders(self.get_world(), &cam);
@@ -1603,8 +1621,8 @@ impl GameScene for DemoOpenWorld3DScene {
             self.get_mut_world().set_camera_mode(cam_mode);
         }
         self.set_last_camera_mode(cam_mode);
-        let actions: ActionMap = self.get_actions().clone();
-        self.get_mut_world().step_simulation(dt, input, &actions);
+        let Self { world, actions, .. } = self;
+        world.step_simulation(dt, input, actions);
         let next_tick: u64 = self.get_ticks().saturating_add(1);
         self.set_ticks(next_tick);
         let next_snap: World3DSnapshot =

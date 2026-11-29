@@ -14,7 +14,8 @@ pub const FALLBACK_DEFAULT_RECOVERY_RATIO: f32 = 0.72;
 pub const FALLBACK_MAX_RECOVERY_ATTEMPTS: u32 = 3;
 
 /// Ordered display-compatible presentation cadence tiers in Hertz (highest to lowest).
-pub(crate) const FALLBACK_CADENCE_TIERS_HZ: [f32; 5] = [144.0, 120.0, 90.0, 60.0, 30.0];
+pub(crate) const FALLBACK_CADENCE_TIERS_HZ: [f32; 9] =
+    [480.0, 360.0, 240.0, 180.0, 144.0, 120.0, 90.0, 60.0, 30.0];
 
 /// Cache retention fraction applied under moderate memory pressure or transient frame overruns.
 pub(crate) const FALLBACK_MODERATE_RETAIN_RATIO: f32 = 0.50;

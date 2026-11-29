@@ -974,7 +974,7 @@ pub(crate) fn macos_window_refresh_rate_hz(ns_window: *mut c_void) -> f32 {
         if !win_screen.is_null() {
             let hz: isize = objc_send_isize0(win_screen, objc_sel(OBJC_SEL_MAX_FPS));
             if hz >= 24 {
-                return (hz as f32).clamp(24.0, 480.0);
+                return (hz as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
             }
         }
     }
@@ -995,9 +995,9 @@ pub fn macos_display_refresh_rate_hz() -> f32 {
     }
     let hz: isize = objc_send_isize0(screen, objc_sel(OBJC_SEL_MAX_FPS));
     if hz >= 24 {
-        (hz as f32).clamp(24.0, 480.0)
+        (hz as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
     } else {
-        60.0
+        FALLBACK_REFRESH_RATE_HZ
     }
 }
 

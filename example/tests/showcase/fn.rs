@@ -2367,3 +2367,108 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
         assert!(after_y >= before_y + 100.0);
     }
 }
+
+#[test]
+fn showcase_defaults_to_max_performance_hardware_first_and_uncapped_high_refresh() {
+    reset_reactive_runtime();
+    let (mut default_app, _): (App, ShowcaseState) = create_showcase_app_default(true).unwrap();
+    let default_cfg: RenderConfig = default_app.get_renderer().get_config();
+    assert_eq!(default_cfg.get_mode(), RenderMode::Auto);
+    assert!(default_cfg.get_dirty_rect_optimization());
+    assert_eq!(default_cfg.get_max_fps(), 0);
+    assert_eq!(default_app.fps_limit(), None);
+    let _: FrameStats = default_app.step_frame().unwrap();
+    for &plat in &[
+        PlatformKind::MacOs,
+        PlatformKind::Android,
+        PlatformKind::Ios,
+    ] {
+        reset_reactive_runtime();
+        let (mut app, _): (App, ShowcaseState) =
+            create_showcase_app_for_platform(plat, RenderMode::Auto).unwrap();
+        let cfg: RenderConfig = app.get_renderer().get_config();
+        assert_eq!(cfg.get_mode(), RenderMode::Auto);
+        assert_eq!(app.get_renderer().get_active_mode(), RenderMode::Hardware);
+        assert!(cfg.get_dirty_rect_optimization());
+        assert_eq!(cfg.get_max_fps(), 0);
+        assert_eq!(app.fps_limit(), None);
+        app.update_display_refresh_rate_hz(360.0);
+        assert!((app.display_refresh_rate_hz() - 360.0).abs() < 0.1);
+        let stats: FrameStats = app.step_frame().unwrap();
+        assert_eq!(stats.get_active_mode(), RenderMode::Hardware);
+    }
+    reset_reactive_runtime();
+    let (mut direct_app, _): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Hardware).unwrap();
+    assert!(
+        direct_app
+            .get_renderer()
+            .get_config()
+            .get_direct_gpu_present()
+    );
+    let direct_stats: FrameStats = direct_app.step_frame().unwrap();
+    assert!(direct_stats.get_gpu_direct_draw());
+    assert_eq!(direct_stats.get_cpu_rgba_upload_bytes(), 0);
+}
+
+#[test]
+fn showcase_page_render_and_fps_controls_are_strictly_component_scoped() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_for_platform(PlatformKind::MacOs, RenderMode::Auto).unwrap();
+    app.update_display_refresh_rate_hz(240.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    let initial_mode: RenderMode = app.get_renderer().get_active_mode();
+    let initial_cfg: RenderConfig = app.get_renderer().get_config();
+    assert_eq!(initial_mode, RenderMode::Hardware);
+    assert_eq!(app.fps_limit(), None);
+    let _: bool = state.get_route().set(ROUTE_WINDOW.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let expected_caps: [(usize, Option<u32>); 7] = [
+        (1, Some(30)),
+        (2, Some(60)),
+        (3, Some(120)),
+        (4, Some(144)),
+        (5, Some(240)),
+        (6, Some(360)),
+        (0, None),
+    ];
+    for &(idx, expected_cap) in expected_caps.iter() {
+        let _: bool = state.get_demo_fps_cap_index().set(idx);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(state.selected_demo_fps_cap(), expected_cap);
+        assert_eq!(app.fps_limit(), None);
+        assert_eq!(app.get_renderer().get_active_mode(), initial_mode);
+        assert_eq!(app.get_renderer().get_config(), initial_cfg);
+    }
+    let _: bool = state.get_route().set(ROUTE_RENDER.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for &(idx, expected_mode) in &[
+        (1_usize, RenderMode::Software),
+        (2, RenderMode::Hardware),
+        (3, RenderMode::Hybrid),
+        (0, RenderMode::Auto),
+    ] {
+        let _: bool = state.get_render_mode_index().set(idx);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(state.selected_render_mode(), expected_mode);
+        assert_eq!(app.get_renderer().get_active_mode(), initial_mode);
+        assert_eq!(app.get_renderer().get_config(), initial_cfg);
+    }
+    let _: bool = state.get_route().set(ROUTE_FORMS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_hardware_accel().set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(app.get_renderer().get_active_mode(), initial_mode);
+    assert_eq!(app.get_renderer().get_config(), initial_cfg);
+    assert_eq!(app.fps_limit(), None);
+    let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_engine3d_preset_idx().set(0);
+    let _: bool = state.get_engine3d_rt_idx().set(0);
+    let _: bool = state.get_engine3d_res_scale().set(75.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(app.get_renderer().get_active_mode(), initial_mode);
+    assert_eq!(app.get_renderer().get_config(), initial_cfg);
+    assert_eq!(app.fps_limit(), None);
+}

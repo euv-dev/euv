@@ -58,9 +58,9 @@ pub(crate) fn linux_display_refresh_rate_hz(display: *mut c_void, window: usize)
     if let Ok(val) = env::var(LINUX_REFRESH_ENV_VAR)
         && let Ok(parsed) = val.trim().parse::<f32>()
         && parsed.is_finite()
-        && parsed >= 24.0
+        && parsed >= MIN_REFRESH_RATE_HZ
     {
-        return parsed.clamp(24.0, 480.0);
+        return parsed.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
     }
     if display.is_null() || window == 0 {
         return 60.0;
@@ -88,9 +88,9 @@ pub(crate) fn linux_display_refresh_rate_hz(display: *mut c_void, window: usize)
         let rate: i16 = cur_rate(config);
         free_info(config);
         if rate >= 24 {
-            (rate as f32).clamp(24.0, 480.0)
+            (rate as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
         } else {
-            60.0
+            FALLBACK_REFRESH_RATE_HZ
         }
     }
 }

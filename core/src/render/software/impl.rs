@@ -1961,6 +1961,7 @@ impl SoftwareRenderer {
                 DrawCommand::LinearGradientRect { rect, .. }
                 | DrawCommand::BackdropBlur { rect, .. }
                 | DrawCommand::Image { rect, .. }
+                | DrawCommand::SharedImage { rect, .. }
                 | DrawCommand::SpriteRegion { rect, .. } => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
                     if let Some(vis) = phys.intersect(active_clip) {
@@ -2378,6 +2379,7 @@ impl SoftwareRenderer {
             DrawCommand::FillRoundedRect { rect, .. }
             | DrawCommand::LinearGradientRect { rect, .. }
             | DrawCommand::Image { rect, .. }
+            | DrawCommand::SharedImage { rect, .. }
             | DrawCommand::SpriteRegion { rect, .. }
             | DrawCommand::BackdropBlur { rect, .. } => snap_physical_rect(*rect, scale),
             DrawCommand::BoxShadow { rect, shadow, .. } => {
@@ -3599,7 +3601,36 @@ impl SoftwareRenderer {
                 } => {
                     let phys_rect: Rect = snap_physical_rect(*rect, scale);
                     let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
-                    Self::raster_image(band, phys_rect, buffer, phys_radius, active_clip, aa)
+                    Self::raster_rgba_bytes(
+                        band,
+                        phys_rect,
+                        (
+                            buffer.get_width(),
+                            buffer.get_height(),
+                            buffer.get_pixels().as_slice(),
+                        ),
+                        phys_radius,
+                        active_clip,
+                        aa,
+                    )
+                }
+                DrawCommand::SharedImage {
+                    rect,
+                    width,
+                    height,
+                    pixels,
+                    radius,
+                } => {
+                    let phys_rect: Rect = snap_physical_rect(*rect, scale);
+                    let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
+                    Self::raster_rgba_bytes(
+                        band,
+                        phys_rect,
+                        (*width, *height, pixels.as_slice()),
+                        phys_radius,
+                        active_clip,
+                        aa,
+                    )
                 }
                 DrawCommand::Line {
                     from,
@@ -6398,13 +6429,13 @@ impl SoftwareRenderer {
         shaded
     }
 
-    /// Blits a decoded `ImageBuffer` into `band` with 1:1 scanline fast paths, reusable `x_lut` bilinear filtering, and corner-only SDF clipping.
+    /// Blits a decoded RGBA8 pixel slice into `band` with 1:1 scanline fast paths, reusable `x_lut` bilinear filtering, and corner-only SDF clipping.
     ///
     /// # Arguments
     ///
     /// - `&mut PixelBand<'_>` - Target pixel band.
     /// - `Rect` - Physical destination bounds.
-    /// - `&ImageBuffer` - Source RGBA8 image.
+    /// - `(u32, u32, &[u8])` - Source `(width, height, rgba_bytes)` tuple.
     /// - `CornerRadius` - Physical corner radii.
     /// - `Rect` - Active clip bounds.
     /// - `AntialiasingMode` - Active AA policy.
@@ -6412,15 +6443,16 @@ impl SoftwareRenderer {
     /// # Returns
     ///
     /// - `usize` - Shaded pixel count.
-    fn raster_image(
+    fn raster_rgba_bytes(
         band: &mut PixelBand<'_>,
         rect: Rect,
-        buffer: &ImageBuffer,
+        source: (u32, u32, &[u8]),
         radius: CornerRadius,
         clip: Rect,
         aa: AntialiasingMode,
     ) -> usize {
-        if buffer.get_width() == 0 || buffer.get_height() == 0 {
+        let (src_w, src_h, src_bytes): (u32, u32, &[u8]) = source;
+        if src_w == 0 || src_h == 0 {
             return 0;
         }
         let Some(vis) = rect.intersect(clip) else {
@@ -6440,9 +6472,6 @@ impl SoftwareRenderer {
         let half_h: f32 = rect.get_height() * 0.5;
         let cx: f32 = rect.get_x() + half_w;
         let cy: f32 = rect.get_y() + half_h;
-        let src_w: u32 = buffer.get_width();
-        let src_h: u32 = buffer.get_height();
-        let src_bytes: &[u8] = buffer.get_pixels().as_slice();
         let inv_dst_w: f32 = 1.0 / rect.get_width().max(1.0);
         let inv_dst_h: f32 = 1.0 / rect.get_height().max(1.0);
         let use_bilinear: bool = aa != AntialiasingMode::None

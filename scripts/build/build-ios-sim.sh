@@ -6,6 +6,34 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../env/common.sh"
 load_local_env
 
+RENDER_MODE_ARG="${EUV_IOS_RENDER_MODE:-auto}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --render-mode)
+      RENDER_MODE_ARG="${2:-auto}"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
+case "${RENDER_MODE_ARG}" in
+  hardware|gpu)
+    HOST_RENDER_MODE_EXPR="RenderMode::Hardware"
+    ;;
+  hybrid)
+    HOST_RENDER_MODE_EXPR="RenderMode::Hybrid"
+    ;;
+  software|cpu)
+    HOST_RENDER_MODE_EXPR="RenderMode::Software"
+    ;;
+  *)
+    HOST_RENDER_MODE_EXPR="RenderMode::Auto"
+    ;;
+esac
+
 SIM_UDID=""
 if [ "${EUV_IOS_SKIP_LAUNCH:-0}" != "1" ]; then
   SIM_UDID="${EUV_IOS_SIM_UDID:-$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -n 1 || true)}"
@@ -19,6 +47,11 @@ SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 CLANG="$(xcrun --sdk iphonesimulator --find clang)"
 
 mkdir -p "${BUILD_DIR}/src"
+cat > "${BUILD_DIR}/src/host_config.rs" <<EOF
+use euv::RenderMode;
+
+pub const HOST_RENDER_MODE: RenderMode = ${HOST_RENDER_MODE_EXPR};
+EOF
 cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 [workspace]
 
@@ -42,11 +75,14 @@ panic = "abort"
 EOF
 
 cat > "${BUILD_DIR}/src/lib.rs" <<'EOF'
+mod host_config;
+
 use std::ffi::{CStr, CString, c_char};
 use euv::{
-    App, ImeEvent, KeyCode, KeyEvent, MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus,
-    PlatformKind, PointerEvent, RenderMode, SafeAreaInsets, SystemEvent, SystemTheme, WindowEvent,
-    WindowId, register_native_action_bridge, reset_reactive_runtime,
+    App, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ, MemoryPressure,
+    Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, PointerEvent, SafeAreaInsets,
+    SystemEvent, SystemTheme, WindowEvent, WindowId, register_native_action_bridge,
+    reset_reactive_runtime,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -98,13 +134,15 @@ pub extern "C" fn euv_ios_create(
     } else {
         PlatformKind::Ios
     };
-    let Ok((mut app, state)) = create_showcase_app_for_platform(platform, RenderMode::Software) else {
+    let Ok((mut app, state)) =
+        create_showcase_app_for_platform(platform, host_config::HOST_RENDER_MODE)
+    else {
         return std::ptr::null_mut();
     };
     app.get_mut_renderer()
         .get_mut_software()
         .set_font_provider(NativeSystemFont::system());
-    let hz: f32 = refresh_hz.clamp(24.0, 480.0);
+    let hz: f32 = refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
     app.update_display_refresh_rate_hz(hz);
     let wid: WindowId = app.get_window_state().get_id();
     let pw: u32 = phys_width.max(200);
@@ -156,7 +194,7 @@ pub unsafe extern "C" fn euv_ios_update_refresh_rate(handle: *mut EuvIosHandle, 
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
     h.app
-        .update_display_refresh_rate_hz(refresh_hz.clamp(24.0, 480.0));
+        .update_display_refresh_rate_hz(refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ));
 }
 
 #[unsafe(no_mangle)]
@@ -462,7 +500,10 @@ pub unsafe extern "C" fn euv_ios_step(
         return 0;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
-    let Ok(stats) = h.app.step_game_frame(dt.clamp(1.0 / 480.0, 0.05)) else {
+    let Ok(stats) = h
+        .app
+        .step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
+    else {
         return 0;
     };
     let prev_w: u32 = h.width;
@@ -933,7 +974,8 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(onDisplayLink:)];
         if (@available(iOS 15.0, *)) {
             float minHz = (_targetRefreshHz >= 120.0f) ? 80.0f : 60.0f;
-            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(minHz, _targetRefreshHz, _targetRefreshHz);
+            float maxRangeHz = fmaxf(_targetRefreshHz, 240.0f);
+            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(minHz, maxRangeHz, _targetRefreshHz);
         } else {
             _displayLink.preferredFramesPerSecond = (NSInteger)_targetRefreshHz;
         }
@@ -977,7 +1019,8 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             if (_displayLink) {
                 if (@available(iOS 15.0, *)) {
                     float minHz = (_targetRefreshHz >= 120.0f) ? 80.0f : 60.0f;
-                    _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(minHz, _targetRefreshHz, _targetRefreshHz);
+                    float maxRangeHz = fmaxf(_targetRefreshHz, 240.0f);
+                    _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(minHz, maxRangeHz, _targetRefreshHz);
                 } else {
                     _displayLink.preferredFramesPerSecond = (NSInteger)_targetRefreshHz;
                 }

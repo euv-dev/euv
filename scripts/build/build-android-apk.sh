@@ -124,10 +124,10 @@ use std::ffi::{CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
-    App, GlyphKey, ImeEvent, KeyCode, KeyEvent, MemoryPressure, Modifiers, NativeSystemFont,
-    NetworkStatus, PlatformKind, Point, PointerEvent, RasterizedGlyph, RenderMode, SafeAreaInsets,
-    SystemEvent, SystemTheme, WindowEvent, WindowId, register_external_glyph_rasterizer,
-    register_native_action_bridge, reset_reactive_runtime,
+    App, GlyphKey, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
+    MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, Point, PointerEvent,
+    RasterizedGlyph, RenderMode, SafeAreaInsets, SystemEvent, SystemTheme, WindowEvent, WindowId,
+    register_external_glyph_rasterizer, register_native_action_bridge, reset_reactive_runtime,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -880,7 +880,7 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
     app.get_mut_renderer()
         .get_mut_software()
         .set_font_provider(NativeSystemFont::system());
-    let hz: f32 = refresh_hz.clamp(24.0, 480.0);
+    let hz: f32 = refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
     app.update_display_refresh_rate_hz(hz);
     let wid: WindowId = app.get_window_state().get_id();
     let pw: u32 = phys_width.max(200) as u32;
@@ -960,7 +960,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeUpdate
     }
     let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let hz: f32 = refresh_hz.clamp(24.0, 480.0);
+    let hz: f32 = refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
     h.target_refresh_hz = hz;
     h.app.update_display_refresh_rate_hz(hz);
     if !h.native_window.is_null() {
@@ -1040,7 +1040,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
     let t_step = std::time::Instant::now();
     let step_res = {
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-        h.app.step_game_frame(dt.clamp(1.0 / 480.0, 0.05))
+        h.app.step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
     };
     h.last_step_us = t_step.elapsed().as_micros() as u64;
     let Ok(stats) = step_res else {
@@ -1719,7 +1719,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepFr
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
     let step_res = {
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-        h.app.step_game_frame(dt.clamp(1.0 / 480.0, 0.05))
+        h.app.step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
     };
     let Ok(stats) = step_res else {
         return 0;
@@ -1765,7 +1765,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepFr
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
     let step_res = {
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-        h.app.step_game_frame(dt.clamp(1.0 / 480.0, 0.05))
+        h.app.step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
     };
     let Ok(stats) = step_res else {
         return 0;
@@ -2646,7 +2646,7 @@ public final class EuvActivity extends Activity {
                 float rawDt = (lastNanos > 0)
                     ? ((frameTimeNanos - lastNanos) / 1_000_000_000.0f)
                     : (1.0f / hz);
-                float dt = Math.max(1.0f / 480.0f, Math.min(0.05f, rawDt));
+                float dt = Math.max(1.0f / 1000.0f, Math.min(0.05f, rawDt));
                 lastNanos = frameTimeNanos;
                 flushPendingMovesOnRenderThread();
                 if (!running || destroyed || activeLoopGen != gen) return;
@@ -2886,7 +2886,7 @@ public final class EuvActivity extends Activity {
         }
 
         void updateTargetRefreshRate(float hz) {
-            float clamped = Math.max(60.0f, Math.min(480.0f, hz));
+            float clamped = Math.max(60.0f, Math.min(1000.0f, hz));
             targetFps = clamped;
             applyViewRequestedFrameRate(clamped);
             SurfaceHolder holder = getHolder();

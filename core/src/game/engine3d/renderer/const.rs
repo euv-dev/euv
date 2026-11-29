@@ -8,11 +8,11 @@ pub(crate) const ENGINE3D_WORKER_MAX_THREADS: usize = 16;
 
 /// Short spin-loop iterations performed by idle 3D workers before parking on the condition variable.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENGINE3D_WORKER_SPIN_LIMIT: u32 = 64;
+pub(crate) const ENGINE3D_WORKER_SPIN_LIMIT: u32 = 256;
 
 /// Short spin-loop iterations performed by the calling thread before parking on `wake_caller`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENGINE3D_CALLER_SPIN_LIMIT: u32 = 64;
+pub(crate) const ENGINE3D_CALLER_SPIN_LIMIT: u32 = 128;
 
 /// Maximum tangent edge-walk radius in pixels for morphological silhouette anti-aliasing.
 pub(crate) const MLAA_MAX_WALK_STEPS: usize = 8;
