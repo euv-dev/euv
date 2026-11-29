@@ -96,8 +96,8 @@ use {
     js_sys::{Function, Object, Promise, Reflect},
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
-        CanvasRenderingContext2d, Clipboard, Document, DomRect, Element, HtmlCanvasElement,
-        ImageData, MediaQueryList, Navigator, TextMetrics, WebGl2RenderingContext, WebGlProgram,
-        WebGlShader, Window, window,
+        CanvasRenderingContext2d, Clipboard, Document, DomRect, Element, Event, HtmlCanvasElement,
+        ImageData, MediaQueryList, Navigator, Performance, TextMetrics, WebGl2RenderingContext,
+        WebGlProgram, WebGlShader, Window, window,
     },
 };

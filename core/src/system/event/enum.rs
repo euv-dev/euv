@@ -111,4 +111,6 @@ pub enum SystemEvent {
     DeepLink(String),
     /// System clipboard content changed.
     ClipboardChanged,
+    /// Real hardware gyroscope/accelerometer/gravity sensor sample aligned to the current screen axes.
+    DeviceMotion(DeviceMotionSample),
 }

@@ -126,3 +126,24 @@ pub struct WebPlatform {
     #[set(pub(crate))]
     pub(crate) raf_handle: i32,
 }
+
+/// Thread-local sensor fusion state bridging browser `devicemotion` and `deviceorientation` events into `DeviceMotionSample`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WebDeviceMotionState {
+    /// Whether `devicemotion` and `deviceorientation` DOM listeners have already been attached.
+    pub(crate) listeners_attached: bool,
+    /// Whether at least one `devicemotion` callback has delivered live inertial readings.
+    pub(crate) has_motion_event: bool,
+    /// Latest device-frame gravity vector derived from `deviceorientation` (`+X_right, +Y_up, +Z_out`, `m/s²`).
+    pub(crate) orient_gravity_dev: Option<[f32; 3]>,
+    /// Latest azimuth/yaw angle in radians from `deviceorientation.alpha`.
+    pub(crate) last_yaw_rad: f32,
+    /// Low-pass filtered device-frame gravity fallback used when `event.acceleration` is null.
+    pub(crate) filtered_gravity_dev: Option<[f32; 3]>,
+    /// Auto-detected sign multiplier converting raw `accelerationIncludingGravity` to downward gravity (`-1.0` W3C / `+1.0` Safari).
+    pub(crate) gravity_sign: f32,
+    /// Whether `pending_sample` holds an unread sensor update for `WebPlatform::poll_events`.
+    pub(crate) has_pending_sample: bool,
+    /// Most recently fused screen-aligned `DeviceMotionSample` pending delivery into `WebPlatform::poll_events`.
+    pub(crate) pending_sample: DeviceMotionSample,
+}

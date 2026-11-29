@@ -47,12 +47,83 @@ pub(crate) fn dispatch_system_event_to_scopes(scopes: &[ScopeId], event: &System
     invoke_system_callbacks(callbacks, event);
 }
 
+/// Sanitizes a single sensor floating-point scalar, replacing non-finite values with `fallback` and clamping to `[-limit, limit]`.
+///
+/// # Arguments
+///
+/// - `f32` - Raw sensor scalar.
+/// - `f32` - Symmetric physical clamp magnitude.
+/// - `f32` - Replacement value when `value` is NaN or infinite.
+///
+/// # Returns
+///
+/// - `f32` - Finite clamped scalar.
+#[must_use]
+pub(crate) fn sanitize_motion_scalar(value: f32, limit: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(-limit, limit)
+    } else {
+        fallback
+    }
+}
+
+/// Rotates a natural-portrait 3D device vector `(+X_right, +Y_up, +Z_out)` into the active screen's `(+X_right, +Y_up, +Z_out)` frame for display rotation angles `0`, `90`, `180`, or `270` degrees.
+///
+/// # Arguments
+///
+/// - `[f32; 3]` - Vector in natural device coordinates.
+/// - `i32` - Display rotation angle in degrees (`0`, `90`, `180`, `270`, or negative equivalent).
+///
+/// # Returns
+///
+/// - `[f32; 3]` - Screen-aligned vector in `(+X_right, +Y_up, +Z_out)`.
+#[must_use]
+pub(crate) fn rotate_device_vec_to_screen_up(vec: [f32; 3], screen_angle_deg: i32) -> [f32; 3] {
+    let norm_deg: i32 = screen_angle_deg.rem_euclid(360);
+    let snapped: i32 = ((norm_deg + 45) / 90) % 4;
+    let dx: f32 = vec[0];
+    let dy: f32 = vec[1];
+    let dz: f32 = vec[2];
+    match snapped {
+        1 => [-dy, dx, dz],
+        2 => [-dx, -dy, dz],
+        3 => [dy, -dx, dz],
+        _ => [dx, dy, dz],
+    }
+}
+
+/// Records the latest sanitized `DeviceMotionSample` on the current UI thread without heap allocation.
+///
+/// # Arguments
+///
+/// - `DeviceMotionSample` - Sanitized motion sensor sample.
+pub(crate) fn record_latest_device_motion(sample: DeviceMotionSample) {
+    let _: Result<(), _> = LATEST_DEVICE_MOTION.try_with(|cell: &Cell<DeviceMotionSample>| {
+        cell.set(sample);
+    });
+}
+
+/// Returns the most recent sanitized `DeviceMotionSample` dispatched on the current UI thread.
+///
+/// # Returns
+///
+/// - `DeviceMotionSample` - Latest sensor sample, or upright default when inactive.
+#[must_use]
+pub fn latest_device_motion() -> DeviceMotionSample {
+    LATEST_DEVICE_MOTION
+        .try_with(|cell: &Cell<DeviceMotionSample>| cell.get())
+        .unwrap_or_default()
+}
+
 /// Clears all registered thread-local system event listeners when resetting the reactive runtime.
 pub(crate) fn reset_system_event_hub() {
     let _: Result<(), _> = SYSTEM_EVENT_HUB.try_with(|cell: &RefCell<SystemEventHub>| {
         if let Ok(mut hub) = cell.try_borrow_mut() {
             hub.clear();
         }
+    });
+    let _: Result<(), _> = LATEST_DEVICE_MOTION.try_with(|cell: &Cell<DeviceMotionSample>| {
+        cell.set(DeviceMotionSample::upright());
     });
 }
 
@@ -515,6 +586,26 @@ pub fn use_keyboard_height() -> Signal<f32> {
     current_context().get_keyboard_height()
 }
 
+/// Subscribes a scoped handler invoked whenever a 6-DOF gyroscope/accelerometer sample arrives.
+///
+/// # Arguments
+///
+/// - `F` - Callback receiving the sanitized screen-aligned `DeviceMotionSample`.
+///
+/// # Returns
+///
+/// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+pub fn on_device_motion<F>(mut handler: F) -> SystemEventSubscription
+where
+    F: FnMut(DeviceMotionSample) + 'static,
+{
+    on_system_event(move |event: &SystemEvent| {
+        if let SystemEvent::DeviceMotion(sample) = event {
+            handler(*sample);
+        }
+    })
+}
+
 /// Returns the reactive `Signal<SafeAreaInsets>` from the active ambient `Context`.
 ///
 /// # Returns
@@ -523,4 +614,33 @@ pub fn use_keyboard_height() -> Signal<f32> {
 #[must_use]
 pub fn use_safe_area() -> Signal<SafeAreaInsets> {
     current_context().get_safe_area()
+}
+
+/// Returns the reactive `Signal<DeviceMotionSample>` from the active ambient `Context`.
+///
+/// # Returns
+///
+/// - `Signal<DeviceMotionSample>` - Reactive screen-aligned 6-DOF device motion signal.
+#[must_use]
+pub fn use_device_motion() -> Signal<DeviceMotionSample> {
+    current_context().get_device_motion()
+}
+
+/// Requests Web browser gyroscope/accelerometer permission (required by iOS Safari inside a user gesture) and attaches sensor listeners.
+///
+/// On native targets this is a safe no-op returning `true` since hardware sensors are bridged directly via OS APIs.
+///
+/// # Returns
+///
+/// - `bool` - `true` when browser permission was requested/granted or sensors are natively managed.
+#[must_use]
+pub fn request_web_motion_permission() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_request_motion_permission_impl()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        true
+    }
 }

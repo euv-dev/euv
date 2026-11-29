@@ -79,9 +79,9 @@ mod host_config;
 
 use std::ffi::{CStr, CString, c_char};
 use euv::{
-    App, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ, MemoryPressure,
-    Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, PointerEvent, SafeAreaInsets,
-    SystemEvent, ThemeMode, WindowEvent, WindowId, register_native_action_bridge,
+    App, DeviceMotionSample, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
+    MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, PointerEvent,
+    SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId, register_native_action_bridge,
     reset_reactive_runtime,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
@@ -317,6 +317,39 @@ pub unsafe extern "C" fn euv_ios_clipboard_changed(handle: *mut EuvIosHandle) {
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
     h.app.dispatch_system_event(SystemEvent::ClipboardChanged);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_device_motion(
+    handle: *mut EuvIosHandle,
+    gx: f32,
+    gy: f32,
+    gz: f32,
+    lx: f32,
+    ly: f32,
+    lz: f32,
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    pitch: f32,
+    roll: f32,
+    yaw: f32,
+    timestamp_ns: u64,
+) {
+    if handle.is_null() {
+        return;
+    }
+    let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    let sample: DeviceMotionSample = DeviceMotionSample::from_vectors(
+        [gx, gy, gz],
+        [lx, ly, lz],
+        [wx, wy, wz],
+        [pitch, roll, yaw],
+        timestamp_ns,
+        true,
+    );
+    h.app
+        .dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(sample)));
 }
 
 #[unsafe(no_mangle)]
@@ -568,6 +601,7 @@ EOF
 cat > "${BUILD_DIR}/main.m" <<'EOF'
 #import <UIKit/UIKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreMotion/CoreMotion.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UserNotifications/UserNotifications.h>
@@ -579,6 +613,8 @@ cat > "${BUILD_DIR}/main.m" <<'EOF'
 @property (nonatomic, assign) BOOL keyboardVisible;
 @property (nonatomic, assign) BOOL immersiveFullscreen;
 - (void)setDisplayLinkPaused:(BOOL)paused;
+- (void)startDeviceMotionUpdates;
+- (void)stopDeviceMotionUpdates;
 - (void)ensureLiveSession;
 - (void)shutdownSession;
 - (void)syncSafeArea;
@@ -662,6 +698,7 @@ extern void euv_ios_low_power(EuvIosHandle *handle, int32_t enabled);
 extern void euv_ios_locale(EuvIosHandle *handle, const char *locale);
 extern void euv_ios_deep_link(EuvIosHandle *handle, const char *uri);
 extern void euv_ios_clipboard_changed(EuvIosHandle *handle);
+extern void euv_ios_device_motion(EuvIosHandle *handle, float gx, float gy, float gz, float lx, float ly, float lz, float wx, float wy, float wz, float pitch, float roll, float yaw, uint64_t timestamp_ns);
 extern void euv_ios_network(EuvIosHandle *handle, int32_t status_tag);
 extern void euv_ios_resize(EuvIosHandle *handle, uint32_t phys_width, uint32_t phys_height, float scale);
 extern void euv_ios_set_safe_area(EuvIosHandle *handle, float top, float right, float bottom, float left);
@@ -700,6 +737,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
 @property (nonatomic, assign) double accumRenderMs;
 @property (nonatomic, assign) double maxRenderMs;
 @property (nonatomic, assign) uint64_t droppedFrames;
+@property (nonatomic, strong) CMMotionManager *motionManager;
 @end
 
 @implementation EuvCanvasView
@@ -708,7 +746,74 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
     return [CAMetalLayer class];
 }
 
+- (void)startDeviceMotionUpdates {
+    if (!_motionManager) {
+        _motionManager = [[CMMotionManager alloc] init];
+    }
+    if (!_motionManager.isDeviceMotionAvailable || _motionManager.isDeviceMotionActive) {
+        return;
+    }
+    double maxHz = fmax((double)_targetRefreshHz, 60.0);
+    _motionManager.deviceMotionUpdateInterval = 1.0 / maxHz;
+    __weak EuvCanvasView *weakSelf = self;
+    [_motionManager startDeviceMotionUpdatesToQueue:[NSOperationQueue mainQueue]
+                                        withHandler:^(CMDeviceMotion *motion, NSError *error) {
+        EuvCanvasView *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.handle || !motion || error) {
+            return;
+        }
+        const float G = 9.80665f;
+        float dx = (float)motion.gravity.x;
+        float dy = (float)motion.gravity.y;
+        float dz = (float)motion.gravity.z;
+        float ux = (float)motion.userAcceleration.x;
+        float uy = (float)motion.userAcceleration.y;
+        float uz = (float)motion.userAcceleration.z;
+        float rx = (float)motion.rotationRate.x;
+        float ry = (float)motion.rotationRate.y;
+        float rz = (float)motion.rotationRate.z;
+        UIInterfaceOrientation orient = UIInterfaceOrientationPortrait;
+        if (strongSelf.window && strongSelf.window.windowScene) {
+            orient = strongSelf.window.windowScene.interfaceOrientation;
+        }
+        float sx = dx, sy = dy;
+        float sux = ux, suy = uy;
+        float srx = rx, sry = ry;
+        if (orient == UIInterfaceOrientationLandscapeRight) {
+            sx = -dy; sy = dx;
+            sux = -uy; suy = ux;
+            srx = -ry; sry = rx;
+        } else if (orient == UIInterfaceOrientationLandscapeLeft) {
+            sx = dy; sy = -dx;
+            sux = uy; suy = -ux;
+            srx = ry; sry = -rx;
+        } else if (orient == UIInterfaceOrientationPortraitUpsideDown) {
+            sx = -dx; sy = -dy;
+            sux = -ux; suy = -uy;
+            srx = -rx; sry = -ry;
+        }
+        float gx = sx * G;
+        float gy = -sy * G;
+        float gz = dz * G;
+        float lx = sux * G;
+        float ly = -suy * G;
+        float lz = uz * G;
+        float roll = atan2f(gx, gy);
+        float pitch = atan2f(-gz, hypotf(gx, gy));
+        float yaw = (float)motion.attitude.yaw;
+        uint64_t tsNs = (uint64_t)(fmax(0.0, motion.timestamp) * 1e9);
+        euv_ios_device_motion(strongSelf.handle, gx, gy, gz, lx, ly, lz, srx, sry, rz, pitch, roll, yaw, tsNs);
+    }];
+}
+
+- (void)stopDeviceMotionUpdates {
+    if (_motionManager && _motionManager.isDeviceMotionActive) {
+        [_motionManager stopDeviceMotionUpdates];
+    }
+}
+
 - (void)shutdownSession {
+    [self stopDeviceMotionUpdates];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_displayLink) {
         [_displayLink invalidate];
@@ -765,6 +870,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
         (float)initSafe.left
     );
     [self syncThemeTrait];
+    [self startDeviceMotionUpdates];
 }
 
 - (void)dealloc {
@@ -1446,6 +1552,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             [vc.canvasView ensureLiveSession];
             if (vc.canvasView.handle) {
                 [vc.canvasView setDisplayLinkPaused:NO];
+                [vc.canvasView startDeviceMotionUpdates];
                 euv_ios_system_lifecycle(vc.canvasView.handle, 3);
                 euv_ios_focus(vc.canvasView.handle, 1);
                 [vc.canvasView syncSafeArea];
@@ -1485,6 +1592,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
     if (self.window && [self.window.rootViewController isKindOfClass:[EuvViewController class]]) {
         EuvViewController *vc = (EuvViewController *)self.window.rootViewController;
         if (vc.canvasView && vc.canvasView.handle) {
+            [vc.canvasView stopDeviceMotionUpdates];
             [vc.canvasView setDisplayLinkPaused:YES];
             euv_ios_system_lifecycle(vc.canvasView.handle, 5);
         }
@@ -1588,6 +1696,7 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
         </dict>
     </dict>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
+    <key>NSMotionUsageDescription</key><string>Motion sensors drive physically accurate liquid water gravity and sloshing simulation.</string>
     <key>UIDeviceFamily</key>
     <array>
         <integer>1</integer>
@@ -1624,7 +1733,7 @@ python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${APP_BUNDLE}/AppIcon60x60@
 python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${APP_BUNDLE}/AppIcon.png" 1024 "${EUV_APP_ICON:-}"
 "${CLANG}" -arch arm64 -isysroot "${SDK_PATH}" -mios-simulator-version-min=17.0 -fobjc-arc \
   "${BUILD_DIR}/main.m" "${STATIC_LIB}" \
-  -framework UIKit -framework UserNotifications -framework Metal -framework CoreGraphics -framework QuartzCore -framework CoreText -framework CoreFoundation -framework Foundation \
+  -framework UIKit -framework UserNotifications -framework CoreMotion -framework Metal -framework CoreGraphics -framework QuartzCore -framework CoreText -framework CoreFoundation -framework Foundation \
   -o "${APP_BUNDLE}/EuvShowcase"
 strip -x "${APP_BUNDLE}/EuvShowcase"
 codesign --force --sign - "${APP_BUNDLE}"

@@ -242,6 +242,19 @@ export const euvHarmonyOnConfigUpdate: (
 export const euvHarmonyOnKeyboardHeight: (handle: number, heightVp: number) => void;
 export const euvHarmonyTextInput: (handle: number, text: string) => void;
 export const euvHarmonyBackPress: (handle: number) => boolean;
+export const euvHarmonyOnDeviceMotion: (
+  handle: number,
+  gx: number,
+  gy: number,
+  gz: number,
+  lx: number,
+  ly: number,
+  lz: number,
+  wx: number,
+  wy: number,
+  wz: number,
+  timestampNs: number
+) => void;
 export const euvHarmonyStepFrame: (handle: number, dtSec: number) => number;
 EOF
 
@@ -252,6 +265,7 @@ import Want from '@ohos.app.ability.Want';
 import Configuration from '@ohos.app.ability.Configuration';
 import window from '@ohos.window';
 import display from '@ohos.display';
+import sensor from '@ohos.sensor';
 import euvNative from 'libeuv_harmony_host.so';
 
 const EUV_DEVICE_TYPE: string = '${DEVICE_TYPE}';
@@ -260,6 +274,10 @@ export default class EntryAbility extends UIAbility {
   private nativeHandle: number = 0;
   private density: number = 3.0;
   private mainWindow: window.Window | null = null;
+  private motionActive: boolean = false;
+  private gravDev: number[] = [0.0, 9.80665, 0.0];
+  private linDev: number[] = [0.0, 0.0, 0.0];
+  private gyroDev: number[] = [0.0, 0.0, 0.0];
 
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     const defaultDisplay = display.getDefaultDisplaySync();
@@ -331,13 +349,100 @@ export default class EntryAbility extends UIAbility {
     );
   }
 
+  private dispatchHarmonyMotion(timestampNs: number): void {
+    if (this.nativeHandle === 0) return;
+    let rot: number = 0;
+    try {
+      rot = display.getDefaultDisplaySync().rotation || 0;
+    } catch (_e) {
+      rot = 0;
+    }
+    const rGx = this.gravDev[0], rGy = this.gravDev[1], rGz = this.gravDev[2];
+    const rLx = this.linDev[0], rLy = this.linDev[1], rLz = this.linDev[2];
+    const rWx = this.gyroDev[0], rWy = this.gyroDev[1], rWz = this.gyroDev[2];
+    let sGx = rGx, sGy = rGy;
+    let sLx = rLx, sLy = rLy;
+    let sWx = rWx, sWy = rWy;
+    if (rot === 1) {
+      sGx = -rGy; sGy = rGx;
+      sLx = -rLy; sLy = rLx;
+      sWx = -rWy; sWy = rWx;
+    } else if (rot === 2) {
+      sGx = -rGx; sGy = -rGy;
+      sLx = -rLx; sLy = -rLy;
+      sWx = -rWx; sWy = -rWy;
+    } else if (rot === 3) {
+      sGx = rGy; sGy = -rGx;
+      sLx = rLy; sLy = -rLx;
+      sWx = rWy; sWy = -rWx;
+    }
+    euvNative.euvHarmonyOnDeviceMotion(
+      this.nativeHandle,
+      -sGx,
+      sGy,
+      -rGz,
+      sLx,
+      -sLy,
+      rLz,
+      sWx,
+      sWy,
+      rWz,
+      timestampNs
+    );
+  }
+
+  private startMotionSensors(): void {
+    if (this.motionActive || this.nativeHandle === 0) return;
+    this.motionActive = true;
+    try {
+      sensor.on(sensor.SensorId.GRAVITY, (data: sensor.GravityResponse) => {
+        this.gravDev = [data.x, data.y, data.z];
+        this.dispatchHarmonyMotion(data.timestamp || 0);
+      }, { interval: 16_000_000 });
+    } catch (_e) {
+      try {
+        sensor.on(sensor.SensorId.ACCELEROMETER, (data: sensor.AccelerometerResponse) => {
+          const a = 0.22;
+          this.gravDev = [
+            this.gravDev[0] * (1.0 - a) + data.x * a,
+            this.gravDev[1] * (1.0 - a) + data.y * a,
+            this.gravDev[2] * (1.0 - a) + data.z * a
+          ];
+          this.linDev = [data.x - this.gravDev[0], data.y - this.gravDev[1], data.z - this.gravDev[2]];
+          this.dispatchHarmonyMotion(data.timestamp || 0);
+        }, { interval: 16_000_000 });
+      } catch (_e2) {}
+    }
+    try {
+      sensor.on(sensor.SensorId.LINEAR_ACCELEROMETER, (data: sensor.LinearAccelerometerResponse) => {
+        this.linDev = [data.x, data.y, data.z];
+      }, { interval: 16_000_000 });
+    } catch (_e) {}
+    try {
+      sensor.on(sensor.SensorId.GYROSCOPE, (data: sensor.GyroscopeResponse) => {
+        this.gyroDev = [data.x, data.y, data.z];
+      }, { interval: 16_000_000 });
+    } catch (_e) {}
+  }
+
+  private stopMotionSensors(): void {
+    if (!this.motionActive) return;
+    this.motionActive = false;
+    try { sensor.off(sensor.SensorId.GRAVITY); } catch (_e) {}
+    try { sensor.off(sensor.SensorId.ACCELEROMETER); } catch (_e) {}
+    try { sensor.off(sensor.SensorId.LINEAR_ACCELEROMETER); } catch (_e) {}
+    try { sensor.off(sensor.SensorId.GYROSCOPE); } catch (_e) {}
+  }
+
   onForeground(): void {
     if (this.nativeHandle !== 0) {
       euvNative.euvHarmonyOnLifecycle(this.nativeHandle, 'onForeground', '');
+      this.startMotionSensors();
     }
   }
 
   onBackground(): void {
+    this.stopMotionSensors();
     if (this.nativeHandle !== 0) {
       euvNative.euvHarmonyOnLifecycle(this.nativeHandle, 'onBackground', '');
     }
@@ -351,6 +456,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    this.stopMotionSensors();
     if (this.nativeHandle !== 0) {
       euvNative.euvHarmonyOnLifecycle(this.nativeHandle, 'onDestroy', '');
       euvNative.euvHarmonyDestroy(this.nativeHandle);
@@ -448,9 +554,10 @@ mod host_config;
 
 use std::ffi::{CStr, c_char, c_void};
 use euv::{
-    App, HarmonyAvoidArea, HarmonyDeviceType, HarmonyFoldState, HarmonyLifecycleHook,
-    HarmonyPlatform, PlatformBackend, PlatformHostAdapter, PlatformKind, RenderMode, ThemeMode,
-    WindowConfig, WindowEvent, WindowId, reset_reactive_runtime,
+    App, DeviceMotionSample, HarmonyAvoidArea, HarmonyDeviceType, HarmonyFoldState,
+    HarmonyLifecycleHook, HarmonyPlatform, PlatformBackend, PlatformHostAdapter, PlatformKind,
+    RenderMode, SystemEvent, ThemeMode, WindowConfig, WindowEvent, WindowId,
+    reset_reactive_runtime,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -628,6 +735,38 @@ pub unsafe extern "C" fn euv_harmony_host_config_update(
             fold_state,
         });
     drain_platform_events(host);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_harmony_host_device_motion(
+    ptr: *mut EuvHarmonyHost,
+    gx: f32,
+    gy: f32,
+    gz: f32,
+    lx: f32,
+    ly: f32,
+    lz: f32,
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    timestamp_ns: u64,
+) {
+    if ptr.is_null() {
+        return;
+    }
+    let host: &mut EuvHarmonyHost = unsafe { &mut *ptr };
+    let roll: f32 = gx.atan2(gy);
+    let pitch: f32 = (-gz).atan2(gx.hypot(gy));
+    let sample: DeviceMotionSample = DeviceMotionSample::from_vectors(
+        [gx, gy, gz],
+        [lx, ly, lz],
+        [wx, wy, wz],
+        [pitch, roll, 0.0],
+        timestamp_ns,
+        true,
+    );
+    host.app
+        .dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(sample)));
 }
 
 #[unsafe(no_mangle)]

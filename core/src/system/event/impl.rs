@@ -90,6 +90,243 @@ impl SystemEventSubscription {
     }
 }
 
+/// Default upright portrait gravity sample for `DeviceMotionSample`.
+impl Default for DeviceMotionSample {
+    /// Creates an upright stationary `DeviceMotionSample` with `(0.0, 9.80665, 0.0)` screen gravity.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default upright device motion sample with `sensor_active == false`.
+    fn default() -> Self {
+        Self {
+            gravity_x: 0.0,
+            gravity_y: STANDARD_GRAVITY_MPS2,
+            gravity_z: 0.0,
+            linear_accel_x: 0.0,
+            linear_accel_y: 0.0,
+            linear_accel_z: 0.0,
+            gyro_x: 0.0,
+            gyro_y: 0.0,
+            gyro_z: 0.0,
+            pitch_rad: 0.0,
+            roll_rad: 0.0,
+            yaw_rad: 0.0,
+            timestamp_ns: 0,
+            sensor_active: false,
+        }
+    }
+}
+
+/// Physical coordinate, orientation, and sanitization helpers for `DeviceMotionSample`.
+impl DeviceMotionSample {
+    /// Returns an upright stationary `DeviceMotionSample` with standard Earth gravity along `+y`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Upright gravity sample (`0.0, 9.80665, 0.0`).
+    #[must_use]
+    pub fn upright() -> Self {
+        Self::default()
+    }
+
+    /// Constructs a sanitized screen-aligned `DeviceMotionSample` from grouped 3-axis gravity, linear acceleration, gyroscope, and attitude vectors.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 3]` - Screen-aligned gravity `[gx, gy, gz]` in `m/s²`.
+    /// - `[f32; 3]` - Screen-aligned linear shake acceleration `[lx, ly, lz]` in `m/s²`.
+    /// - `[f32; 3]` - Screen-aligned angular velocity `[wx, wy, wz]` in `rad/s`.
+    /// - `[f32; 3]` - Device attitude `[pitch_rad, roll_rad, yaw_rad]` in radians.
+    /// - `u64` - Monotonic sensor timestamp in nanoseconds.
+    /// - `bool` - Whether the sample comes from a live hardware sensor.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized 6-DOF device motion sample.
+    #[must_use]
+    pub fn from_vectors(
+        gravity: [f32; 3],
+        linear_accel: [f32; 3],
+        gyro: [f32; 3],
+        attitude: [f32; 3],
+        timestamp_ns: u64,
+        sensor_active: bool,
+    ) -> Self {
+        Self {
+            gravity_x: gravity[0],
+            gravity_y: gravity[1],
+            gravity_z: gravity[2],
+            linear_accel_x: linear_accel[0],
+            linear_accel_y: linear_accel[1],
+            linear_accel_z: linear_accel[2],
+            gyro_x: gyro[0],
+            gyro_y: gyro[1],
+            gyro_z: gyro[2],
+            pitch_rad: attitude[0],
+            roll_rad: attitude[1],
+            yaw_rad: attitude[2],
+            timestamp_ns,
+            sensor_active,
+        }
+        .sanitized()
+    }
+
+    /// Constructs a `DeviceMotionSample` from a screen-aligned gravity vector and derives `roll_rad` and `pitch_rad`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Screen-right gravity component in `m/s²`.
+    /// - `f32` - Screen-down gravity component in `m/s²`.
+    /// - `f32` - Out-of-screen gravity component in `m/s²`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized sample with derived orientation angles.
+    #[must_use]
+    pub fn from_gravity(gx: f32, gy: f32, gz: f32) -> Self {
+        let sgx: f32 = sanitize_motion_scalar(gx, MAX_SENSOR_ACCEL_MPS2, 0.0);
+        let sgy: f32 = sanitize_motion_scalar(gy, MAX_SENSOR_ACCEL_MPS2, STANDARD_GRAVITY_MPS2);
+        let sgz: f32 = sanitize_motion_scalar(gz, MAX_SENSOR_ACCEL_MPS2, 0.0);
+        let roll_rad: f32 = sgx.atan2(sgy);
+        let planar: f32 = sgx.hypot(sgy);
+        let pitch_rad: f32 = (-sgz).atan2(planar);
+        Self {
+            gravity_x: sgx,
+            gravity_y: sgy,
+            gravity_z: sgz,
+            linear_accel_x: 0.0,
+            linear_accel_y: 0.0,
+            linear_accel_z: 0.0,
+            gyro_x: 0.0,
+            gyro_y: 0.0,
+            gyro_z: 0.0,
+            pitch_rad,
+            roll_rad,
+            yaw_rad: 0.0,
+            timestamp_ns: 0,
+            sensor_active: false,
+        }
+    }
+
+    /// Transforms natural-portrait device vectors (`+X` right, `+Y` up, `+Z` out-of-screen) by clockwise/CCW display rotation degrees (`0`, `90`, `180`, `270`) into screen-aligned `DeviceMotionSample` coordinates (`+x` right, `+y` down, `+z` out-of-screen).
+    ///
+    /// `gravity_dev` must point downward in device coordinates (e.g. `(0, -9.80665, 0)` when upright portrait).
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 3]` - Gravity vector in natural device `(+X_right, +Y_up, +Z_out)` `m/s²`.
+    /// - `[f32; 3]` - Linear acceleration in natural device `(+X_right, +Y_up, +Z_out)` `m/s²`.
+    /// - `[f32; 3]` - Angular velocity in natural device `(+X_right, +Y_up, +Z_out)` `rad/s`.
+    /// - `i32` - Display rotation angle in degrees (`0`, `90`, `180`, `270`, or `-90`).
+    /// - `u64` - Monotonic timestamp in nanoseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized screen-aligned `DeviceMotionSample` marked `sensor_active = true`.
+    #[must_use]
+    pub fn from_device_axes(
+        gravity_dev: [f32; 3],
+        linear_dev: [f32; 3],
+        gyro_dev: [f32; 3],
+        screen_angle_deg: i32,
+        timestamp_ns: u64,
+    ) -> Self {
+        let [sgx, sgy_up, sgz]: [f32; 3] =
+            rotate_device_vec_to_screen_up(gravity_dev, screen_angle_deg);
+        let [slx, sly_up, slz]: [f32; 3] =
+            rotate_device_vec_to_screen_up(linear_dev, screen_angle_deg);
+        let [swx, swy_up, swz]: [f32; 3] =
+            rotate_device_vec_to_screen_up(gyro_dev, screen_angle_deg);
+        let gx: f32 = sgx;
+        let gy: f32 = -sgy_up;
+        let gz: f32 = sgz;
+        let lx: f32 = slx;
+        let ly: f32 = -sly_up;
+        let lz: f32 = slz;
+        let roll_rad: f32 = gx.atan2(gy);
+        let pitch_rad: f32 = (-gz).atan2(gx.hypot(gy));
+        Self {
+            gravity_x: gx,
+            gravity_y: gy,
+            gravity_z: gz,
+            linear_accel_x: lx,
+            linear_accel_y: ly,
+            linear_accel_z: lz,
+            gyro_x: swx,
+            gyro_y: swy_up,
+            gyro_z: swz,
+            pitch_rad,
+            roll_rad,
+            yaw_rad: 0.0,
+            timestamp_ns,
+            sensor_active: true,
+        }
+        .sanitized()
+    }
+
+    /// Returns a sanitized copy with non-finite values replaced and extreme sensor spikes clamped safely.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Raw device motion sample.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized finite sample.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let gx: f32 = sanitize_motion_scalar(self.get_gravity_x(), MAX_SENSOR_ACCEL_MPS2, 0.0);
+        let gy: f32 = sanitize_motion_scalar(
+            self.get_gravity_y(),
+            MAX_SENSOR_ACCEL_MPS2,
+            STANDARD_GRAVITY_MPS2,
+        );
+        let gz: f32 = sanitize_motion_scalar(self.get_gravity_z(), MAX_SENSOR_ACCEL_MPS2, 0.0);
+        let lx: f32 = sanitize_motion_scalar(self.get_linear_accel_x(), MAX_SENSOR_ACCEL_MPS2, 0.0);
+        let ly: f32 = sanitize_motion_scalar(self.get_linear_accel_y(), MAX_SENSOR_ACCEL_MPS2, 0.0);
+        let lz: f32 = sanitize_motion_scalar(self.get_linear_accel_z(), MAX_SENSOR_ACCEL_MPS2, 0.0);
+        let wx: f32 = sanitize_motion_scalar(self.get_gyro_x(), MAX_SENSOR_GYRO_RAD_S, 0.0);
+        let wy: f32 = sanitize_motion_scalar(self.get_gyro_y(), MAX_SENSOR_GYRO_RAD_S, 0.0);
+        let wz: f32 = sanitize_motion_scalar(self.get_gyro_z(), MAX_SENSOR_GYRO_RAD_S, 0.0);
+        let pitch: f32 = sanitize_motion_scalar(self.get_pitch_rad(), TAU, 0.0);
+        let roll: f32 = sanitize_motion_scalar(self.get_roll_rad(), TAU, 0.0);
+        let yaw: f32 = sanitize_motion_scalar(self.get_yaw_rad(), TAU, 0.0);
+        Self {
+            gravity_x: gx,
+            gravity_y: gy,
+            gravity_z: gz,
+            linear_accel_x: lx,
+            linear_accel_y: ly,
+            linear_accel_z: lz,
+            gyro_x: wx,
+            gyro_y: wy,
+            gyro_z: wz,
+            pitch_rad: pitch,
+            roll_rad: roll,
+            yaw_rad: yaw,
+            timestamp_ns: self.get_timestamp_ns(),
+            sensor_active: self.get_sensor_active(),
+        }
+    }
+
+    /// Returns the in-screen gravity magnitude in `m/s²`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Device motion sample reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Magnitude `sqrt(gx² + gy² + gz²)`.
+    #[must_use]
+    pub fn gravity_magnitude(&self) -> f32 {
+        let gx: f32 = self.get_gravity_x();
+        let gy: f32 = self.get_gravity_y();
+        let gz: f32 = self.get_gravity_z();
+        (gx * gx + gy * gy + gz * gz).sqrt()
+    }
+}
+
 /// Default active-foreground initial state for `SystemEventNormalizer`.
 impl Default for SystemEventNormalizer {
     /// Creates a `SystemEventNormalizer` initialized in `AppState::Active` and visible.
@@ -110,6 +347,7 @@ impl Default for SystemEventNormalizer {
             last_keyboard: None,
             last_low_power: None,
             last_network: None,
+            last_device_motion: None,
         }
     }
 }
@@ -392,6 +630,11 @@ impl SystemEventNormalizer {
             }
             SystemEvent::ClipboardChanged => {
                 out.push(SystemEvent::ClipboardChanged);
+            }
+            SystemEvent::DeviceMotion(sample) => {
+                let clean: DeviceMotionSample = sample.sanitized();
+                self.set_last_device_motion(Some(clean));
+                out.push(SystemEvent::DeviceMotion(clean));
             }
         }
         out

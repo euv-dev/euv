@@ -1528,6 +1528,13 @@ impl App {
                     }
                 }
                 SystemEvent::ClipboardChanged => {}
+                SystemEvent::DeviceMotion(sample) => {
+                    record_latest_device_motion(*sample);
+                    let _: bool = self
+                        .get_context()
+                        .get_device_motion()
+                        .set_if_changed(*sample);
+                }
             }
             let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self
                 .get_scene()

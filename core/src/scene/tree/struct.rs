@@ -218,6 +218,9 @@ pub struct Context {
     #[get(type(copy))]
     #[set(skip)]
     pub(crate) immersive_fullscreen: Signal<bool>,
+    /// Live screen-aligned 6-DOF gravity, linear acceleration, and gyroscope sensor sample signal.
+    #[get(type(copy))]
+    pub(crate) device_motion: Signal<DeviceMotionSample>,
     /// Shared reference-counted context lifetime owner storing clock, fullscreen depth, and owned signals disposed on final drop.
     #[debug(skip)]
     #[get(skip)]
@@ -234,7 +237,7 @@ pub(crate) struct ContextShared {
     /// Monotonic runtime clock in milliseconds advanced deterministically by `App` frame steps.
     pub(crate) clock_ms: Cell<u64>,
     /// Detached reactive signals created by `Context::new` and disposed on final drop to guarantee zero lifecycle leak.
-    pub(crate) owned_signals: [SignalId; 23],
+    pub(crate) owned_signals: [SignalId; 24],
     /// Reactive runtime epoch active when `owned_signals` were allocated.
     pub(crate) runtime_epoch: u64,
 }

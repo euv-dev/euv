@@ -1,5 +1,6 @@
 mod app;
 mod dynamic;
+mod fluid;
 mod font;
 mod game;
 mod layout;

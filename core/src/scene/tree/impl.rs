@@ -3861,7 +3861,9 @@ impl Context {
         let locale: Signal<String> = Signal::new_detached(DEFAULT_SYSTEM_LOCALE.to_string());
         let window_focused: Signal<bool> = Signal::new_detached(true);
         let immersive_fullscreen: Signal<bool> = Signal::new_detached(false);
-        let owned_signals: [SignalId; 23] = [
+        let device_motion: Signal<DeviceMotionSample> =
+            Signal::new_detached(DeviceMotionSample::default());
+        let owned_signals: [SignalId; 24] = [
             breakpoint.id(),
             viewport_size.id(),
             theme_mode.id(),
@@ -3885,6 +3887,7 @@ impl Context {
             locale.id(),
             window_focused.id(),
             immersive_fullscreen.id(),
+            device_motion.id(),
         ];
         Self {
             scene,
@@ -3913,6 +3916,7 @@ impl Context {
             locale,
             window_focused,
             immersive_fullscreen,
+            device_motion,
             shared: Rc::new(ContextShared {
                 fullscreen_depth: Cell::new(0),
                 clock_ms: Cell::new(0),

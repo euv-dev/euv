@@ -1,3 +1,5 @@
+use super::*;
+
 /// HTML tag name created when mounting a cross-platform canvas surface.
 pub(crate) const WEB_CANVAS_TAG: &str = "canvas";
 
@@ -178,3 +180,66 @@ pub(crate) const WEB_METHOD_REQUEST_FULLSCREEN: &str = "requestFullscreen";
 
 /// DOM Document method name exiting browser fullscreen.
 pub(crate) const WEB_METHOD_EXIT_FULLSCREEN: &str = "exitFullscreen";
+
+/// DOM `devicemotion` window event name.
+pub(crate) const WEB_EVENT_DEVICE_MOTION: &str = "devicemotion";
+
+/// DOM `deviceorientation` window event name.
+pub(crate) const WEB_EVENT_DEVICE_ORIENTATION: &str = "deviceorientation";
+
+/// Global `DeviceMotionEvent` constructor property name on `window`.
+pub(crate) const WEB_CTOR_DEVICE_MOTION_EVENT: &str = "DeviceMotionEvent";
+
+/// Global `DeviceOrientationEvent` constructor property name on `window`.
+pub(crate) const WEB_CTOR_DEVICE_ORIENTATION_EVENT: &str = "DeviceOrientationEvent";
+
+/// iOS Safari sensor permission static method name on `DeviceMotionEvent` / `DeviceOrientationEvent`.
+pub(crate) const WEB_METHOD_REQUEST_PERMISSION: &str = "requestPermission";
+
+/// iOS Safari granted permission string value.
+pub(crate) const WEB_PERMISSION_GRANTED: &str = "granted";
+
+/// `window.screen` property name.
+pub(crate) const WEB_PROP_SCREEN: &str = "screen";
+
+/// `screen.orientation` / legacy `window.orientation` property name.
+pub(crate) const WEB_PROP_ORIENTATION: &str = "orientation";
+
+/// `screen.orientation.angle` property name.
+pub(crate) const WEB_PROP_ANGLE: &str = "angle";
+
+/// `DeviceMotionEvent.accelerationIncludingGravity` property name.
+pub(crate) const WEB_PROP_ACCEL_INCLUDING_GRAVITY: &str = "accelerationIncludingGravity";
+
+/// `DeviceMotionEvent.acceleration` property name.
+pub(crate) const WEB_PROP_ACCELERATION: &str = "acceleration";
+
+/// `DeviceMotionEvent.rotationRate` property name.
+pub(crate) const WEB_PROP_ROTATION_RATE: &str = "rotationRate";
+
+/// `DeviceOrientationEvent` / `rotationRate` alpha axis property name.
+pub(crate) const WEB_PROP_ALPHA: &str = "alpha";
+
+/// `DeviceOrientationEvent` / `rotationRate` beta axis property name.
+pub(crate) const WEB_PROP_BETA: &str = "beta";
+
+/// `DeviceOrientationEvent` / `rotationRate` gamma axis property name.
+pub(crate) const WEB_PROP_GAMMA: &str = "gamma";
+
+/// Cartesian `x` component property name.
+pub(crate) const WEB_PROP_AXIS_X: &str = "x";
+
+/// Cartesian `y` component property name.
+pub(crate) const WEB_PROP_AXIS_Y: &str = "y";
+
+/// Cartesian `z` component property name.
+pub(crate) const WEB_PROP_AXIS_Z: &str = "z";
+
+/// Degree-to-radian conversion constant (`PI / 180`).
+pub(crate) const WEB_DEG_TO_RAD: f32 = PI / 180.0;
+
+/// Exponential low-pass filter factor used to separate gravity when `DeviceMotionEvent.acceleration` is null.
+pub(crate) const WEB_GRAVITY_LPF_ALPHA: f32 = 0.22;
+
+/// Minimum dot-product magnitude between orientation gravity and accelerometer gravity to auto-detect Safari vs W3C sign convention.
+pub(crate) const WEB_GRAVITY_SIGN_DOT_THRESHOLD: f32 = 12.0;

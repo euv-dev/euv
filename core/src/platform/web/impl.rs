@@ -441,6 +441,7 @@ impl PlatformBackend for WebPlatform {
             .set_refresh_rate_hz(self.get_refresh_rate_hz().round() as u32);
         self.set_last_safe_area(safe_area);
         self.set_needs_frame(true);
+        let _: bool = web_attach_device_motion_listeners();
         self.get_mut_windows().insert(
             id,
             WebWindowRecord {
@@ -544,6 +545,10 @@ impl PlatformBackend for WebPlatform {
             self.set_last_locale(cur_locale.clone());
             self.get_mut_pending_events()
                 .push(WindowEvent::System(SystemEvent::LocaleChanged(cur_locale)));
+        }
+        if let Some(motion) = web_take_pending_device_motion() {
+            self.get_mut_pending_events()
+                .push(WindowEvent::System(SystemEvent::DeviceMotion(motion)));
         }
         take(self.get_mut_pending_events())
     }

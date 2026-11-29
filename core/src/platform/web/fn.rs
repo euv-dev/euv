@@ -692,3 +692,350 @@ pub(crate) fn web_present_image_data_region(
             .map_err(|_: JsValue| PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string()))
     }
 }
+
+/// Reads an optional finite numeric property from a JS object via `Reflect::get`.
+///
+/// # Arguments
+///
+/// - `&JsValue` - Target JS object.
+/// - `&str` - Property name.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Finite `f32` value when present and numeric.
+fn web_read_opt_f32(target: &JsValue, key: &str) -> Option<f32> {
+    let val: JsValue = Reflect::get(target, &JsValue::from_str(key)).ok()?;
+    let num: f64 = val.as_f64()?;
+    if num.is_finite() {
+        Some(num as f32)
+    } else {
+        None
+    }
+}
+
+/// Reads a 3-component `(x, y, z)` vector from a nested JS property (such as `accelerationIncludingGravity`).
+///
+/// # Arguments
+///
+/// - `&JsValue` - Parent DOM event object.
+/// - `&str` - Nested vector property name.
+///
+/// # Returns
+///
+/// - `Option<[f32; 3]>` - Vector when the nested object is non-null and carries at least one finite axis.
+fn web_read_vec3_prop(event_val: &JsValue, prop: &str) -> Option<[f32; 3]> {
+    let sub: JsValue = Reflect::get(event_val, &JsValue::from_str(prop)).ok()?;
+    if sub.is_null() || sub.is_undefined() {
+        return None;
+    }
+    let ox: Option<f32> = web_read_opt_f32(&sub, WEB_PROP_AXIS_X);
+    let oy: Option<f32> = web_read_opt_f32(&sub, WEB_PROP_AXIS_Y);
+    let oz: Option<f32> = web_read_opt_f32(&sub, WEB_PROP_AXIS_Z);
+    if ox.is_none() && oy.is_none() && oz.is_none() {
+        return None;
+    }
+    Some([ox.unwrap_or(0.0), oy.unwrap_or(0.0), oz.unwrap_or(0.0)])
+}
+
+/// Reads `DeviceMotionEvent.rotationRate` (`beta`->X, `gamma`->Y, `alpha`->Z) converted from `deg/s` into `rad/s`.
+///
+/// # Arguments
+///
+/// - `&JsValue` - `DeviceMotionEvent` JS object.
+///
+/// # Returns
+///
+/// - `[f32; 3]` - Device-frame angular velocity `[wx, wy, wz]` in `rad/s`.
+fn web_read_rotation_rate_rad(event_val: &JsValue) -> [f32; 3] {
+    let Ok(sub) = Reflect::get(event_val, &JsValue::from_str(WEB_PROP_ROTATION_RATE)) else {
+        return [0.0, 0.0, 0.0];
+    };
+    if sub.is_null() || sub.is_undefined() {
+        return [0.0, 0.0, 0.0];
+    }
+    let alpha_dps: f32 = web_read_opt_f32(&sub, WEB_PROP_ALPHA).unwrap_or(0.0);
+    let beta_dps: f32 = web_read_opt_f32(&sub, WEB_PROP_BETA).unwrap_or(0.0);
+    let gamma_dps: f32 = web_read_opt_f32(&sub, WEB_PROP_GAMMA).unwrap_or(0.0);
+    [
+        beta_dps * WEB_DEG_TO_RAD,
+        gamma_dps * WEB_DEG_TO_RAD,
+        alpha_dps * WEB_DEG_TO_RAD,
+    ]
+}
+
+/// Queries the active browser screen rotation angle in degrees (`0`, `90`, `180`, `270`) from `screen.orientation.angle` with legacy `window.orientation` fallback.
+///
+/// # Returns
+///
+/// - `i32` - Normalized screen rotation angle in degrees.
+#[must_use]
+pub fn web_screen_orientation_angle_deg() -> i32 {
+    let Some(win) = window() else {
+        return 0;
+    };
+    if let Ok(screen_val) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_SCREEN))
+        && !screen_val.is_null()
+        && !screen_val.is_undefined()
+        && let Ok(orient_val) = Reflect::get(&screen_val, &JsValue::from_str(WEB_PROP_ORIENTATION))
+        && !orient_val.is_null()
+        && !orient_val.is_undefined()
+        && let Some(angle) = web_read_opt_f32(&orient_val, WEB_PROP_ANGLE)
+    {
+        return angle.round() as i32;
+    }
+    if let Some(legacy_angle) = web_read_opt_f32(win.as_ref(), WEB_PROP_ORIENTATION) {
+        return legacy_angle.round() as i32;
+    }
+    0
+}
+
+/// Returns current browser monotonic timestamp in nanoseconds via `window.performance.now()`.
+///
+/// # Returns
+///
+/// - `u64` - Monotonic timestamp in nanoseconds (`0` when unavailable).
+#[must_use]
+fn web_monotonic_now_ns() -> u64 {
+    window()
+        .and_then(|win: Window| win.performance())
+        .map(|perf: Performance| (perf.now().max(0.0) * 1_000_000.0) as u64)
+        .unwrap_or(0)
+}
+
+/// Processes a browser `deviceorientation` event and updates the thread-local gravity orientation reference.
+///
+/// # Arguments
+///
+/// - `&Event` - Incoming DOM `DeviceOrientationEvent`.
+fn web_handle_device_orientation(event: &Event) {
+    let ev_val: &JsValue = event.as_ref();
+    let Some(beta_deg) = web_read_opt_f32(ev_val, WEB_PROP_BETA) else {
+        return;
+    };
+    let Some(gamma_deg) = web_read_opt_f32(ev_val, WEB_PROP_GAMMA) else {
+        return;
+    };
+    let alpha_deg: f32 = web_read_opt_f32(ev_val, WEB_PROP_ALPHA).unwrap_or(0.0);
+    let b: f32 = beta_deg * WEB_DEG_TO_RAD;
+    let g: f32 = gamma_deg * WEB_DEG_TO_RAD;
+    let yaw_rad: f32 = alpha_deg * WEB_DEG_TO_RAD;
+    let g_dev: [f32; 3] = [
+        STANDARD_GRAVITY_MPS2 * b.cos() * g.sin(),
+        -STANDARD_GRAVITY_MPS2 * b.sin(),
+        -STANDARD_GRAVITY_MPS2 * b.cos() * g.cos(),
+    ];
+    let angle_deg: i32 = web_screen_orientation_angle_deg();
+    let ts_ns: u64 = web_monotonic_now_ns();
+    WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
+        if let Ok(mut st) = cell.try_borrow_mut() {
+            st.orient_gravity_dev = Some(g_dev);
+            st.last_yaw_rad = yaw_rad;
+            if !st.has_motion_event {
+                let mut sample: DeviceMotionSample = DeviceMotionSample::from_device_axes(
+                    g_dev,
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0],
+                    angle_deg,
+                    ts_ns,
+                );
+                sample.set_yaw_rad(yaw_rad);
+                st.pending_sample = sample;
+                st.has_pending_sample = true;
+            }
+        }
+    });
+}
+
+/// Processes a browser `devicemotion` event, fuses gravity, linear acceleration, and gyroscope rate into screen-aligned coordinates.
+///
+/// # Arguments
+///
+/// - `&Event` - Incoming DOM `DeviceMotionEvent`.
+fn web_handle_device_motion(event: &Event) {
+    let ev_val: &JsValue = event.as_ref();
+    let accel_incl: Option<[f32; 3]> = web_read_vec3_prop(ev_val, WEB_PROP_ACCEL_INCLUDING_GRAVITY);
+    let accel_lin: Option<[f32; 3]> = web_read_vec3_prop(ev_val, WEB_PROP_ACCELERATION);
+    let gyro_dev: [f32; 3] = web_read_rotation_rate_rad(ev_val);
+    let angle_deg: i32 = web_screen_orientation_angle_deg();
+    let ts_ns: u64 = web_monotonic_now_ns();
+    WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
+        if let Ok(mut st) = cell.try_borrow_mut() {
+            let mut g_dev_opt: Option<[f32; 3]> = None;
+            let mut lin_dev: [f32; 3] = [0.0, 0.0, 0.0];
+            if let Some(ag) = accel_incl {
+                st.has_motion_event = true;
+                let (raw_g, raw_lin): ([f32; 3], [f32; 3]) = if let Some(al) = accel_lin {
+                    ([ag[0] - al[0], ag[1] - al[1], ag[2] - al[2]], al)
+                } else {
+                    let prev: [f32; 3] = st.filtered_gravity_dev.unwrap_or(ag);
+                    let a: f32 = WEB_GRAVITY_LPF_ALPHA;
+                    let filt: [f32; 3] = [
+                        prev[0] * (1.0 - a) + ag[0] * a,
+                        prev[1] * (1.0 - a) + ag[1] * a,
+                        prev[2] * (1.0 - a) + ag[2] * a,
+                    ];
+                    st.filtered_gravity_dev = Some(filt);
+                    (filt, [ag[0] - filt[0], ag[1] - filt[1], ag[2] - filt[2]])
+                };
+                if let Some(og) = st.orient_gravity_dev {
+                    let dot: f32 = raw_g[0] * og[0] + raw_g[1] * og[1] + raw_g[2] * og[2];
+                    if dot > WEB_GRAVITY_SIGN_DOT_THRESHOLD {
+                        st.gravity_sign = 1.0;
+                    } else if dot < -WEB_GRAVITY_SIGN_DOT_THRESHOLD {
+                        st.gravity_sign = -1.0;
+                    }
+                }
+                let s: f32 = st.gravity_sign;
+                g_dev_opt = Some([raw_g[0] * s, raw_g[1] * s, raw_g[2] * s]);
+                let lin_sign: f32 = if s > 0.0 { -1.0 } else { 1.0 };
+                lin_dev = [
+                    raw_lin[0] * lin_sign,
+                    raw_lin[1] * lin_sign,
+                    raw_lin[2] * lin_sign,
+                ];
+            } else if let Some(og) = st.orient_gravity_dev {
+                g_dev_opt = Some(og);
+                if let Some(al) = accel_lin {
+                    lin_dev = al;
+                }
+            }
+            if let Some(g_dev) = g_dev_opt {
+                let mut sample: DeviceMotionSample = DeviceMotionSample::from_device_axes(
+                    g_dev, lin_dev, gyro_dev, angle_deg, ts_ns,
+                );
+                sample.set_yaw_rad(st.last_yaw_rad);
+                st.pending_sample = sample;
+                st.has_pending_sample = true;
+            }
+        }
+    });
+}
+
+/// Attaches browser `devicemotion` and `deviceorientation` listeners once onto `window` so `WebPlatform::poll_events` emits screen-aligned `SystemEvent::DeviceMotion` samples.
+///
+/// # Returns
+///
+/// - `bool` - `true` when browser motion listeners are attached and ready.
+pub fn web_attach_device_motion_listeners() -> bool {
+    let already: bool = WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
+        cell.try_borrow()
+            .map(|st: Ref<'_, WebDeviceMotionState>| st.listeners_attached)
+            .unwrap_or(false)
+    });
+    if already {
+        return true;
+    }
+    let Some(win) = window() else {
+        return false;
+    };
+    let on_motion: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|ev: Event| {
+        web_handle_device_motion(&ev);
+    }) as Box<dyn FnMut(Event)>);
+    let motion_ok: bool = win
+        .add_event_listener_with_callback(
+            WEB_EVENT_DEVICE_MOTION,
+            on_motion.as_ref().unchecked_ref(),
+        )
+        .is_ok();
+    on_motion.forget();
+    let on_orient: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|ev: Event| {
+        web_handle_device_orientation(&ev);
+    }) as Box<dyn FnMut(Event)>);
+    let orient_ok: bool = win
+        .add_event_listener_with_callback(
+            WEB_EVENT_DEVICE_ORIENTATION,
+            on_orient.as_ref().unchecked_ref(),
+        )
+        .is_ok();
+    on_orient.forget();
+    let attached: bool = motion_ok || orient_ok;
+    if attached {
+        WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
+            if let Ok(mut st) = cell.try_borrow_mut() {
+                st.listeners_attached = true;
+            }
+        });
+    }
+    attached
+}
+
+/// Drains the most recent browser-fused `DeviceMotionSample`, if a fresh sensor reading arrived since the previous poll.
+///
+/// # Returns
+///
+/// - `Option<DeviceMotionSample>` - Latest screen-aligned sample ready for `SystemEvent::DeviceMotion`.
+#[must_use]
+pub fn web_take_pending_device_motion() -> Option<DeviceMotionSample> {
+    WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut st: RefMut<'_, WebDeviceMotionState>| {
+                if st.has_pending_sample {
+                    st.has_pending_sample = false;
+                    Some(st.pending_sample)
+                } else {
+                    None
+                }
+            })
+    })
+}
+
+/// Invokes a static Safari sensor `requestPermission()` method on `ctor_name`, attaching motion listeners if permission resolves as `"granted"`.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&str` - Constructor name (`DeviceMotionEvent` or `DeviceOrientationEvent`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when the browser exposed and invoked `requestPermission()`.
+fn web_try_request_ctor_permission(win: &Window, ctor_name: &str) -> bool {
+    let Ok(ctor_val) = Reflect::get(win.as_ref(), &JsValue::from_str(ctor_name)) else {
+        return false;
+    };
+    if ctor_val.is_null() || ctor_val.is_undefined() {
+        return false;
+    }
+    let Ok(req_val) = Reflect::get(&ctor_val, &JsValue::from_str(WEB_METHOD_REQUEST_PERMISSION))
+    else {
+        return false;
+    };
+    let Ok(req_fn) = req_val.dyn_into::<Function>() else {
+        return false;
+    };
+    if let Ok(ret) = req_fn.call0(&ctor_val)
+        && let Ok(promise) = ret.dyn_into::<Promise>()
+    {
+        let on_granted: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|res: JsValue| {
+            if res.as_string().as_deref() == Some(WEB_PERMISSION_GRANTED) {
+                let _: bool = web_attach_device_motion_listeners();
+            }
+        })
+            as Box<dyn FnMut(JsValue)>);
+        let chained: Promise = promise.then(&on_granted);
+        on_granted.forget();
+        WEB_PROMISE_NOOP_REJECT.with(|cb: &Closure<dyn FnMut(JsValue)>| {
+            let _: Promise = chained.catch(cb);
+        });
+        return true;
+    }
+    false
+}
+
+/// Requests browser device motion/orientation permission (required on iOS 13+ Safari inside a user gesture) and attaches sensor listeners.
+///
+/// # Returns
+///
+/// - `bool` - `true` when permission request was dispatched or listeners were immediately attached.
+pub(crate) fn web_request_motion_permission_impl() -> bool {
+    let Some(win) = window() else {
+        return false;
+    };
+    let motion_req: bool = web_try_request_ctor_permission(&win, WEB_CTOR_DEVICE_MOTION_EVENT);
+    let orient_req: bool = web_try_request_ctor_permission(&win, WEB_CTOR_DEVICE_ORIENTATION_EVENT);
+    if motion_req || orient_req {
+        return true;
+    }
+    web_attach_device_motion_listeners()
+}

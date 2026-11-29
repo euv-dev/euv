@@ -124,7 +124,7 @@ use std::ffi::{CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
-    App, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
+    App, DeviceMotionSample, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
     MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, PlatformKind, Point, PointerEvent,
     RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
     register_native_action_bridge, reset_reactive_runtime,
@@ -1740,6 +1740,42 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeClipbo
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeDeviceMotion(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    gx: f32,
+    gy: f32,
+    gz: f32,
+    lx: f32,
+    ly: f32,
+    lz: f32,
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    pitch: f32,
+    roll: f32,
+    yaw: f32,
+    timestamp_ns: i64,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let sample: DeviceMotionSample = DeviceMotionSample::from_vectors(
+        [gx, gy, gz],
+        [lx, ly, lz],
+        [wx, wy, wz],
+        [pitch, roll, yaw],
+        timestamp_ns.max(0) as u64,
+        true,
+    );
+    h.app
+        .dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(sample)));
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTextInput(
     env: JniEnv,
     _cls: JObject,
@@ -2183,6 +2219,22 @@ public final class EuvNativeBridge {
     public static native void nativeLocaleChanged(long handle, byte[] utf8Bytes);
     public static native void nativeDeepLink(long handle, byte[] utf8Bytes);
     public static native void nativeClipboardChanged(long handle);
+    public static native void nativeDeviceMotion(
+        long handle,
+        float gx,
+        float gy,
+        float gz,
+        float lx,
+        float ly,
+        float lz,
+        float wx,
+        float wy,
+        float wz,
+        float pitch,
+        float roll,
+        float yaw,
+        long timestampNs
+    );
     public static native void nativeResize(long handle, int physWidth, int physHeight, float scale);
     public static native void nativeSetSurface(long handle, Surface surface, int physWidth, int physHeight, float scale);
     public static native int nativeStepSurface(long handle, float dt, int forcePresent);
@@ -2220,6 +2272,10 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -2275,6 +2331,122 @@ public final class EuvActivity extends Activity {
     private volatile boolean firstFramePresented = false;
     private ClipboardManager clipboardManager;
     private DisplayManager displayManager;
+    private SensorManager sensorManager;
+    private boolean motionSensorsRegistered = false;
+    private boolean usingGravitySensor = false;
+    private final float[] rawGravityDev = new float[] {0.0f, 9.80665f, 0.0f};
+    private final float[] rawLinearDev = new float[] {0.0f, 0.0f, 0.0f};
+    private final float[] rawGyroDev = new float[] {0.0f, 0.0f, 0.0f};
+    private final SensorEventListener motionSensorListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (activityDestroyed || isDestroyed() || canvasView == null || event == null || event.values == null || event.values.length < 3) {
+                return;
+            }
+            int type = event.sensor.getType();
+            if (type == Sensor.TYPE_GRAVITY) {
+                rawGravityDev[0] = event.values[0];
+                rawGravityDev[1] = event.values[1];
+                rawGravityDev[2] = event.values[2];
+            } else if (type == Sensor.TYPE_ACCELEROMETER && !usingGravitySensor) {
+                float a = 0.22f;
+                rawGravityDev[0] = rawGravityDev[0] * (1.0f - a) + event.values[0] * a;
+                rawGravityDev[1] = rawGravityDev[1] * (1.0f - a) + event.values[1] * a;
+                rawGravityDev[2] = rawGravityDev[2] * (1.0f - a) + event.values[2] * a;
+                rawLinearDev[0] = event.values[0] - rawGravityDev[0];
+                rawLinearDev[1] = event.values[1] - rawGravityDev[1];
+                rawLinearDev[2] = event.values[2] - rawGravityDev[2];
+            } else if (type == Sensor.TYPE_LINEAR_ACCELERATION) {
+                rawLinearDev[0] = event.values[0];
+                rawLinearDev[1] = event.values[1];
+                rawLinearDev[2] = event.values[2];
+            } else if (type == Sensor.TYPE_GYROSCOPE) {
+                rawGyroDev[0] = event.values[0];
+                rawGyroDev[1] = event.values[1];
+                rawGyroDev[2] = event.values[2];
+            } else {
+                return;
+            }
+            int rot = Surface.ROTATION_0;
+            Display d = resolveActiveDisplay();
+            if (d != null) {
+                rot = d.getRotation();
+            }
+            float rGx = rawGravityDev[0], rGy = rawGravityDev[1], rGz = rawGravityDev[2];
+            float rLx = rawLinearDev[0], rLy = rawLinearDev[1], rLz = rawLinearDev[2];
+            float rWx = rawGyroDev[0], rWy = rawGyroDev[1], rWz = rawGyroDev[2];
+            float sGx = rGx, sGy = rGy;
+            float sLx = rLx, sLy = rLy;
+            float sWx = rWx, sWy = rWy;
+            if (rot == Surface.ROTATION_90) {
+                sGx = -rGy; sGy = rGx;
+                sLx = -rLy; sLy = rLx;
+                sWx = -rWy; sWy = rWx;
+            } else if (rot == Surface.ROTATION_180) {
+                sGx = -rGx; sGy = -rGy;
+                sLx = -rLx; sLy = -rLy;
+                sWx = -rWx; sWy = -rWy;
+            } else if (rot == Surface.ROTATION_270) {
+                sGx = rGy; sGy = -rGx;
+                sLx = rLy; sLy = -rLx;
+                sWx = rWy; sWy = -rWx;
+            }
+            float gx = -sGx;
+            float gy = sGy;
+            float gz = -rGz;
+            float lx = sLx;
+            float ly = -sLy;
+            float lz = rLz;
+            float roll = (float) Math.atan2(gx, gy);
+            float pitch = (float) Math.atan2(-gz, Math.hypot(gx, gy));
+            canvasView.dispatchDeviceMotion(gx, gy, gz, lx, ly, lz, sWx, sWy, rWz, pitch, roll, 0.0f, event.timestamp);
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
+
+    private void registerMotionSensors() {
+        if (motionSensorsRegistered) return;
+        try {
+            if (sensorManager == null) {
+                sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            }
+            if (sensorManager == null) return;
+            Sensor gravity = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY);
+            if (gravity != null) {
+                usingGravitySensor = true;
+                sensorManager.registerListener(motionSensorListener, gravity, SensorManager.SENSOR_DELAY_GAME);
+            } else {
+                usingGravitySensor = false;
+                Sensor accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                if (accel != null) {
+                    sensorManager.registerListener(motionSensorListener, accel, SensorManager.SENSOR_DELAY_GAME);
+                }
+            }
+            Sensor linear = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+            if (linear != null) {
+                sensorManager.registerListener(motionSensorListener, linear, SensorManager.SENSOR_DELAY_GAME);
+            }
+            Sensor gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (gyro != null) {
+                sensorManager.registerListener(motionSensorListener, gyro, SensorManager.SENSOR_DELAY_GAME);
+            }
+            motionSensorsRegistered = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void unregisterMotionSensors() {
+        if (!motionSensorsRegistered) return;
+        motionSensorsRegistered = false;
+        try {
+            if (sensorManager != null) {
+                sensorManager.unregisterListener(motionSensorListener);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override
         public void onDisplayAdded(int displayId) {}
@@ -2654,6 +2826,7 @@ public final class EuvActivity extends Activity {
         super.onResume();
         EuvNativeBridge.activateHostActivity(this, sessionGen);
         selectHighestRefreshMode(getWindow());
+        registerMotionSensors();
         if (canvasView != null) {
             canvasView.onActivityResumed();
             syncSystemConfig(getResources().getConfiguration());
@@ -2669,6 +2842,7 @@ public final class EuvActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        unregisterMotionSensors();
         if (canvasView != null) {
             canvasView.onActivityPaused();
         }
@@ -3364,6 +3538,28 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeClipboardChanged(handle);
+                }
+            });
+        }
+
+        void dispatchDeviceMotion(
+            float gx,
+            float gy,
+            float gz,
+            float lx,
+            float ly,
+            float lz,
+            float wx,
+            float wy,
+            float wz,
+            float pitch,
+            float roll,
+            float yaw,
+            long timestampNs
+        ) {
+            renderHandler.post(() -> {
+                if (handle != 0) {
+                    EuvNativeBridge.nativeDeviceMotion(handle, gx, gy, gz, lx, ly, lz, wx, wy, wz, pitch, roll, yaw, timestampNs);
                 }
             });
         }
