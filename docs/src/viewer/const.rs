@@ -62,9 +62,18 @@ pub(crate) const DOCS_CATALOG_SHA_COPIED: &str = "Copied";
 pub(crate) const DOCS_CATALOG_OPEN_BTN: &str = "Open";
 pub(crate) const DOCS_CATALOG_ERR_SHAPE: &str = "Invalid /api/page-artifacts JSON payload";
 pub(crate) const DOCS_BNAV_ICONS: [&str; 5] = ["Home", "Docs", "Guide", "API", "More"];
+pub(crate) const DOCS_LANG_PREFIX_EN: &str = "en";
 pub(crate) const DOCS_LANG_PREFIX_ZH: &str = "zh";
 pub(crate) const DOCS_LANG_PREFIX_JA: &str = "ja";
 pub(crate) const DOCS_LANG_PREFIX_KO: &str = "ko";
+pub(crate) const DOCS_KNOWN_LOCALE_SEGMENTS: [&str; 4] = [
+    DOCS_LANG_PREFIX_EN,
+    DOCS_LANG_PREFIX_ZH,
+    DOCS_LANG_PREFIX_JA,
+    DOCS_LANG_PREFIX_KO,
+];
+pub(crate) const DOCS_SUFFIX_INDEX_HTML: &str = "index.html";
+pub(crate) const DOCS_SUFFIX_HTML: &str = ".html";
 pub(crate) const DOCS_HOME_ACTION_PRIMARY: &str = "primary";
 pub(crate) const DOCS_URL_SCHEME_HTTP: &str = "http://";
 pub(crate) const DOCS_URL_SCHEME_HTTPS: &str = "https://";
@@ -113,3 +122,31 @@ pub(crate) const WEB_JS_OPEN: &str = "open";
 pub(crate) const WEB_JS_BLANK: &str = "_blank";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_NOOPENER: &str = "noopener,noreferrer";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_HASH_CHANGE: &str = "hashchange";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_POP_STATE: &str = "popstate";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_PAGE_SHOW: &str = "pageshow";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_BLUR: &str = "blur";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_FULLSCREEN_CHANGE: &str = "fullscreenchange";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE: &str = "webkitfullscreenchange";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_PASTE: &str = "paste";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_TOUCH_CANCEL: &str = "touchcancel";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_CHANGE: &str = "change";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_MEDIA_PREFERS_DARK: &str = "(prefers-color-scheme: dark)";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT: &str = "webkitFullscreenElement";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_CLIPBOARD_DATA: &str = "clipboardData";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_GET_DATA: &str = "getData";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_MIME_TEXT_PLAIN: &str = "text/plain";

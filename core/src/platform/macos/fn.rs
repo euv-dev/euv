@@ -1075,7 +1075,10 @@ fn macos_dispatch_single_event(
                         out_events.push(WindowEvent::TextInput(wid, printable));
                     }
                     forward_to_appkit = false;
-                } else if matches!(key_code, KeyCode::Character('c' | 'C' | 'a' | 'A')) {
+                } else if matches!(
+                    key_code,
+                    KeyCode::Character('c' | 'C' | 'a' | 'A' | 'v' | 'V' | 'x' | 'X' | 'k' | 'K')
+                ) {
                     forward_to_appkit = false;
                 }
             }

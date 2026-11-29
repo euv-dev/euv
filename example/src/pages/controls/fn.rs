@@ -88,21 +88,9 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
                 }
                 EuvActionRow {
                     EuvButton {
-                        label: CONTROLS_BTN_SMALL.to_string()
-                        tokens: tokens
-                        outline()
-                        sm()
-                    }
-                    EuvButton {
                         label: CONTROLS_BTN_DEFAULT.to_string()
                         tokens: tokens
                         outline()
-                    }
-                    EuvButton {
-                        label: CONTROLS_BTN_LARGE.to_string()
-                        tokens: tokens
-                        outline()
-                        lg()
                     }
                     EuvButton {
                         label: "+".to_string()
@@ -115,6 +103,22 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
                         tokens: tokens
                         secondary()
                         disabled(true)
+                    }
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: CONTROLS_BTN_SMALL.to_string()
+                        tokens: tokens
+                        outline()
+                        sm()
+                    }
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: CONTROLS_BTN_LARGE.to_string()
+                        tokens: tokens
+                        outline()
+                        lg()
                     }
                 }
                 row {

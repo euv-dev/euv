@@ -1803,14 +1803,10 @@ fn showcase_lazy_cold_start_icon_chrome_and_50_cycle_exit_reenter_stay_responsiv
         state.get_theme().get_mode().get_untracked(),
         ThemeMode::Dark
     );
-    let scheme_before: DesignScheme = state.get_theme().get_scheme().get_untracked();
-    let scheme_btn: Point = find_a11y_center(&app, BTN_SCHEME_A11Y);
-    assert!(scheme_btn.get_x() >= 0.0);
-    let _: FrameStats = click_at(&mut app, scheme_btn);
-    assert_ne!(
-        state.get_theme().get_scheme().get_untracked(),
-        scheme_before
-    );
+    let settings_btn: Point = find_a11y_center(&app, BTN_SETTINGS_A11Y);
+    assert!(settings_btn.get_x() >= 0.0);
+    let _: FrameStats = click_at(&mut app, settings_btn);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_SETTINGS);
     let search_btn: Point = find_a11y_center(&app, BTN_SEARCH_A11Y);
     assert!(search_btn.get_x() >= 0.0);
     let _: FrameStats = click_at(&mut app, search_btn);
@@ -1882,6 +1878,11 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
     }
     assert_eq!(state.get_route().get_untracked(), ROUTE_CHARTS);
     assert!(state.get_charts_loaded().get());
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     let _: FrameStats = click_label(&mut app, BNAV_DOCS_LABEL);
     for _ in 0..20 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -1961,7 +1962,10 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
             for (idx, n) in tree.get_nodes().iter().enumerate() {
                 if n.get_alive()
                     && matches!(n.get_kind(), NodeKind::Canvas(_))
-                    && n.style_ref().get_paint().get_stop_scroll_propagation()
+                    && !n.style_ref().get_paint().get_stop_scroll_propagation()
+                    && n.get_handlers()
+                        .handler_for(&UiEventKind::PointerDown(Point::default()))
+                        .is_some()
                     && n.get_layout_box().get_bounds().get_height() >= 240.0
                 {
                     let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
@@ -1970,7 +1974,14 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
                         && b.get_y() >= 52.0
                         && b.bottom() <= 760.0
                     {
-                        return b;
+                        let vis_r: f32 = b.right().min(378.0);
+                        let vis_l: f32 = b.get_x().max(12.0);
+                        return Rect::new(
+                            vis_l,
+                            b.get_y(),
+                            (vis_r - vis_l).max(0.0),
+                            b.get_height(),
+                        );
                     }
                 }
             }
@@ -1982,8 +1993,8 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
         dz_canvas_rect.get_width() > 200.0,
         "expected visible DataZoom chart canvas inside mobile viewport, got {dz_canvas_rect:?}"
     );
-    let drag_x0: f32 = dz_canvas_rect.right() - 22.0;
-    let drag_y: f32 = dz_canvas_rect.bottom() - 22.0;
+    let drag_x0: f32 = dz_canvas_rect.get_x() + 20.0 + (dz_canvas_rect.get_width() - 40.0) * 0.85;
+    let drag_y: f32 = dz_canvas_rect.bottom() - 27.0;
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
         PointerEvent::touch(41, drag_x0, drag_y),
@@ -2796,10 +2807,21 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     }
     let (td4, tp4, bd4, bp4, _): (Display, PointerEvents, Display, PointerEvents, f32) =
         inspect_shell_autohide_state(&app);
-    assert_eq!(td4, Display::Flex);
-    assert_eq!(tp4, PointerEvents::Auto);
-    assert_eq!(bd4, Display::Flex);
-    assert_eq!(bp4, PointerEvents::Auto);
+    assert_eq!(td4, Display::None);
+    assert_eq!(tp4, PointerEvents::None);
+    assert_eq!(bd4, Display::None);
+    assert_eq!(bp4, PointerEvents::None);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td5, tp5, bd5, bp5, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+        inspect_shell_autohide_state(&app);
+    assert_eq!(td5, Display::Flex);
+    assert_eq!(tp5, PointerEvents::Auto);
+    assert_eq!(bd5, Display::Flex);
+    assert_eq!(bp5, PointerEvents::Auto);
     let _: bool = state.get_route().set_if_changed(ROUTE_DATA.to_string());
     let _: FrameStats = app.step_frame().unwrap();
     for _ in 0..12 {
@@ -2875,4 +2897,202 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     assert!(close_pt.get_x() >= 0.0);
     let _: FrameStats = click_at(&mut app, close_pt);
     assert!(!is_fullscreen_active());
+}
+
+#[test]
+fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic_states() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let mut violations: Vec<String> = Vec::new();
+    let configs: [(&str, u32, u32, SafeAreaInsets, ThemeMode); 4] = [
+        (
+            "desktop-light",
+            1440,
+            900,
+            SafeAreaInsets::default(),
+            ThemeMode::Light,
+        ),
+        (
+            "desktop-dark",
+            1440,
+            900,
+            SafeAreaInsets::default(),
+            ThemeMode::Dark,
+        ),
+        (
+            "mobile-light",
+            390,
+            844,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            ThemeMode::Light,
+        ),
+        (
+            "mobile-dark",
+            390,
+            844,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            ThemeMode::Dark,
+        ),
+    ];
+    for (label, w, h, safe_area, mode) in configs {
+        let _: bool = state.get_theme().get_mode().set_if_changed(mode);
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, 1.0));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
+        for _ in 0..4 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        for spec in SHOWCASE_ROUTES.iter() {
+            let path: &str = spec.get_path();
+            let _: bool = state.get_route().set_if_changed(path.to_string());
+            for _ in 0..40 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+                if !app.has_active_animations() {
+                    break;
+                }
+            }
+            let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+            if report.get_error_count() > 0 {
+                for f in report.get_findings().iter() {
+                    if f.get_severity() == UiAnomalySeverity::Error {
+                        violations.push(format!(
+                            "[{label} {path}] {:?} bounds={:?}: {}",
+                            f.get_rule(),
+                            f.get_bounds(),
+                            f.get_message()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let _: bool = state
+        .get_theme()
+        .get_mode()
+        .set_if_changed(ThemeMode::Light);
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1440, 900, 1.0));
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, SafeAreaInsets::default()));
+    let _: bool = state.get_route().set_if_changed(ROUTE_CHARTS.to_string());
+    for _ in 0..40 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app.has_active_animations() {
+            break;
+        }
+    }
+    let dv_pt: Point = find_a11y_center(&app, "Data View");
+    if dv_pt.get_x() >= 0.0 {
+        let _: FrameStats = click_at(&mut app, dv_pt);
+        for _ in 0..10 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            if !app.has_active_animations() {
+                break;
+            }
+        }
+        let dv_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+        for f in dv_report.get_findings().iter() {
+            if f.get_severity() == UiAnomalySeverity::Error {
+                violations.push(format!(
+                    "[desktop-charts-dataview] {:?} bounds={:?}: {}",
+                    f.get_rule(),
+                    f.get_bounds(),
+                    f.get_message()
+                ));
+            }
+        }
+        let _: FrameStats = click_at(&mut app, dv_pt);
+    }
+    let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
+    for _ in 0..40 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app.has_active_animations() {
+            break;
+        }
+    }
+    let _: bool = state.get_reduced_motion().set(true);
+    let _: bool = state.get_show_fps_hud().set(false);
+    let _: bool = state.get_auto_hide_chrome().set(false);
+    let _: bool = state.get_swipe_routing().set(false);
+    for _ in 0..10 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app.has_active_animations() {
+            break;
+        }
+    }
+    assert!(is_reduced_motion());
+    let settings_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    for f in settings_report.get_findings().iter() {
+        if f.get_severity() == UiAnomalySeverity::Error {
+            violations.push(format!(
+                "[desktop-settings-toggled] {:?} bounds={:?}: {}",
+                f.get_rule(),
+                f.get_bounds(),
+                f.get_message()
+            ));
+        }
+    }
+    let _: bool = state.get_reduced_motion().set(false);
+    let _: bool = state.get_show_fps_hud().set(true);
+    let _: bool = state.get_auto_hide_chrome().set(true);
+    let _: bool = state.get_swipe_routing().set(true);
+    let _: bool = state.get_route().set_if_changed(ROUTE_FORMS.to_string());
+    for _ in 0..40 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app.has_active_animations() {
+            break;
+        }
+    }
+    let forms_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    for f in forms_report.get_findings().iter() {
+        if f.get_severity() == UiAnomalySeverity::Error {
+            violations.push(format!(
+                "[desktop-forms] {:?} bounds={:?}: {}",
+                f.get_rule(),
+                f.get_bounds(),
+                f.get_message()
+            ));
+        }
+    }
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+    ));
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    for _ in 0..40 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app.has_active_animations() {
+            break;
+        }
+    }
+    let menu_pt: Point = find_a11y_center(&app, "Toggle Navigation");
+    if menu_pt.get_x() >= 0.0 {
+        let _: FrameStats = click_at(&mut app, menu_pt);
+        for _ in 0..40 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            if !app.has_active_animations() {
+                break;
+            }
+        }
+        let drawer_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+        for f in drawer_report.get_findings().iter() {
+            if f.get_severity() == UiAnomalySeverity::Error {
+                violations.push(format!(
+                    "[mobile-drawer-open] {:?} bounds={:?}: {}",
+                    f.get_rule(),
+                    f.get_bounds(),
+                    f.get_message()
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "UiAnomalyAuditor found {} errors across showcase:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+    set_reduced_motion(false);
 }

@@ -38,16 +38,25 @@ pub(crate) const SHELL_DRAWER_OVERLAY_NAME: &str = "EuvAppShellDrawer";
 pub(crate) const SHELL_BOTTOM_NAV_HEIGHT: f32 = 60.0;
 
 /// Vertical float offset in logical pixels above the bottom edge on compact viewports.
-pub(crate) const SHELL_BOTTOM_NAV_FLOAT_COMPACT: f32 = 14.0;
+pub(crate) const SHELL_BOTTOM_NAV_FLOAT_COMPACT: f32 = 10.0;
 
 /// Vertical float offset in logical pixels above the bottom edge on medium/wide viewports.
-pub(crate) const SHELL_BOTTOM_NAV_FLOAT_WIDE: f32 = 18.0;
+pub(crate) const SHELL_BOTTOM_NAV_FLOAT_WIDE: f32 = 14.0;
 
 /// Minimum horizontal side margin in logical pixels on both sides of the floating dock on compact screens.
-pub(crate) const SHELL_BOTTOM_NAV_SIDE_MARGIN: f32 = 20.0;
+pub(crate) const SHELL_BOTTOM_NAV_SIDE_MARGIN: f32 = 10.0;
+
+/// Minimum horizontal side margin in logical pixels on both sides of the floating dock on medium/wide screens.
+pub(crate) const SHELL_BOTTOM_NAV_SIDE_MARGIN_WIDE: f32 = 16.0;
 
 /// Maximum capsule width in logical pixels for the horizontally centered floating bottom dock.
-pub(crate) const SHELL_BOTTOM_NAV_MAX_WIDTH: f32 = 436.0;
+pub(crate) const SHELL_BOTTOM_NAV_MAX_WIDTH: f32 = 540.0;
+
+/// Background alpha channel for the floating bottom navigation capsule to prevent scrolled text bleed-through.
+pub(crate) const SHELL_BOTTOM_NAV_BG_ALPHA: u8 = 252;
+
+/// Native action kind dispatched when opening an explicit external brand URL.
+pub(crate) const SHELL_OPEN_URL_ACTION: &str = "open_url";
 
 /// Status text rendered in the shell FPS pill when no active presentation frames are running.
 pub(crate) const SHELL_FPS_IDLE_LABEL: &str = "Idle";
@@ -67,14 +76,5 @@ pub(crate) const SHELL_AUTO_HIDE_DOWN_THRESHOLD: f32 = 16.0;
 /// Upward vertical scroll hysteresis threshold in logical pixels required to reveal hidden shell chrome.
 pub(crate) const SHELL_AUTO_HIDE_UP_THRESHOLD: f32 = 12.0;
 
-/// Scroll offset threshold near the top of content in logical pixels where hidden chrome always reveals.
+/// Scroll offset threshold near the top of content in logical pixels where hidden chrome reveals on upward scroll.
 pub(crate) const SHELL_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
-
-/// Duration in seconds for monotonic zero-overshoot chrome auto-hide and reveal animations.
-pub(crate) const SHELL_AUTO_HIDE_ANIM_SECS: f32 = 0.24;
-
-/// Duration in seconds for the compact left drawer scrim fade-out exit transition.
-pub(crate) const SHELL_DRAWER_SCRIM_EXIT_SECS: f32 = 0.20;
-
-/// Duration in seconds for the compact left drawer panel slide-out exit transition.
-pub(crate) const SHELL_DRAWER_PANEL_EXIT_SECS: f32 = 0.22;

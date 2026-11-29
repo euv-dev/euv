@@ -67,6 +67,27 @@ pub const Z_INDEX_FULLSCREEN: i32 = 1200;
 /// shared by every `DesignScheme`: schemes differ only in color palettes, so theme switches never touch layout or radii.
 pub const THEME_CANONICAL_GEOMETRY_METRICS: [f32; 7] = [4.0, 6.0, 8.0, 12.0, 30.0, 36.0, 44.0];
 
+/// Unified global motion duration in seconds for micro controls (switch thumb, checkbox/radio, segmented/tab
+/// indicator, hover/press feedback).
+pub const MOTION_MICRO_SECS: f32 = 0.22;
+
+/// Unified global motion duration in seconds for standard overlays and transitions (modals, alert dialogs, command
+/// palette, popovers, dropdowns, tooltips, context menus, toasts, fullscreen portals).
+pub const MOTION_STANDARD_SECS: f32 = 0.30;
+
+/// Unified global motion duration in seconds for large surface and chrome motion (drawers, bottom sheets,
+/// `EuvAppShell` top bar / bottom navigation hide and reveal, route and page transitions).
+pub const MOTION_EMPHASIZED_SECS: f32 = 0.36;
+
+/// Effective motion duration in seconds applied to every transition while Reduced Motion is enabled.
+pub const MOTION_REDUCED_SECS: f32 = 0.001;
+
+/// Unified global enter easing: smooth monotonic deceleration with strictly zero overshoot.
+pub const MOTION_EASE_ENTER: Easing = Easing::EaseOutQuint;
+
+/// Unified global exit easing: crisp symmetric monotonic exit with strictly zero overshoot.
+pub const MOTION_EASE_EXIT: Easing = Easing::EaseOutCubic;
+
 /// Minimum WCAG 2.1 contrast ratio for normal body / label text.
 pub const CONTRAST_MIN_TEXT: f32 = 4.5;
 

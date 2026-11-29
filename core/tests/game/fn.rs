@@ -1253,3 +1253,121 @@ fn game_engine3d_spatial_physics_binary_skeleton_drs_presets_and_gpu_descriptor(
     let desc: GpuCompositeDescriptor = renderer.prepare_gpu_composite_descriptor(1).unwrap();
     assert_eq!(desc.get_handle(), gpu_tex);
 }
+
+#[test]
+fn game_engine3d_temporal_probe_reuse_and_invalidation() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    cfg.set_ray_tracing(RayTracingMode::ShadowsAndReflections);
+    cfg.set_resolution_scale(1.0);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let frame0: ImageBuffer = renderer.render_world(&mut world, 400, 225, &cfg);
+    let rays0: usize = renderer.get_last_stats().get_rays_traced();
+    assert!(rays0 > 0);
+    assert_eq!(frame0.get_pixels().len(), (400 * 225 * 4) as usize);
+    assert!(
+        frame0
+            .get_pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px: &[u8; 4]| px[3] == 255)
+    );
+    let frame1: ImageBuffer = renderer.render_world(&mut world, 400, 225, &cfg);
+    let rays1: usize = renderer.get_last_stats().get_rays_traced();
+    assert!(rays1 < rays0);
+    assert!(
+        frame1
+            .get_pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px: &[u8; 4]| px[3] == 255)
+    );
+    let mut sun: DirectionalLight3D = world.get_sun();
+    sun.set_direction(Vec3::new(-0.6, 0.7, 0.35).normalize());
+    world.set_sun(sun);
+    let _: ImageBuffer = renderer.render_world(&mut world, 400, 225, &cfg);
+    let rays_after_sun: usize = renderer.get_last_stats().get_rays_traced();
+    assert!(rays_after_sun > rays1);
+    renderer.invalidate_taa_history();
+    let _: ImageBuffer = renderer.render_world(&mut world, 400, 225, &cfg);
+    let rays_after_inval: usize = renderer.get_last_stats().get_rays_traced();
+    assert!(rays_after_inval > rays1);
+}
+
+#[test]
+fn game_viewport_opaque_swar_bilinear_and_nearest_blit_fidelity() {
+    let src_w: u32 = 64;
+    let src_h: u32 = 36;
+    let mut opaque_px: Vec<u8> = Vec::with_capacity((src_w * src_h * 4) as usize);
+    for y in 0..src_h {
+        for x in 0..src_w {
+            opaque_px.push(((x * 255) / (src_w - 1)) as u8);
+            opaque_px.push(((y * 255) / (src_h - 1)) as u8);
+            opaque_px.push(140);
+            opaque_px.push(255);
+        }
+    }
+    let opaque_img: ImageBuffer = ImageBuffer::new(src_w, src_h, opaque_px);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(160.0, 90.0), 1.0);
+    dl.push(DrawCommand::Clear(Color::hex(0x000000)));
+    dl.push(DrawCommand::Image {
+        rect: Rect::new(0.0, 0.0, 160.0, 90.0),
+        buffer: opaque_img,
+        radius: CornerRadius::default(),
+    });
+    let mut sw: SoftwareRenderer = SoftwareRenderer::with_config(160, 90, RenderConfig::software());
+    let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
+    let fb_bi: &[u8] = sw.get_framebuffer().get_pixels().as_slice();
+    assert_eq!(fb_bi.len(), (160 * 90 * 4) as usize);
+    assert!(
+        fb_bi
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px: &[u8; 4]| px[3] == 255)
+    );
+    let tl_r: u8 = fb_bi[0];
+    let br_off: usize = ((89 * 160) + 159) * 4;
+    let br_r: u8 = fb_bi[br_off];
+    let br_g: u8 = fb_bi[br_off + 1];
+    let br_b: u8 = fb_bi[br_off + 2];
+    assert!(tl_r <= 8);
+    assert!(br_r >= 245);
+    assert!(br_g >= 245);
+    assert_eq!(br_b, 140);
+    let mut nn_cfg: RenderConfig = RenderConfig::software();
+    nn_cfg.set_antialiasing(AntialiasingMode::None);
+    let mut sw_nn: SoftwareRenderer = SoftwareRenderer::with_config(160, 90, nn_cfg);
+    let _: (usize, usize) = sw_nn.render(&dl, DamageRegion::full());
+    let fb_nn: &[u8] = sw_nn.get_framebuffer().get_pixels().as_slice();
+    assert!(
+        fb_nn
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px: &[u8; 4]| px[3] == 255)
+    );
+    assert!(fb_nn[br_off] >= 245);
+    assert!(fb_nn[br_off + 1] >= 245);
+    let mut semi_px: Vec<u8> = Vec::with_capacity((src_w * src_h * 4) as usize);
+    for _ in 0..(src_w * src_h) {
+        semi_px.extend_from_slice(&[200, 0, 0, 128]);
+    }
+    let semi_img: ImageBuffer = ImageBuffer::new(src_w, src_h, semi_px);
+    let mut dl_semi: DisplayList = DisplayList::default();
+    dl_semi.reset(Size::new(160.0, 90.0), 1.0);
+    dl_semi.push(DrawCommand::Clear(Color::rgb(0, 0, 200)));
+    dl_semi.push(DrawCommand::Image {
+        rect: Rect::new(0.0, 0.0, 160.0, 90.0),
+        buffer: semi_img,
+        radius: CornerRadius::default(),
+    });
+    let _: (usize, usize) = sw.render(&dl_semi, DamageRegion::full());
+    let mid_off: usize = ((45 * 160) + 80) * 4;
+    let fb_semi: &[u8] = sw.get_framebuffer().get_pixels().as_slice();
+    assert!(fb_semi[mid_off] >= 85 && fb_semi[mid_off] <= 115);
+    assert!(fb_semi[mid_off + 2] >= 85 && fb_semi[mid_off + 2] <= 115);
+}

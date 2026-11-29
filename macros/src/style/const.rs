@@ -115,6 +115,9 @@ pub(crate) const STYLE_KEY_TEXT_OVERFLOW: &str = "text_overflow";
 /// Style property key for enabling or disabling native text selection.
 pub(crate) const STYLE_KEY_SELECTABLE: &str = "selectable";
 
+/// Style property key for enum-controlled text selection and copy mode.
+pub(crate) const STYLE_KEY_TEXT_SELECT: &str = "text_select";
+
 /// Style property key for text selection highlight color.
 pub(crate) const STYLE_KEY_SELECTION_COLOR: &str = "selection_color";
 
@@ -190,6 +193,7 @@ pub(crate) const KNOWN_STYLE_PROPS: &[&str] = &[
     STYLE_KEY_TEXT_ALIGN,
     STYLE_KEY_TEXT_OVERFLOW,
     STYLE_KEY_SELECTABLE,
+    STYLE_KEY_TEXT_SELECT,
     STYLE_KEY_SELECTION_COLOR,
     STYLE_KEY_OPACITY,
     STYLE_KEY_Z_INDEX,

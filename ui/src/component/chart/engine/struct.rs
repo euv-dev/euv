@@ -162,4 +162,25 @@ pub(crate) struct SubplotRenderInput<'a> {
     pub(crate) series: &'a [EuvChartSeries],
     /// Series visibility flags aligned with `series`.
     pub(crate) visible: &'a [bool],
+    /// Visible scroll viewport in logical canvas coordinates.
+    pub(crate) visible_viewport: Rect,
+    /// Resolved opaque chart background color for pinned Y-axis backing plates.
+    pub(crate) backing_bg: Color,
+}
+
+/// Deferred per-subplot foreground axes state painted strictly after all Cartesian series.
+#[derive(Clone, Debug)]
+pub(crate) struct DeferredSubplotAxes {
+    /// Plot rectangle for this subplot.
+    pub(crate) plot_rect: Rect,
+    /// Configured X axes assigned to this subplot.
+    pub(crate) x_axes: Vec<EuvChartAxis>,
+    /// Computed X axis scales for this subplot.
+    pub(crate) x_scales: Vec<EuvChartAxisScale>,
+    /// Configured Y axes assigned to this subplot.
+    pub(crate) y_axes: Vec<EuvChartAxis>,
+    /// Computed Y axis scales for this subplot.
+    pub(crate) y_scales: Vec<EuvChartAxisScale>,
+    /// Whether to draw an outer border box around the plot rect.
+    pub(crate) show_border: bool,
 }

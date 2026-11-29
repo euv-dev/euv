@@ -92,6 +92,7 @@ fn render_wrapper_cargo_toml(manifest_dir: &Path) -> String {
     let _: fmt::Result = writeln!(toml, "opt-level = \"z\"");
     let _: fmt::Result = writeln!(toml, "lto = true");
     let _: fmt::Result = writeln!(toml, "codegen-units = 1");
+    let _: fmt::Result = writeln!(toml, "panic = \"abort\"");
     let _: fmt::Result = writeln!(toml, "strip = \"debuginfo\"\n");
     let _: fmt::Result = writeln!(toml, "[package.metadata.wasm-pack.profile.release]");
     let _: fmt::Result = writeln!(toml, "wasm-opt = false");
@@ -310,9 +311,16 @@ fn compile_locale_wasm_bundle(
 ) -> io::Result<()> {
     let src_dir: PathBuf = builder_dir.join(BUNDLE_SRC_DIR);
     fs::create_dir_all(&src_dir)?;
-    let bundle_json: String =
-        to_string(site).map_err(|err: serde_json::Error| Error::other(err.to_string()))?;
-    fs::write(src_dir.join(BUNDLE_JSON_FILE), &bundle_json)?;
+    let packed: PackedSiteBundle =
+        pack_site_bundle(site).map_err(|err: DocsCodecError| Error::other(err.to_string()))?;
+    fs::write(
+        src_dir.join(BUNDLE_SHELL_JSON_FILE),
+        packed.get_shell_json(),
+    )?;
+    fs::write(
+        src_dir.join(BUNDLE_BODIES_BIN_FILE),
+        packed.get_compressed_bodies(),
+    )?;
     let safe_dir: String = slugify(locale.get_dir());
     let suffix: &str = if safe_dir.is_empty() {
         BUNDLE_DEFAULT_LOCALE_SUFFIX

@@ -49,3 +49,15 @@ pub enum FontFamily {
     /// Serif editorial font.
     Serif,
 }
+
+/// Controls interactive text selection and clipboard copy behavior on a scene node and its descendants.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum TextSelectMode {
+    /// Disables text selection and copy (default on all nodes; overrides selectable ancestors).
+    #[default]
+    None,
+    /// Enables character, word, line, and multi-line drag selection plus clipboard copy.
+    SelectAndCopy,
+    /// Single click selects the entire selectable text block as one unit for quick one-shot copy.
+    All,
+}

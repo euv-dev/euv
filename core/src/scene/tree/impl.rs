@@ -130,6 +130,7 @@ impl Default for SceneTree {
             created_since_damage: 0,
             extra_logical_damage: Vec::new(),
             text_selection: None,
+            text_selection_spans: Vec::new(),
             backdrop_blur_nodes: Vec::new(),
             layout_invalidations: 1,
             last_collect_composite_only: false,
@@ -3298,11 +3299,14 @@ impl SceneTree {
             if self.get_focus().pressed_node() == Some(current) {
                 self.get_mut_focus().set_pressed(None);
             }
-            if self
-                .text_selection()
-                .map(|sel: SelectionState| sel.get_node_id())
-                == Some(current)
-            {
+            let sel_hits_current: bool =
+                self.text_selection().is_some_and(|sel: SelectionState| {
+                    sel.get_anchor_node() == current || sel.get_focus_node() == current
+                }) || self
+                    .text_selection_spans_ref()
+                    .iter()
+                    .any(|&(nid, _, _): &(NodeId, usize, usize)| nid == current);
+            if sel_hits_current {
                 self.set_text_selection(None);
             }
             self.get_mut_free_list().push(current.get_index());
@@ -3359,7 +3363,7 @@ impl SceneTree {
         callbacks
     }
 
-    /// Resolves whether `id` allows interactive text selection, walking ancestors unless an explicit opt-out is encountered.
+    /// Resolves the effective `TextSelectMode` for `id`, inheriting from ancestors until an explicit mode is encountered (`TextSelectMode::None` by default).
     ///
     /// # Arguments
     ///
@@ -3368,22 +3372,320 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when `id` or an ancestor enables `selectable` without an intervening explicit `selectable(false)`.
+    /// - `TextSelectMode` - Effective text selection and copy mode for `id`.
     #[must_use]
-    pub fn is_node_selectable(&self, id: NodeId) -> bool {
+    pub fn effective_text_select_mode(&self, id: NodeId) -> TextSelectMode {
         let mut cursor: Option<NodeId> = Some(id);
         while let Some(cur) = cursor {
             let Some(node) = self.get_node(cur) else {
-                return false;
+                return TextSelectMode::None;
             };
-            let text_style: &TextStyle = node.style_ref().text_ref();
-            if text_style.get_selectable() {
-                return true;
-            }
-            if text_style.get_selectable_explicit() {
-                return false;
+            if let Some(mode) = node.style_ref().text_ref().text_select_mode() {
+                return mode;
             }
             cursor = node.parent_id();
+        }
+        TextSelectMode::None
+    }
+
+    /// Resolves whether `id` allows interactive text selection (`effective_text_select_mode(id) != TextSelectMode::None`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target scene node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `id` resolves to `TextSelectMode::SelectAndCopy` or `TextSelectMode::All`.
+    #[must_use]
+    pub fn is_node_selectable(&self, id: NodeId) -> bool {
+        self.effective_text_select_mode(id) != TextSelectMode::None
+    }
+
+    /// Walks ancestors from `id` to locate the outermost contiguous container sharing its non-`None` `TextSelectMode` without crossing a `Portal`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Starting node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(NodeId, TextSelectMode)>` - Scope container root and active non-`None` mode.
+    #[must_use]
+    pub(crate) fn selectable_scope_root(&self, id: NodeId) -> Option<(NodeId, TextSelectMode)> {
+        let target_mode: TextSelectMode = self.effective_text_select_mode(id);
+        if target_mode == TextSelectMode::None {
+            return None;
+        }
+        let mut scope: NodeId = id;
+        loop {
+            let cur_node: &SceneNode = self.get_node(scope)?;
+            if matches!(cur_node.get_kind(), NodeKind::Portal) {
+                break;
+            }
+            let Some(parent_id) = cur_node.parent_id() else {
+                break;
+            };
+            if self.effective_text_select_mode(parent_id) != target_mode {
+                break;
+            }
+            scope = parent_id;
+        }
+        Some((scope, target_mode))
+    }
+
+    /// Collects all visible live selectable `NodeKind::Text` nodes in reading (DFS pre-order) order inside `id`'s selectable scope, skipping any opt-out (`TextSelectMode::None`) or differently configured descendants.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Anchor or hit node inside a selectable container.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<NodeId>` - Ordered selectable text node handles within the same scope.
+    #[must_use]
+    pub(crate) fn selectable_scope_text_nodes(&self, id: NodeId) -> Vec<NodeId> {
+        let Some((scope_root, target_mode)) = self.selectable_scope_root(id) else {
+            return Vec::new();
+        };
+        let mut out: Vec<NodeId> = Vec::new();
+        let mut stack: Vec<NodeId> = vec![scope_root];
+        while let Some(cid) = stack.pop() {
+            let Some(node) = self.get_node(cid) else {
+                continue;
+            };
+            if !node.get_alive() || node.style_ref().get_layout().get_display() == Display::None {
+                continue;
+            }
+            if cid != scope_root {
+                if matches!(node.get_kind(), NodeKind::Portal) {
+                    continue;
+                }
+                if node
+                    .style_ref()
+                    .text_ref()
+                    .text_select_mode()
+                    .is_some_and(|m: TextSelectMode| m != target_mode)
+                {
+                    continue;
+                }
+            }
+            if matches!(node.get_kind(), NodeKind::Text(_)) {
+                out.push(cid);
+            } else {
+                let start_len: usize = stack.len();
+                stack.extend(self.children_iter(cid));
+                stack[start_len..].reverse();
+            }
+        }
+        out
+    }
+
+    /// Computes the logical screen-space text content rectangle for a `NodeKind::Text` node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target text node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Logical screen-space content bounding rectangle.
+    #[must_use]
+    pub(crate) fn text_node_screen_content_rect(&self, node_id: NodeId) -> Option<Rect> {
+        let node: &SceneNode = self.get_node(node_id)?;
+        let lbox: LayoutBox = node.get_layout_box();
+        let outer: Rect = lbox.get_bounds();
+        let content_rect: Rect = lbox.get_content_bounds();
+        let screen_outer: Rect = self.node_screen_bounds(node_id).unwrap_or(outer);
+        Some(Rect::new(
+            screen_outer.get_x() + (content_rect.get_x() - outer.get_x()),
+            screen_outer.get_y() + (content_rect.get_y() - outer.get_y()),
+            content_rect.get_width(),
+            content_rect.get_height(),
+        ))
+    }
+
+    /// Returns `true` when `cur_id` sits on a distinct visual line/row from `prev_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Previous text node handle.
+    /// - `NodeId` - Next text node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a newline separator belongs between `prev_id` and `cur_id`.
+    #[must_use]
+    fn is_new_visual_row(&self, prev_id: NodeId, cur_id: NodeId) -> bool {
+        let prev_rect: Option<Rect> = self.text_node_screen_content_rect(prev_id);
+        let cur_rect: Option<Rect> = self.text_node_screen_content_rect(cur_id);
+        if let (Some(pr), Some(cr)) = (prev_rect, cur_rect)
+            && pr.get_height() > 0.0
+            && cr.get_height() > 0.0
+        {
+            let prev_cy: f32 = pr.get_y() + pr.get_height() * 0.5;
+            let cur_cy: f32 = cr.get_y() + cr.get_height() * 0.5;
+            let threshold: f32 = (pr.get_height().min(cr.get_height()) * 0.5).max(4.0);
+            return (cur_cy - prev_cy).abs() > threshold;
+        }
+        let prev_parent: Option<NodeId> = self.get_node(prev_id).and_then(SceneNode::parent_id);
+        let cur_parent: Option<NodeId> = self.get_node(cur_id).and_then(SceneNode::parent_id);
+        if let (Some(pp), Some(cp)) = (prev_parent, cur_parent)
+            && pp == cp
+            && let Some(pnode) = self.get_node(pp)
+            && pnode.style_ref().get_layout().get_flex_direction() == FlexDirection::Row
+        {
+            return false;
+        }
+        true
+    }
+
+    /// Resolves the ordered per-node `(node_id, start_char, end_char)` spans covered by `selection`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `SelectionState` - Active selection endpoints.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(NodeId, usize, usize)>` - Ordered per-node character spans.
+    #[must_use]
+    fn resolve_selection_spans(&self, selection: SelectionState) -> Vec<(NodeId, usize, usize)> {
+        if selection.is_empty() {
+            return Vec::new();
+        }
+        if selection.is_single_node() {
+            let nid: NodeId = selection.get_anchor_node();
+            let Some(node) = self.get_node(nid) else {
+                return Vec::new();
+            };
+            let NodeKind::Text(content) = node.get_kind() else {
+                return Vec::new();
+            };
+            let len: usize = content.chars().count();
+            let (raw_s, raw_e): (usize, usize) = selection.ordered_range();
+            let start_c: usize = raw_s.min(len);
+            let end_c: usize = raw_e.min(len);
+            return if start_c < end_c {
+                vec![(nid, start_c, end_c)]
+            } else {
+                Vec::new()
+            };
+        }
+        let anchor_id: NodeId = selection.get_anchor_node();
+        let focus_id: NodeId = selection.get_focus_node();
+        let nodes: Vec<NodeId> = self.selectable_scope_text_nodes(anchor_id);
+        let anchor_pos: Option<usize> = nodes.iter().position(|n: &NodeId| *n == anchor_id);
+        let focus_pos: Option<usize> = nodes.iter().position(|n: &NodeId| *n == focus_id);
+        let (Some(a_pos), Some(f_pos)) = (anchor_pos, focus_pos) else {
+            return Vec::new();
+        };
+        let (start_pos, start_ch, end_pos, end_ch): (usize, usize, usize, usize) = if a_pos <= f_pos
+        {
+            (
+                a_pos,
+                selection.get_anchor_char(),
+                f_pos,
+                selection.get_focus_char(),
+            )
+        } else {
+            (
+                f_pos,
+                selection.get_focus_char(),
+                a_pos,
+                selection.get_anchor_char(),
+            )
+        };
+        let mut spans: Vec<(NodeId, usize, usize)> =
+            Vec::with_capacity(end_pos.saturating_sub(start_pos) + 1);
+        for (idx, &nid) in nodes.iter().enumerate().take(end_pos + 1).skip(start_pos) {
+            let Some(node) = self.get_node(nid) else {
+                continue;
+            };
+            let NodeKind::Text(content) = node.get_kind() else {
+                continue;
+            };
+            let len: usize = content.chars().count();
+            let s: usize = if idx == start_pos {
+                start_ch.min(len)
+            } else {
+                0
+            };
+            let e: usize = if idx == end_pos { end_ch.min(len) } else { len };
+            if s < e || (idx > start_pos && idx < end_pos) {
+                spans.push((nid, s, e));
+            }
+        }
+        spans
+    }
+
+    /// Returns the precomputed per-node selection spans slice for fast render-time highlight queries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[(NodeId, usize, usize)]` - Precomputed selected node character ranges.
+    #[must_use]
+    pub(crate) fn text_selection_spans_ref(&self) -> &[(NodeId, usize, usize)] {
+        let Self {
+            text_selection_spans,
+            ..
+        } = self;
+        text_selection_spans.as_slice()
+    }
+
+    /// Returns the highlighted `(start_char, end_char)` character range for `id` if it participates in the active selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target text node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(usize, usize)>` - Non-empty ordered character range for `id`, or `None`.
+    #[must_use]
+    pub(crate) fn text_selection_range_for(&self, id: NodeId) -> Option<(usize, usize)> {
+        let spans: &[(NodeId, usize, usize)] = self.text_selection_spans_ref();
+        if spans.is_empty() {
+            return None;
+        }
+        for &(nid, s, e) in spans.iter() {
+            if nid == id {
+                return if s < e { Some((s, e)) } else { None };
+            }
+        }
+        None
+    }
+
+    /// Returns `true` when `id` equals `ancestor` or has `ancestor` in its parent chain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Candidate descendant handle.
+    /// - `NodeId` - Candidate ancestor handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `id` lies within `ancestor`'s subtree.
+    #[must_use]
+    pub(crate) fn is_descendant_of(&self, id: NodeId, ancestor: NodeId) -> bool {
+        let mut cursor: Option<NodeId> = Some(id);
+        while let Some(cur) = cursor {
+            if cur == ancestor {
+                return true;
+            }
+            cursor = self.get_node(cur).and_then(SceneNode::parent_id);
         }
         false
     }
@@ -3428,7 +3730,7 @@ impl SceneTree {
         *text_selection
     }
 
-    /// Updates the active text selection state and marks affected text nodes dirty for repaint.
+    /// Updates the active text selection state, recomputes all spanned text node ranges, and marks every previously and newly selected node dirty for repaint.
     ///
     /// # Arguments
     ///
@@ -3439,17 +3741,42 @@ impl SceneTree {
         if prev == selection {
             return;
         }
-        let Self { text_selection, .. } = self;
-        *text_selection = selection;
+        let mut dirty_ids: Vec<NodeId> =
+            Vec::with_capacity(self.text_selection_spans_ref().len() + 4);
+        for &(nid, _, _) in self.text_selection_spans_ref().iter() {
+            dirty_ids.push(nid);
+        }
         if let Some(old_sel) = prev {
-            self.mark_dirty(old_sel.get_node_id(), DIRTY_PAINT);
+            dirty_ids.push(old_sel.get_anchor_node());
+            if !old_sel.is_single_node() {
+                dirty_ids.push(old_sel.get_focus_node());
+            }
+        }
+        let next_spans: Vec<(NodeId, usize, usize)> = selection
+            .map(|sel: SelectionState| self.resolve_selection_spans(sel))
+            .unwrap_or_default();
+        for &(nid, _, _) in next_spans.iter() {
+            dirty_ids.push(nid);
         }
         if let Some(new_sel) = selection {
-            self.mark_dirty(new_sel.get_node_id(), DIRTY_PAINT);
+            dirty_ids.push(new_sel.get_anchor_node());
+            if !new_sel.is_single_node() {
+                dirty_ids.push(new_sel.get_focus_node());
+            }
+        }
+        let Self {
+            text_selection,
+            text_selection_spans,
+            ..
+        } = self;
+        *text_selection = selection;
+        *text_selection_spans = next_spans;
+        for nid in dirty_ids.into_iter() {
+            self.mark_dirty(nid, DIRTY_PAINT);
         }
     }
 
-    /// Clears any active text selection and repaints the previously selected node.
+    /// Clears any active text selection and repaints all previously selected nodes.
     ///
     /// # Arguments
     ///
@@ -3458,7 +3785,81 @@ impl SceneTree {
         self.set_text_selection(None);
     }
 
-    /// Returns the currently selected UTF-8 substring when a non-empty selection exists on a live text node.
+    /// Extracts the active selected UTF-8 text, optionally requiring the selection to reside inside `container`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `Option<NodeId>` - Optional ancestor container constraint.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Extracted selected text with `\n` inserted between distinct visual rows.
+    #[must_use]
+    fn extract_selected_text_filtered(&self, container: Option<NodeId>) -> Option<String> {
+        let sel: SelectionState = self.text_selection()?;
+        if sel.is_empty() {
+            return None;
+        }
+        if let Some(root) = container
+            && !self.is_descendant_of(sel.get_anchor_node(), root)
+        {
+            return None;
+        }
+        let spans: &[(NodeId, usize, usize)] = self.text_selection_spans_ref();
+        if spans.is_empty() {
+            return None;
+        }
+        if spans.len() == 1 {
+            let (nid, s, e): (NodeId, usize, usize) = spans[0];
+            if let Some(root) = container
+                && !self.is_descendant_of(nid, root)
+            {
+                return None;
+            }
+            let node: &SceneNode = self.get_node(nid)?;
+            let NodeKind::Text(content) = node.get_kind() else {
+                return None;
+            };
+            let extracted: &str = extract_char_range(content.as_str(), s, e);
+            return if extracted.is_empty() {
+                None
+            } else {
+                Some(extracted.to_string())
+            };
+        }
+        let mut out: String = String::new();
+        let mut prev_emitted_node: Option<NodeId> = None;
+        let last_span_idx: usize = spans.len().saturating_sub(1);
+        for (idx, &(nid, s, e)) in spans.iter().enumerate() {
+            if let Some(root) = container
+                && !self.is_descendant_of(nid, root)
+            {
+                continue;
+            }
+            let Some(node) = self.get_node(nid) else {
+                continue;
+            };
+            let NodeKind::Text(content) = node.get_kind() else {
+                continue;
+            };
+            let part: &str = extract_char_range(content.as_str(), s, e);
+            let is_middle_empty: bool = part.is_empty() && idx > 0 && idx < last_span_idx;
+            if part.is_empty() && !is_middle_empty {
+                continue;
+            }
+            if let Some(prev_id) = prev_emitted_node
+                && self.is_new_visual_row(prev_id, nid)
+            {
+                out.push('\n');
+            }
+            out.push_str(part);
+            prev_emitted_node = Some(nid);
+        }
+        if out.is_empty() { None } else { Some(out) }
+    }
+
+    /// Returns the currently selected UTF-8 substring across one or more live text nodes.
     ///
     /// # Arguments
     ///
@@ -3469,51 +3870,223 @@ impl SceneTree {
     /// - `Option<String>` - Selected text string, or `None` when no text is selected.
     #[must_use]
     pub fn get_selected_text(&self) -> Option<String> {
-        let sel: SelectionState = self.text_selection()?;
-        if sel.is_empty() {
-            return None;
-        }
-        let node: &SceneNode = self.get_node(sel.get_node_id())?;
-        let NodeKind::Text(content) = node.get_kind() else {
-            return None;
-        };
-        let extracted: &str = sel.extract_from(content.as_str());
-        if extracted.is_empty() {
-            None
-        } else {
-            Some(extracted.to_string())
-        }
+        self.extract_selected_text_filtered(None)
     }
 
-    /// Selects the entire character range of selectable `NodeKind::Text` node `id`.
+    /// Returns the currently selected UTF-8 substring only when the active selection lies inside `container`'s subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Container root node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Selected text within `container`, or `None`.
+    #[must_use]
+    pub fn get_selected_text_within(&self, container: NodeId) -> Option<String> {
+        self.extract_selected_text_filtered(Some(container))
+    }
+
+    /// Selects all selectable text across `id`'s active selectable container scope (excluding `TextSelectMode::None` descendants).
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable scene tree.
-    /// - `NodeId` - Target text node handle.
+    /// - `NodeId` - Target text or selectable container node handle.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when `id` is a live selectable non-empty text node and selection was applied.
+    /// - `bool` - `true` when at least one non-empty selectable text node was selected.
     pub fn select_all_text(&mut self, id: NodeId) -> bool {
         if !self.is_node_selectable(id) {
             return false;
         }
-        let char_len: Option<usize> = self.get_node(id).and_then(|node: &SceneNode| {
-            if let NodeKind::Text(content) = node.get_kind() {
-                Some(content.chars().count())
-            } else {
-                None
-            }
-        });
-        let Some(len) = char_len else {
+        let nodes: Vec<NodeId> = self.selectable_scope_text_nodes(id);
+        let Some(&first_id) = nodes.first() else {
             return false;
         };
-        if len == 0 {
+        let Some(&last_id) = nodes.last() else {
+            return false;
+        };
+        let last_len: usize = self
+            .get_node(last_id)
+            .and_then(|node: &SceneNode| {
+                if let NodeKind::Text(content) = node.get_kind() {
+                    Some(content.chars().count())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+        if nodes.len() == 1 && last_len == 0 {
             return false;
         }
-        self.set_text_selection(Some(SelectionState::new(id, 0, len)));
+        self.set_text_selection(Some(SelectionState::new(first_id, 0, last_id, last_len)));
         true
+    }
+
+    /// Selects the full visual row containing selectable text node `id` (used for triple-click across multi-span lines).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Clicked selectable text node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a non-empty visual line selection was applied.
+    pub(crate) fn select_line_text(&mut self, id: NodeId) -> bool {
+        if !self.is_node_selectable(id) {
+            return false;
+        }
+        let nodes: Vec<NodeId> = self.selectable_scope_text_nodes(id);
+        let Some(pos) = nodes.iter().position(|n: &NodeId| *n == id) else {
+            return false;
+        };
+        let mut start_idx: usize = pos;
+        while start_idx > 0 && !self.is_new_visual_row(nodes[start_idx - 1], id) {
+            start_idx -= 1;
+        }
+        let mut end_idx: usize = pos;
+        while end_idx + 1 < nodes.len() && !self.is_new_visual_row(id, nodes[end_idx + 1]) {
+            end_idx += 1;
+        }
+        let first_id: NodeId = nodes[start_idx];
+        let last_id: NodeId = nodes[end_idx];
+        let last_len: usize = self
+            .get_node(last_id)
+            .and_then(|node: &SceneNode| {
+                if let NodeKind::Text(content) = node.get_kind() {
+                    Some(content.chars().count())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+        if first_id == last_id && last_len == 0 {
+            return false;
+        }
+        self.set_text_selection(Some(SelectionState::new(first_id, 0, last_id, last_len)));
+        true
+    }
+
+    /// Hit-tests `pos` across all selectable `NodeKind::Text` nodes in `anchor_or_hit`'s scope, resolving exact or nearest visual row and character index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Anchor text node or selectable container node.
+    /// - `Point` - Screen-space logical pointer coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(NodeId, usize)>` - Resolved `(node_id, char_index)` within the selectable scope.
+    #[must_use]
+    pub(crate) fn hit_test_selectable_scope(
+        &self,
+        anchor_or_hit: NodeId,
+        pos: Point,
+    ) -> Option<(NodeId, usize)> {
+        let nodes: Vec<NodeId> = self.selectable_scope_text_nodes(anchor_or_hit);
+        if nodes.is_empty() {
+            return None;
+        }
+        let mut rects: Vec<(NodeId, Rect, TextStyle, usize)> = Vec::with_capacity(nodes.len());
+        let mut overall_min_y: f32 = f32::INFINITY;
+        let mut overall_max_y: f32 = f32::NEG_INFINITY;
+        for &nid in nodes.iter() {
+            let Some(node) = self.get_node(nid) else {
+                continue;
+            };
+            let NodeKind::Text(content) = node.get_kind() else {
+                continue;
+            };
+            let Some(rect) = self.text_node_screen_content_rect(nid) else {
+                continue;
+            };
+            let tstyle: TextStyle = node.get_style().get_text();
+            if pos.get_x() >= rect.get_x()
+                && pos.get_x() <= rect.right()
+                && pos.get_y() >= rect.get_y()
+                && pos.get_y() <= rect.bottom()
+            {
+                let ch: usize = hit_test_text_char(content.as_str(), tstyle, rect, pos);
+                return Some((nid, ch));
+            }
+            if rect.get_y() < overall_min_y {
+                overall_min_y = rect.get_y();
+            }
+            if rect.bottom() > overall_max_y {
+                overall_max_y = rect.bottom();
+            }
+            rects.push((nid, rect, tstyle, content.chars().count()));
+        }
+        if rects.is_empty() {
+            return None;
+        }
+        if pos.get_y() < overall_min_y - 4.0 {
+            return Some((rects[0].0, 0));
+        }
+        if pos.get_y() > overall_max_y + 4.0 {
+            let last: (NodeId, Rect, TextStyle, usize) = rects[rects.len() - 1];
+            return Some((last.0, last.3));
+        }
+        let mut min_dy: f32 = f32::INFINITY;
+        for &(_, rect, _, _) in rects.iter() {
+            let dy: f32 = if pos.get_y() < rect.get_y() {
+                rect.get_y() - pos.get_y()
+            } else if pos.get_y() > rect.bottom() {
+                pos.get_y() - rect.bottom()
+            } else {
+                0.0
+            };
+            if dy < min_dy {
+                min_dy = dy;
+            }
+        }
+        let mut best: Option<(NodeId, Rect, TextStyle, f32, f32)> = None;
+        for &(nid, rect, tstyle, _) in rects.iter() {
+            let dy: f32 = if pos.get_y() < rect.get_y() {
+                rect.get_y() - pos.get_y()
+            } else if pos.get_y() > rect.bottom() {
+                pos.get_y() - rect.bottom()
+            } else {
+                0.0
+            };
+            if dy > min_dy + 2.0 {
+                continue;
+            }
+            let dx: f32 = if pos.get_x() < rect.get_x() {
+                rect.get_x() - pos.get_x()
+            } else if pos.get_x() > rect.right() {
+                pos.get_x() - rect.right()
+            } else {
+                0.0
+            };
+            let better: bool = match best {
+                None => true,
+                Some((_, _, _, b_dx, b_dy)) => dx < b_dx || (dx == b_dx && dy < b_dy),
+            };
+            if better {
+                best = Some((nid, rect, tstyle, dx, dy));
+            }
+        }
+        let (best_nid, best_rect, best_style, _, _): (NodeId, Rect, TextStyle, f32, f32) = best?;
+        let best_node: &SceneNode = self.get_node(best_nid)?;
+        let NodeKind::Text(content) = best_node.get_kind() else {
+            return None;
+        };
+        let min_y: f32 = best_rect.get_y() + 0.5;
+        let max_y: f32 = (best_rect.bottom() - 0.5).max(min_y);
+        let clamped_y: f32 = pos.get_y().clamp(min_y, max_y);
+        let ch: usize = hit_test_text_char(
+            content.as_str(),
+            best_style,
+            best_rect,
+            Point::new(pos.get_x(), clamped_y),
+        );
+        Some((best_nid, ch))
     }
 }
 
@@ -4091,6 +4664,24 @@ impl SceneHandle {
     #[must_use]
     pub fn get_selected_text(&self) -> Option<String> {
         self.with_read(SceneTree::get_selected_text, None)
+    }
+
+    /// Returns the currently selected UTF-8 text when the active selection lies inside `container`'s subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Container root node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Active selected UTF-8 text inside `container`.
+    #[must_use]
+    pub fn get_selected_text_within(&self, container: NodeId) -> Option<String> {
+        self.with_read(
+            |tree: &SceneTree| tree.get_selected_text_within(container),
+            None,
+        )
     }
 
     /// Clears any active text selection across the retained scene.

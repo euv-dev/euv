@@ -15,7 +15,9 @@ mod theme;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {brand::*, component::*, hook::*, overlay_stack::*, router::*, theme::*};
+pub use {
+    brand::*, component::*, euv::TextSelectMode, hook::*, overlay_stack::*, router::*, theme::*,
+};
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},

@@ -788,6 +788,128 @@ impl<'a> UiAutomator<'a> {
         }
     }
 
+    /// Runs the unified `UiAnomalyAuditor` across the current live `App` scene tree and active `DisplayList`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    /// - `&UiAnomalyAuditConfig` - Audit thresholds and enabled rule toggles.
+    ///
+    /// # Returns
+    ///
+    /// - `UiAnomalyReport` - Structured report of all detected UI logic anomalies.
+    #[must_use]
+    pub fn audit_ui_anomalies(&self, config: &UiAnomalyAuditConfig) -> UiAnomalyReport {
+        UiAnomalyAuditor::audit_app(self.app_ref(), config)
+    }
+
+    /// Runs the unified `UiAnomalyAuditor` with `UiAnomalyAuditConfig::default()`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    ///
+    /// # Returns
+    ///
+    /// - `UiAnomalyReport` - Structured report of all detected UI logic anomalies.
+    #[must_use]
+    pub fn audit_ui_anomalies_default(&self) -> UiAnomalyReport {
+        let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+        UiAnomalyAuditor::audit_app(self.app_ref(), &cfg)
+    }
+
+    /// Runs `audit_ui_anomalies` and asserts cleanliness per `config` (`assert_clean_for`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    /// - `&UiAnomalyAuditConfig` - Audit thresholds and warning policy.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` when clean, or `AssertionFailed` listing all findings.
+    pub fn assert_no_ui_anomalies(
+        &self,
+        config: &UiAnomalyAuditConfig,
+    ) -> Result<(), AutomationError> {
+        self.audit_ui_anomalies(config).assert_clean_for(config)
+    }
+
+    /// Active Rule 7 probe: dispatches wheel events over `inner_scroll_node` at its boundaries and checks `outer_scroll_node` scroll chaining.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `NodeId` - Inner `ScrollView` handle.
+    /// - `NodeId` - Enclosing outer `ScrollView` handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<UiAnomalyFinding>, AutomationError>` - Empty vector when scroll chaining succeeds, or `ScrollTrapWithoutChaining` findings.
+    pub fn audit_scroll_chaining(
+        &mut self,
+        inner_scroll_node: NodeId,
+        outer_scroll_node: NodeId,
+    ) -> Result<Vec<UiAnomalyFinding>, AutomationError> {
+        let Self { app } = self;
+        UiAnomalyAuditor::audit_scroll_chaining(app, inner_scroll_node, outer_scroll_node)
+    }
+
+    /// Active Rule 8 probe: clicks `click_pt`, steps 1 frame, and verifies rendered RGBA framebuffer pixels change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `Point` - Logical screen coordinates of the interactive control to click.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<UiAnomalyFinding>, AutomationError>` - Empty vector when RGBA pixels repaint, or a `ReactiveRenderCoherency` finding.
+    pub fn audit_click_repaints(
+        &mut self,
+        click_pt: Point,
+    ) -> Result<Vec<UiAnomalyFinding>, AutomationError> {
+        let Self { app } = self;
+        UiAnomalyAuditor::audit_click_repaints(app, click_pt)
+    }
+
+    /// Active Rule 8 probe: locates `selector`, clicks its center, steps 1 frame, and verifies rendered RGBA framebuffer pixels change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `&UiSelector` - Target interactive control selector.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<UiAnomalyFinding>, AutomationError>` - Empty vector when RGBA pixels repaint, or a `ReactiveRenderCoherency` finding.
+    pub fn audit_selector_click_repaints(
+        &mut self,
+        selector: &UiSelector,
+    ) -> Result<Vec<UiAnomalyFinding>, AutomationError> {
+        let target: AiLayoutNode = self.query(selector)?;
+        let center: Point = target.get_screen_bounds().center();
+        self.audit_click_repaints(center)
+    }
+
+    /// Rule 9 helper: inspects the active frame `DisplayList` within `region` for text occluded by later opaque fills.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    /// - `Rect` - Region of interest in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `DisplayListZOrder` findings inside `region`.
+    #[must_use]
+    pub fn audit_display_list_z_order(&self, region: Rect) -> Vec<UiAnomalyFinding> {
+        UiAnomalyAuditor::audit_text_not_occluded_by_later_fills(
+            self.app_ref().get_renderer().get_display_list(),
+            region,
+        )
+    }
+
     /// Executes every step in `script` sequentially and produces a structured `UiTestReport`.
     ///
     /// # Arguments

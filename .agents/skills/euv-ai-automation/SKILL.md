@@ -67,7 +67,7 @@ metadata:
 
 - `capture.get_synced() == true` and `capture.get_frame_id() == capture.get_snapshot().get_frame_id()`;
 - expected text/state (`auto.assert_visible`, `assert_not_visible`, `assert_text_equals`);
-- zero layout defects (`capture.get_snapshot().get_anomalies().is_empty()`, covering `AiAnomalyKind::{HorizontalOverflow, NegativeBounds, ZeroSizeVisible, TextOverlap}`, or `auto.assert_no_horizontal_overflow()` and `auto.assert_no_text_overlap()`).
+- zero layout defects (`capture.get_snapshot().get_anomalies().is_empty()`, covering `AiAnomalyKind::{HorizontalOverflow, NegativeBounds, ZeroSizeVisible, TextOverlap}`, or `auto.assert_no_horizontal_overflow()` and `auto.assert_no_text_overlap()`), plus full 9-rule `UiAnomalyAuditor` (`auto.audit_ui_anomalies(&UiAnomalyAuditConfig::default())` / `auto.assert_no_ui_anomalies()`: `EdgeFlushInset`, `ClippedOrOverflowingContent`, `SafeAreaCollision`, `SiblingOverlap`, `ContrastFloor`, `SiblingControlHeightParity`, `ScrollTrapWithoutChaining`, `ReactiveRenderCoherency`, `DisplayListZOrder`).
 
 6. For multi-step declarative checks without E2E verdict persistence, run `UiTestScript` (`UiTestStep`) via `auto.run_script(&script)` and assert `report.get_passed() && report.get_final_anomalies().is_empty()`.
 

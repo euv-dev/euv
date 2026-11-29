@@ -3854,3 +3854,33 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         "WGSL GPU primitive shader vs Software SSIM below 0.998: {ssim_wgsl}"
     );
 }
+
+#[test]
+fn webgl2_and_glsl_es3_shaders_enforce_highp_precision() {
+    let shaders: [(&str, &str); 5] = [
+        ("WEB_GL2_BLIT_VERT_SHADER", WEB_GL2_BLIT_VERT_SHADER),
+        ("WEB_GL2_BLIT_FRAG_SHADER", WEB_GL2_BLIT_FRAG_SHADER),
+        ("GLSL_ES3_UI_VERTEX_SHADER", GLSL_ES3_UI_VERTEX_SHADER),
+        ("GLSL_ES3_UI_FRAGMENT_SHADER", GLSL_ES3_UI_FRAGMENT_SHADER),
+        (
+            "GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER",
+            GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
+        ),
+    ];
+    for (name, src) in shaders {
+        assert!(
+            src.contains("precision highp float;"),
+            "{name} must declare precision highp float"
+        );
+        assert!(
+            !src.contains("precision mediump float;"),
+            "{name} must not declare precision mediump float"
+        );
+        assert!(
+            !src.contains("mediump"),
+            "{name} must not use mediump precision"
+        );
+    }
+    assert!(WEB_GL2_BLIT_FRAG_SHADER.contains("texelFetch("));
+    assert!(WEB_GL2_BLIT_FRAG_SHADER.contains("u_view"));
+}

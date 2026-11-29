@@ -54,3 +54,12 @@ pub(crate) const ECHART_MODAL_MIN_WIDTH: f32 = 640.0;
 
 /// Minimum logical inspection height in pixels for the fullscreen chart canvas.
 pub(crate) const ECHART_MODAL_MIN_HEIGHT: f32 = 460.0;
+
+/// Maximum logical height in pixels for the inline scrollable DataView table container.
+pub(crate) const ECHART_DATA_VIEW_MAX_HEIGHT: f32 = 260.0;
+
+/// Minimum logical column width in pixels for DataView table cells so headers and values never crush.
+pub(crate) const ECHART_DATA_VIEW_MIN_COL_W: f32 = 96.0;
+
+/// Maximum logical column width in pixels for DataView table cells.
+pub(crate) const ECHART_DATA_VIEW_MAX_COL_W: f32 = 220.0;

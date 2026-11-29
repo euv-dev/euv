@@ -366,3 +366,138 @@ fn docs_multilocale_config_and_inline_glue_helpers_preserve_zero_js_contract() {
     assert!(!shell.contains(".css\""));
     drop(fs::remove_dir_all(&base));
 }
+
+#[test]
+fn docs_viewer_history_normalization_handles_root_locales_anchors_and_fallback() {
+    let home_md: &str = "# Home\n\nWelcome.\n";
+    let start_md: &str = "# Getting Started\n\n## Install\n\nSteps.\n";
+    let api_md: &str = "# Signals API\n\n## Reactive Core\n\nDocs.\n";
+    let mut site: DocSite = DocSite::new(
+        "euv".to_string(),
+        "Docs".to_string(),
+        vec![
+            parse_markdown_page("/", "Home", home_md),
+            parse_markdown_page("/guide/start", "Guide", start_md),
+            parse_markdown_page("/api/signals", "API", api_md),
+        ],
+    );
+    site.set_locale_prefix("/zh/".to_string());
+    assert_eq!(
+        normalize_docs_history_target(&site, "", "/"),
+        ("/".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "#", "/"),
+        ("/".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "#/", "/"),
+        ("/".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "#/guide/start", "/"),
+        ("/guide/start".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "#/guide//start?lang=rust#install", "/"),
+        ("/guide/start".to_string(), Some("install".to_string()))
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "#/zh/guide/start", "/zh/"),
+        ("/guide/start".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "", "/en/guide/start.html"),
+        ("/guide/start".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "", "/ja/"),
+        ("/".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "", "/ko/api/signals"),
+        ("/api/signals".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "#reactive-core", "/api/signals"),
+        (
+            "/api/signals".to_string(),
+            Some("reactive-core".to_string())
+        )
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "#/unknown/missing", "/"),
+        ("/".to_string(), None)
+    );
+    assert_eq!(
+        normalize_docs_history_target(&site, "", "/unknown/missing"),
+        ("/".to_string(), None)
+    );
+}
+
+#[test]
+fn docs_viewer_back_forward_sync_repaints_and_clears_overlays() {
+    reset_reactive_runtime();
+    let home_md: &str = "# Home\n\nWelcome.\n";
+    let start_md: &str = "# Getting Started\n\n## Install\n\nRun install.\n";
+    let api_md: &str = "# Signals API\n\n## Core\n\nReactive primitives.\n";
+    let site: DocSite = DocSite::new(
+        "euv".to_string(),
+        "Docs".to_string(),
+        vec![
+            parse_markdown_page("/", "Home", home_md),
+            parse_markdown_page("/guide/start", "Guide", start_md),
+            parse_markdown_page("/api/signals", "API", api_md),
+        ],
+    );
+    let active_route: Signal<String> = Signal::new("/".to_string());
+    let search_query: Signal<String> = Signal::new(String::new());
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1200, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let mount_state: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
+    let frame_home: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_home.get_frame_hash(), 0);
+    let _: bool = active_route.set_if_changed("/guide/start".to_string());
+    let frame_guide: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_guide.get_frame_hash(), frame_home.get_frame_hash());
+    let _: bool = active_route.set_if_changed("/api/signals".to_string());
+    let frame_api: FrameStats = app.step_frame().unwrap();
+    assert_ne!(frame_api.get_frame_hash(), frame_guide.get_frame_hash());
+    let _: bool = state.get_cmd_open().set_if_changed(true);
+    enter_fullscreen();
+    app.set_immersive_fullscreen(true);
+    let back_1: String =
+        apply_docs_history_navigation(&mut app, &state, "#/guide/start#install", "/");
+    assert_eq!(back_1, "/guide/start");
+    assert_eq!(state.get_active_route().get_untracked(), "/guide/start");
+    assert_eq!(state.get_active_toc_slug().get_untracked(), "install");
+    assert!(!state.get_cmd_open().get_untracked());
+    assert!(!is_fullscreen_active());
+    assert!(!app.is_immersive_fullscreen());
+    let frame_back_guide: FrameStats = app.step_frame().unwrap();
+    assert_ne!(
+        frame_back_guide.get_frame_hash(),
+        frame_api.get_frame_hash()
+    );
+    let back_2: String = apply_docs_history_navigation(&mut app, &state, "", "/");
+    assert_eq!(back_2, "/");
+    let frame_back_home: FrameStats = app.step_frame().unwrap();
+    assert_ne!(
+        frame_back_home.get_frame_hash(),
+        frame_back_guide.get_frame_hash()
+    );
+    let fwd_1: String = apply_docs_history_navigation(&mut app, &state, "#/api/signals", "/");
+    assert_eq!(fwd_1, "/api/signals");
+    let frame_fwd_api: FrameStats = app.step_frame().unwrap();
+    assert_ne!(
+        frame_fwd_api.get_frame_hash(),
+        frame_back_home.get_frame_hash()
+    );
+    reset_reactive_runtime();
+}

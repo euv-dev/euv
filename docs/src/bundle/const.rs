@@ -14,7 +14,8 @@ pub(crate) const BUNDLE_PUBLIC_DIR: &str = "public";
 pub(crate) const BUNDLE_BUILDER_DIR: &str = "euv-docs-wasm-builder";
 pub(crate) const BUNDLE_TARGET_DIR: &str = "euv-docs-wasm-target";
 pub(crate) const BUNDLE_CRATE_NAME: &str = "euv_docs_site";
-pub(crate) const BUNDLE_JSON_FILE: &str = "site_bundle.json";
+pub(crate) const BUNDLE_SHELL_JSON_FILE: &str = "site_shell.json";
+pub(crate) const BUNDLE_BODIES_BIN_FILE: &str = "site_bodies.euvz";
 pub(crate) const BUNDLE_CARGO_TOML: &str = "Cargo.toml";
 pub(crate) const BUNDLE_SRC_DIR: &str = "src";
 pub(crate) const BUNDLE_LIB_RS: &str = "lib.rs";
@@ -55,11 +56,12 @@ pub(crate) const BUNDLE_ERR_NO_MATCHING_LOCALE: &str =
 pub(crate) const BUNDLE_ERR_WASM_PACK: &str = "wasm-pack build failed";
 pub(crate) const BUNDLE_WRAPPER_LIB_RS: &str = r#"use wasm_bindgen::prelude::wasm_bindgen;
 
-const SITE_BUNDLE_JSON: &str = include_str!("site_bundle.json");
+const SITE_SHELL_JSON: &str = include_str!("site_shell.json");
+const SITE_BODIES_BIN: &[u8] = include_bytes!("site_bodies.euvz");
 
 #[wasm_bindgen]
 pub fn euv_docs_web_start() -> u64 {
-    euv_docs::boot_wasm_docs_bundle(SITE_BUNDLE_JSON)
+    euv_docs::boot_wasm_docs_compressed_bundle(SITE_SHELL_JSON, SITE_BODIES_BIN)
 }
 
 #[wasm_bindgen]

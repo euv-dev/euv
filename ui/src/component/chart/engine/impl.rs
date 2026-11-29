@@ -154,7 +154,12 @@ impl EuvChartState {
                 st.get_mut_hidden_series().push(s.get_name().clone());
             }
         }
-        if let Some(dz) = option.get_data_zoom().first() {
+        let initial_dz: Option<&EuvChartDataZoom> = option
+            .get_data_zoom()
+            .iter()
+            .find(|dz: &&EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Slider)
+            .or_else(|| option.get_data_zoom().first());
+        if let Some(dz) = initial_dz {
             st.set_zoom_start_pct(dz.get_start_pct().clamp(0.0, 99.0));
             st.set_zoom_end_pct(dz.get_end_pct().clamp(st.get_zoom_start_pct() + 1.0, 100.0));
         }

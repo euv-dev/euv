@@ -8,6 +8,38 @@ pub const GPU_DEVICE_D3D12: &str = "Windows Direct3D 12";
 pub const GPU_DEVICE_VULKAN: &str = "Vulkan Physical GPU";
 /// Number of hardware-fenced staging ring buffer slots used by `NativeGpuDriver` (triple-buffered).
 pub const GPU_DRIVER_RING_SLOTS: usize = 3;
+/// Fullscreen triangle vertex shader for WebGL2 GPU-composited framebuffer/dirty-rect presentation (`highp` positions).
+pub const WEB_GL2_BLIT_VERT_SHADER: &str = "#version 300 es\n\
+precision highp float;\n\
+precision highp int;\n\
+void main() {\n\
+    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n\
+    gl_Position = vec4(pos, 0.0, 1.0);\n\
+}\n";
+/// Fullscreen triangle fragment shader presenting the uploaded RGBA8 WebGL2 texture bit-exactly.
+///
+/// Uses `highp` math and integer `texelFetch` keyed on `gl_FragCoord` when the drawing buffer matches the
+/// texture 1:1, so FP16 `mediump` varyings on mobile GPUs can never quantize UVs into blocky mosaics. Falls back
+/// to `highp` normalized `GL_LINEAR` sampling only when the drawing buffer and texture sizes differ.
+pub const WEB_GL2_BLIT_FRAG_SHADER: &str = "#version 300 es\n\
+precision highp float;\n\
+precision highp int;\n\
+precision highp sampler2D;\n\
+uniform highp sampler2D u_tex;\n\
+uniform highp vec2 u_view;\n\
+out highp vec4 out_color;\n\
+void main() {\n\
+    ivec2 tex_size = textureSize(u_tex, 0);\n\
+    highp vec2 view = max(u_view, vec2(1.0));\n\
+    ivec2 view_size = ivec2(view + vec2(0.5));\n\
+    if (tex_size == view_size) {\n\
+        ivec2 texel = ivec2(int(gl_FragCoord.x), tex_size.y - 1 - int(gl_FragCoord.y));\n\
+        out_color = texelFetch(u_tex, clamp(texel, ivec2(0), tex_size - ivec2(1)), 0);\n\
+    } else {\n\
+        highp vec2 uv = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) / view;\n\
+        out_color = texture(u_tex, uv);\n\
+    }\n\
+}\n";
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_CLS_NS_STRING: &str = "NSString\0";

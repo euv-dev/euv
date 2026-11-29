@@ -964,7 +964,7 @@ pub(crate) fn render_parallel_series(
         });
         bounds.push((r_lo, r_hi));
     }
-    for (dim_i, ax) in axes.iter().enumerate() {
+    for dim_i in 0..axes.len() {
         let ax_x: f32 = x0 + w * ((dim_i as f32) / ((axes.len() - 1) as f32));
         dl.push(DrawCommand::Line {
             from: Point::new(ax_x, y0),
@@ -972,34 +972,6 @@ pub(crate) fn render_parallel_series(
             color: p.get_border(),
             width: 1.4,
         });
-        draw_label(
-            dl,
-            Rect::new(ax_x - 36.0, plot.get_y() + 4.0, 72.0, 14.0),
-            ax.get_name().clone(),
-            9.5,
-            FontWeight::SemiBold,
-            TextAlign::Center,
-            p.get_foreground(),
-        );
-        let (lo, hi): (f32, f32) = bounds[dim_i];
-        draw_label(
-            dl,
-            Rect::new(ax_x + 4.0, y0 - 2.0, 38.0, 11.0),
-            format_chart_number(hi, ""),
-            8.5,
-            FontWeight::Normal,
-            TextAlign::Left,
-            p.get_muted_foreground(),
-        );
-        draw_label(
-            dl,
-            Rect::new(ax_x + 4.0, y1 - 10.0, 38.0, 11.0),
-            format_chart_number(lo, ""),
-            8.5,
-            FontWeight::Normal,
-            TextAlign::Left,
-            p.get_muted_foreground(),
-        );
     }
     let pal_len: usize = frame.palette.len().max(1);
     let alpha: f32 = parallel.get_line_opacity().clamp(0.15, 1.0);
@@ -1037,9 +1009,40 @@ pub(crate) fn render_parallel_series(
                 ),
                 col,
                 mid,
-                10.0,
+                14.0,
             ));
         }
+    }
+    for (dim_i, ax) in axes.iter().enumerate() {
+        let ax_x: f32 = x0 + w * ((dim_i as f32) / ((axes.len() - 1) as f32));
+        draw_label(
+            dl,
+            Rect::new(ax_x - 36.0, plot.get_y() + 4.0, 72.0, 14.0),
+            ax.get_name().clone(),
+            9.5,
+            FontWeight::SemiBold,
+            TextAlign::Center,
+            p.get_foreground(),
+        );
+        let (lo, hi): (f32, f32) = bounds[dim_i];
+        draw_label(
+            dl,
+            Rect::new(ax_x + 4.0, y0 - 2.0, 38.0, 11.0),
+            format_chart_number(hi, ""),
+            8.5,
+            FontWeight::Normal,
+            TextAlign::Left,
+            p.get_muted_foreground(),
+        );
+        draw_label(
+            dl,
+            Rect::new(ax_x + 4.0, y1 - 10.0, 38.0, 11.0),
+            format_chart_number(lo, ""),
+            8.5,
+            FontWeight::Normal,
+            TextAlign::Left,
+            p.get_muted_foreground(),
+        );
     }
 }
 

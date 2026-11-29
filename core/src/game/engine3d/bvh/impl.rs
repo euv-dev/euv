@@ -313,7 +313,238 @@ impl BvhGeomTri {
                 mask as u8
             }
         }
+        #[cfg(target_arch = "x86_64")]
+        {
+            let Self { v0, e1, e2 } = self;
+            // SAFETY: SSE2 is mandatory on `x86_64`, and all inputs are valid 16-byte stack arrays.
+            unsafe {
+                let ox: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.ox.as_ptr());
+                let oy: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.oy.as_ptr());
+                let oz: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.oz.as_ptr());
+                let dx: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.dx.as_ptr());
+                let dy: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.dy.as_ptr());
+                let dz: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_loadu_ps(pkt.dz.as_ptr());
+                let e1x: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(e1[0]);
+                let e1y: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(e1[1]);
+                let e1z: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(e1[2]);
+                let e2x: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(e2[0]);
+                let e2y: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(e2[1]);
+                let e2z: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(e2[2]);
+                let hx: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_sub_ps(
+                    core::arch::x86_64::_mm_mul_ps(dy, e2z),
+                    core::arch::x86_64::_mm_mul_ps(dz, e2y),
+                );
+                let hy: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_sub_ps(
+                    core::arch::x86_64::_mm_mul_ps(dz, e2x),
+                    core::arch::x86_64::_mm_mul_ps(dx, e2z),
+                );
+                let hz: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_sub_ps(
+                    core::arch::x86_64::_mm_mul_ps(dx, e2y),
+                    core::arch::x86_64::_mm_mul_ps(dy, e2x),
+                );
+                let det: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_add_ps(
+                        core::arch::x86_64::_mm_mul_ps(e1x, hx),
+                        core::arch::x86_64::_mm_mul_ps(e1y, hy),
+                    ),
+                    core::arch::x86_64::_mm_mul_ps(e1z, hz),
+                );
+                let sign_mask: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(-0.0);
+                let sign_bits: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_and_ps(det, sign_mask);
+                let ad: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_andnot_ps(sign_mask, det);
+                let sx: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_sub_ps(ox, core::arch::x86_64::_mm_set1_ps(v0[0]));
+                let sy: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_sub_ps(oy, core::arch::x86_64::_mm_set1_ps(v0[1]));
+                let sz: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_sub_ps(oz, core::arch::x86_64::_mm_set1_ps(v0[2]));
+                let u_raw: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_add_ps(
+                        core::arch::x86_64::_mm_mul_ps(sx, hx),
+                        core::arch::x86_64::_mm_mul_ps(sy, hy),
+                    ),
+                    core::arch::x86_64::_mm_mul_ps(sz, hz),
+                );
+                let su: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_xor_ps(u_raw, sign_bits);
+                let qx: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_sub_ps(
+                    core::arch::x86_64::_mm_mul_ps(sy, e1z),
+                    core::arch::x86_64::_mm_mul_ps(sz, e1y),
+                );
+                let qy: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_sub_ps(
+                    core::arch::x86_64::_mm_mul_ps(sz, e1x),
+                    core::arch::x86_64::_mm_mul_ps(sx, e1z),
+                );
+                let qz: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_sub_ps(
+                    core::arch::x86_64::_mm_mul_ps(sx, e1y),
+                    core::arch::x86_64::_mm_mul_ps(sy, e1x),
+                );
+                let v_raw: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_add_ps(
+                        core::arch::x86_64::_mm_mul_ps(dx, qx),
+                        core::arch::x86_64::_mm_mul_ps(dy, qy),
+                    ),
+                    core::arch::x86_64::_mm_mul_ps(dz, qz),
+                );
+                let sv: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_xor_ps(v_raw, sign_bits);
+                let t_raw: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
+                    core::arch::x86_64::_mm_add_ps(
+                        core::arch::x86_64::_mm_mul_ps(e2x, qx),
+                        core::arch::x86_64::_mm_mul_ps(e2y, qy),
+                    ),
+                    core::arch::x86_64::_mm_mul_ps(e2z, qz),
+                );
+                let st: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_xor_ps(t_raw, sign_bits);
+                let zero: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_setzero_ps();
+                let m0: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_cmpgt_ps(ad, core::arch::x86_64::_mm_set1_ps(1e-6));
+                let m1: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmpge_ps(su, zero);
+                let m2: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmpge_ps(sv, zero);
+                let m3: core::arch::x86_64::__m128 =
+                    core::arch::x86_64::_mm_cmple_ps(core::arch::x86_64::_mm_add_ps(su, sv), ad);
+                let m4: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmpgt_ps(
+                    st,
+                    core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(t_min), ad),
+                );
+                let m5: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmplt_ps(
+                    st,
+                    core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(t_max), ad),
+                );
+                let hit_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_and_ps(
+                    core::arch::x86_64::_mm_and_ps(
+                        core::arch::x86_64::_mm_and_ps(m0, m1),
+                        core::arch::x86_64::_mm_and_ps(m2, m3),
+                    ),
+                    core::arch::x86_64::_mm_and_ps(m4, m5),
+                );
+                core::arch::x86_64::_mm_movemask_ps(hit_v) as u8
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            let Self { v0, e1, e2 } = self;
+            // SAFETY: `wasm32` `simd128` is enabled at compile time, and all inputs are valid 16-byte stack arrays.
+            unsafe {
+                let ox: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.ox.as_ptr().cast());
+                let oy: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.oy.as_ptr().cast());
+                let oz: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.oz.as_ptr().cast());
+                let dx: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.dx.as_ptr().cast());
+                let dy: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.dy.as_ptr().cast());
+                let dz: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.dz.as_ptr().cast());
+                let e1x: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(e1[0]);
+                let e1y: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(e1[1]);
+                let e1z: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(e1[2]);
+                let e2x: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(e2[0]);
+                let e2y: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(e2[1]);
+                let e2z: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(e2[2]);
+                let hx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dy, e2z),
+                    core::arch::wasm32::f32x4_mul(dz, e2y),
+                );
+                let hy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dz, e2x),
+                    core::arch::wasm32::f32x4_mul(dx, e2z),
+                );
+                let hz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dx, e2y),
+                    core::arch::wasm32::f32x4_mul(dy, e2x),
+                );
+                let det: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(e1x, hx),
+                        core::arch::wasm32::f32x4_mul(e1y, hy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(e1z, hz),
+                );
+                let sign_bits: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_and(det, core::arch::wasm32::u32x4_splat(0x8000_0000));
+                let ad: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_abs(det);
+                let sx: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_sub(ox, core::arch::wasm32::f32x4_splat(v0[0]));
+                let sy: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_sub(oy, core::arch::wasm32::f32x4_splat(v0[1]));
+                let sz: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_sub(oz, core::arch::wasm32::f32x4_splat(v0[2]));
+                let u_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(sx, hx),
+                        core::arch::wasm32::f32x4_mul(sy, hy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(sz, hz),
+                );
+                let su: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(u_raw, sign_bits);
+                let qx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sy, e1z),
+                    core::arch::wasm32::f32x4_mul(sz, e1y),
+                );
+                let qy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sz, e1x),
+                    core::arch::wasm32::f32x4_mul(sx, e1z),
+                );
+                let qz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sx, e1y),
+                    core::arch::wasm32::f32x4_mul(sy, e1x),
+                );
+                let v_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(dx, qx),
+                        core::arch::wasm32::f32x4_mul(dy, qy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(dz, qz),
+                );
+                let sv: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(v_raw, sign_bits);
+                let t_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(e2x, qx),
+                        core::arch::wasm32::f32x4_mul(e2y, qy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(e2z, qz),
+                );
+                let st: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(t_raw, sign_bits);
+                let zero: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(0.0);
+                let m0: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_gt(ad, core::arch::wasm32::f32x4_splat(1e-6));
+                let m1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_ge(su, zero);
+                let m2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_ge(sv, zero);
+                let m3: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_le(core::arch::wasm32::f32x4_add(su, sv), ad);
+                let m4: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_gt(
+                    st,
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_min), ad),
+                );
+                let m5: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_lt(
+                    st,
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_max), ad),
+                );
+                let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
+                    core::arch::wasm32::v128_and(
+                        core::arch::wasm32::v128_and(m0, m1),
+                        core::arch::wasm32::v128_and(m2, m3),
+                    ),
+                    core::arch::wasm32::v128_and(m4, m5),
+                );
+                core::arch::wasm32::i32x4_bitmask(hit_v) as u8
+            }
+        }
         #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let mut mask: u8 = 0;
             for lane in 0..4 {
@@ -691,7 +922,131 @@ impl BvhTri4 {
                 u32::MAX
             }
         }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            // SAFETY: `wasm32` `simd128` is enabled at compile time and `BvhTri4` is 16-byte aligned.
+            let mask: u32 = unsafe {
+                let ox: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(orig[0]);
+                let oy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(orig[1]);
+                let oz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(orig[2]);
+                let dx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(dir[0]);
+                let dy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(dir[1]);
+                let dz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(dir[2]);
+                let ve2x: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e2x.as_ptr().cast());
+                let ve2y: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e2y.as_ptr().cast());
+                let ve2z: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e2z.as_ptr().cast());
+                let hx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dy, ve2z),
+                    core::arch::wasm32::f32x4_mul(dz, ve2y),
+                );
+                let hy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dz, ve2x),
+                    core::arch::wasm32::f32x4_mul(dx, ve2z),
+                );
+                let hz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dx, ve2y),
+                    core::arch::wasm32::f32x4_mul(dy, ve2x),
+                );
+                let ve1x: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e1x.as_ptr().cast());
+                let ve1y: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e1y.as_ptr().cast());
+                let ve1z: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e1z.as_ptr().cast());
+                let det: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(ve1x, hx),
+                        core::arch::wasm32::f32x4_mul(ve1y, hy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(ve1z, hz),
+                );
+                let sign_bits: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_and(det, core::arch::wasm32::u32x4_splat(0x8000_0000));
+                let ad: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_abs(det);
+                let sx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    ox,
+                    core::arch::wasm32::v128_load(v0x.as_ptr().cast()),
+                );
+                let sy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    oy,
+                    core::arch::wasm32::v128_load(v0y.as_ptr().cast()),
+                );
+                let sz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    oz,
+                    core::arch::wasm32::v128_load(v0z.as_ptr().cast()),
+                );
+                let u_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(sx, hx),
+                        core::arch::wasm32::f32x4_mul(sy, hy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(sz, hz),
+                );
+                let su: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(u_raw, sign_bits);
+                let qx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sy, ve1z),
+                    core::arch::wasm32::f32x4_mul(sz, ve1y),
+                );
+                let qy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sz, ve1x),
+                    core::arch::wasm32::f32x4_mul(sx, ve1z),
+                );
+                let qz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sx, ve1y),
+                    core::arch::wasm32::f32x4_mul(sy, ve1x),
+                );
+                let v_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(dx, qx),
+                        core::arch::wasm32::f32x4_mul(dy, qy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(dz, qz),
+                );
+                let sv: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(v_raw, sign_bits);
+                let t_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(ve2x, qx),
+                        core::arch::wasm32::f32x4_mul(ve2y, qy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(ve2z, qz),
+                );
+                let st: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(t_raw, sign_bits);
+                let zero: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(0.0);
+                let m0: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_gt(ad, core::arch::wasm32::f32x4_splat(1e-6));
+                let m1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_ge(su, zero);
+                let m2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_ge(sv, zero);
+                let m3: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_le(core::arch::wasm32::f32x4_add(su, sv), ad);
+                let m4: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_gt(
+                    st,
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_min), ad),
+                );
+                let m5: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_lt(
+                    st,
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_max), ad),
+                );
+                let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
+                    core::arch::wasm32::v128_and(
+                        core::arch::wasm32::v128_and(m0, m1),
+                        core::arch::wasm32::v128_and(m2, m3),
+                    ),
+                    core::arch::wasm32::v128_and(m4, m5),
+                );
+                core::arch::wasm32::i32x4_bitmask(hit_v) as u32
+            };
+            if mask != 0 {
+                tri_indices[mask.trailing_zeros() as usize]
+            } else {
+                u32::MAX
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let ox: f32 = orig[0];
             let oy: f32 = orig[1];
@@ -1057,7 +1412,143 @@ impl BvhTri4 {
                 }
             }
         }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            let mut ad_arr: [f32; 4] = [0.0; 4];
+            let mut st_arr: [f32; 4] = [0.0; 4];
+            // SAFETY: `wasm32` `simd128` is enabled at compile time and `BvhTri4` is 16-byte aligned.
+            let mask: u32 = unsafe {
+                let ox: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(orig[0]);
+                let oy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(orig[1]);
+                let oz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(orig[2]);
+                let dx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(dir[0]);
+                let dy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(dir[1]);
+                let dz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(dir[2]);
+                let ve2x: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e2x.as_ptr().cast());
+                let ve2y: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e2y.as_ptr().cast());
+                let ve2z: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e2z.as_ptr().cast());
+                let hx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dy, ve2z),
+                    core::arch::wasm32::f32x4_mul(dz, ve2y),
+                );
+                let hy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dz, ve2x),
+                    core::arch::wasm32::f32x4_mul(dx, ve2z),
+                );
+                let hz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(dx, ve2y),
+                    core::arch::wasm32::f32x4_mul(dy, ve2x),
+                );
+                let ve1x: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e1x.as_ptr().cast());
+                let ve1y: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e1y.as_ptr().cast());
+                let ve1z: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(e1z.as_ptr().cast());
+                let det: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(ve1x, hx),
+                        core::arch::wasm32::f32x4_mul(ve1y, hy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(ve1z, hz),
+                );
+                let sign_bits: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_and(det, core::arch::wasm32::u32x4_splat(0x8000_0000));
+                let ad: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_abs(det);
+                let sx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    ox,
+                    core::arch::wasm32::v128_load(v0x.as_ptr().cast()),
+                );
+                let sy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    oy,
+                    core::arch::wasm32::v128_load(v0y.as_ptr().cast()),
+                );
+                let sz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    oz,
+                    core::arch::wasm32::v128_load(v0z.as_ptr().cast()),
+                );
+                let u_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(sx, hx),
+                        core::arch::wasm32::f32x4_mul(sy, hy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(sz, hz),
+                );
+                let su: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(u_raw, sign_bits);
+                let qx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sy, ve1z),
+                    core::arch::wasm32::f32x4_mul(sz, ve1y),
+                );
+                let qy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sz, ve1x),
+                    core::arch::wasm32::f32x4_mul(sx, ve1z),
+                );
+                let qz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_sub(
+                    core::arch::wasm32::f32x4_mul(sx, ve1y),
+                    core::arch::wasm32::f32x4_mul(sy, ve1x),
+                );
+                let v_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(dx, qx),
+                        core::arch::wasm32::f32x4_mul(dy, qy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(dz, qz),
+                );
+                let sv: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(v_raw, sign_bits);
+                let t_raw: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_add(
+                        core::arch::wasm32::f32x4_mul(ve2x, qx),
+                        core::arch::wasm32::f32x4_mul(ve2y, qy),
+                    ),
+                    core::arch::wasm32::f32x4_mul(ve2z, qz),
+                );
+                let st: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(t_raw, sign_bits);
+                let zero: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(0.0);
+                let m0: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_gt(ad, core::arch::wasm32::f32x4_splat(1e-6));
+                let m1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_ge(su, zero);
+                let m2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_ge(sv, zero);
+                let m3: core::arch::wasm32::v128 =
+                    core::arch::wasm32::f32x4_le(core::arch::wasm32::f32x4_add(su, sv), ad);
+                let m4: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_gt(
+                    st,
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_min), ad),
+                );
+                let m5: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_lt(
+                    st,
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(cur_max), ad),
+                );
+                let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
+                    core::arch::wasm32::v128_and(
+                        core::arch::wasm32::v128_and(m0, m1),
+                        core::arch::wasm32::v128_and(m2, m3),
+                    ),
+                    core::arch::wasm32::v128_and(m4, m5),
+                );
+                let hmask: u32 = core::arch::wasm32::i32x4_bitmask(hit_v) as u32;
+                if hmask != 0 {
+                    core::arch::wasm32::v128_store(ad_arr.as_mut_ptr().cast(), ad);
+                    core::arch::wasm32::v128_store(st_arr.as_mut_ptr().cast(), st);
+                }
+                hmask
+            };
+            let mut rem: u32 = mask;
+            while rem != 0 {
+                let i: usize = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let t: f32 = st_arr[i] / ad_arr[i];
+                if t < *best_t {
+                    *best_t = t;
+                    *best_idx = tri_indices[i] as usize;
+                }
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let ox: f32 = orig[0];
             let oy: f32 = orig[1];
@@ -1376,7 +1867,87 @@ impl Bvh4Node {
             };
             (t_out, (mask as u32) & valid_mask)
         }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            let mut t_out: [f32; 4] = [f32::INFINITY; 4];
+            // SAFETY: `wasm32` `simd128` is enabled at compile time and `Bvh4Node` is 64-byte aligned.
+            let mask: u32 = unsafe {
+                let ix: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(inv[0]);
+                let iy: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(inv[1]);
+                let iz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(inv[2]);
+                let nx: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(neg_orig_inv[0]);
+                let ny: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(neg_orig_inv[1]);
+                let nz: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(neg_orig_inv[2]);
+                let tx1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(
+                        core::arch::wasm32::v128_load(min_x.as_ptr().cast()),
+                        ix,
+                    ),
+                    nx,
+                );
+                let tx2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(
+                        core::arch::wasm32::v128_load(max_x.as_ptr().cast()),
+                        ix,
+                    ),
+                    nx,
+                );
+                let mut vmin: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmax(
+                    core::arch::wasm32::f32x4_splat(t_min),
+                    core::arch::wasm32::f32x4_pmin(tx1, tx2),
+                );
+                let mut vmax: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmin(
+                    core::arch::wasm32::f32x4_splat(t_max),
+                    core::arch::wasm32::f32x4_pmax(tx1, tx2),
+                );
+                let ty1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(
+                        core::arch::wasm32::v128_load(min_y.as_ptr().cast()),
+                        iy,
+                    ),
+                    ny,
+                );
+                let ty2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(
+                        core::arch::wasm32::v128_load(max_y.as_ptr().cast()),
+                        iy,
+                    ),
+                    ny,
+                );
+                vmin =
+                    core::arch::wasm32::f32x4_pmax(vmin, core::arch::wasm32::f32x4_pmin(ty1, ty2));
+                vmax =
+                    core::arch::wasm32::f32x4_pmin(vmax, core::arch::wasm32::f32x4_pmax(ty1, ty2));
+                let tz1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(
+                        core::arch::wasm32::v128_load(min_z.as_ptr().cast()),
+                        iz,
+                    ),
+                    nz,
+                );
+                let tz2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(
+                        core::arch::wasm32::v128_load(max_z.as_ptr().cast()),
+                        iz,
+                    ),
+                    nz,
+                );
+                vmin =
+                    core::arch::wasm32::f32x4_pmax(vmin, core::arch::wasm32::f32x4_pmin(tz1, tz2));
+                vmax =
+                    core::arch::wasm32::f32x4_pmin(vmax, core::arch::wasm32::f32x4_pmax(tz1, tz2));
+                core::arch::wasm32::v128_store(t_out.as_mut_ptr().cast(), vmin);
+                let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
+                    core::arch::wasm32::f32x4_ge(vmax, vmin),
+                    core::arch::wasm32::f32x4_ge(vmax, core::arch::wasm32::f32x4_splat(0.0)),
+                );
+                core::arch::wasm32::i32x4_bitmask(hit_v) as u32
+            };
+            (t_out, mask & valid_mask)
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let mut t_out: [f32; 4] = [f32::INFINITY; 4];
             let mut mask: u32 = 0;
@@ -1550,7 +2121,72 @@ impl Bvh4Node {
                 core::arch::x86_64::_mm_movemask_ps(hit_v) as u8
             }
         }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            // SAFETY: `wasm32` `simd128` is enabled at compile time and all slices are valid 16-byte stack arrays.
+            unsafe {
+                let ix: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.ix.as_ptr().cast());
+                let iy: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.iy.as_ptr().cast());
+                let iz: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.iz.as_ptr().cast());
+                let nx: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(neg_oi[0].as_ptr().cast());
+                let ny: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(neg_oi[1].as_ptr().cast());
+                let nz: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(neg_oi[2].as_ptr().cast());
+                let tx1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(bx0), ix),
+                    nx,
+                );
+                let tx2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(bx1), ix),
+                    nx,
+                );
+                let mut vmin: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmax(
+                    core::arch::wasm32::f32x4_splat(t_min),
+                    core::arch::wasm32::f32x4_pmin(tx1, tx2),
+                );
+                let mut vmax: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmin(
+                    core::arch::wasm32::v128_load(t_max_4.as_ptr().cast()),
+                    core::arch::wasm32::f32x4_pmax(tx1, tx2),
+                );
+                let ty1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(by0), iy),
+                    ny,
+                );
+                let ty2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(by1), iy),
+                    ny,
+                );
+                vmin =
+                    core::arch::wasm32::f32x4_pmax(vmin, core::arch::wasm32::f32x4_pmin(ty1, ty2));
+                vmax =
+                    core::arch::wasm32::f32x4_pmin(vmax, core::arch::wasm32::f32x4_pmax(ty1, ty2));
+                let tz1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(bz0), iz),
+                    nz,
+                );
+                let tz2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(bz1), iz),
+                    nz,
+                );
+                vmin =
+                    core::arch::wasm32::f32x4_pmax(vmin, core::arch::wasm32::f32x4_pmin(tz1, tz2));
+                vmax =
+                    core::arch::wasm32::f32x4_pmin(vmax, core::arch::wasm32::f32x4_pmax(tz1, tz2));
+                let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
+                    core::arch::wasm32::f32x4_ge(vmax, vmin),
+                    core::arch::wasm32::f32x4_ge(vmax, core::arch::wasm32::f32x4_splat(0.0)),
+                );
+                core::arch::wasm32::i32x4_bitmask(hit_v) as u8
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let mut mask: u8 = 0;
             for r in 0..4 {
@@ -1793,7 +2429,85 @@ impl Bvh4Node {
                 (mask, min_t)
             }
         }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            // SAFETY: `wasm32` `simd128` is enabled at compile time and all slices are valid 16-byte stack arrays.
+            unsafe {
+                let ix: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.ix.as_ptr().cast());
+                let iy: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.iy.as_ptr().cast());
+                let iz: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(pkt.iz.as_ptr().cast());
+                let nx: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(neg_oi[0].as_ptr().cast());
+                let ny: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(neg_oi[1].as_ptr().cast());
+                let nz: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_load(neg_oi[2].as_ptr().cast());
+                let tx1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(bx0), ix),
+                    nx,
+                );
+                let tx2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(bx1), ix),
+                    nx,
+                );
+                let mut vmin: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmax(
+                    core::arch::wasm32::f32x4_splat(t_min),
+                    core::arch::wasm32::f32x4_pmin(tx1, tx2),
+                );
+                let mut vmax: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmin(
+                    core::arch::wasm32::v128_load(t_max_4.as_ptr().cast()),
+                    core::arch::wasm32::f32x4_pmax(tx1, tx2),
+                );
+                let ty1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(by0), iy),
+                    ny,
+                );
+                let ty2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(by1), iy),
+                    ny,
+                );
+                vmin =
+                    core::arch::wasm32::f32x4_pmax(vmin, core::arch::wasm32::f32x4_pmin(ty1, ty2));
+                vmax =
+                    core::arch::wasm32::f32x4_pmin(vmax, core::arch::wasm32::f32x4_pmax(ty1, ty2));
+                let tz1: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(bz0), iz),
+                    nz,
+                );
+                let tz2: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
+                    core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(bz1), iz),
+                    nz,
+                );
+                vmin =
+                    core::arch::wasm32::f32x4_pmax(vmin, core::arch::wasm32::f32x4_pmin(tz1, tz2));
+                vmax =
+                    core::arch::wasm32::f32x4_pmin(vmax, core::arch::wasm32::f32x4_pmax(tz1, tz2));
+                let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
+                    core::arch::wasm32::f32x4_ge(vmax, vmin),
+                    core::arch::wasm32::f32x4_ge(vmax, core::arch::wasm32::f32x4_splat(0.0)),
+                );
+                let mask: u8 = core::arch::wasm32::i32x4_bitmask(hit_v) as u8;
+                if mask == 0 {
+                    return (0, f32::INFINITY);
+                }
+                let masked_t: core::arch::wasm32::v128 = core::arch::wasm32::v128_bitselect(
+                    vmin,
+                    core::arch::wasm32::f32x4_splat(f32::INFINITY),
+                    hit_v,
+                );
+                let t0: f32 = core::arch::wasm32::f32x4_extract_lane::<0>(masked_t);
+                let t1: f32 = core::arch::wasm32::f32x4_extract_lane::<1>(masked_t);
+                let t2: f32 = core::arch::wasm32::f32x4_extract_lane::<2>(masked_t);
+                let t3: f32 = core::arch::wasm32::f32x4_extract_lane::<3>(masked_t);
+                (mask, t0.min(t1).min(t2.min(t3)))
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let mut mask: u8 = 0;
             let mut min_t: f32 = f32::INFINITY;

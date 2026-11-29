@@ -16,6 +16,7 @@ mod overlays;
 mod overview;
 mod reactive;
 mod render;
+mod settings;
 mod shell;
 mod stress;
 mod system;
@@ -26,7 +27,7 @@ mod window;
 pub use {
     automation::*, charts::*, controls::*, data::*, display::*, dynamic::*, forms::*, game::*,
     game3d::*, lab::*, markdown::*, media::*, mermaid::*, overlays::*, overview::*, reactive::*,
-    render::*, shell::*, stress::*, system::*, themes::*, water::*, window::*,
+    render::*, settings::*, shell::*, stress::*, system::*, themes::*, water::*, window::*,
 };
 
 pub(crate) use common::*;

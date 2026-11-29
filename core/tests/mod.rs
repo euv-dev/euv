@@ -10,6 +10,7 @@ mod platform_bridge;
 mod reactive;
 mod reactive_coherency;
 mod render;
+mod scroll_chain;
 mod system;
 mod terminal;
 mod window_platform;

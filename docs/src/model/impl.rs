@@ -267,6 +267,9 @@ impl DocSite {
                         | DocBlock::HorizontalRule => {}
                     }
                 }
+                if excerpt.is_empty() && !page.get_markdown_body().trim().is_empty() {
+                    excerpt.push_str(page.get_markdown_body().trim());
+                }
                 let trimmed: String = excerpt.chars().take(360).collect();
                 SearchIndexEntry::new(
                     page.get_route().clone(),
@@ -291,6 +294,42 @@ impl DocPage {
     /// - `String` - Raw Markdown body text without frontmatter.
     pub(crate) fn set_markdown_body(&mut self, body: String) {
         self.markdown_body = body;
+    }
+
+    /// Returns a mutable reference to the raw Markdown body string for bundle packing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable documentation page reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut String` - Mutable Markdown body reference.
+    pub(crate) fn get_mut_markdown_body(&mut self) -> &mut String {
+        &mut self.markdown_body
+    }
+
+    /// Replaces the structured fallback content blocks for this page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable documentation page reference.
+    /// - `Vec<DocBlock>` - Structured content blocks.
+    pub(crate) fn set_blocks(&mut self, blocks: Vec<DocBlock>) {
+        self.blocks = blocks;
+    }
+
+    /// Returns a mutable reference to the structured content blocks vector for bundle packing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable documentation page reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Vec<DocBlock>` - Mutable blocks vector reference.
+    pub(crate) fn get_mut_blocks(&mut self) -> &mut Vec<DocBlock> {
+        &mut self.blocks
     }
 
     /// Stores optional last-updated frontmatter stamp.
@@ -438,6 +477,14 @@ impl DocPage {
         if self.get_title().to_ascii_lowercase().contains(needle)
             || self.get_route().to_ascii_lowercase().contains(needle)
             || self.get_summary().to_ascii_lowercase().contains(needle)
+        {
+            return true;
+        }
+        if !self.get_markdown_body().is_empty()
+            && self
+                .get_markdown_body()
+                .to_ascii_lowercase()
+                .contains(needle)
         {
             return true;
         }

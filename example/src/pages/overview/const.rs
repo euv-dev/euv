@@ -39,5 +39,6 @@ pub(crate) const HIGHLIGHT_BODIES: [&str; 3] = [
     "17 Light & Dark color schemes sharing one canonical geometry, spacing and WCAG contrast-paired token contract.",
 ];
 pub(crate) const OVERVIEW_LOGO_SIZE: f32 = 56.0;
+pub(crate) const OVERVIEW_LOGO_MOBILE_SIZE: f32 = 44.0;
 pub(crate) const OVERVIEW_TAG_BADGE_SIZE: f32 = 34.0;
 pub(crate) const OVERVIEW_PILL_RADIUS: f32 = 999.0;

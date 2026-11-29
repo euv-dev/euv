@@ -38,10 +38,18 @@ pub(crate) fn render_pie_series(
     let inner_r: f32 = outer_r * pie.get_inner_radius_ratio().clamp(0.0, 0.85);
     let cx: f32 = plot.get_x() + plot.get_width() * pie.get_center_x_ratio();
     let cy: f32 = plot.get_y() + plot.get_height() * pie.get_center_y_ratio();
+    let center: Point = Point::new(cx, cy);
+    let has_popped: bool = slices
+        .iter()
+        .enumerate()
+        .any(|(i, sl): (usize, &EuvChartPieSlice)| {
+            sl.get_selected() || frame.selected_pie_slice == Some(i)
+        });
     let pad_rad: f32 = pie.get_pad_angle_deg().to_radians() * 0.5;
     let mut cursor_rad: f32 = -pie.get_start_angle_deg().to_radians();
     let label_col: Color = frame.tokens.get_palette().get_foreground();
     let line_col: Color = frame.tokens.get_palette().get_muted_foreground();
+    let card_bg: Color = frame.tokens.get_palette().get_card();
     let count_f: f32 = slices.len() as f32;
     let pal_len: usize = frame.palette.len().max(1);
     for (idx, sl) in slices.iter().enumerate() {
@@ -70,7 +78,8 @@ pub(crate) fn render_pie_series(
         };
         let sc: Point = Point::new(cx + pop * mid.cos(), cy + pop * mid.sin());
         let col: Color = sl.color_opt().unwrap_or(frame.palette[idx % pal_len]);
-        draw_annular_sector(dl, sc, inner_r, slice_outer_r, a0, a1, col);
+        let draw_r0: f32 = if is_popped { inner_r } else { 0.0 };
+        draw_annular_sector(dl, sc, draw_r0, slice_outer_r, a0, a1, col);
         let mid_r: f32 = (inner_r + slice_outer_r) * 0.5;
         let anchor: Point = Point::new(
             sc.get_x() + mid_r * mid.cos(),
@@ -134,6 +143,14 @@ pub(crate) fn render_pie_series(
             );
         }
     }
+    if inner_r >= 1.5 {
+        let hole_r: f32 = if has_popped {
+            (inner_r - 0.5).max(1.0)
+        } else {
+            inner_r
+        };
+        draw_exact_circle(dl, center, hole_r, card_bg, Border::default());
+    }
 }
 
 /// Renders a multivariate `Radar` web (polygon or circular rings) and all visible `Radar` series polygons.
@@ -174,14 +191,12 @@ pub(crate) fn render_radar_system(
     for r_i in 1..=rings {
         let rr: f32 = radius * ((r_i as f32) / (rings as f32));
         if radar.get_shape() == EuvChartRadarShape::Circle {
-            draw_arc_stroke(
+            draw_exact_circle(
                 dl,
                 Point::new(cx, cy),
                 rr,
-                0.0,
-                TAU,
-                web_col.multiply_alpha(0.65),
-                1.0,
+                COLOR_TRANSPARENT,
+                Border::new(1.0, web_col.multiply_alpha(0.65)),
             );
         } else {
             let mut ring_pts: Vec<Point> = Vec::with_capacity(n);
@@ -192,7 +207,7 @@ pub(crate) fn render_radar_system(
             draw_polygon_stroke(dl, &ring_pts, web_col.multiply_alpha(0.65), 1.0);
         }
     }
-    for (k, ind) in inds.iter().enumerate() {
+    for (k, _ind) in inds.iter().enumerate() {
         let ang: f32 = -FRAC_PI_2 + TAU * ((k as f32) / (n as f32));
         let tip: Point = Point::new(cx + radius * ang.cos(), cy + radius * ang.sin());
         dl.push(DrawCommand::Line {
@@ -201,29 +216,6 @@ pub(crate) fn render_radar_system(
             color: web_col.multiply_alpha(0.55),
             width: 1.0,
         });
-        let lx: f32 = cx + (radius + 16.0) * ang.cos();
-        let ly: f32 = cy + (radius + 14.0) * ang.sin();
-        let align: TextAlign = if ang.cos() > 0.25 {
-            TextAlign::Left
-        } else if ang.cos() < -0.25 {
-            TextAlign::Right
-        } else {
-            TextAlign::Center
-        };
-        let box_x: f32 = match align {
-            TextAlign::Left => lx - 4.0,
-            TextAlign::Right => lx - 66.0,
-            TextAlign::Center => lx - 35.0,
-        };
-        draw_label(
-            dl,
-            Rect::new(box_x, ly - 6.0, 70.0, 12.0),
-            ind.get_name().clone(),
-            9.5,
-            FontWeight::Medium,
-            align,
-            label_col,
-        );
     }
     let pal_len: usize = frame.palette.len().max(1);
     let mut item_color_cursor: usize = 0;
@@ -273,6 +265,32 @@ pub(crate) fn render_radar_system(
                 }
             }
         }
+    }
+    for (k, ind) in inds.iter().enumerate() {
+        let ang: f32 = -FRAC_PI_2 + TAU * ((k as f32) / (n as f32));
+        let lx: f32 = cx + (radius + 16.0) * ang.cos();
+        let ly: f32 = cy + (radius + 14.0) * ang.sin();
+        let align: TextAlign = if ang.cos() > 0.25 {
+            TextAlign::Left
+        } else if ang.cos() < -0.25 {
+            TextAlign::Right
+        } else {
+            TextAlign::Center
+        };
+        let box_x: f32 = match align {
+            TextAlign::Left => lx - 4.0,
+            TextAlign::Right => lx - 66.0,
+            TextAlign::Center => lx - 35.0,
+        };
+        draw_label(
+            dl,
+            Rect::new(box_x, ly - 6.0, 70.0, 12.0),
+            ind.get_name().clone(),
+            9.5,
+            FontWeight::Medium,
+            align,
+            label_col,
+        );
     }
 }
 
@@ -361,24 +379,6 @@ pub(crate) fn render_polar_system(
             color: p.get_border().multiply_alpha(0.45),
             width: 1.0,
         });
-        let lbl: String = cats
-            .get(k)
-            .cloned()
-            .unwrap_or_else(|| format!("{}°", (k * 360) / spoke_cnt));
-        draw_label(
-            dl,
-            Rect::new(
-                cx + (max_r + 14.0) * ang.cos() - 22.0,
-                cy + (max_r + 14.0) * ang.sin() - 6.0,
-                44.0,
-                12.0,
-            ),
-            lbl,
-            9.0,
-            FontWeight::Normal,
-            TextAlign::Center,
-            p.get_muted_foreground(),
-        );
     }
     let halo: Color = p.get_card();
     let pal_len: usize = frame.palette.len().max(1);
@@ -486,6 +486,27 @@ pub(crate) fn render_polar_system(
             }
             _ => {}
         }
+    }
+    for k in 0..spoke_cnt {
+        let ang: f32 = -FRAC_PI_2 + TAU * ((k as f32) / (spoke_cnt as f32));
+        let lbl: String = cats
+            .get(k)
+            .cloned()
+            .unwrap_or_else(|| format!("{}°", (k * 360) / spoke_cnt));
+        draw_label(
+            dl,
+            Rect::new(
+                cx + (max_r + 14.0) * ang.cos() - 22.0,
+                cy + (max_r + 14.0) * ang.sin() - 6.0,
+                44.0,
+                12.0,
+            ),
+            lbl,
+            9.0,
+            FontWeight::Normal,
+            TextAlign::Center,
+            p.get_muted_foreground(),
+        );
     }
 }
 
@@ -605,16 +626,8 @@ pub(crate) fn render_gauge_series(
             p2: base_r,
             color: p.get_foreground(),
         });
-        dl.push(DrawCommand::Circle {
-            center,
-            radius: 6.0,
-            color: p.get_foreground(),
-        });
-        dl.push(DrawCommand::Circle {
-            center,
-            radius: 2.6,
-            color: p.get_card(),
-        });
+        draw_exact_circle(dl, center, 6.0, p.get_foreground(), Border::default());
+        draw_exact_circle(dl, center, 2.6, p.get_card(), Border::default());
     }
     let readout: String = format!(
         "{}{}",
@@ -698,8 +711,9 @@ pub(crate) fn render_sunburst_series(
     .max(24.0);
     let inner_r: f32 = max_r * sun.get_inner_radius_ratio().clamp(0.0, 0.45);
     let ring_step: f32 = (max_r - inner_r) / (max_depth as f32);
+    let center: Point = Point::new(cx, cy);
     let mut walk: SunburstWalk<'_> = SunburstWalk {
-        center: Point::new(cx, cy),
+        center,
         inner_r,
         ring_step,
         pad_rad: sun.get_pad_angle_deg().to_radians() * 0.5,
@@ -716,6 +730,15 @@ pub(crate) fn render_sunburst_series(
         let col: Color = node.color_opt().unwrap_or(frame.palette[r_i % pal_len]);
         render_sunburst_branch(dl, &mut walk, node, (0, cursor, cursor + sweep), col);
         cursor += sweep;
+    }
+    if inner_r >= 1.5 {
+        draw_exact_circle(
+            dl,
+            center,
+            inner_r + 0.5,
+            frame.tokens.get_palette().get_card(),
+            Border::default(),
+        );
     }
 }
 

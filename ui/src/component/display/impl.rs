@@ -105,6 +105,22 @@ impl EuvBadge {
 
 /// Fluent selection builder for `EuvAlert`.
 impl EuvAlert {
+    /// Sets the interactive text selection and copy mode for the alert (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source alert.
+    /// - `TextSelectMode` - Selection mode applied to the alert subtree.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated alert.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
     /// Controls whether the alert heading and description text are selectable.
     ///
     /// # Arguments
@@ -116,9 +132,13 @@ impl EuvAlert {
     ///
     /// - `Self` - Updated alert.
     #[must_use]
-    pub fn selectable(mut self, enabled: bool) -> Self {
-        self.set_selectable(enabled);
-        self
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
     }
 }
 
@@ -140,7 +160,6 @@ impl EuvAlert {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
-        let is_selectable: bool = self.get_selectable();
         let (accent, _): (Color, Color) = self.get_tone().colors(p);
         let muted_surface: SurfaceColors = p.surface(SurfaceRole::Muted);
         let border_col: Color = match self.get_tone() {
@@ -148,9 +167,15 @@ impl EuvAlert {
             _ => accent.with_alpha(152),
         };
         let Self {
-            title, description, ..
+            title,
+            description,
+            text_select,
+            ..
         } = self;
-        let mut col_st: Style = Style::default().selectable(is_selectable);
+        let mut col_st: Style = Style::default();
+        if let Some(mode) = *text_select {
+            col_st = col_st.text_select(mode);
+        }
         col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
@@ -1059,6 +1084,42 @@ impl EuvVirtualListHandle {
 
 /// Internal table grid and fullscreen modal builders for `EuvTable`.
 impl EuvTable {
+    /// Sets the interactive text selection and copy mode for table cells (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source table.
+    /// - `TextSelectMode` - Selection mode applied to the table grid.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated table.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        self.set_text_select(Some(mode));
+        self
+    }
+
+    /// Controls whether table cell text is selectable.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source table.
+    /// - `bool` - `true` to enable text selection across table cells.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated table.
+    #[must_use]
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
+    }
+
     /// Builds the dynamically sized unclipped table grid node tree directly inside `tree`.
     ///
     /// # Arguments
@@ -1067,7 +1128,7 @@ impl EuvTable {
     /// - `&[String]` - Ordered column header labels.
     /// - `&[Vec<String>]` - Matrix of row cell strings.
     /// - `&[f32]` - Precomputed per-column natural widths in logical pixels.
-    /// - `f32` - Total natural width across all columns in logical pixels.
+    /// - `(f32, Option<TextSelectMode>)` - Total natural width and optional text selection mode.
     /// - `ThemeTokens` - Active design tokens.
     ///
     /// # Returns
@@ -1078,15 +1139,19 @@ impl EuvTable {
         headers: &[String],
         rows: &[Vec<String>],
         col_widths: &[f32],
-        total_w: f32,
+        grid_opts: (f32, Option<TextSelectMode>),
         tokens: ThemeTokens,
     ) -> NodeId {
+        let (total_w, text_select): (f32, Option<TextSelectMode>) = grid_opts;
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let col_count: usize = col_widths.len();
         let safe_total_w: f32 = total_w.max(1.0);
         let border_h: f32 = g.get_border_width().max(1.0);
         let mut inner_col_st: Style = Style::default();
+        if let Some(mode) = text_select {
+            inner_col_st = inner_col_st.text_select(mode);
+        }
         inner_col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
@@ -1200,8 +1265,7 @@ impl EuvTable {
     /// - `&[String]` - Ordered column header labels.
     /// - `&[Vec<String>]` - Matrix of row cell strings.
     /// - `&[f32]` - Precomputed per-column natural widths in logical pixels.
-    /// - `f32` - Total natural width across all columns in logical pixels.
-    /// - `Signal<bool>` - Reactive fullscreen open state signal.
+    /// - `(f32, Option<TextSelectMode>, Signal<bool>)` - Tuple of `(total_w, text_select, fs_open)`.
     ///
     /// # Returns
     ///
@@ -1212,9 +1276,10 @@ impl EuvTable {
         headers: &[String],
         rows: &[Vec<String>],
         col_widths: &[f32],
-        total_w: f32,
-        fs_open: Signal<bool>,
+        modal_opts: (f32, Option<TextSelectMode>, Signal<bool>),
     ) -> NodeId {
+        let (total_w, text_select, fs_open): (f32, Option<TextSelectMode>, Signal<bool>) =
+            modal_opts;
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -1227,7 +1292,14 @@ impl EuvTable {
         );
         let grid_node: NodeId = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                Self::mount_table_grid_in_tree(tree, headers, rows, col_widths, total_w, live_tok)
+                Self::mount_table_grid_in_tree(
+                    tree,
+                    headers,
+                    rows,
+                    col_widths,
+                    (total_w, text_select),
+                    live_tok,
+                )
             },
             NodeId::default(),
         );
@@ -1270,6 +1342,7 @@ impl EuvTable {
                         gap: SPACE_SM
                         background: live_p.get_muted()
                         overflow: Overflow::Hidden
+                        text_select: TextSelectMode::None
                     }
                     text {
                         style: {
@@ -1395,7 +1468,13 @@ impl EuvTable {
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
-        let Self { headers, rows, .. } = self;
+        let Self {
+            headers,
+            rows,
+            text_select,
+            ..
+        } = self;
+        let table_text_select: Option<TextSelectMode> = *text_select;
         let (col_widths, total_w): (Vec<f32>, f32) = compute_table_column_widths(
             headers,
             rows,
@@ -1429,7 +1508,7 @@ impl EuvTable {
                     .set_border(Border::new(g.get_border_width(), p.get_border()))
                     .set_radius(radius_md);
                 let root: NodeId = tree.create_view(root_st);
-                let mut toolbar_st: Style = Style::default().selectable(false);
+                let mut toolbar_st: Style = Style::default().text_select(TextSelectMode::None);
                 toolbar_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
@@ -1508,7 +1587,7 @@ impl EuvTable {
                     headers,
                     rows,
                     &col_widths,
-                    total_w,
+                    (total_w, table_text_select),
                     tokens,
                 );
                 tree.append_child(scroll_node, grid_node);
@@ -1587,8 +1666,7 @@ impl EuvTable {
                                         &headers_build,
                                         &rows_build,
                                         &widths_build,
-                                        total_w,
-                                        fs_open,
+                                        (total_w, table_text_select, fs_open),
                                     )
                                 });
                                 handle_ov.with_write(
@@ -1616,9 +1694,16 @@ impl EuvTable {
                                         }
                                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                         t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                        t.start_transition(NodeTransition::fade(
-                                            fs_portal, from_op, 1.0, 0.18, false,
-                                        ));
+                                        t.start_transition(
+                                            NodeTransition::fade(
+                                                fs_portal,
+                                                from_op,
+                                                1.0,
+                                                motion_duration(MOTION_STANDARD_SECS),
+                                                false,
+                                            )
+                                            .with_easing(MOTION_EASE_ENTER),
+                                        );
                                     },
                                     (),
                                 );
@@ -1641,9 +1726,16 @@ impl EuvTable {
                                                 .set_pointer_events(PointerEvents::None);
                                         }
                                         t.mark_dirty(fs_portal, DIRTY_PAINT);
-                                        t.start_transition(NodeTransition::fade(
-                                            fs_portal, cur_op, 0.0, 0.18, true,
-                                        ));
+                                        t.start_transition(
+                                            NodeTransition::fade(
+                                                fs_portal,
+                                                cur_op,
+                                                0.0,
+                                                motion_duration(MOTION_STANDARD_SECS),
+                                                true,
+                                            )
+                                            .with_easing(MOTION_EASE_EXIT),
+                                        );
                                     },
                                     (),
                                 );

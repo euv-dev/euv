@@ -10,6 +10,8 @@ pub(crate) enum ChartDragTarget {
     SliderRight,
     /// Dragging the `DataZoom::Slider` selection window body.
     SliderWindow,
+    /// Brush-selecting a new sub-range across a full-span `DataZoom::Slider`.
+    SliderBrush,
     /// Panning horizontally inside the plot area via `DataZoom::Inside`.
     InsidePan,
 }

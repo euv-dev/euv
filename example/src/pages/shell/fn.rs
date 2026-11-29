@@ -313,6 +313,7 @@ pub(crate) fn mount_native_app_shell(
     let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(SPACE_LG));
     let router_sync_in: EuvRouter = router.clone();
     let router_path_sig: Signal<String> = router.get_current_path();
+    let reduced_motion_sig: Signal<bool> = state_shell.get_reduced_motion();
     let sctx: Context = current_context();
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
@@ -322,6 +323,9 @@ pub(crate) fn mount_native_app_shell(
             }
             let _: bool =
                 breadcrumb_sig.set_if_changed(ShowcaseState::breadcrumb_for_route(&target));
+        });
+        let _: Effect = Effect::new(move || {
+            set_reduced_motion(reduced_motion_sig.get());
         });
         Effect::new(move || {
             let rp: String = router_path_sig.get();
@@ -362,8 +366,11 @@ pub(crate) fn mount_native_app_shell(
             mobile_header_actions: mobile_actions
             bottom_nav: bottom_nav
             swipe_routes: swipe_order
+            swipe_routes_enabled: state_shell.get_swipe_routing()
             show_fps: true
+            show_fps_signal: state_shell.get_show_fps_hud()
             auto_hide_chrome_on_scroll: true
+            auto_hide_chrome_signal: state_shell.get_auto_hide_chrome()
         }
     }
 }
@@ -425,7 +432,53 @@ pub(crate) fn showcase_swipe_order() -> Vec<String> {
     order
 }
 
-/// Mounts one uniform topbar action cluster (command palette, scheme cycle, Light/Dark toggle) whose square icon buttons share the shell control-line height and `radius_md`.
+/// Renders a crisp native vector gear icon into `dl` for the settings button.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Foreground stroke color.
+pub(crate) fn draw_gear_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let w: f32 = bounds.get_width().max(8.0);
+    let h: f32 = bounds.get_height().max(8.0);
+    let side: f32 = w.min(h);
+    let cx: f32 = bounds.get_x() + w * 0.5;
+    let cy: f32 = bounds.get_y() + h * 0.5;
+    let sw: f32 = (side * 0.11).clamp(1.2, 1.8);
+    let tooth_r: f32 = side * 0.44;
+    let inner_r: f32 = side * 0.28;
+    let hole_r: f32 = side * 0.14;
+    let angles: [f32; 4] = [
+        0.0,
+        core::f32::consts::FRAC_PI_4,
+        core::f32::consts::FRAC_PI_2,
+        3.0 * core::f32::consts::FRAC_PI_4,
+    ];
+    for &ang in angles.iter() {
+        let (cos_a, sin_a): (f32, f32) = (ang.cos(), ang.sin());
+        dl.push(DrawCommand::Line {
+            from: Point::new(cx - tooth_r * cos_a, cy - tooth_r * sin_a),
+            to: Point::new(cx + tooth_r * cos_a, cy + tooth_r * sin_a),
+            color,
+            width: sw * 1.5,
+        });
+    }
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(cx - inner_r, cy - inner_r, inner_r * 2.0, inner_r * 2.0),
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(RADIUS_PILL),
+        border: Border::new(sw * 1.2, color),
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0),
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(RADIUS_PILL),
+        border: Border::new(sw, color),
+    });
+}
+
+/// Mounts one uniform topbar action cluster (command palette, Light/Dark toggle, Settings gear) whose square icon buttons share the shell control-line height and `radius_md`.
 ///
 /// # Arguments
 ///
@@ -437,8 +490,8 @@ pub(crate) fn showcase_swipe_order() -> Vec<String> {
 /// - `NodeId` - Mounted action row handle.
 pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let cmd_open: Signal<bool> = state.get_cmd_palette_open();
-    let st_scheme: ShowcaseState = state.clone();
     let st_mode: ShowcaseState = state.clone();
+    let route_sig: Signal<String> = state.get_route();
     let icon_btn_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
@@ -459,10 +512,6 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
         draw_euv_icon(EuvIconName::Search, bounds, dl, live_p.get_foreground());
     };
-    let paint_scheme = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_euv_icon(EuvIconName::Palette, bounds, dl, live_p.get_primary());
-    };
     let paint_mode = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let glyph: EuvIconName = match live_tok.get_mode() {
@@ -471,14 +520,18 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
         };
         draw_euv_icon(glyph, bounds, dl, live_tok.get_palette().get_foreground());
     };
+    let paint_settings = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_gear_icon(bounds, dl, live_p.get_foreground());
+    };
     let on_open_cmd = move |_: &UiEvent| {
         let _: bool = cmd_open.set_if_changed(true);
     };
-    let on_cycle_scheme = move |_: &UiEvent| {
-        st_scheme.next_scheme();
-    };
     let on_toggle_mode = move |_: &UiEvent| {
         st_mode.toggle_theme_mode();
+    };
+    let on_open_settings = move |_: &UiEvent| {
+        let _: bool = route_sig.set_if_changed(ROUTE_SETTINGS.to_string());
     };
     view! {
         row {
@@ -502,19 +555,6 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
             row {
                 bind_style: icon_btn_style
                 role: A11yRole::Button
-                a11y_label: BTN_SCHEME_A11Y.to_string()
-                on_click: on_cycle_scheme
-                canvas {
-                    style: {
-                        width: Length::Px(TOPBAR_ICON_SIZE)
-                        height: Length::Px(TOPBAR_ICON_SIZE)
-                    }
-                    painter: paint_scheme
-                }
-            }
-            row {
-                bind_style: icon_btn_style
-                role: A11yRole::Button
                 a11y_label: BTN_MODE_A11Y.to_string()
                 on_click: on_toggle_mode
                 canvas {
@@ -523,6 +563,19 @@ pub(crate) fn mount_topbar_actions(state: &ShowcaseState, tokens: ThemeTokens) -
                         height: Length::Px(TOPBAR_ICON_SIZE)
                     }
                     painter: paint_mode
+                }
+            }
+            row {
+                bind_style: icon_btn_style
+                role: A11yRole::Button
+                a11y_label: BTN_SETTINGS_A11Y.to_string()
+                on_click: on_open_settings
+                canvas {
+                    style: {
+                        width: Length::Px(TOPBAR_ICON_SIZE)
+                        height: Length::Px(TOPBAR_ICON_SIZE)
+                    }
+                    painter: paint_settings
                 }
             }
         }

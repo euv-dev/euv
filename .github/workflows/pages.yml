@@ -125,6 +125,7 @@ jobs:
       - name: Build release WebAssembly showcase bundle
         env:
           EXPECTED_VERSION: ${{ steps.versions.outputs.workspace }}
+          RUSTFLAGS: -C target-feature=+simd128
         run: |
           set -euo pipefail
           bash scripts/build/build-web.sh

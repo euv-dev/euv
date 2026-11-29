@@ -57,7 +57,7 @@ cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 
 [package]
 name = "euv-ios-host"
-version = "0.47.0"
+version = "0.47.1"
 edition = "2024"
 
 [lib]
@@ -618,6 +618,7 @@ cat > "${BUILD_DIR}/main.m" <<'EOF'
 - (void)ensureLiveSession;
 - (void)shutdownSession;
 - (void)syncSafeArea;
+- (void)syncThemeTrait;
 - (void)syncViewportScaleAndBounds;
 - (void)presentFrameWithDt:(float)dt force:(BOOL)force;
 @end
@@ -657,6 +658,12 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
             } else if (gEuvActiveCanvasView) {
                 gEuvActiveCanvasView.immersiveFullscreen = enableFs;
                 [gEuvActiveCanvasView syncSafeArea];
+            }
+        } else if ([k isEqualToString:@"open_url"]) {
+            NSURL *targetUrl = [NSURL URLWithString:a1];
+            NSString *scheme = targetUrl.scheme.lowercaseString;
+            if (targetUrl && ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
+                [[UIApplication sharedApplication] openURL:targetUrl options:@{} completionHandler:nil];
             }
         } else if ([k isEqualToString:@"clipboard"]) {
             if (a2.length > 0) {
@@ -1528,7 +1535,10 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
             if (vc.canvasView.handle) {
                 [vc.canvasView setDisplayLinkPaused:NO];
                 euv_ios_system_lifecycle(vc.canvasView.handle, 1);
+                euv_ios_system_lifecycle(vc.canvasView.handle, 3);
+                [vc.canvasView syncViewportScaleAndBounds];
                 [vc.canvasView syncSafeArea];
+                [vc.canvasView syncThemeTrait];
             }
         }
     }
@@ -1584,6 +1594,7 @@ extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_
     if (self.window && [self.window.rootViewController isKindOfClass:[EuvViewController class]]) {
         EuvViewController *vc = (EuvViewController *)self.window.rootViewController;
         if (vc.canvasView && vc.canvasView.handle) {
+            euv_ios_touch_cancel(vc.canvasView.handle, 0);
             [vc.canvasView stopDeviceMotionUpdates];
             [vc.canvasView setDisplayLinkPaused:YES];
             euv_ios_system_lifecycle(vc.canvasView.handle, 5);
@@ -1669,7 +1680,7 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Euv Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.47.0</string>
+    <key>CFBundleShortVersionString</key><string>0.47.1</string>
     <key>CFBundleVersion</key><string>8</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>LSRequiresIPhoneOS</key><true/>

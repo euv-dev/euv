@@ -4,4 +4,6 @@ use super::*;
 thread_local! {
     pub(crate) static WEB_DOCS_RUNTIME: RefCell<Option<(App, DocsViewerState)>> =
         const { RefCell::new(None) };
+    pub(crate) static WEB_DOCS_SYNCING_FROM_HISTORY: Cell<bool> = const { Cell::new(false) };
+    pub(crate) static WEB_DOCS_LISTENERS_ATTACHED: Cell<bool> = const { Cell::new(false) };
 }

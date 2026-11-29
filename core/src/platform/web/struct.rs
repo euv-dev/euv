@@ -1,5 +1,15 @@
 use super::*;
 
+/// Compiled WebGL2 fullscreen blit pipeline handles returned by `web_init_gl2_blit_pipeline`.
+pub(crate) struct WebGl2BlitPipeline {
+    /// Compiled fullscreen blit `WebGlProgram`.
+    pub(crate) program: WebGlProgram,
+    /// Resident WebGL2 texture object.
+    pub(crate) texture: Option<JsValue>,
+    /// Optional `u_view` drawing-buffer size uniform location.
+    pub(crate) view_loc: Option<WebGlUniformLocation>,
+}
+
 /// Initialized DOM canvas surface bundle returned by `web_create_canvas`.
 pub(crate) struct WebCanvasSurface {
     /// Mounted `<canvas>` element.
@@ -14,6 +24,8 @@ pub(crate) struct WebCanvasSurface {
     pub(crate) gl2_program: Option<WebGlProgram>,
     /// Optional resident WebGL2 texture object.
     pub(crate) gl2_texture: Option<JsValue>,
+    /// Optional `u_view` drawing-buffer size uniform location of the blit program.
+    pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
     /// Optional last-resort `CanvasRenderingContext2d`.
     pub(crate) ctx2d: Option<CanvasRenderingContext2d>,
 }
@@ -52,6 +64,10 @@ pub struct WebWindowRecord {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) gl2_texture: Option<JsValue>,
+    /// `u_view` drawing-buffer size uniform location enabling 1:1 `texelFetch` presentation.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
     /// Allocated WebGL2 texture width in pixels.
     #[get(type(copy))]
     pub(crate) gl2_tex_width: u32,

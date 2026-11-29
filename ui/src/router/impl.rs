@@ -1521,8 +1521,9 @@ impl EuvRouterOutlet {
                 {
                     let frac: f32 =
                         (released.offset_x.abs() / released.width.max(1.0)).clamp(0.2, 1.0);
+                    let cancel_base: f32 = motion_duration(MOTION_STANDARD_SECS);
                     let cancel_dur: f32 =
-                        (ROUTE_DRAG_CANCEL_SECS * frac).clamp(0.10, ROUTE_DRAG_CANCEL_SECS);
+                        (cancel_base * frac).clamp(cancel_base.min(0.10), cancel_base);
                     let start_adj_x: f32 = released.offset_x + released.direction * released.width;
                     let end_adj_x: f32 = released.direction * released.width;
                     if let Ok(mut rel_slot) = released_drag_cell.try_borrow_mut() {
@@ -1540,7 +1541,7 @@ impl EuvRouterOutlet {
                                     cancel_dur,
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
@@ -1552,7 +1553,7 @@ impl EuvRouterOutlet {
                                     cancel_dur,
                                     true,
                                 )
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -1634,11 +1635,11 @@ impl EuvRouterOutlet {
                                                 tid,
                                                 1.0,
                                                 0.0,
-                                                DOUBLE_BACK_TOAST_FADE_SECS,
+                                                motion_duration(MOTION_STANDARD_SECS),
                                                 true,
                                             )
                                             .with_delay(DOUBLE_BACK_TOAST_HOLD_SECS)
-                                            .with_easing(Easing::EaseOutCubic),
+                                            .with_easing(MOTION_EASE_EXIT),
                                         );
                                     },
                                     (),
@@ -1832,8 +1833,9 @@ impl EuvRouterOutlet {
                                     let w_used: f32 = drag.width.max(cur_slide_w);
                                     let rem: f32 = (1.0 - (drag.offset_x.abs() / w_used.max(1.0)))
                                         .clamp(0.15, 1.0);
-                                    let dur: f32 = (ROUTE_COUPLED_SLIDE_SECS * rem)
-                                        .clamp(0.10, ROUTE_COUPLED_SLIDE_SECS);
+                                    let slide_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                                    let dur: f32 =
+                                        (slide_base * rem).clamp(slide_base.min(0.10), slide_base);
                                     (
                                         cur_slide_w,
                                         drag.offset_x,
@@ -1858,15 +1860,12 @@ impl EuvRouterOutlet {
                                             tree.mark_dirty(sw, DIRTY_LAYOUT | DIRTY_PAINT);
                                         }
                                     }
-                                    (
-                                        cur_slide_w,
-                                        0.0,
-                                        slide_dir * cur_slide_w,
-                                        ROUTE_COUPLED_SLIDE_SECS,
-                                    )
+                                    let slide_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                                    (cur_slide_w, 0.0, slide_dir * cur_slide_w, slide_base)
                                 }
                             } else {
-                                (0.0, 0.0, 0.0, ROUTE_COUPLED_SLIDE_SECS)
+                                let slide_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                                (0.0, 0.0, 0.0, slide_base)
                             };
                             let coupled_exit: NodeTransition = NodeTransition::slide_fade(
                                 prev_entry.wrapper,
@@ -1877,7 +1876,7 @@ impl EuvRouterOutlet {
                                 slide_dur,
                                 true,
                             )
-                            .with_easing(Easing::EaseOutCubic);
+                            .with_easing(MOTION_EASE_EXIT);
                             let leaving_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
                                 if prev_entry.retention == PageRetention::Freeze {
                                     let obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
@@ -1959,9 +1958,11 @@ impl EuvRouterOutlet {
                                     slide_dur,
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutCubic)
+                                .with_easing(MOTION_EASE_EXIT)
                             } else {
                                 NodeTransition::route_enter(hit.wrapper)
+                                    .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
+                                    .with_easing(MOTION_EASE_ENTER)
                             };
                             tree.start_transition(tr);
                             let entering_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
@@ -2047,8 +2048,9 @@ impl EuvRouterOutlet {
                             let w_used: f32 = drag.width.max(cur_slide_w);
                             let rem: f32 =
                                 (1.0 - (drag.offset_x.abs() / w_used.max(1.0))).clamp(0.15, 1.0);
-                            let dur: f32 = (ROUTE_COUPLED_SLIDE_SECS * rem)
-                                .clamp(0.10, ROUTE_COUPLED_SLIDE_SECS);
+                            let slide_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                            let dur: f32 =
+                                (slide_base * rem).clamp(slide_base.min(0.10), slide_base);
                             (
                                 cur_slide_w,
                                 drag.offset_x,
@@ -2074,15 +2076,12 @@ impl EuvRouterOutlet {
                                     (),
                                 );
                             }
-                            (
-                                cur_slide_w,
-                                0.0,
-                                slide_dir * cur_slide_w,
-                                ROUTE_COUPLED_SLIDE_SECS,
-                            )
+                            let slide_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                            (cur_slide_w, 0.0, slide_dir * cur_slide_w, slide_base)
                         }
                     } else {
-                        (0.0, 0.0, 0.0, ROUTE_COUPLED_SLIDE_SECS)
+                        let slide_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                        (0.0, 0.0, 0.0, slide_base)
                     };
                 if let Some(prev_entry) = leave_entry {
                     mount_env.ctx.emit_subtree_disappear(prev_entry.wrapper);
@@ -2095,7 +2094,7 @@ impl EuvRouterOutlet {
                         slide_dur,
                         true,
                     )
-                    .with_easing(Easing::EaseOutCubic);
+                    .with_easing(MOTION_EASE_EXIT);
                     match prev_entry.retention {
                         PageRetention::Destroy => {
                             if prev_entry.page_id != 0
@@ -2205,9 +2204,11 @@ impl EuvRouterOutlet {
                                         slide_dur,
                                         false,
                                     )
-                                    .with_easing(Easing::EaseOutCubic)
+                                    .with_easing(MOTION_EASE_EXIT)
                                 } else {
                                     NodeTransition::route_enter(hit.wrapper)
+                                        .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
+                                        .with_easing(MOTION_EASE_ENTER)
                                 };
                                 tree.start_transition(tr);
                                 if hit.has_lifecycle {
@@ -2301,9 +2302,11 @@ impl EuvRouterOutlet {
                                 slide_dur,
                                 false,
                             )
-                            .with_easing(Easing::EaseOutCubic)
+                            .with_easing(MOTION_EASE_EXIT)
                         } else {
                             NodeTransition::route_enter(wrapper)
+                                .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
+                                .with_easing(MOTION_EASE_ENTER)
                         };
                         scene.start_transition(tr);
                     }

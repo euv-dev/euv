@@ -1,6 +1,6 @@
 use super::*;
 
-/// Renders Cartesian grid split areas, split lines, baselines, ticks, and labels for X and Y axes.
+/// Renders background Cartesian grid split areas, split lines, and optional outer plot border (drawn BEFORE series).
 ///
 /// # Arguments
 ///
@@ -8,7 +8,7 @@ use super::*;
 /// - `Rect` - Active plot rectangle.
 /// - `&CartesianAxesBundle<'_>` - Configured axes and computed scales.
 /// - `ThemeTokens` - Active UI theme tokens.
-pub(crate) fn render_cartesian_axes(
+pub(crate) fn render_cartesian_grid_backdrop(
     dl: &mut DisplayList,
     plot: Rect,
     bundle: &CartesianAxesBundle<'_>,
@@ -17,20 +17,12 @@ pub(crate) fn render_cartesian_axes(
     let p: ThemePalette = tokens.get_palette();
     let grid_col: Color = p.get_border().multiply_alpha(0.55);
     let area_col: Color = p.get_muted().multiply_alpha(0.35);
-    let axis_col: Color = p.get_border();
-    let label_col: Color = p.get_muted_foreground();
     let x0: f32 = plot.get_x();
     let y0: f32 = plot.get_y();
     let x1: f32 = x0 + plot.get_width();
     let y1: f32 = y0 + plot.get_height();
     for (idx, (y_axis, y_scale)) in bundle.y_axes.iter().zip(bundle.y_scales.iter()).enumerate() {
-        let side: EuvChartPosition = y_axis.position_opt().unwrap_or(if idx == 0 {
-            EuvChartPosition::Left
-        } else {
-            EuvChartPosition::Right
-        });
         let ticks: &[f32] = y_scale.get_ticks().as_slice();
-        let labels: &[String] = y_scale.get_labels().as_slice();
         if idx == 0 && y_axis.get_show_split_area() && ticks.len() >= 2 {
             for t_i in 0..(ticks.len() - 1) {
                 if t_i % 2 == 1 {
@@ -47,22 +39,9 @@ pub(crate) fn render_cartesian_axes(
                 }
             }
         }
-        let axis_x: f32 = if side == EuvChartPosition::Right {
-            x1
-        } else {
-            x0
-        };
-        if y_axis.get_show_axis_line() {
-            dl.push(DrawCommand::Line {
-                from: Point::new(axis_x, y0),
-                to: Point::new(axis_x, y1),
-                color: axis_col,
-                width: 1.0,
-            });
-        }
-        for (t_i, &tv) in ticks.iter().enumerate() {
-            let py: f32 = y_scale.map_y(tv, plot);
-            if idx == 0 && y_axis.get_show_split_line() {
+        if idx == 0 && y_axis.get_show_split_line() {
+            for &tv in ticks.iter() {
+                let py: f32 = y_scale.map_y(tv, plot);
                 draw_dashed_line(
                     dl,
                     Point::new(x0, py),
@@ -73,55 +52,55 @@ pub(crate) fn render_cartesian_axes(
                     3.0,
                 );
             }
-            if y_axis.get_show_axis_tick() {
-                let tick_dx: f32 = if side == EuvChartPosition::Right {
-                    CARTESIAN_TICK_LEN
-                } else {
-                    -CARTESIAN_TICK_LEN
-                };
-                dl.push(DrawCommand::Line {
-                    from: Point::new(axis_x, py),
-                    to: Point::new(axis_x + tick_dx, py),
-                    color: axis_col,
-                    width: 1.0,
-                });
-            }
-            if y_axis.get_show_axis_label()
-                && let Some(lbl) = labels.get(t_i)
-            {
-                let (lx, align): (f32, TextAlign) = if side == EuvChartPosition::Right {
-                    (axis_x + 6.0, TextAlign::Left)
-                } else {
-                    ((axis_x - 46.0).max(2.0), TextAlign::Right)
-                };
-                draw_label(
+        }
+    }
+    for (idx, (x_axis, x_scale)) in bundle.x_axes.iter().zip(bundle.x_scales.iter()).enumerate() {
+        if idx == 0 && x_axis.get_show_split_line() {
+            for &tv in x_scale.get_ticks().iter() {
+                let px: f32 = x_scale.map_x(tv, plot);
+                draw_dashed_line(
                     dl,
-                    Rect::new(lx, py - 6.0, 40.0, 12.0),
-                    lbl.clone(),
-                    9.5,
-                    FontWeight::Normal,
-                    align,
-                    label_col,
+                    Point::new(px, y0),
+                    Point::new(px, y1),
+                    grid_col,
+                    1.0,
+                    3.0,
+                    3.0,
                 );
             }
         }
-        if !y_axis.get_name().is_empty() {
-            let (nx, align): (f32, TextAlign) = if side == EuvChartPosition::Right {
-                (x1 - 54.0, TextAlign::Right)
-            } else {
-                (x0, TextAlign::Left)
-            };
-            draw_label(
-                dl,
-                Rect::new(nx, (y0 - 15.0).max(2.0), 64.0, 12.0),
-                y_axis.get_name().clone(),
-                9.5,
-                FontWeight::SemiBold,
-                align,
-                label_col,
-            );
-        }
     }
+}
+
+/// Renders foreground Cartesian axis lines, ticks, tick labels, axis names, and surface-backed pinned Y-axis strips strictly AFTER all series geometry.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target draw command buffer.
+/// - `Rect` - Active plot rectangle.
+/// - `Rect` - Visible horizontal viewport in canvas coordinates used to pin Y-axis strips during scroll.
+/// - `&CartesianAxesBundle<'_>` - Configured axes and computed scales.
+/// - `ThemeTokens` - Active UI theme tokens.
+/// - `Color` - Resolved opaque chart card background color for pinned Y-axis backing plates.
+pub(crate) fn render_cartesian_axes_foreground(
+    dl: &mut DisplayList,
+    plot: Rect,
+    visible_viewport: Rect,
+    bundle: &CartesianAxesBundle<'_>,
+    tokens: ThemeTokens,
+    backing_bg: Color,
+) {
+    let p: ThemePalette = tokens.get_palette();
+    let axis_col: Color = p.get_border();
+    let label_col: Color = p.get_muted_foreground();
+    let x0: f32 = plot.get_x();
+    let y0: f32 = plot.get_y();
+    let x1: f32 = x0 + plot.get_width();
+    let y1: f32 = y0 + plot.get_height();
+    let vis_left_axis_x: f32 = (visible_viewport.get_x() + 48.0).clamp(x0, (x1 - 24.0).max(x0));
+    let vis_right_axis_x: f32 = (visible_viewport.right() - 46.0).clamp((x0 + 24.0).min(x1), x1);
+    let left_scrolled: bool = vis_left_axis_x > x0 + 0.5;
+    let right_scrolled: bool = vis_right_axis_x < x1 - 0.5;
     for (idx, (x_axis, x_scale)) in bundle.x_axes.iter().zip(bundle.x_scales.iter()).enumerate() {
         let side: EuvChartPosition = x_axis.position_opt().unwrap_or(if idx == 0 {
             EuvChartPosition::Bottom
@@ -152,17 +131,6 @@ pub(crate) fn render_cartesian_axes(
         };
         for (t_i, &tv) in ticks.iter().enumerate() {
             let px: f32 = x_scale.map_x(tv, plot);
-            if idx == 0 && x_axis.get_show_split_line() {
-                draw_dashed_line(
-                    dl,
-                    Point::new(px, y0),
-                    Point::new(px, y1),
-                    grid_col,
-                    1.0,
-                    3.0,
-                    3.0,
-                );
-            }
             if x_axis.get_show_axis_tick() {
                 let tick_dy: f32 = if side == EuvChartPosition::Top {
                     -CARTESIAN_TICK_LEN
@@ -183,7 +151,7 @@ pub(crate) fn render_cartesian_axes(
                 let ly: f32 = if side == EuvChartPosition::Top {
                     axis_y - 16.0
                 } else {
-                    axis_y + 6.0
+                    axis_y + 5.0
                 };
                 let slot_w: f32 =
                     (plot.get_width() / (ticks.len().max(1) as f32)).clamp(36.0, 84.0);
@@ -199,9 +167,14 @@ pub(crate) fn render_cartesian_axes(
             }
         }
         if !x_axis.get_name().is_empty() {
+            let name_y: f32 = if side == EuvChartPosition::Top {
+                axis_y - 28.0
+            } else {
+                axis_y + 18.0
+            };
             draw_label(
                 dl,
-                Rect::new(x1 - 56.0, axis_y + 16.0, 56.0, 12.0),
+                Rect::new(x1 - 56.0, name_y, 56.0, 12.0),
                 x_axis.get_name().clone(),
                 9.5,
                 FontWeight::SemiBold,
@@ -217,6 +190,111 @@ pub(crate) fn render_cartesian_axes(
             radius: CornerRadius::all(0.0),
             border: Border::new(1.0, axis_col),
         });
+    }
+    for (idx, (y_axis, y_scale)) in bundle.y_axes.iter().zip(bundle.y_scales.iter()).enumerate() {
+        let side: EuvChartPosition = y_axis.position_opt().unwrap_or(if idx == 0 {
+            EuvChartPosition::Left
+        } else {
+            EuvChartPosition::Right
+        });
+        let ticks: &[f32] = y_scale.get_ticks().as_slice();
+        let labels: &[String] = y_scale.get_labels().as_slice();
+        let axis_x: f32 = if side == EuvChartPosition::Right {
+            if right_scrolled { vis_right_axis_x } else { x1 }
+        } else if left_scrolled {
+            vis_left_axis_x
+        } else {
+            x0
+        };
+        let strip_top: f32 = (y0 - 18.0).max(visible_viewport.get_y());
+        let strip_h: f32 = (y1 + 14.0 - strip_top).max(16.0);
+        if side == EuvChartPosition::Right {
+            let strip_w: f32 = (visible_viewport.right() - axis_x).max(46.0);
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(axis_x, strip_top, strip_w, strip_h),
+                color: backing_bg,
+                radius: CornerRadius::all(0.0),
+                border: Border::default(),
+            });
+        } else {
+            let strip_x: f32 = visible_viewport.get_x().min(axis_x - 46.0);
+            let strip_w: f32 = (axis_x - strip_x).max(46.0);
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(strip_x, strip_top, strip_w, strip_h),
+                color: backing_bg,
+                radius: CornerRadius::all(0.0),
+                border: Border::default(),
+            });
+        }
+        if y_axis.get_show_axis_line() {
+            dl.push(DrawCommand::Line {
+                from: Point::new(axis_x, y0),
+                to: Point::new(axis_x, y1),
+                color: axis_col,
+                width: 1.0,
+            });
+        }
+        for (t_i, &tv) in ticks.iter().enumerate() {
+            let py: f32 = y_scale.map_y(tv, plot);
+            if y_axis.get_show_axis_tick() {
+                let tick_dx: f32 = if side == EuvChartPosition::Right {
+                    CARTESIAN_TICK_LEN
+                } else {
+                    -CARTESIAN_TICK_LEN
+                };
+                dl.push(DrawCommand::Line {
+                    from: Point::new(axis_x, py),
+                    to: Point::new(axis_x + tick_dx, py),
+                    color: axis_col,
+                    width: 1.0,
+                });
+            }
+            if y_axis.get_show_axis_label()
+                && let Some(lbl) = labels.get(t_i)
+            {
+                let (lx, align): (f32, TextAlign) = if side == EuvChartPosition::Right {
+                    (axis_x + 6.0, TextAlign::Left)
+                } else {
+                    (
+                        (axis_x - 44.0).max(visible_viewport.get_x() + 2.0),
+                        TextAlign::Right,
+                    )
+                };
+                draw_label(
+                    dl,
+                    Rect::new(lx, py - 6.0, 38.0, 12.0),
+                    lbl.clone(),
+                    9.5,
+                    FontWeight::Normal,
+                    align,
+                    label_col,
+                );
+            }
+        }
+        if !y_axis.get_name().is_empty() {
+            let (nx, align): (f32, TextAlign) = if side == EuvChartPosition::Right {
+                (axis_x - 54.0, TextAlign::Right)
+            } else {
+                (
+                    (axis_x - 44.0).max(visible_viewport.get_x() + 2.0),
+                    TextAlign::Left,
+                )
+            };
+            draw_label(
+                dl,
+                Rect::new(
+                    nx,
+                    (y0 - 15.0).max(visible_viewport.get_y() + 2.0),
+                    64.0,
+                    12.0,
+                ),
+                y_axis.get_name().clone(),
+                9.5,
+                FontWeight::SemiBold,
+                align,
+                label_col,
+            );
+        }
     }
 }
 
@@ -1631,32 +1709,6 @@ pub(crate) fn render_single_axis_system(
         x_max = 10.0;
     }
     let x_scale: EuvChartAxisScale = build_axis_scale(single.get_axis(), x_min, x_max, false, None);
-    dl.push(DrawCommand::Line {
-        from: Point::new(plot.get_x(), cy),
-        to: Point::new(plot.get_x() + plot.get_width(), cy),
-        color: p.get_border(),
-        width: 1.2,
-    });
-    for (i, &tv) in x_scale.get_ticks().iter().enumerate() {
-        let px: f32 = x_scale.map_x(tv, plot);
-        dl.push(DrawCommand::Line {
-            from: Point::new(px, cy - 4.0),
-            to: Point::new(px, cy + 4.0),
-            color: p.get_border(),
-            width: 1.0,
-        });
-        if let Some(lbl) = x_scale.get_labels().get(i) {
-            draw_label(
-                dl,
-                Rect::new(px - 26.0, cy + 8.0, 52.0, 12.0),
-                lbl.clone(),
-                9.5,
-                FontWeight::Normal,
-                TextAlign::Center,
-                p.get_muted_foreground(),
-            );
-        }
-    }
     let halo: Color = p.get_card();
     let pal_len: usize = frame.palette.len().max(1);
     for (s_i, s) in series.iter().enumerate() {
@@ -1716,6 +1768,32 @@ pub(crate) fn render_single_axis_system(
                     (r + 6.0).max(10.0),
                 ));
             }
+        }
+    }
+    dl.push(DrawCommand::Line {
+        from: Point::new(plot.get_x(), cy),
+        to: Point::new(plot.get_x() + plot.get_width(), cy),
+        color: p.get_border(),
+        width: 1.2,
+    });
+    for (i, &tv) in x_scale.get_ticks().iter().enumerate() {
+        let px: f32 = x_scale.map_x(tv, plot);
+        dl.push(DrawCommand::Line {
+            from: Point::new(px, cy - 4.0),
+            to: Point::new(px, cy + 4.0),
+            color: p.get_border(),
+            width: 1.0,
+        });
+        if let Some(lbl) = x_scale.get_labels().get(i) {
+            draw_label(
+                dl,
+                Rect::new(px - 26.0, cy + 8.0, 52.0, 12.0),
+                lbl.clone(),
+                9.5,
+                FontWeight::Normal,
+                TextAlign::Center,
+                p.get_muted_foreground(),
+            );
         }
     }
 }

@@ -15,6 +15,9 @@ pub(crate) const ROUTE_TAG_OVERVIEW: &str = "HM";
 pub(crate) const ROUTE_SUMMARY_OVERVIEW: &str = "Executive hero, runtime KPIs & quick launch";
 pub(crate) const ROUTE_TAG_THEMES: &str = "TH";
 pub(crate) const ROUTE_SUMMARY_THEMES: &str = "17 schemes, palettes, radius, type & spacing";
+pub(crate) const ROUTE_TAG_SETTINGS: &str = "SE";
+pub(crate) const ROUTE_SUMMARY_SETTINGS: &str =
+    "Appearance, navigation chrome, motion & runtime readouts";
 pub(crate) const ROUTE_TAG_FORMS: &str = "FM";
 pub(crate) const ROUTE_SUMMARY_FORMS: &str = "Inputs, toggles, pickers & validation";
 pub(crate) const ROUTE_TAG_CONTROLS: &str = "BT";
@@ -55,7 +58,7 @@ pub(crate) const ROUTE_TAG_WATER: &str = "H2";
 pub(crate) const ROUTE_SUMMARY_WATER: &str = "SI PBF liquid water, 6-DOF gyro & fullscreen";
 pub(crate) const ROUTE_TAG_STRESS: &str = "ST";
 pub(crate) const ROUTE_SUMMARY_STRESS: &str = "240/360/480Hz stress benchmarks";
-pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 22] = [
+pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 23] = [
     ShowcaseRouteSpec {
         path: ROUTE_OVERVIEW,
         label: NAV_LABEL_OVERVIEW,
@@ -73,6 +76,15 @@ pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 22] = [
         tag: ROUTE_TAG_THEMES,
         summary: ROUTE_SUMMARY_THEMES,
         mount: mount_themes_page,
+    },
+    ShowcaseRouteSpec {
+        path: ROUTE_SETTINGS,
+        label: NAV_LABEL_SETTINGS,
+        title: NAV_TITLE_SETTINGS,
+        section: NAV_SEC_START,
+        tag: ROUTE_TAG_SETTINGS,
+        summary: ROUTE_SUMMARY_SETTINGS,
+        mount: mount_settings_page,
     },
     ShowcaseRouteSpec {
         path: ROUTE_FORMS,

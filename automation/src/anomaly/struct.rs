@@ -1,0 +1,176 @@
+use super::*;
+
+/// Internal descriptor for an enclosing bordered rounded parent card during Rule 1 traversal.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ParentCardContext {
+    /// Arena index of the bordered parent card.
+    pub(crate) node_index: u32,
+    /// Inner border rectangle (`bounds` inset by `border.width`).
+    pub(crate) inner_rect: Rect,
+}
+
+/// Internal ancestor clip descriptor for Rule 2 (`Overflow::Hidden` non-`ScrollView`) traversal.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AncestorClipContext {
+    /// Arena index of the clipping ancestor.
+    pub(crate) node_index: u32,
+    /// Effective screen-space clip rectangle.
+    pub(crate) clip_rect: Rect,
+}
+
+/// Internal per-node recursive traversal state threaded across `UiAnomalyAuditor` tree walks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AuditWalkState {
+    /// Accumulated scroll offset from non-top-layer ancestor scroll containers.
+    pub(crate) scroll_offset: Point,
+    /// Accumulated remaining vertical scroll capacity across enclosing non-top-layer `ScrollView` ancestors.
+    pub(crate) ancestor_max_scroll_y: f32,
+    /// Whether all ancestors are displayed (`Display != None` and `opacity > 0`).
+    pub(crate) ancestor_displayed: bool,
+    /// Accumulated ancestor opacity multiplier in `[0.0, 1.0]`.
+    pub(crate) ancestor_opacity: f32,
+    /// Whether an ancestor is disabled for accessibility contrast exemptions.
+    pub(crate) ancestor_disabled: bool,
+    /// Whether this subtree lives inside an overlay/portal/fixed/dialog layer.
+    pub(crate) in_overlay_layer: bool,
+    /// Alpha-composited effective background color inherited from ancestors.
+    pub(crate) effective_bg: Color,
+    /// Nearest enclosing bordered rounded parent card (reset inside `ScrollView` children and top-layer overlays).
+    pub(crate) parent_card: Option<ParentCardContext>,
+    /// Effective non-`ScrollView` `Overflow::Hidden` ancestor clip rect for Rule 2.
+    pub(crate) non_scroll_clip: Option<AncestorClipContext>,
+    /// Effective screen-space clip rect across ALL clipping ancestors (including `ScrollView`) for Rule 3 visible hit bounds.
+    pub(crate) visible_clip: Option<Rect>,
+}
+
+/// Internal sibling geometry record used for Rule 4 overlap and Rule 6 control height parity checks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SiblingAuditEntry {
+    /// Arena index of the sibling node.
+    pub(crate) node_index: u32,
+    /// Screen-space bounds of the sibling node.
+    pub(crate) rect: Rect,
+}
+
+/// Internal recorded `DrawCommand::TextRun` entry tracked during Rule 9 display-list Z-order analysis.
+#[derive(Clone, Debug)]
+pub(crate) struct RecordedTextRun {
+    /// Command index inside `DisplayList::commands`.
+    pub(crate) cmd_index: usize,
+    /// Clipped visible text rectangle intersected with the audit `region`.
+    pub(crate) visible_rect: Rect,
+    /// Truncated UTF-8 text preview for diagnostics.
+    pub(crate) text_preview: String,
+    /// Prevents duplicate findings when multiple later fills cover the same text run.
+    pub(crate) flagged: bool,
+}
+
+/// Single UI logic or visual anomaly finding emitted by `UiAnomalyAuditor`.
+#[derive(Clone, Data, Debug, Deserialize, New, PartialEq, Serialize)]
+pub struct UiAnomalyFinding {
+    /// Rule that detected this anomaly.
+    #[get(type(copy))]
+    pub(crate) rule: UiAnomalyRule,
+    /// Severity level (`Warning` or `Error`).
+    #[get(type(copy))]
+    pub(crate) severity: UiAnomalySeverity,
+    /// Optional primary offending scene node index (or display-list command index for `DisplayListZOrder`).
+    #[get(skip)]
+    pub(crate) node_index: Option<u32>,
+    /// Optional related ancestor, sibling, or occluding command index.
+    #[get(skip)]
+    pub(crate) related_node_index: Option<u32>,
+    /// Screen-space bounds of the offending node or draw command.
+    #[get(type(copy))]
+    pub(crate) bounds: AiRect,
+    /// Human- and AI-readable diagnostic summary explaining the violation.
+    pub(crate) message: String,
+}
+
+/// Tunable rule thresholds and toggles controlling `UiAnomalyAuditor`.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+pub struct UiAnomalyAuditConfig {
+    /// Minimum inset in logical pixels between a bordered rounded parent card and a nested bordered child panel/table.
+    #[get(type(copy))]
+    pub(crate) min_nested_inset: f32,
+    /// Tolerance in logical pixels before a nested bordered child extending past parent inner bounds is flagged.
+    #[get(type(copy))]
+    pub(crate) edge_protrusion_tolerance: f32,
+    /// Tolerance in logical pixels before visible content extending past an `Overflow::Hidden` non-`ScrollView` clip is flagged.
+    #[get(type(copy))]
+    pub(crate) clip_overflow_tolerance: f32,
+    /// Tolerance in logical pixels for top/bottom safe-area collision checks.
+    #[get(type(copy))]
+    pub(crate) safe_area_tolerance: f32,
+    /// Intersection width and height threshold in logical pixels beyond which in-flow siblings are flagged as overlapping.
+    #[get(type(copy))]
+    pub(crate) sibling_overlap_tolerance: f32,
+    /// Minimum WCAG 2.1 contrast ratio below which `ContrastFloor` emits `UiAnomalySeverity::Error`.
+    #[get(type(copy))]
+    pub(crate) min_contrast_error: f32,
+    /// Normal body text WCAG 2.1 AA contrast threshold below which `ContrastFloor` emits `UiAnomalySeverity::Warning`.
+    #[get(type(copy))]
+    pub(crate) min_contrast_normal_text: f32,
+    /// Maximum allowed height divergence in logical pixels between sibling controls in a horizontal `FlexDirection::Row` bar.
+    #[get(type(copy))]
+    pub(crate) max_control_height_delta: f32,
+    /// Enables Rule 1 (`EdgeFlushInset`).
+    #[get(type(copy))]
+    pub(crate) check_edge_flush_inset: bool,
+    /// Enables Rule 2 (`ClippedOrOverflowingContent`).
+    #[get(type(copy))]
+    pub(crate) check_clipped_overflow: bool,
+    /// Enables Rule 3 (`SafeAreaCollision`).
+    #[get(type(copy))]
+    pub(crate) check_safe_area_collision: bool,
+    /// Enables Rule 4 (`SiblingOverlap`).
+    #[get(type(copy))]
+    pub(crate) check_sibling_overlap: bool,
+    /// Enables Rule 5 (`ContrastFloor`).
+    #[get(type(copy))]
+    pub(crate) check_contrast_floor: bool,
+    /// Enables Rule 6 (`SiblingControlHeightParity`).
+    #[get(type(copy))]
+    pub(crate) check_sibling_control_height_parity: bool,
+    /// Enables Rule 7 static tree audit (`ScrollTrapWithoutChaining`).
+    #[get(type(copy))]
+    pub(crate) check_scroll_trap_without_chaining: bool,
+    /// Enables Rule 9 (`DisplayListZOrder`) when auditing a live `App`.
+    #[get(type(copy))]
+    pub(crate) check_display_list_z_order: bool,
+    /// When `true`, `UiAnomalyReport::assert_clean_for` treats warnings as failures as well.
+    #[get(type(copy))]
+    pub(crate) fail_on_warnings: bool,
+}
+
+/// Structured audit report returned by `UiAnomalyAuditor` and `UiAutomator::audit_ui_anomalies`.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+pub struct UiAnomalyReport {
+    /// Active rendered frame index at audit time (`0` for standalone `SceneTree` audits).
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Retained scene tree mutation revision at audit time.
+    #[get(type(copy))]
+    pub(crate) scene_revision: u64,
+    /// Logical viewport width in pixels.
+    #[get(type(copy))]
+    pub(crate) viewport_width: f32,
+    /// Logical viewport height in pixels.
+    #[get(type(copy))]
+    pub(crate) viewport_height: f32,
+    /// Number of live scene nodes traversed during the audit.
+    #[get(type(copy))]
+    pub(crate) nodes_scanned: usize,
+    /// Number of `UiAnomalySeverity::Error` findings.
+    #[get(type(copy))]
+    pub(crate) error_count: usize,
+    /// Number of `UiAnomalySeverity::Warning` findings.
+    #[get(type(copy))]
+    pub(crate) warning_count: usize,
+    /// All detected anomaly findings in deterministic traversal order.
+    pub(crate) findings: Vec<UiAnomalyFinding>,
+}
+
+/// Stateless unified UI logic anomaly detection engine operating across `App`, `SceneTree`, `DisplayList`, and `Framebuffer`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UiAnomalyAuditor;

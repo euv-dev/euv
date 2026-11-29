@@ -113,7 +113,12 @@ rm -rf "${OUT_DIR}"
 mkdir -p "${OUT_DIR}"
 
 cd "${REPO_ROOT}/example"
-log_info "Building Release WebAssembly binary (euv-example, wasm32-unknown-unknown, panic=abort)..."
+case " ${RUSTFLAGS:-} " in
+  *"target-feature=+simd128"*) ;;
+  *) RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" ;;
+esac
+export RUSTFLAGS
+log_info "Building Release WebAssembly binary (euv-example, wasm32-unknown-unknown, panic=abort, simd128)..."
 CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release --target wasm32-unknown-unknown --lib
 
 cd "${REPO_ROOT}"

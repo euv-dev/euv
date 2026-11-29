@@ -6,6 +6,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod bundle;
+mod codec;
 mod generator;
 mod model;
 mod parser;
@@ -17,7 +18,7 @@ mod tests;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use bundle::*;
-pub use {generator::*, model::*, parser::*, viewer::*};
+pub use {codec::*, generator::*, model::*, parser::*, viewer::*};
 
 pub(crate) use parser::{
     deduplicate_slug, heading_level_num, load_doc_site_excluding, section_sort_rank,
@@ -29,8 +30,8 @@ use std::cell::{RefCell, RefMut};
 use std::{
     borrow::Cow,
     cell::Cell,
-    cmp::Ordering,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    cmp::{Ordering, Reverse},
+    collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap},
     f32::consts::{FRAC_PI_2, PI, TAU},
     ffi::{OsStr, OsString},
     fmt::{self, Write},
@@ -63,7 +64,7 @@ use {
 #[cfg(target_arch = "wasm32")]
 use {
     js_sys::{Function, Promise, Reflect},
-    wasm_bindgen::{JsCast, JsValue},
+    wasm_bindgen::{JsCast, JsValue, closure::Closure},
     wasm_bindgen_futures::{JsFuture, spawn_local},
-    web_sys::{HtmlCanvasElement, Window, window},
+    web_sys::{Document, HtmlCanvasElement, MediaQueryList, Window, window},
 };

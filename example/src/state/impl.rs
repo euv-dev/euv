@@ -241,7 +241,7 @@ impl LabSignals {
             lab_native_select_idx: Signal::new(0),
             lab_nav_menu_active: Signal::new(None),
             lab_split_ratio: Signal::new(0.45),
-            lab_block_scroll_chain: Signal::new(true),
+            lab_block_scroll_chain: Signal::new(false),
             lab_stop_click_bubble: Signal::new(true),
             lab_parent_clicks: Signal::new(0),
             lab_child_clicks: Signal::new(0),
@@ -486,6 +486,10 @@ impl ShowcaseState {
             wasm_manager,
             cmd_palette_open: Signal::new(false),
             cmd_palette_query: Signal::new(String::new()),
+            auto_hide_chrome: Signal::new(true),
+            show_fps_hud: Signal::new(true),
+            swipe_routing: Signal::new(true),
+            reduced_motion: Signal::new(false),
             router,
             router_ready: Rc::new(Cell::new(false)),
             lifecycle_mounts: Signal::new(0),
@@ -550,6 +554,23 @@ impl ShowcaseState {
     /// - `bool` - `true` to enable background worker threads on native targets.
     pub fn set_bg_workers_enabled(&self, enabled: bool) {
         self.get_bg_workers_enabled().set(enabled);
+    }
+
+    /// Resets all reactive shell and runtime preferences to canonical showcase defaults.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    pub fn reset_preferences_to_defaults(&self) {
+        let _: bool = self.get_auto_hide_chrome().set_if_changed(true);
+        let _: bool = self.get_show_fps_hud().set_if_changed(true);
+        let _: bool = self.get_swipe_routing().set_if_changed(true);
+        let _: bool = self.get_reduced_motion().set_if_changed(false);
+        let _: bool = self
+            .get_theme()
+            .get_scheme()
+            .set_if_changed(active_feature_scheme());
+        let _: bool = self.get_theme().get_mode().set_if_changed(ThemeMode::Light);
     }
 
     /// Returns the lazily initialized `/reactive` signal group.

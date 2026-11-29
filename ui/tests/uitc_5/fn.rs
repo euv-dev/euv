@@ -954,3 +954,137 @@ fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
         (),
     );
 }
+
+fn uitc_node_center(app: &App, id: NodeId) -> Point {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Point {
+            let b: Rect = tree.node_screen_bounds(id).unwrap_or_default();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    )
+}
+
+fn uitc_page_scroll_y(app: &App, page_id: NodeId) -> f32 {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> f32 {
+            tree.get_node(page_id)
+                .unwrap()
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+        },
+        0.0,
+    )
+}
+
+#[test]
+fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
+    let tokens: ThemeTokens = ThemeTokens::default();
+    let modal_open: Signal<bool> = Signal::new(false);
+    let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
+    let short_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let short_c: Rc<Cell<NodeId>> = Rc::clone(&short_slot);
+    let long_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let long_c: Rc<Cell<NodeId>> = Rc::clone(&long_slot);
+    let modal_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let modal_c: Rc<Cell<NodeId>> = Rc::clone(&modal_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let short_area: NodeId = EuvScrollArea::new(100.0, tokens)
+            .child(view! { text { "S" } })
+            .mount();
+        let mut long_area_comp: EuvScrollArea = EuvScrollArea::new(80.0, tokens);
+        for _ in 0..10 {
+            long_area_comp = long_area_comp.child(view! {
+                row {
+                    style: {
+                        height: Length::Px(24.0)
+                    }
+                    text { "Row" }
+                }
+            });
+        }
+        let long_area: NodeId = long_area_comp.mount();
+        let modal_body: NodeId = view! { text { "M" } };
+        let modal_node: NodeId =
+            EuvModal::new(modal_open, "D".to_string(), modal_body, tokens).mount();
+        let mut page_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Px(640.0)
+                    height: Length::Px(640.0)
+                }
+                scroll {
+                    node_ref: page_id
+                    style: {
+                        Style::default().column()
+                        width: Length::Px(640.0)
+                        height: Length::Px(400.0)
+                        gap: SPACE_SM
+                    }
+                    { short_area }
+                    { long_area }
+                    view {
+                        style: {
+                            width: Length::Percent(100.0)
+                            height: Length::Px(1200.0)
+                        }
+                    }
+                }
+                { modal_node }
+            }
+        };
+        page_c.set(page_id);
+        short_c.set(short_area);
+        long_c.set(long_area);
+        modal_c.set(modal_node);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let page_id: NodeId = page_slot.get();
+    let short_id: NodeId = short_slot.get();
+    let long_id: NodeId = long_slot.get();
+    let short_pt: Point = uitc_node_center(&app, short_id);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(short_pt.get_x(), short_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 50.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_a: f32 = uitc_page_scroll_y(&app, page_id);
+    assert!(page_y_a >= 45.0);
+    let long_pt: Point = uitc_node_center(&app, long_id);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(long_pt.get_x(), long_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 300.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_after_boundary: f32 = uitc_page_scroll_y(&app, page_id);
+    assert!(page_y_after_boundary > page_y_a);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 60.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_chained: f32 = uitc_page_scroll_y(&app, page_id);
+    assert!(page_y_chained >= page_y_after_boundary + 50.0);
+    let _: bool = modal_open.set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_locked: f32 = uitc_page_scroll_y(&app, page_id);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(20.0, 20.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 80.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(uitc_page_scroll_y(&app, page_id), page_y_locked);
+}

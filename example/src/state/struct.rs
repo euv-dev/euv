@@ -471,6 +471,18 @@ pub struct ShowcaseState {
     /// Controlled global Command Palette filter query.
     #[get(type(copy))]
     pub(crate) cmd_palette_query: Signal<String>,
+    /// Reactive preference controlling whether shell chrome auto-hides on content scroll.
+    #[get(type(copy))]
+    pub(crate) auto_hide_chrome: Signal<bool>,
+    /// Reactive preference controlling live FPS counter pill visibility in the topbar.
+    #[get(type(copy))]
+    pub(crate) show_fps_hud: Signal<bool>,
+    /// Reactive preference controlling horizontal swipe navigation across registered routes.
+    #[get(type(copy))]
+    pub(crate) swipe_routing: Signal<bool>,
+    /// Reactive accessibility preference minimizing non-essential animations.
+    #[get(type(copy))]
+    pub(crate) reduced_motion: Signal<bool>,
     /// Persistent lazy-loading page-lifecycle router shared across the showcase shell.
     pub(crate) router: EuvRouter,
     /// Guard flag ensuring routes are registered on `router` once.

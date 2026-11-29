@@ -19,6 +19,7 @@ use euv_automation::AI_SCHEMA_PROTOCOL_VERSION;
 #[cfg(test)]
 use euv_automation::{
     AiAction, AiAnomalyKind, AiLayoutAnomaly, AiRuntimeSnapshot, AiSchemaRequest, AiSchemaResponse,
+    UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyReport, UiAnomalySeverity,
 };
 #[cfg(any(debug_assertions, test))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};

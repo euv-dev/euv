@@ -236,8 +236,15 @@ impl WindowController for WebPlatform {
                 let w: u32 = width.max(1);
                 let h: u32 = height.max(1);
                 let live_dpr: f32 = window()
-                    .map(|bw: Window| (bw.device_pixel_ratio() as f32).clamp(0.5, 4.5))
-                    .unwrap_or_else(|| rec.get_state().get_scale_factor().max(1.0));
+                    .map(|bw: Window| {
+                        let raw: f64 = bw.device_pixel_ratio();
+                        if raw.is_finite() && raw > 0.0 {
+                            (raw as f32).clamp(1.0, 4.5)
+                        } else {
+                            1.0
+                        }
+                    })
+                    .unwrap_or_else(|| rec.get_state().get_scale_factor().clamp(1.0, 4.5));
                 rec.get_mut_state().set_scale_factor(live_dpr);
                 let dpr_f64: f64 = live_dpr as f64;
                 let (css_w, css_h): (f64, f64) = {
@@ -421,7 +428,8 @@ impl PlatformBackend for WebPlatform {
     /// - `Result<WindowState, PlatformError>` - Initial window state.
     fn create_window(&mut self, config: &WindowConfig) -> Result<WindowState, PlatformError> {
         let dpr: f32 = web_device_pixel_ratio();
-        let surface: WebCanvasSurface = web_create_canvas(config, dpr)?;
+        let reuse_existing: bool = self.get_windows().is_empty();
+        let surface: WebCanvasSurface = web_create_canvas(config, dpr, reuse_existing)?;
         let raw_id: u64 = self.get_next_id();
         let id: WindowId = WindowId::new(raw_id);
         self.set_next_id(raw_id.wrapping_add(1));
@@ -457,6 +465,7 @@ impl PlatformBackend for WebPlatform {
                 gl2: surface.gl2,
                 gl2_program: surface.gl2_program,
                 gl2_texture: surface.gl2_texture,
+                gl2_view_loc: surface.gl2_view_loc,
                 gl2_tex_width: 0,
                 gl2_tex_height: 0,
                 ctx2d: surface.ctx2d,
@@ -625,29 +634,10 @@ impl PlatformBackend for WebPlatform {
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        let WebWindowRecord {
-            gl2,
-            gl2_program,
-            gl2_texture,
-            gl2_tex_width,
-            gl2_tex_height,
-            ctx2d,
-            ..
-        } = rec;
-        if let (Some(gl), Some(prog), Some(tex)) =
-            (gl2.as_ref(), gl2_program.as_ref(), gl2_texture.as_ref())
-        {
-            web_present_gl2_region(
-                gl,
-                prog,
-                tex,
-                gl2_tex_width,
-                gl2_tex_height,
-                framebuffer,
-                damage,
-            )?;
+        if web_present_gl2_region(rec, framebuffer, damage)? {
             return Ok(());
         }
+        let WebWindowRecord { ctx2d, .. } = rec;
         if let Some(ctx) = ctx2d.as_ref() {
             web_present_image_data_region(ctx, framebuffer, damage)?;
         }

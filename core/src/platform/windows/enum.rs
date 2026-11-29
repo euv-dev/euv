@@ -17,6 +17,8 @@ pub(crate) enum Win32EventPayload {
     PointerDown(i32, i32, PointerButton, Modifiers),
     /// Mouse button released (`WM_*BUTTONUP`).
     PointerUp(i32, i32, PointerButton, Modifiers),
+    /// Active pointer capture or modal drag cancelled (`WM_CANCELMODE`, `WM_CAPTURECHANGED`).
+    PointerCancel,
     /// Mouse wheel scrolled (`WM_MOUSEWHEEL`).
     Scroll(f32),
     /// Keyboard key pressed (`WM_KEYDOWN`).

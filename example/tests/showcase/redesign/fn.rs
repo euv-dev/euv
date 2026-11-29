@@ -306,7 +306,7 @@ fn redesign_topbar_action_controls_share_uniform_32px_height() {
     let (mut app, _state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
-    let labels: [&str; 3] = [BTN_SEARCH_A11Y, BTN_SCHEME_A11Y, BTN_MODE_A11Y];
+    let labels: [&str; 3] = [BTN_SEARCH_A11Y, BTN_SETTINGS_A11Y, BTN_MODE_A11Y];
     for &(vw, vh) in &[(1280_u32, 800_u32), (390_u32, 844_u32)] {
         app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
         app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
