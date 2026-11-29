@@ -1887,19 +1887,26 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
     [enc endEncoding];
     __weak EuvCanvasView *weakSelf = self;
-    [drawable addPresentedHandler:^(id<MTLDrawable> _Nonnull presentedDrawable) {
-#if TARGET_OS_SIMULATOR
-        double presentedSec = 0.0;
+#if !TARGET_OS_SIMULATOR
+    if ([drawable respondsToSelector:@selector(addPresentedHandler:)]) {
+        [(id<MTLDrawable>)drawable addPresentedHandler:^(id<MTLDrawable> _Nonnull presentedDrawable) {
+            double presentedSec = (double)presentedDrawable.presentedTime;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                EuvCanvasView *strongSelf = weakSelf;
+                if (strongSelf && strongSelf.handle) {
+                    euv_ios_record_metal_presented(strongSelf.handle, presentedSec, 0);
+                }
+            });
+        }];
+    }
 #else
-        double presentedSec = (double)presentedDrawable.presentedTime;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        EuvCanvasView *strongSelf = weakSelf;
+        if (strongSelf && strongSelf.handle) {
+            euv_ios_record_metal_presented(strongSelf.handle, 0.0, 0);
+        }
+    });
 #endif
-        dispatch_async(dispatch_get_main_queue(), ^{
-            EuvCanvasView *strongSelf = weakSelf;
-            if (strongSelf && strongSelf.handle) {
-                euv_ios_record_metal_presented(strongSelf.handle, presentedSec, 0);
-            }
-        });
-    }];
     dispatch_semaphore_t sem = _inFlightSemaphore;
     [cmd addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull buf) {
         uint64_t execUs = 0;
@@ -1992,19 +1999,26 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc endEncoding];
     __weak EuvCanvasView *weakSelf = self;
-    [drawable addPresentedHandler:^(id<MTLDrawable> _Nonnull presentedDrawable) {
-#if TARGET_OS_SIMULATOR
-        double presentedSec = 0.0;
+#if !TARGET_OS_SIMULATOR
+    if ([drawable respondsToSelector:@selector(addPresentedHandler:)]) {
+        [(id<MTLDrawable>)drawable addPresentedHandler:^(id<MTLDrawable> _Nonnull presentedDrawable) {
+            double presentedSec = (double)presentedDrawable.presentedTime;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                EuvCanvasView *strongSelf = weakSelf;
+                if (strongSelf && strongSelf.handle) {
+                    euv_ios_record_metal_presented(strongSelf.handle, presentedSec, 0);
+                }
+            });
+        }];
+    }
 #else
-        double presentedSec = (double)presentedDrawable.presentedTime;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        EuvCanvasView *strongSelf = weakSelf;
+        if (strongSelf && strongSelf.handle) {
+            euv_ios_record_metal_presented(strongSelf.handle, 0.0, 0);
+        }
+    });
 #endif
-        dispatch_async(dispatch_get_main_queue(), ^{
-            EuvCanvasView *strongSelf = weakSelf;
-            if (strongSelf && strongSelf.handle) {
-                euv_ios_record_metal_presented(strongSelf.handle, presentedSec, 0);
-            }
-        });
-    }];
     dispatch_semaphore_t sem = _inFlightSemaphore;
     if (sem) {
         [cmd addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull buf) {
