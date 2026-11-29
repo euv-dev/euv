@@ -1199,8 +1199,8 @@ impl EuvAppShell {
                         let mask_all: u16 = dirty_l | DIRTY_PAINT;
                         tree.mark_dirty(sidebar, mask_all);
                         scratch_children.clear();
-                        if let Some(node) = tree.get_node(sidebar) {
-                            scratch_children.extend_from_slice(node.get_children().as_slice());
+                        if tree.get_node(sidebar).is_some() {
+                            scratch_children.extend(tree.children_iter(sidebar));
                         }
                         for child_id in scratch_children.iter().copied() {
                             tree.mark_dirty(child_id, mask_all);
@@ -1311,8 +1311,8 @@ impl EuvAppShell {
                         }
                         if has_managed_outlet && page_padding.is_none() {
                             scratch_children.clear();
-                            if let Some(n) = tree.get_node(main_content) {
-                                scratch_children.extend_from_slice(n.get_children().as_slice());
+                            if tree.get_node(main_content).is_some() {
+                                scratch_children.extend(tree.children_iter(main_content));
                             }
                             for kid in scratch_children.iter().copied() {
                                 if let Some(kn) = tree.get_node_mut(kid)
@@ -1709,9 +1709,7 @@ impl EuvAppShell {
                             while let Some(cur_id) = hover_stack.pop() {
                                 if let Some(cur_n) = tree.get_node_mut(cur_id) {
                                     cur_n.get_mut_interaction().set_hovered(false);
-                                    for &cid in cur_n.get_children().iter() {
-                                        hover_stack.push(cid);
-                                    }
+                                    hover_stack.extend(tree.children_iter(cur_id));
                                 }
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -1915,17 +1913,16 @@ impl EuvActionRow {
                                     NodeKind::Text(t) => t.chars().count(),
                                     _ => 0,
                                 };
-                                let child_max: usize = n
-                                    .get_children()
-                                    .iter()
-                                    .filter_map(|sub: &NodeId| tree.get_node(*sub))
+                                let child_max: usize = tree
+                                    .children_iter(cid)
+                                    .filter_map(|sub: NodeId| tree.get_node(sub))
                                     .map(|sub_n: &SceneNode| match sub_n.get_kind() {
                                         NodeKind::Text(t) => t.chars().count(),
                                         _ => 0,
                                     })
                                     .max()
                                     .unwrap_or(0);
-                                let switch_like: bool = n.get_children().len() > 1
+                                let switch_like: bool = tree.child_count(cid) > 1
                                     || matches!(
                                         n.a11y_props().map(|a: A11yProps| a.get_role()),
                                         Some(A11yRole::Switch | A11yRole::Checkbox)

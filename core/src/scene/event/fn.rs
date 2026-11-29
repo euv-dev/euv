@@ -177,37 +177,37 @@ pub(crate) fn find_scroll_chain_target(
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree after layout.
 pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) {
-    let node_count: usize = tree.get_nodes().len();
-    for idx in 0..node_count {
-        let clamp_target: Option<(NodeId, Point)> =
-            tree.get_nodes().get(idx).and_then(|node: &SceneNode| {
-                if !node.get_alive()
-                    || node.style_ref().layout_ref().get_overflow() != Overflow::Scroll
-                    || node.virtual_scroll_metrics().is_some()
-                {
-                    return None;
-                }
-                let lbox: LayoutBox = node.get_layout_box();
-                let view_w: f32 = lbox.get_content_bounds().get_width();
-                let view_h: f32 = lbox.get_content_bounds().get_height();
-                if view_w <= 0.0 && view_h <= 0.0 {
-                    return None;
-                }
-                let max_x: f32 = (lbox.get_content_size().get_width() - view_w).max(0.0);
-                let max_y: f32 = (lbox.get_content_size().get_height() - view_h).max(0.0);
-                let cur: Point = lbox.get_scroll_offset();
-                let clamped: Point =
-                    Point::new(cur.get_x().clamp(0.0, max_x), cur.get_y().clamp(0.0, max_y));
-                if (clamped.get_x() - cur.get_x()).abs() > SCROLL_DELTA_EPS
-                    || (clamped.get_y() - cur.get_y()).abs() > SCROLL_DELTA_EPS
-                {
-                    Some((NodeId::new(idx as u32, node.get_generation()), clamped))
-                } else {
-                    None
-                }
-            });
-        if let Some((nid, clamped)) = clamp_target {
-            tree.set_scroll_offset(nid, clamped);
+    let scroll_count: usize = tree.scroll_nodes().len();
+    for idx in 0..scroll_count {
+        let candidate: NodeId = tree.scroll_nodes()[idx];
+        let clamp_target: Option<Point> = tree.get_node(candidate).and_then(|node: &SceneNode| {
+            if !node.get_alive()
+                || node.layout_ref().get_overflow() != Overflow::Scroll
+                || node.virtual_scroll_metrics().is_some()
+            {
+                return None;
+            }
+            let lbox: &LayoutBox = node.layout_box_ref();
+            let view_w: f32 = lbox.get_content_bounds().get_width();
+            let view_h: f32 = lbox.get_content_bounds().get_height();
+            if view_w <= 0.0 && view_h <= 0.0 {
+                return None;
+            }
+            let max_x: f32 = (lbox.get_content_size().get_width() - view_w).max(0.0);
+            let max_y: f32 = (lbox.get_content_size().get_height() - view_h).max(0.0);
+            let cur: Point = lbox.get_scroll_offset();
+            let clamped: Point =
+                Point::new(cur.get_x().clamp(0.0, max_x), cur.get_y().clamp(0.0, max_y));
+            if (clamped.get_x() - cur.get_x()).abs() > SCROLL_DELTA_EPS
+                || (clamped.get_y() - cur.get_y()).abs() > SCROLL_DELTA_EPS
+            {
+                Some(clamped)
+            } else {
+                None
+            }
+        });
+        if let Some(clamped) = clamp_target {
+            tree.set_scroll_offset(candidate, clamped);
         }
     }
 }

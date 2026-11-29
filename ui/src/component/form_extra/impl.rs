@@ -812,10 +812,10 @@ impl EuvRating {
         };
         ctx.get_scene().with_read(
             |tree: &SceneTree| {
-                if let Some(root_node) = tree.get_node(row) {
-                    for cell_id in root_node.get_children().iter().copied() {
-                        if let Some(cell_node) = tree.get_node(cell_id)
-                            && let Some(b) = cell_node.get_children().first().copied()
+                if tree.get_node(row).is_some() {
+                    for cell_id in tree.children_iter(row) {
+                        if tree.get_node(cell_id).is_some()
+                            && let Some(b) = tree.first_child(cell_id)
                         {
                             badges.push(b);
                         }

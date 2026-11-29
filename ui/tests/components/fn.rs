@@ -1067,7 +1067,7 @@ fn buttons_center_without_overflow_and_dropdowns_match_trigger_width() {
     let (btn_b, txt_b): (Rect, Rect) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let bn: &SceneNode = tree.get_node(grid_btn).unwrap();
-            let tid: NodeId = bn.get_children()[0];
+            let tid: NodeId = tree.first_child(grid_btn).unwrap();
             let tn: &SceneNode = tree.get_node(tid).unwrap();
             (
                 bn.get_layout_box().get_bounds(),
@@ -1095,8 +1095,7 @@ fn buttons_center_without_overflow_and_dropdowns_match_trigger_width() {
     for (name, wid_node) in wrappers.into_iter() {
         let (trig_w, menu_w): (f32, f32) = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let wnode: &SceneNode = tree.get_node(wid_node).unwrap();
-                let ch: &[NodeId] = wnode.get_children();
+                let ch: Vec<NodeId> = tree.children_vec(wid_node);
                 let tw: f32 = tree
                     .get_node(ch[0])
                     .unwrap()
@@ -1524,10 +1523,7 @@ fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
     }
     let mid_fwd: Vec<(f32, f32)> = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let children: Vec<NodeId> = tree
-                .get_node(outlet_id)
-                .map(|n: &SceneNode| n.get_children().clone())
-                .unwrap_or_default();
+            let children: Vec<NodeId> = tree.children_vec(outlet_id);
             children
                 .into_iter()
                 .filter_map(|cid: NodeId| {
@@ -1564,10 +1560,7 @@ fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
     }
     let mid_back: Vec<f32> = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let children: Vec<NodeId> = tree
-                .get_node(outlet_id)
-                .map(|n: &SceneNode| n.get_children().clone())
-                .unwrap_or_default();
+            let children: Vec<NodeId> = tree.children_vec(outlet_id);
             children
                 .into_iter()
                 .filter_map(|cid: NodeId| {
@@ -1601,10 +1594,7 @@ fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
     let _: FrameStats = app.step_frame().unwrap();
     let drag_xs: Vec<f32> = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let children: Vec<NodeId> = tree
-                .get_node(outlet_id)
-                .map(|n: &SceneNode| n.get_children().clone())
-                .unwrap_or_default();
+            let children: Vec<NodeId> = tree.children_vec(outlet_id);
             children
                 .into_iter()
                 .filter_map(|cid: NodeId| {
@@ -1730,11 +1720,7 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(mounts_a.get(), 1);
     let scroll_a: NodeId = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            tree.get_node(outlet_id)
-                .and_then(|n: &SceneNode| n.get_children().first().copied())
-                .unwrap()
-        },
+        |tree: &SceneTree| tree.first_child(outlet_id).unwrap(),
         NodeId::default(),
     );
     app.get_scene().with_write(
@@ -1785,16 +1771,14 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
     assert_eq!(mounts_c.get(), 1);
     let scroll_c1: NodeId = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_node(outlet_id)
-                .and_then(|n: &SceneNode| {
-                    n.get_children().iter().copied().find(|cid: &NodeId| {
-                        tree.get_node(*cid)
-                            .map(|cn: &SceneNode| {
-                                cn.get_alive()
-                                    && cn.get_style().get_layout().get_display() != Display::None
-                            })
-                            .unwrap_or(false)
-                    })
+            tree.children_iter(outlet_id)
+                .find(|cid: &NodeId| {
+                    tree.get_node(*cid)
+                        .map(|cn: &SceneNode| {
+                            cn.get_alive()
+                                && cn.get_style().get_layout().get_display() != Display::None
+                        })
+                        .unwrap_or(false)
                 })
                 .unwrap()
         },
@@ -1820,18 +1804,15 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
     assert_eq!(mounts_c.get(), 2);
     let scroll_c2_y: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_node(outlet_id)
-                .and_then(|n: &SceneNode| {
-                    n.get_children().iter().copied().find_map(|cid: NodeId| {
-                        let cn: &SceneNode = tree.get_node(cid)?;
-                        if cn.get_alive()
-                            && cn.get_style().get_layout().get_display() != Display::None
-                        {
-                            Some(cn.get_layout_box().get_scroll_offset().get_y())
-                        } else {
-                            None
-                        }
-                    })
+            tree.children_iter(outlet_id)
+                .find_map(|cid: NodeId| {
+                    let cn: &SceneNode = tree.get_node(cid)?;
+                    if cn.get_alive() && cn.get_style().get_layout().get_display() != Display::None
+                    {
+                        Some(cn.get_layout_box().get_scroll_offset().get_y())
+                    } else {
+                        None
+                    }
                 })
                 .unwrap_or(-1.0)
         },
@@ -2287,7 +2268,7 @@ fn bottom_nav_uses_disciplined_radii_and_slides_active_indicator() {
                     {
                         i_id = NodeId::new(idx as u32, n.get_generation());
                         i_cy = b.get_y() + b.get_height() * 0.5;
-                        if let Some(&child_id) = n.get_children().first()
+                        if let Some(child_id) = tree.first_child(i_id)
                             && let Some(child_n) = tree.get_node(child_id)
                         {
                             i_rad = child_n.get_style().get_paint().get_radius().get_top_left();
@@ -2447,10 +2428,11 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
                 let mut h_col: Option<Color> = None;
                 let mut d_bg: Option<Color> = None;
                 let mut p_bg: Option<Color> = None;
-                for n in tree.get_nodes().iter() {
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
                     if !n.get_alive() {
                         continue;
                     }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
                     let lay: LayoutStyle = n.get_style().get_layout();
                     let b: Rect = n.get_layout_box().get_bounds();
                     if lay.get_position() == Position::Fixed
@@ -2462,7 +2444,7 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
                     if lay.get_position() == Position::Absolute
                         && lay.get_z_index() == 0
                         && (b.get_height() - 46.0).abs() < 1.0
-                        && let Some(&child_id) = n.get_children().first()
+                        && let Some(child_id) = tree.first_child(nid)
                         && let Some(child_n) = tree.get_node(child_id)
                     {
                         p_bg = child_n.get_style().get_paint().background_color();
@@ -2532,7 +2514,7 @@ fn mermaid_state_cycle_and_markdown_heading_emoji_and_def_list_render_cleanly() 
                 if !n.get_alive() {
                     continue;
                 }
-                if matches!(n.get_kind(), NodeKind::Canvas)
+                if matches!(n.get_kind(), NodeKind::Canvas(_))
                     && n.get_layout_box().get_bounds().get_height() >= 120.0
                     && cb_opt.is_none()
                 {
@@ -2882,7 +2864,7 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
                 if !node.get_alive() {
                     continue;
                 }
-                if matches!(node.get_kind(), NodeKind::Canvas)
+                if matches!(node.get_kind(), NodeKind::Canvas(_))
                     && let Some(pid) = node.parent_id()
                     && let Some(pnode) = tree.get_node(pid)
                     && matches!(
@@ -3393,7 +3375,7 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
                                 if n.style_ref().get_layout().get_overflow() == Overflow::Scroll {
                                     return cur;
                                 }
-                                for &ch in n.get_children().iter().rev() {
+                                for ch in tree.children_iter(cur).rev() {
                                     stack.push(ch);
                                 }
                             }
@@ -4094,18 +4076,12 @@ fn standalone_bottom_nav_tabs_segmented_drawer_and_sheet_resize_without_drift_or
     fn read_child_widths(a: &App, parent: NodeId) -> Vec<f32> {
         a.get_scene().with_read(
             |tree: &SceneTree| {
-                tree.get_node(parent)
-                    .map(|n: &SceneNode| {
-                        n.get_children()
-                            .iter()
-                            .filter_map(|&cid: &NodeId| {
-                                tree.get_node(cid).map(|c: &SceneNode| {
-                                    c.get_layout_box().get_bounds().get_width()
-                                })
-                            })
-                            .collect()
+                tree.children_iter(parent)
+                    .filter_map(|cid: NodeId| {
+                        tree.get_node(cid)
+                            .map(|c: &SceneNode| c.get_layout_box().get_bounds().get_width())
                     })
-                    .unwrap_or_default()
+                    .collect()
             },
             Vec::new(),
         )
@@ -4468,7 +4444,7 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if matches!(n.get_kind(), NodeKind::Canvas)
+                if matches!(n.get_kind(), NodeKind::Canvas(_))
                     && let Some(b) = tree.node_screen_bounds(nid)
                     && b.get_width() > 380.0
                     && b.get_height() > 420.0
@@ -4822,14 +4798,14 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
                         if matches!(node.get_kind(), NodeKind::ScrollView) && sc_opt.is_none() {
                             sc_opt = Some(cur);
                         }
-                        if matches!(node.get_kind(), NodeKind::Canvas)
+                        if matches!(node.get_kind(), NodeKind::Canvas(_))
                             && let Some(b) = tree.node_screen_bounds(cur)
                             && b.get_width() > 200.0
                             && b.get_height() > 200.0
                         {
                             cv_opt = Some(cur);
                         }
-                        for &ch in node.get_children().iter() {
+                        for ch in tree.children_iter(cur) {
                             stack.push(ch);
                         }
                     }
@@ -5121,7 +5097,7 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
                     .get_layout_box()
                     .get_bounds();
                 let mut found_sc: Option<NodeId> = None;
-                for &ch in tree.get_node(code_id).unwrap().get_children().iter() {
+                for ch in tree.children_iter(code_id) {
                     if let Some(n) = tree.get_node(ch)
                         && matches!(n.get_kind(), NodeKind::ScrollView)
                     {

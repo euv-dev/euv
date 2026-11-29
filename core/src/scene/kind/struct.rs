@@ -5,7 +5,7 @@ use super::*;
 pub struct ImageBuffer {
     /// Monotonic unique identifier assigned on construction for O(1) texture caching.
     #[get(type(copy))]
-    pub(crate) id: ImageId,
+    pub(crate) id: u64,
     /// Image width in pixels.
     #[get(type(copy))]
     pub(crate) width: u32,

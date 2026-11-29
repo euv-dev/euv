@@ -1873,7 +1873,7 @@ impl AiSchemaProtocol {
                 }
             }
             NodeKind::ScrollView => ROLE_SCROLL_CONTAINER,
-            NodeKind::Canvas => ROLE_CANVAS,
+            NodeKind::Canvas(_) => ROLE_CANVAS,
             NodeKind::Portal => ROLE_DIALOG,
             NodeKind::Image(_) => ROLE_IMAGE,
             NodeKind::View | NodeKind::Fragment => {
@@ -1903,7 +1903,7 @@ impl AiSchemaProtocol {
             NodeKind::Input(_) => KIND_INPUT,
             NodeKind::Image(_) => KIND_IMAGE,
             NodeKind::ScrollView => KIND_SCROLL_VIEW,
-            NodeKind::Canvas => KIND_CANVAS,
+            NodeKind::Canvas(_) => KIND_CANVAS,
             NodeKind::Portal => KIND_PORTAL,
             NodeKind::Fragment => KIND_FRAGMENT,
         }
@@ -2150,7 +2150,7 @@ impl AiSchemaProtocol {
             }
             NodeKind::Image(_) => (KIND_IMAGE, None, None, None),
             NodeKind::ScrollView => (KIND_SCROLL_VIEW, None, None, None),
-            NodeKind::Canvas => (KIND_CANVAS, None, None, None),
+            NodeKind::Canvas(_) => (KIND_CANVAS, None, None, None),
             NodeKind::Portal => (KIND_PORTAL, None, None, None),
             NodeKind::Fragment => (KIND_FRAGMENT, None, None, None),
         };
@@ -2173,13 +2173,14 @@ impl AiSchemaProtocol {
         };
         let can_descend: bool =
             include_children && max_depth.map(|limit: usize| depth < limit).unwrap_or(true);
+        let child_count: usize = tree.child_count(node_id);
         let mut children: Vec<AiLayoutNode> = if can_descend {
-            Vec::with_capacity(node.get_children().len())
+            Vec::with_capacity(child_count)
         } else {
             Vec::new()
         };
         if can_descend {
-            for child_id in node.get_children().iter().copied() {
+            for child_id in tree.children_iter(node_id) {
                 if let Some(child_node) = Self::build_layout_node_inner(
                     tree,
                     keys,
@@ -2258,7 +2259,7 @@ impl AiSchemaProtocol {
         let virtual_list: Option<AiVirtualListMeta> =
             node.virtual_scroll_metrics()
                 .map(|(v_scroll, v_total): (f32, f32)| {
-                    AiVirtualListMeta::new(v_scroll, v_total, node.get_children().len())
+                    AiVirtualListMeta::new(v_scroll, v_total, child_count)
                 });
         let style_summary: AiStyleSummary = AiStyleSummary {
             display: Self::display_label(layout.get_display()).to_string(),
@@ -2555,7 +2556,7 @@ impl AiSchemaProtocol {
             } else {
                 eff_clip
             };
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_direct_scene_matches(
                 (tree, keys),
                 selector,
@@ -2614,7 +2615,7 @@ impl AiSchemaProtocol {
                 return true;
             }
         }
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             if Self::has_direct_scene_match(tree, keys, selector, child_id, target_count, found) {
                 return true;
             }
@@ -2813,7 +2814,7 @@ impl AiSchemaProtocol {
             ));
         }
         let is_content_node: bool = match node.get_kind() {
-            NodeKind::Input(_) | NodeKind::Canvas | NodeKind::Image(_) => true,
+            NodeKind::Input(_) | NodeKind::Canvas(_) | NodeKind::Image(_) => true,
             NodeKind::Text(t) => !t.trim().is_empty(),
             _ => false,
         };
@@ -2831,17 +2832,17 @@ impl AiSchemaProtocol {
                 b,
             ));
         }
-        let children: &[NodeId] = node.get_children().as_slice();
-        if children.is_empty() {
+        let child_count: usize = tree.child_count(node_id);
+        if child_count == 0 {
             return;
         }
         let child_scroll: Point = Point::new(
             eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
             eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
         );
-        if children.len() >= 2 {
+        if child_count >= 2 {
             let mark: usize = text_scratch.len();
-            for child_id in children.iter().copied() {
+            for child_id in tree.children_iter(node_id) {
                 if let Some(child) = tree.get_node(child_id)
                     && matches!(child.get_kind(), NodeKind::Text(_))
                 {
@@ -2900,7 +2901,7 @@ impl AiSchemaProtocol {
                 && b.get_width() > 0.0
                 && b.right() <= viewport_w + 2.0
                 && b.get_x() >= -2.0);
-        for child_id in children.iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::detect_anomalies_direct(
                 tree,
                 child_id,
@@ -3312,10 +3313,9 @@ impl AiSchemaProtocol {
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
         let (stable_key, test_id, component_key, row_key, source_location): AiIdentityOwned =
             Self::resolve_extended_identity(raw_key, a11y_opt);
-        let children_indices: Vec<u32> = node
-            .get_children()
-            .iter()
-            .map(|c: &NodeId| c.get_index())
+        let children_indices: Vec<u32> = tree
+            .children_iter(node_id)
+            .map(|c: NodeId| c.get_index())
             .collect();
         out.push(AiLogicalNode {
             node_index: node_id.get_index(),
@@ -3330,7 +3330,7 @@ impl AiSchemaProtocol {
             layout_state,
             children_indices,
         });
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_logical_nodes(
                 tree,
                 keys,
@@ -3468,7 +3468,7 @@ impl AiSchemaProtocol {
             } else {
                 eff_clip
             };
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_paint_nodes(
                 (tree, keys),
                 child_id,
@@ -3587,7 +3587,7 @@ impl AiSchemaProtocol {
             eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
             eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
         );
-        for child_id in node.get_children().iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_redacted_regions_inner(
                 tree,
                 keys,

@@ -39,6 +39,27 @@ pub const DIRTY_ALL: u16 = DIRTY_LAYOUT
     | DIRTY_COMPOSITE
     | DIRTY_SUBTREE_COMPOSITE;
 
+/// Per-node structural flag indicating the arena slot is live.
+pub const NODE_FLAG_ALIVE: u16 = 1 << 0;
+
+/// Per-node structural flag indicating lazily boxed `NodeExtras` metadata is allocated.
+pub const NODE_FLAG_HAS_EXTRAS: u16 = 1 << 1;
+
+/// Per-node structural flag indicating at least one direct child has a non-zero `z_index`.
+pub const NODE_FLAG_HAS_NONZERO_Z_CHILD: u16 = 1 << 2;
+
+/// Per-node structural flag indicating a top-layer `Portal` or `Position::Fixed` node.
+pub const NODE_FLAG_IS_PORTAL: u16 = 1 << 3;
+
+/// Per-node structural flag indicating an active `Overflow::Scroll` container.
+pub const NODE_FLAG_IS_SCROLL_CONTAINER: u16 = 1 << 4;
+
+/// Per-node structural flag indicating one or more attached `Lifecycle` observers.
+pub const NODE_FLAG_HAS_LIFECYCLE: u16 = 1 << 5;
+
+/// Per-node structural flag indicating an attached reactive ownership `Scope`.
+pub const NODE_FLAG_HAS_SCOPE: u16 = 1 << 6;
+
 pub(crate) const DIRTY_LAYOUT_PASS_MASK: u16 =
     DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_TEXT + DIRTY_CHILDREN;
 
@@ -48,8 +69,7 @@ pub(crate) const DIRTY_TEXT_CHANGE_MASK: u16 = DIRTY_LAYOUT + DIRTY_PAINT + DIRT
 
 pub(crate) const DIRTY_ANCESTOR_LAYOUT_TRIGGER: u16 = DIRTY_LAYOUT + DIRTY_TEXT + DIRTY_CHILDREN;
 
-pub(crate) const DIRTY_ANCESTOR_PAINT_TRIGGER: u16 =
-    DIRTY_PAINT + DIRTY_SCROLL + DIRTY_LAYOUT + DIRTY_CHILDREN;
+pub(crate) const DIRTY_ANCESTOR_PAINT_TRIGGER: u16 = DIRTY_PAINT + DIRTY_LAYOUT + DIRTY_CHILDREN;
 
 pub(crate) const DIRTY_ANCESTOR_COMPOSITE_TRIGGER: u16 = DIRTY_COMPOSITE + DIRTY_SCROLL;
 

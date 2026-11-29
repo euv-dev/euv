@@ -454,9 +454,9 @@ impl GestureArena {
             return None;
         }
         if let Some(start_id) = start
-            && let Some(start_node) = tree.get_node(start_id)
+            && tree.get_node(start_id).is_some()
         {
-            for &child_id in start_node.get_children().iter().rev() {
+            for child_id in tree.children_iter(start_id).rev() {
                 if !tree.is_node_visible(child_id) {
                     continue;
                 }

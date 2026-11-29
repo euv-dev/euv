@@ -76,4 +76,7 @@ impl CanvasElement {
 
     /// Sets the custom draw callback `FnMut(Rect, &mut DisplayList) + 'static`.
     pub const fn painter() {}
+
+    /// Sets the canvas caching policy (`CanvasCaching::DynamicPerFrame` or `CanvasCaching::RetainedStatic`).
+    pub const fn caching() {}
 }

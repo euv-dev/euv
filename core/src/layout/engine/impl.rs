@@ -838,14 +838,13 @@ impl LayoutEngine {
             | NodeKind::ScrollView
             | NodeKind::Portal
             | NodeKind::Fragment
-            | NodeKind::Canvas => {
-                let node_children: &[NodeId] = node.get_children().as_slice();
-                if node_children.is_empty() {
+            | NodeKind::Canvas(_) => {
+                if !tree.has_children(node_id) {
                     Some(Size::default())
                 } else {
                     let start: usize = self.get_children_scratch().len();
                     self.get_mut_children_scratch()
-                        .extend_from_slice(node_children);
+                        .extend(tree.children_iter(node_id));
                     let end: usize = self.get_children_scratch().len();
                     child_range = Some((start, end));
                     None
@@ -2217,13 +2216,11 @@ impl LayoutEngine {
         root_node
             .get_mut_layout_box()
             .set_content_bounds(root_content);
-        let root_children_empty: bool = root_node.get_children().is_empty();
+        let root_children_empty: bool = !tree.has_children(root_id);
         if !root_children_empty {
             self.get_mut_translate_scratch().clear();
-            if let Some(rn) = tree.get_node(root_id) {
-                self.get_mut_translate_scratch()
-                    .extend_from_slice(rn.get_children().as_slice());
-            }
+            self.get_mut_translate_scratch()
+                .extend(tree.children_iter(root_id));
         }
         {
             let Self { split_cache, .. } = self;
@@ -2270,10 +2267,10 @@ impl LayoutEngine {
             content.set_x(content.get_x() + dx);
             content.set_y(content.get_y() + dy);
             node.get_mut_layout_box().set_content_bounds(content);
-            let has_children: bool = !node.get_children().is_empty();
-            if has_children && let Some(n_ref) = tree.get_node(nid) {
+            let has_children: bool = tree.has_children(nid);
+            if has_children {
                 self.get_mut_translate_scratch()
-                    .extend_from_slice(n_ref.get_children().as_slice());
+                    .extend(tree.children_iter(nid));
             }
             let Self { split_cache, .. } = self;
             split_cache.translate_node_cache(nid, dx, dy);

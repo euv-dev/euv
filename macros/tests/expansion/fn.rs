@@ -1,6 +1,6 @@
 use super::*;
 
-design_tokens! {
+var! {
     const TEST_BG: Color = Color::hex(0x0F172A);
     const TEST_FG: Color = Color::hex(0xF8FAFC);
 }
@@ -526,7 +526,7 @@ struct MacroTestEvent {
     value: u32,
 }
 
-#[state_store]
+#[store]
 #[derive(Debug, Default, PartialEq)]
 struct MacroTestStore {
     total: u32,
@@ -812,6 +812,7 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
     let _: fn() = InputElement::value;
     let _: fn() = ImageElement::source;
     let _: fn() = CanvasElement::painter;
+    let _: fn() = CanvasElement::caching;
     let _: fn() = SlotElement::id;
     let _: fn() = PageSlotElement::route;
     {
@@ -865,4 +866,96 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
         }
         main();
     }
+}
+
+#[derive(Clone, Props)]
+struct PureRenderOnlyBadge {
+    label: String,
+}
+
+#[component]
+impl PureRenderOnlyBadge {
+    fn render(&self) -> NodeId {
+        let label_text: String = self.label.clone();
+        view! {
+            text {
+                { label_text }
+            }
+        }
+    }
+}
+
+#[test]
+fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
+    reset_reactive_runtime();
+    const {
+        assert!(!<PureRenderOnlyBadge as Component>::NEEDS_LIFECYCLE);
+        assert!(<MacroFreezeCard as Component>::NEEDS_LIFECYCLE);
+    }
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(320, 200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let static_canvas_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let dyn_canvas_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let badge_c: Rc<Cell<NodeId>> = Rc::clone(&badge_cell);
+    let static_c: Rc<Cell<NodeId>> = Rc::clone(&static_canvas_cell);
+    let dyn_c: Rc<Cell<NodeId>> = Rc::clone(&dyn_canvas_cell);
+    let _: NodeId = app.mount(move || {
+        let badge: NodeId = view! {
+            PureRenderOnlyBadge {
+                label: "ZeroAlloc".to_string()
+            }
+        };
+        let mut static_cv: NodeId = NodeId::default();
+        let mut dyn_cv: NodeId = NodeId::default();
+        let draw_icon: fn(Rect, &mut DisplayList) = |_rect: Rect, _dl: &mut DisplayList| {};
+        let draw_anim: fn(Rect, &mut DisplayList) = |_rect: Rect, _dl: &mut DisplayList| {};
+        let root: NodeId = view! {
+            column {
+                { badge }
+                canvas {
+                    node_ref: static_cv
+                    caching: CanvasCaching::RetainedStatic
+                    style: {
+                        width: Length::Px(24.0)
+                        height: Length::Px(24.0)
+                    }
+                    painter: draw_icon
+                }
+                canvas {
+                    node_ref: dyn_cv
+                    style: {
+                        width: Length::Px(24.0)
+                        height: Length::Px(24.0)
+                    }
+                    painter: draw_anim
+                }
+            }
+        };
+        badge_c.set(badge);
+        static_c.set(static_cv);
+        dyn_c.set(dyn_cv);
+        root
+    });
+    let badge_id: NodeId = badge_cell.get();
+    let static_id: NodeId = static_canvas_cell.get();
+    let dyn_id: NodeId = dyn_canvas_cell.get();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            assert!(!tree.has_extras(badge_id));
+            assert!(!tree.has_lifecycle(badge_id));
+            assert_eq!(
+                tree.get_node(static_id).map(SceneNode::get_kind),
+                Some(&NodeKind::Canvas(CanvasCaching::RetainedStatic))
+            );
+            assert_eq!(
+                tree.get_node(dyn_id).map(SceneNode::get_kind),
+                Some(&NodeKind::Canvas(CanvasCaching::DynamicPerFrame))
+            );
+        },
+        (),
+    );
 }

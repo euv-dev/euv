@@ -140,6 +140,9 @@ pub trait Lifecycle {
 
 /// Core declarative component trait unifying `Lifecycle` hooks with framework-managed `Context` rendering.
 pub trait Component: Lifecycle + Sized + 'static {
+    /// Compile-time opt-in flag indicating whether this component overrides lifecycle hooks or retention policy and requires `Rc<Self>` observer registration on mount.
+    const NEEDS_LIFECYCLE: bool = false;
+
     /// Renders this component into the ambient framework-managed `Context` and returns its root `NodeId`.
     ///
     /// # Arguments
@@ -161,17 +164,21 @@ pub trait Component: Lifecycle + Sized + 'static {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn mount(self) -> NodeId {
+        if !Self::NEEDS_LIFECYCLE {
+            return self.render();
+        }
         let instance: Rc<Self> = Rc::new(self);
         instance.on_create();
         let node: NodeId = instance.render();
         let hooks: Rc<dyn Lifecycle> = Rc::clone(&instance) as Rc<dyn Lifecycle>;
-        let ctx: Context = current_context();
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_lifecycle(node, hooks);
-            },
-            (),
-        );
+        with_current_context(|ctx: &Context| {
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_lifecycle(node, hooks);
+                },
+                (),
+            );
+        });
         instance.on_mount(node);
         node
     }

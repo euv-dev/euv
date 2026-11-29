@@ -1446,7 +1446,7 @@ impl TerminalRenderer {
             if Self::is_focusable_or_interactive(node) {
                 out.push(id);
             }
-            for child in node.get_children().iter().rev().copied() {
+            for child in tree.children_iter(id).rev() {
                 stack.push(child);
             }
         }
@@ -1475,7 +1475,7 @@ impl TerminalRenderer {
             if matches!(node.get_kind(), NodeKind::ScrollView) {
                 return Some(id);
             }
-            for child in node.get_children().iter().rev().copied() {
+            for child in tree.children_iter(id).rev() {
                 stack.push(child);
             }
         }
@@ -1552,7 +1552,7 @@ impl TerminalRenderer {
             return String::new();
         };
         let mut parts: Vec<String> = Vec::new();
-        let mut stack: Vec<NodeId> = node.get_children().iter().rev().copied().collect();
+        let mut stack: Vec<NodeId> = tree.children_iter(node_id).rev().collect();
         while let Some(cid) = stack.pop() {
             let Some(child) = tree.get_node(cid) else {
                 continue;
@@ -1566,7 +1566,7 @@ impl TerminalRenderer {
                     parts.push(trimmed.to_string());
                 }
             }
-            for grand in child.get_children().iter().rev().copied() {
+            for grand in tree.children_iter(cid).rev() {
                 stack.push(grand);
             }
         }
@@ -1681,7 +1681,7 @@ impl TerminalRenderer {
                     .write_styled_text(x, *y, avail_w, &alt, template);
                 *y = y.saturating_add(1);
             }
-            NodeKind::Canvas => {
+            NodeKind::Canvas(_) => {
                 let alt: String = node
                     .a11y_props()
                     .map(|a: A11yProps| a.get_label().clone())
@@ -1694,7 +1694,7 @@ impl TerminalRenderer {
                 *y = y.saturating_add(1);
             }
             NodeKind::Fragment => {
-                for child_id in node.get_children().iter().copied() {
+                for child_id in tree.children_iter(node_id) {
                     if *y >= max_y {
                         break;
                     }
@@ -1735,7 +1735,7 @@ impl TerminalRenderer {
                         focused,
                     );
                     let mut child_y: u16 = top_y.saturating_add(1);
-                    self.project_children_flow(tree, node, inner_region, &mut child_y);
+                    self.project_children_flow(tree, node_id, node, inner_region, &mut child_y);
                     let box_h: u16 = child_y
                         .saturating_sub(top_y)
                         .saturating_add(1)
@@ -1754,7 +1754,7 @@ impl TerminalRenderer {
                         .draw_box(x, top_y, avail_w, box_h, border_cell);
                     *y = top_y.saturating_add(box_h);
                 } else {
-                    self.project_children_flow(tree, node, region, y);
+                    self.project_children_flow(tree, node_id, node, region, y);
                 }
             }
         }
@@ -1766,12 +1766,14 @@ impl TerminalRenderer {
     ///
     /// - `&Self` - Mutable terminal renderer.
     /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Container scene node handle.
     /// - `&SceneNode` - Container scene node.
     /// - `TerminalRegion` - Active character-grid region and focus context.
     /// - `&mut u16` - Mutable current row cursor.
     fn project_children_flow(
         &mut self,
         tree: &SceneTree,
+        node_id: NodeId,
         node: &SceneNode,
         region: TerminalRegion,
         y: &mut u16,
@@ -1780,16 +1782,14 @@ impl TerminalRenderer {
         let avail_w: u16 = region.get_width();
         let max_y: u16 = region.get_max_y();
         let focused: Option<NodeId> = region.get_focused();
-        let children: &[NodeId] = node.get_children().as_slice();
         let layout: LayoutStyle = node.style_ref().get_layout();
         let is_row: bool = matches!(
             layout.get_flex_direction(),
             FlexDirection::Row | FlexDirection::RowReverse
         ) && layout.get_display() == Display::Flex;
         if is_row {
-            let visible_count: usize = children
-                .iter()
-                .copied()
+            let visible_count: usize = tree
+                .children_iter(node_id)
                 .filter(|cid: &NodeId| Self::is_node_visible(tree, *cid))
                 .count();
             if visible_count > 1 && avail_w >= (visible_count as u16).saturating_mul(2) {
@@ -1800,7 +1800,7 @@ impl TerminalRenderer {
                     let row_start_y: u16 = *y;
                     let mut max_child_end: u16 = row_start_y;
                     let mut visible_idx: usize = 0;
-                    for child_id in children.iter().copied() {
+                    for child_id in tree.children_iter(node_id) {
                         if !Self::is_node_visible(tree, child_id) {
                             continue;
                         }
@@ -1826,7 +1826,7 @@ impl TerminalRenderer {
                 }
             }
         }
-        for child_id in children.iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             if *y >= max_y {
                 break;
             }
@@ -1860,10 +1860,8 @@ impl TerminalRenderer {
         let Some(node) = tree.get_node(node_id) else {
             return;
         };
-        let children: &[NodeId] = node.get_children().as_slice();
-        let total_visible: usize = children
-            .iter()
-            .copied()
+        let total_visible: usize = tree
+            .children_iter(node_id)
             .filter(|cid: &NodeId| Self::is_node_visible(tree, *cid))
             .count();
         let avail_h: u16 = max_y.saturating_sub(*y);
@@ -1882,7 +1880,7 @@ impl TerminalRenderer {
         let child_region: TerminalRegion = TerminalRegion::new(x, inner_w, max_y, focused);
         let start_y: u16 = *y;
         let mut seen_visible: usize = 0;
-        for child_id in children.iter().copied() {
+        for child_id in tree.children_iter(node_id) {
             if !Self::is_node_visible(tree, child_id) {
                 continue;
             }

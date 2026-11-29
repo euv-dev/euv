@@ -37,7 +37,10 @@ fn build_sample_terminal_scene() -> (SceneTree, NodeId, NodeId, NodeId, NodeId, 
             "Chart Preview".to_string(),
         )));
     }
-    let canvas: NodeId = tree.create_node(NodeKind::Canvas, Style::default());
+    let canvas: NodeId = tree.create_node(
+        NodeKind::Canvas(CanvasCaching::DynamicPerFrame),
+        Style::default(),
+    );
     let scroll: NodeId = tree.create_scroll_view(Style::default().column());
     for idx in 0..8usize {
         let item: NodeId = tree.create_text(format!("Row {idx}"), Style::default());

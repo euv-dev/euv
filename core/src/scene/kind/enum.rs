@@ -1,5 +1,15 @@
 use super::*;
 
+/// Caching strategy controlling whether a `NodeKind::Canvas` repaints every frame or can be retained in `PaintFragmentCache`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum CanvasCaching {
+    /// Dynamic canvas repainted on every display-list pass (e.g. live 2D/3D viewports or animated charts).
+    #[default]
+    DynamicPerFrame,
+    /// Static vector canvas whose emitted draw commands remain stable for a given style and bounds (e.g. icons and brand emblems).
+    RetainedStatic,
+}
+
 /// Semantic kind of a node in the cross-platform retained scene graph.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum NodeKind {
@@ -10,8 +20,8 @@ pub enum NodeKind {
     Text(String),
     /// Decoded bitmap image node.
     Image(ImageBuffer),
-    /// Custom vector/2D canvas surface invoking a draw callback.
-    Canvas,
+    /// Custom vector/2D canvas surface invoking a draw callback with its caching policy.
+    Canvas(CanvasCaching),
     /// Editable text input node with caret and IME support.
     Input(InputNodeState),
     /// Clipped scrollable container node.

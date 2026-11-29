@@ -253,7 +253,7 @@ impl A11yTree {
                         p
                     }
                     NodeKind::Image(_) => A11yProps::new(A11yRole::Image, String::new()),
-                    NodeKind::Canvas => A11yProps::new(A11yRole::Canvas, String::new()),
+                    NodeKind::Canvas(_) => A11yProps::new(A11yRole::Canvas, String::new()),
                     NodeKind::ScrollView => A11yProps::new(A11yRole::ScrollView, String::new()),
                     NodeKind::Portal => A11yProps::new(A11yRole::Dialog, String::new()),
                     NodeKind::View | NodeKind::Fragment => {
@@ -277,12 +277,12 @@ impl A11yTree {
                 inferred
             }
         };
-        let raw_children: &[NodeId] = node.get_children().as_slice();
-        let visible_children: Vec<NodeId> = if raw_children.is_empty() {
+        let child_count: usize = tree.child_count(node_id);
+        let visible_children: Vec<NodeId> = if child_count == 0 {
             Vec::new()
         } else {
-            let mut vis: Vec<NodeId> = Vec::with_capacity(raw_children.len());
-            for &cid in raw_children {
+            let mut vis: Vec<NodeId> = Vec::with_capacity(child_count);
+            for cid in tree.children_iter(node_id) {
                 if tree.get_node(cid).is_some_and(Self::is_node_exposed) {
                     vis.push(cid);
                 }
@@ -296,7 +296,7 @@ impl A11yTree {
             focused_id == Some(node_id),
             visible_children,
         ));
-        for &child_id in raw_children {
+        for child_id in tree.children_iter(node_id) {
             Self::collect_node(tree, child_id, root, focused_id, out);
         }
     }

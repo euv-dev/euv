@@ -707,7 +707,6 @@ impl EuvDataTable {
                 );
             });
             let mut next_children: Vec<NodeId> = Vec::with_capacity(row_count + 1);
-            let mut prev_children: Vec<NodeId> = Vec::with_capacity(row_count + 1);
             let mut q_heap: Vec<u8> = Vec::new();
             Effect::new(move || {
                 let asc: bool = sort_asc.get();
@@ -755,57 +754,8 @@ impl EuvDataTable {
                 }
                 handle_rows.with_write(
                     |tree: &mut SceneTree| {
-                        let unchanged: bool = tree
-                            .get_node(table_box)
-                            .map(|node: &SceneNode| {
-                                node.get_children().as_slice() == next_children.as_slice()
-                            })
-                            .unwrap_or(true);
-                        if unchanged {
-                            return;
-                        }
-                        prev_children.clear();
-                        let keep_header: bool = if let Some(parent_node) =
-                            tree.get_node_mut(table_box)
-                        {
-                            let keep: bool =
-                                parent_node.get_children().first() == Some(&header_row);
-                            if keep {
-                                prev_children
-                                    .extend_from_slice(&parent_node.get_children().as_slice()[1..]);
-                                parent_node.get_mut_children().truncate(1);
-                            } else {
-                                prev_children
-                                    .extend_from_slice(parent_node.get_children().as_slice());
-                                parent_node.get_mut_children().clear();
-                            }
-                            keep
-                        } else {
-                            return;
-                        };
-                        for old_child in prev_children.iter().copied() {
-                            if let Some(child_node) = tree.get_node_mut(old_child) {
-                                child_node.set_parent(None);
-                            }
-                        }
-                        let attach_slice: &[NodeId] = if keep_header {
-                            &next_children[1..]
-                        } else {
-                            next_children.as_slice()
-                        };
-                        for child in attach_slice.iter().copied() {
-                            if let Some(child_node) = tree.get_node_mut(child) {
-                                child_node.set_parent(Some(table_box));
-                            }
-                        }
-                        if let Some(parent_node) = tree.get_node_mut(table_box) {
-                            parent_node
-                                .get_mut_children()
-                                .extend_from_slice(attach_slice);
-                        }
-                        let dirty_lay: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        let dirty_child: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
-                        tree.mark_dirty(table_box, dirty_lay | dirty_child);
+                        let _: bool =
+                            tree.set_children_detached(table_box, next_children.as_slice());
                     },
                     (),
                 );

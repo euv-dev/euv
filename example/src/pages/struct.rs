@@ -11,8 +11,8 @@ pub struct ShowcasePulseEvent {
     pub(crate) seq: u32,
 }
 
-/// App-wide reactive global state store registered via `#[state_store]` and observed with `watch!(global ...)`.
-#[state_store]
+/// App-wide reactive global state store registered via `#[store]` and observed with `watch!(global ...)`.
+#[store]
 #[derive(Data, Debug, Default, PartialEq)]
 pub struct ShowcaseGlobalBanner {
     /// Total cross-component pulses received globally.
