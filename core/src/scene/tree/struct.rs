@@ -119,6 +119,16 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) theme_entries: HashMap<u32, ThemeNodeEntry>,
+    /// Dense per-node monotonic paint epoch parallel to `nodes` for O(1) `PaintFragmentCache` invalidation.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) paint_epochs: Vec<u32>,
+    /// Flag raised when `LayoutEngine` skips a `Display::None` node carrying `DIRTY_SUBTREE_LAYOUT` so `mark_dirty` never breaks early on stale descendant bits.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) has_stale_hidden_dirty: bool,
 }
 
 /// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.
@@ -136,11 +146,27 @@ pub struct SceneChildIter<'a> {
     pub(crate) remaining: usize,
 }
 
+/// Shared scene storage pairing interior-mutable `SceneTree` access with a zero-steady-state-allocation deferred write queue.
+#[derive(CustomDebug)]
+pub(crate) struct SceneHandleInner {
+    /// Interior-mutable retained UI scene tree.
+    pub(crate) tree: RefCell<SceneTree>,
+    /// Fast-path flag indicating at least one deferred mutation is queued (avoids `RefCell` touch in steady state).
+    pub(crate) has_deferred: Cell<bool>,
+    /// Lazily populated queue of re-entrant scene mutations deferred while `tree` is actively borrowed.
+    #[debug(skip)]
+    pub(crate) deferred_writes: RefCell<Vec<DeferredSceneWrite>>,
+}
+
+/// RAII guard tracking active `SceneTree` borrow nesting depth on the current thread.
+#[derive(Debug)]
+pub(crate) struct SceneBorrowGuard;
+
 /// Shared handle wrapping a `SceneTree` so reactive `Effect` closures can patch nodes directly.
 #[derive(Clone, CustomDebug)]
 pub struct SceneHandle {
-    /// Shared interior-mutable reference to the thread-local scene tree.
-    pub(crate) inner: Rc<RefCell<SceneTree>>,
+    /// Shared interior-mutable scene storage and deferred mutation queue.
+    pub(crate) inner: Rc<SceneHandleInner>,
 }
 
 /// Ambient framework-managed UI context binding the active `SceneHandle`, responsive signals, and platform metadata.

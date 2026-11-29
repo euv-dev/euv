@@ -473,6 +473,7 @@ pub fn euv_web_boot() {
     };
     web_attach_ime_proxy(&doc);
     register_native_action_bridge(web_native_action_bridge);
+    register_frame_wakeup(web_mark_needs_frame);
     let _: bool = web_refresh_cached_viewport(&win, &canvas);
     let _: bool = web_apply_cached_viewport(&canvas);
     let on_move: Closure<dyn FnMut(web_sys::PointerEvent)> =
@@ -703,7 +704,8 @@ pub fn euv_web_boot() {
                     || cur_route == ROUTE_GAME_3D
                     || cur_route == ROUTE_WATER;
                 let animating: bool = web_has_active_animations();
-                let dirty: bool = WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false));
+                let dirty: bool = WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false))
+                    || is_frame_needed();
                 let needs_continuous: bool = resized_or_scaled || on_game;
                 let needs_redraw: bool = animating || dirty;
                 if needs_continuous || needs_redraw {
@@ -713,6 +715,7 @@ pub fn euv_web_boot() {
                 let still_active: bool = on_game
                     || web_has_active_animations()
                     || WEB_NEEDS_FRAME.with(Cell::get)
+                    || is_frame_needed()
                     || !calibrated;
                 if still_active && web_should_pump_frames() {
                     web_start_raf_pump(&win_raf);
@@ -738,11 +741,15 @@ pub fn euv_web_boot() {
 fn web_should_pump_frames() -> bool {
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         match slot.try_borrow() {
-            Ok(guard) => guard
-                .as_ref()
-                .map(|(app, _): &(App, ShowcaseState)| app.should_pump_frames())
-                .unwrap_or(false),
-            Err(_) => false,
+            Ok(guard) => {
+                let pump: bool = guard
+                    .as_ref()
+                    .map(|(app, _): &(App, ShowcaseState)| app.should_pump_frames())
+                    .unwrap_or(false);
+                WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(pump));
+                pump
+            }
+            Err(_) => WEB_SHOULD_PUMP.with(Cell::get),
         }
     })
 }
@@ -809,6 +816,7 @@ fn web_dispatch_system_event(event: SystemEvent) {
     if !handled {
         return;
     }
+    WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(should_pump));
     if !should_pump {
         web_stop_raf_pump();
     } else {
@@ -1086,15 +1094,19 @@ fn web_pointer_from_dom(ev: &web_sys::PointerEvent, force_pressed: Option<bool>)
 /// - `PointerEvent` - Normalized pointer move event.
 #[cfg(target_arch = "wasm32")]
 fn web_queue_pointer_move_event(ptr: PointerEvent) {
+    let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr));
-            web_mark_needs_frame();
+            queued = true;
         }
     });
+    if queued {
+        web_mark_needs_frame();
+    }
 }
 
 /// Enqueues a browser pointer press into the active WebAssembly runtime for the next animation frame.
@@ -1104,15 +1116,19 @@ fn web_queue_pointer_move_event(ptr: PointerEvent) {
 /// - `PointerEvent` - Normalized pointer press event.
 #[cfg(target_arch = "wasm32")]
 fn web_queue_pointer_down_event(ptr: PointerEvent) {
+    let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
-            web_mark_needs_frame();
+            queued = true;
         }
     });
+    if queued {
+        web_mark_needs_frame();
+    }
 }
 
 /// Enqueues a browser pointer release into the active WebAssembly runtime for the next animation frame.
@@ -1122,15 +1138,19 @@ fn web_queue_pointer_down_event(ptr: PointerEvent) {
 /// - `PointerEvent` - Normalized pointer release event.
 #[cfg(target_arch = "wasm32")]
 fn web_queue_pointer_up_event(ptr: PointerEvent) {
+    let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
-            web_mark_needs_frame();
+            queued = true;
         }
     });
+    if queued {
+        web_mark_needs_frame();
+    }
 }
 
 /// Enqueues a browser pointer cancel (`0` cancels all active contacts) into the active WebAssembly runtime.
@@ -1140,15 +1160,19 @@ fn web_queue_pointer_up_event(ptr: PointerEvent) {
 /// - `u64` - Cancelled pointer identifier (`0` cancels all active pointers).
 #[cfg(target_arch = "wasm32")]
 fn web_queue_pointer_cancel(pointer_id: u64) {
+    let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerCancel(wid, pointer_id));
-            web_mark_needs_frame();
+            queued = true;
         }
     });
+    if queued {
+        web_mark_needs_frame();
+    }
 }
 
 /// Enqueues a normalized browser wheel scroll delta at `(x, y)` for coalesced VSync rendering.
@@ -1161,6 +1185,7 @@ fn web_queue_pointer_cancel(pointer_id: u64) {
 /// - `f32` - Vertical scroll delta.
 #[cfg(target_arch = "wasm32")]
 fn web_queue_scroll_at(x: f32, y: f32, dx: f32, dy: f32) {
+    let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
@@ -1168,9 +1193,12 @@ fn web_queue_scroll_at(x: f32, y: f32, dx: f32, dy: f32) {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
             app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
-            web_mark_needs_frame();
+            queued = true;
         }
     });
+    if queued {
+        web_mark_needs_frame();
+    }
 }
 
 /// Enqueues a browser key-down and optional printable text event for the next animation frame.
@@ -1185,6 +1213,7 @@ fn web_queue_key_down(key: &str, code_str: &str) {
         return;
     }
     let ime_active: bool = WEB_IME_ACTIVE.with(Cell::get);
+    let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
@@ -1197,9 +1226,12 @@ fn web_queue_key_down(key: &str, code_str: &str) {
             if !ime_active && key.chars().count() == 1 {
                 app.dispatch_window_event(WindowEvent::TextInput(wid, key.to_string()));
             }
-            web_mark_needs_frame();
+            queued = true;
         }
     });
+    if queued {
+        web_mark_needs_frame();
+    }
 }
 
 /// Dispatches committed browser IME or virtual keyboard text into the active WebAssembly runtime.
@@ -1212,15 +1244,19 @@ fn web_queue_text_input(text: String) {
     if text.is_empty() {
         return;
     }
+    let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::TextInput(wid, text));
-            web_mark_needs_frame();
+            queued = true;
         }
     });
+    if queued {
+        web_mark_needs_frame();
+    }
 }
 
 /// Reads and clears the hidden browser IME proxy `<input>` value, dispatching any pending text into `euv`.
@@ -1586,6 +1622,7 @@ fn web_sync_safe_area() -> bool {
 /// - `f32` - Measured browser presentation cadence in Hertz.
 #[cfg(target_arch = "wasm32")]
 fn web_report_host_refresh_rate(measured_hz: f32) {
+    let mut needs_redraw: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
@@ -1594,10 +1631,13 @@ fn web_report_host_refresh_rate(measured_hz: f32) {
             app.report_host_refresh_rate(measured_hz);
             let next_fps: f32 = app.get_context().get_live_fps().get_untracked();
             if (next_fps - prev_fps).abs() >= 1.0 {
-                web_mark_needs_frame();
+                needs_redraw = true;
             }
         }
     });
+    if needs_redraw {
+        web_mark_needs_frame();
+    }
 }
 
 /// Steps one coalesced WebAssembly frame during `requestAnimationFrame` with accurate real-time `dt_secs`.
@@ -1619,9 +1659,13 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
         let Some((app, _)) = borrow.as_mut() else {
             return 0;
         };
-        app.step_game_frame(dt_secs)
+        let hash: u64 = app
+            .step_game_frame(dt_secs)
             .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
+            .unwrap_or(0);
+        let pump: bool = app.should_pump_frames();
+        WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(pump));
+        hash
     })
 }
 
@@ -1634,6 +1678,7 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
 #[wasm_bindgen]
 pub fn euv_example_web_start() -> u64 {
     reset_reactive_runtime();
+    register_frame_wakeup(web_mark_needs_frame);
     let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) = web_query_initial_viewport();
     WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
         cell.set((left, top, css_w, css_h, dpr));
@@ -1691,6 +1736,8 @@ pub fn euv_example_web_start() -> u64 {
                 .step_frame()
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0);
+            let pump: bool = app.should_pump_frames();
+            WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(pump));
             WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
                 if let Ok(mut borrow) = slot.try_borrow_mut() {
                     *borrow = Some((app, state));

@@ -2158,6 +2158,24 @@ impl App {
             }
             WindowEvent::KeyUp(_, _) | WindowEvent::Ime(_, _) => {}
         }
+        if !self.get_background_frozen() {
+            self.flush_reactive_and_scene_updates();
+        }
+    }
+
+    /// Flushes pending reactive effects and any re-entrant deferred scene writes atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    fn flush_reactive_and_scene_updates(&self) {
+        for _ in 0..MAX_FLUSH_ITERATIONS {
+            flush_effects();
+            let drained: usize = self.get_scene().flush_deferred_writes();
+            if drained == 0 && !self.get_scene().has_deferred_writes() {
+                break;
+            }
+        }
     }
 
     /// Dispatches a frame's polled `WindowEvent` stream while coalescing consecutive continuous `Scroll` and `PointerMove` events without losing discrete input edges.
@@ -2237,7 +2255,7 @@ impl App {
         if self.get_background_frozen() {
             return Ok(self.record_background_frozen_frame(input_us));
         }
-        flush_effects();
+        self.flush_reactive_and_scene_updates();
         self.sync_immersive_fullscreen();
         self.flush_window_commands()?;
         self.prune_dead_or_hidden_gesture_targets();
@@ -2481,6 +2499,8 @@ impl App {
             FullRedrawReason::Resize | FullRedrawReason::DpiChange
         );
         let last_frame_dmg: DamageRegion = self.get_last_frame_damage();
+        self.flush_reactive_and_scene_updates();
+        let _: bool = take_frame_needed();
         let (
             scene_rev,
             has_transitions_after,
@@ -2563,6 +2583,10 @@ impl App {
                             if let Some(node) = tree.get_node_mut(nid) {
                                 node.get_mut_dirty().remove(DIRTY_SUBTREE_LAYOUT);
                             }
+                            if let Some(meta) = tree.get_mut_meta().get_mut(nid.as_usize()) {
+                                let next_dirty: u16 = meta.get_dirty() & !DIRTY_SUBTREE_LAYOUT;
+                                let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+                            }
                         }
                     }
                     let clipped_scroll_update: bool = !frame_arena.stashed_scroll_nodes.is_empty();
@@ -2572,7 +2596,12 @@ impl App {
                         if let Some(node) = tree.get_node_mut(nid) {
                             node.get_mut_dirty().insert(DIRTY_SUBTREE_LAYOUT);
                         }
+                        if let Some(meta) = tree.get_mut_meta().get_mut(nid.as_usize()) {
+                            let next_dirty: u16 = meta.get_dirty() | DIRTY_SUBTREE_LAYOUT;
+                            let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+                        }
                     }
+                    let layout_needed: bool = layout_pending || tree.root_has_layout_dirty();
                     let s_rev: u64 = tree.get_revision();
                     let trans_after: bool = tree.has_active_transitions();
                     let comp_only: bool = tree.get_last_collect_composite_only();
@@ -2582,7 +2611,7 @@ impl App {
                             if full_reason == FullRedrawReason::None {
                                 full_reason = if overflowed {
                                     FullRedrawReason::DamageOverflow
-                                } else if !allow_partial_layout && layout_pending {
+                                } else if !allow_partial_layout && layout_needed {
                                     FullRedrawReason::Forced
                                 } else {
                                     FullRedrawReason::LayoutFallback
@@ -2590,7 +2619,7 @@ impl App {
                             }
                         } else if tree_damage.bounds_rect().is_some() {
                             Self::merge_damage(&mut damage, tree_damage, phys_w, phys_h);
-                        } else if !layout_pending && damage.resolve(phys_w, phys_h).is_none() {
+                        } else if !layout_needed && damage.resolve(phys_w, phys_h).is_none() {
                             damage = DamageRegion::full();
                             if full_reason == FullRedrawReason::None {
                                 full_reason = FullRedrawReason::Forced;
@@ -2617,7 +2646,7 @@ impl App {
                     }
                     let damage_rect_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
                     let r_us: u64 = Self::phase_lap_us(&mut phase_mark);
-                    if damage_rect_opt.is_none() && !layout_pending {
+                    if damage_rect_opt.is_none() && !layout_needed {
                         return (
                             s_rev,
                             trans_after,

@@ -60,6 +60,9 @@ pub const NODE_FLAG_HAS_LIFECYCLE: u16 = 1 << 5;
 /// Per-node structural flag indicating an attached reactive ownership `Scope`.
 pub const NODE_FLAG_HAS_SCOPE: u16 = 1 << 6;
 
+/// Per-node structural flag indicating the node is currently enqueued in `SceneTree::dirty_paint_nodes`.
+pub(crate) const NODE_FLAG_IN_DIRTY_PAINT_QUEUE: u16 = 1 << 7;
+
 pub(crate) const DIRTY_LAYOUT_PASS_MASK: u16 =
     DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_TEXT + DIRTY_CHILDREN;
 

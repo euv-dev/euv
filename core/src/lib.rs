@@ -81,6 +81,7 @@ use std::{
     slice::from_raw_parts_mut,
     str::{Chars, from_utf8},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
+    thread::panicking,
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::{net::TcpListener, thread::spawn};

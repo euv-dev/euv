@@ -627,22 +627,31 @@ impl LayoutEngine {
                 return (Size::default(), LAYOUT_DEP_NONE, 0.0);
             }
             self.record_layout_snapshot(tree, node_id);
-            let prev_content_size: Size = if let Some(hidden_node) = tree.get_node_mut(node_id) {
-                let old_b: Rect = hidden_node.get_layout_box().get_bounds();
-                let csize: Size = hidden_node.get_layout_box().get_content_size();
-                if !Self::rect_approx_eq(old_b, Rect::default()) {
-                    stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
-                }
-                hidden_node.get_mut_layout_box().set_bounds(Rect::default());
-                hidden_node
-                    .get_mut_layout_box()
-                    .set_content_bounds(Rect::default());
-                hidden_node.set_last_constraint(Some(space));
-                hidden_node.get_mut_dirty().remove(DIRTY_LAYOUT_PASS_MASK);
-                csize
-            } else {
-                Size::default()
-            };
+            let (prev_content_size, had_subtree_dirty): (Size, bool) =
+                if let Some(hidden_node) = tree.get_node_mut(node_id) {
+                    let old_b: Rect = hidden_node.get_layout_box().get_bounds();
+                    let csize: Size = hidden_node.get_layout_box().get_content_size();
+                    let sub_dirty: bool = hidden_node.get_dirty().intersects(DIRTY_SUBTREE_LAYOUT);
+                    if !Self::rect_approx_eq(old_b, Rect::default()) {
+                        stats.set_nodes_changed(stats.get_nodes_changed().saturating_add(1));
+                    }
+                    hidden_node.get_mut_layout_box().set_bounds(Rect::default());
+                    hidden_node
+                        .get_mut_layout_box()
+                        .set_content_bounds(Rect::default());
+                    hidden_node.set_last_constraint(Some(space));
+                    hidden_node.get_mut_dirty().remove(DIRTY_LAYOUT_PASS_MASK);
+                    (csize, sub_dirty)
+                } else {
+                    (Size::default(), false)
+                };
+            if let Some(meta) = tree.get_mut_meta().get_mut(node_id.as_usize()) {
+                let next_dirty: u16 = meta.get_dirty() & !DIRTY_LAYOUT_PASS_MASK;
+                let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+            }
+            if had_subtree_dirty {
+                tree.set_has_stale_hidden_dirty(true);
+            }
             let Self { split_cache, .. } = self;
             split_cache.store_final(
                 slot_idx,
@@ -951,6 +960,10 @@ impl LayoutEngine {
             node.get_mut_layout_box().set_content_size(content_size);
             node.set_last_constraint(Some(space));
             node.get_mut_dirty().remove(DIRTY_LAYOUT_PASS_MASK);
+        }
+        if let Some(meta) = tree.get_mut_meta().get_mut(node_id.as_usize()) {
+            let next_dirty: u16 = meta.get_dirty() & !DIRTY_LAYOUT_PASS_MASK;
+            let _: &mut NodeMeta = meta.set_dirty(next_dirty);
         }
         let own_vis: Rect = shifted_node_bounds(bounds, Point::default(), node_transform);
         let is_clipped: bool = matches!(node_overflow, Overflow::Hidden | Overflow::Scroll);

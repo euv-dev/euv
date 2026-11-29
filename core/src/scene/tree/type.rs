@@ -5,3 +5,6 @@ pub type DisposedSubtreePayload = (Vec<Scope>, Vec<(NodeId, Rc<dyn Lifecycle>)>)
 
 /// Collected lifecycle observers and reactive scope identifiers for a mounted subtree.
 pub type SubtreeLifecycleTargets = (Vec<(NodeId, Rc<dyn Lifecycle>)>, Vec<ScopeId>);
+
+/// Deferred re-entrant scene mutation closure queued while `SceneTree` is borrowed.
+pub type DeferredSceneWrite = Box<dyn FnOnce(&mut SceneTree)>;
