@@ -1,19 +1,66 @@
-pub(crate) const DATA_TITLE: &str = "Virtualized Lists & Data Display";
-pub(crate) const DATA_SUBTITLE: &str =
-    "O(visible) virtualization for 10,000 rows plus progress and badges.";
-pub(crate) const DATA_CARD_TITLE: &str = "10,000-Row Virtual Viewport";
-pub(crate) const DATA_CARD_SUB: &str =
-    "Only rows intersecting the scroll viewport plus overscan are mounted.";
-pub(crate) const ROW_PREFIX: &str = "Virtual Row #";
-pub(crate) const BADGE_READY: &str = "Deterministic";
-pub(crate) const BADGE_LIVE: &str = "120Hz Native";
-pub(crate) const BTN_SCROLL_DOWN: &str = "Scroll Down (+160px)";
-pub(crate) const BTN_SCROLL_TOP: &str = "Back to Top";
-pub(crate) const TREE_NODE_WORKSPACE: &str = "Workspace";
-pub(crate) const TREE_NODE_CORE: &str = "euv-core";
-pub(crate) const TREE_NODE_UI: &str = "euv-ui";
-pub(crate) const TREE_NODE_PERF: &str = "euv-performance";
-pub(crate) const TREE_NODE_RENDER: &str = "Renderer (SW/GPU)";
-pub(crate) const TREE_NODE_REACTIVE: &str = "Reactive Signals";
-pub(crate) const TREE_NONE_SELECTED: &str = "None";
-pub(crate) const TREE_SELECTED_PREFIX: &str = "Selected Tree Node";
+pub(crate) const DATA_TITLE: &str = "Tables, Trees & Virtual Lists";
+pub(crate) const DATA_SUBTITLE: &str = "100,000-row virtualization, sortable data tables, fullscreen structured tables, progress bars, KPIs, and trees.";
+pub(crate) const DATA_KPI_ROWS_LABEL: &str = "Virtualized Rows";
+pub(crate) const DATA_KPI_ROWS_VAL: &str = "100,000";
+pub(crate) const DATA_KPI_ROWS_CAP: &str = "O(visible) sliding window mount";
+pub(crate) const DATA_KPI_COMPLEXITY_LABEL: &str = "Table Wrapping";
+pub(crate) const DATA_KPI_COMPLEXITY_VAL: &str = "No Ellipsis";
+pub(crate) const DATA_KPI_COMPLEXITY_CAP: &str = "Fullscreen 2D scroll & clean wrap";
+pub(crate) const DATA_KPI_TREE_LABEL: &str = "Reactive Nodes";
+pub(crate) const DATA_KPI_TREE_VAL: &str = "Zero VDOM";
+pub(crate) const DATA_KPI_TREE_CAP: &str = "Surgical arena updates per row";
+pub(crate) const DATA_VLIST_TITLE: &str = "100,000-Row Virtual Viewport";
+pub(crate) const DATA_VLIST_SUB: &str =
+    "Only rows intersecting the scroll viewport plus overscan are materialized.";
+pub(crate) const DATA_ROW_PREFIX: &str = "Virtual Row #";
+pub(crate) const DATA_BTN_SCROLL_DOWN: &str = "Scroll Down (+160px)";
+pub(crate) const DATA_BTN_SCROLL_TOP: &str = "Back to Top";
+pub(crate) const DATA_DTABLE_TITLE: &str = "Sortable & Filterable DataTable";
+pub(crate) const DATA_DTABLE_SUB: &str =
+    "Live filtering, ascending/descending sort toggle, and single-row selection.";
+pub(crate) const DATA_DTABLE_H_TARGET: &str = "Target";
+pub(crate) const DATA_DTABLE_H_FONT: &str = "Font Engine";
+pub(crate) const DATA_DTABLE_H_STATUS: &str = "Status";
+pub(crate) const DATA_DTABLE_R1_FONT: &str = "Skia Paint AA";
+pub(crate) const DATA_DTABLE_R1_STATUS: &str = "1:1 DPI";
+pub(crate) const DATA_DTABLE_R2_TARGET: &str = "iOS / iPadOS";
+pub(crate) const DATA_DTABLE_R2_FONT: &str = "CoreText @3x";
+pub(crate) const DATA_DTABLE_R2_STATUS: &str = "ProMotion";
+pub(crate) const DATA_DTABLE_R3_FONT: &str = "CoreText Retina";
+pub(crate) const DATA_DTABLE_R3_STATUS: &str = "Live Resize";
+pub(crate) const DATA_DTABLE_R4_TARGET: &str = "WebAssembly";
+pub(crate) const DATA_DTABLE_R4_FONT: &str = "Canvas2D AA";
+pub(crate) const DATA_DTABLE_R4_STATUS: &str = "Zero-JS";
+pub(crate) const DATA_TABLE_TITLE: &str = "Structured Table (Fullscreen)";
+pub(crate) const DATA_TABLE_SUB: &str =
+    "No-ellipsis wrapped cells with one-click fullscreen inspection across mobile and desktop.";
+pub(crate) const DATA_TABLE_H_CRATE: &str = "Crate";
+pub(crate) const DATA_TABLE_H_ROLE: &str = "Responsibility";
+pub(crate) const DATA_TABLE_H_BUDGET: &str = "Frame Budget";
+pub(crate) const DATA_TABLE_R1_CRATE: &str = "euv-core";
+pub(crate) const DATA_TABLE_R1_ROLE: &str =
+    "Reactive arena, Flexbox/Grid layout, and GPU uber-shader";
+pub(crate) const DATA_TABLE_R1_BUDGET: &str = "< 0.40 ms";
+pub(crate) const DATA_TABLE_R2_CRATE: &str = "euv-ui";
+pub(crate) const DATA_TABLE_R2_ROLE: &str = "60+ adaptive components and 17 Light/Dark themes";
+pub(crate) const DATA_TABLE_R2_BUDGET: &str = "0 CSS files";
+pub(crate) const DATA_TABLE_R3_CRATE: &str = "euv-macros";
+pub(crate) const DATA_TABLE_R3_ROLE: &str = "Zero-overhead view!, style!, state!, and #[component]";
+pub(crate) const DATA_TABLE_R3_BUDGET: &str = "Compile-time";
+pub(crate) const DATA_TREE_TITLE: &str = "Workspace Tree & Progress";
+pub(crate) const DATA_TREE_SUB: &str =
+    "Interactive collapsible hierarchy paired with linear progress indicators.";
+pub(crate) const DATA_TREE_WORKSPACE: &str = "Workspace";
+pub(crate) const DATA_TREE_CORE: &str = "euv-core";
+pub(crate) const DATA_TREE_UI: &str = "euv-ui";
+pub(crate) const DATA_TREE_PERF: &str = "euv-performance";
+pub(crate) const DATA_TREE_RENDER: &str = "Renderer (SW/GPU)";
+pub(crate) const DATA_TREE_REACTIVE: &str = "Reactive Signals";
+pub(crate) const DATA_TREE_NONE: &str = "None";
+pub(crate) const DATA_TREE_SELECTED_PREFIX: &str = "Selected Tree Node";
+pub(crate) const DATA_PROG_LAYOUT: &str = "Layout Cache Hit Rate (92%)";
+pub(crate) const DATA_PROG_ATLAS: &str = "Glyph Atlas Utilization (64%)";
+pub(crate) const DATA_PROG_VRAM: &str = "GPU Frame Arena Headroom (84%)";
+pub(crate) const DATA_VLIST_ROWS: usize = 100_000;
+pub(crate) const DATA_VLIST_ROW_H: f32 = 32.0;
+pub(crate) const DATA_VLIST_VIEWPORT_H: f32 = 224.0;

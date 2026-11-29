@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the complete shadcn/ui component showcase and production edge-case regression lab.
+/// Mounts the Architecture Case Study card with persistent `EuvNavigationMenu` tabs, uniform `SPACE_MD` spacing to the sibling telemetry chart, and a compact frame trace.
 ///
 /// # Arguments
 ///
@@ -9,11 +9,19 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted UI & Edge Lab page node.
-pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
-    let ctx: Context = current_context();
+/// - `NodeId` - Mounted architecture case study card node.
+pub(crate) fn mount_lab_architecture_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let nav_items: Vec<(String, String)> = vec![
+        (
+            LAB_NAV_ARCH_LABEL.to_string(),
+            LAB_NAV_ARCH_DESC.to_string(),
+        ),
+        (LAB_NAV_3D_LABEL.to_string(), LAB_NAV_3D_DESC.to_string()),
+        (
+            LAB_NAV_MEDIA_LABEL.to_string(),
+            LAB_NAV_MEDIA_DESC.to_string(),
+        ),
+    ];
     let chart_data: Vec<EuvChartPoint> = vec![
         EuvChartPoint::new("Mon".to_string(), 60.0),
         EuvChartPoint::new("Tue".to_string(), 88.0),
@@ -22,618 +30,483 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         EuvChartPoint::new("Fri".to_string(), 120.0),
         EuvChartPoint::new("Sat".to_string(), 116.0),
     ];
-    let left_split: NodeId = view! {
-        text {
-            style: {
-                font_size: 13.0
-                color: p.get_foreground()
+    let trace_spans: Vec<EuvTraceSpan> = vec![
+        EuvTraceSpan::new(
+            LAB_TRACE_LAYOUT.to_string(),
+            0.14,
+            0.0,
+            0.12,
+            EuvTone::Primary,
+        ),
+        EuvTraceSpan::new(
+            LAB_TRACE_BVH.to_string(),
+            0.88,
+            0.12,
+            0.60,
+            EuvTone::Success,
+        ),
+        EuvTraceSpan::new(
+            LAB_TRACE_TONEMAP.to_string(),
+            0.24,
+            0.72,
+            0.16,
+            EuvTone::Warning,
+        ),
+        EuvTraceSpan::new(
+            LAB_TRACE_BLIT.to_string(),
+            0.16,
+            0.88,
+            0.12,
+            EuvTone::Neutral,
+        ),
+    ];
+    view! {
+        EuvCard {
+            title: LAB_ARCH_TITLE.to_string()
+            tokens: tokens
+            subtitle: LAB_ARCH_SUB
+            row {
+                style: c_action_row()
+                EuvMarker {
+                    code: "01".to_string()
+                    label: LAB_MARKER_ZERO.to_string()
+                    tone: EuvTone::Primary
+                    tokens: tokens
+                }
+                EuvMarker {
+                    code: "02".to_string()
+                    label: LAB_MARKER_FPS.to_string()
+                    tone: EuvTone::Success
+                    tokens: tokens
+                }
+                EuvMarker {
+                    code: "03".to_string()
+                    label: LAB_MARKER_FREEZE.to_string()
+                    tone: EuvTone::Warning
+                    tokens: tokens
+                }
             }
-            "Left Split Pane (Drag handle ->)"
-        }
-    };
-    let right_split: NodeId = view! {
-        text {
-            style: {
-                font_size: 13.0
-                color: p.get_muted_foreground()
+            EuvNavigationMenu {
+                items: nav_items
+                active: state.get_lab_nav_menu_active()
+                tokens: tokens
             }
-            "Right Split Pane (Zero rebuild on drag)"
+            EuvChart {
+                title: LAB_CHART_TITLE.to_string()
+                kind: EuvChartKind::Bar
+                data: chart_data
+                tokens: tokens
+            }
+            EuvTrace {
+                title: LAB_TRACE_TITLE.to_string()
+                spans: trace_spans
+                tokens: tokens
+            }
         }
-    };
-    let rtl_sig: Signal<bool> = state.get_lab_rtl_mode();
+    }
+}
+
+/// Mounts the Scroll Chaining & Click Bubbling interactive recipe card.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted scroll and bubbling recipe card node.
+pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let p: ThemePalette = tokens.get_palette();
+    let g: ThemeGeometry = tokens.get_geometry();
+    let touches_sig: Signal<Vec<(u64, Point)>> = current_context().get_active_touches();
     let block_scroll: Signal<bool> = state.get_lab_block_scroll_chain();
     let stop_bubble: Signal<bool> = state.get_lab_stop_click_bubble();
     let parent_clicks: Signal<u32> = state.get_lab_parent_clicks();
     let child_clicks: Signal<u32> = state.get_lab_child_clicks();
-    let preserve_cnt: Signal<u32> = state.get_lab_resize_preserve_count();
-    let modal_open: Signal<bool> = state.get_modal_open();
-    let drawer_open: Signal<bool> = state.get_drawer_open();
-    let attach_vis: Signal<bool> = Signal::new(true);
-    let q_sel: Signal<Option<usize>> = Signal::new(Some(0));
-    let touches_sig: Signal<Vec<(u64, Point)>> = ctx.get_active_touches();
-    let pad_bounds_cell: Rc<Cell<Rect>> = Rc::new(Cell::new(Rect::default()));
-    let pad_bounds_memo: Rc<Cell<Rect>> = Rc::clone(&pad_bounds_cell);
-    let pad_bounds_paint: Rc<Cell<Rect>> = Rc::clone(&pad_bounds_cell);
-    let touch_ids_memo: Memo<Vec<u64>> = Memo::new(move || {
-        let pad_rect: Rect = pad_bounds_memo.get();
-        if pad_rect.get_width() <= 0.0 || pad_rect.get_height() <= 0.0 {
-            return Vec::new();
-        }
-        touches_sig
-            .get()
-            .into_iter()
-            .filter(|(_, pt): &(u64, Point)| pad_rect.contains(*pt))
-            .map(|(id, _): (u64, Point)| id)
-            .collect()
-    });
-    let ai_tick: Signal<u32> = Signal::new(0);
-    let ai_fps_sig: Signal<f32> = ctx.get_live_fps();
-    let ai_hz_sig: Signal<f32> = ctx.get_display_refresh_rate();
-    let ai_route_sig: Signal<String> = state.get_route();
-    let ai_scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
-    let mut touch_pad_id: NodeId = NodeId::default();
-    let page: NodeId = view! {
-        EuvPage {
-            title: "UI & Edge-Case Lab".to_string()
-            subtitle: "Full shadcn/ui component parity + multi-touch, propagation, overlay stack, AI Schema v1, and resize-preservation tests".to_string()
-            tokens: tokens
-            EuvCard {
-                title: "Multi-Touch & Gesture Isolation Pad".to_string()
-                tokens: tokens
-                subtitle: "Simultaneous multi-finger tracking with pointer IDs, pinch distance line, and gesture non-penetration"
-                row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(22.0)
-                        align: AlignItems::Center
-                        overflow: Overflow::Hidden
-                    }
+    let clicks_readout = move || -> String {
+        format!(
+            "Inner Clicks: {} | Outer Parent Clicks: {} | Active Touches: {}",
+            child_clicks.get(),
+            parent_clicks.get(),
+            touches_sig.get().len()
+        )
+    };
+    let build_nested_box = move || -> Vec<NodeId> {
+        let locked: bool = block_scroll.get();
+        let stop_clk: bool = stop_bubble.get();
+        let on_outer_click = move |_: &UiEvent| {
+            let _: bool = parent_clicks.update(|v: &mut u32| *v += 1);
+        };
+        let on_inner_click = move |_: &UiEvent| {
+            let _: bool = child_clicks.update(|v: &mut u32| *v += 1);
+        };
+        let rows: Vec<NodeId> = (1..=8_usize)
+            .map(|row_i: usize| {
+                let row_txt: String = format!(
+                    "Nested Scroll Row #{row_i} (scroll_lock={locked}, stop_bubble={stop_clk})"
+                );
+                view! {
                     text {
                         style: {
                             width: Length::Percent(100.0)
-                            font_size: 12.5
-                            font_weight: FontWeight::Medium
-                            color: p.get_primary()
-                            overflow: Overflow::Hidden
-                            text_overflow: TextOverflow::Ellipsis
+                            font_size: 12.0
+                            color: p.get_foreground()
                         }
-                        { move || {
-                            let ids: Vec<u64> = touch_ids_memo.get();
-                            if ids.is_empty() {
-                                TOUCH_PAD_READY_TEXT.to_string()
-                            } else {
-                                let labels: String = ids
-                                .iter()
-                                .map(|id: &u64| format!("#{id}"))
-                                .collect::<Vec<String>>()
-                                .join(" ");
-                                format!("Inside Pad: {} | Pointers: {labels}", ids.len())
-                            }
-                        } }
+                        { row_txt }
                     }
                 }
-                canvas {
-                    node_ref: touch_pad_id
+            })
+            .collect();
+        vec![view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                    background: p.get_muted()
+                    border: (g.get_border_width(), p.get_border())
+                    radius: g.get_radius_md()
+                }
+                on_click: on_outer_click
+                scroll {
                     style: {
                         width: Length::Percent(100.0)
-                        height: Length::Px(170.0)
-                        background: p.get_muted()
+                        height: Length::Px(104.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_card()
                         border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        stop_scroll_propagation: true
-                        stop_event_propagation: true
+                        radius: g.get_radius_sm()
+                        stop_scroll_propagation: locked
+                        stop_event_propagation: stop_clk
                     }
-                    painter: move |bounds: Rect, dl: &mut DisplayList| {
-                        pad_bounds_paint.set(bounds);
-                        let pts: Vec<(u64, Point)> = touches_sig.get_untracked();
-                        let palette: [Color; 5] = [
-                            Color::hex(0x2563EB),
-                            Color::hex(0x16A34A),
-                            Color::hex(0xEA580C),
-                            Color::hex(0x9333EA),
-                            Color::hex(0xDC2626),
-                        ];
-                        let inside_pts: Vec<(u64, Point)> = pts
-                        .into_iter()
-                        .filter(|(_, pt): &(u64, Point)| bounds.contains(*pt))
-                        .collect();
-                        if inside_pts.is_empty() {
-                            let mut hint_style: TextStyle = TextStyle::default();
-                            hint_style
-                            .set_font_size(12.0)
-                            .set_color(p.get_muted_foreground())
-                            .set_align(TextAlign::Center);
-                            dl.push(DrawCommand::TextRun {
-                                rect: Rect::new(
-                                    bounds.get_x() + 12.0,
-                                    bounds.get_y() + (bounds.get_height() - 18.0) * 0.5,
-                                    (bounds.get_width() - 24.0).max(1.0),
-                                    20.0,
-                                ),
-                                text: TOUCH_PAD_CANVAS_HINT.to_string(),
-                                style: hint_style,
-                            });
-                            return;
-                        }
-                        if inside_pts.len() >= 2 {
-                            for pair in inside_pts.windows(2) {
-                                dl.push(DrawCommand::Line {
-                                    from: pair[0].1,
-                                    to: pair[1].1,
-                                    color: p.get_primary().multiply_alpha(0.75),
-                                    width: 2.0,
-                                });
-                            }
-                        }
-                        for (idx, (pid, pt)) in inside_pts.iter().enumerate() {
-                            let col: Color = palette[idx % palette.len()];
-                            dl.push(DrawCommand::Circle {
-                                center: *pt,
-                                radius: 26.0,
-                                color: col.multiply_alpha(0.24),
-                            });
-                            dl.push(DrawCommand::Circle {
-                                center: *pt,
-                                radius: 10.0,
-                                color: col,
-                            });
-                            let mut tag_style: TextStyle = TextStyle::default();
-                            tag_style
-                            .set_font_size(11.0)
-                            .set_weight(FontWeight::Bold)
-                            .set_color(col);
-                            dl.push(DrawCommand::TextRun {
-                                rect: Rect::new(pt.get_x() + 14.0, pt.get_y() - 24.0, 96.0, 16.0),
-                                text: format!("#{pid}({:.0},{:.0})", pt.get_x(), pt.get_y()),
-                                style: tag_style,
-                            });
-                        }
-                        let mut hud_style: TextStyle = TextStyle::default();
-                        hud_style
-                        .set_font_size(11.5)
-                        .set_weight(FontWeight::Medium)
-                        .set_color(p.get_foreground());
-                        dl.push(DrawCommand::TextRun {
-                            rect: Rect::new(
-                                bounds.get_x() + 10.0,
-                                bounds.get_y() + 8.0,
-                                (bounds.get_width() - 20.0).max(1.0),
-                                18.0,
-                            ),
-                            text: format!("Live Contacts Inside Pad: {}", inside_pts.len()),
-                            style: hud_style,
-                        });
-                    }
-                }
-            }
-            EuvCard {
-                title: "AI Schema v1 & Reactive Telemetry Bridge".to_string()
-                tokens: tokens
-                subtitle: "Live introspection of SceneTree bounds, A11y tree, reactive graph, FPS, and interactive agent actions"
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        color: p.get_foreground()
-                    }
-                    { move || {
-                        let _: u32 = ai_tick.get();
-                        let rs: ReactiveStats = reactive_stats();
-                        #[cfg(debug_assertions)]
-                        let proto_label: &str = AI_SCHEMA_PROTOCOL_VERSION;
-                        #[cfg(not(debug_assertions))]
-                        let proto_label: &str = AI_SCHEMA_RELEASE_STRIPPED;
-                        let bridge_label: &str = if DevAutomationBridge::is_enabled() {
-                            AI_BRIDGE_STATUS_ACTIVE
-                        } else {
-                            AI_BRIDGE_STATUS_OFF
-                        };
-                        let ai_fps: f32 = ai_fps_sig.get();
-                        let ai_hz: f32 = ai_hz_sig.get().clamp(30.0, 480.0);
-                        let fps_display: String = if !ai_fps.is_finite() || ai_fps <= 0.05 {
-                            LABEL_FPS_IDLE.to_string()
-                        } else {
-                            format!("{ai_fps:.1}")
-                        };
-                        format!(
-                            "Protocol: {} ({}) | Route: {} | Scheme: {} | Display: {:.0}Hz | Live FPS: {} | Signals: {} | Memos: {} | Effects: {} | Scopes: {} | Clock: {}",
-                            proto_label,
-                            bridge_label,
-                            ai_route_sig.get(),
-                            ai_scheme_sig.get().as_str(),
-                            ai_hz,
-                            fps_display,
-                            rs.get_live_signals(),
-                            rs.get_live_memos(),
-                            rs.get_live_effects(),
-                            rs.get_live_scopes(),
-                            rs.get_clock()
-                        )
-                    } }
+                    ..rows
                 }
                 EuvActionRow {
                     EuvButton {
-                        label: "Refresh AI Telemetry".to_string()
-                        tokens: tokens
-                        outline()
-                        sm()
-                        on_click: move |_: &UiEvent| {
-                            let _: bool = ai_tick.update(|v: &mut u32| *v = v.wrapping_add(1));
-                        }
-                    }
-                }
-                EuvCodeBlock {
-                    code: "GET /ai/schema | /ai/snapshot | /ai/a11y | /ai/health\nPOST /ai/query | /ai/action | /ai/script (dev-only; 0B in release)".to_string()
-                    tokens: tokens
-                }
-            }
-            EuvCard {
-                title: "Complete shadcn/ui Component Parity".to_string()
-                tokens: tokens
-                subtitle: "Trace, Attachment, Bubble, Marker, Questionnaire, Chart, Combobox, DataTable, DatePicker, InputGroup, Item, NativeSelect, NavigationMenu, Resizable, Separator, Direction, Avatar, Kbd, Spinner, Skeleton, Breadcrumb, Empty"
-                row {
-                    style: c_action_row()
-                    EuvMarker {
-                        code: "01".to_string()
-                        label: "Zero WebView".to_string()
-                        tone: EuvTone::Primary
-                        tokens: tokens
-                    }
-                    EuvMarker {
-                        code: "02".to_string()
-                        label: "120+ FPS".to_string()
-                        tone: EuvTone::Success
-                        tokens: tokens
-                    }
-                    EuvMarker {
-                        code: "03".to_string()
-                        label: "Multi-Touch".to_string()
-                        tone: EuvTone::Warning
-                        tokens: tokens
-                    }
-                    EuvAvatar {
-                        initials: "EU".to_string()
-                        size: 32.0
-                        tokens: tokens
-                    }
-                    EuvKbd {
-                        key: "Cmd+K".to_string()
-                        tokens: tokens
-                    }
-                    EuvSpinner {
-                        size: 18.0
-                        tokens: tokens
-                    }
-                }
-                EuvTrace {
-                    title: "Frame Pipeline Trace (1.42ms Total)".to_string()
-                    spans: vec![
-                        EuvTraceSpan::new("layout.compute".to_string(), 0.14, 0.0, 0.12, EuvTone::Primary),
-                        EuvTraceSpan::new("bvh.raytrace_gi".to_string(), 0.88, 0.12, 0.60, EuvTone::Success),
-                        EuvTraceSpan::new("fxaa.tonemap".to_string(), 0.24, 0.72, 0.16, EuvTone::Warning),
-                        EuvTraceSpan::new("present.blit".to_string(), 0.16, 0.88, 0.12, EuvTone::Neutral),
-                    ]
-                    tokens: tokens
-                }
-                EuvAttachment {
-                    filename: "vice-boulevard-rt.wasm".to_string()
-                    meta: "48.2 KB · application/wasm · SHA-verified".to_string()
-                    visible: attach_vis
-                    tokens: tokens
-                }
-                EuvBubble {
-                    author: "Euv Runtime".to_string()
-                    content: "All 60+ shadcn/ui components rendered directly via Rust SceneTree with zero WebView.".to_string()
-                    tokens: tokens
-                    timestamp: "09:41"
-                }
-                EuvBubble {
-                    author: "Developer".to_string()
-                    content: "Verify multi-touch, text wrapping, blinking input caret & uncapped FPS live!".to_string()
-                    tokens: tokens
-                    timestamp: "09:42"
-                    outgoing: true
-                }
-                EuvQuestionnaire {
-                    prompt: "Preferred native target deployment pipeline?".to_string()
-                    options: vec![
-                        "Universal Native (Android + iOS + Desktop + Web)".to_string(),
-                        "Dynamic OTA .wasm Hot-Swap Modules".to_string(),
-                        "Embedded 3D Ray-Traced Engine Viewport".to_string(),
-                    ]
-                    selected: q_sel
-                    tokens: tokens
-                }
-                EuvNavigationMenu {
-                    items: vec![
-                        (
-                            "Architecture".to_string(),
-                            "Arena signals + deterministic Flexbox/Grid + retained scene graph.".to_string(),
-                        ),
-                        (
-                            "3D Engine".to_string(),
-                            "PBR metallic-roughness + BVH ray-traced shadows/reflections + FXAA.".to_string(),
-                        ),
-                        (
-                            "Media Suite".to_string(),
-                            "Pure-Rust Image, SVG, GIF, LIVE Photo, Video, WAV Audio, PDF, HTML.".to_string(),
-                        ),
-                    ]
-                    active: state.get_lab_nav_menu_active()
-                    tokens: tokens
-                }
-                EuvChart {
-                    title: "Frame Rate Telemetry (Bar)".to_string()
-                    kind: EuvChartKind::Bar
-                    data: chart_data.clone()
-                    tokens: tokens
-                }
-                EuvChart {
-                    title: "3D Ray-Tracing Throughput (Area)".to_string()
-                    kind: EuvChartKind::Area
-                    data: chart_data
-                    tokens: tokens
-                }
-                EuvCombobox {
-                    options: vec![
-                        "euv Native Rust".to_string(),
-                        "WebAssembly Zero-JS".to_string(),
-                        "Android ARM64 JNI".to_string(),
-                        "iOS CoreText Metal".to_string(),
-                        "macOS AppKit Retina".to_string(),
-                    ]
-                    selected: state.get_lab_combobox_selected()
-                    open: state.get_lab_combobox_open()
-                    tokens: tokens
-                    query: state.get_lab_combobox_query()
-                    placeholder: "Filter frameworks..."
-                }
-                EuvDatePicker {
-                    month_label: LABEL_CALENDAR_MONTH.to_string()
-                    selected_day: state.get_lab_date_day()
-                    open: state.get_lab_date_open()
-                    tokens: tokens
-                }
-                EuvInputGroup {
-                    value: state.get_lab_input_group_val()
-                    tokens: tokens
-                    prefix: "https://"
-                    placeholder: "subdomain"
-                    suffix: ".euv.dev"
-                }
-                EuvNativeSelect {
-                    options: vec![
-                        LAB_HZ_60.to_string(),
-                        LAB_HZ_120.to_string(),
-                        LAB_HZ_240.to_string(),
-                        LAB_HZ_360.to_string(),
-                    ]
-                    selected: state.get_lab_native_select_idx()
-                    tokens: tokens
-                }
-                EuvDataTable {
-                    headers: vec!["Target".to_string(), "Font Engine".to_string(), "Status".to_string()]
-                    rows: vec![
-                        vec![LABEL_PLATFORM_ANDROID.to_string(), "Skia Paint AA".to_string(), "1:1 DPI".to_string()],
-                        vec!["iOS / iPadOS".to_string(), "CoreText @3x".to_string(), "ProMotion".to_string()],
-                        vec![LABEL_PLATFORM_MACOS.to_string(), "CoreText Retina".to_string(), "Live Resize".to_string()],
-                        vec!["WebAssembly".to_string(), "Canvas2D AA".to_string(), "Zero-JS".to_string()],
-                    ]
-                    tokens: tokens
-                    filter: state.get_lab_table_filter()
-                    sort_ascending: state.get_lab_table_sort_asc()
-                    selected_row: state.get_lab_table_selected()
-                }
-                EuvResizable {
-                    left: left_split
-                    right: right_split
-                    split_ratio: state.get_lab_split_ratio()
-                    tokens: tokens
-                }
-                EuvItem {
-                    title: "Production shadcn/ui Alignment".to_string()
-                    tokens: tokens
-                    leading: "EU"
-                    description: "Unified layout grammar across all 17 design schemes with per-theme surface/radius tokens"
-                    trailing: LAB_ITEM_VER
-                }
-                column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_MD
-                    }
-                    EuvBreadcrumb {
-                        segments: vec!["Euv Studio".to_string(), "Design System".to_string(), "Components".to_string()]
-                        tokens: tokens
-                        active: state.get_breadcrumb_active()
-                    }
-                    EuvTypography {
-                        text: "Unified shadcn/ui Typography & Surface Tokens".to_string()
-                        variant: EuvTypographyVariant::H3
-                        tokens: tokens
-                    }
-                    EuvSkeleton {
-                        width: 260.0
-                        height: 18.0
-                        tokens: tokens
-                    }
-                    EuvEmpty {
-                        title: "No Pending Warnings".to_string()
-                        description: "All layout, scroll, shadow and typography checks passed.".to_string()
-                        tokens: tokens
-                    }
-                }
-            }
-            EuvCard {
-                title: "Boundary & Event Penetration Regression Lab".to_string()
-                tokens: tokens
-                subtitle: "Verify scroll lock, flexible event bubbling, overlay back stack, RTL alignment, and zero-rebuild resize preservation"
-                EuvSeparator {
-                    label: "EDGE-CASE REGRESSION SUITE".to_string()
-                    tokens: tokens
-                }
-                column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
-                    bind_children: move || {
-                        let dir: EuvTextDirection = if rtl_sig.get() {
-                            EuvTextDirection::Rtl
-                        } else {
-                            EuvTextDirection::Ltr
-                        };
-                        vec![view! {
-                            EuvDirection {
-                                direction: dir
-                                child: view! {
-                                    text {
-                                        style: {
-                                            font_size: 13.0
-                                            color: p.get_foreground()
-                                        }
-                                        { format!("Direction preview ({dir:?}): Unified layout alignment across LTR & RTL") }
-                                    }
-                                }
-                                tokens: tokens
-                            }
-                        }]
-                    }
-                }
-                column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
-                    EuvSwitch {
-                        checked: block_scroll
-                        label: "Lock Scroll Penetration".to_string()
-                        tokens: tokens
-                    }
-                    EuvSwitch {
-                        checked: stop_bubble
-                        label: "Stop Click Bubbling".to_string()
-                        tokens: tokens
-                    }
-                    EuvSwitch {
-                        checked: rtl_sig
-                        label: "RTL Direction".to_string()
-                        tokens: tokens
-                    }
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: "Increment Preserved Counter".to_string()
-                        tokens: tokens
-                        sm()
-                        on_click: move |_: &UiEvent| {
-                            let _: bool = preserve_cnt.update(|v: &mut u32| *v += 1);
-                        }
-                    }
-                    EuvButton {
-                        label: "Open Stacked Modal + Drawer".to_string()
+                        label: LAB_BTN_INNER_TARGET.to_string()
                         tokens: tokens
                         secondary()
                         sm()
-                        on_click: move |_: &UiEvent| {
-                            let _: bool = modal_open.set_if_changed(true);
-                            let _: bool = drawer_open.set_if_changed(true);
-                        }
+                        on_click: on_inner_click
                     }
-                    EuvButton {
-                        label: "Dismiss Top Overlay (Back)".to_string()
-                        tokens: tokens
-                        outline()
-                        sm()
-                        on_click: move |_: &UiEvent| {
-                            let _: bool = EuvOverlayStack::dismiss_top();
-                        }
-                    }
+                }
+            }
+        }]
+    };
+    view! {
+        EuvCard {
+            title: LAB_SCROLL_TITLE.to_string()
+            tokens: tokens
+            subtitle: LAB_SCROLL_SUB
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_SM
+                }
+                EuvSwitch {
+                    checked: block_scroll
+                    label: LAB_SWITCH_SCROLL_LOCK.to_string()
+                    tokens: tokens
+                }
+                EuvSwitch {
+                    checked: stop_bubble
+                    label: LAB_SWITCH_STOP_BUBBLE.to_string()
+                    tokens: tokens
                 }
                 text {
                     style: {
+                        width: Length::Percent(100.0)
                         font_size: 12.0
                         color: p.get_muted_foreground()
                     }
-                    { move || format!(
-                        "Inner Clicks: {} | Outer Parent Clicks: {} | Resize-Preserved Counter: {} | Overlay Stack Depth: {}",
-                        child_clicks.get(),
-                        parent_clicks.get(),
-                        preserve_cnt.get(),
-                        EuvOverlayStack::active_count()
-                    ) }
+                    { clicks_readout }
                 }
                 column {
                     style: {
                         width: Length::Percent(100.0)
                     }
-                    bind_children: move || {
-                        let locked: bool = block_scroll.get();
-                        let stop_clk: bool = stop_bubble.get();
-                        vec![view! {
-                            column {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    padding: Edges::all(SPACE_MD)
-                                    gap: SPACE_SM
-                                    background: p.get_muted()
-                                    border: (g.get_border_width(), p.get_border())
-                                    radius: g.get_radius_md()
-                                }
-                                on_click: move |_: &UiEvent| {
-                                    let _: bool = parent_clicks.update(|v: &mut u32| *v += 1);
-                                }
-                                scroll {
-                                    style: {
-                                        width: Length::Percent(100.0)
-                                        height: Length::Px(110.0)
-                                        padding: Edges::all(SPACE_SM)
-                                        gap: SPACE_XS
-                                        background: p.get_card()
-                                        border: (g.get_border_width(), p.get_border())
-                                        radius: g.get_radius_sm()
-                                        stop_scroll_propagation: locked
-                                        stop_event_propagation: stop_clk
-                                    }
-                                    for row_i in 1..=8 {
-                                        text {
-                                            style: {
-                                                font_size: 12.0
-                                                color: p.get_foreground()
-                                            }
-                                            { format!("Nested Scroll Row #{row_i} (scroll_lock={locked}, stop_bubble={stop_clk})") }
-                                        }
-                                    }
-                                }
-                                EuvActionRow {
-                                    EuvButton {
-                                        label: "Click Inner Target".to_string()
-                                        tokens: tokens
-                                        secondary()
-                                        sm()
-                                        on_click: move |_: &UiEvent| {
-                                            let _: bool = child_clicks.update(|v: &mut u32| *v += 1);
-                                        }
-                                    }
-                                }
-                            }
-                        }]
-                    }
+                    bind_children: build_nested_box
                 }
             }
         }
+    }
+}
+
+/// Mounts the RTL Direction & Resize-Safe State recipe card preserving `Increment Preserved Counter`.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted RTL and state-preservation recipe card node.
+pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let p: ThemePalette = tokens.get_palette();
+    let rtl_sig: Signal<bool> = state.get_lab_rtl_mode();
+    let preserve_cnt: Signal<u32> = state.get_lab_resize_preserve_count();
+    let on_increment = move |_: &UiEvent| {
+        let _: bool = preserve_cnt.update(|v: &mut u32| *v += 1);
     };
-    let touch_handle: SceneHandle = ctx.get_scene().clone();
-    let (touch_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let _: Vec<(u64, Point)> = touches_sig.get();
-            touch_handle.mark_dirty(touch_pad_id, DIRTY_PAINT);
-        })
-    });
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(touch_pad_id, touch_scope);
-        },
-        (),
-    );
-    page
+    let counter_readout = move || -> String {
+        format!(
+            "Resize-Preserved Counter: {} | Direction: {}",
+            preserve_cnt.get(),
+            if rtl_sig.get() { "RTL" } else { "LTR" }
+        )
+    };
+    let build_dir_preview = move || -> Vec<NodeId> {
+        let dir: EuvTextDirection = if rtl_sig.get() {
+            EuvTextDirection::Rtl
+        } else {
+            EuvTextDirection::Ltr
+        };
+        let dir_label: String =
+            format!("Direction preview ({dir:?}): Unified layout alignment across LTR & RTL");
+        let child_node: NodeId = view! {
+            text {
+                style: {
+                    width: Length::Percent(100.0)
+                    font_size: 13.0
+                    color: p.get_foreground()
+                }
+                { dir_label }
+            }
+        };
+        vec![view! {
+            EuvDirection {
+                direction: dir
+                child: child_node
+                tokens: tokens
+            }
+        }]
+    };
+    view! {
+        EuvCard {
+            title: LAB_RTL_TITLE.to_string()
+            tokens: tokens
+            subtitle: LAB_RTL_SUB
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
+                EuvSwitch {
+                    checked: rtl_sig
+                    label: LAB_SWITCH_RTL.to_string()
+                    tokens: tokens
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                    }
+                    bind_children: build_dir_preview
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: LAB_BTN_PRESERVE.to_string()
+                        tokens: tokens
+                        sm()
+                        on_click: on_increment
+                    }
+                }
+                text {
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.0
+                        color: p.get_muted_foreground()
+                    }
+                    { counter_readout }
+                }
+            }
+        }
+    }
+}
+
+/// Mounts the Resizable Settings Panel composition recipe card.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted settings split panel recipe card node.
+pub(crate) fn mount_lab_settings_recipe_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let p: ThemePalette = tokens.get_palette();
+    let autosave: Signal<bool> = Signal::new(true);
+    let record_traces: Signal<bool> = Signal::new(false);
+    let split_ratio: Signal<f32> = state.get_lab_split_ratio();
+    let settings_summary = move || -> String {
+        format!(
+            "Split: {:.0}% | Auto-save: {} | Traces: {}",
+            split_ratio.get() * 100.0,
+            autosave.get(),
+            record_traces.get()
+        )
+    };
+    let left_pane: NodeId = view! {
+        column {
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_SM
+            }
+            text {
+                style: {
+                    width: Length::Percent(100.0)
+                    font_size: 13.0
+                    font_weight: FontWeight::SemiBold
+                    color: p.get_foreground()
+                }
+                { LAB_SPLIT_LEFT_HEAD }
+            }
+            EuvSwitch {
+                checked: autosave
+                label: LAB_SWITCH_AUTOSAVE.to_string()
+                tokens: tokens
+            }
+            EuvSwitch {
+                checked: record_traces
+                label: LAB_SWITCH_TELEMETRY.to_string()
+                tokens: tokens
+            }
+        }
+    };
+    let right_pane: NodeId = view! {
+        column {
+            style: {
+                width: Length::Percent(100.0)
+                gap: SPACE_SM
+            }
+            text {
+                style: {
+                    width: Length::Percent(100.0)
+                    font_size: 13.0
+                    font_weight: FontWeight::SemiBold
+                    color: p.get_foreground()
+                }
+                { LAB_SPLIT_RIGHT_HEAD }
+            }
+            text {
+                style: {
+                    width: Length::Percent(100.0)
+                    font_size: 12.5
+                    color: p.get_muted_foreground()
+                }
+                { LAB_SPLIT_RIGHT_DESC }
+            }
+            text {
+                style: {
+                    width: Length::Percent(100.0)
+                    font_size: 12.0
+                    color: p.get_primary()
+                }
+                { settings_summary }
+            }
+        }
+    };
+    view! {
+        EuvCard {
+            title: LAB_SETTINGS_TITLE.to_string()
+            tokens: tokens
+            subtitle: LAB_SETTINGS_SUB
+            EuvResizable {
+                left: left_pane
+                right: right_pane
+                split_ratio: split_ratio
+                tokens: tokens
+            }
+        }
+    }
+}
+
+/// Mounts the Assistant Thread & Quick Poll real-world composition recipe card.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted thread and poll recipe card node.
+pub(crate) fn mount_lab_thread_recipe_card(tokens: ThemeTokens) -> NodeId {
+    let attach_vis: Signal<bool> = Signal::new(true);
+    let poll_sel: Signal<Option<usize>> = Signal::new(Some(0));
+    let poll_options: Vec<String> = vec![
+        LAB_POLL_OPT_1.to_string(),
+        LAB_POLL_OPT_2.to_string(),
+        LAB_POLL_OPT_3.to_string(),
+    ];
+    view! {
+        EuvCard {
+            title: LAB_THREAD_TITLE.to_string()
+            tokens: tokens
+            subtitle: LAB_THREAD_SUB
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                }
+                EuvBubble {
+                    author: LAB_BUBBLE_BOT_AUTHOR.to_string()
+                    content: LAB_BUBBLE_BOT_BODY.to_string()
+                    tokens: tokens
+                    timestamp: LAB_TIME_A
+                }
+                EuvBubble {
+                    author: LAB_BUBBLE_DEV_AUTHOR.to_string()
+                    content: LAB_BUBBLE_DEV_BODY.to_string()
+                    tokens: tokens
+                    timestamp: LAB_TIME_B
+                    outgoing: true
+                }
+                EuvAttachment {
+                    filename: LAB_ATTACH_FILE.to_string()
+                    meta: LAB_ATTACH_META.to_string()
+                    visible: attach_vis
+                    tokens: tokens
+                }
+                EuvQuestionnaire {
+                    prompt: LAB_POLL_PROMPT.to_string()
+                    options: poll_options
+                    selected: poll_sel
+                    tokens: tokens
+                }
+            }
+        }
+    }
+}
+
+/// Mounts the clean Architecture & Cases page featuring the persistent Architecture navigation case study plus compact real-world composition recipes.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted architecture and cases page node.
+pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let arch_card: NodeId = mount_lab_architecture_card(state, tokens);
+    let recipe_cards: Vec<NodeId> = vec![
+        mount_lab_scroll_recipe_card(state, tokens),
+        mount_lab_rtl_recipe_card(state, tokens),
+        mount_lab_settings_recipe_card(state, tokens),
+        mount_lab_thread_recipe_card(tokens),
+    ];
+    let recipes_grid: NodeId = mount_responsive_grid(recipe_cards, 2);
+    view! {
+        EuvPage {
+            title: LAB_TITLE.to_string()
+            subtitle: LAB_SUBTITLE.to_string()
+            tokens: tokens
+            { arch_card }
+            { recipes_grid }
+        }
+    }
 }
