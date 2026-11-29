@@ -822,13 +822,19 @@ impl EuvBottomNav {
                 ctx_anim.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         if let Some(target_i) = next_idx {
-                            let cur_visual_tx: f32 = tree
-                                .get_node(indicator_node)
-                                .map(|n: &SceneNode| {
-                                    n.style_ref().get_paint().get_transform().get_translate_x()
-                                })
-                                .unwrap_or(prev_drag);
-                            let from_x: f32 = if let Some(old_i) = prev_idx
+                            let bar_visible: bool = tree.is_node_visible(bar_node);
+                            let cur_visual_tx: f32 = if bar_visible {
+                                tree.get_node(indicator_node)
+                                    .map(|n: &SceneNode| {
+                                        n.style_ref().get_paint().get_transform().get_translate_x()
+                                    })
+                                    .unwrap_or(prev_drag)
+                            } else {
+                                0.0
+                            };
+                            let from_x: f32 = if !bar_visible {
+                                0.0
+                            } else if let Some(old_i) = prev_idx
                                 && old_i != target_i
                             {
                                 let exact_delta: Option<f32> = match (
