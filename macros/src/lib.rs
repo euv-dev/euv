@@ -28,10 +28,11 @@ use {
     proc_macro2::Span,
     quote::{quote, quote_spanned},
     syn::{
-        Attribute, Data, DeriveInput, Error, Expr, ExprRange, Field, Fields, FnArg, Ident,
-        ImplGenerics, ImplItem, ImplItemFn, ItemFn, ItemImpl, ItemStruct, LitBool, LitInt, LitStr,
-        Meta, Pat, Path, PathArguments, PathSegment, RangeLimits, Result, ReturnType, Stmt, Token,
-        Type, TypeGenerics, Visibility, WhereClause, braced, parenthesized,
+        Attribute, Data, DeriveInput, Error, Expr, ExprRange, Field, Fields, FnArg,
+        GenericArgument, Ident, ImplGenerics, ImplItem, ImplItemFn, ItemFn, ItemImpl, ItemStruct,
+        LitBool, LitInt, LitStr, Meta, Pat, Path, PathArguments, PathSegment, RangeLimits, Result,
+        ReturnType, Stmt, Token, Type, TypeGenerics, Visibility, WhereClause, braced,
+        parenthesized,
         parse::{Parse, ParseBuffer, ParseStream},
         parse_macro_input,
         punctuated::Punctuated,
@@ -66,7 +67,7 @@ use {
 /// }
 /// ```
 ///
-/// All styling on primitive `view!` elements must live inside `style: { ... }`, `style: style! { ... }`, or `style: expr`; loose top-level style properties are rejected at compile time:
+/// All styling on primitive `view!` elements and custom `#[derive(Props)]` components must converge strictly inside `style: { ... }`, `style: style! { ... }`, or `style: expr`; loose top-level style properties and CSS aliases are rejected at compile time:
 ///
 /// ```compile_fail
 /// use euv::*;
@@ -75,6 +76,51 @@ use {
 ///     view! {
 ///         column {
 ///             width: Length::Px(100.0)
+///         }
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// fn invalid_loose_css_alias() -> NodeId {
+///     view! {
+///         row {
+///             border_radius: 8.0
+///         }
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// #[derive(Props)]
+/// struct StyledCard {
+///     title: String,
+///     style: Option<Style>,
+/// }
+///
+/// #[component]
+/// impl StyledCard {
+///     fn render(&self) -> NodeId {
+///         let Self { title, style } = self;
+///         let st: Style = Style::default().with_overrides(*style);
+///         view! {
+///             column {
+///                 style: st
+///                 text { { title.as_str() } }
+///             }
+///         }
+///     }
+/// }
+///
+/// fn invalid_component_loose_style() -> NodeId {
+///     view! {
+///         StyledCard {
+///             title: "Demo"
+///             width: Length::Px(200.0)
 ///         }
 ///     }
 /// }

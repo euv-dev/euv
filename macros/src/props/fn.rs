@@ -57,6 +57,18 @@ pub(crate) fn expand_props_derive(input: DeriveInput) -> proc_macro2::TokenStrea
                         self
                     }
                 }
+            } else if is_option_style_type(fty) {
+                quote_spanned! {fname.span()=>
+                    #[must_use]
+                    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+                    pub fn #fname<__EuvStyle>(mut self, value: __EuvStyle) -> Self
+                    where
+                        __EuvStyle: ::core::convert::Into<#fty>,
+                    {
+                        self.#fname = ::core::convert::Into::into(value);
+                        self
+                    }
+                }
             } else {
                 quote_spanned! {fname.span()=>
                     #[must_use]
@@ -150,4 +162,44 @@ fn is_string_type(ty: &Type) -> bool {
         return false;
     };
     last.ident == TYPE_NAME_STRING && matches!(last.arguments, PathArguments::None)
+}
+
+/// Returns `true` when `ty` is `Option<Style>` (unqualified or module-qualified) so `#[derive(Props)]` accepts `Style`, `style: { ... }`, `style! { ... }`, and `Option<Style>` uniformly.
+///
+/// # Arguments
+///
+/// - `&Type` - Field type AST to inspect.
+///
+/// # Returns
+///
+/// - `bool` - Whether `ty` is `Option<Style>`.
+fn is_option_style_type(ty: &Type) -> bool {
+    let Type::Path(type_path) = ty else {
+        return false;
+    };
+    if type_path.qself.is_some() {
+        return false;
+    }
+    let Some(last) = type_path.path.segments.last() else {
+        return false;
+    };
+    if last.ident != TYPE_NAME_OPTION {
+        return false;
+    }
+    let PathArguments::AngleBracketed(ref args) = last.arguments else {
+        return false;
+    };
+    if args.args.len() != 1 {
+        return false;
+    }
+    let Some(GenericArgument::Type(Type::Path(inner_path))) = args.args.first() else {
+        return false;
+    };
+    if inner_path.qself.is_some() {
+        return false;
+    }
+    let Some(inner_last) = inner_path.path.segments.last() else {
+        return false;
+    };
+    inner_last.ident == TYPE_NAME_STYLE && matches!(inner_last.arguments, PathArguments::None)
 }

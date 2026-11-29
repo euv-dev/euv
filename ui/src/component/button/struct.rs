@@ -25,11 +25,10 @@ pub struct EuvButton {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) fill: bool,
-    /// Optional minimum logical width in pixels for auto-fill wrapping button rows.
+    /// Optional style overrides merged onto the resolved button style (`style: { min_width: ..., margin: ... }`).
     #[new(skip)]
     #[get(type(copy))]
-    #[prop(custom)]
-    pub(crate) min_width: Option<f32>,
+    pub(crate) style: Option<Style>,
     /// Active theme token bundle.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

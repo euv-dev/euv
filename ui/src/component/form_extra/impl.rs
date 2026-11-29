@@ -121,7 +121,6 @@ impl EuvTextarea {
         let g: ThemeGeometry = tok.get_geometry();
         let card_surface: SurfaceColors = p.surface(SurfaceRole::Card);
         let sig: Signal<String> = self.get_value();
-        let h: f32 = self.get_height();
         let initial: String = sig.get_untracked();
         let caret: usize = initial.len();
         let Self { placeholder, .. } = self;
@@ -132,24 +131,26 @@ impl EuvTextarea {
                 let _: bool = sig.set_if_changed(val.clone());
             }
         };
+        let input_st: Style = style! {
+            width: Length::Percent(100.0)
+            height: Length::Px(96.0)
+            padding: Edges::all(SPACE_SM)
+            background: card_surface.get_bg()
+            border: (g.get_border_width(), card_surface.get_border())
+            radius: g.get_radius_md()
+            focus_ring: Border::new(g.get_ring_width(), p.get_ring())
+            overflow: Overflow::Hidden
+            color: card_surface.get_fg()
+            font_size: g.get_font_body()
+        }
+        .with_overrides(self.get_style());
         let node: NodeId = view! {
             input {
                 value: initial.clone()
                 placeholder: placeholder_owned
                 caret: caret
                 multiline: true
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(h)
-                    padding: Edges::all(SPACE_SM)
-                    background: card_surface.get_bg()
-                    border: (g.get_border_width(), card_surface.get_border())
-                    radius: g.get_radius_md()
-                    focus_ring: Border::new(g.get_ring_width(), p.get_ring())
-                    overflow: Overflow::Hidden
-                    color: card_surface.get_fg()
-                    font_size: g.get_font_body()
-                }
+                style: input_st
                 role: A11yRole::TextInput
                 a11y_label: a11y_label.clone()
                 a11y_value: initial

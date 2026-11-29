@@ -33,42 +33,6 @@ impl EuvCard {
         self.get_mut_children().push(child);
         self
     }
-
-    /// Sets the interactive text selection and copy mode for text inside the card (`TextSelectMode::None` by default).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source card.
-    /// - `TextSelectMode` - Selection mode applied to the card subtree.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated card.
-    #[must_use]
-    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
-        self.set_text_select(Some(mode));
-        self
-    }
-
-    /// Controls whether text inside the card is selectable.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source card.
-    /// - `bool` - `true` to enable text selection across the card subtree.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated card.
-    #[must_use]
-    pub fn selectable(self, enabled: bool) -> Self {
-        let mode: TextSelectMode = if enabled {
-            TextSelectMode::SelectAndCopy
-        } else {
-            TextSelectMode::None
-        };
-        self.text_select(mode)
-    }
 }
 
 /// Declarative `#[component]` implementation for `EuvCard`.
@@ -94,14 +58,12 @@ impl EuvCard {
             title,
             subtitle,
             children,
-            text_select,
+            style,
             ..
         } = self;
         let mut root_st: Style = tokens.card_style();
-        if let Some(mode) = *text_select {
-            root_st = root_st.text_select(mode);
-        }
         let _: &mut LayoutStyle = root_st.get_mut_layout().set_width(Length::Percent(100.0));
+        root_st = root_st.with_overrides(*style);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(root_st);

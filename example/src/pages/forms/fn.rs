@@ -96,8 +96,10 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
                 EuvTextarea {
                     value: bio
                     placeholder: FORMS_BIO_PLACEHOLDER.to_string()
-                    height: 54.0
                     tokens: tokens
+                    style: {
+                        height: Length::Px(54.0)
+                    }
                 }
                 EuvField {
                     label: FORMS_FIELD_DOMAIN.to_string()

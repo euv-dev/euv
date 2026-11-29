@@ -627,7 +627,9 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
             EuvIcon {
                 icon: Some(EuvIconName::Search)
                 size: 16.0
-                color: p.get_foreground()
+                style: {
+                    color: p.get_foreground()
+                }
             }
         };
         icon_node = ic;

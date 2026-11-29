@@ -271,6 +271,25 @@ pub(crate) const ERR_TAG_COL_REMOVED: &str =
 /// Error message prefix when a style property is written loosely on a `view!` element instead of inside `style: { ... }`.
 pub(crate) const ERR_LOOSE_STYLE_PROP_PREFIX: &str = "style property";
 
+/// Common non-canonical CSS/style alias keys rejected with explicit `style: { ... }` migration guidance when written directly on a `view!` element.
+pub(crate) const LOOSE_STYLE_ALIAS_PROPS: &[(&str, &str)] = &[
+    ("bg", "background"),
+    ("text_color", "color"),
+    ("border_radius", "radius"),
+    ("border_width", "border"),
+    ("border_color", "border"),
+    ("align_items", "align"),
+    ("justify_content", "justify"),
+    ("flex", "flex_grow"),
+    ("top", "inset"),
+    ("right", "inset"),
+    ("bottom", "inset"),
+    ("left", "inset"),
+    ("box_shadow", "shadow"),
+    ("height_px", "height"),
+    ("backdrop_blur", "shadow"),
+];
+
 /// Error message when an unsupported property is placed on a transparent `fragment` element.
 pub(crate) const ERR_FRAGMENT_PROP_FORBIDDEN: &str = "`fragment` is a transparent grouping container and only supports `node_ref:` and `bind_children:`";
 

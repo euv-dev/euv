@@ -161,7 +161,9 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
                 EuvIcon {
                     symbol: "*".to_string()
                     size: 18.0
-                    color: tokens.get_palette().get_primary()
+                    style: {
+                        color: tokens.get_palette().get_primary()
+                    }
                 }
                 EuvTag {
                     label: "Native".to_string()
@@ -179,9 +181,11 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
                     tokens: tokens
                 }
                 EuvSkeleton {
-                    width: 140.0
-                    height: 16.0
                     tokens: tokens
+                    style: {
+                        width: Length::Px(140.0)
+                        height: Length::Px(16.0)
+                    }
                 }
                 EuvSpinner {
                     size: 24.0
@@ -191,8 +195,10 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
         };
         let right_p: NodeId = view! {
             EuvScrollArea {
-                height: 240.0
                 tokens: tokens
+                style: {
+                    height: Length::Px(240.0)
+                }
                 EuvTimeline {
                     items: vec![EuvTimelineItem::new(
                         "Boot".to_string(),
@@ -264,8 +270,10 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
                     tokens: tokens
                 }
                 EuvGrid {
-                    columns: 2
-                    gap: SPACE_MD
+                    style: {
+                        columns: 2
+                        gap: SPACE_MD
+                    }
                     EuvForm {
                         tokens: tokens
                         EuvLabel {
@@ -276,8 +284,10 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
                         EuvTextarea {
                             value: text_sig
                             placeholder: "Write...".to_string()
-                            height: 72.0
                             tokens: tokens
+                            style: {
+                                height: Length::Px(72.0)
+                            }
                         }
                         EuvNumberInput {
                             value: num_sig
@@ -2147,13 +2157,17 @@ fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
                 EuvCard {
                     title: "Selectable Card".to_string()
                     tokens: tokens
-                    selectable: true
+                    style: {
+                        text_select: TextSelectMode::SelectAndCopy
+                    }
                     EuvAlert {
                         title: "Selectable Alert".to_string()
                         description: "Alert description text".to_string()
                         tone: EuvTone::Primary
                         tokens: tokens
-                        selectable: true
+                        style: {
+                            text_select: TextSelectMode::SelectAndCopy
+                        }
                     }
                 }
                 EuvMarkdown {
@@ -3439,7 +3453,9 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
                 tokens,
             )
             .mount();
-            let mut area: EuvScrollArea = EuvScrollArea::new(110.0, tokens);
+            let mut area: EuvScrollArea = EuvScrollArea::new(tokens).style(style! {
+                height: Length::Px(110.0)
+            });
             for i in 0..8usize {
                 let item: NodeId = view! {
                     text {
@@ -3691,7 +3707,9 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
         for lbl in labels.iter() {
             narrow_btns.push(
                 EuvButton::new((*lbl).to_string(), tokens)
-                    .min_width(110.0)
+                    .style(style! {
+                        min_width: Length::Px(110.0)
+                    })
                     .mount(),
             );
         }
@@ -3706,7 +3724,9 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
         for lbl in labels.iter() {
             group_btns.push(
                 EuvButton::new((*lbl).to_string(), tokens)
-                    .min_width(110.0)
+                    .style(style! {
+                        min_width: Length::Px(110.0)
+                    })
                     .mount(),
             );
         }
@@ -3718,7 +3738,9 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
         for lbl in labels.iter() {
             wide_btns.push(
                 EuvButton::new((*lbl).to_string(), tokens)
-                    .min_width(110.0)
+                    .style(style! {
+                        min_width: Length::Px(110.0)
+                    })
                     .mount(),
             );
         }
@@ -4249,7 +4271,10 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
             tokens,
         )
         .mount();
-        let short_area: NodeId = EuvScrollArea::new(120.0, tokens)
+        let short_area: NodeId = EuvScrollArea::new(tokens)
+            .style(style! {
+                height: Length::Px(120.0)
+            })
             .child(view! { text { "Only one short line" } })
             .mount();
         let short_vlist: NodeId = EuvVirtualList::new(2, 24.0, short_scroll_sig, tokens)

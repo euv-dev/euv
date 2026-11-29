@@ -865,8 +865,10 @@ fn euv_echart_widget_mounts_reactively_in_headless_app() {
                 EuvEChart {
                     option_signal: opt_sig
                     tokens: tokens
-                    width: Length::Percent(100.0)
-                    height: Length::Px(320.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(320.0)
+                    }
                 }
             }
         }
@@ -875,8 +877,7 @@ fn euv_echart_widget_mounts_reactively_in_headless_app() {
     assert_ne!(frame1.get_frame_hash(), 0);
     assert!(frame1.get_draw_commands() >= 20);
     let init_props: EuvEChart = <EuvEChart as ComponentProps>::init_props();
-    assert_eq!(init_props.get_width(), Length::Percent(100.0));
-    assert_eq!(init_props.get_height(), Length::Px(340.0));
+    assert!(init_props.get_style().is_none());
     assert!(init_props.get_interactive());
     let opt_b: EuvChartOption = opt_a.add_series(EuvChartSeries::new(
         "Target",
@@ -990,8 +991,10 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
                 EuvEChart {
                     option: opt
                     tokens: tokens
-                    width: Length::Percent(100.0)
-                    height: Length::Px(260.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(260.0)
+                    }
                 }
             };
             vec![node]
@@ -1175,8 +1178,10 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
     let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
     let _: NodeId = app.mount(move || {
         let chart_node: NodeId = EuvEChart::new(opt, tokens)
-            .width(Length::Px(366.0))
-            .height(Length::Px(260.0))
+            .style(style! {
+                width: Length::Px(366.0)
+                height: Length::Px(260.0)
+            })
             .mount();
         let mut page_id: NodeId = NodeId::default();
         let root: NodeId = view! {
@@ -1579,8 +1584,10 @@ fn data_zoom_slider_handles_window_brush_track_click_and_pixel_repaint_work() {
                 EuvEChart {
                     option: opt
                     tokens: tokens
-                    width: Length::Percent(100.0)
-                    height: Length::Px(320.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(320.0)
+                    }
                     on_zoom_change: on_zoom
                 }
             }
@@ -1681,8 +1688,10 @@ fn data_zoom_full_span_brush_drag_and_out_of_bounds_continuation_after_page_scro
                 EuvEChart {
                     option: opt
                     tokens: tokens
-                    width: Length::Percent(100.0)
-                    height: Length::Px(320.0)
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(320.0)
+                    }
                     on_zoom_change: on_zoom
                 }
                 view {
@@ -1786,8 +1795,10 @@ fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_w
     let mut app: App = App::headless(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let chart_node: NodeId = EuvEChart::new(opt, tokens)
-            .width(Length::Px(366.0))
-            .height(Length::Px(280.0))
+            .style(style! {
+                width: Length::Px(366.0)
+                height: Length::Px(280.0)
+            })
             .mount();
         chart_root_c.set(chart_node);
         view! {

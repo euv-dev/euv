@@ -15,14 +15,9 @@ pub struct EuvEChart {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) tokens: ThemeTokens,
-    /// Component outer width (defaults to `Length::Percent(100.0)`).
+    /// Optional style overrides controlling chart width/height and container appearance (defaults to `width: Length::Percent(100.0)` and `height: Length::Px(340.0)`).
     #[get(type(copy))]
-    #[prop(custom, default = Length::Percent(100.0))]
-    pub(crate) width: Length,
-    /// Component canvas height (defaults to `Length::Px(340.0)`).
-    #[get(type(copy))]
-    #[prop(custom, default = Length::Px(ECHART_DEFAULT_HEIGHT))]
-    pub(crate) height: Length,
+    pub(crate) style: Option<Style>,
     /// Whether hover tooltip, legend toggle, data-zoom, and click interaction are active (defaults to `true`).
     #[get(type(copy))]
     #[prop(custom, default = true)]

@@ -1024,3 +1024,328 @@ fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
         (),
     );
 }
+
+#[derive(Clone, Props)]
+struct MacroStyledCard {
+    title: String,
+    style: Option<Style>,
+}
+
+#[component]
+impl MacroStyledCard {
+    fn render(&self) -> NodeId {
+        let Self { title, style } = self;
+        let card_st: Style = style! {
+            width: Length::Percent(100.0)
+            padding: Edges::all(8.0)
+        }
+        .with_overrides(*style);
+        view! {
+            column {
+                style: card_st
+                text {
+                    { title.as_str() }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn custom_component_accepts_inline_style_block_and_merges_overrides() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let inline_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let expr_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let none_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let ic: Rc<Cell<NodeId>> = Rc::clone(&inline_slot);
+    let ec: Rc<Cell<NodeId>> = Rc::clone(&expr_slot);
+    let nc: Rc<Cell<NodeId>> = Rc::clone(&none_slot);
+    let _: NodeId = app.mount(move || {
+        let mut inline_id: NodeId = NodeId::default();
+        let mut expr_id: NodeId = NodeId::default();
+        let mut none_id: NodeId = NodeId::default();
+        let preset: Style = style! {
+            max_width: Length::Px(260.0)
+            gap: 10.0
+        };
+        let root: NodeId = view! {
+            column {
+                MacroStyledCard {
+                    node_ref: inline_id
+                    title: "Inline"
+                    style: {
+                        width: Length::Px(180.0)
+                        padding: Edges::all(16.0)
+                        text_select: TextSelectMode::SelectAndCopy
+                    }
+                }
+                MacroStyledCard {
+                    node_ref: expr_id
+                    title: "Preset"
+                    style: preset
+                }
+                MacroStyledCard {
+                    node_ref: none_id
+                    title: "Default"
+                    style: None
+                }
+            }
+        };
+        ic.set(inline_id);
+        ec.set(expr_id);
+        nc.set(none_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let inline_id: NodeId = inline_slot.get();
+    let expr_id: NodeId = expr_slot.get();
+    let none_id: NodeId = none_slot.get();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let st_inline: Style = tree.get_node(inline_id).unwrap().get_style();
+            assert_eq!(st_inline.get_layout().get_width(), Length::Px(180.0));
+            assert_eq!(st_inline.get_layout().get_padding(), Edges::all(16.0));
+            assert_eq!(
+                st_inline.get_text().text_select_mode(),
+                Some(TextSelectMode::SelectAndCopy)
+            );
+            let st_expr: Style = tree.get_node(expr_id).unwrap().get_style();
+            assert_eq!(st_expr.get_layout().get_width(), Length::Percent(100.0));
+            assert_eq!(st_expr.get_layout().get_max_width(), Length::Px(260.0));
+            assert!((st_expr.get_layout().get_row_gap() - 10.0).abs() < 0.01);
+            let st_none: Style = tree.get_node(none_id).unwrap().get_style();
+            assert_eq!(st_none.get_layout().get_width(), Length::Percent(100.0));
+            assert_eq!(st_none.get_layout().get_padding(), Edges::all(8.0));
+        },
+        (),
+    );
+}
+
+fn collect_workspace_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path: PathBuf = entry.path();
+        if path.is_dir() {
+            let name: &str = path.file_name().and_then(OsStr::to_str).unwrap_or("");
+            if matches!(name, "target" | "node_modules" | ".git") {
+                continue;
+            }
+            collect_workspace_markdown_files(&path, out);
+        } else if path.extension().and_then(OsStr::to_str) == Some("md") {
+            out.push(path);
+        }
+    }
+}
+
+fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
+    const STYLE_KEYS: &[&str] = &[
+        "direction",
+        "display",
+        "position",
+        "inset",
+        "width",
+        "height",
+        "min_width",
+        "min_height",
+        "max_width",
+        "max_height",
+        "aspect_ratio",
+        "padding",
+        "margin",
+        "gap",
+        "background",
+        "gradient",
+        "shadow",
+        "focus_ring",
+        "cursor",
+        "pointer_events",
+        "stop_scroll_propagation",
+        "stop_event_propagation",
+        "color",
+        "radius",
+        "align",
+        "justify",
+        "flex_grow",
+        "flex_shrink",
+        "flex_wrap",
+        "overflow",
+        "font_size",
+        "font_weight",
+        "font_family",
+        "italic",
+        "text_align",
+        "text_overflow",
+        "selectable",
+        "text_select",
+        "selection_color",
+        "opacity",
+        "z_index",
+        "border",
+        "columns",
+        "grid",
+        "height_px",
+        "border_radius",
+        "border_width",
+        "border_color",
+        "align_items",
+        "justify_content",
+        "bg",
+        "text_color",
+        "backdrop_blur",
+        "flex",
+    ];
+    let bytes: &[u8] = text.as_bytes();
+    let len: usize = bytes.len();
+    let mut violations: Vec<String> = Vec::new();
+    let mut search_idx: usize = 0;
+    while let Some(rel) = text[search_idx..].find("view!") {
+        let pos: usize = search_idx + rel;
+        let after: usize = pos + 5;
+        let mut brace: usize = after;
+        while brace < len && bytes[brace].is_ascii_whitespace() {
+            brace += 1;
+        }
+        if brace >= len || bytes[brace] != b'{' {
+            search_idx = after;
+            continue;
+        }
+        let mut depth: usize = 0;
+        let mut end: usize = brace;
+        let mut in_str: bool = false;
+        let mut esc: bool = false;
+        while end < len {
+            let b: u8 = bytes[end];
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if b == b'\\' {
+                    esc = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+            } else if b == b'"' {
+                in_str = true;
+            } else if b == b'{' {
+                depth += 1;
+            } else if b == b'}' {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            end += 1;
+        }
+        let block: &str = &text[brace..=end.min(len - 1)];
+        let bbytes: &[u8] = block.as_bytes();
+        let blen: usize = bbytes.len();
+        let mut style_stack: Vec<bool> = Vec::new();
+        let mut i: usize = 0;
+        let mut prev_tok: String = String::new();
+        let mut prev2_tok: String = String::new();
+        while i < blen {
+            let b: u8 = bbytes[i];
+            if b == b'/' && i + 1 < blen && bbytes[i + 1] == b'/' {
+                while i < blen && bbytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if b == b'"' {
+                i += 1;
+                while i < blen {
+                    if bbytes[i] == b'\\' {
+                        i += 2;
+                    } else if bbytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                prev2_tok = prev_tok;
+                prev_tok = "\"\"".to_string();
+                continue;
+            }
+            if b == b'{' {
+                let is_style: bool = prev2_tok == "style" && (prev_tok == ":" || prev_tok == "!");
+                style_stack.push(is_style);
+                prev2_tok = prev_tok;
+                prev_tok = "{".to_string();
+                i += 1;
+                continue;
+            }
+            if b == b'}' {
+                let _: Option<bool> = style_stack.pop();
+                prev2_tok = prev_tok;
+                prev_tok = "}".to_string();
+                i += 1;
+                continue;
+            }
+            if b.is_ascii_alphabetic() || b == b'_' {
+                let start: usize = i;
+                i += 1;
+                while i < blen && (bbytes[i].is_ascii_alphanumeric() || bbytes[i] == b'_') {
+                    i += 1;
+                }
+                let ident: &str = &block[start..i];
+                let mut probe: usize = i;
+                while probe < blen && (bbytes[probe] == b' ' || bbytes[probe] == b'\t') {
+                    probe += 1;
+                }
+                let is_prop_colon: bool = probe < blen
+                    && bbytes[probe] == b':'
+                    && (probe + 1 >= blen || bbytes[probe + 1] != b':');
+                if is_prop_colon
+                    && !style_stack.iter().any(|s: &bool| *s)
+                    && STYLE_KEYS.contains(&ident)
+                {
+                    let line_no: usize = text[..pos + start]
+                        .bytes()
+                        .filter(|c: &u8| *c == b'\n')
+                        .count()
+                        + 1;
+                    violations.push(format!("L{line_no}:{ident}"));
+                }
+                prev2_tok = prev_tok;
+                prev_tok = ident.to_string();
+                continue;
+            }
+            if !b.is_ascii_whitespace() {
+                prev2_tok = prev_tok;
+                prev_tok = (b as char).to_string();
+            }
+            i += 1;
+        }
+        search_idx = end + 1;
+    }
+    violations
+}
+
+#[test]
+fn workspace_markdown_view_blocks_have_zero_loose_style_props() {
+    let manifest_dir: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root: &Path = manifest_dir.parent().unwrap();
+    let mut md_files: Vec<PathBuf> = Vec::new();
+    collect_workspace_markdown_files(workspace_root, &mut md_files);
+    assert!(!md_files.is_empty());
+    let mut all_violations: Vec<String> = Vec::new();
+    for path in md_files.iter() {
+        let Ok(content) = fs::read_to_string(path) else {
+            continue;
+        };
+        for hit in find_loose_style_keys_in_markdown_view_blocks(&content) {
+            all_violations.push(format!("{}:{hit}", path.display()));
+        }
+    }
+    assert!(
+        all_violations.is_empty(),
+        "Found unconverged loose style props inside markdown view! blocks: {all_violations:?}"
+    );
+}

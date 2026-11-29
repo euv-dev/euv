@@ -477,8 +477,11 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
         let toggle: NodeId = EuvToggle::new(toggle_on, "Pin".to_string(), init_tok).mount();
         let picker: NodeId = EuvColorPicker::new(picker_col, init_tok).mount();
         let tags: NodeId = EuvTagInput::new(tags_sig, init_tok).mount();
-        let area: NodeId =
-            EuvTextarea::new(textarea_sig, "Notes".to_string(), 64.0, init_tok).mount();
+        let area: NodeId = EuvTextarea::new(textarea_sig, "Notes".to_string(), init_tok)
+            .style(style! {
+                height: Length::Px(64.0)
+            })
+            .mount();
         let rating: NodeId = EuvRating::new(rating_sig, 5, init_tok).mount();
         let header: NodeId =
             EuvHeader::new("Title".to_string(), "Subtitle".to_string(), init_tok).mount();

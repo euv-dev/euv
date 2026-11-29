@@ -165,7 +165,9 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let cb_log: Signal<String> = copy_log;
         let diagram_node: NodeId = EuvMermaid::new(src.to_string(), live_tok)
-            .max_height(MERMAID_INLINE_MAX_HEIGHT)
+            .style(style! {
+                max_height: Length::Px(MERMAID_INLINE_MAX_HEIGHT)
+            })
             .on_copy(move |raw: &str| {
                 let _: bool = cb_log.set(format!("Copied {} bytes ({label})", raw.len()));
             })

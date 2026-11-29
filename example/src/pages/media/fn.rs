@@ -47,7 +47,9 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             EuvImage {
                 asset: ImageAsset::sample_photo(MEDIA_PHOTO_LABEL)
                 tokens: tokens
-                height: MEDIA_PHOTO_HEIGHT
+                style: {
+                    height: Length::Px(MEDIA_PHOTO_HEIGHT)
+                }
             }
         },
         view! {

@@ -10,6 +10,12 @@ pub(crate) const PROP_OPT_DEFAULT: &str = "default";
 /// Type segment name detected to accept `impl Into<String>` ergonomics in generated setters.
 pub(crate) const TYPE_NAME_STRING: &str = "String";
 
+/// Type segment name detected as outer wrapper for `Option<Style>` ergonomic setters.
+pub(crate) const TYPE_NAME_OPTION: &str = "Option";
+
+/// Type segment name detected inside `Option<Style>` to accept `impl Into<Option<Style>>` (including inline `style: { ... }` blocks).
+pub(crate) const TYPE_NAME_STYLE: &str = "Style";
+
 /// Compile-time diagnostic when `#[derive(Props)]` is applied to a non-struct or non-named-field struct.
 pub(crate) const ERR_PROPS_NAMED_STRUCT_ONLY: &str =
     "#[derive(Props)] can only be derived on structs with named fields";

@@ -153,7 +153,9 @@ pub(crate) fn mount_system_event_card(
             title: SYS_EVENTS_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: SYS_EVENTS_CARD_SUB
-            selectable: true
+            style: {
+                text_select: TextSelectMode::SelectAndCopy
+            }
             column {
                 style: {
                     width: Length::Percent(100.0)

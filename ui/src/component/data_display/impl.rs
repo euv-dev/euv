@@ -129,7 +129,7 @@ impl EuvIcon {
         Self {
             symbol: String::new(),
             size,
-            color,
+            style: Some(Style::default().color(color)),
             icon: Some(icon),
         }
     }
@@ -151,20 +151,25 @@ impl EuvIcon {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let sz: f32 = self.get_size();
-        let color: Color = self.get_color();
         let mount_tokens: ThemeTokens = live_tokens_untracked(ThemeTokens::default());
+        let user_style: Option<Style> = self.get_style();
+        let color: Color = user_style
+            .map(|s: Style| s.get_text().get_color())
+            .unwrap_or_else(|| mount_tokens.get_palette().get_foreground());
         if let Some(icon_name) = self.get_icon() {
             let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
                 let live_tok: ThemeTokens = live_tokens_untracked(mount_tokens);
                 let resolved_color: Color = remap_theme_color(color, mount_tokens, live_tok);
                 draw_euv_icon(icon_name, bounds, dl, resolved_color);
             };
+            let canvas_st: Style = style! {
+                width: Length::Px(sz)
+                height: Length::Px(sz)
+            }
+            .with_overrides(user_style);
             return view! {
                 canvas {
-                    style: {
-                        width: Length::Px(sz)
-                        height: Length::Px(sz)
-                    }
+                    style: canvas_st
                     painter: paint_icon
                 }
             };
@@ -178,6 +183,7 @@ impl EuvIcon {
             .set_height(Length::Px(sz))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center);
+        row_st = row_st.with_overrides(user_style);
         let mut txt_st: Style = Style::default();
         txt_st
             .get_mut_text()
@@ -382,17 +388,17 @@ impl EuvSkeleton {
         let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = live_tok.get_palette();
         let g: ThemeGeometry = live_tok.get_geometry();
-        let w: f32 = self.get_width();
-        let h: f32 = self.get_height();
+        let box_st: Style = style! {
+            width: Length::Percent(100.0)
+            max_width: Length::Percent(100.0)
+            height: Length::Px(16.0)
+            background: p.get_secondary()
+            radius: g.get_radius_sm()
+        }
+        .with_overrides(self.get_style());
         view! {
             view {
-                style: {
-                    width: Length::Px(w)
-                    max_width: Length::Percent(100.0)
-                    height: Length::Px(h)
-                    background: p.get_secondary()
-                    radius: g.get_radius_sm()
-                }
+                style: box_st
             }
         }
     }

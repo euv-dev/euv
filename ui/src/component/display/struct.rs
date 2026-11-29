@@ -27,11 +27,10 @@ pub struct EuvAlert {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
+    /// Optional style overrides merged onto the alert container (`style: { text_select: ..., margin: ... }`).
     #[new(skip)]
-    #[get(skip)]
-    #[prop(custom)]
-    pub(crate) text_select: Option<TextSelectMode>,
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }
 
 /// Linear progress bar displaying normalized completion in `[0.0, 1.0]`.
@@ -40,11 +39,10 @@ pub struct EuvProgress {
     /// Progress fraction clamped to `[0.0, 1.0]`.
     #[get(type(copy))]
     pub(crate) value: f32,
-    /// Bar height in logical pixels (`0.0` uses default `8.0`).
+    /// Optional style overrides merged onto the progress track (`style: { height: Length::Px(12.0) }`).
     #[new(skip)]
     #[get(type(copy))]
-    #[prop(custom)]
-    pub(crate) height: f32,
+    pub(crate) style: Option<Style>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
@@ -106,9 +104,8 @@ pub struct EuvTable {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
+    /// Optional style overrides merged onto the table container (`style: { text_select: ..., max_height: ... }`).
     #[new(skip)]
-    #[get(skip)]
-    #[prop(custom)]
-    pub(crate) text_select: Option<TextSelectMode>,
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
 }

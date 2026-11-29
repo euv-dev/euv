@@ -12,8 +12,7 @@ impl Default for EuvEChart {
             option: EuvChartOption::default(),
             option_signal: None,
             tokens: ThemeTokens::default(),
-            width: Length::Percent(100.0),
-            height: Length::Px(ECHART_DEFAULT_HEIGHT),
+            style: None,
             interactive: true,
             on_point_click: None,
             on_legend_change: None,
@@ -105,38 +104,6 @@ impl EuvEChart {
     #[must_use]
     pub fn tokens(mut self, tokens: ThemeTokens) -> Self {
         self.set_tokens(tokens);
-        self
-    }
-
-    /// Sets the outer component width fluently.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source chart component.
-    /// - `Length` - Target width.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated chart component.
-    #[must_use]
-    pub fn width(mut self, width: Length) -> Self {
-        self.set_width(width);
-        self
-    }
-
-    /// Sets the chart canvas height fluently.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source chart component.
-    /// - `Length` - Target height.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated chart component.
-    #[must_use]
-    pub fn height(mut self, height: Length) -> Self {
-        self.set_height(height);
         self
     }
 
@@ -247,8 +214,19 @@ impl EuvEChart {
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
-        let width: Length = self.get_width();
-        let height: Length = self.get_height();
+        let user_style: Option<Style> = self.get_style();
+        let width: Length = user_style
+            .map(|s: Style| s.get_layout().get_width())
+            .filter(|w: &Length| *w != Length::Auto)
+            .unwrap_or(Length::Percent(100.0));
+        let height: Length = user_style
+            .map(|s: Style| s.get_layout().get_height())
+            .filter(|h: &Length| *h != Length::Auto)
+            .unwrap_or(Length::Px(ECHART_DEFAULT_HEIGHT));
+        let outer_overrides: Option<Style> = user_style.map(|mut s: Style| {
+            let _: &mut LayoutStyle = s.get_mut_layout().set_height(Length::Auto);
+            s
+        });
         let interactive: bool = self.get_interactive();
         let Self {
             option: static_opt,
@@ -1044,15 +1022,17 @@ impl EuvEChart {
         let mut chart_scroll: NodeId = NodeId::default();
         let mut chart_canvas: NodeId = NodeId::default();
         let mut fs_portal: NodeId = NodeId::default();
+        let outer_style: Style = style! {
+            width: width
+            background: p.get_card()
+            border: (g.get_border_width(), p.get_border())
+            radius: g.get_radius_lg()
+            overflow: Overflow::Hidden
+        }
+        .with_overrides(outer_overrides);
         let root: NodeId = view! {
             column {
-                style: {
-                    width: width
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: outer_style
                 row {
                     node_ref: toolbox_row
                     style: {

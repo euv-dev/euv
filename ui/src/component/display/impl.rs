@@ -103,45 +103,6 @@ impl EuvBadge {
     }
 }
 
-/// Fluent selection builder for `EuvAlert`.
-impl EuvAlert {
-    /// Sets the interactive text selection and copy mode for the alert (`TextSelectMode::None` by default).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source alert.
-    /// - `TextSelectMode` - Selection mode applied to the alert subtree.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated alert.
-    #[must_use]
-    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
-        self.set_text_select(Some(mode));
-        self
-    }
-
-    /// Controls whether the alert heading and description text are selectable.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source alert.
-    /// - `bool` - `true` to enable text selection.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated alert.
-    #[must_use]
-    pub fn selectable(self, enabled: bool) -> Self {
-        let mode: TextSelectMode = if enabled {
-            TextSelectMode::SelectAndCopy
-        } else {
-            TextSelectMode::None
-        };
-        self.text_select(mode)
-    }
-}
-
 /// Declarative `#[component]` implementation for `EuvAlert`.
 #[component]
 /// Inherent implementation of [`EuvAlert`].
@@ -169,13 +130,10 @@ impl EuvAlert {
         let Self {
             title,
             description,
-            text_select,
+            style,
             ..
         } = self;
         let mut col_st: Style = Style::default();
-        if let Some(mode) = *text_select {
-            col_st = col_st.text_select(mode);
-        }
         col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
@@ -189,6 +147,7 @@ impl EuvAlert {
             .set_background(Some(muted_surface.get_bg()))
             .set_border(Border::new(g.get_border_width().max(0.0), border_col))
             .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)));
+        col_st = col_st.with_overrides(*style);
         let mut title_st: Style = Style::default();
         title_st.get_mut_layout().set_width(Length::Percent(100.0));
         title_st
@@ -215,25 +174,6 @@ impl EuvAlert {
     }
 }
 
-/// Fluent height configuration for `EuvProgress`.
-impl EuvProgress {
-    /// Sets the progress bar track height in logical pixels.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source progress bar.
-    /// - `f32` - Desired track height in logical pixels.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated progress bar.
-    #[must_use]
-    pub fn height(mut self, height: f32) -> Self {
-        self.set_height(height);
-        self
-    }
-}
-
 /// Declarative `#[component]` implementation for `EuvProgress`.
 #[component]
 /// Inherent implementation of [`EuvProgress`].
@@ -253,11 +193,17 @@ impl EuvProgress {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let h: f32 = if self.get_height() > 0.0 {
-            self.get_height().max(4.0)
-        } else {
-            8.0
+        let mut track_st: Style = style! {
+            width: Length::Percent(100.0)
+            height: Length::Px(8.0)
+            radius: RADIUS_PILL
+            overflow: Overflow::Hidden
         };
+        track_st = track_st.with_overrides(self.get_style());
+        if let Length::Px(px) = track_st.get_layout().get_height() {
+            let clamped: f32 = if px > 0.0 { px.max(4.0) } else { 8.0 };
+            let _: &mut LayoutStyle = track_st.get_mut_layout().set_height(Length::Px(clamped));
+        }
         let frac: f32 = self.get_value().clamp(0.0, 1.0);
         let paint_progress = move |bounds: Rect, dl: &mut DisplayList| {
             let p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
@@ -327,12 +273,7 @@ impl EuvProgress {
         };
         view! {
             canvas {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(h)
-                    radius: RADIUS_PILL
-                    overflow: Overflow::Hidden
-                }
+                style: track_st
                 painter: paint_progress
             }
         }
@@ -1084,42 +1025,6 @@ impl EuvVirtualListHandle {
 
 /// Internal table grid and fullscreen modal builders for `EuvTable`.
 impl EuvTable {
-    /// Sets the interactive text selection and copy mode for table cells (`TextSelectMode::None` by default).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source table.
-    /// - `TextSelectMode` - Selection mode applied to the table grid.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated table.
-    #[must_use]
-    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
-        self.set_text_select(Some(mode));
-        self
-    }
-
-    /// Controls whether table cell text is selectable.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source table.
-    /// - `bool` - `true` to enable text selection across table cells.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated table.
-    #[must_use]
-    pub fn selectable(self, enabled: bool) -> Self {
-        let mode: TextSelectMode = if enabled {
-            TextSelectMode::SelectAndCopy
-        } else {
-            TextSelectMode::None
-        };
-        self.text_select(mode)
-    }
-
     /// Builds the dynamically sized unclipped table grid node tree directly inside `tree`.
     ///
     /// # Arguments
@@ -1471,10 +1376,12 @@ impl EuvTable {
         let Self {
             headers,
             rows,
-            text_select,
+            style,
             ..
         } = self;
-        let table_text_select: Option<TextSelectMode> = *text_select;
+        let table_style: Option<Style> = *style;
+        let table_text_select: Option<TextSelectMode> =
+            table_style.and_then(|s: Style| s.get_text().text_select_mode());
         let (col_widths, total_w): (Vec<f32>, f32) = compute_table_column_widths(
             headers,
             rows,
@@ -1507,6 +1414,7 @@ impl EuvTable {
                     .set_background(Some(p.get_card()))
                     .set_border(Border::new(g.get_border_width(), p.get_border()))
                     .set_radius(radius_md);
+                root_st = root_st.with_overrides(table_style);
                 let root: NodeId = tree.create_view(root_st);
                 let mut toolbar_st: Style = Style::default().text_select(TextSelectMode::None);
                 toolbar_st

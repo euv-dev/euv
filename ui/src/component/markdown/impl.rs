@@ -4492,7 +4492,9 @@ impl EuvMarkdown {
                 EuvMarkdownBlock::EChart { source: chart_src } => {
                     let opt: EuvChartOption = parse_markdown_echart_option(&chart_src);
                     EuvEChart::new(opt, tokens)
-                        .height(Length::Px(MD_ECHART_HEIGHT))
+                        .style(style! {
+                            height: Length::Px(MD_ECHART_HEIGHT)
+                        })
                         .mount()
                 }
                 EuvMarkdownBlock::MathBlock(expr) => {

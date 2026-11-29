@@ -25,8 +25,8 @@ Zero-overhead procedural macros for `euv`, compiling declarative UI (`view!`), n
 
 ## Responsibilities & Module Layout
 
-- `view! { ... }` — Zero-context declarative scene construction requiring strict `style: { ... }` / `style: expr` encapsulation and named component props (`Component { prop: value }`) with IDE Go-to-Definition on exported schema structs (`euv::ViewElement`, `euv::ColumnElement`, `euv::TextElement`, etc.), properties, component structs, and prop fields
-- `#[derive(Props)]` — Implements `ComponentProps` and span-preserving fluent named-prop setters (with `#[prop(custom)]` and `#[prop(default = expr)]`)
+- `view! { ... }` — Zero-context declarative scene construction requiring strict `style: { ... }` / `style: style! { ... }` / `style: expr` encapsulation on both built-in elements and custom components, plus named component props (`Component { prop: value }`) with IDE Go-to-Definition on exported schema structs (`euv::ViewElement`, `euv::ColumnElement`, `euv::TextElement`, `euv::StyleProps`), properties, component structs, and prop fields
+- `#[derive(Props)]` — Implements `ComponentProps` and span-preserving fluent named-prop setters (with `impl Into<String>` for `String`, `impl Into<Option<Style>>` for `Option<Style>` enabling inline `style: { ... }` blocks, `#[prop(custom)]`, and `#[prop(default = expr)]`)
 - `style! { ... }` — Compile-time newline-separated `Style` builder (one rule per line, no `;`) with IDE Go-to-Definition via `euv::StyleProps`
 - `#[component(retention = Freeze)]` — Splits `impl MyComp` into `Lifecycle` + `Component` (auto-emitting `const NEEDS_LIFECYCLE: bool` so stateless components skip `Rc` and `NodeExtras` allocations on mount) with configurable retention (`Freeze`, `Destroy`, `Alive`)
 - `#[event]` / `emit!` / `on!` — Typed cross-component `EventBus` declarations, dispatching, and scope-owned subscriptions
