@@ -72,7 +72,11 @@ impl ChromeScrollAutoHideState {
         if clamped_y <= SHELL_AUTO_HIDE_TOP_REVEAL_Y {
             self.set_accum_delta_y(0.0);
             self.set_suppress_hide_ticks(0);
-            return if currently_hidden { Some(false) } else { None };
+            return if currently_hidden && (dy < -0.5 || event_dy < -0.5) {
+                Some(false)
+            } else {
+                None
+            };
         }
         if dy.abs() <= 0.5 {
             return None;
@@ -109,6 +113,48 @@ impl ChromeScrollAutoHideState {
 
 /// Scroll observation helpers for `ChromeScrollObserver`.
 impl ChromeScrollObserver {
+    /// Returns whether scroll-driven chrome auto-hide is currently enabled (respecting reactive overrides).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared scroll observer handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when scroll auto-hide is active.
+    #[must_use]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.get_auto_hide_signal()
+            .map_or(self.get_enabled(), |sig: Signal<bool>| sig.get_untracked())
+    }
+
+    /// Reveals hidden chrome when an upward scroll bubbles past a scroll view already resting at `scroll_y == 0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared scroll observer handle.
+    /// - `&UiEvent` - Dispatched scroll event payload.
+    pub(crate) fn observe_unconsumed_up(&self, ev: &UiEvent) {
+        if !self.is_enabled() || !self.get_chrome_hidden().get_untracked() {
+            return;
+        }
+        if is_fullscreen_active()
+            || self.get_ctx_fs().get_untracked()
+            || self.get_menu_open().get_untracked()
+            || EuvOverlayStack::active_count() > 0
+        {
+            return;
+        }
+        let event_dy: f32 = match ev.get_kind() {
+            UiEventKind::Scroll(delta) => delta.get_y(),
+            _ => 0.0,
+        };
+        if event_dy < -0.5 {
+            self.get_state().set(ChromeScrollAutoHideState::default());
+            let _: bool = self.get_chrome_hidden().set_if_changed(false);
+        }
+    }
+
     /// Processes a scroll event emitted by `scroll_node` and updates the shell's chrome visibility signal.
     ///
     /// # Arguments
@@ -117,7 +163,7 @@ impl ChromeScrollObserver {
     /// - `NodeId` - Scrolled container node handle.
     /// - `&UiEvent` - Dispatched scroll event payload.
     pub(crate) fn observe(&self, scroll_node: NodeId, ev: &UiEvent) {
-        if !self.get_enabled() {
+        if !self.is_enabled() {
             return;
         }
         if is_fullscreen_active()
@@ -327,7 +373,7 @@ impl EuvAppShell {
     /// # Arguments
     ///
     /// - `Self` - Source app shell.
-    /// - `bool` - `true` to hide chrome when scrolling down and reveal on upward scroll or route change.
+    /// - `bool` - `true` to hide chrome when scrolling down and reveal on upward scroll.
     ///
     /// # Returns
     ///
@@ -335,6 +381,91 @@ impl EuvAppShell {
     #[must_use]
     pub fn auto_hide_chrome_on_scroll(mut self, enabled: bool) -> Self {
         self.set_auto_hide_chrome_on_scroll(enabled);
+        self
+    }
+
+    /// Binds a reactive signal that enables or disables scroll-driven top/bottom chrome auto-hide live.
+    ///
+    /// Setting the signal to `false` immediately restores hidden chrome; setting it to `true` activates scroll hiding.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `Signal<bool>` - Reactive chrome auto-hide toggle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn auto_hide_chrome_signal(mut self, enabled: Signal<bool>) -> Self {
+        self.set_auto_hide_chrome_signal(Some(enabled));
+        self
+    }
+
+    /// Binds a reactive signal that toggles visibility of the live FPS telemetry pill in the top navigation bar.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `Signal<bool>` - Reactive FPS pill visibility signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn show_fps_signal(mut self, show: Signal<bool>) -> Self {
+        self.set_show_fps_signal(Some(show));
+        self
+    }
+
+    /// Binds a reactive signal that enables or disables horizontal swipe route navigation live.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `Signal<bool>` - Reactive horizontal swipe navigation toggle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn swipe_routes_enabled(mut self, enabled: Signal<bool>) -> Self {
+        self.set_swipe_routes_enabled(Some(enabled));
+        self
+    }
+
+    /// Sets an explicit external URL opened via `open_url` when clicking the brand header (by default clicking the brand opens the left sidebar drawer).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `impl Into<String>` - Target URL string.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn brand_url(mut self, url: impl Into<String>) -> Self {
+        self.set_brand_url(Some(url.into()));
+        self
+    }
+
+    /// Registers an explicit click handler overriding the default brand click action (by default clicking the brand opens the left sidebar drawer).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `F` - Click callback invoked when the brand emblem or title is clicked.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn on_brand_click<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(&UiEvent) + 'static,
+    {
+        self.set_on_brand_click(Some(Rc::new(handler)));
         self
     }
 
@@ -458,7 +589,7 @@ impl EuvAppShell {
     ///
     /// - `&str` - Single-character brand initial text.
     /// - `ThemeTokens` - Active design tokens.
-    /// - `Option<Signal<bool>>` - Optional drawer toggle signal when mounted interactively in the top navbar.
+    /// - `Option<&str>` - Optional interactive accessibility label when mounted as a button emblem in the top navbar.
     ///
     /// # Returns
     ///
@@ -466,7 +597,7 @@ impl EuvAppShell {
     fn mount_brand_logo(
         brand_initial: &str,
         tokens: ThemeTokens,
-        toggle_menu: Option<Signal<bool>>,
+        interactive_a11y: Option<&str>,
     ) -> (NodeId, Option<NodeId>) {
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
@@ -474,10 +605,8 @@ impl EuvAppShell {
         let primary: SurfaceColors = p.surface(SurfaceRole::Primary);
         let is_euv_mark: bool = brand_initial.eq_ignore_ascii_case(SHELL_DEFAULT_INITIAL);
         let initial_owned: String = brand_initial.to_string();
-        if let Some(menu_sig) = toggle_menu {
-            let on_toggle = move |_: &UiEvent| {
-                let _: bool = menu_sig.update(|v: &mut bool| *v = !*v);
-            };
+        if let Some(a11y_lbl) = interactive_a11y {
+            let lbl_owned: String = a11y_lbl.to_string();
             if is_euv_mark {
                 let paint_emblem = move |bounds: Rect, dl: &mut DisplayList| {
                     Self::draw_euv_brand_emblem(bounds, dl);
@@ -497,8 +626,7 @@ impl EuvAppShell {
                             cursor: CursorIcon::Pointer
                         }
                         role: A11yRole::Button
-                        a11y_label: SHELL_MENU_LABEL.to_string()
-                        on_click: on_toggle
+                        a11y_label: lbl_owned
                         canvas {
                             style: {
                                 width: Length::Px(SHELL_BRAND_BADGE_SIZE)
@@ -527,8 +655,7 @@ impl EuvAppShell {
                             cursor: CursorIcon::Pointer
                         }
                         role: A11yRole::Button
-                        a11y_label: SHELL_MENU_LABEL.to_string()
-                        on_click: on_toggle
+                        a11y_label: lbl_owned
                         text {
                             node_ref: txt_id
                             style: {
@@ -650,8 +777,13 @@ impl EuvAppShell {
             breadcrumb,
             bottom_nav,
             swipe_routes,
+            swipe_routes_enabled,
+            show_fps_signal,
             theme,
             page_padding,
+            auto_hide_chrome_signal,
+            brand_url,
+            on_brand_click,
             ..
         } = self;
         let sidebar: NodeId = *sidebar;
@@ -663,6 +795,16 @@ impl EuvAppShell {
         let breadcrumb: Option<Signal<String>> = *breadcrumb;
         let bottom_nav: Option<NodeId> = *bottom_nav;
         let page_padding: Option<Signal<Edges>> = *page_padding;
+        let swipe_routes_enabled: Option<Signal<bool>> = *swipe_routes_enabled;
+        let show_fps_signal: Option<Signal<bool>> = *show_fps_signal;
+        let auto_hide_chrome_signal: Option<Signal<bool>> = *auto_hide_chrome_signal;
+        let brand_url_opt: Option<String> = brand_url.clone();
+        let on_brand_click_opt: Option<ShellBrandClickHandler> = on_brand_click.clone();
+        let auto_hide_capable: bool = auto_hide_enabled || auto_hide_chrome_signal.is_some();
+        let mount_fps_pills: bool = show_fps || show_fps_signal.is_some();
+        let init_show_fps: bool =
+            show_fps_signal.map_or(show_fps, |sig: Signal<bool>| sig.get_untracked());
+        let has_custom_brand_action: bool = on_brand_click_opt.is_some() || brand_url_opt.is_some();
         let swipe_routes_rc: Rc<[String]> = Rc::from(swipe_routes.as_slice());
         let theme_state_opt: Option<UiThemeState> = theme.clone();
         if let Some(theme_ref) = theme_state_opt.as_ref() {
@@ -709,6 +851,7 @@ impl EuvAppShell {
         let mut top_title_txt: NodeId = NodeId::default();
         let mut body_row: NodeId = NodeId::default();
         let mut nav_rail: NodeId = NodeId::default();
+        let mut nav_brand_row: NodeId = NodeId::default();
         let mut nav_brand_txt: NodeId = NodeId::default();
         let mut nav_divider: NodeId = NodeId::default();
         let mut content_column: NodeId = NodeId::default();
@@ -741,9 +884,14 @@ impl EuvAppShell {
             p.get_destructive()
         };
         let init_topbar_ctrl_fg: Color = p.surface(SurfaceRole::Background).get_fg();
+        let init_fps_disp: Display = if init_show_fps {
+            Display::Flex
+        } else {
+            Display::None
+        };
         let mut mobile_fps_dot: Option<NodeId> = None;
         let mut mobile_fps_txt: Option<NodeId> = None;
-        let mobile_fps_pill: Option<NodeId> = if show_fps {
+        let mobile_fps_pill: Option<NodeId> = if mount_fps_pills {
             let mut dot_node: NodeId = NodeId::default();
             let mut txt_node: NodeId = NodeId::default();
             let fps_text_mob = move || -> String {
@@ -758,6 +906,7 @@ impl EuvAppShell {
             let pill: NodeId = view! {
                 row {
                     style: {
+                        display: init_fps_disp
                         min_width: Length::Px(48.0)
                         height: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
                         padding: Edges::symmetric(0.0, SPACE_SM)
@@ -802,7 +951,7 @@ impl EuvAppShell {
         };
         let mut desktop_fps_dot: Option<NodeId> = None;
         let mut desktop_fps_txt: Option<NodeId> = None;
-        let desktop_fps_pill: Option<NodeId> = if show_fps && !has_bottom_nav {
+        let desktop_fps_pill: Option<NodeId> = if mount_fps_pills && !has_bottom_nav {
             let mut dot_node: NodeId = NodeId::default();
             let mut txt_node: NodeId = NodeId::default();
             let fps_text_desk = move || -> String {
@@ -818,6 +967,7 @@ impl EuvAppShell {
             let pill: NodeId = view! {
                 row {
                     style: {
+                        display: init_fps_disp
                         min_width: Length::Px(84.0)
                         height: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
                         padding: Edges::symmetric(0.0, SPACE_SM)
@@ -872,11 +1022,41 @@ impl EuvAppShell {
         let on_toggle_menu_btn = move |_: &UiEvent| {
             let _: bool = menu_open.update(|v: &mut bool| *v = !*v);
         };
+        let show_menu_btn: bool = !has_bottom_nav || has_custom_brand_action;
+        let top_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt.clone();
+        let top_brand_url: Option<String> = brand_url_opt.clone();
+        let on_top_brand_click = move |ev: &UiEvent| {
+            if let Some(cb) = top_brand_cb.as_ref() {
+                cb(ev);
+            } else if let Some(url) = top_brand_url.as_ref() {
+                let _: bool = dispatch_native_action(SHELL_OPEN_URL_ACTION, url.as_str(), "");
+            } else {
+                let _: bool = menu_open.update(|v: &mut bool| *v = !*v);
+            }
+        };
+        let drawer_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt.clone();
+        let drawer_brand_url: Option<String> = brand_url_opt.clone();
+        let on_drawer_brand_click = move |ev: &UiEvent| {
+            if let Some(cb) = drawer_brand_cb.as_ref() {
+                cb(ev);
+            } else if let Some(url) = drawer_brand_url.as_ref() {
+                let _: bool = dispatch_native_action(SHELL_OPEN_URL_ACTION, url.as_str(), "");
+            } else {
+                let _: bool = menu_open.set_if_changed(false);
+            }
+        };
+        let nav_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt;
+        let nav_brand_url: Option<String> = brand_url_opt;
         let mut euv_brand_badges: Vec<NodeId> = Vec::with_capacity(3);
         let mut initial_brand_badges: Vec<(NodeId, NodeId)> = Vec::with_capacity(3);
         let top_brand_badge: Option<NodeId> = if has_bottom_nav {
+            let badge_a11y: &str = if has_custom_brand_action {
+                SHELL_BRAND_A11Y_LABEL
+            } else {
+                SHELL_MENU_LABEL
+            };
             let (badge_id, txt_opt): (NodeId, Option<NodeId>) =
-                Self::mount_brand_logo(&brand_initial, init_tok, Some(menu_open));
+                Self::mount_brand_logo(&brand_initial, init_tok, Some(badge_a11y));
             if let Some(tid) = txt_opt {
                 initial_brand_badges.push((badge_id, tid));
             } else {
@@ -900,6 +1080,21 @@ impl EuvAppShell {
         } else {
             euv_brand_badges.push(drawer_brand_badge);
         }
+        let sidebar_safe_spacer: NodeId = view! {
+            view {
+                style: {
+                    display: Display::None
+                    width: Length::Percent(100.0)
+                    height: Length::Px(0.0)
+                    flex_shrink: 0.0
+                }
+            }
+        };
+        let nav_brand_cursor: CursorIcon = if has_custom_brand_action {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        };
         let root: NodeId = view! {
             column {
                 style: {
@@ -935,7 +1130,9 @@ impl EuvAppShell {
                                 align: AlignItems::Center
                                 gap: SPACE_SM
                                 overflow: Overflow::Hidden
+                                cursor: CursorIcon::Pointer
                             }
+                            on_click: on_top_brand_click
                             if let Some(badge_node) = top_brand_badge {
                                 { badge_node }
                             }
@@ -967,7 +1164,7 @@ impl EuvAppShell {
                             if let Some(mob_act) = mobile_header_actions {
                                 { mob_act }
                             }
-                            if !has_bottom_nav {
+                            if show_menu_btn {
                                 row {
                                     node_ref: menu_btn_node
                                     style: {
@@ -1019,17 +1216,23 @@ impl EuvAppShell {
                             Style::default().column()
                             width: Length::Px(NAV_SIDEBAR_WIDTH)
                             height: Length::Percent(100.0)
+                            min_height: Length::Px(0.0)
+                            flex_shrink: 1.0
+                            overflow: Overflow::Scroll
                             gap: SPACE_MD
                             background: p.get_card()
                             stop_scroll_propagation: true
                             z_index: Z_INDEX_CHROME
                         }
                         row {
+                            node_ref: nav_brand_row
                             style: {
                                 width: Length::Percent(100.0)
+                                flex_shrink: 0.0
                                 align: AlignItems::Center
                                 gap: SPACE_SM
                                 padding: Edges::new(0.0, 0.0, SPACE_XS, 0.0)
+                                cursor: nav_brand_cursor
                             }
                             { nav_brand_badge }
                             text {
@@ -1073,7 +1276,7 @@ impl EuvAppShell {
                                     height: Length::Px(SHELL_DESKTOP_HEADER_HEIGHT)
                                     justify: JustifyContent::SpaceBetween
                                     align: AlignItems::Center
-                                    padding: Edges::symmetric(0.0, SPACE_XL)
+                                    padding: Edges::symmetric(0.0, SPACE_MD)
                                     background: p.get_card()
                                 }
                                 text {
@@ -1133,7 +1336,7 @@ impl EuvAppShell {
                         padding: dock_host_pad
                         justify: JustifyContent::Center
                         align: AlignItems::Center
-                        background: p.get_card().with_alpha(244)
+                        background: p.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA)
                         border: (g.get_border_width(), p.get_border())
                         radius: dock_radius
                         shadow: g.get_shadow_lg()
@@ -1177,17 +1380,22 @@ impl EuvAppShell {
                                 flex_grow: 1.0
                                 flex_shrink: 1.0
                                 min_width: Length::Px(0.0)
+                                min_height: Length::Px(0.0)
                                 height: Length::Percent(100.0)
+                                overflow: Overflow::Scroll
                                 gap: SPACE_SM
                                 stop_scroll_propagation: true
                             }
                             row {
                                 style: {
                                     width: Length::Percent(100.0)
+                                    flex_shrink: 0.0
                                     align: AlignItems::Center
                                     gap: SPACE_SM
                                     padding: Edges::new(0.0, 0.0, SPACE_XS, 0.0)
+                                    cursor: CursorIcon::Pointer
                                 }
+                                on_click: on_drawer_brand_click
                                 { drawer_brand_badge }
                                 text {
                                     node_ref: drawer_brand_txt
@@ -1226,14 +1434,30 @@ impl EuvAppShell {
                 }
             }
         };
+        if has_custom_brand_action {
+            ctx.on_click(nav_brand_row, move |ev: &UiEvent| {
+                if let Some(cb) = nav_brand_cb.as_ref() {
+                    cb(ev);
+                } else if let Some(url) = nav_brand_url.as_ref() {
+                    let _: bool = dispatch_native_action(SHELL_OPEN_URL_ACTION, url.as_str(), "");
+                }
+            });
+        }
         let scroll_observer: ChromeScrollObserver = ChromeScrollObserver::new(
             auto_hide_enabled,
+            auto_hide_chrome_signal,
             ctx.get_scene().clone(),
             Rc::clone(&scroll_hide_state),
             ctx_fs_sig,
             menu_open,
             chrome_hidden,
         );
+        if auto_hide_capable {
+            let reveal_scroll_obs: ChromeScrollObserver = scroll_observer.clone();
+            ctx.on_scroll(content_column, move |ev: &UiEvent| {
+                reveal_scroll_obs.observe_unconsumed_up(ev);
+            });
+        }
         if !has_managed_outlet {
             let main_clamp_scene: SceneHandle = ctx.get_scene().clone();
             let main_scroll_obs: ChromeScrollObserver = scroll_observer.clone();
@@ -1252,7 +1476,7 @@ impl EuvAppShell {
                 );
                 main_scroll_obs.observe(main_area, ev);
             });
-        } else if auto_hide_enabled {
+        } else if auto_hide_capable {
             Self::attach_outlet_scroll_observers(
                 ctx.get_scene(),
                 main_content,
@@ -1391,10 +1615,10 @@ impl EuvAppShell {
                                     Point::default(),
                                     1.0,
                                     1.0,
-                                    0.18,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         }
                     },
@@ -1503,6 +1727,37 @@ impl EuvAppShell {
                     );
                 });
             }
+            if let Some(fps_vis_sig) = show_fps_signal {
+                let handle_fps_vis: SceneHandle = handle.clone();
+                let _: Effect = Effect::new(move || {
+                    let next_disp: Display = if fps_vis_sig.get() {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    };
+                    handle_fps_vis.with_write(
+                        |tree: &mut SceneTree| {
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            let dirty_all: u16 = dirty_l | DIRTY_PAINT;
+                            if let Some(pill_id) = mobile_fps_pill
+                                && let Some(n) = tree.get_node_mut(pill_id)
+                            {
+                                n.get_mut_style().get_mut_layout().set_display(next_disp);
+                                tree.mark_dirty(pill_id, dirty_all);
+                                tree.mark_dirty(top_bar, dirty_all);
+                            }
+                            if let Some(pill_id) = desktop_fps_pill
+                                && let Some(n) = tree.get_node_mut(pill_id)
+                            {
+                                n.get_mut_style().get_mut_layout().set_display(next_disp);
+                                tree.mark_dirty(pill_id, dirty_all);
+                                tree.mark_dirty(desktop_top_bar, dirty_all);
+                            }
+                        },
+                        (),
+                    );
+                });
+            }
             if let Some(crumb_sig) = breadcrumb {
                 let target_title_node: NodeId = if has_bottom_nav {
                     top_title_txt
@@ -1514,7 +1769,7 @@ impl EuvAppShell {
                 let obs_for_crumb: ChromeScrollObserver = scroll_observer.clone();
                 let _: Effect = handle_crumb.bind_text(target_title_node, move || {
                     let full: String = crumb_sig.get();
-                    if auto_hide_enabled && has_managed_outlet {
+                    if auto_hide_capable && has_managed_outlet {
                         Self::attach_outlet_scroll_observers(
                             &scene_crumb_hook,
                             main_content,
@@ -1543,10 +1798,15 @@ impl EuvAppShell {
                 let vp: Size = vp_sig.get();
                 let safe: SafeAreaInsets = safe_sig.get();
                 let is_fullscreen: bool = fs_active_sig.get() || ctx_fs_sig.get();
+                let auto_hide_active: bool = auto_hide_chrome_signal
+                    .map_or(auto_hide_enabled, |sig: Signal<bool>| sig.get());
                 let prev_vp: Size = prev_vp_size.replace(vp);
                 let vp_resized: bool = (prev_vp.get_width() - vp.get_width()).abs() > 1.0
                     || (prev_vp.get_height() - vp.get_height()).abs() > 1.0;
-                if auto_hide_enabled && (is_fullscreen || vp_resized) {
+                if !auto_hide_active {
+                    let _: bool = chrome_hidden.set_if_changed(false);
+                    hide_state_for_layout.set(ChromeScrollAutoHideState::default());
+                } else if is_fullscreen || vp_resized {
                     let was_hidden_now: bool = chrome_hidden.get_untracked();
                     let _: bool = chrome_hidden.set_if_changed(false);
                     let mut next_tracker: ChromeScrollAutoHideState =
@@ -1557,11 +1817,11 @@ impl EuvAppShell {
                     hide_state_for_layout.set(next_tracker);
                 }
                 let is_chrome_hidden: bool =
-                    auto_hide_enabled && !is_fullscreen && chrome_hidden.get();
+                    auto_hide_active && !is_fullscreen && chrome_hidden.get();
                 let was_chrome_hidden: bool = prev_chrome_hidden.replace(is_chrome_hidden);
                 let chrome_toggled: bool =
                     !vp_resized && !is_fullscreen && was_chrome_hidden != is_chrome_hidden;
-                if auto_hide_enabled && has_managed_outlet {
+                if auto_hide_active && has_managed_outlet {
                     Self::attach_outlet_scroll_observers(
                         &handle_layout,
                         main_content,
@@ -1605,7 +1865,7 @@ impl EuvAppShell {
                 let side_margin: f32 = if bp.is_compact() {
                     SHELL_BOTTOM_NAV_SIDE_MARGIN
                 } else {
-                    32.0
+                    SHELL_BOTTOM_NAV_SIDE_MARGIN_WIDE
                 };
                 let min_dock_w: f32 = 240.0_f32.min((usable_w - 16.0).max(160.0));
                 let dock_w: f32 =
@@ -1654,18 +1914,47 @@ impl EuvAppShell {
                             if compact { drawer_scroll } else { nav_rail };
                         let cur_parent: Option<NodeId> =
                             tree.get_node(sidebar).and_then(SceneNode::parent_id);
-                        if cur_parent != Some(target_sidebar_parent) {
+                        let reparented_sidebar: bool = cur_parent != Some(target_sidebar_parent);
+                        if reparented_sidebar {
                             tree.append_child(target_sidebar_parent, sidebar);
+                        }
+                        if let Some(sn) = tree.get_node_mut(sidebar) {
+                            sn.get_mut_style().get_mut_layout().set_flex_shrink(0.0);
                         }
                         if let Some(footer_id) = sidebar_footer {
                             let cur_f: Option<NodeId> =
                                 tree.get_node(footer_id).and_then(SceneNode::parent_id);
-                            if cur_f != Some(target_sidebar_parent) {
+                            if cur_f != Some(target_sidebar_parent) || reparented_sidebar {
                                 tree.append_child(target_sidebar_parent, footer_id);
                             }
+                            if let Some(fn_node) = tree.get_node_mut(footer_id) {
+                                fn_node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_flex_shrink(0.0);
+                            }
+                        }
+                        let cur_sp: Option<NodeId> = tree
+                            .get_node(sidebar_safe_spacer)
+                            .and_then(SceneNode::parent_id);
+                        if cur_sp != Some(target_sidebar_parent) || reparented_sidebar {
+                            tree.append_child(target_sidebar_parent, sidebar_safe_spacer);
                         }
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let mask_all: u16 = dirty_l | DIRTY_PAINT;
+                        if let Some(sp_n) = tree.get_node_mut(sidebar_safe_spacer) {
+                            let sp_disp: Display = if bottom_inset > 0.0 {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            };
+                            sp_n.get_mut_style()
+                                .get_mut_layout()
+                                .set_display(sp_disp)
+                                .set_height(Length::Px(bottom_inset))
+                                .set_flex_shrink(0.0);
+                            tree.mark_dirty(sidebar_safe_spacer, mask_all);
+                        }
                         tree.mark_dirty(sidebar, mask_all);
                         scratch_children.clear();
                         if tree.get_node(sidebar).is_some() {
@@ -1681,9 +1970,9 @@ impl EuvAppShell {
                                 .set_height(Length::Px(header_h))
                                 .set_padding(Edges::new(
                                     bar_pad_top,
-                                    SPACE_MD + right_inset,
+                                    SPACE_SM + right_inset,
                                     bar_pad_bottom,
-                                    SPACE_MD + left_inset,
+                                    SPACE_SM + left_inset,
                                 ));
                             tree.mark_dirty(top_bar, mask_all);
                         }
@@ -1694,16 +1983,15 @@ impl EuvAppShell {
                             tree.mark_dirty(top_bar_divider, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(desktop_top_bar) {
-                            let bar_pad: f32 = if is_medium { SPACE_MD } else { SPACE_XL };
                             n.get_mut_style()
                                 .get_mut_layout()
                                 .set_display(Display::Flex)
                                 .set_height(Length::Px(desktop_bar_h))
                                 .set_padding(Edges::new(
                                     bar_pad_top,
-                                    bar_pad + right_inset,
+                                    SPACE_MD + right_inset,
                                     bar_pad_bottom,
-                                    bar_pad,
+                                    SPACE_MD,
                                 ));
                             tree.mark_dirty(desktop_top_bar, mask_all);
                         }
@@ -1756,10 +2044,10 @@ impl EuvAppShell {
                                         Point::new(0.0, -slide_h),
                                         1.0,
                                         0.0,
-                                        SHELL_AUTO_HIDE_ANIM_SECS,
+                                        motion_duration(MOTION_EMPHASIZED_SECS),
                                         true,
                                     )
-                                    .with_easing(Easing::EaseOutCubic),
+                                    .with_easing(MOTION_EASE_EXIT),
                                 );
                             } else {
                                 tree.cancel_subtree_transitions(top_bar_chrome);
@@ -1810,10 +2098,10 @@ impl EuvAppShell {
                                         Point::new(0.0, 0.0),
                                         0.0,
                                         1.0,
-                                        SHELL_AUTO_HIDE_ANIM_SECS,
+                                        motion_duration(MOTION_EMPHASIZED_SECS),
                                         false,
                                     )
-                                    .with_easing(Easing::EaseOutQuint),
+                                    .with_easing(MOTION_EASE_ENTER),
                                 );
                             }
                         }
@@ -1860,10 +2148,10 @@ impl EuvAppShell {
                                         Point::new(0.0, -slide_h),
                                         1.0,
                                         0.0,
-                                        SHELL_AUTO_HIDE_ANIM_SECS,
+                                        motion_duration(MOTION_EMPHASIZED_SECS),
                                         true,
                                     )
-                                    .with_easing(Easing::EaseOutCubic),
+                                    .with_easing(MOTION_EASE_EXIT),
                                 );
                             } else {
                                 tree.cancel_subtree_transitions(desktop_top_chrome);
@@ -1914,10 +2202,10 @@ impl EuvAppShell {
                                         Point::new(0.0, 0.0),
                                         0.0,
                                         1.0,
-                                        SHELL_AUTO_HIDE_ANIM_SECS,
+                                        motion_duration(MOTION_EMPHASIZED_SECS),
                                         false,
                                     )
-                                    .with_easing(Easing::EaseOutQuint),
+                                    .with_easing(MOTION_EASE_ENTER),
                                 );
                             }
                         }
@@ -1928,9 +2216,10 @@ impl EuvAppShell {
                             tree.mark_dirty(body_row, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(content_column) {
-                            n.get_mut_style()
-                                .get_mut_layout()
-                                .set_height(Length::Px(body_h));
+                            let st: &mut Style = n.get_mut_style();
+                            st.get_mut_layout().set_height(Length::Px(body_h));
+                            st.get_mut_paint()
+                                .set_stop_scroll_propagation(is_chrome_hidden);
                             tree.mark_dirty(content_column, mask_all);
                         }
                         let nav_w: f32 = if is_medium { 204.0 } else { NAV_SIDEBAR_WIDTH };
@@ -1952,12 +2241,12 @@ impl EuvAppShell {
                                 .set_padding(Edges::new(
                                     rail_top_pad,
                                     nav_pad,
-                                    nav_pad + bottom_inset,
+                                    nav_pad,
                                     nav_pad + left_inset,
                                 ));
                             tree.mark_dirty(nav_rail, mask_all);
                         }
-                        let main_pad: f32 = if bp.is_compact() { SPACE_MD } else { SPACE_LG };
+                        let main_pad: f32 = if bp.is_compact() { SPACE_SM } else { SPACE_MD };
                         let page_top_pad: f32 = if bp.is_compact() { SPACE_SM } else { SPACE_MD };
                         let main_bottom_pad: f32 =
                             if has_bottom_nav && !is_fullscreen && !is_chrome_hidden {
@@ -2043,10 +2332,10 @@ impl EuvAppShell {
                                         Point::new(0.0, bottom_hide_dy),
                                         1.0,
                                         0.0,
-                                        SHELL_AUTO_HIDE_ANIM_SECS,
+                                        motion_duration(MOTION_EMPHASIZED_SECS),
                                         true,
                                     )
-                                    .with_easing(Easing::EaseOutCubic),
+                                    .with_easing(MOTION_EASE_EXIT),
                                 );
                             } else {
                                 tree.cancel_subtree_transitions(bottom_bar_host);
@@ -2108,10 +2397,10 @@ impl EuvAppShell {
                                         Point::new(0.0, 0.0),
                                         0.0,
                                         1.0,
-                                        SHELL_AUTO_HIDE_ANIM_SECS,
+                                        motion_duration(MOTION_EMPHASIZED_SECS),
                                         false,
                                     )
-                                    .with_easing(Easing::EaseOutQuint),
+                                    .with_easing(MOTION_EASE_ENTER),
                                 );
                             }
                         }
@@ -2124,7 +2413,7 @@ impl EuvAppShell {
                             n.get_mut_style().get_mut_layout().set_padding(Edges::new(
                                 drawer_top_pad,
                                 SPACE_SM,
-                                SPACE_LG + bottom_inset,
+                                SPACE_LG,
                                 SPACE_LG + left_inset,
                             ));
                             tree.mark_dirty(drawer_scroll, mask_all);
@@ -2175,11 +2464,14 @@ impl EuvAppShell {
                 let app_state: AppState = app_state_sig.get();
                 let is_fullscreen: bool = fs_active_sig.get() || ctx_fs_sig.get();
                 let overlay_count: usize = overlay_count_sig.get();
+                let swipe_enabled: bool =
+                    swipe_routes_enabled.is_none_or(|sig: Signal<bool>| sig.get());
                 if has_managed_outlet
                     || menu_open.get_untracked()
                     || overlay_count > 0
                     || is_fullscreen
                     || app_state != AppState::Active
+                    || !swipe_enabled
                     || swipe_routes_drag.is_empty()
                 {
                     if drag_was_active.replace(false) {
@@ -2244,10 +2536,10 @@ impl EuvAppShell {
                                             Point::new(0.0, 0.0),
                                             1.0,
                                             1.0,
-                                            0.22,
+                                            motion_duration(MOTION_STANDARD_SECS),
                                             false,
                                         )
-                                        .with_easing(Easing::EaseOutQuint),
+                                        .with_easing(MOTION_EASE_ENTER),
                                     );
                                 }
                             },
@@ -2257,6 +2549,8 @@ impl EuvAppShell {
                 }
             });
             let handle_swipe_reset: SceneHandle = handle.clone();
+            let hide_state_for_gesture: Rc<Cell<ChromeScrollAutoHideState>> =
+                Rc::clone(&scroll_hide_state);
             let _: Effect = Effect::new(move || {
                 if let Some(ev) = gesture_sig.get() {
                     let seq: u64 = ev.get_sequence();
@@ -2270,9 +2564,22 @@ impl EuvAppShell {
                         if EuvOverlayStack::active_count() > 0 || is_fullscreen_active() {
                             return;
                         }
+                        let auto_hide_active: bool = auto_hide_chrome_signal
+                            .map_or(auto_hide_enabled, |sig: Signal<bool>| sig.get_untracked());
+                        if ev.get_kind() == GestureEventKind::SwipeDown
+                            && auto_hide_active
+                            && chrome_hidden.get_untracked()
+                        {
+                            hide_state_for_gesture.set(ChromeScrollAutoHideState::default());
+                            let _: bool = chrome_hidden.set_if_changed(false);
+                            return;
+                        }
+                        let swipe_enabled: bool = swipe_routes_enabled
+                            .is_none_or(|sig: Signal<bool>| sig.get_untracked());
                         let drawer_intent: bool =
                             ev.get_origin().get_x() <= 72.0 || ev.get_delta().get_x() >= 96.0;
-                        if !swipe_routes_rc.is_empty()
+                        if swipe_enabled
+                            && !swipe_routes_rc.is_empty()
                             && let Some(route_sig) = route_signal
                         {
                             let cur_path: String = route_sig.get_untracked();
@@ -2416,7 +2723,7 @@ impl EuvAppShell {
                                 tree.mark_dirty(txt_id, DIRTY_PAINT);
                             }
                         }
-                        if !has_bottom_nav {
+                        if show_menu_btn {
                             if let Some(n) = tree.get_node_mut(menu_btn_node) {
                                 n.get_mut_style()
                                     .get_mut_paint()
@@ -2502,7 +2809,9 @@ impl EuvAppShell {
                         if has_bottom_nav && let Some(bn) = tree.get_node_mut(bottom_bar_host) {
                             bn.get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(next_p.get_card().with_alpha(244)))
+                                .set_background(Some(
+                                    next_p.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA),
+                                ))
                                 .set_border(Border::new(next_bw, next_p.get_border()))
                                 .set_radius(CornerRadius::all(next_dock_r))
                                 .set_shadow(Some(next_g.get_shadow_lg()));
@@ -2549,8 +2858,9 @@ impl EuvAppShell {
                     );
                     if let Some(old_r) = prev_changed {
                         let _: bool = menu_open.set_if_changed(false);
-                        if auto_hide_enabled {
-                            let _: bool = chrome_hidden.set_if_changed(false);
+                        let auto_hide_active: bool = auto_hide_chrome_signal
+                            .map_or(auto_hide_enabled, |sig: Signal<bool>| sig.get_untracked());
+                        if auto_hide_active {
                             let mut next_tracker: ChromeScrollAutoHideState =
                                 ChromeScrollAutoHideState::default();
                             if has_managed_outlet {
@@ -2609,7 +2919,7 @@ impl EuvAppShell {
                                 },
                                 (),
                             );
-                            if auto_hide_enabled {
+                            if auto_hide_active {
                                 let mut next_tracker: ChromeScrollAutoHideState =
                                     ChromeScrollAutoHideState::default();
                                 next_tracker.reset(main_area, restored_y);
@@ -2628,7 +2938,9 @@ impl EuvAppShell {
                 let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
                 let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
                 if is_open {
-                    if auto_hide_enabled {
+                    let auto_hide_active: bool = auto_hide_chrome_signal
+                        .map_or(auto_hide_enabled, |sig: Signal<bool>| sig.get_untracked());
+                    if auto_hide_active {
                         let _: bool = chrome_hidden.set_if_changed(false);
                     }
                     let _: bool = drawer_expanded.set_if_changed(false);
@@ -2690,10 +3002,10 @@ impl EuvAppShell {
                                     drawer_portal,
                                     start_opacity,
                                     1.0,
-                                    0.22,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
@@ -2702,10 +3014,10 @@ impl EuvAppShell {
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
-                                    0.26,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -2778,10 +3090,10 @@ impl EuvAppShell {
                                     drawer_portal,
                                     cur_opacity,
                                     0.0,
-                                    SHELL_DRAWER_SCRIM_EXIT_SECS,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     true,
                                 )
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
@@ -2790,10 +3102,10 @@ impl EuvAppShell {
                                     Point::new(-panel_w, 0.0),
                                     1.0,
                                     1.0,
-                                    SHELL_DRAWER_PANEL_EXIT_SECS,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),

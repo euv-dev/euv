@@ -180,11 +180,19 @@ impl EuvModal {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(backdrop, dirty_l | DIRTY_PAINT);
                             tree.start_transition(
-                                NodeTransition::fade(backdrop, start_bg_op, 1.0, 0.20, false)
-                                    .with_easing(Easing::EaseOutCubic),
+                                NodeTransition::fade(
+                                    backdrop,
+                                    start_bg_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                             tree.start_transition(
                                 NodeTransition::modal_enter(dialog)
+                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
+                                    .with_easing(MOTION_EASE_ENTER)
                                     .with_opacity(dlg_op, 1.0)
                                     .with_offset(Point::new(dlg_tx, dlg_ty), Point::new(0.0, 0.0))
                                     .with_scale(dlg_sc, 1.0),
@@ -232,11 +240,19 @@ impl EuvModal {
                                 tree.mark_dirty(backdrop, DIRTY_PAINT);
                             }
                             tree.start_transition(
-                                NodeTransition::fade(backdrop, cur_bg_op, 0.0, 0.18, true)
-                                    .with_easing(Easing::EaseOutCubic),
+                                NodeTransition::fade(
+                                    backdrop,
+                                    cur_bg_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
                                 NodeTransition::modal_exit(dialog)
+                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
+                                    .with_easing(MOTION_EASE_EXIT)
                                     .with_opacity(dlg_op, 0.0)
                                     .with_offset(Point::new(dlg_tx, dlg_ty), Point::new(0.0, 10.0))
                                     .with_scale(dlg_sc, 0.96),
@@ -441,11 +457,11 @@ impl EuvToast {
                                     Point::new(0.0, 0.0),
                                     op,
                                     1.0,
-                                    0.24,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
                                 .with_scale(sc, 1.0)
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -481,11 +497,11 @@ impl EuvToast {
                                     Point::new(0.0, 18.0),
                                     op,
                                     0.0,
-                                    0.18,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     true,
                                 )
                                 .with_scale(sc, 0.94)
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),

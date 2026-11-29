@@ -872,7 +872,7 @@ fn overlays_symmetric_animated_close_mid_exit_reopen_and_dismissal() {
     ];
     for (sig, node, expect_auto_pe) in animated_cases.into_iter() {
         let _: bool = sig.set(true);
-        step_frames(&mut app, 20);
+        step_frames(&mut app, 25);
         let (d_open, pe_open, op_open, _, _): (Display, PointerEvents, f32, f32, f32) =
             read_display_pe_op_tx_ty(&app, node);
         assert_eq!(d_open, Display::Flex);
@@ -898,20 +898,20 @@ fn overlays_symmetric_animated_close_mid_exit_reopen_and_dismissal() {
         if expect_auto_pe {
             assert_eq!(pe_re, PointerEvents::Auto);
         }
-        step_frames(&mut app, 20);
+        step_frames(&mut app, 25);
         let (d_settle, _, op_settle, _, _): (Display, PointerEvents, f32, f32, f32) =
             read_display_pe_op_tx_ty(&app, node);
         assert_eq!(d_settle, Display::Flex);
         assert!((op_settle - 1.0).abs() < 0.02);
         let _: bool = sig.set(false);
-        step_frames(&mut app, 20);
+        step_frames(&mut app, 25);
         let (d_done, pe_done, _, _, _): (Display, PointerEvents, f32, f32, f32) =
             read_display_pe_op_tx_ty(&app, node);
         assert_eq!(d_done, Display::None);
         assert_eq!(pe_done, PointerEvents::None);
     }
     let _: bool = modal_open.set(true);
-    step_frames(&mut app, 20);
+    step_frames(&mut app, 25);
     let modal_dialog: NodeId = app.get_scene().with_read(
         |tree: &SceneTree| tree.first_child(modal_ref.get()).unwrap(),
         NodeId::default(),
@@ -921,10 +921,10 @@ fn overlays_symmetric_animated_close_mid_exit_reopen_and_dismissal() {
     assert!(modal_open.get_untracked());
     dispatch_click(&mut app, Point::new(4.0, 4.0));
     assert!(!modal_open.get_untracked());
-    step_frames(&mut app, 20);
+    step_frames(&mut app, 25);
     let _: bool = modal_open.set(true);
     let _: bool = drawer_open.set(true);
-    step_frames(&mut app, 20);
+    step_frames(&mut app, 25);
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::KeyDown(
         wid,
@@ -939,7 +939,7 @@ fn overlays_symmetric_animated_close_mid_exit_reopen_and_dismissal() {
     ));
     assert!(!drawer_open.get_untracked());
     assert_eq!(router.get_current_path().get_untracked(), "/detail");
-    step_frames(&mut app, 20);
+    step_frames(&mut app, 25);
     let _: bool = load_active.set(true);
     step_frames(&mut app, 20);
     let load_card: NodeId = app.get_scene().with_read(

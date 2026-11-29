@@ -152,3 +152,81 @@ pub fn contrast_ratio(fg: Color, bg: Color) -> f32 {
     let (hi, lo): (f32, f32) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
     (hi + 0.05) / (lo + 0.05)
 }
+
+/// Returns the live shared Reduced Motion signal slot, lazily creating it when absent or disposed.
+///
+/// # Returns
+///
+/// - `Signal<bool>` - Shared thread-local Reduced Motion signal.
+fn reduced_motion_signal() -> Signal<bool> {
+    REDUCED_MOTION_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
+        if let Ok(guard) = slot.try_borrow()
+            && let Some(sig) = *guard
+            && untracked(|| sig.try_get().is_some())
+        {
+            return sig;
+        }
+        let fresh: Signal<bool> = Signal::new(false);
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = Some(fresh);
+        }
+        fresh
+    })
+}
+
+/// Returns the global reactive Reduced Motion signal shared by every `euv-ui` transition.
+///
+/// Setting it to `true` collapses every unified motion duration to `MOTION_REDUCED_SECS`.
+///
+/// # Returns
+///
+/// - `Signal<bool>` - Shared reactive Reduced Motion toggle.
+#[must_use]
+pub fn use_reduced_motion() -> Signal<bool> {
+    reduced_motion_signal()
+}
+
+/// Returns whether global Reduced Motion is enabled without creating a reactive dependency.
+///
+/// # Returns
+///
+/// - `bool` - `true` while Reduced Motion is enabled.
+#[must_use]
+pub fn is_reduced_motion() -> bool {
+    REDUCED_MOTION_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
+        let current: Option<Signal<bool>> = slot
+            .try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<Signal<bool>>>| *guard);
+        current
+            .and_then(|sig: Signal<bool>| untracked(|| sig.try_get()))
+            .unwrap_or(false)
+    })
+}
+
+/// Enables or disables global Reduced Motion for every `euv-ui` transition.
+///
+/// # Arguments
+///
+/// - `bool` - `true` to collapse all unified motion durations to `MOTION_REDUCED_SECS`.
+pub fn set_reduced_motion(enabled: bool) {
+    let _: bool = reduced_motion_signal().set_if_changed(enabled);
+}
+
+/// Resolves a unified motion duration against the global Reduced Motion preference.
+///
+/// # Arguments
+///
+/// - `f32` - Base duration in seconds (`MOTION_MICRO_SECS`, `MOTION_STANDARD_SECS`, or `MOTION_EMPHASIZED_SECS`).
+///
+/// # Returns
+///
+/// - `f32` - `MOTION_REDUCED_SECS` while Reduced Motion is enabled, otherwise `base_secs`.
+#[must_use]
+pub fn motion_duration(base_secs: f32) -> f32 {
+    if is_reduced_motion() {
+        MOTION_REDUCED_SECS
+    } else {
+        base_secs
+    }
+}

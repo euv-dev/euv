@@ -210,10 +210,10 @@ impl EuvDrawer {
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
-                                    0.18,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         } else if let Some(n) = tree.get_node_mut(panel) {
                             n.get_mut_style()
@@ -278,10 +278,10 @@ impl EuvDrawer {
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
-                                    0.18,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         } else if let Some(n) = tree.get_node_mut(panel) {
                             n.get_mut_style()
@@ -494,8 +494,14 @@ impl EuvDrawer {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(scrim, dirty_l | DIRTY_PAINT);
                             tree.start_transition(
-                                NodeTransition::fade(scrim, start_scrim_op, 1.0, 0.22, false)
-                                    .with_easing(Easing::EaseOutCubic),
+                                NodeTransition::fade(
+                                    scrim,
+                                    start_scrim_op,
+                                    1.0,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
@@ -504,10 +510,10 @@ impl EuvDrawer {
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
-                                    0.26,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -559,10 +565,12 @@ impl EuvDrawer {
                             }
                             let rem_frac: f32 =
                                 ((panel_w - cur_tx).max(0.0) / panel_w.max(1.0)).clamp(0.25, 1.0);
-                            let exit_dur: f32 = (0.20 * rem_frac).max(0.08);
+                            let exit_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                            let exit_dur: f32 =
+                                (exit_base * rem_frac).clamp(exit_base.min(0.08), exit_base);
                             tree.start_transition(
                                 NodeTransition::fade(scrim, cur_scrim_op, 0.0, exit_dur, true)
-                                    .with_easing(Easing::EaseOutCubic),
+                                    .with_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
@@ -574,7 +582,7 @@ impl EuvDrawer {
                                     exit_dur,
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -699,7 +707,7 @@ impl EuvSheet {
                             min_height: Length::Px(0.0)
                             width: Length::Percent(100.0)
                             padding: Edges::new(
-                                SPACE_XS,
+                                SPACE_SM,
                                 SPACE_XL + init_safe.get_right(),
                                 SPACE_XL + init_safe.get_bottom(),
                                 SPACE_XL + init_safe.get_left()
@@ -811,10 +819,10 @@ impl EuvSheet {
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
-                                    0.18,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         } else if let Some(n) = tree.get_node_mut(panel) {
                             n.get_mut_style()
@@ -879,10 +887,10 @@ impl EuvSheet {
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
-                                    0.18,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         } else if let Some(n) = tree.get_node_mut(panel) {
                             n.get_mut_style()
@@ -1095,8 +1103,14 @@ impl EuvSheet {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(scrim, dirty_l | DIRTY_PAINT);
                             tree.start_transition(
-                                NodeTransition::fade(scrim, start_scrim_op, 1.0, 0.22, false)
-                                    .with_easing(Easing::EaseOutCubic),
+                                NodeTransition::fade(
+                                    scrim,
+                                    start_scrim_op,
+                                    1.0,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
@@ -1105,10 +1119,10 @@ impl EuvSheet {
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
-                                    0.26,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -1161,10 +1175,12 @@ impl EuvSheet {
                             }
                             let rem_frac: f32 =
                                 ((panel_h - cur_ty).max(0.0) / panel_h.max(1.0)).clamp(0.25, 1.0);
-                            let exit_dur: f32 = (0.20 * rem_frac).max(0.08);
+                            let exit_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                            let exit_dur: f32 =
+                                (exit_base * rem_frac).clamp(exit_base.min(0.08), exit_base);
                             tree.start_transition(
                                 NodeTransition::fade(scrim, cur_scrim_op, 0.0, exit_dur, true)
-                                    .with_easing(Easing::EaseOutCubic),
+                                    .with_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
@@ -1176,7 +1192,7 @@ impl EuvSheet {
                                     exit_dur,
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -1325,11 +1341,11 @@ impl EuvPopover {
                                     Point::new(0.0, 0.0),
                                     op,
                                     1.0,
-                                    0.20,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
                                 .with_scale(sc, 1.0)
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -1376,11 +1392,11 @@ impl EuvPopover {
                                     Point::new(0.0, -6.0),
                                     op,
                                     0.0,
-                                    0.18,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     true,
                                 )
                                 .with_scale(sc, 0.96)
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -1593,10 +1609,10 @@ impl EuvTooltip {
                                     Point::new(0.0, 0.0),
                                     op,
                                     1.0,
-                                    0.16,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -1626,10 +1642,10 @@ impl EuvTooltip {
                                     Point::new(0.0, -4.0),
                                     op,
                                     0.0,
-                                    0.14,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     true,
                                 )
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -2020,11 +2036,11 @@ impl EuvDropdown {
                                     Point::new(0.0, 0.0),
                                     op,
                                     1.0,
-                                    0.20,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
                                 .with_scale(sc, 1.0)
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -2072,11 +2088,11 @@ impl EuvDropdown {
                                     Point::new(0.0, -6.0),
                                     op,
                                     0.0,
-                                    0.18,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     true,
                                 )
                                 .with_scale(sc, 0.96)
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -2335,11 +2351,11 @@ impl EuvNotification {
                                     Point::new(0.0, 0.0),
                                     op,
                                     1.0,
-                                    0.24,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
                                 .with_scale(sc, 1.0)
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -2386,11 +2402,11 @@ impl EuvNotification {
                                     Point::new(36.0, 0.0),
                                     op,
                                     0.0,
-                                    0.18,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     true,
                                 )
                                 .with_scale(sc, 0.96)
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -2590,11 +2606,19 @@ impl EuvLoading {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(portal, dirty_l | DIRTY_PAINT);
                             tree.start_transition(
-                                NodeTransition::fade(portal, start_bg_op, 1.0, 0.20, false)
-                                    .with_easing(Easing::EaseOutCubic),
+                                NodeTransition::fade(
+                                    portal,
+                                    start_bg_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                             tree.start_transition(
                                 NodeTransition::modal_enter(card)
+                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
+                                    .with_easing(MOTION_EASE_ENTER)
                                     .with_opacity(c_op, 1.0)
                                     .with_offset(Point::new(c_tx, c_ty), Point::new(0.0, 0.0))
                                     .with_scale(c_sc, 1.0),
@@ -2642,11 +2666,19 @@ impl EuvLoading {
                                 tree.mark_dirty(portal, DIRTY_PAINT);
                             }
                             tree.start_transition(
-                                NodeTransition::fade(portal, cur_bg_op, 0.0, 0.18, true)
-                                    .with_easing(Easing::EaseOutCubic),
+                                NodeTransition::fade(
+                                    portal,
+                                    cur_bg_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
                                 NodeTransition::modal_exit(card)
+                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
+                                    .with_easing(MOTION_EASE_EXIT)
                                     .with_opacity(c_op, 0.0)
                                     .with_offset(Point::new(c_tx, c_ty), Point::new(0.0, 10.0))
                                     .with_scale(c_sc, 0.96),

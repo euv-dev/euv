@@ -201,14 +201,21 @@ impl EuvAlertDialog {
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(scrim, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::fade(
-                                scrim,
-                                start_scrim_op,
-                                1.0,
-                                ALERT_TRANSITION_SECS,
-                                false,
-                            ));
-                            tree.start_transition(NodeTransition::modal_enter(card));
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    scrim,
+                                    start_scrim_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
+                            tree.start_transition(
+                                NodeTransition::modal_enter(card)
+                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
+                                    .with_easing(MOTION_EASE_ENTER),
+                            );
                         },
                         (),
                     );
@@ -239,16 +246,20 @@ impl EuvAlertDialog {
                                     .set_pointer_events(PointerEvents::None);
                             }
                             tree.mark_dirty(scrim, DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::fade(
-                                scrim,
-                                cur_scrim_op,
-                                0.0,
-                                ALERT_TRANSITION_SECS,
-                                true,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    scrim,
+                                    cur_scrim_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
                             tree.start_transition(
                                 NodeTransition::modal_exit(card)
-                                    .with_duration(ALERT_TRANSITION_SECS)
+                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
+                                    .with_easing(MOTION_EASE_EXIT)
                                     .with_opacity(cur_card_op, 0.0)
                                     .with_offset(
                                         Point::new(0.0, cur_card_ty),
@@ -368,6 +379,7 @@ impl EuvCollapsible {
                         display: init_disp
                         width: Length::Percent(100.0)
                         padding: Edges::all(SPACE_MD)
+                        overflow: Overflow::Hidden
                     }
                     { content }
                 }
@@ -1076,15 +1088,18 @@ impl EuvHoverCard {
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(popup, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::slide_fade(
-                                popup,
-                                Point::new(0.0, start_ty),
-                                Point::new(0.0, 0.0),
-                                start_op,
-                                1.0,
-                                HOVER_CARD_TRANSITION_SECS,
-                                false,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    popup,
+                                    Point::new(0.0, start_ty),
+                                    Point::new(0.0, 0.0),
+                                    start_op,
+                                    1.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
                         },
                         (),
                     );
@@ -1105,15 +1120,18 @@ impl EuvHoverCard {
                                     .set_pointer_events(PointerEvents::None);
                             }
                             tree.mark_dirty(popup, DIRTY_PAINT);
-                            tree.start_transition(NodeTransition::slide_fade(
-                                popup,
-                                Point::new(0.0, cur_ty),
-                                Point::new(0.0, -4.0),
-                                cur_op,
-                                0.0,
-                                HOVER_CARD_TRANSITION_SECS,
-                                true,
-                            ));
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    popup,
+                                    Point::new(0.0, cur_ty),
+                                    Point::new(0.0, -4.0),
+                                    cur_op,
+                                    0.0,
+                                    motion_duration(MOTION_STANDARD_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
                         },
                         (),
                     );

@@ -493,7 +493,7 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
     });
     let _: FrameStats = app.step_frame().expect("step wide shell");
     let wide_pad: Edges = pad_sig.get_untracked();
-    assert!((wide_pad.get_left() - SPACE_LG).abs() <= 0.5);
+    assert!((wide_pad.get_left() - SPACE_MD).abs() <= 0.5);
     assert!((wide_pad.get_top() - SPACE_MD).abs() <= 0.5);
     let (fluid_w, capped_w): (f32, f32) = app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -519,7 +519,7 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
     let _: FrameStats = app.step_frame().expect("step compact shell");
     let compact_pad: Edges = pad_sig.get_untracked();
-    assert!((compact_pad.get_left() - SPACE_MD).abs() <= 0.5);
+    assert!((compact_pad.get_left() - SPACE_SM).abs() <= 0.5);
     assert!((compact_pad.get_top() - SPACE_SM).abs() <= 0.5);
     let checked_controls: usize = app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -599,7 +599,7 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
     assert_ne!(portal_id, NodeId::default());
     let menu_pt: Point = node_center(&app, menu_btn);
     click_at(&mut app, menu_pt);
-    tick_anim(&mut app, 0.30);
+    tick_anim(&mut app, 0.40);
     let (open_disp, open_pe): (Display, PointerEvents) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let st: Style = tree.get_node(portal_id).unwrap().get_style();
@@ -625,7 +625,7 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
     );
     assert_eq!(closing_disp, Display::Flex);
     assert_eq!(closing_pe, PointerEvents::None);
-    tick_anim(&mut app, 0.30);
+    tick_anim(&mut app, 0.40);
     let closed_disp: Display = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(portal_id)
@@ -638,11 +638,11 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
     );
     assert_eq!(closed_disp, Display::None);
     click_at(&mut app, menu_pt);
-    tick_anim(&mut app, 0.30);
+    tick_anim(&mut app, 0.40);
     click_at(&mut app, Point::new(360.0, 420.0));
     tick_anim(&mut app, 0.06);
     click_at(&mut app, menu_pt);
-    tick_anim(&mut app, 0.30);
+    tick_anim(&mut app, 0.40);
     let (reopen_disp, reopen_pe): (Display, PointerEvents) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let st: Style = tree.get_node(portal_id).unwrap().get_style();
@@ -676,7 +676,7 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
     );
     assert_eq!(drag_disp, Display::Flex);
     assert_eq!(drag_pe, PointerEvents::None);
-    tick_anim(&mut app, 0.30);
+    tick_anim(&mut app, 0.40);
     let final_disp: Display = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(portal_id)
@@ -1028,4 +1028,89 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
         (),
     );
     clear_provided_theme();
+}
+
+#[test]
+fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
+    reset_reactive_runtime();
+    assert!((MOTION_MICRO_SECS - 0.22).abs() <= 1e-6);
+    assert!((MOTION_STANDARD_SECS - 0.30).abs() <= 1e-6);
+    assert!((MOTION_EMPHASIZED_SECS - 0.36).abs() <= 1e-6);
+    assert_eq!(MOTION_EASE_ENTER, Easing::EaseOutQuint);
+    assert_eq!(MOTION_EASE_EXIT, Easing::EaseOutCubic);
+    let reduced_sig: Signal<bool> = use_reduced_motion();
+    set_reduced_motion(false);
+    assert!(!is_reduced_motion());
+    assert!((motion_duration(MOTION_MICRO_SECS) - MOTION_MICRO_SECS).abs() <= 1e-6);
+    assert!((motion_duration(MOTION_STANDARD_SECS) - MOTION_STANDARD_SECS).abs() <= 1e-6);
+    assert!((motion_duration(MOTION_EMPHASIZED_SECS) - MOTION_EMPHASIZED_SECS).abs() <= 1e-6);
+    let _: bool = reduced_sig.set_if_changed(true);
+    assert!(is_reduced_motion());
+    assert!((motion_duration(MOTION_MICRO_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6);
+    assert!((motion_duration(MOTION_STANDARD_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6);
+    assert!((motion_duration(MOTION_EMPHASIZED_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6);
+    set_reduced_motion(false);
+    assert!(!reduced_sig.get_untracked());
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route: Signal<String> = Signal::new("/home".to_string());
+    let mut app: App = headless_app(1280, 800);
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/home".to_string(), "Home".to_string()),
+            EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+            EuvNavItem::new("/cases".to_string(), "Cases".to_string()),
+            EuvNavItem::new("/settings".to_string(), "Settings".to_string()),
+        ];
+        let sb: NodeId = EuvSidebarNav::new(items.clone(), route, tokens).mount();
+        let bn: NodeId = EuvBottomNav::new(items, route, tokens).mount();
+        let body: NodeId = view! { column { text { "Body" } } };
+        EuvAppShell::new("Euv Studio".to_string(), sb, body, tokens)
+            .route(route)
+            .bottom_nav(bn)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("step wide dock");
+    let wide_dock_w: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .find_map(|n: &SceneNode| {
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    if n.get_alive()
+                        && lay.get_position() == Position::Fixed
+                        && lay.get_z_index() == Z_INDEX_CHROME
+                    {
+                        Some(n.get_layout_box().get_bounds().get_width())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!((wide_dock_w - 540.0).abs() <= 1.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    let _: FrameStats = app.step_frame().expect("step compact dock");
+    let compact_dock_w: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .find_map(|n: &SceneNode| {
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    if n.get_alive()
+                        && lay.get_position() == Position::Fixed
+                        && lay.get_z_index() == Z_INDEX_CHROME
+                    {
+                        Some(n.get_layout_box().get_bounds().get_width())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!((compact_dock_w - 370.0).abs() <= 1.0);
 }

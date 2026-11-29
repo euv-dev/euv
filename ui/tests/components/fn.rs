@@ -1462,10 +1462,10 @@ fn floating_bottom_nav_is_centered_with_side_margins_and_bottom_lift() {
         let dock: Rect = dock_bounds.expect("floating bottom nav dock must exist");
         let w_f: f32 = vp_w as f32;
         let h_f: f32 = vp_h as f32;
-        assert!(dock.get_width() < w_f - 32.0);
-        assert!(dock.get_x() >= 18.0 && w_f - dock.right() >= 18.0);
+        assert!(dock.get_width() <= w_f - 18.0 && dock.get_width() <= 540.5);
+        assert!(dock.get_x() >= 9.0 && w_f - dock.right() >= 9.0);
         assert!(((dock.get_x() + dock.get_width() * 0.5) - w_f * 0.5).abs() <= 1.5);
-        assert!(h_f - dock.bottom() >= 12.0);
+        assert!(h_f - dock.bottom() >= 9.0);
     }
 }
 
@@ -1992,7 +1992,7 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
     assert!(has_close_btn);
     assert!(open_portal_ok);
     assert!(EuvOverlayStack::dismiss_top());
-    for _ in 0..15 {
+    for _ in 0..25 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     assert_eq!(EuvOverlayStack::active_count(), 0);
@@ -2427,7 +2427,7 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
     let dark_tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
     let expected_dark_fg: Color = dark_tokens.get_palette().get_primary_foreground();
     let expected_dark_primary: Color = dark_tokens.get_palette().get_primary();
-    let expected_dark_dock_bg: Color = dark_tokens.get_palette().get_card().with_alpha(244);
+    let expected_dark_dock_bg: Color = dark_tokens.get_palette().get_card().with_alpha(252);
     let (home_color, dock_bg, pill_bg): (Option<Color>, Option<Color>, Option<Color>) =
         app.get_scene().with_read(
             |tree: &SceneTree| {
@@ -2947,7 +2947,7 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
     let close_pt: Point =
         find_a11y_button_center(&app, "Close", 0).expect("code fullscreen close icon button");
     click_point_in_ui(&mut app, close_pt);
-    for _ in 0..15 {
+    for _ in 0..25 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     assert!(!is_fullscreen_active());
@@ -6460,7 +6460,7 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
     assert_eq!(bp_mid, PointerEvents::None);
     assert!((h_expanded - 844.0).abs() <= 1.0);
     assert!(h_expanded > h0 + 40.0);
-    for _ in 0..24 {
+    for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     let (td_hid, tp_hid, bd_hid, bp_hid, h_hid): (
@@ -6477,7 +6477,7 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
     assert!((h_hid - 844.0).abs() <= 1.0);
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -36.0)));
     let _: FrameStats = app.step_frame().unwrap();
-    for _ in 0..24 {
+    for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     let (td_rev, tp_rev, bd_rev, bp_rev, h_rev): (
@@ -6495,7 +6495,7 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
     assert_pill_aligned_to_tab(&app, 0, 390.0);
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
     let _: FrameStats = app.step_frame().unwrap();
-    for _ in 0..24 {
+    for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     let (td_hid2, _, bd_hid2, _, _): (Display, PointerEvents, Display, PointerEvents, f32) =
@@ -6504,14 +6504,507 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
     assert_eq!(bd_hid2, Display::None);
     let _: bool = route_sig.set_if_changed("/lab".to_string());
     let _: FrameStats = app.step_frame().unwrap();
-    for _ in 0..24 {
+    for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (td_rt, tp_rt, bd_rt, bp_rt, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+    let (td_rt, tp_rt, bd_rt, bp_rt, h_rt): (Display, PointerEvents, Display, PointerEvents, f32) =
         read_chrome_and_viewport(&app);
-    assert_eq!(td_rt, Display::Flex);
-    assert_eq!(tp_rt, PointerEvents::Auto);
-    assert_eq!(bd_rt, Display::Flex);
-    assert_eq!(bp_rt, PointerEvents::Auto);
+    assert_eq!(td_rt, Display::None);
+    assert_eq!(tp_rt, PointerEvents::None);
+    assert_eq!(bd_rt, Display::None);
+    assert_eq!(bp_rt, PointerEvents::None);
+    assert!((h_rt - 844.0).abs() <= 1.0);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -36.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (td_up, tp_up, bd_up, bp_up, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+        read_chrome_and_viewport(&app);
+    assert_eq!(td_up, Display::Flex);
+    assert_eq!(tp_up, PointerEvents::Auto);
+    assert_eq!(bd_up, Display::Flex);
+    assert_eq!(bp_up, PointerEvents::Auto);
     assert_pill_aligned_to_tab(&app, 4, 390.0);
+}
+
+#[test]
+fn app_shell_sidebar_overflow_scrolls_with_bottom_safe_area_clearance() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/item-0".to_string());
+    let footer_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let footer_c: Rc<Cell<NodeId>> = Rc::clone(&footer_ref);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let mut nav_items: Vec<EuvNavItem> = Vec::with_capacity(28);
+        for idx in 0..28_usize {
+            nav_items.push(EuvNavItem::new(
+                format!("/item-{idx}"),
+                format!("Section {idx}"),
+            ));
+        }
+        let sidebar: NodeId = EuvSidebarNav::new(nav_items, route_sig, tokens).mount();
+        let footer: NodeId = view! {
+            row {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(40.0)
+                    align: AlignItems::Center
+                }
+                text { "Sidebar Footer End" }
+            }
+        };
+        footer_c.set(footer);
+        let body: NodeId = view! { column { text { "Main Page" } } };
+        EuvAppShell::new("Euv Studio".to_string(), sidebar, body, tokens)
+            .route(route_sig)
+            .sidebar_footer(footer)
+            .mount()
+    });
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let brand_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                if matches!(n.get_kind(), NodeKind::Text(s) if s == "Euv Studio") {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid)
+                        && b.get_width() > 1.0
+                        && b.get_height() > 1.0
+                        && b.get_y() < 120.0
+                    {
+                        return Point::new(
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        );
+                    }
+                }
+            }
+            Point::new(80.0, 64.0)
+        },
+        Point::new(80.0, 64.0),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(brand_pt.get_x(), brand_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(brand_pt.get_x(), brand_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(brand_pt.get_x(), brand_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (drawer_scroll_id, drawer_max_y): (NodeId, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut fid: NodeId = NodeId::default();
+            let mut max_y: f32 = 0.0;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                if matches!(n.get_kind(), NodeKind::ScrollView)
+                    && n.style_ref().get_layout().get_display() != Display::None
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if tree
+                        .get_node(footer_ref.get())
+                        .and_then(SceneNode::parent_id)
+                        == Some(nid)
+                    {
+                        fid = nid;
+                        let lb: LayoutBox = n.get_layout_box();
+                        max_y = (lb.get_content_size().get_height()
+                            - lb.get_content_bounds().get_height())
+                        .max(0.0);
+                        break;
+                    }
+                }
+            }
+            (fid, max_y)
+        },
+        (NodeId::default(), 0.0),
+    );
+    assert_ne!(drawer_scroll_id, NodeId::default());
+    assert!(drawer_max_y > 100.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 400.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 2000.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (scrolled_y, footer_bottom): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let sy: f32 = tree
+                .get_node(drawer_scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0);
+            let fb: f32 = tree
+                .node_screen_bounds(footer_ref.get())
+                .map(|r: Rect| r.bottom())
+                .unwrap_or(9999.0);
+            (sy, fb)
+        },
+        (0.0, 9999.0),
+    );
+    assert!(scrolled_y > 100.0);
+    assert!(footer_bottom <= 844.0 - 34.0 - SPACE_SM);
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 600, 1.0));
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(0.0, 0.0, 34.0, 0.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (rail_scroll_id, rail_max_y): (NodeId, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let pid: NodeId = tree
+                .get_node(footer_ref.get())
+                .and_then(SceneNode::parent_id)
+                .unwrap_or_default();
+            let my: f32 = tree
+                .get_node(pid)
+                .map(|n: &SceneNode| {
+                    let lb: LayoutBox = n.get_layout_box();
+                    (lb.get_content_size().get_height() - lb.get_content_bounds().get_height())
+                        .max(0.0)
+                })
+                .unwrap_or(0.0);
+            (pid, my)
+        },
+        (NodeId::default(), 0.0),
+    );
+    assert_ne!(rail_scroll_id, NodeId::default());
+    assert!(rail_max_y > 100.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 300.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 2000.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let rail_footer_bottom: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(footer_ref.get())
+                .map(|r: Rect| r.bottom())
+                .unwrap_or(9999.0)
+        },
+        9999.0,
+    );
+    assert!(rail_footer_bottom <= 600.0 - 34.0 - SPACE_SM);
+}
+
+#[test]
+fn app_shell_brand_click_opens_sidebar_by_default_and_custom_hook_keeps_menu_button() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win.clone());
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let nav_items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+        ];
+        let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route_sig, tokens).mount();
+        let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
+        let body: NodeId = view! { column { text { "Body" } } };
+        EuvAppShell::new("Euv Studio".to_string(), sidebar, body, tokens)
+            .route(route_sig)
+            .bottom_nav(bottom)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (title_pt, portal_id): (Point, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut t_pt: Point = Point::default();
+            let mut p_id: NodeId = NodeId::default();
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if matches!(n.get_kind(), NodeKind::Text(s) if s == "Euv Studio")
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() > 1.0
+                    && b.get_y() < 60.0
+                {
+                    t_pt = Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    );
+                }
+                if matches!(n.get_kind(), NodeKind::Portal)
+                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_DRAWER
+                {
+                    p_id = nid;
+                }
+            }
+            (t_pt, p_id)
+        },
+        (Point::default(), NodeId::default()),
+    );
+    assert_ne!(portal_id, NodeId::default());
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(title_pt.get_x(), title_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(title_pt.get_x(), title_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(title_pt.get_x(), title_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let drawer_disp: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(portal_id)
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(drawer_disp, Display::Flex);
+    let custom_hits: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let custom_hits_c: Rc<Cell<usize>> = Rc::clone(&custom_hits);
+    let mut cfg2: AppConfig = AppConfig::default();
+    cfg2.set_window(win);
+    let mut app2: App = App::headless(cfg2).unwrap();
+    let wid2: WindowId = app2.get_window_state().get_id();
+    let route2: Signal<String> = Signal::new("/".to_string());
+    let _: NodeId = app2.mount(move || {
+        let nav_items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+        ];
+        let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route2, tokens).mount();
+        let bottom: NodeId = EuvBottomNav::new(nav_items, route2, tokens).mount();
+        let body: NodeId = view! { column { text { "Body" } } };
+        EuvAppShell::new("Euv Studio".to_string(), sidebar, body, tokens)
+            .route(route2)
+            .bottom_nav(bottom)
+            .on_brand_click(move |_: &UiEvent| {
+                custom_hits_c.set(custom_hits_c.get() + 1);
+            })
+            .mount()
+    });
+    let _: FrameStats = app2.step_frame().unwrap();
+    let (title_pt2, menu_pt2, portal_id2): (Point, Point, NodeId) = app2.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut t_pt: Point = Point::default();
+            let mut m_pt: Point = Point::default();
+            let mut p_id: NodeId = NodeId::default();
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if matches!(n.get_kind(), NodeKind::Text(s) if s == "Euv Studio")
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() > 1.0
+                    && b.get_y() < 60.0
+                {
+                    t_pt = Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    );
+                }
+                if n.a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == "Menu")
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_width() > 1.0
+                {
+                    m_pt = Point::new(
+                        b.get_x() + b.get_width() * 0.5,
+                        b.get_y() + b.get_height() * 0.5,
+                    );
+                }
+                if matches!(n.get_kind(), NodeKind::Portal)
+                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_DRAWER
+                {
+                    p_id = nid;
+                }
+            }
+            (t_pt, m_pt, p_id)
+        },
+        (Point::default(), Point::default(), NodeId::default()),
+    );
+    app2.dispatch_window_event(WindowEvent::PointerMove(
+        wid2,
+        PointerEvent::mouse(title_pt2.get_x(), title_pt2.get_y()),
+    ));
+    app2.dispatch_window_event(WindowEvent::PointerDown(
+        wid2,
+        PointerEvent::mouse(title_pt2.get_x(), title_pt2.get_y()),
+    ));
+    app2.dispatch_window_event(WindowEvent::PointerUp(
+        wid2,
+        PointerEvent::mouse(title_pt2.get_x(), title_pt2.get_y()),
+    ));
+    let _: FrameStats = app2.step_frame().unwrap();
+    assert_eq!(custom_hits.get(), 1);
+    app2.dispatch_window_event(WindowEvent::PointerMove(
+        wid2,
+        PointerEvent::mouse(menu_pt2.get_x(), menu_pt2.get_y()),
+    ));
+    app2.dispatch_window_event(WindowEvent::PointerDown(
+        wid2,
+        PointerEvent::mouse(menu_pt2.get_x(), menu_pt2.get_y()),
+    ));
+    app2.dispatch_window_event(WindowEvent::PointerUp(
+        wid2,
+        PointerEvent::mouse(menu_pt2.get_x(), menu_pt2.get_y()),
+    ));
+    let _: FrameStats = app2.step_frame().unwrap();
+    let drawer_disp2: Display = app2.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(portal_id2)
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(drawer_disp2, Display::Flex);
+}
+
+#[test]
+fn app_shell_reactive_auto_hide_fps_and_swipe_signals_toggle_live() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let auto_hide_sig: Signal<bool> = Signal::new(true);
+    let show_fps_sig: Signal<bool> = Signal::new(true);
+    let swipe_sig: Signal<bool> = Signal::new(false);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let nav_items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+        ];
+        let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route_sig, tokens).mount();
+        let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
+        let body: NodeId = view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    height: Length::Px(2200.0)
+                }
+                text { "Scrollable Content" }
+            }
+        };
+        EuvAppShell::new("Feed".to_string(), sidebar, body, tokens)
+            .route(route_sig)
+            .bottom_nav(bottom)
+            .swipe_routes(vec!["/".to_string(), "/docs".to_string()])
+            .swipe_routes_enabled(swipe_sig)
+            .show_fps_signal(show_fps_sig)
+            .auto_hide_chrome_signal(auto_hide_sig)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    fn read_fps_disp(a: &App) -> Display {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                for n in tree.get_nodes().iter() {
+                    if n.get_alive()
+                        && n.a11y_props_ref()
+                            .is_some_and(|ap: &A11yProps| ap.get_label() == "Live FPS")
+                    {
+                        return n.style_ref().get_layout().get_display();
+                    }
+                }
+                Display::None
+            },
+            Display::None,
+        )
+    }
+    fn read_bot_disp(a: &App) -> Display {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                for n in tree.get_nodes().iter() {
+                    if n.get_alive()
+                        && n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                        && n.style_ref().get_layout().get_position() == Position::Fixed
+                    {
+                        return n.style_ref().get_layout().get_display();
+                    }
+                }
+                Display::None
+            },
+            Display::None,
+        )
+    }
+    assert_eq!(read_fps_disp(&app), Display::Flex);
+    let _: bool = show_fps_sig.set_if_changed(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(read_fps_disp(&app), Display::None);
+    let _: bool = show_fps_sig.set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(read_fps_disp(&app), Display::Flex);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(read_bot_disp(&app), Display::None);
+    let _: bool = auto_hide_sig.set_if_changed(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(read_bot_disp(&app), Display::Flex);
+    let mut swipe_1: GestureEvent = GestureEvent::default();
+    swipe_1
+        .set_kind(GestureEventKind::SwipeLeft)
+        .set_origin(Point::new(320.0, 400.0))
+        .set_delta(Point::new(-140.0, 0.0))
+        .set_sequence(1);
+    let _: bool = app.get_context().get_gesture().set(Some(swipe_1));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(route_sig.get_untracked(), "/");
+    let _: bool = swipe_sig.set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut swipe_2: GestureEvent = GestureEvent::default();
+    swipe_2
+        .set_kind(GestureEventKind::SwipeLeft)
+        .set_origin(Point::new(320.0, 400.0))
+        .set_delta(Point::new(-140.0, 0.0))
+        .set_sequence(2);
+    let _: bool = app.get_context().get_gesture().set(Some(swipe_2));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(route_sig.get_untracked(), "/docs");
 }

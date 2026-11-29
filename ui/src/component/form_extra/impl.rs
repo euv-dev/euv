@@ -1089,11 +1089,11 @@ impl EuvSelect {
                                     Point::new(0.0, 0.0),
                                     from_opacity,
                                     1.0,
-                                    SELECT_OPEN_DURATION,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
                                 .with_scale(from_scale, 1.0)
-                                .with_easing(Easing::EaseOutQuint),
+                                .with_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -1130,11 +1130,11 @@ impl EuvSelect {
                                     Point::new(0.0, -SELECT_SLIDE_OFFSET_Y),
                                     cur_opacity,
                                     0.0,
-                                    SELECT_CLOSE_DURATION,
+                                    motion_duration(MOTION_STANDARD_SECS),
                                     true,
                                 )
                                 .with_scale(cur_scale, SELECT_CLOSED_SCALE)
-                                .with_easing(Easing::EaseOutCubic),
+                                .with_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),

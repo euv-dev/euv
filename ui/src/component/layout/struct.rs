@@ -1,7 +1,7 @@
 use super::*;
 
 /// Adaptive cross-platform application shell (Desktop sidebar + top context bar, iPadOS rail, Mobile header + drawer).
-#[derive(Clone, Data, Debug, New, Props)]
+#[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvAppShell {
     /// Application brand title shown in sidebar or mobile top bar.
     pub(crate) brand: String,
@@ -47,11 +47,21 @@ pub struct EuvAppShell {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) swipe_routes: Vec<String>,
+    /// Optional reactive toggle enabling or disabling horizontal swipe route navigation live.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) swipe_routes_enabled: Option<Signal<bool>>,
     /// Whether the top navigation bar renders a live real-time FPS telemetry pill.
     #[new(skip)]
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) show_fps: bool,
+    /// Optional reactive toggle controlling visibility of the live FPS telemetry pill.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) show_fps_signal: Option<Signal<bool>>,
     /// Optional reactive theme controller enabling zero-teardown in-place shell restyling.
     #[new(skip)]
     #[get(skip)]
@@ -67,6 +77,22 @@ pub struct EuvAppShell {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) auto_hide_chrome_on_scroll: bool,
+    /// Optional reactive toggle enabling or disabling scroll-driven chrome auto-hide live.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) auto_hide_chrome_signal: Option<Signal<bool>>,
+    /// Optional external URL dispatched via `open_url` when clicking the brand header (default opens the left sidebar drawer).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) brand_url: Option<String>,
+    /// Optional custom click handler overriding the top-left brand click action (default opens the left sidebar drawer).
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_brand_click: Option<ShellBrandClickHandler>,
 }
 
 /// Hysteresis tracker driving Twitter/X-style top and bottom chrome auto-hide during vertical scrolling.
@@ -92,9 +118,12 @@ pub(crate) struct ChromeScrollAutoHideState {
 /// Shared scroll observer state driving Twitter/X-style chrome auto-hide across direct and outlet scroll views.
 #[derive(Clone, Getter, New)]
 pub(crate) struct ChromeScrollObserver {
-    /// Whether auto-hide is enabled for the owning shell.
+    /// Whether auto-hide is statically enabled for the owning shell.
     #[get(type(copy))]
     pub(crate) enabled: bool,
+    /// Optional reactive auto-hide toggle overriding `enabled` live.
+    #[get(type(copy))]
+    pub(crate) auto_hide_signal: Option<Signal<bool>>,
     /// Shared scene handle for reading scroll offsets.
     pub(crate) scene: SceneHandle,
     /// Shared hysteresis tracker state.
