@@ -347,3 +347,268 @@ pub(crate) struct VulkanProbeCache {
     /// Cached `dlopen` handle kept resident for process lifetime.
     pub(crate) lib_handle: usize,
 }
+
+/// Physical pixel dirty sub-rectangle used by adaptive GLES 3.0 and Metal texture upload planners.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct PixelDirtyRect {
+    /// Left inclusive pixel coordinate.
+    #[get(type(copy))]
+    pub(crate) x: u32,
+    /// Top inclusive pixel coordinate.
+    #[get(type(copy))]
+    pub(crate) y: u32,
+    /// Sub-rectangle width in pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Sub-rectangle height in pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+}
+
+/// Selected adaptive texture-upload plan choosing `MultiRect`, `MergedBbox`, `FullFrame`, or `None` by measured byte and driver cost.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct AdaptiveUploadPlan {
+    /// Selected upload strategy for this frame.
+    #[get(type(copy))]
+    pub(crate) strategy: MobileUploadStrategy,
+    /// Ordered physical rectangles to upload under `strategy`.
+    pub(crate) rects: Vec<PixelDirtyRect>,
+    /// Total RGBA8 pixel payload bytes transferred under `strategy`.
+    #[get(type(copy))]
+    pub(crate) total_upload_bytes: usize,
+    /// Equivalent RGBA8 payload bytes of the single merged bounding box.
+    #[get(type(copy))]
+    pub(crate) merged_bbox_bytes: usize,
+    /// Equivalent RGBA8 payload bytes of a full-frame texture upload.
+    #[get(type(copy))]
+    pub(crate) full_frame_bytes: usize,
+    /// Estimated total upload cost score (pixel bytes plus per-call driver overhead).
+    #[get(type(copy))]
+    pub(crate) estimated_cost_score: f32,
+}
+
+/// One scissor-bounded instanced draw range inside a compiled `DirectGpuFrameBatch`.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct DirectGpuBatchRange {
+    /// First primitive index inside `DirectGpuFrameBatch::primitives`.
+    #[get(type(copy))]
+    pub(crate) base_instance: u32,
+    /// Number of consecutive 64-byte `GpuPrimitiveInstance` records drawn in this call.
+    #[get(type(copy))]
+    pub(crate) instance_count: u32,
+    /// Physical scissor left coordinate in pixels (top-left origin).
+    #[get(type(copy))]
+    pub(crate) scissor_x: u32,
+    /// Physical scissor top coordinate in pixels (top-left origin).
+    #[get(type(copy))]
+    pub(crate) scissor_y: u32,
+    /// Physical scissor width in pixels.
+    #[get(type(copy))]
+    pub(crate) scissor_w: u32,
+    /// Physical scissor height in pixels.
+    #[get(type(copy))]
+    pub(crate) scissor_h: u32,
+    /// Horizontal retained-layer scroll translation in physical pixels.
+    #[get(type(copy))]
+    pub(crate) scroll_x: f32,
+    /// Vertical retained-layer scroll translation in physical pixels.
+    #[get(type(copy))]
+    pub(crate) scroll_y: f32,
+    /// Bound texture slot discriminant (`0` = default glyph/image textures).
+    #[get(type(copy))]
+    pub(crate) texture_slot: u8,
+    /// Owning retained layer identifier (`0` = root).
+    #[get(type(copy))]
+    pub(crate) layer_id: u8,
+    /// Explicit C-ABI alignment padding bytes.
+    #[get(type(copy))]
+    pub(crate) pad: [u8; 2],
+}
+
+/// Borrowed RGBA8 image or sprite-sheet sub-region queued for frame-level direct-GPU image atlas packing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DirectGpuImageSlice<'a> {
+    /// Full source image width in pixels.
+    pub(crate) src_w: u32,
+    /// Full source image height in pixels.
+    pub(crate) src_h: u32,
+    /// Borrowed RGBA8 pixel bytes (`src_w * src_h * 4`).
+    pub(crate) pixels: &'a [u8],
+    /// Source crop rectangle `(x, y, width, height)` in pixels.
+    pub(crate) crop: PixelDirtyRect,
+}
+
+/// Packed R8 monochrome glyph atlas or RGBA8 image texture sheet ready for direct GLES 3.0 or Metal upload.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct DirectGpuAtlasUpload {
+    /// Backing texture width in texels (`0` when no upload is required).
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Backing texture height in texels (`0` when no upload is required).
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Monotonic revision tag avoiding redundant uploads when unchanged.
+    #[get(type(copy))]
+    pub(crate) revision: u64,
+    /// Tightly packed texel payload bytes (`width * height` for R8, `width * height * 4` for RGBA8).
+    pub(crate) pixels: Vec<u8>,
+}
+
+/// Complete direct-GPU frame payload targeting GLES 3.0 `EGLSurface` or Metal `CAMetalDrawable` with zero CPU framebuffer mirror.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct DirectGpuFrameBatch {
+    /// Physical surface width in pixels.
+    #[get(type(copy))]
+    pub(crate) viewport_width: u32,
+    /// Physical surface height in pixels.
+    #[get(type(copy))]
+    pub(crate) viewport_height: u32,
+    /// Normalized sRGB clear color `[r, g, b, a]` applied to the native surface.
+    #[get(type(copy))]
+    pub(crate) clear_rgba: [f32; 4],
+    /// Flat tightly packed 64-byte `GpuPrimitiveInstance` array uploaded once per frame.
+    pub(crate) primitives: Vec<GpuPrimitiveInstance>,
+    /// Ordered scissor-bounded draw calls indexing into `primitives`.
+    pub(crate) draw_ranges: Vec<DirectGpuBatchRange>,
+    /// Ordered Dual-Kawase `BackdropBlur` GPU passes for this frame.
+    pub(crate) backdrop_blurs: Vec<GpuBackdropBlurPass>,
+    /// Optional R8 monochrome glyph atlas update when new glyphs were rasterized.
+    pub(crate) glyph_r8_atlas: Option<DirectGpuAtlasUpload>,
+    /// Optional RGBA8 color/image texture sheet update for `Image` / `SharedImage` / `SpriteRegion`.
+    pub(crate) image_rgba8_atlas: Option<DirectGpuAtlasUpload>,
+    /// Total instance + atlas bytes uploaded to GPU memory for this frame.
+    #[get(type(copy))]
+    pub(crate) instance_upload_bytes: usize,
+    /// Always `false` on the direct GPU draw path (zero full-frame CPU RGBA mirror).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Upload strategy tag (`MobileUploadStrategy::DirectGpu`).
+    #[get(type(copy))]
+    pub(crate) upload_strategy: MobileUploadStrategy,
+}
+
+/// GLES 3.0 instanced vertex attribute binding specification matching `GLSL_ES3_UI_VERTEX_SHADER` byte-for-byte.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, Getter, New, PartialEq)]
+pub struct Gles3InstanceAttribSpec {
+    /// Vertex attribute layout location (`1..=5`).
+    #[get(type(copy))]
+    pub(crate) location: u32,
+    /// Number of scalar components (`2` or `4`).
+    #[get(type(copy))]
+    pub(crate) components: i32,
+    /// True when bound with `glVertexAttribIPointer` (`GL_UNSIGNED_INT`), false for `glVertexAttribPointer` (`GL_FLOAT`).
+    #[get(type(copy))]
+    pub(crate) is_integer: bool,
+    /// Byte offset inside the 64-byte `GpuPrimitiveInstance` struct.
+    #[get(type(copy))]
+    pub(crate) byte_offset: usize,
+    /// Stride in bytes (`64`).
+    #[get(type(copy))]
+    pub(crate) stride: i32,
+}
+
+/// Honest cross-platform mobile presentation telemetry ready to feed into `AdaptiveRenderRouter` and `report-v1` JSON.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct MobilePresentTelemetry {
+    /// Currently active presentation path (`GpuDirect`, `GpuUpload`, or `Software`).
+    #[get(type(copy))]
+    pub(crate) active_path: MobilePresentPath,
+    /// Upload strategy executed on the most recent frame.
+    #[get(type(copy))]
+    pub(crate) upload_strategy: MobileUploadStrategy,
+    /// True only when a CPU framebuffer mirror is active (`false` on `GpuDirect`, `true` on `GpuUpload`/`Software`).
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Provenance of presentation timestamps (`CompositorMeasured`, `SubmissionProxy`, or `Unobservable`).
+    #[get(type(copy))]
+    pub(crate) timing_source: MobilePresentTimingSource,
+    /// Explicit reason when compositor presentation timing is unobservable (never masked as `0.0`).
+    #[get(type(copy))]
+    pub(crate) unobservable_reason: Option<&'static str>,
+    /// True when executing inside an iOS/Android software simulator rather than physical GPU hardware.
+    #[get(type(copy))]
+    pub(crate) is_simulator: bool,
+    /// Active display refresh rate in Hertz (`60.0`, `90.0`, `120.0`, `144.0`, etc.).
+    #[get(type(copy))]
+    pub(crate) display_mode_hz: f32,
+    /// Total VSync frame callbacks received (`Choreographer.doFrame` or `CADisplayLink`).
+    #[get(type(copy))]
+    pub(crate) frame_callback_count: u64,
+    /// Most recent VSync frame callback timestamp in nanoseconds.
+    #[get(type(copy))]
+    pub(crate) last_callback_timestamp_ns: u64,
+    /// Measured interval between consecutive VSync callbacks in milliseconds (`None` before 2nd callback).
+    #[get(type(copy))]
+    pub(crate) last_callback_interval_ms: Option<f64>,
+    /// Target presentation timestamp in nanoseconds (`CADisplayLink.targetTimestamp` or Choreographer deadline).
+    #[get(type(copy))]
+    pub(crate) last_target_timestamp_ns: Option<u64>,
+    /// Measured compositor presentation timestamp in nanoseconds (`None` when unobservable on simulator).
+    #[get(type(copy))]
+    pub(crate) last_presented_timestamp_ns: Option<u64>,
+    /// Cumulative count of frames actually submitted and presented.
+    #[get(type(copy))]
+    pub(crate) actual_presented_frames: u64,
+    /// Payload bytes uploaded on the most recent frame (instance+atlas on `GpuDirect`; pixel rects on `GpuUpload`/`Software`).
+    #[get(type(copy))]
+    pub(crate) upload_bytes_last_frame: u64,
+    /// Cumulative payload bytes uploaded across the session.
+    #[get(type(copy))]
+    pub(crate) upload_bytes_total: u64,
+    /// Number of 64-byte `GpuPrimitiveInstance` records drawn on the most recent `GpuDirect` frame.
+    #[get(type(copy))]
+    pub(crate) primitive_count_last_frame: u32,
+    /// Number of GPU draw calls emitted on the most recent frame.
+    #[get(type(copy))]
+    pub(crate) draw_calls_last_frame: u32,
+    /// Cumulative count of submission errors (lock/encode/commit failures).
+    #[get(type(copy))]
+    pub(crate) submit_failures: u64,
+    /// Cumulative count of compositor presentation failures (`eglSwapBuffers` / drawable errors).
+    #[get(type(copy))]
+    pub(crate) present_failures: u64,
+    /// Cumulative count of GPU context-loss events (`EGL_CONTEXT_LOST` / Metal device reset).
+    #[get(type(copy))]
+    pub(crate) context_loss_count: u64,
+    /// Count of blank frames actively prevented by retaining the last valid surface frame during failover.
+    #[get(type(copy))]
+    pub(crate) blank_frames_prevented: u64,
+    /// True when the native surface holds a valid previously presented frame.
+    #[get(type(copy))]
+    pub(crate) last_valid_frame_retained: bool,
+}
+
+/// Immediate zero-blank-frame failover state machine for Android EGL/GLES3 and iOS Metal presentation.
+#[derive(Clone, Copy, Data, Debug, Eq, PartialEq)]
+pub struct MobileFailoverController {
+    /// Currently active presentation path.
+    #[get(type(copy))]
+    pub(crate) active_path: MobilePresentPath,
+    /// Preferred startup presentation path before faults.
+    #[get(type(copy))]
+    pub(crate) preferred_path: MobilePresentPath,
+    /// True once at least one valid frame has been presented to the current window surface.
+    #[get(type(copy))]
+    pub(crate) has_valid_presented_frame: bool,
+    /// True while the OS native window / Metal layer remains attached and valid.
+    #[get(type(copy))]
+    pub(crate) window_valid: bool,
+    /// True when direct GPU uber-shader pipeline is available on this surface.
+    #[get(type(copy))]
+    pub(crate) direct_gpu_available: bool,
+    /// True when texture-upload GPU pipeline is available on this surface.
+    #[get(type(copy))]
+    pub(crate) gpu_upload_available: bool,
+    /// Cumulative context-loss faults observed.
+    #[get(type(copy))]
+    pub(crate) context_loss_count: u64,
+    /// Cumulative blank frames prevented by retaining the last valid frame during fault switchover.
+    #[get(type(copy))]
+    pub(crate) blank_frames_prevented: u64,
+    /// Cumulative immediate fallback path transitions executed without waiting for perf comparisons.
+    #[get(type(copy))]
+    pub(crate) fallback_transitions: u64,
+}

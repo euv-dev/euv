@@ -1971,3 +1971,1179 @@ pub fn webgl2_compile_ui_program(gl: &WebGl2RenderingContext) -> Option<WebGlPro
     gl.link_program(&program);
     Some(program)
 }
+
+/// Returns the canonical 5-attribute GLES 3.0 instanced vertex layout matching `GLSL_ES3_UI_VERTEX_SHADER` and 64-byte `GpuPrimitiveInstance`.
+///
+/// # Returns
+///
+/// - `[Gles3InstanceAttribSpec; 5]` - Ordered instanced vertex attribute bindings (`locations 1..=5`, stride `64`).
+#[must_use]
+pub const fn gles3_ui_instance_attribs() -> [Gles3InstanceAttribSpec; 5] {
+    let stride: i32 = GPU_PRIMITIVE_INSTANCE_BYTES as i32;
+    [
+        Gles3InstanceAttribSpec {
+            location: 1,
+            components: 4,
+            is_integer: false,
+            byte_offset: 0,
+            stride,
+        },
+        Gles3InstanceAttribSpec {
+            location: 2,
+            components: 4,
+            is_integer: false,
+            byte_offset: 16,
+            stride,
+        },
+        Gles3InstanceAttribSpec {
+            location: 3,
+            components: 2,
+            is_integer: true,
+            byte_offset: 32,
+            stride,
+        },
+        Gles3InstanceAttribSpec {
+            location: 4,
+            components: 4,
+            is_integer: true,
+            byte_offset: 40,
+            stride,
+        },
+        Gles3InstanceAttribSpec {
+            location: 5,
+            components: 2,
+            is_integer: true,
+            byte_offset: 56,
+            stride,
+        },
+    ]
+}
+
+/// Converts a top-left physical scissor rectangle into an OpenGL ES bottom-left scissor tuple `(x, y, width, height)`.
+///
+/// # Arguments
+///
+/// - `u32` - Surface height in physical pixels.
+/// - `u32` - Top-left scissor X coordinate.
+/// - `u32` - Top-left scissor Y coordinate.
+/// - `u32` - Scissor width in physical pixels.
+/// - `u32` - Scissor height in physical pixels.
+///
+/// # Returns
+///
+/// - `[i32; 4]` - OpenGL ES `[x, y_bottom_up, width, height]` scissor rectangle.
+#[must_use]
+pub fn gles3_scissor_from_top_down(surface_h: u32, sx: u32, sy: u32, sw: u32, sh: u32) -> [i32; 4] {
+    let y1: u32 = sy.saturating_add(sh).min(surface_h);
+    let y_bottom: u32 = surface_h.saturating_sub(y1);
+    [sx as i32, y_bottom as i32, sw as i32, sh as i32]
+}
+
+/// Selects the lowest-cost texture upload strategy (`MultiRect`, `MergedBbox`, `FullFrame`, or `None`) from dirty rectangles and surface dimensions.
+///
+/// # Arguments
+///
+/// - `u32` - Framebuffer width in pixels.
+/// - `u32` - Framebuffer height in pixels.
+/// - `&[PixelDirtyRect]` - Candidate damaged sub-rectangles in physical pixels.
+/// - `bool` - When `true`, forces a `FullFrame` upload (e.g. surface resize or first frame).
+///
+/// # Returns
+///
+/// - `AdaptiveUploadPlan` - Selected strategy, coalesced rectangle list, and byte/cost metrics.
+#[must_use]
+pub fn select_adaptive_upload_plan(
+    fb_w: u32,
+    fb_h: u32,
+    dirty_rects: &[PixelDirtyRect],
+    force_full: bool,
+) -> AdaptiveUploadPlan {
+    if fb_w == 0 || fb_h == 0 {
+        return AdaptiveUploadPlan {
+            strategy: MobileUploadStrategy::None,
+            rects: Vec::new(),
+            total_upload_bytes: 0,
+            merged_bbox_bytes: 0,
+            full_frame_bytes: 0,
+            estimated_cost_score: 0.0,
+        };
+    }
+    let full_rect: PixelDirtyRect = PixelDirtyRect::new(0, 0, fb_w, fb_h);
+    let full_bytes: usize = full_rect.byte_size_rgba8();
+    if force_full {
+        return AdaptiveUploadPlan {
+            strategy: MobileUploadStrategy::FullFrame,
+            rects: vec![full_rect],
+            total_upload_bytes: full_bytes,
+            merged_bbox_bytes: full_bytes,
+            full_frame_bytes: full_bytes,
+            estimated_cost_score: (full_bytes + MOBILE_UPLOAD_PER_RECT_OVERHEAD_BYTES) as f32,
+        };
+    }
+    let mut coalesced: Vec<PixelDirtyRect> = Vec::with_capacity(dirty_rects.len().min(16));
+    for rect in dirty_rects.iter() {
+        let Some(mut clamped) = rect.clamp_to(fb_w, fb_h) else {
+            continue;
+        };
+        let mut merged_any: bool = true;
+        while merged_any {
+            merged_any = false;
+            let mut idx: usize = 0;
+            while idx < coalesced.len() {
+                if coalesced[idx].intersects_or_adjacent(clamped, MOBILE_UPLOAD_COALESCE_PAD_PX) {
+                    let existing: PixelDirtyRect = coalesced.swap_remove(idx);
+                    clamped = clamped.union_with(existing);
+                    merged_any = true;
+                } else {
+                    idx += 1;
+                }
+            }
+        }
+        coalesced.push(clamped);
+    }
+    if coalesced.is_empty() {
+        return AdaptiveUploadPlan {
+            strategy: MobileUploadStrategy::None,
+            rects: Vec::new(),
+            total_upload_bytes: 0,
+            merged_bbox_bytes: 0,
+            full_frame_bytes: full_bytes,
+            estimated_cost_score: 0.0,
+        };
+    }
+    let mut merged_bbox: PixelDirtyRect = coalesced[0];
+    let mut multi_bytes: usize = 0;
+    for r in coalesced.iter() {
+        merged_bbox = merged_bbox.union_with(*r);
+        multi_bytes = multi_bytes.saturating_add(r.byte_size_rgba8());
+    }
+    let merged_bytes: usize = merged_bbox.byte_size_rgba8();
+    let multi_cost: usize = multi_bytes.saturating_add(
+        coalesced
+            .len()
+            .saturating_mul(MOBILE_UPLOAD_PER_RECT_OVERHEAD_BYTES),
+    );
+    let merged_cost: usize = merged_bytes.saturating_add(MOBILE_UPLOAD_PER_RECT_OVERHEAD_BYTES);
+    let full_threshold_bytes: usize =
+        ((full_bytes as f32) * MOBILE_UPLOAD_FULL_FRAME_COVERAGE_THRESHOLD).round() as usize;
+    let full_cost: usize = full_bytes.saturating_add(MOBILE_UPLOAD_PER_RECT_OVERHEAD_BYTES);
+    let multi_eligible: bool = coalesced.len() >= 2
+        && coalesced.len() <= MOBILE_MAX_MULTI_UPLOAD_RECTS
+        && multi_bytes <= full_threshold_bytes
+        && multi_cost < merged_cost
+        && multi_cost < full_cost;
+    if multi_eligible {
+        return AdaptiveUploadPlan {
+            strategy: MobileUploadStrategy::MultiRect,
+            rects: coalesced,
+            total_upload_bytes: multi_bytes,
+            merged_bbox_bytes: merged_bytes,
+            full_frame_bytes: full_bytes,
+            estimated_cost_score: multi_cost as f32,
+        };
+    }
+    if merged_bytes <= full_threshold_bytes && merged_cost < full_cost {
+        return AdaptiveUploadPlan {
+            strategy: MobileUploadStrategy::MergedBbox,
+            rects: vec![merged_bbox],
+            total_upload_bytes: merged_bytes,
+            merged_bbox_bytes: merged_bytes,
+            full_frame_bytes: full_bytes,
+            estimated_cost_score: merged_cost as f32,
+        };
+    }
+    AdaptiveUploadPlan {
+        strategy: MobileUploadStrategy::FullFrame,
+        rects: vec![full_rect],
+        total_upload_bytes: full_bytes,
+        merged_bbox_bytes: merged_bytes,
+        full_frame_bytes: full_bytes,
+        estimated_cost_score: full_cost as f32,
+    }
+}
+
+/// Converts a `DamageRegion` into physical `PixelDirtyRect` entries clamped to `(fb_w, fb_h)`.
+///
+/// # Arguments
+///
+/// - `DamageRegion` - Frame damage region from layout/paint.
+/// - `u32` - Surface width in physical pixels.
+/// - `u32` - Surface height in physical pixels.
+///
+/// # Returns
+///
+/// - `Vec<PixelDirtyRect>` - Clamped physical dirty rectangles (`empty` when no damage).
+#[must_use]
+pub fn damage_region_to_pixel_dirty_rects(
+    damage: DamageRegion,
+    fb_w: u32,
+    fb_h: u32,
+) -> Vec<PixelDirtyRect> {
+    if fb_w == 0 || fb_h == 0 {
+        return Vec::new();
+    }
+    if damage.get_full_damage() {
+        return vec![PixelDirtyRect::new(0, 0, fb_w, fb_h)];
+    }
+    let Some(r) = damage.resolve(fb_w, fb_h) else {
+        return Vec::new();
+    };
+    let rx0: u32 = (r.get_x().floor().max(0.0) as u32).min(fb_w);
+    let ry0: u32 = (r.get_y().floor().max(0.0) as u32).min(fb_h);
+    let rx1: u32 = (r.right().ceil().max(0.0) as u32).clamp(rx0, fb_w);
+    let ry1: u32 = (r.bottom().ceil().max(0.0) as u32).clamp(ry0, fb_h);
+    if rx1 > rx0 && ry1 > ry0 {
+        vec![PixelDirtyRect::new(rx0, ry0, rx1 - rx0, ry1 - ry0)]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Flattens pre-compiled `HardwareRenderer` `GpuBatch` and `GpuBackdropBlurPass` slices into a single direct-GPU frame payload.
+///
+/// # Arguments
+///
+/// - `u32` - Physical surface width in pixels.
+/// - `u32` - Physical surface height in pixels.
+/// - `Color` - Surface clear color.
+/// - `&[GpuBatch]` - Ordered GPU batches from `HardwareRenderer::active_batches_slice()`.
+/// - `&[GpuBackdropBlurPass]` - Ordered Dual-Kawase backdrop blur passes.
+///
+/// # Returns
+///
+/// - `DirectGpuFrameBatch` - Flat 64-byte primitive stream and scissor draw ranges with `cpu_mirror_active = false`.
+#[must_use]
+pub fn build_direct_gpu_frame_batch_from_batches(
+    viewport_width: u32,
+    viewport_height: u32,
+    clear_color: Color,
+    batches: &[GpuBatch],
+    blur_passes: &[GpuBackdropBlurPass],
+) -> DirectGpuFrameBatch {
+    let total_prims: usize = batches
+        .iter()
+        .map(|b: &GpuBatch| b.get_primitives().len().max(b.get_instances().len()))
+        .sum();
+    let mut primitives: Vec<GpuPrimitiveInstance> = Vec::with_capacity(total_prims);
+    let mut draw_ranges: Vec<DirectGpuBatchRange> = Vec::with_capacity(batches.len());
+    let vw: u32 = viewport_width.max(1);
+    let vh: u32 = viewport_height.max(1);
+    for batch in batches.iter() {
+        let base_instance: u32 = primitives.len() as u32;
+        if !batch.get_primitives().is_empty() {
+            primitives.extend_from_slice(batch.get_primitives());
+        } else {
+            for quad in batch.get_instances().iter() {
+                primitives.push(GpuPrimitiveInstance::from_quad_instance(
+                    quad,
+                    batch.get_texture_slot(),
+                    batch.get_layer_id(),
+                ));
+            }
+        }
+        let instance_count: u32 = (primitives.len() as u32).saturating_sub(base_instance);
+        if instance_count == 0 {
+            continue;
+        }
+        let sc: Rect = batch.get_scissor();
+        let sx: u32 = (sc.get_x().max(0.0).floor() as u32).min(vw.saturating_sub(1));
+        let sy: u32 = (sc.get_y().max(0.0).floor() as u32).min(vh.saturating_sub(1));
+        let sw: u32 = (sc.get_width().max(1.0).ceil() as u32)
+            .min(vw.saturating_sub(sx))
+            .max(1);
+        let sh: u32 = (sc.get_height().max(1.0).ceil() as u32)
+            .min(vh.saturating_sub(sy))
+            .max(1);
+        let scroll: [f32; 2] = batch.get_scroll_offset();
+        draw_ranges.push(DirectGpuBatchRange {
+            base_instance,
+            instance_count,
+            scissor_x: sx,
+            scissor_y: sy,
+            scissor_w: sw,
+            scissor_h: sh,
+            scroll_x: scroll[0],
+            scroll_y: scroll[1],
+            texture_slot: batch.get_texture_slot(),
+            layer_id: batch.get_layer_id(),
+            pad: [0, 0],
+        });
+    }
+    let instance_upload_bytes: usize = primitives
+        .len()
+        .saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+    DirectGpuFrameBatch {
+        viewport_width: vw,
+        viewport_height: vh,
+        clear_rgba: clear_color.to_f32_array(),
+        primitives,
+        draw_ranges,
+        backdrop_blurs: blur_passes.to_vec(),
+        glyph_r8_atlas: None,
+        image_rgba8_atlas: None,
+        instance_upload_bytes,
+        cpu_mirror_active: false,
+        upload_strategy: MobileUploadStrategy::DirectGpu,
+    }
+}
+
+/// Appends one `GpuPrimitiveInstance` into `primitives` and extends or opens a scissor-matched `DirectGpuBatchRange`.
+///
+/// # Arguments
+///
+/// - `&mut Vec<GpuPrimitiveInstance>` - Flat primitive stream.
+/// - `&mut Vec<DirectGpuBatchRange>` - Ordered draw ranges.
+/// - `GpuPrimitiveInstance` - Primitive to emit.
+/// - `Rect` - Active physical scissor clip rectangle.
+/// - `u32` - Surface width in physical pixels.
+/// - `u32` - Surface height in physical pixels.
+fn push_direct_gpu_primitive(
+    primitives: &mut Vec<GpuPrimitiveInstance>,
+    draw_ranges: &mut Vec<DirectGpuBatchRange>,
+    prim: GpuPrimitiveInstance,
+    clip: Rect,
+    vw: u32,
+    vh: u32,
+) {
+    let sx: u32 = (clip.get_x().max(0.0).floor() as u32).min(vw.saturating_sub(1));
+    let sy: u32 = (clip.get_y().max(0.0).floor() as u32).min(vh.saturating_sub(1));
+    let sw: u32 = (clip.get_width().max(1.0).ceil() as u32)
+        .min(vw.saturating_sub(sx))
+        .max(1);
+    let sh: u32 = (clip.get_height().max(1.0).ceil() as u32)
+        .min(vh.saturating_sub(sy))
+        .max(1);
+    let base: u32 = primitives.len() as u32;
+    primitives.push(prim);
+    if let Some(last) = draw_ranges.last_mut()
+        && last.get_scissor_x() == sx
+        && last.get_scissor_y() == sy
+        && last.get_scissor_w() == sw
+        && last.get_scissor_h() == sh
+        && last.get_instance_count() < MAX_QUADS_PER_BATCH as u32
+    {
+        last.set_instance_count(last.get_instance_count().saturating_add(1));
+        return;
+    }
+    draw_ranges.push(DirectGpuBatchRange {
+        base_instance: base,
+        instance_count: 1,
+        scissor_x: sx,
+        scissor_y: sy,
+        scissor_w: sw,
+        scissor_h: sh,
+        scroll_x: 0.0,
+        scroll_y: 0.0,
+        texture_slot: 0,
+        layer_id: 0,
+        pad: [0, 0],
+    });
+}
+
+/// Encodes normalized `[u0, v0, u1, v1]` texel bounds inside an `(atlas_w, atlas_h)` sheet into `[u16; 4]`.
+///
+/// # Arguments
+///
+/// - `u32` - Atlas width in texels.
+/// - `u32` - Atlas height in texels.
+/// - `u32` - Sub-rectangle X coordinate in texels.
+/// - `u32` - Sub-rectangle Y coordinate in texels.
+/// - `u32` - Sub-rectangle width in texels.
+/// - `u32` - Sub-rectangle height in texels.
+///
+/// # Returns
+///
+/// - `[u16; 4]` - Normalized UV coordinates in `[0..=65535]`.
+fn encode_atlas_uv_rect(atlas_w: u32, atlas_h: u32, x: u32, y: u32, w: u32, h: u32) -> [u16; 4] {
+    let inv_w: f32 = 1.0 / (atlas_w.max(1) as f32);
+    let inv_h: f32 = 1.0 / (atlas_h.max(1) as f32);
+    let u0: u16 = (((x as f32) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16;
+    let v0: u16 = (((y as f32) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16;
+    let u1: u16 = ((((x + w) as f32) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16;
+    let v1: u16 = ((((y + h) as f32) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16;
+    [u0, v0, u1, v1]
+}
+
+/// Packs frame RGBA8 image/sprite slices into a single shelf-packed RGBA8 texture atlas and resolves UV rectangles.
+///
+/// # Arguments
+///
+/// - `&[DirectGpuImageSlice<'_>]` - Borrowed RGBA8 image and sprite crop descriptors.
+/// - `u64` - Revision tag stamped onto the output atlas.
+///
+/// # Returns
+///
+/// - `(Option<DirectGpuAtlasUpload>, Vec<[u16; 4]>)` - Packed RGBA8 image sheet and per-entry normalized UVs.
+fn pack_frame_image_atlas(
+    images: &[DirectGpuImageSlice<'_>],
+    revision: u64,
+) -> (Option<DirectGpuAtlasUpload>, Vec<[u16; 4]>) {
+    if images.is_empty() {
+        return (None, Vec::new());
+    }
+    let mut max_w: u32 = 1;
+    let mut sum_w: u32 = 1;
+    for entry in images.iter() {
+        let cw: u32 = entry.crop.get_width();
+        max_w = max_w.max(cw.saturating_add(2));
+        sum_w = sum_w.saturating_add(cw.saturating_add(1));
+    }
+    let atlas_w: u32 = sum_w
+        .clamp(64, 2048)
+        .max(max_w)
+        .next_power_of_two()
+        .min(4096);
+    let mut placements: Vec<(u32, u32, u32, u32)> = Vec::with_capacity(images.len());
+    let mut cx: u32 = 1;
+    let mut cy: u32 = 1;
+    let mut shelf_h: u32 = 0;
+    for entry in images.iter() {
+        let clamped_w: u32 = entry.crop.get_width().min(atlas_w.saturating_sub(2)).max(1);
+        let clamped_h: u32 = entry.crop.get_height().max(1);
+        if cx + clamped_w + 1 > atlas_w {
+            cx = 1;
+            cy = cy.saturating_add(shelf_h).saturating_add(1);
+            shelf_h = 0;
+        }
+        placements.push((cx, cy, clamped_w, clamped_h));
+        cx = cx.saturating_add(clamped_w).saturating_add(1);
+        shelf_h = shelf_h.max(clamped_h);
+    }
+    let atlas_h: u32 = cy.saturating_add(shelf_h).saturating_add(1).max(64);
+    let mut pixels: Vec<u8> = vec![0; (atlas_w as usize) * (atlas_h as usize) * 4];
+    let mut uvs: Vec<[u16; 4]> = Vec::with_capacity(images.len());
+    for (idx, entry) in images.iter().enumerate() {
+        let (dx, dy, copy_w, copy_h): (u32, u32, u32, u32) = placements[idx];
+        let sx: u32 = entry.crop.get_x();
+        let sy: u32 = entry.crop.get_y();
+        let valid_w: u32 = copy_w.min(entry.src_w.saturating_sub(sx));
+        let valid_h: u32 = copy_h.min(entry.src_h.saturating_sub(sy));
+        for row in 0..valid_h {
+            let src_off: usize =
+                (((sy + row) as usize) * (entry.src_w as usize) + (sx as usize)) * 4;
+            let dst_off: usize = (((dy + row) as usize) * (atlas_w as usize) + (dx as usize)) * 4;
+            let row_bytes: usize = (valid_w as usize) * 4;
+            if src_off + row_bytes <= entry.pixels.len() && dst_off + row_bytes <= pixels.len() {
+                pixels[dst_off..dst_off + row_bytes]
+                    .copy_from_slice(&entry.pixels[src_off..src_off + row_bytes]);
+            }
+        }
+        uvs.push(encode_atlas_uv_rect(
+            atlas_w, atlas_h, dx, dy, valid_w, valid_h,
+        ));
+    }
+    (
+        Some(DirectGpuAtlasUpload {
+            width: atlas_w,
+            height: atlas_h,
+            revision,
+            pixels,
+        }),
+        uvs,
+    )
+}
+
+/// Compiles a complete `DisplayList` directly into a zero-CPU-mirror `DirectGpuFrameBatch` with R8 glyph atlas and RGBA8 image sheet uploads for Android GLES 3.0 and iOS Metal.
+///
+/// # Arguments
+///
+/// - `&DisplayList` - Scene draw command stream for the current frame.
+/// - `Option<&mut GlyphAtlas>` - Shared glyph atlas used to rasterize and pack `PrimKind::GlyphAlpha8` quads.
+/// - `Option<&NativeSystemFont>` - Optional native OS font provider for glyph rasterization.
+/// - `u64` - Previously uploaded glyph atlas revision (`0` forces initial upload).
+///
+/// # Returns
+///
+/// - `DirectGpuFrameBatch` - Self-contained direct-GPU primitive, range, blur, and atlas payload (`cpu_mirror_active = false`).
+#[must_use]
+pub fn compile_display_list_direct_gpu_batch(
+    display_list: &DisplayList,
+    mut glyph_atlas: Option<&mut GlyphAtlas>,
+    font_provider: Option<&NativeSystemFont>,
+    last_glyph_revision: u64,
+) -> DirectGpuFrameBatch {
+    let scale: f32 = display_list.get_scale_factor().max(0.5);
+    let phys_w: u32 = ((display_list.get_viewport().get_width() * scale).round() as u32).max(1);
+    let phys_h: u32 = ((display_list.get_viewport().get_height() * scale).round() as u32).max(1);
+    let full_clip: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
+    let mut clip_stack: Vec<Rect> = Vec::with_capacity(16);
+    clip_stack.push(full_clip);
+    let mut primitives: Vec<GpuPrimitiveInstance> =
+        Vec::with_capacity(display_list.get_commands().len().saturating_mul(2));
+    let mut draw_ranges: Vec<DirectGpuBatchRange> = Vec::with_capacity(16);
+    let mut backdrop_blurs: Vec<GpuBackdropBlurPass> = Vec::new();
+    let mut glyph_fixups: Vec<(usize, GlyphKey)> = Vec::new();
+    let mut image_entries: Vec<DirectGpuImageSlice<'_>> = Vec::new();
+    let mut image_fixups: Vec<(usize, usize)> = Vec::new();
+    let mut clear_rgba: [f32; 4] = COLOR_WHITE.to_f32_array();
+    for cmd in display_list.get_commands().iter() {
+        let active_clip: Rect = clip_stack.last().copied().unwrap_or(full_clip);
+        let clip_arr: [f32; 4] = [
+            active_clip.get_x(),
+            active_clip.get_y(),
+            active_clip.right(),
+            active_clip.bottom(),
+        ];
+        match cmd {
+            DrawCommand::Clear(c) => {
+                clear_rgba = c.to_f32_array();
+            }
+            DrawCommand::PushClip(rect) => {
+                let phys: Rect = snap_physical_rect(*rect, scale);
+                clip_stack.push(active_clip.intersect(phys).unwrap_or_default());
+            }
+            DrawCommand::PushRoundedClip { rect, .. } => {
+                let phys: Rect = snap_physical_rect(*rect, scale);
+                clip_stack.push(active_clip.intersect(phys).unwrap_or_default());
+            }
+            DrawCommand::PopClip => {
+                if clip_stack.len() > 1 {
+                    let _: Option<Rect> = clip_stack.pop();
+                }
+            }
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                radius,
+                border,
+            } => {
+                let snapped: Rect = snap_physical_rect(*rect, scale);
+                let quad: [f32; 4] = [
+                    snapped.get_x(),
+                    snapped.get_y(),
+                    snapped.get_width(),
+                    snapped.get_height(),
+                ];
+                if quad[2] <= 0.0 || quad[3] <= 0.0 || active_clip.get_width() <= 0.0 {
+                    continue;
+                }
+                let bw: f32 = if border.get_width() > 0.0 {
+                    (border.get_width() * scale).max(1.0)
+                } else {
+                    0.0
+                };
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: quad,
+                    clip: clip_arr,
+                    color: color.to_f32_array(),
+                    secondary_color: border.get_color().to_f32_array(),
+                    radii: [
+                        radius.get_top_left() * scale,
+                        radius.get_top_right() * scale,
+                        radius.get_bottom_right() * scale,
+                        radius.get_bottom_left() * scale,
+                    ],
+                    stroke_or_blur: bw,
+                    angle_rad: 0.0,
+                    kind: GpuPrimitiveKind::RoundedRect as u32,
+                    reserved: 0,
+                };
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
+            DrawCommand::LinearGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => {
+                let snapped: Rect = snap_physical_rect(*rect, scale);
+                let quad: [f32; 4] = [
+                    snapped.get_x(),
+                    snapped.get_y(),
+                    snapped.get_width(),
+                    snapped.get_height(),
+                ];
+                if quad[2] <= 0.0 || quad[3] <= 0.0 || active_clip.get_width() <= 0.0 {
+                    continue;
+                }
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: quad,
+                    clip: clip_arr,
+                    color: gradient.get_start_color().to_f32_array(),
+                    secondary_color: gradient.get_end_color().to_f32_array(),
+                    radii: [
+                        radius.get_top_left() * scale,
+                        radius.get_top_right() * scale,
+                        radius.get_bottom_right() * scale,
+                        radius.get_bottom_left() * scale,
+                    ],
+                    stroke_or_blur: 0.0,
+                    angle_rad: gradient.get_angle_deg().to_radians(),
+                    kind: GpuPrimitiveKind::Gradient as u32,
+                    reserved: 0,
+                };
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
+            DrawCommand::BoxShadow {
+                rect,
+                radius,
+                shadow,
+            } => {
+                let spread: f32 = shadow.get_spread_radius() * scale;
+                let blur: f32 = (shadow.get_blur_radius().max(0.5) * scale).min(96.0);
+                let sigma: f32 = (blur * 0.5).max(0.75);
+                let pad: f32 = (sigma * 3.0).ceil();
+                let base_rect: Rect = snap_physical_rect(*rect, scale);
+                let cx: f32 = base_rect.get_x() + (shadow.get_offset_x() * scale).round() - spread;
+                let cy: f32 = base_rect.get_y() + (shadow.get_offset_y() * scale).round() - spread;
+                let cw: f32 = (base_rect.get_width() + spread * 2.0).max(1.0);
+                let ch: f32 = (base_rect.get_height() + spread * 2.0).max(1.0);
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: [cx - pad, cy - pad, cw + pad * 2.0, ch + pad * 2.0],
+                    clip: clip_arr,
+                    color: shadow.get_color().to_f32_array(),
+                    secondary_color: [0.0; 4],
+                    radii: [
+                        (radius.get_top_left() * scale + spread).max(0.0),
+                        (radius.get_top_right() * scale + spread).max(0.0),
+                        (radius.get_bottom_right() * scale + spread).max(0.0),
+                        (radius.get_bottom_left() * scale + spread).max(0.0),
+                    ],
+                    stroke_or_blur: sigma,
+                    angle_rad: pad,
+                    kind: GpuPrimitiveKind::Shadow as u32,
+                    reserved: 0,
+                };
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
+            DrawCommand::BackdropBlur {
+                rect,
+                radius,
+                blur_radius,
+            } => {
+                let snapped: Rect = snap_physical_rect(*rect, scale);
+                let phys_blur: f32 = (*blur_radius * scale).clamp(0.5, 96.0);
+                let radii_px: [f32; 4] = [
+                    radius.get_top_left() * scale,
+                    radius.get_top_right() * scale,
+                    radius.get_bottom_right() * scale,
+                    radius.get_bottom_left() * scale,
+                ];
+                let halo: Rect = Rect::new(
+                    (snapped.get_x() - phys_blur).max(0.0),
+                    (snapped.get_y() - phys_blur).max(0.0),
+                    (snapped.get_width() + phys_blur * 2.0).min(phys_w as f32),
+                    (snapped.get_height() + phys_blur * 2.0).min(phys_h as f32),
+                );
+                backdrop_blurs.push(GpuBackdropBlurPass {
+                    bounds: snapped,
+                    input_bounds: halo,
+                    clip_rect: active_clip,
+                    radii: radii_px,
+                    blur_radius: phys_blur,
+                    layer_id: 0,
+                });
+            }
+            DrawCommand::TextRun { rect, text, style } => {
+                if text.is_empty()
+                    || active_clip.get_width() <= 0.0
+                    || active_clip.get_height() <= 0.0
+                {
+                    continue;
+                }
+                if let Some(atlas) = glyph_atlas.as_deref_mut() {
+                    let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
+                    let meas: TextLayoutResult = DeterministicTextMeasurer.measure(
+                        text,
+                        *style,
+                        Some(rect.get_width().max(1.0)),
+                    );
+                    let line_h: f32 = meas.get_line_height_px() * scale;
+                    let color_rgba: u32 = GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
+                    let kind_flags: u32 =
+                        GpuPrimitiveInstance::pack_kind_flags(PrimKind::GlyphAlpha8, 0, 0, 0);
+                    for (line_idx, line) in meas.get_lines().iter().enumerate() {
+                        let base_y: f32 = rect.get_y() * scale + (line_idx as f32) * line_h;
+                        let mut pen_x: f32 = rect.get_x() * scale;
+                        for ch in line.get_text().chars() {
+                            if ch == ' ' || ch == '\t' {
+                                pen_x += measure_char_advance(ch, *style) * scale;
+                                continue;
+                            }
+                            let key: GlyphKey = GlyphKey::from_text_style(ch, phys_font_px, *style);
+                            let (gw, gh, adv): (u32, u32, f32) = {
+                                let g: &RasterizedGlyph = match font_provider {
+                                    Some(fp) => atlas.get_or_rasterize_with(key, fp),
+                                    None => atlas.get_or_rasterize(key),
+                                };
+                                (
+                                    g.get_width(),
+                                    g.get_height(),
+                                    (g.get_advance() as f32)
+                                        .max(measure_char_advance(ch, *style) * scale),
+                                )
+                            };
+                            if gw > 0 && gh > 0 {
+                                let y_off: f32 = ((line_h - (gh as f32)) * 0.5).max(0.0);
+                                let prim_idx: usize = primitives.len();
+                                let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                                    rect: [
+                                        pen_x.round(),
+                                        (base_y + y_off).round(),
+                                        gw as f32,
+                                        gh as f32,
+                                    ],
+                                    clip_rect: clip_arr,
+                                    color_rgba,
+                                    aux_color_rgba: 0,
+                                    uv_rect: [0, 0, 0, 0],
+                                    radii_border: [0; 4],
+                                    kind_flags,
+                                    extra_param: 0,
+                                };
+                                push_direct_gpu_primitive(
+                                    &mut primitives,
+                                    &mut draw_ranges,
+                                    prim,
+                                    active_clip,
+                                    phys_w,
+                                    phys_h,
+                                );
+                                glyph_fixups.push((prim_idx, key));
+                            }
+                            pen_x += adv;
+                        }
+                    }
+                } else {
+                    let q: GpuQuadInstance = GpuQuadInstance {
+                        rect: [
+                            rect.get_x() * scale,
+                            rect.get_y() * scale,
+                            rect.get_width() * scale,
+                            rect.get_height() * scale,
+                        ],
+                        clip: clip_arr,
+                        color: style.get_color().to_f32_array(),
+                        secondary_color: [0.0; 4],
+                        radii: [0.0; 4],
+                        stroke_or_blur: style.get_font_size() * scale,
+                        angle_rad: 0.0,
+                        kind: GpuPrimitiveKind::Glyph as u32,
+                        reserved: text.chars().count() as u32,
+                    };
+                    push_direct_gpu_primitive(
+                        &mut primitives,
+                        &mut draw_ranges,
+                        GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                        active_clip,
+                        phys_w,
+                        phys_h,
+                    );
+                }
+            }
+            DrawCommand::TextCaret {
+                text_rect,
+                content_rect,
+                text,
+                style,
+                caret_height,
+                color,
+                multiline,
+            } => {
+                if active_clip.get_width() <= 0.0 || active_clip.get_height() <= 0.0 {
+                    continue;
+                }
+                let meas: TextLayoutResult = DeterministicTextMeasurer.measure(
+                    text,
+                    *style,
+                    if *multiline {
+                        Some(content_rect.get_width().max(1.0))
+                    } else {
+                        None
+                    },
+                );
+                let last_w: f32 = meas
+                    .get_lines()
+                    .last()
+                    .map(TextLine::get_width)
+                    .unwrap_or(0.0);
+                let line_idx: usize = meas.get_lines().len().saturating_sub(1);
+                let caret_x: f32 =
+                    (text_rect.get_x() + last_w + if last_w > 0.0 { 1.5 } else { 0.0 }).clamp(
+                        content_rect.get_x(),
+                        (content_rect.right() - 2.0).max(content_rect.get_x()),
+                    );
+                let caret_y: f32 = if *multiline {
+                    (content_rect.get_y()
+                        + (line_idx as f32) * meas.get_line_height_px()
+                        + ((meas.get_line_height_px() - caret_height) * 0.5).max(0.0))
+                    .clamp(
+                        content_rect.get_y(),
+                        (content_rect.bottom() - caret_height).max(content_rect.get_y()),
+                    )
+                } else {
+                    content_rect.get_y()
+                        + ((content_rect.get_height() - caret_height) * 0.5).max(0.0)
+                };
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: [
+                        caret_x * scale,
+                        caret_y * scale,
+                        (1.5 * scale).max(1.0),
+                        (caret_height * scale).max(2.0),
+                    ],
+                    clip: clip_arr,
+                    color: color.to_f32_array(),
+                    secondary_color: [0.0; 4],
+                    radii: [0.5 * scale; 4],
+                    stroke_or_blur: 0.0,
+                    angle_rad: 0.0,
+                    kind: GpuPrimitiveKind::RoundedRect as u32,
+                    reserved: 0,
+                };
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
+            DrawCommand::Image {
+                rect,
+                buffer,
+                radius,
+            } => {
+                let snapped: Rect = snap_physical_rect(*rect, scale);
+                let img_w: u32 = buffer.get_width();
+                let img_h: u32 = buffer.get_height();
+                if img_w == 0
+                    || img_h == 0
+                    || snapped.get_width() <= 0.0
+                    || snapped.get_height() <= 0.0
+                {
+                    continue;
+                }
+                let img_idx: usize = image_entries.len();
+                image_entries.push(DirectGpuImageSlice {
+                    src_w: img_w,
+                    src_h: img_h,
+                    pixels: buffer.get_pixels(),
+                    crop: PixelDirtyRect::new(0, 0, img_w, img_h),
+                });
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: [
+                        snapped.get_x(),
+                        snapped.get_y(),
+                        snapped.get_width(),
+                        snapped.get_height(),
+                    ],
+                    clip: clip_arr,
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    secondary_color: [0.0; 4],
+                    radii: [
+                        radius.get_top_left() * scale,
+                        radius.get_top_right() * scale,
+                        radius.get_bottom_right() * scale,
+                        radius.get_bottom_left() * scale,
+                    ],
+                    stroke_or_blur: 0.0,
+                    angle_rad: 0.0,
+                    kind: GpuPrimitiveKind::TexturedQuad as u32,
+                    reserved: 0,
+                };
+                let prim_idx: usize = primitives.len();
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+                image_fixups.push((prim_idx, img_idx));
+            }
+            DrawCommand::SharedImage {
+                rect,
+                width,
+                height,
+                pixels,
+                radius,
+            } => {
+                let snapped: Rect = snap_physical_rect(*rect, scale);
+                if *width == 0
+                    || *height == 0
+                    || snapped.get_width() <= 0.0
+                    || snapped.get_height() <= 0.0
+                {
+                    continue;
+                }
+                let img_idx: usize = image_entries.len();
+                image_entries.push(DirectGpuImageSlice {
+                    src_w: *width,
+                    src_h: *height,
+                    pixels: pixels.as_slice(),
+                    crop: PixelDirtyRect::new(0, 0, *width, *height),
+                });
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: [
+                        snapped.get_x(),
+                        snapped.get_y(),
+                        snapped.get_width(),
+                        snapped.get_height(),
+                    ],
+                    clip: clip_arr,
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    secondary_color: [0.0; 4],
+                    radii: [
+                        radius.get_top_left() * scale,
+                        radius.get_top_right() * scale,
+                        radius.get_bottom_right() * scale,
+                        radius.get_bottom_left() * scale,
+                    ],
+                    stroke_or_blur: 0.0,
+                    angle_rad: 0.0,
+                    kind: GpuPrimitiveKind::TexturedQuad as u32,
+                    reserved: 0,
+                };
+                let prim_idx: usize = primitives.len();
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+                image_fixups.push((prim_idx, img_idx));
+            }
+            DrawCommand::SpriteRegion {
+                rect,
+                buffer,
+                src_rect,
+                tint,
+            } => {
+                let snapped: Rect = snap_physical_rect(*rect, scale);
+                let img_w: u32 = buffer.get_width();
+                let img_h: u32 = buffer.get_height();
+                let sx: u32 = (src_rect.get_x().max(0.0).floor() as u32).min(img_w);
+                let sy: u32 = (src_rect.get_y().max(0.0).floor() as u32).min(img_h);
+                let sw: u32 =
+                    (src_rect.get_width().max(1.0).ceil() as u32).min(img_w.saturating_sub(sx));
+                let sh: u32 =
+                    (src_rect.get_height().max(1.0).ceil() as u32).min(img_h.saturating_sub(sy));
+                if sw == 0 || sh == 0 || snapped.get_width() <= 0.0 || snapped.get_height() <= 0.0 {
+                    continue;
+                }
+                let img_idx: usize = image_entries.len();
+                image_entries.push(DirectGpuImageSlice {
+                    src_w: img_w,
+                    src_h: img_h,
+                    pixels: buffer.get_pixels(),
+                    crop: PixelDirtyRect::new(sx, sy, sw, sh),
+                });
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: [
+                        snapped.get_x(),
+                        snapped.get_y(),
+                        snapped.get_width(),
+                        snapped.get_height(),
+                    ],
+                    clip: clip_arr,
+                    color: tint.to_f32_array(),
+                    secondary_color: [0.0; 4],
+                    radii: [0.0; 4],
+                    stroke_or_blur: 0.0,
+                    angle_rad: 0.0,
+                    kind: GpuPrimitiveKind::TexturedQuad as u32,
+                    reserved: 1,
+                };
+                let prim_idx: usize = primitives.len();
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+                image_fixups.push((prim_idx, img_idx));
+            }
+            DrawCommand::Circle {
+                center,
+                radius,
+                color,
+            } => {
+                let r: f32 = radius * scale;
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: [
+                        center.get_x() * scale - r,
+                        center.get_y() * scale - r,
+                        r * 2.0,
+                        r * 2.0,
+                    ],
+                    clip: clip_arr,
+                    color: color.to_f32_array(),
+                    secondary_color: [0.0; 4],
+                    radii: [r; 4],
+                    stroke_or_blur: 0.0,
+                    angle_rad: 0.0,
+                    kind: GpuPrimitiveKind::Circle as u32,
+                    reserved: 0,
+                };
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
+            DrawCommand::Line {
+                from,
+                to,
+                color,
+                width,
+            } => {
+                let dx: f32 = (to.get_x() - from.get_x()) * scale;
+                let dy: f32 = (to.get_y() - from.get_y()) * scale;
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: [
+                        from.get_x().min(to.get_x()) * scale,
+                        from.get_y().min(to.get_y()) * scale,
+                        dx.abs().max(width * scale),
+                        dy.abs().max(width * scale),
+                    ],
+                    clip: clip_arr,
+                    color: color.to_f32_array(),
+                    secondary_color: [0.0; 4],
+                    radii: [
+                        from.get_x() * scale,
+                        from.get_y() * scale,
+                        to.get_x() * scale,
+                        to.get_y() * scale,
+                    ],
+                    stroke_or_blur: width * scale,
+                    angle_rad: dy.atan2(dx),
+                    kind: GpuPrimitiveKind::Line as u32,
+                    reserved: 0,
+                };
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
+            DrawCommand::Triangle { p0, p1, p2, color } => {
+                let min_x: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x()) * scale;
+                let min_y: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y()) * scale;
+                let max_x: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x()) * scale;
+                let max_y: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y()) * scale;
+                let q: GpuQuadInstance = GpuQuadInstance {
+                    rect: [
+                        min_x,
+                        min_y,
+                        (max_x - min_x).max(1.0),
+                        (max_y - min_y).max(1.0),
+                    ],
+                    clip: clip_arr,
+                    color: color.to_f32_array(),
+                    secondary_color: [p0.get_x() * scale, p0.get_y() * scale, 0.0, 0.0],
+                    radii: [
+                        p1.get_x() * scale,
+                        p1.get_y() * scale,
+                        p2.get_x() * scale,
+                        p2.get_y() * scale,
+                    ],
+                    stroke_or_blur: 0.0,
+                    angle_rad: 0.0,
+                    kind: GpuPrimitiveKind::Triangle as u32,
+                    reserved: 3,
+                };
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
+        }
+    }
+    let mut glyph_r8_atlas: Option<DirectGpuAtlasUpload> = None;
+    if let Some(atlas) = glyph_atlas.as_deref()
+        && (!glyph_fixups.is_empty() || atlas.get_revision() != last_glyph_revision)
+        && !atlas.is_empty()
+    {
+        let packed: PackedGlyphAtlas = atlas.pack_rgba_atlas();
+        let aw: u32 = packed.get_width();
+        let ah: u32 = packed.get_height();
+        for &(prim_idx, key) in glyph_fixups.iter() {
+            if let Some(&(gx, gy, gw, gh)) = packed.get_regions().get(&key) {
+                primitives[prim_idx].set_uv_rect(encode_atlas_uv_rect(aw, ah, gx, gy, gw, gh));
+            }
+        }
+        if packed.get_revision() != last_glyph_revision {
+            let rgba: &[u8] = packed.get_pixels().as_slice();
+            let mut r8: Vec<u8> = Vec::with_capacity((aw as usize).saturating_mul(ah as usize));
+            for px in rgba.as_chunks::<4>().0 {
+                r8.push(px[3]);
+            }
+            glyph_r8_atlas = Some(DirectGpuAtlasUpload {
+                width: aw,
+                height: ah,
+                revision: packed.get_revision(),
+                pixels: r8,
+            });
+        }
+    }
+    let (image_rgba8_atlas, img_uvs): (Option<DirectGpuAtlasUpload>, Vec<[u16; 4]>) =
+        pack_frame_image_atlas(&image_entries, display_list.fast_hash());
+    for &(prim_idx, img_idx) in image_fixups.iter() {
+        if let Some(&uv) = img_uvs.get(img_idx) {
+            primitives[prim_idx].set_uv_rect(uv);
+        }
+    }
+    let glyph_bytes: usize = glyph_r8_atlas
+        .as_ref()
+        .map(|a: &DirectGpuAtlasUpload| a.get_pixels().len())
+        .unwrap_or(0);
+    let image_bytes: usize = image_rgba8_atlas
+        .as_ref()
+        .map(|a: &DirectGpuAtlasUpload| a.get_pixels().len())
+        .unwrap_or(0);
+    let instance_upload_bytes: usize = primitives
+        .len()
+        .saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES)
+        .saturating_add(glyph_bytes)
+        .saturating_add(image_bytes);
+    DirectGpuFrameBatch {
+        viewport_width: phys_w,
+        viewport_height: phys_h,
+        clear_rgba,
+        primitives,
+        draw_ranges,
+        backdrop_blurs,
+        glyph_r8_atlas,
+        image_rgba8_atlas,
+        instance_upload_bytes,
+        cpu_mirror_active: false,
+        upload_strategy: MobileUploadStrategy::DirectGpu,
+    }
+}

@@ -76,6 +76,41 @@ pub struct AndroidWindowRecord {
     pub(crate) surface_height: u32,
 }
 
+/// Android Choreographer, EGL presentation timing, upload strategy, and failover telemetry ready for `AdaptiveRenderRouter` and `report-v1` JSON.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct AndroidPresentTelemetry {
+    /// Core cross-platform mobile presentation telemetry metrics.
+    #[get(type(copy))]
+    pub(crate) base: MobilePresentTelemetry,
+    /// Most recent Android `Choreographer.FrameCallback.doFrame(frameTimeNanos)` timestamp in nanoseconds.
+    #[get(type(copy))]
+    pub(crate) choreographer_frame_time_ns: u64,
+    /// Most recent `eglPresentationTimeANDROID` / swap completion monotonic timestamp (`None` when unobservable).
+    #[get(type(copy))]
+    pub(crate) egl_presentation_time_ns: Option<u64>,
+    /// Most recent EGL swap or direct-draw submission duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) egl_swap_duration_us: u64,
+    /// True when the active EGL driver exposes `eglPresentationTimeANDROID`.
+    #[get(type(copy))]
+    pub(crate) egl_extension_present_time: bool,
+    /// True when the active EGL driver exposes `eglSwapBuffersWithDamageKHR`.
+    #[get(type(copy))]
+    pub(crate) egl_extension_swap_damage: bool,
+    /// Cumulative frames presented via zero-CPU-mirror GLES 3.0 direct GPU draw (`cpu_mirror_active = false`).
+    #[get(type(copy))]
+    pub(crate) direct_gpu_frames: u64,
+    /// Cumulative fallback frames uploaded via `MobileUploadStrategy::MultiRect`.
+    #[get(type(copy))]
+    pub(crate) multi_rect_uploads: u64,
+    /// Cumulative fallback frames uploaded via `MobileUploadStrategy::MergedBbox`.
+    #[get(type(copy))]
+    pub(crate) merged_bbox_uploads: u64,
+    /// Cumulative fallback frames uploaded via `MobileUploadStrategy::FullFrame`.
+    #[get(type(copy))]
+    pub(crate) full_frame_uploads: u64,
+}
+
 /// Direct Android NDK (`ANativeWindow` / `AInput` / Vulkan / OpenGL ES) platform backend.
 #[derive(Clone, Data, Debug)]
 pub struct AndroidPlatform {
@@ -106,4 +141,10 @@ pub struct AndroidPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) pump_paused: bool,
+    /// Live Choreographer, EGL presentation timing, upload bytes, and failure telemetry.
+    #[get(type(copy))]
+    pub(crate) present_telemetry: AndroidPresentTelemetry,
+    /// Immediate zero-blank-frame context-loss failover controller (`GpuDirect` -> `GpuUpload` -> `Software`).
+    #[get(type(copy))]
+    pub(crate) failover: MobileFailoverController,
 }

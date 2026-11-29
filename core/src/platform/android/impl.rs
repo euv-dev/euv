@@ -1,5 +1,161 @@
 use super::*;
 
+/// Android Choreographer, EGL timing, and adaptive upload telemetry helpers for `AndroidPresentTelemetry`.
+impl AndroidPresentTelemetry {
+    /// Initializes Android presentation telemetry for `path` and `refresh_hz`.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobilePresentPath` - Active initial presentation path.
+    /// - `f32` - Active Android display refresh rate in Hertz.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured Android telemetry state.
+    #[must_use]
+    pub fn for_path(path: MobilePresentPath, refresh_hz: f32) -> Self {
+        Self {
+            base: MobilePresentTelemetry::for_host(path, refresh_hz, false),
+            choreographer_frame_time_ns: 0,
+            egl_presentation_time_ns: None,
+            egl_swap_duration_us: 0,
+            egl_extension_present_time: false,
+            egl_extension_swap_damage: false,
+            direct_gpu_frames: 0,
+            multi_rect_uploads: 0,
+            merged_bbox_uploads: 0,
+            full_frame_uploads: 0,
+        }
+    }
+
+    /// Records a real Android `Choreographer.FrameCallback.doFrame` VSync timestamp.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - `frameTimeNanos` received from `Choreographer`.
+    /// - `f32` - Active display refresh rate in Hertz.
+    pub fn record_choreographer_frame(&mut self, frame_time_ns: u64, refresh_hz: f32) {
+        let pacing: FramePacingConfig = compute_frame_pacing(refresh_hz);
+        let target_ns: Option<u64> = if frame_time_ns > 0 {
+            Some(frame_time_ns.saturating_add(pacing.get_frame_interval_nanos()))
+        } else {
+            None
+        };
+        self.set_choreographer_frame_time_ns(frame_time_ns);
+        self.get_mut_base()
+            .set_display_mode_hz(pacing.get_preferred_hz());
+        self.get_mut_base()
+            .record_vsync_callback(frame_time_ns, target_ns);
+    }
+
+    /// Records a zero-CPU-mirror direct GLES 3.0 frame presentation onto `EGLSurface`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DirectGpuFrameBatch` - Direct GPU primitive and atlas batch rendered this frame.
+    /// - `Option<u64>` - Real `eglPresentationTimeANDROID` / swap monotonic timestamp (`None` when unobservable).
+    /// - `u64` - Measured swap duration in microseconds.
+    pub fn record_direct_gpu_present(
+        &mut self,
+        batch: &DirectGpuFrameBatch,
+        egl_present_ns: Option<u64>,
+        swap_us: u64,
+    ) {
+        self.set_egl_presentation_time_ns(egl_present_ns);
+        self.set_egl_swap_duration_us(swap_us);
+        self.set_direct_gpu_frames(self.get_direct_gpu_frames().saturating_add(1));
+        self.get_mut_base().record_presented_frame(
+            MobilePresentPath::GpuDirect,
+            MobileUploadStrategy::DirectGpu,
+            batch.get_instance_upload_bytes() as u64,
+            batch.get_primitives().len() as u32,
+            batch.get_draw_ranges().len() as u32,
+            egl_present_ns,
+        );
+    }
+
+    /// Records a `GpuUpload` GLES 3.0 texture-upload fallback frame using `plan`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AdaptiveUploadPlan` - Selected multi-rect, merged-bbox, or full-frame upload plan.
+    /// - `Option<u64>` - Real `eglPresentationTimeANDROID` / swap monotonic timestamp (`None` when unobservable).
+    /// - `u64` - Measured upload and swap duration in microseconds.
+    pub fn record_gpu_upload_present(
+        &mut self,
+        plan: &AdaptiveUploadPlan,
+        egl_present_ns: Option<u64>,
+        swap_us: u64,
+    ) {
+        self.set_egl_presentation_time_ns(egl_present_ns);
+        self.set_egl_swap_duration_us(swap_us);
+        match plan.get_strategy() {
+            MobileUploadStrategy::MultiRect => {
+                self.set_multi_rect_uploads(self.get_multi_rect_uploads().saturating_add(1));
+            }
+            MobileUploadStrategy::MergedBbox => {
+                self.set_merged_bbox_uploads(self.get_merged_bbox_uploads().saturating_add(1));
+            }
+            MobileUploadStrategy::FullFrame => {
+                self.set_full_frame_uploads(self.get_full_frame_uploads().saturating_add(1));
+            }
+            MobileUploadStrategy::DirectGpu | MobileUploadStrategy::None => {}
+        }
+        self.get_mut_base().record_presented_frame(
+            MobilePresentPath::GpuUpload,
+            plan.get_strategy(),
+            plan.get_total_upload_bytes() as u64,
+            0,
+            1,
+            egl_present_ns,
+        );
+    }
+
+    /// Records an `ANativeWindow_lock` CPU software fallback presentation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AdaptiveUploadPlan` - Executed dirty-rect or full-frame copy plan.
+    /// - `u64` - Measured lock, copy, and unlock duration in microseconds.
+    pub fn record_software_present(&mut self, plan: &AdaptiveUploadPlan, copy_us: u64) {
+        self.set_egl_swap_duration_us(copy_us);
+        self.get_mut_base().record_presented_frame(
+            MobilePresentPath::Software,
+            plan.get_strategy(),
+            plan.get_total_upload_bytes() as u64,
+            0,
+            0,
+            None,
+        );
+    }
+
+    /// Records an EGL context or surface fault and updates `failover` immediately while retaining the last valid frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobileSurfaceFault` - Observed EGL or `ANativeWindow` fault.
+    /// - `&mut MobileFailoverController` - Active Android failover controller.
+    ///
+    /// # Returns
+    ///
+    /// - `MobileFailoverAction` - Deterministic failover action preserving zero blank frames.
+    pub fn record_fault_with_failover(
+        &mut self,
+        fault: MobileSurfaceFault,
+        failover: &mut MobileFailoverController,
+    ) -> MobileFailoverAction {
+        let prev_prevented: u64 = failover.get_blank_frames_prevented();
+        let action: MobileFailoverAction = failover.handle_fault(fault);
+        let prevented: bool = failover.get_blank_frames_prevented() > prev_prevented;
+        self.get_mut_base().record_fault(fault, prevented);
+        self.get_mut_base()
+            .set_active_path(failover.get_active_path());
+        self.get_mut_base()
+            .set_cpu_mirror_active(failover.cpu_mirror_active());
+        action
+    }
+}
+
 /// Default initialization for `AndroidPlatform`.
 impl Default for AndroidPlatform {
     /// Creates an Android NDK platform backend awaiting `ANativeWindow` attachment.
@@ -17,12 +173,117 @@ impl Default for AndroidPlatform {
             pending_events: Vec::new(),
             clipboard_cache: None,
             pump_paused: false,
+            present_telemetry: AndroidPresentTelemetry::for_path(
+                MobilePresentPath::GpuDirect,
+                FALLBACK_REFRESH_RATE_HZ,
+            ),
+            failover: MobileFailoverController::default(),
         }
     }
 }
 
 /// Android NDK lifecycle binding methods for `AndroidPlatform`.
 impl AndroidPlatform {
+    /// Records a real Android Choreographer VSync frame callback timestamp.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - `frameTimeNanos` from `Choreographer.FrameCallback.doFrame`.
+    pub fn record_choreographer_vsync(&mut self, frame_time_ns: u64) {
+        let hz: f32 = self.get_refresh_rate_hz();
+        self.get_mut_present_telemetry()
+            .record_choreographer_frame(frame_time_ns, hz);
+    }
+
+    /// Records a direct GLES 3.0 GPU frame presentation (`cpu_mirror_active = false`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&DirectGpuFrameBatch` - Submitted direct-GPU primitive batch.
+    /// - `Option<u64>` - Real `eglPresentationTimeANDROID` / swap timestamp in nanoseconds.
+    /// - `u64` - Measured swap duration in microseconds.
+    pub fn record_direct_gpu_frame(
+        &mut self,
+        batch: &DirectGpuFrameBatch,
+        egl_present_ns: Option<u64>,
+        swap_us: u64,
+    ) {
+        self.get_mut_failover().mark_frame_presented();
+        self.get_mut_present_telemetry()
+            .record_direct_gpu_present(batch, egl_present_ns, swap_us);
+    }
+
+    /// Handles `EGL_CONTEXT_LOST` immediately without waiting for perf comparisons while retaining the last valid frame.
+    ///
+    /// # Returns
+    ///
+    /// - `MobileFailoverAction` - Deterministic failover action to a visually equivalent working fallback.
+    pub fn handle_egl_context_lost(&mut self) -> MobileFailoverAction {
+        let Self {
+            present_telemetry,
+            failover,
+            ..
+        } = self;
+        present_telemetry.record_fault_with_failover(MobileSurfaceFault::ContextLost, failover)
+    }
+
+    /// Presents `framebuffer` to `ANativeWindow` using an adaptive multi-rect / merged-bbox / full-frame plan.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Window handle.
+    /// - `&Framebuffer` - Rendered RGBA8 framebuffer.
+    /// - `&[PixelDirtyRect]` - Damaged pixel sub-rectangles for this frame.
+    /// - `bool` - When `true`, forces a full-frame copy.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AdaptiveUploadPlan, PlatformError>` - Executed adaptive upload plan.
+    pub fn present_framebuffer_rects(
+        &mut self,
+        id: WindowId,
+        framebuffer: &Framebuffer,
+        dirty_rects: &[PixelDirtyRect],
+        force_full: bool,
+    ) -> Result<AdaptiveUploadPlan, PlatformError> {
+        let plan: AdaptiveUploadPlan = select_adaptive_upload_plan(
+            framebuffer.get_width(),
+            framebuffer.get_height(),
+            dirty_rects,
+            force_full,
+        );
+        let rec: &mut AndroidWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let nw: usize = rec.get_native_window();
+        let mut surf_w: u32 = rec.get_surface_width();
+        let mut surf_h: u32 = rec.get_surface_height();
+        let started: Instant = Instant::now();
+        let res: Result<(), PlatformError> =
+            android_present_native_window_plan(nw, framebuffer, &mut surf_w, &mut surf_h, &plan);
+        rec.set_surface_width(surf_w);
+        rec.set_surface_height(surf_h);
+        if res.is_ok() {
+            let copy_us: u64 = started.elapsed().as_micros() as u64;
+            self.get_mut_failover().mark_frame_presented();
+            self.get_mut_present_telemetry()
+                .record_software_present(&plan, copy_us);
+            Ok(plan)
+        } else {
+            let Self {
+                present_telemetry,
+                failover,
+                ..
+            } = self;
+            let _: MobileFailoverAction = present_telemetry
+                .record_fault_with_failover(MobileSurfaceFault::SubmitFailed, failover);
+            Err(res.err().unwrap_or_else(|| {
+                PlatformError::SurfaceError(ERR_ANDROID_LOCK_SURFACE.to_string())
+            }))
+        }
+    }
+
     /// Attaches a live `ANativeWindow*` pointer received from `NativeActivity::onNativeWindowCreated` and hints the target refresh rate.
     ///
     /// # Arguments
@@ -34,6 +295,8 @@ impl AndroidPlatform {
         let hz: f32 = self.get_refresh_rate_hz();
         self.set_attached_native_window(native_window);
         self.set_density_scale(density_scale.max(0.75));
+        self.get_mut_failover()
+            .set_surface_valid(native_window != 0);
         for rec in self.get_mut_windows().values_mut() {
             rec.set_native_window(native_window);
             rec.set_surface_width(0);
@@ -49,6 +312,7 @@ impl AndroidPlatform {
     /// - `&Self` - Mutable Android platform.
     pub fn detach_native_window(&mut self) {
         self.set_attached_native_window(0);
+        self.get_mut_failover().set_surface_valid(false);
         let mut ids: Vec<WindowId> = Vec::with_capacity(self.get_windows().len());
         for (&wid, rec) in self.get_mut_windows().iter_mut() {
             rec.set_native_window(0);

@@ -266,3 +266,472 @@ impl Drop for NativeGpuDriver {
         release_native_gpu_handles(*device_handle, *queue_handle, *library_handle);
     }
 }
+
+/// Geometry and byte-size helpers for `PixelDirtyRect`.
+impl PixelDirtyRect {
+    /// Returns the exclusive right pixel edge (`x + width`).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Exclusive right coordinate in pixels.
+    #[must_use]
+    pub fn right(&self) -> u32 {
+        self.get_x().saturating_add(self.get_width())
+    }
+
+    /// Returns the exclusive bottom pixel edge (`y + height`).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Exclusive bottom coordinate in pixels.
+    #[must_use]
+    pub fn bottom(&self) -> u32 {
+        self.get_y().saturating_add(self.get_height())
+    }
+
+    /// Returns `true` when either width or height is zero.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the rectangle covers zero pixels.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.get_width() == 0 || self.get_height() == 0
+    }
+
+    /// Returns the covered pixel count (`width * height`).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total covered pixels.
+    #[must_use]
+    pub fn area_pixels(&self) -> usize {
+        (self.get_width() as usize).saturating_mul(self.get_height() as usize)
+    }
+
+    /// Returns the RGBA8 byte payload size (`width * height * 4`).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Payload size in bytes.
+    #[must_use]
+    pub fn byte_size_rgba8(&self) -> usize {
+        self.area_pixels().saturating_mul(4)
+    }
+
+    /// Clamps this rectangle strictly inside `(fb_w, fb_h)` surface bounds.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Surface width in pixels.
+    /// - `u32` - Surface height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Clamped non-empty rectangle, or `None` when outside bounds.
+    #[must_use]
+    pub fn clamp_to(&self, fb_w: u32, fb_h: u32) -> Option<Self> {
+        let x0: u32 = self.get_x().min(fb_w);
+        let y0: u32 = self.get_y().min(fb_h);
+        let x1: u32 = self.right().min(fb_w);
+        let y1: u32 = self.bottom().min(fb_h);
+        let w: u32 = x1.saturating_sub(x0);
+        let h: u32 = y1.saturating_sub(y0);
+        if w == 0 || h == 0 {
+            None
+        } else {
+            Some(Self::new(x0, y0, w, h))
+        }
+    }
+
+    /// Returns the smallest enclosing bounding rectangle containing both `self` and `other`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Other pixel rectangle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Enclosing union rectangle.
+    #[must_use]
+    pub fn union_with(&self, other: Self) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return *self;
+        }
+        let x0: u32 = self.get_x().min(other.get_x());
+        let y0: u32 = self.get_y().min(other.get_y());
+        let x1: u32 = self.right().max(other.right());
+        let y1: u32 = self.bottom().max(other.bottom());
+        Self::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+    }
+
+    /// Returns `true` when `self` and `other` overlap or lie within `pad_px` pixels of each other.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Other pixel rectangle.
+    /// - `u32` - Adjacency tolerance in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the two rectangles overlap or are adjacent within `pad_px`.
+    #[must_use]
+    pub fn intersects_or_adjacent(&self, other: Self, pad_px: u32) -> bool {
+        if self.is_empty() || other.is_empty() {
+            return false;
+        }
+        let ax0: u32 = self.get_x().saturating_sub(pad_px);
+        let ay0: u32 = self.get_y().saturating_sub(pad_px);
+        let ax1: u32 = self.right().saturating_add(pad_px);
+        let ay1: u32 = self.bottom().saturating_add(pad_px);
+        ax0 <= other.right()
+            && ax1 >= other.get_x()
+            && ay0 <= other.bottom()
+            && ay1 >= other.get_y()
+    }
+}
+
+/// Zero-copy borrowed atlas accessors for `DirectGpuFrameBatch`.
+impl DirectGpuFrameBatch {
+    /// Returns a borrowed reference to the optional R8 monochrome glyph atlas upload without cloning.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DirectGpuAtlasUpload>` - Borrowed R8 glyph atlas upload when present.
+    #[must_use]
+    pub fn glyph_r8_atlas_ref(&self) -> Option<&DirectGpuAtlasUpload> {
+        let Self { glyph_r8_atlas, .. } = self;
+        glyph_r8_atlas.as_ref()
+    }
+
+    /// Returns a borrowed reference to the optional RGBA8 image atlas upload without cloning.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DirectGpuAtlasUpload>` - Borrowed RGBA8 image atlas upload when present.
+    #[must_use]
+    pub fn image_rgba8_atlas_ref(&self) -> Option<&DirectGpuAtlasUpload> {
+        let Self {
+            image_rgba8_atlas, ..
+        } = self;
+        image_rgba8_atlas.as_ref()
+    }
+}
+
+/// Telemetry recording and simulator-honesty methods for `MobilePresentTelemetry`.
+impl MobilePresentTelemetry {
+    /// Creates an initialized telemetry snapshot configured for `active_path`, `display_mode_hz`, and simulator status.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobilePresentPath` - Active presentation channel.
+    /// - `f32` - Display refresh rate in Hertz.
+    /// - `bool` - `true` when executing inside a simulator where compositor timestamps are unobservable.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured mobile presentation telemetry state.
+    #[must_use]
+    pub fn for_host(
+        active_path: MobilePresentPath,
+        display_mode_hz: f32,
+        is_simulator: bool,
+    ) -> Self {
+        let cpu_mirror_active: bool = active_path != MobilePresentPath::GpuDirect;
+        let upload_strategy: MobileUploadStrategy = match active_path {
+            MobilePresentPath::GpuDirect => MobileUploadStrategy::DirectGpu,
+            MobilePresentPath::GpuUpload | MobilePresentPath::Software => {
+                MobileUploadStrategy::FullFrame
+            }
+        };
+        let (timing_source, unobservable_reason): (
+            MobilePresentTimingSource,
+            Option<&'static str>,
+        ) = if is_simulator {
+            (
+                MobilePresentTimingSource::SubmissionProxy,
+                Some(MOBILE_TIMING_UNOBSERVABLE_REASON_SIMULATOR),
+            )
+        } else {
+            (MobilePresentTimingSource::Unobservable, None)
+        };
+        Self {
+            active_path,
+            upload_strategy,
+            cpu_mirror_active,
+            timing_source,
+            unobservable_reason,
+            is_simulator,
+            display_mode_hz: display_mode_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ),
+            frame_callback_count: 0,
+            last_callback_timestamp_ns: 0,
+            last_callback_interval_ms: None,
+            last_target_timestamp_ns: None,
+            last_presented_timestamp_ns: None,
+            actual_presented_frames: 0,
+            upload_bytes_last_frame: 0,
+            upload_bytes_total: 0,
+            primitive_count_last_frame: 0,
+            draw_calls_last_frame: 0,
+            submit_failures: 0,
+            present_failures: 0,
+            context_loss_count: 0,
+            blank_frames_prevented: 0,
+            last_valid_frame_retained: false,
+        }
+    }
+
+    /// Records a VSync callback (`Choreographer.doFrame` or `CADisplayLink`) timestamp and optional target timestamp.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Monotonic VSync callback timestamp in nanoseconds.
+    /// - `Option<u64>` - Optional target presentation deadline timestamp in nanoseconds.
+    pub fn record_vsync_callback(&mut self, callback_ts_ns: u64, target_ts_ns: Option<u64>) {
+        let prev_ts: u64 = self.get_last_callback_timestamp_ns();
+        self.set_frame_callback_count(self.get_frame_callback_count().saturating_add(1));
+        if callback_ts_ns > 0 {
+            if prev_ts > 0 && callback_ts_ns > prev_ts {
+                let delta_ms: f64 = ((callback_ts_ns - prev_ts) as f64) / 1_000_000.0;
+                self.set_last_callback_interval_ms(Some(delta_ms));
+            }
+            self.set_last_callback_timestamp_ns(callback_ts_ns);
+        }
+        if let Some(target_ns) = target_ts_ns
+            && target_ns > 0
+        {
+            self.set_last_target_timestamp_ns(Some(target_ns));
+        }
+    }
+
+    /// Records a successful frame presentation with exact path, upload strategy, byte count, and draw telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobilePresentPath` - Active presentation channel executed for this frame.
+    /// - `MobileUploadStrategy` - Upload strategy executed for this frame.
+    /// - `u64` - Payload bytes uploaded to GPU or native surface memory.
+    /// - `u32` - Number of 64-byte `GpuPrimitiveInstance` records emitted (`0` on upload/software).
+    /// - `u32` - Number of GPU draw calls emitted.
+    /// - `Option<u64>` - Optional hardware compositor presentation timestamp in nanoseconds (`None` when unobservable).
+    pub fn record_presented_frame(
+        &mut self,
+        path: MobilePresentPath,
+        strategy: MobileUploadStrategy,
+        upload_bytes: u64,
+        primitive_count: u32,
+        draw_calls: u32,
+        compositor_presented_ns: Option<u64>,
+    ) {
+        self.set_active_path(path);
+        self.set_upload_strategy(strategy);
+        self.set_cpu_mirror_active(path != MobilePresentPath::GpuDirect);
+        self.set_upload_bytes_last_frame(upload_bytes);
+        self.set_upload_bytes_total(self.get_upload_bytes_total().saturating_add(upload_bytes));
+        self.set_primitive_count_last_frame(primitive_count);
+        self.set_draw_calls_last_frame(draw_calls);
+        self.set_actual_presented_frames(self.get_actual_presented_frames().saturating_add(1));
+        self.set_last_valid_frame_retained(true);
+        self.record_compositor_present_timestamp(compositor_presented_ns);
+    }
+
+    /// Records an observed compositor presentation timestamp while honestly marking simulator or missing timestamps unobservable.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<u64>` - Compositor presentation timestamp in nanoseconds (`None` or `Some(0)` when unobservable).
+    pub fn record_compositor_present_timestamp(&mut self, presented_ns: Option<u64>) {
+        let is_sim: bool = self.get_is_simulator();
+        match presented_ns {
+            Some(ts) if ts > 0 && !is_sim => {
+                self.set_last_presented_timestamp_ns(Some(ts));
+                self.set_timing_source(MobilePresentTimingSource::CompositorMeasured);
+                self.set_unobservable_reason(None);
+            }
+            _ if is_sim => {
+                self.set_last_presented_timestamp_ns(None);
+                self.set_timing_source(MobilePresentTimingSource::SubmissionProxy);
+                self.set_unobservable_reason(Some(MOBILE_TIMING_UNOBSERVABLE_REASON_SIMULATOR));
+            }
+            _ => {
+                self.set_last_presented_timestamp_ns(None);
+                self.set_timing_source(MobilePresentTimingSource::Unobservable);
+                self.set_unobservable_reason(Some(MOBILE_TIMING_UNOBSERVABLE_REASON_UNSUPPORTED));
+            }
+        }
+    }
+
+    /// Records a frame submission or presentation fault without fabricating a presented frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobileSurfaceFault` - Fault category observed during submit or present.
+    /// - `bool` - `true` when the last valid frame was retained to prevent submitting a blank frame.
+    pub fn record_fault(&mut self, fault: MobileSurfaceFault, blank_prevented: bool) {
+        match fault {
+            MobileSurfaceFault::ContextLost => {
+                self.set_context_loss_count(self.get_context_loss_count().saturating_add(1));
+                self.set_present_failures(self.get_present_failures().saturating_add(1));
+            }
+            MobileSurfaceFault::SurfaceLost | MobileSurfaceFault::SubmitFailed => {
+                self.set_submit_failures(self.get_submit_failures().saturating_add(1));
+            }
+            MobileSurfaceFault::ShaderCompileFailed => {
+                self.set_submit_failures(self.get_submit_failures().saturating_add(1));
+            }
+        }
+        if blank_prevented {
+            self.set_blank_frames_prevented(self.get_blank_frames_prevented().saturating_add(1));
+        }
+    }
+}
+
+/// Immediate zero-blank-frame failover logic for `MobileFailoverController`.
+impl Default for MobileFailoverController {
+    /// Creates a failover controller preferring `GpuDirect` with both `GpuUpload` and `Software` fallbacks enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default GPU-first failover controller.
+    fn default() -> Self {
+        Self::for_preferred(MobilePresentPath::GpuDirect, true, true)
+    }
+}
+
+/// Fault-handling and path-selection methods for `MobileFailoverController`.
+impl MobileFailoverController {
+    /// Creates a failover controller honoring `preferred_path` and detected hardware capabilities.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobilePresentPath` - Preferred initial presentation path.
+    /// - `bool` - `true` when direct GPU uber-shader rendering is available.
+    /// - `bool` - `true` when GPU texture upload rendering is available.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured failover controller with an immediately runnable active path.
+    #[must_use]
+    pub fn for_preferred(
+        preferred_path: MobilePresentPath,
+        direct_gpu_available: bool,
+        gpu_upload_available: bool,
+    ) -> Self {
+        let active_path: MobilePresentPath = match preferred_path {
+            MobilePresentPath::GpuDirect if direct_gpu_available => MobilePresentPath::GpuDirect,
+            MobilePresentPath::GpuDirect | MobilePresentPath::GpuUpload if gpu_upload_available => {
+                MobilePresentPath::GpuUpload
+            }
+            _ => MobilePresentPath::Software,
+        };
+        Self {
+            active_path,
+            preferred_path,
+            has_valid_presented_frame: false,
+            window_valid: true,
+            direct_gpu_available,
+            gpu_upload_available,
+            context_loss_count: 0,
+            blank_frames_prevented: 0,
+            fallback_transitions: 0,
+        }
+    }
+
+    /// Returns `true` when the active presentation path requires a CPU framebuffer mirror (`false` on `GpuDirect`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `false` for `GpuDirect`; `true` for `GpuUpload` and `Software`.
+    #[must_use]
+    pub fn cpu_mirror_active(&self) -> bool {
+        self.get_active_path() != MobilePresentPath::GpuDirect
+    }
+
+    /// Marks the active window surface valid or detached (`false` clears retained-frame status on new surface).
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` when a live native window / Metal layer is attached.
+    pub fn set_surface_valid(&mut self, valid: bool) {
+        self.set_window_valid(valid);
+        if !valid {
+            self.set_has_valid_presented_frame(false);
+        }
+    }
+
+    /// Records that a valid non-blank frame has been presented onto the current surface.
+    pub fn mark_frame_presented(&mut self) {
+        self.set_has_valid_presented_frame(true);
+    }
+
+    /// Handles a graphics context or submission fault immediately without waiting for perf comparisons while preventing blank frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `MobileSurfaceFault` - Observed context, shader, surface, or submission fault.
+    ///
+    /// # Returns
+    ///
+    /// - `MobileFailoverAction` - Deterministic immediate failover instruction.
+    pub fn handle_fault(&mut self, fault: MobileSurfaceFault) -> MobileFailoverAction {
+        if !self.get_window_valid() {
+            return MobileFailoverAction::WaitForNewSurface;
+        }
+        let retained: bool = self.get_has_valid_presented_frame();
+        if retained {
+            self.set_blank_frames_prevented(self.get_blank_frames_prevented().saturating_add(1));
+        }
+        match fault {
+            MobileSurfaceFault::ContextLost => {
+                self.set_context_loss_count(self.get_context_loss_count().saturating_add(1));
+                self.set_direct_gpu_available(false);
+                self.set_gpu_upload_available(false);
+                let prev: MobilePresentPath = self.get_active_path();
+                self.set_active_path(MobilePresentPath::Software);
+                if prev != MobilePresentPath::Software {
+                    self.set_fallback_transitions(
+                        self.get_fallback_transitions().saturating_add(1),
+                    );
+                }
+                MobileFailoverAction::KeepLastFrameAndSwitch(MobilePresentPath::Software)
+            }
+            MobileSurfaceFault::ShaderCompileFailed => {
+                self.set_direct_gpu_available(false);
+                let next: MobilePresentPath = if self.get_gpu_upload_available() {
+                    MobilePresentPath::GpuUpload
+                } else {
+                    MobilePresentPath::Software
+                };
+                if self.get_active_path() != next {
+                    self.set_active_path(next);
+                    self.set_fallback_transitions(
+                        self.get_fallback_transitions().saturating_add(1),
+                    );
+                }
+                MobileFailoverAction::KeepLastFrameAndSwitch(next)
+            }
+            MobileSurfaceFault::SubmitFailed => {
+                let next: MobilePresentPath = match self.get_active_path() {
+                    MobilePresentPath::GpuDirect => {
+                        if self.get_gpu_upload_available() {
+                            MobilePresentPath::GpuUpload
+                        } else {
+                            MobilePresentPath::Software
+                        }
+                    }
+                    MobilePresentPath::GpuUpload => MobilePresentPath::Software,
+                    MobilePresentPath::Software => {
+                        return MobileFailoverAction::KeepLastFrameAndRetry;
+                    }
+                };
+                self.set_active_path(next);
+                self.set_fallback_transitions(self.get_fallback_transitions().saturating_add(1));
+                MobileFailoverAction::KeepLastFrameAndSwitch(next)
+            }
+            MobileSurfaceFault::SurfaceLost => MobileFailoverAction::KeepLastFrameAndRetry,
+        }
+    }
+}

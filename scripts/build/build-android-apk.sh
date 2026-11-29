@@ -124,10 +124,17 @@ use std::ffi::{CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
-    App, DeviceMotionSample, ImeEvent, KeyCode, KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ,
-    MemoryPressure, Modifiers, NativeSystemFont, NetworkStatus, Point, PointerEvent,
-    RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
-    register_native_action_bridge, reset_reactive_runtime,
+    AdaptiveUploadPlan, AndroidPresentTelemetry, App, DamageRegion, DeviceMotionSample,
+    DirectGpuFrameBatch, GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
+    GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER, GLSL_ES3_UI_FRAGMENT_SHADER, GLSL_ES3_UI_VERTEX_SHADER,
+    GPU_PRIMITIVE_INSTANCE_BYTES, GpuPrimitiveInstance, ImeEvent, KeyCode, KeyEvent,
+    MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ, MemoryPressure, MobileFailoverAction,
+    MobileFailoverController, MobilePresentPath, MobileSurfaceFault, MobileUploadStrategy,
+    Modifiers, NativeSystemFont, NetworkStatus, PixelDirtyRect, Point, PointerEvent, RenderMode,
+    SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
+    compile_display_list_direct_gpu_batch, damage_region_to_pixel_dirty_rects,
+    gles3_scissor_from_top_down, gles3_ui_instance_attribs, register_native_action_bridge,
+    reset_reactive_runtime, select_adaptive_upload_plan,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -247,6 +254,26 @@ pub struct EglPresenter {
     texture: u32,
     vao: u32,
     view_loc: i32,
+    direct_program: u32,
+    direct_vao: u32,
+    quad_vbo: u32,
+    instance_vbo: u32,
+    instance_vbo_cap: usize,
+    direct_viewport_loc: i32,
+    direct_scroll_loc: i32,
+    glyph_r8_tex: u32,
+    glyph_rgba8_tex: u32,
+    image_tex: u32,
+    external_tex: u32,
+    blur_program: u32,
+    blur_fbo: u32,
+    blur_tex_a: u32,
+    blur_tex_b: u32,
+    blur_w: u32,
+    blur_h: u32,
+    blur_texel_loc: i32,
+    blur_offset_loc: i32,
+    blur_mode_loc: i32,
     tex_w: u32,
     tex_h: u32,
     surface_w: u32,
@@ -323,12 +350,31 @@ const GL_TEXTURE_WRAP_T: u32 = 0x2803;
 const GL_LINEAR: i32 = 0x2601;
 const GL_CLAMP_TO_EDGE: i32 = 0x812F;
 const GL_RGBA8: i32 = 0x8058;
+const GL_R8: i32 = 0x8229;
+const GL_RED: u32 = 0x1903;
 const GL_RGBA: u32 = 0x1908;
 const GL_UNSIGNED_BYTE: u32 = 0x1401;
+const GL_UNSIGNED_INT: u32 = 0x1405;
+const GL_FLOAT: u32 = 0x1406;
 const GL_UNPACK_ALIGNMENT: u32 = 0x0CF5;
 const GL_UNPACK_ROW_LENGTH: u32 = 0x0CF2;
 const GL_TEXTURE0: u32 = 0x84C0;
+const GL_TEXTURE1: u32 = 0x84C1;
+const GL_TEXTURE2: u32 = 0x84C2;
+const GL_TEXTURE3: u32 = 0x84C3;
 const GL_TRIANGLES: u32 = 0x0004;
+const GL_ARRAY_BUFFER: u32 = 0x8892;
+const GL_STATIC_DRAW: u32 = 0x88E4;
+const GL_STREAM_DRAW: u32 = 0x88E0;
+const GL_BLEND: u32 = 0x0BE2;
+const GL_SCISSOR_TEST: u32 = 0x0C11;
+const GL_SRC_ALPHA: u32 = 0x0302;
+const GL_ONE: u32 = 1;
+const GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
+const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
+const GL_FRAMEBUFFER: u32 = 0x8D40;
+const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
+const GL_FALSE: u8 = 0;
 
 #[link(name = "EGL")]
 unsafe extern "C" {
@@ -382,10 +428,33 @@ unsafe extern "C" {
     fn glUseProgram(program: u32);
     fn glGetUniformLocation(program: u32, name: *const c_char) -> i32;
     fn glUniform1i(location: i32, v0: i32);
+    fn glUniform1f(location: i32, v0: f32);
     fn glUniform2f(location: i32, v0: f32, v1: f32);
     fn glGenVertexArrays(n: i32, arrays: *mut u32);
     fn glBindVertexArray(array: u32);
     fn glDeleteVertexArrays(n: i32, arrays: *const u32);
+    fn glGenBuffers(n: i32, buffers: *mut u32);
+    fn glBindBuffer(target: u32, buffer: u32);
+    fn glBufferData(target: u32, size: isize, data: *const c_void, usage: u32);
+    fn glBufferSubData(target: u32, offset: isize, size: isize, data: *const c_void);
+    fn glDeleteBuffers(n: i32, buffers: *const u32);
+    fn glEnableVertexAttribArray(index: u32);
+    fn glVertexAttribPointer(
+        index: u32,
+        size: i32,
+        ty: u32,
+        normalized: u8,
+        stride: i32,
+        pointer: *const c_void,
+    );
+    fn glVertexAttribIPointer(
+        index: u32,
+        size: i32,
+        ty: u32,
+        stride: i32,
+        pointer: *const c_void,
+    );
+    fn glVertexAttribDivisor(index: u32, divisor: u32);
     fn glGenTextures(n: i32, textures: *mut u32);
     fn glActiveTexture(texture: u32);
     fn glBindTexture(target: u32, texture: u32);
@@ -414,8 +483,35 @@ unsafe extern "C" {
         ty: u32,
         pixels: *const c_void,
     );
+    fn glCopyTexSubImage2D(
+        target: u32,
+        level: i32,
+        xoffset: i32,
+        yoffset: i32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    );
+    fn glGenFramebuffers(n: i32, framebuffers: *mut u32);
+    fn glBindFramebuffer(target: u32, framebuffer: u32);
+    fn glFramebufferTexture2D(
+        target: u32,
+        attachment: u32,
+        textarget: u32,
+        texture: u32,
+        level: i32,
+    );
+    fn glDeleteFramebuffers(n: i32, framebuffers: *const u32);
+    fn glEnable(cap: u32);
+    fn glDisable(cap: u32);
+    fn glBlendFuncSeparate(src_rgb: u32, dst_rgb: u32, src_alpha: u32, dst_alpha: u32);
+    fn glScissor(x: i32, y: i32, width: i32, height: i32);
+    fn glClearColor(r: f32, g: f32, b: f32, a: f32);
+    fn glClear(mask: u32);
     fn glViewport(x: i32, y: i32, width: i32, height: i32);
     fn glDrawArrays(mode: u32, first: i32, count: i32);
+    fn glDrawArraysInstanced(mode: u32, first: i32, count: i32, instancecount: i32);
 }
 
 impl EglPresenter {
@@ -436,6 +532,89 @@ impl EglPresenter {
             }
             Some(sh)
         }
+    }
+
+    fn link_program(vs_src: &std::ffi::CStr, fs_src: &std::ffi::CStr) -> Option<u32> {
+        unsafe {
+            let vs: u32 = Self::compile_shader(GL_VERTEX_SHADER, vs_src)?;
+            let Some(fs) = Self::compile_shader(GL_FRAGMENT_SHADER, fs_src) else {
+                glDeleteShader(vs);
+                return None;
+            };
+            let program: u32 = glCreateProgram();
+            glAttachShader(program, vs);
+            glAttachShader(program, fs);
+            glLinkProgram(program);
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            let mut linked: i32 = 0;
+            glGetProgramiv(program, GL_LINK_STATUS, &mut linked);
+            if linked == 0 {
+                glDeleteProgram(program);
+                return None;
+            }
+            Some(program)
+        }
+    }
+
+    fn init_dummy_texture(internalformat: i32, format: u32) -> u32 {
+        unsafe {
+            let mut tex: u32 = 0;
+            glGenTextures(1, &mut tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            let white: [u8; 4] = [255, 255, 255, 255];
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                internalformat,
+                1,
+                1,
+                0,
+                format,
+                GL_UNSIGNED_BYTE,
+                white.as_ptr().cast::<c_void>(),
+            );
+            tex
+        }
+    }
+
+    fn bind_instance_attribs_at(instance_vbo: u32, base_byte_offset: usize) {
+        unsafe {
+            glBindBuffer(GL_ARRAY_BUFFER, instance_vbo);
+            for spec in gles3_ui_instance_attribs().iter() {
+                let offset_ptr: *const c_void =
+                    base_byte_offset.saturating_add(spec.get_byte_offset()) as *const c_void;
+                glEnableVertexAttribArray(spec.get_location());
+                if spec.get_is_integer() {
+                    glVertexAttribIPointer(
+                        spec.get_location(),
+                        spec.get_components(),
+                        GL_UNSIGNED_INT,
+                        spec.get_stride(),
+                        offset_ptr,
+                    );
+                } else {
+                    glVertexAttribPointer(
+                        spec.get_location(),
+                        spec.get_components(),
+                        GL_FLOAT,
+                        GL_FALSE,
+                        spec.get_stride(),
+                        offset_ptr,
+                    );
+                }
+                glVertexAttribDivisor(spec.get_location(), 1);
+            }
+        }
+    }
+
+    fn has_direct_pipeline(&self) -> bool {
+        self.direct_program != 0 && self.direct_vao != 0 && self.instance_vbo != 0
     }
 
     fn create(win: *mut ANativeWindow, surface_w: u32, surface_h: u32) -> Option<Self> {
@@ -495,34 +674,12 @@ impl EglPresenter {
             let _ = eglSwapInterval(display, 0);
             let vs_src = c"#version 300 es\nprecision highp float;\nprecision highp int;\nvoid main() {\n    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n    gl_Position = vec4(pos, 0.0, 1.0);\n}\n";
             let fs_src = c"#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nuniform highp sampler2D u_tex;\nuniform highp vec2 u_view;\nout highp vec4 frag_color;\nvoid main() {\n    ivec2 tex_size = textureSize(u_tex, 0);\n    highp vec2 view = max(u_view, vec2(1.0));\n    ivec2 view_size = ivec2(view + vec2(0.5));\n    if (tex_size == view_size) {\n        ivec2 texel = ivec2(int(gl_FragCoord.x), tex_size.y - 1 - int(gl_FragCoord.y));\n        frag_color = texelFetch(u_tex, clamp(texel, ivec2(0), tex_size - ivec2(1)), 0);\n    } else {\n        highp vec2 uv = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) / view;\n        frag_color = texture(u_tex, uv);\n    }\n}\n";
-            let Some(vs) = Self::compile_shader(GL_VERTEX_SHADER, vs_src) else {
+            let Some(program) = Self::link_program(vs_src, fs_src) else {
                 eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
                 eglDestroySurface(display, surface);
                 eglDestroyContext(display, context);
                 return None;
             };
-            let Some(fs) = Self::compile_shader(GL_FRAGMENT_SHADER, fs_src) else {
-                glDeleteShader(vs);
-                eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-                eglDestroySurface(display, surface);
-                eglDestroyContext(display, context);
-                return None;
-            };
-            let program: u32 = glCreateProgram();
-            glAttachShader(program, vs);
-            glAttachShader(program, fs);
-            glLinkProgram(program);
-            glDeleteShader(vs);
-            glDeleteShader(fs);
-            let mut linked: i32 = 0;
-            glGetProgramiv(program, GL_LINK_STATUS, &mut linked);
-            if linked == 0 {
-                glDeleteProgram(program);
-                eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-                eglDestroySurface(display, surface);
-                eglDestroyContext(display, context);
-                return None;
-            }
             let mut vao: u32 = 0;
             glGenVertexArrays(1, &mut vao);
             let mut texture: u32 = 0;
@@ -539,6 +696,87 @@ impl EglPresenter {
                 glUniform1i(loc, 0);
             }
             let view_loc: i32 = glGetUniformLocation(program, c"u_view".as_ptr());
+            let mut direct_program: u32 = 0;
+            let mut direct_vao: u32 = 0;
+            let mut quad_vbo: u32 = 0;
+            let mut instance_vbo: u32 = 0;
+            let mut direct_viewport_loc: i32 = -1;
+            let mut direct_scroll_loc: i32 = -1;
+            let mut glyph_r8_tex: u32 = 0;
+            let mut glyph_rgba8_tex: u32 = 0;
+            let mut image_tex: u32 = 0;
+            let mut external_tex: u32 = 0;
+            if let (Ok(d_vs), Ok(d_fs)) = (
+                CString::new(GLSL_ES3_UI_VERTEX_SHADER),
+                CString::new(GLSL_ES3_UI_FRAGMENT_SHADER),
+            ) && let Some(dp) = Self::link_program(&d_vs, &d_fs)
+            {
+                direct_program = dp;
+                glUseProgram(direct_program);
+                direct_viewport_loc = glGetUniformLocation(direct_program, c"u_viewport".as_ptr());
+                direct_scroll_loc = glGetUniformLocation(direct_program, c"u_scroll_offset".as_ptr());
+                let g_r8_loc: i32 = glGetUniformLocation(direct_program, c"u_glyph_r8".as_ptr());
+                if g_r8_loc >= 0 {
+                    glUniform1i(g_r8_loc, 0);
+                }
+                let g_rgba_loc: i32 = glGetUniformLocation(direct_program, c"u_glyph_rgba8".as_ptr());
+                if g_rgba_loc >= 0 {
+                    glUniform1i(g_rgba_loc, 1);
+                }
+                let img_loc: i32 = glGetUniformLocation(direct_program, c"u_image_tex".as_ptr());
+                if img_loc >= 0 {
+                    glUniform1i(img_loc, 2);
+                }
+                let ext_loc: i32 = glGetUniformLocation(direct_program, c"u_external_tex".as_ptr());
+                if ext_loc >= 0 {
+                    glUniform1i(ext_loc, 3);
+                }
+                glGenVertexArrays(1, &mut direct_vao);
+                glBindVertexArray(direct_vao);
+                glGenBuffers(1, &mut quad_vbo);
+                let corners: [f32; 12] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+                glBindBuffer(GL_ARRAY_BUFFER, quad_vbo);
+                glBufferData(
+                    GL_ARRAY_BUFFER,
+                    std::mem::size_of_val(&corners) as isize,
+                    corners.as_ptr().cast::<c_void>(),
+                    GL_STATIC_DRAW,
+                );
+                glEnableVertexAttribArray(0);
+                glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 8, std::ptr::null());
+                glVertexAttribDivisor(0, 0);
+                glGenBuffers(1, &mut instance_vbo);
+                Self::bind_instance_attribs_at(instance_vbo, 0);
+                glyph_r8_tex = Self::init_dummy_texture(GL_R8, GL_RED);
+                glyph_rgba8_tex = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
+                image_tex = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
+                external_tex = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
+            }
+            let mut blur_program: u32 = 0;
+            let mut blur_fbo: u32 = 0;
+            let mut blur_tex_a: u32 = 0;
+            let mut blur_tex_b: u32 = 0;
+            let mut blur_texel_loc: i32 = -1;
+            let mut blur_offset_loc: i32 = -1;
+            let mut blur_mode_loc: i32 = -1;
+            if let (Ok(b_vs), Ok(b_fs)) = (
+                CString::new(GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER),
+                CString::new(GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER),
+            ) && let Some(bp) = Self::link_program(&b_vs, &b_fs)
+            {
+                blur_program = bp;
+                glUseProgram(blur_program);
+                let bt_loc: i32 = glGetUniformLocation(blur_program, c"u_blur_tex".as_ptr());
+                if bt_loc >= 0 {
+                    glUniform1i(bt_loc, 0);
+                }
+                blur_texel_loc = glGetUniformLocation(blur_program, c"u_texel_size".as_ptr());
+                blur_offset_loc = glGetUniformLocation(blur_program, c"u_blur_offset".as_ptr());
+                blur_mode_loc = glGetUniformLocation(blur_program, c"u_blur_pass_mode".as_ptr());
+                glGenFramebuffers(1, &mut blur_fbo);
+                blur_tex_a = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
+                blur_tex_b = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
+            }
             let create_sync_ptr: *const c_void = eglGetProcAddress(c"eglCreateSyncKHR".as_ptr());
             let wait_sync_ptr: *const c_void = eglGetProcAddress(c"eglClientWaitSyncKHR".as_ptr());
             let destroy_sync_ptr: *const c_void = eglGetProcAddress(c"eglDestroySyncKHR".as_ptr());
@@ -554,6 +792,26 @@ impl EglPresenter {
                 texture,
                 vao,
                 view_loc,
+                direct_program,
+                direct_vao,
+                quad_vbo,
+                instance_vbo,
+                instance_vbo_cap: 0,
+                direct_viewport_loc,
+                direct_scroll_loc,
+                glyph_r8_tex,
+                glyph_rgba8_tex,
+                image_tex,
+                external_tex,
+                blur_program,
+                blur_fbo,
+                blur_tex_a,
+                blur_tex_b,
+                blur_w: 0,
+                blur_h: 0,
+                blur_texel_loc,
+                blur_offset_loc,
+                blur_mode_loc,
                 tex_w: 0,
                 tex_h: 0,
                 surface_w,
@@ -589,25 +847,15 @@ impl EglPresenter {
         }
     }
 
-    fn present(
-        &mut self,
-        pixels: &[u8],
-        fb_w: u32,
-        fb_h: u32,
-        dirty: Option<ARect>,
-    ) -> EglPresentStatus {
-        let needed: usize = (fb_w as usize).saturating_mul(fb_h as usize).saturating_mul(4);
-        if fb_w == 0 || fb_h == 0 || pixels.len() < needed {
-            return EglPresentStatus::Failed;
-        }
+    fn ensure_current_and_wait_sync(&mut self) -> Result<(), EglPresentStatus> {
         unsafe {
             if !self.context_bound {
                 if eglMakeCurrent(self.display, self.surface, self.surface, self.context) == 0 {
-                    return if eglGetError() == EGL_CONTEXT_LOST {
+                    return Err(if eglGetError() == EGL_CONTEXT_LOST {
                         EglPresentStatus::ContextLost
                     } else {
                         EglPresentStatus::Failed
-                    };
+                    });
                 }
                 self.context_bound = true;
             }
@@ -625,10 +873,276 @@ impl EglPresenter {
                 }
                 self.last_sync = EGL_NO_SYNC_KHR;
             }
+            Ok(())
+        }
+    }
+
+    fn finish_and_swap(
+        &mut self,
+        damage_rects: &[[i32; 4]],
+    ) -> (EglPresentStatus, Option<u64>) {
+        unsafe {
+            if let Some(create_fn) = self.egl_create_sync_khr {
+                self.last_sync = create_fn(self.display, EGL_SYNC_FENCE_KHR, std::ptr::null());
+            }
+            let ts_ns: i64 = monotonic_time_ns();
+            let mut reported_ts: Option<u64> = None;
+            if let Some(pres_fn) = self.egl_presentation_time_android
+                && ts_ns > 0
+            {
+                if pres_fn(self.display, self.surface, ts_ns) != 0 {
+                    reported_ts = Some(ts_ns as u64);
+                }
+            }
+            let swapped: u32 = if let Some(dmg_fn) = self.egl_swap_with_damage_khr
+                && !damage_rects.is_empty()
+            {
+                dmg_fn(
+                    self.display,
+                    self.surface,
+                    damage_rects.as_ptr().cast::<i32>(),
+                    damage_rects.len() as i32,
+                )
+            } else {
+                eglSwapBuffers(self.display, self.surface)
+            };
+            if swapped != 0 {
+                if reported_ts.is_none() && ts_ns > 0 {
+                    reported_ts = Some(ts_ns as u64);
+                }
+                (EglPresentStatus::Presented, reported_ts)
+            } else {
+                self.context_bound = false;
+                let st: EglPresentStatus = if eglGetError() == EGL_CONTEXT_LOST {
+                    EglPresentStatus::ContextLost
+                } else {
+                    EglPresentStatus::Failed
+                };
+                (st, None)
+            }
+        }
+    }
+
+    fn present_direct_gpu(
+        &mut self,
+        batch: &DirectGpuFrameBatch,
+    ) -> (EglPresentStatus, Option<u64>) {
+        if !self.has_direct_pipeline() {
+            return (EglPresentStatus::Failed, None);
+        }
+        if let Err(st) = self.ensure_current_and_wait_sync() {
+            return (st, None);
+        }
+        let vw: u32 = self.surface_w.max(batch.get_viewport_width()).max(1);
+        let vh: u32 = self.surface_h.max(batch.get_viewport_height()).max(1);
+        unsafe {
+            if let Some(glyph_atlas) = batch.glyph_r8_atlas_ref()
+                && glyph_atlas.get_width() > 0
+                && glyph_atlas.get_height() > 0
+            {
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, self.glyph_r8_tex);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                glTexImage2D(
+                    GL_TEXTURE_2D,
+                    0,
+                    GL_R8,
+                    glyph_atlas.get_width() as i32,
+                    glyph_atlas.get_height() as i32,
+                    0,
+                    GL_RED,
+                    GL_UNSIGNED_BYTE,
+                    glyph_atlas.get_pixels().as_ptr().cast::<c_void>(),
+                );
+            }
+            if let Some(img_atlas) = batch.image_rgba8_atlas_ref()
+                && img_atlas.get_width() > 0
+                && img_atlas.get_height() > 0
+            {
+                glActiveTexture(GL_TEXTURE2);
+                glBindTexture(GL_TEXTURE_2D, self.image_tex);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                glTexImage2D(
+                    GL_TEXTURE_2D,
+                    0,
+                    GL_RGBA8,
+                    img_atlas.get_width() as i32,
+                    img_atlas.get_height() as i32,
+                    0,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    img_atlas.get_pixels().as_ptr().cast::<c_void>(),
+                );
+            }
+            let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+            let byte_len: usize = prims.len().saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, vw as i32, vh as i32);
+            glDisable(GL_SCISSOR_TEST);
+            let clear: [f32; 4] = batch.get_clear_rgba();
+            glClearColor(clear[0], clear[1], clear[2], clear[3]);
+            glClear(GL_COLOR_BUFFER_BIT);
+            if byte_len > 0 {
+                glBindBuffer(GL_ARRAY_BUFFER, self.instance_vbo);
+                if byte_len > self.instance_vbo_cap {
+                    let alloc: usize = byte_len.max(4096).next_power_of_two();
+                    glBufferData(GL_ARRAY_BUFFER, alloc as isize, std::ptr::null(), GL_STREAM_DRAW);
+                    self.instance_vbo_cap = alloc;
+                }
+                glBufferSubData(
+                    GL_ARRAY_BUFFER,
+                    0,
+                    byte_len as isize,
+                    prims.as_ptr().cast::<c_void>(),
+                );
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(
+                    GL_SRC_ALPHA,
+                    GL_ONE_MINUS_SRC_ALPHA,
+                    GL_ONE,
+                    GL_ONE_MINUS_SRC_ALPHA,
+                );
+                glEnable(GL_SCISSOR_TEST);
+                glUseProgram(self.direct_program);
+                if self.direct_viewport_loc >= 0 {
+                    glUniform2f(self.direct_viewport_loc, vw as f32, vh as f32);
+                }
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, self.glyph_r8_tex);
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_2D, self.glyph_rgba8_tex);
+                glActiveTexture(GL_TEXTURE2);
+                glBindTexture(GL_TEXTURE_2D, self.image_tex);
+                glActiveTexture(GL_TEXTURE3);
+                glBindTexture(GL_TEXTURE_2D, self.external_tex);
+                glBindVertexArray(self.direct_vao);
+                for range in batch.get_draw_ranges().iter() {
+                    if range.get_instance_count() == 0 {
+                        continue;
+                    }
+                    let sc: [i32; 4] = gles3_scissor_from_top_down(
+                        vh,
+                        range.get_scissor_x(),
+                        range.get_scissor_y(),
+                        range.get_scissor_w(),
+                        range.get_scissor_h(),
+                    );
+                    glScissor(sc[0], sc[1], sc[2], sc[3]);
+                    if self.direct_scroll_loc >= 0 {
+                        glUniform2f(
+                            self.direct_scroll_loc,
+                            range.get_scroll_x(),
+                            range.get_scroll_y(),
+                        );
+                    }
+                    let base_bytes: usize =
+                        (range.get_base_instance() as usize).saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+                    Self::bind_instance_attribs_at(self.instance_vbo, base_bytes);
+                    glDrawArraysInstanced(
+                        GL_TRIANGLES,
+                        0,
+                        6,
+                        range.get_instance_count() as i32,
+                    );
+                }
+                glDisable(GL_SCISSOR_TEST);
+            }
+            if !batch.get_backdrop_blurs().is_empty() && self.blur_program != 0 && self.blur_fbo != 0 {
+                if self.blur_w != vw || self.blur_h != vh {
+                    for &bt in [self.blur_tex_a, self.blur_tex_b].iter() {
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, bt);
+                        glTexImage2D(
+                            GL_TEXTURE_2D,
+                            0,
+                            GL_RGBA8,
+                            vw as i32,
+                            vh as i32,
+                            0,
+                            GL_RGBA,
+                            GL_UNSIGNED_BYTE,
+                            std::ptr::null(),
+                        );
+                    }
+                    self.blur_w = vw;
+                    self.blur_h = vh;
+                }
+                glDisable(GL_BLEND);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, self.blur_tex_a);
+                glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, vw as i32, vh as i32);
+                glBindFramebuffer(GL_FRAMEBUFFER, self.blur_fbo);
+                glFramebufferTexture2D(
+                    GL_FRAMEBUFFER,
+                    GL_COLOR_ATTACHMENT0,
+                    GL_TEXTURE_2D,
+                    self.blur_tex_b,
+                    0,
+                );
+                glUseProgram(self.blur_program);
+                glBindVertexArray(self.vao);
+                if self.blur_texel_loc >= 0 {
+                    glUniform2f(self.blur_texel_loc, 1.0 / (vw as f32), 1.0 / (vh as f32));
+                }
+                if self.blur_offset_loc >= 0 {
+                    glUniform1f(self.blur_offset_loc, 1.5);
+                }
+                if self.blur_mode_loc >= 0 {
+                    glUniform1i(self.blur_mode_loc, 0);
+                }
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glBindTexture(GL_TEXTURE_2D, self.blur_tex_b);
+                if self.blur_mode_loc >= 0 {
+                    glUniform1i(self.blur_mode_loc, 1);
+                }
+                glEnable(GL_SCISSOR_TEST);
+                for pass in batch.get_backdrop_blurs().iter() {
+                    let b = pass.get_bounds();
+                    let sc: [i32; 4] = gles3_scissor_from_top_down(
+                        vh,
+                        b.get_x().max(0.0) as u32,
+                        b.get_y().max(0.0) as u32,
+                        b.get_width().max(1.0) as u32,
+                        b.get_height().max(1.0) as u32,
+                    );
+                    glScissor(sc[0], sc[1], sc[2], sc[3]);
+                    glDrawArrays(GL_TRIANGLES, 0, 3);
+                }
+                glDisable(GL_SCISSOR_TEST);
+            }
+            glDisable(GL_BLEND);
+        }
+        self.finish_and_swap(&[])
+    }
+
+    fn present_upload_plan(
+        &mut self,
+        pixels: &[u8],
+        fb_w: u32,
+        fb_h: u32,
+        plan: &AdaptiveUploadPlan,
+    ) -> (EglPresentStatus, Option<u64>) {
+        let needed: usize = (fb_w as usize).saturating_mul(fb_h as usize).saturating_mul(4);
+        if fb_w == 0 || fb_h == 0 || pixels.len() < needed {
+            return (EglPresentStatus::Failed, None);
+        }
+        if plan.get_strategy() == MobileUploadStrategy::None {
+            return (EglPresentStatus::Presented, None);
+        }
+        if let Err(st) = self.ensure_current_and_wait_sync() {
+            return (st, None);
+        }
+        unsafe {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glDisable(GL_BLEND);
+            glDisable(GL_SCISSOR_TEST);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, self.texture);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-            let mut damage_egl: Option<[i32; 4]> = None;
+            let mut damage_rects: Vec<[i32; 4]> = Vec::with_capacity(plan.get_rects().len());
             if self.tex_w != fb_w || self.tex_h != fb_h {
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
                 glTexImage2D(
@@ -644,34 +1158,9 @@ impl EglPresenter {
                 );
                 self.tex_w = fb_w;
                 self.tex_h = fb_h;
-            } else if let Some(r) = dirty {
-                let x0: i32 = r.left.clamp(0, fb_w as i32);
-                let y0: i32 = r.top.clamp(0, fb_h as i32);
-                let x1: i32 = r.right.clamp(x0, fb_w as i32);
-                let y1: i32 = r.bottom.clamp(y0, fb_h as i32);
-                let dw: i32 = x1 - x0;
-                let dh: i32 = y1 - y0;
-                if dw > 0 && dh > 0 {
-                    let byte_off: usize =
-                        ((y0 as usize).saturating_mul(fb_w as usize).saturating_add(x0 as usize))
-                            .saturating_mul(4);
-                    glPixelStorei(GL_UNPACK_ROW_LENGTH, fb_w as i32);
-                    glTexSubImage2D(
-                        GL_TEXTURE_2D,
-                        0,
-                        x0,
-                        y0,
-                        dw,
-                        dh,
-                        GL_RGBA,
-                        GL_UNSIGNED_BYTE,
-                        pixels.as_ptr().add(byte_off).cast::<c_void>(),
-                    );
-                    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-                    let y_bottom_up: i32 = (self.surface_h as i32).saturating_sub(y1).max(0);
-                    damage_egl = Some([x0, y_bottom_up, dw, dh]);
-                }
-            } else {
+            } else if plan.get_strategy() == MobileUploadStrategy::FullFrame
+                || plan.get_rects().is_empty()
+            {
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
                 glTexSubImage2D(
                     GL_TEXTURE_2D,
@@ -684,6 +1173,34 @@ impl EglPresenter {
                     GL_UNSIGNED_BYTE,
                     pixels.as_ptr().cast::<c_void>(),
                 );
+            } else {
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, fb_w as i32);
+                for rect in plan.get_rects().iter() {
+                    let Some(clamped) = rect.clamp_to(fb_w, fb_h) else {
+                        continue;
+                    };
+                    let rx: u32 = clamped.get_x();
+                    let ry: u32 = clamped.get_y();
+                    let rw: u32 = clamped.get_width();
+                    let rh: u32 = clamped.get_height();
+                    let byte_off: usize = ((ry as usize)
+                        .saturating_mul(fb_w as usize)
+                        .saturating_add(rx as usize))
+                    .saturating_mul(4);
+                    glTexSubImage2D(
+                        GL_TEXTURE_2D,
+                        0,
+                        rx as i32,
+                        ry as i32,
+                        rw as i32,
+                        rh as i32,
+                        GL_RGBA,
+                        GL_UNSIGNED_BYTE,
+                        pixels.as_ptr().add(byte_off).cast::<c_void>(),
+                    );
+                    damage_rects.push(gles3_scissor_from_top_down(self.surface_h, rx, ry, rw, rh));
+                }
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
             }
             glViewport(0, 0, self.surface_w as i32, self.surface_h as i32);
             glUseProgram(self.program);
@@ -692,29 +1209,7 @@ impl EglPresenter {
             }
             glBindVertexArray(self.vao);
             glDrawArrays(GL_TRIANGLES, 0, 3);
-            if let Some(create_fn) = self.egl_create_sync_khr {
-                self.last_sync = create_fn(self.display, EGL_SYNC_FENCE_KHR, std::ptr::null());
-            }
-            if let Some(pres_fn) = self.egl_presentation_time_android {
-                let ts_ns: i64 = monotonic_time_ns();
-                if ts_ns > 0 {
-                    let _: u32 = pres_fn(self.display, self.surface, ts_ns);
-                }
-            }
-            let swapped: u32 = match (self.egl_swap_with_damage_khr, damage_egl) {
-                (Some(dmg_fn), Some(rect)) => dmg_fn(self.display, self.surface, rect.as_ptr(), 1),
-                _ => eglSwapBuffers(self.display, self.surface),
-            };
-            if swapped != 0 {
-                EglPresentStatus::Presented
-            } else {
-                self.context_bound = false;
-                if eglGetError() == EGL_CONTEXT_LOST {
-                    EglPresentStatus::ContextLost
-                } else {
-                    EglPresentStatus::Failed
-                }
-            }
+            self.finish_and_swap(&damage_rects)
         }
     }
 
@@ -729,17 +1224,41 @@ impl EglPresenter {
                 }
                 let _ = eglMakeCurrent(self.display, self.surface, self.surface, self.context);
                 self.context_bound = false;
-                if self.texture != 0 {
-                    glDeleteTextures(1, &self.texture);
-                    self.texture = 0;
+                for tex in [
+                    &mut self.texture,
+                    &mut self.glyph_r8_tex,
+                    &mut self.glyph_rgba8_tex,
+                    &mut self.image_tex,
+                    &mut self.external_tex,
+                    &mut self.blur_tex_a,
+                    &mut self.blur_tex_b,
+                ] {
+                    if *tex != 0 {
+                        glDeleteTextures(1, tex);
+                        *tex = 0;
+                    }
                 }
-                if self.vao != 0 {
-                    glDeleteVertexArrays(1, &self.vao);
-                    self.vao = 0;
+                for buf in [&mut self.quad_vbo, &mut self.instance_vbo] {
+                    if *buf != 0 {
+                        glDeleteBuffers(1, buf);
+                        *buf = 0;
+                    }
                 }
-                if self.program != 0 {
-                    glDeleteProgram(self.program);
-                    self.program = 0;
+                for v in [&mut self.vao, &mut self.direct_vao] {
+                    if *v != 0 {
+                        glDeleteVertexArrays(1, v);
+                        *v = 0;
+                    }
+                }
+                if self.blur_fbo != 0 {
+                    glDeleteFramebuffers(1, &self.blur_fbo);
+                    self.blur_fbo = 0;
+                }
+                for prog in [&mut self.program, &mut self.direct_program, &mut self.blur_program] {
+                    if *prog != 0 {
+                        glDeleteProgram(*prog);
+                        *prog = 0;
+                    }
                 }
                 let _ = eglMakeCurrent(
                     self.display,
@@ -781,6 +1300,9 @@ pub struct EuvAndroidHandle {
     height: u32,
     last_step_us: u64,
     last_blit_us: u64,
+    uploaded_glyph_revision: u64,
+    present_telemetry: AndroidPresentTelemetry,
+    failover: MobileFailoverController,
 }
 
 #[repr(C)]
@@ -955,6 +1477,11 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
             safe_left.max(0.0),
         ),
     ));
+    let preferred_path: MobilePresentPath = if host_config::HOST_RENDER_MODE == RenderMode::Software {
+        MobilePresentPath::Software
+    } else {
+        MobilePresentPath::GpuDirect
+    };
     let handle = Box::new(EuvAndroidHandle {
         app,
         _state: state,
@@ -975,6 +1502,13 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
         height: 0,
         last_step_us: 0,
         last_blit_us: 0,
+        uploaded_glyph_revision: 0,
+        present_telemetry: AndroidPresentTelemetry::for_path(preferred_path, hz),
+        failover: MobileFailoverController::for_preferred(
+            preferred_path,
+            preferred_path == MobilePresentPath::GpuDirect,
+            preferred_path != MobilePresentPath::Software,
+        ),
     });
     Box::into_raw(handle) as i64
 }
@@ -1054,6 +1588,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSur
         h.native_window = std::ptr::null_mut();
         h.surface_w = 0;
         h.surface_h = 0;
+        h.failover.set_surface_valid(false);
     }
     if !surface.is_null() && phys_width > 0 && phys_height > 0 {
         let win: *mut ANativeWindow = unsafe { ANativeWindow_fromSurface(env, surface) };
@@ -1062,11 +1597,30 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSur
             let ph: u32 = phys_height.max(200) as u32;
             let s: f32 = scale.clamp(1.0, 4.5);
             let _: bool = euv::android_set_native_window_frame_rate(win as usize, h.target_refresh_hz);
-            h.egl_fallback_software = host_config::HOST_RENDER_MODE == RenderMode::Software;
-            if !h.egl_fallback_software {
+            let sw_only: bool = host_config::HOST_RENDER_MODE == RenderMode::Software;
+            h.egl_fallback_software = sw_only;
+            h.uploaded_glyph_revision = 0;
+            if !sw_only {
                 h.egl = EglPresenter::create(win, pw, ph);
             }
-            if h.egl.is_none() {
+            let direct_ok: bool = h.egl.as_ref().map(EglPresenter::has_direct_pipeline).unwrap_or(false);
+            let upload_ok: bool = h.egl.is_some();
+            if let Some(egl) = h.egl.as_ref() {
+                h.present_telemetry
+                    .set_egl_extension_present_time(egl.egl_presentation_time_android.is_some());
+                h.present_telemetry
+                    .set_egl_extension_swap_damage(egl.egl_swap_with_damage_khr.is_some());
+            }
+            let preferred_path: MobilePresentPath = if sw_only {
+                MobilePresentPath::Software
+            } else {
+                MobilePresentPath::GpuDirect
+            };
+            h.failover = MobileFailoverController::for_preferred(preferred_path, direct_ok, upload_ok);
+            h.failover.set_surface_valid(true);
+            let use_direct_gpu: bool = h.failover.get_active_path() == MobilePresentPath::GpuDirect;
+            h.app.get_mut_renderer().set_direct_gpu_present(use_direct_gpu);
+            if !upload_ok {
                 unsafe {
                     let _ = ANativeWindow_setBuffersGeometry(
                         win,
@@ -1084,18 +1638,76 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSur
     }
 }
 
+fn present_android_software_fallback(
+    h: &mut EuvAndroidHandle,
+    pixels: &[u8],
+    w: u32,
+    ht: u32,
+    plan: &AdaptiveUploadPlan,
+) -> bool {
+    if h.native_window.is_null() || w == 0 || ht == 0 {
+        return false;
+    }
+    if h.surface_w != w || h.surface_h != ht {
+        unsafe {
+            let _ = ANativeWindow_setBuffersGeometry(
+                h.native_window,
+                w as i32,
+                ht as i32,
+                WINDOW_FORMAT_RGBA_8888,
+            );
+        }
+        h.surface_w = w;
+        h.surface_h = ht;
+    }
+    let mut buf: ANativeWindowBuffer = ANativeWindowBuffer {
+        width: 0,
+        height: 0,
+        stride: 0,
+        format: 0,
+        bits: std::ptr::null_mut(),
+        reserved: [0; 6],
+    };
+    let lock_rc: i32 = unsafe {
+        ANativeWindow_lock(h.native_window, &mut buf, std::ptr::null_mut())
+    };
+    if lock_rc != 0 || buf.bits.is_null() {
+        return false;
+    }
+    if plan.get_strategy() == MobileUploadStrategy::FullFrame || plan.get_rects().is_empty() {
+        copy_rgba_rect_to_native_window(pixels, w as usize, ht as usize, &buf, None);
+    } else {
+        for r in plan.get_rects().iter() {
+            let dirty: ARect = ARect {
+                left: r.get_x() as i32,
+                top: r.get_y() as i32,
+                right: r.right() as i32,
+                bottom: r.bottom() as i32,
+            };
+            copy_rgba_rect_to_native_window(pixels, w as usize, ht as usize, &buf, Some(dirty));
+        }
+    }
+    let post_rc: i32 = unsafe { ANativeWindow_unlockAndPost(h.native_window) };
+    post_rc == 0
+}
+
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSurface(
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSurfaceWithTimestamp(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
     dt: f32,
     force_present: i32,
+    choreographer_frame_time_ns: i64,
 ) -> i32 {
     if ptr == 0 {
         return 0;
     }
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    if choreographer_frame_time_ns > 0 {
+        h.present_telemetry
+            .record_choreographer_frame(choreographer_frame_time_ns as u64, h.target_refresh_hz);
+    }
     let t_step = std::time::Instant::now();
     let step_res = {
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
@@ -1107,105 +1719,131 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
     };
     let retry_needed: bool =
         h.pending_retry_present && h.pending_retry_surface_gen == h.surface_generation;
-    let changed: bool =
-        stats.get_pixels_shaded() > 0 || h.width == 0 || force_present != 0 || retry_needed;
+    let changed: bool = stats.get_pixels_shaded() > 0
+        || stats.get_draw_commands() > 0
+        || h.width == 0
+        || force_present != 0
+        || retry_needed;
     if !changed || h.native_window.is_null() {
         h.last_blit_us = 0;
         return 0;
     }
     let t_blit = std::time::Instant::now();
     let mut submitted: bool = false;
-    if let Some(fb) = h.app.get_renderer().framebuffer() {
-        let w: u32 = fb.get_width();
-        let ht: u32 = fb.get_height();
-        h.width = w;
-        h.height = ht;
-        if w > 0 && ht > 0 {
-            let dmg = h.app.last_frame_damage();
-            let mut dirty_box: ARect = ARect {
-                left: 0,
-                top: 0,
-                right: w as i32,
-                bottom: ht as i32,
-            };
-            let use_partial: bool = force_present == 0
-                && !retry_needed
-                && !dmg.get_full_damage()
-                && dmg.resolve(w, ht).map(|r| {
-                    let rx0: i32 = (r.get_x().floor().max(0.0) as i32).clamp(0, w as i32);
-                    let ry0: i32 = (r.get_y().floor().max(0.0) as i32).clamp(0, ht as i32);
-                    let rx1: i32 = (r.right().ceil().max(0.0) as i32).clamp(rx0, w as i32);
-                    let ry1: i32 = (r.bottom().ceil().max(0.0) as i32).clamp(ry0, ht as i32);
-                    dirty_box = ARect {
-                        left: rx0,
-                        top: ry0,
-                        right: rx1,
-                        bottom: ry1,
-                    };
-                    (rx1 - rx0) > 0 && (ry1 - ry0) > 0
-                }).unwrap_or(false);
-            if !h.egl_fallback_software {
-                let mut egl_status: EglPresentStatus = EglPresentStatus::Failed;
-                if let Some(egl) = h.egl.as_mut() {
-                    egl_status = egl.present(
-                        fb.get_pixels().as_slice(),
-                        w,
-                        ht,
-                        if use_partial { Some(dirty_box) } else { None },
-                    );
-                }
-                if egl_status == EglPresentStatus::ContextLost {
-                    if let Some(mut stale) = h.egl.take() {
-                        stale.destroy();
-                    }
-                    if h.egl_recovery_attempts < EGL_MAX_CONTEXT_RECOVERIES {
-                        h.egl_recovery_attempts = h.egl_recovery_attempts.saturating_add(1);
-                        if let Some(mut rebuilt) = EglPresenter::create(h.native_window, w, ht) {
-                            egl_status = rebuilt.present(fb.get_pixels().as_slice(), w, ht, None);
-                            h.egl = Some(rebuilt);
-                        }
-                    } else {
-                        h.egl_fallback_software = true;
-                    }
-                }
-                if egl_status == EglPresentStatus::Presented {
-                    submitted = true;
-                }
+    if h.failover.get_active_path() == MobilePresentPath::GpuDirect && h.egl.is_some() {
+        let direct_batch: DirectGpuFrameBatch = {
+            let renderer = h.app.get_mut_renderer();
+            let dl_clone = renderer.get_display_list().clone();
+            let font_provider: NativeSystemFont =
+                renderer.get_font_service().get_font_provider().clone();
+            let glyph_atlas = renderer.get_mut_font_service().get_mut_glyph_atlas();
+            compile_display_list_direct_gpu_batch(
+                &dl_clone,
+                Some(glyph_atlas),
+                Some(&font_provider),
+                h.uploaded_glyph_revision,
+            )
+        };
+        h.width = direct_batch.get_viewport_width();
+        h.height = direct_batch.get_viewport_height();
+        let (egl_status, egl_ts) = if let Some(egl) = h.egl.as_mut() {
+            egl.present_direct_gpu(&direct_batch)
+        } else {
+            (EglPresentStatus::Failed, None)
+        };
+        if egl_status == EglPresentStatus::Presented {
+            if let Some(atlas) = direct_batch.glyph_r8_atlas_ref() {
+                h.uploaded_glyph_revision = atlas.get_revision();
             }
-            if !submitted {
-                if h.surface_w != w || h.surface_h != ht {
-                    unsafe {
-                        let _ = ANativeWindow_setBuffersGeometry(
-                            h.native_window,
-                            w as i32,
-                            ht as i32,
-                            WINDOW_FORMAT_RGBA_8888,
-                        );
-                    }
-                    h.surface_w = w;
-                    h.surface_h = ht;
+            let blit_us: u64 = t_blit.elapsed().as_micros() as u64;
+            h.failover.mark_frame_presented();
+            h.present_telemetry
+                .record_direct_gpu_present(&direct_batch, egl_ts, blit_us);
+            submitted = true;
+        } else {
+            let fault: MobileSurfaceFault = if egl_status == EglPresentStatus::ContextLost {
+                MobileSurfaceFault::ContextLost
+            } else {
+                MobileSurfaceFault::SubmitFailed
+            };
+            let action: MobileFailoverAction = h
+                .present_telemetry
+                .record_fault_with_failover(fault, &mut h.failover);
+            if fault == MobileSurfaceFault::ContextLost {
+                if let Some(mut stale) = h.egl.take() {
+                    stale.destroy();
                 }
-                let mut buf: ANativeWindowBuffer = ANativeWindowBuffer {
-                    width: 0,
-                    height: 0,
-                    stride: 0,
-                    format: 0,
-                    bits: std::ptr::null_mut(),
-                    reserved: [0; 6],
-                };
-                let lock_rc: i32 = unsafe {
-                    ANativeWindow_lock(h.native_window, &mut buf, std::ptr::null_mut())
-                };
-                if lock_rc == 0 && !buf.bits.is_null() {
-                    copy_rgba_rect_to_native_window(
-                        fb.get_pixels().as_slice(),
-                        w as usize,
-                        ht as usize,
-                        &buf,
-                        None,
-                    );
-                    let post_rc: i32 = unsafe { ANativeWindow_unlockAndPost(h.native_window) };
-                    submitted = post_rc == 0;
+                h.egl_fallback_software = true;
+            }
+            if matches!(action, MobileFailoverAction::KeepLastFrameAndSwitch(_)) {
+                h.app.get_mut_renderer().set_direct_gpu_present(false);
+                let _ = h
+                    .app
+                    .get_mut_renderer()
+                    .capture_reference_framebuffer(DamageRegion::full());
+            }
+        }
+    }
+    if !submitted && h.failover.get_active_path() != MobilePresentPath::GpuDirect {
+        h.app.get_mut_renderer().set_direct_gpu_present(false);
+        if h.app.get_renderer().framebuffer().is_none() {
+            let _ = h
+                .app
+                .get_mut_renderer()
+                .capture_reference_framebuffer(DamageRegion::full());
+        }
+        if let Some(fb) = h.app.get_renderer().framebuffer() {
+            let w: u32 = fb.get_width();
+            let ht: u32 = fb.get_height();
+            let pixels: Vec<u8> = fb.get_pixels().to_vec();
+            h.width = w;
+            h.height = ht;
+            if w > 0 && ht > 0 {
+                let dmg = h.app.last_frame_damage();
+                let dirty_rects: Vec<PixelDirtyRect> =
+                    damage_region_to_pixel_dirty_rects(dmg, w, ht);
+                let force_full: bool = force_present != 0 || retry_needed || dmg.get_full_damage();
+                let plan: AdaptiveUploadPlan =
+                    select_adaptive_upload_plan(w, ht, &dirty_rects, force_full);
+                if h.failover.get_active_path() == MobilePresentPath::GpuUpload
+                    && !h.egl_fallback_software
+                {
+                    let (egl_status, egl_ts) = if let Some(egl) = h.egl.as_mut() {
+                        egl.present_upload_plan(&pixels, w, ht, &plan)
+                    } else {
+                        (EglPresentStatus::Failed, None)
+                    };
+                    if egl_status == EglPresentStatus::Presented {
+                        let blit_us: u64 = t_blit.elapsed().as_micros() as u64;
+                        h.failover.mark_frame_presented();
+                        h.present_telemetry
+                            .record_gpu_upload_present(&plan, egl_ts, blit_us);
+                        submitted = true;
+                    } else {
+                        let fault: MobileSurfaceFault =
+                            if egl_status == EglPresentStatus::ContextLost {
+                                MobileSurfaceFault::ContextLost
+                            } else {
+                                MobileSurfaceFault::SubmitFailed
+                            };
+                        let _: MobileFailoverAction = h
+                            .present_telemetry
+                            .record_fault_with_failover(fault, &mut h.failover);
+                        if fault == MobileSurfaceFault::ContextLost {
+                            if let Some(mut stale) = h.egl.take() {
+                                stale.destroy();
+                            }
+                            h.egl_fallback_software = true;
+                        }
+                    }
+                }
+                if !submitted {
+                    if present_android_software_fallback(h, &pixels, w, ht, &plan) {
+                        let copy_us: u64 = t_blit.elapsed().as_micros() as u64;
+                        h.failover.mark_frame_presented();
+                        h.present_telemetry.record_software_present(&plan, copy_us);
+                        submitted = true;
+                    }
                 }
             }
         }
@@ -1219,6 +1857,26 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
         h.pending_retry_surface_gen = h.surface_generation;
         h.submit_failure_count = h.submit_failure_count.saturating_add(1);
         -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSurface(
+    env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    dt: f32,
+    force_present: i32,
+) -> i32 {
+    unsafe {
+        Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSurfaceWithTimestamp(
+            env,
+            cls,
+            ptr,
+            dt,
+            force_present,
+            0,
+        )
     }
 }
 
@@ -1287,6 +1945,100 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLas
     }
     let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
     h.last_blit_us as i64
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetCpuMirrorActive(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return 1;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    if h.present_telemetry.get_base().get_cpu_mirror_active() { 1 } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetActivePresentPath(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return MobilePresentPath::Software as i32;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    h.present_telemetry.get_base().get_active_path() as i32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetUploadStrategy(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return MobileUploadStrategy::None as i32;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    h.present_telemetry.get_base().get_upload_strategy() as i32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLastUploadBytes(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i64 {
+    if ptr == 0 {
+        return 0;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    h.present_telemetry.get_base().get_upload_bytes_last_frame() as i64
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetSubmitFailures(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i64 {
+    if ptr == 0 {
+        return 0;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    h.present_telemetry.get_base().get_submit_failures() as i64
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetPresentFailures(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i64 {
+    if ptr == 0 {
+        return 0;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    h.present_telemetry.get_base().get_present_failures() as i64
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeGetLastPresentTimestampNs(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i64 {
+    if ptr == 0 {
+        return -1;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    match h.present_telemetry.try_get_egl_presentation_time_ns() {
+        Some(ts) => ts as i64,
+        None => -1,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -2255,8 +3007,16 @@ public final class EuvNativeBridge {
     public static native void nativeResize(long handle, int physWidth, int physHeight, float scale);
     public static native void nativeSetSurface(long handle, Surface surface, int physWidth, int physHeight, float scale);
     public static native int nativeStepSurface(long handle, float dt, int forcePresent);
+    public static native int nativeStepSurfaceWithTimestamp(long handle, float dt, int forcePresent, long choreographerFrameTimeNanos);
     public static native long nativeGetLastStepUs(long handle);
     public static native long nativeGetLastBlitUs(long handle);
+    public static native int nativeGetCpuMirrorActive(long handle);
+    public static native int nativeGetActivePresentPath(long handle);
+    public static native int nativeGetUploadStrategy(long handle);
+    public static native long nativeGetLastUploadBytes(long handle);
+    public static native long nativeGetSubmitFailures(long handle);
+    public static native long nativeGetPresentFailures(long handle);
+    public static native long nativeGetLastPresentTimestampNs(long handle);
     public static native void nativeSetSafeArea(long handle, float top, float right, float bottom, float left);
     public static native void nativeTouchDown(long handle, int pointerId, float x, float y);
     public static native void nativeTouchMove(long handle, int pointerId, float x, float y);
@@ -2953,7 +3713,7 @@ public final class EuvActivity extends Activity {
                 if (!running || destroyed || activeLoopGen != gen) return;
                 boolean forceNow = pendingForcePresent;
                 pendingForcePresent = false;
-                stepAndPresentOnRenderThread(dt, forceNow);
+                stepAndPresentOnRenderThread(dt, forceNow, frameTimeNanos);
             }
         };
 
@@ -3724,9 +4484,13 @@ public final class EuvActivity extends Activity {
         }
 
         private void stepAndPresentOnRenderThread(float dt, boolean force) {
+            stepAndPresentOnRenderThread(dt, force, System.nanoTime());
+        }
+
+        private void stepAndPresentOnRenderThread(float dt, boolean force, long choreographerFrameTimeNanos) {
             if (handle == 0 || !surfaceReady) return;
             long t0 = System.nanoTime();
-            int presented = EuvNativeBridge.nativeStepSurface(handle, dt, force ? 1 : 0);
+            int presented = EuvNativeBridge.nativeStepSurfaceWithTimestamp(handle, dt, force ? 1 : 0, choreographerFrameTimeNanos);
             if (presented < 0) {
                 pendingForcePresent = true;
                 submitRetries += 1;
@@ -3755,9 +4519,17 @@ public final class EuvActivity extends Activity {
                 if (renderedFrames % 60 == 0) {
                     int bw = EuvNativeBridge.nativeGetWidth(handle);
                     int bh = EuvNativeBridge.nativeGetHeight(handle);
+                    int pathId = EuvNativeBridge.nativeGetActivePresentPath(handle);
+                    int mirror = EuvNativeBridge.nativeGetCpuMirrorActive(handle);
+                    int stratId = EuvNativeBridge.nativeGetUploadStrategy(handle);
+                    long uploadBytes = EuvNativeBridge.nativeGetLastUploadBytes(handle);
                     Log.i("euv-fps", String.format(
-                        "android rendered=%d avg=%.2fms (step=%.2fms blit=%.2fms) max=%.2fms dropped=%d retries=%d target=%.0fHz res=%dx%d",
+                        "android rendered=%d path=%d cpu_mirror=%d upload_strategy=%d upload_bytes=%d avg=%.2fms (step=%.2fms blit=%.2fms) max=%.2fms dropped=%d retries=%d target=%.0fHz res=%dx%d",
                         renderedFrames,
+                        pathId,
+                        mirror,
+                        stratId,
+                        uploadBytes,
                         accumTotalMs / 60.0,
                         accumStepMs / 60.0,
                         accumBlitMs / 60.0,
