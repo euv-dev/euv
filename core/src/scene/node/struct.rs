@@ -50,6 +50,9 @@ pub struct ThemeBaseline {
     /// Text color captured under the origin theme.
     #[get(type(copy))]
     pub(crate) text_color: Color,
+    /// Effective ancestor-composited background behind this node under the origin theme.
+    #[get(type(copy))]
+    pub(crate) origin_eff_bg: Color,
     /// Optional hover paint override captured under the origin theme.
     #[get(type(copy))]
     pub(crate) hover: Option<PaintStyle>,

@@ -187,22 +187,22 @@ impl ThemeTokens {
     const fn build_palette(scheme: DesignScheme, mode: ThemeMode) -> ThemePalette {
         let (accent_light_hex, accent_dark_hex): (u32, u32) = match scheme {
             DesignScheme::Shadcn => (0x18181B, 0xFAFAFA),
-            DesignScheme::Cupertino => (0x007AFF, 0x0A84FF),
+            DesignScheme::Cupertino => (0x0066D6, 0x0A84FF),
             DesignScheme::Material => (0x6750A4, 0xD0BCFF),
             DesignScheme::Fluent => (0x0067C0, 0x60CDFF),
-            DesignScheme::AntDesign => (0x1677FF, 0x1668DC),
-            DesignScheme::Bootstrap => (0x0D6EFD, 0x3D8BFD),
-            DesignScheme::DaisyUi => (0x570DF8, 0x661AE6),
+            DesignScheme::AntDesign => (0x1266E3, 0x3C89E8),
+            DesignScheme::Bootstrap => (0x0B5ED7, 0x3D8BFD),
+            DesignScheme::DaisyUi => (0x570DF8, 0xA78BFA),
             DesignScheme::Geist => (0x000000, 0xFFFFFF),
-            DesignScheme::HeroUi => (0x006FEE, 0x338EF7),
-            DesignScheme::Linear => (0x5E6AD2, 0x828FFF),
-            DesignScheme::Mantine => (0x228BE6, 0x339AF0),
+            DesignScheme::HeroUi => (0x0063D8, 0x338EF7),
+            DesignScheme::Linear => (0x4F5BC4, 0x828FFF),
+            DesignScheme::Mantine => (0x1971C2, 0x339AF0),
             DesignScheme::Monochrome => (0x111111, 0xF5F5F5),
             DesignScheme::Notion => (0x2F3437, 0xE8E8E8),
             DesignScheme::Park => (0x334155, 0xE2E8F0),
             DesignScheme::Radix => (0x3E63DD, 0x6E8BFF),
-            DesignScheme::Stripe => (0x635BFF, 0x7A73FF),
-            DesignScheme::Supabase => (0x3ECF8E, 0x3ECF8E),
+            DesignScheme::Stripe => (0x554CE8, 0x8A84FF),
+            DesignScheme::Supabase => (0x047857, 0x3ECF8E),
         };
         let is_dark: bool = matches!(mode, ThemeMode::Dark);
         let primary_hex: u32 = if is_dark {
@@ -211,11 +211,9 @@ impl ThemeTokens {
             accent_light_hex
         };
         let primary: Color = Color::hex(primary_hex);
-        let primary_r: u32 = (primary_hex >> 16) & 0xFF;
-        let primary_g: u32 = (primary_hex >> 8) & 0xFF;
-        let primary_b: u32 = primary_hex & 0xFF;
-        let light_primary_fg: bool = primary_r * 299 + primary_g * 587 + primary_b * 114 < 145_000;
-        let primary_foreground: Color = if light_primary_fg {
+        let primary_foreground: Color = if contrast_ratio_hex(0xFFFFFF, primary_hex)
+            >= contrast_ratio_hex(0x09090B, primary_hex)
+        {
             Color::hex(0xFFFFFF)
         } else {
             Color::hex(0x09090B)
@@ -414,7 +412,7 @@ impl ThemeTokens {
                 muted: dark_muted,
                 muted_foreground: Color::hex(0xA1A1AA),
                 accent: dark_border,
-                destructive: Color::hex(0xEF4444),
+                destructive: Color::hex(0xDC2626),
                 destructive_foreground: Color::hex(0xFAFAFA),
                 success: Color::hex(0x22C55E),
                 success_foreground: Color::hex(0x052E16),
@@ -442,11 +440,11 @@ impl ThemeTokens {
                 accent: light_muted,
                 destructive: Color::hex(0xDC2626),
                 destructive_foreground: Color::hex(0xFFFFFF),
-                success: Color::hex(0x16A34A),
+                success: Color::hex(0x15803D),
                 success_foreground: Color::hex(0xFFFFFF),
                 warning: Color::hex(0xD97706),
                 warning_foreground: Color::hex(0x09090B),
-                switch_track_off: Color::hex(0xD4D4D8),
+                switch_track_off: Color::hex(0x8E8E93),
                 switch_thumb: Color::hex(0xFFFFFF),
                 media_surface: Color::hex(0x0F172A),
                 border: light_border,

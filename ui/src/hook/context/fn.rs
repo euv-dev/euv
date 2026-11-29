@@ -627,13 +627,218 @@ pub fn remap_subtree_theme_excluding(
     remap_subtree_theme_excluding_nodes(tree, root, excluded, old_tokens, new_tokens);
 }
 
+/// Returns whether two colors have identical RGB channels (ignoring alpha).
+///
+/// # Arguments
+///
+/// - `Color` - Left color.
+/// - `Color` - Right color.
+///
+/// # Returns
+///
+/// - `bool` - `true` when red, green, and blue channels match.
+fn rgb_eq(lhs: Color, rhs: Color) -> bool {
+    lhs.get_r() == rhs.get_r() && lhs.get_g() == rhs.get_g() && lhs.get_b() == rhs.get_b()
+}
+
+/// Composites an optional node background fill over its inherited opaque ancestor background.
+///
+/// # Arguments
+///
+/// - `Option<Color>` - Node background fill, if any.
+/// - `Color` - Inherited opaque ancestor background.
+///
+/// # Returns
+///
+/// - `Color` - Resulting opaque effective background.
+fn effective_bg_over(bg: Option<Color>, parent_bg: Color) -> Color {
+    match bg {
+        Some(fill) if fill.get_a() > 0 => blend_over(fill, parent_bg),
+        _ => parent_bg,
+    }
+}
+
+/// Resolves the inherited opaque effective background behind `node` by compositing its ancestors top-down over `fallback`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree.
+/// - `NodeId` - Target node whose ancestors are walked.
+/// - `Color` - Canvas fallback color (typically active theme `background`).
+///
+/// # Returns
+///
+/// - `Color` - Effective opaque background behind `node`.
+fn ancestor_effective_bg(tree: &SceneTree, node: NodeId, fallback: Color) -> Color {
+    let mut chain: Vec<Color> = Vec::new();
+    let mut cur: Option<NodeId> = tree.get_node(node).and_then(SceneNode::parent_id);
+    while let Some(pid) = cur {
+        let Some(pnode) = tree.get_node(pid) else {
+            break;
+        };
+        if let Some(bg) = pnode.style_ref().get_paint().background_color()
+            && bg.get_a() > 0
+        {
+            chain.push(bg);
+            if bg.get_a() == 255 {
+                break;
+            }
+        }
+        cur = pnode.parent_id();
+    }
+    let mut eff: Color = fallback.with_alpha(255);
+    for bg in chain.into_iter().rev() {
+        eff = blend_over(bg, eff);
+    }
+    eff
+}
+
+/// Remaps a text color contextually against its origin ancestor background and enforces a hard WCAG contrast floor
+/// against `new_eff_bg` so invisible text (`fg ~= bg`) is impossible after any theme switch.
+///
+/// # Arguments
+///
+/// - `Color` - Original text color captured under `from`.
+/// - `Color` - Effective opaque background behind the node under `from`.
+/// - `Color` - Effective opaque background behind the node under `to`.
+/// - `ThemeTokens` - Origin theme tokens.
+/// - `ThemeTokens` - Target theme tokens.
+/// - `&ThemeRemapPairs` - Directed semantic lookup tables for `(from, to)`.
+/// - `bool` - Whether to enforce the hard WCAG contrast floor (enabled for text and input nodes).
+///
+/// # Returns
+///
+/// - `Color` - Contrast-safe remapped text color.
+fn remap_contextual_text(
+    origin_text: Color,
+    origin_eff_bg: Color,
+    new_eff_bg: Color,
+    from: ThemeTokens,
+    to: ThemeTokens,
+    pairs: &ThemeRemapPairs,
+    enforce_contrast: bool,
+) -> Color {
+    if origin_text.get_a() == 0 {
+        return origin_text;
+    }
+    let op: ThemePalette = from.get_palette();
+    let np: ThemePalette = to.get_palette();
+    let contextual: Option<Color> = if rgb_eq(origin_eff_bg, op.get_primary())
+        && rgb_eq(origin_text, op.get_primary_foreground())
+    {
+        Some(np.get_primary_foreground())
+    } else if rgb_eq(origin_eff_bg, op.get_destructive())
+        && rgb_eq(origin_text, op.get_destructive_foreground())
+    {
+        Some(np.get_destructive_foreground())
+    } else if rgb_eq(origin_eff_bg, op.get_success())
+        && rgb_eq(origin_text, op.get_success_foreground())
+    {
+        Some(np.get_success_foreground())
+    } else if rgb_eq(origin_eff_bg, op.get_warning())
+        && rgb_eq(origin_text, op.get_warning_foreground())
+    {
+        Some(np.get_warning_foreground())
+    } else if rgb_eq(origin_eff_bg, op.get_secondary())
+        && rgb_eq(origin_text, op.get_secondary_foreground())
+    {
+        Some(np.get_secondary_foreground())
+    } else if rgb_eq(origin_eff_bg, op.get_card()) && rgb_eq(origin_text, op.get_card_foreground())
+    {
+        Some(np.get_card_foreground())
+    } else if (rgb_eq(origin_eff_bg, op.get_background())
+        || rgb_eq(origin_eff_bg, op.get_muted())
+        || rgb_eq(origin_eff_bg, op.get_accent()))
+        && rgb_eq(origin_text, op.get_foreground())
+    {
+        Some(np.get_foreground())
+    } else if (rgb_eq(origin_eff_bg, op.get_background())
+        || rgb_eq(origin_eff_bg, op.get_card())
+        || rgb_eq(origin_eff_bg, op.get_muted())
+        || rgb_eq(origin_eff_bg, op.get_accent()))
+        && rgb_eq(origin_text, op.get_muted_foreground())
+    {
+        Some(np.get_muted_foreground())
+    } else {
+        None
+    };
+    let ThemeRemapPairs { text, .. } = pairs;
+    let candidate: Color = match contextual {
+        Some(matched) => matched.with_alpha(origin_text.get_a()),
+        None => remap_color_or_keep(origin_text, text),
+    };
+    if !enforce_contrast {
+        return candidate;
+    }
+    let oe: CodeThemePalette = CodeThemePalette::resolve(from.get_mode());
+    let is_muted: bool = rgb_eq(origin_text, op.get_muted_foreground())
+        || rgb_eq(origin_text, oe.get_comment())
+        || rgb_eq(origin_text, oe.get_line_number());
+    let min_ratio: f32 = if is_muted {
+        CONTRAST_MIN_MUTED
+    } else {
+        CONTRAST_MIN_TEXT
+    };
+    if contrast_ratio(candidate, new_eff_bg) >= min_ratio {
+        return candidate;
+    }
+    let safe: Color = np.readable_foreground_on(new_eff_bg);
+    if origin_text.get_a() < 255 {
+        let preserved: Color = safe.with_alpha(origin_text.get_a());
+        if contrast_ratio(preserved, new_eff_bg) >= min_ratio {
+            return preserved;
+        }
+    }
+    safe
+}
+
+/// Remaps an optional `hover_style` while ensuring any hover background remains readable beneath the container's resting text polarity.
+///
+/// # Arguments
+///
+/// - `Option<PaintStyle>` - Original hover paint style.
+/// - `&ThemeRemapPairs` - Directed lookup tables.
+/// - `ThemePalette` - Target theme palette.
+/// - `Color` - Target effective background behind the node's parent.
+/// - `Color` - Target effective resting background of this node.
+///
+/// # Returns
+///
+/// - `Option<PaintStyle>` - Contrast-safe remapped hover paint style.
+fn remap_safe_hover(
+    hover: Option<PaintStyle>,
+    pairs: &ThemeRemapPairs,
+    np: ThemePalette,
+    parent_new_bg: Color,
+    resting_new_bg: Color,
+) -> Option<PaintStyle> {
+    hover.map(|paint: PaintStyle| {
+        let mut next: PaintStyle = remap_theme_paint(paint, pairs);
+        if let Some(hover_bg) = next.background_color()
+            && hover_bg.get_a() > 0
+        {
+            let eff_hover: Color = blend_over(hover_bg, parent_new_bg);
+            let resting_fg: Color = np.readable_foreground_on(resting_new_bg);
+            if contrast_ratio(resting_fg, eff_hover) < CONTRAST_MIN_MUTED {
+                let accent_eff: Color = blend_over(np.get_accent(), parent_new_bg);
+                let safe_bg: Color = if contrast_ratio(resting_fg, accent_eff) >= CONTRAST_MIN_TEXT
+                {
+                    np.get_accent()
+                } else {
+                    resting_new_bg
+                };
+                next.set_background(Some(safe_bg));
+            }
+        }
+        next
+    })
+}
+
 /// Remaps colors, borders, radii, and shadows in-place across the scene subtree rooted at `root`, skipping every descendant root listed in `excluded`.
 ///
 /// Every node is restyled from its recorded theme-origin snapshot (single hop) rather than from the previously
-/// applied theme, so multi-hop switches never accumulate drift from palette collisions (`primary == foreground`,
-/// `card == background`, ...) and round trips restore the exact original paint. Nodes mutated externally since
-/// the last remap are rebased onto their current paint. Theme-owned nodes are skipped (their components repaint
-/// them reactively from live tokens).
+/// applied theme, carrying `(old_eff_bg, new_eff_bg)` down the tree for contextual foreground pairing and enforcing
+/// a hard WCAG contrast safety net so multi-hop switches never accumulate drift or produce invisible text.
 ///
 /// # Arguments
 ///
@@ -653,33 +858,44 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
         return;
     }
     let old_key_idx: u16 = old_tokens.key().lut_index() as u16;
+    let np: ThemePalette = new_tokens.get_palette();
     let mut pair_cache: Vec<(ThemeKey, ThemeKey, ThemeRemapPairs)> = Vec::with_capacity(4);
     let hop_pairs: ThemeRemapPairs = cached_remap_pairs(&mut pair_cache, old_tokens, new_tokens);
-    let mut stack: Vec<NodeId> = vec![root];
-    while let Some(nid) = stack.pop() {
+    let init_old_bg: Color =
+        ancestor_effective_bg(tree, root, old_tokens.get_palette().get_background());
+    let init_new_bg: Color = remap_color_or_keep(init_old_bg, &hop_pairs.surface);
+    let mut stack: Vec<(NodeId, Color, Color)> = vec![(root, init_old_bg, init_new_bg)];
+    while let Some((nid, parent_old_bg, parent_new_bg)) = stack.pop() {
         if excluded.contains(&nid) {
             continue;
         }
-        if !tree.get_node(nid).is_some_and(SceneNode::get_alive) {
-            continue;
-        }
-        stack.extend(tree.children_iter(nid));
-        let is_canvas: bool = tree
+        let Some((cur_style, cur_hover, is_canvas, is_text_like)) = tree
             .get_node(nid)
-            .is_some_and(|node: &SceneNode| matches!(node.get_kind(), NodeKind::Canvas(_)));
+            .filter(|node: &&SceneNode| node.get_alive())
+            .map(|node: &SceneNode| {
+                (
+                    node.get_style(),
+                    node.hover_paint(),
+                    matches!(node.get_kind(), NodeKind::Canvas(_)),
+                    matches!(node.get_kind(), NodeKind::Text(_) | NodeKind::Input(_)),
+                )
+            })
+        else {
+            continue;
+        };
+        let cur_paint: PaintStyle = cur_style.get_paint();
+        let cur_eff_bg: Color = effective_bg_over(cur_paint.background_color(), parent_old_bg);
         if tree.is_theme_owned(nid) {
+            let owned_new_bg: Color =
+                effective_bg_over(cur_paint.background_color(), parent_new_bg);
+            for child in tree.children_iter(nid) {
+                stack.push((child, cur_eff_bg, owned_new_bg));
+            }
             if is_canvas {
                 tree.mark_dirty(nid, DIRTY_PAINT);
             }
             continue;
         }
-        let Some((cur_style, cur_hover)) = tree
-            .get_node(nid)
-            .map(|node: &SceneNode| (node.get_style(), node.hover_paint()))
-        else {
-            continue;
-        };
-        let cur_paint: PaintStyle = cur_style.get_paint();
         let cur_text: Color = cur_style.get_text().get_color();
         let recorded: Option<(ThemeTokens, ThemeBaseline)> =
             tree.theme_baseline(nid).and_then(|base: ThemeBaseline| {
@@ -691,36 +907,62 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
                 let to_old: ThemeRemapPairs =
                     cached_remap_pairs(&mut pair_cache, origin_tok, old_tokens);
                 let expected_paint: PaintStyle = remap_theme_paint(base.get_paint(), &to_old);
-                let ThemeRemapPairs { text, .. } = to_old;
-                let expected_text: Color = remap_color_or_keep(base.get_text_color(), &text);
+                let expected_text: Color = remap_contextual_text(
+                    base.get_text_color(),
+                    base.get_origin_eff_bg(),
+                    cur_eff_bg,
+                    origin_tok,
+                    old_tokens,
+                    &to_old,
+                    is_text_like,
+                );
                 theme_paint_eq(&expected_paint, &cur_paint) && expected_text == cur_text
             });
-        let (origin_tok, origin_paint, origin_text, needs_record): (
+        let (origin_tok, origin_paint, origin_text, origin_eff_bg, origin_hover, needs_record): (
             ThemeTokens,
             PaintStyle,
             Color,
+            Color,
+            Option<PaintStyle>,
             bool,
         ) = match consistent {
-            Some((tok, base)) => (tok, base.get_paint(), base.get_text_color(), false),
-            None => (old_tokens, cur_paint, cur_text, true),
+            Some((tok, base)) => (
+                tok,
+                base.get_paint(),
+                base.get_text_color(),
+                base.get_origin_eff_bg(),
+                base.get_hover(),
+                false,
+            ),
+            None => (old_tokens, cur_paint, cur_text, cur_eff_bg, cur_hover, true),
         };
         let to_new: ThemeRemapPairs = cached_remap_pairs(&mut pair_cache, origin_tok, new_tokens);
         let next_paint: PaintStyle = remap_theme_paint(origin_paint, &to_new);
-        let ThemeRemapPairs {
-            text: to_new_text, ..
-        } = to_new;
-        let next_text: Color = remap_color_or_keep(origin_text, &to_new_text);
+        let next_eff_bg: Color = effective_bg_over(next_paint.background_color(), parent_new_bg);
+        let next_text: Color = remap_contextual_text(
+            origin_text,
+            origin_eff_bg,
+            next_eff_bg,
+            origin_tok,
+            new_tokens,
+            &to_new,
+            is_text_like,
+        );
         let next_hover: Option<PaintStyle> =
-            cur_hover.map(|hover: PaintStyle| remap_theme_paint(hover, &hop_pairs));
+            remap_safe_hover(origin_hover, &to_new, np, parent_new_bg, next_eff_bg);
+        for child in tree.children_iter(nid) {
+            stack.push((child, cur_eff_bg, next_eff_bg));
+        }
         let paint_changed: bool = !theme_paint_eq(&next_paint, &cur_paint) || next_text != cur_text;
         let hover_changed: bool = next_hover != cur_hover;
-        if needs_record && has_theme_paint(&cur_paint, cur_text) {
+        if needs_record && (has_theme_paint(&cur_paint, cur_text) || cur_hover.is_some()) {
             tree.set_theme_baseline(
                 nid,
                 Some(ThemeBaseline::new(
                     old_key_idx,
                     cur_paint,
                     cur_text,
+                    cur_eff_bg,
                     cur_hover,
                 )),
             );
