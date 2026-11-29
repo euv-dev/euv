@@ -36,6 +36,9 @@ pub struct RenderConfig {
     /// When `true` on `Hardware` mode, skips steady-state CPU RGBA readback mirroring and draws directly via GPU commands.
     #[get(type(copy))]
     pub(crate) direct_gpu_present: bool,
+    /// Rollout switch mode for `AdaptiveRenderRouter` (`RecommendOnly` default shadow mode vs `AutoSwitch`).
+    #[get(type(copy))]
+    pub(crate) adaptive_switch_mode: AdaptiveSwitchMode,
 }
 
 /// Per-frame performance and rendering telemetry snapshot.

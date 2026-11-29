@@ -179,6 +179,7 @@ pub fn emit_stress_observability_report(
             ObservabilityStatistic::P95,
             frame_p95_ms,
         )
+        .with_timing_source(OBS_TIMING_SOURCE_SUBMISSION_PROXY)
         .with_samples(primary_iters)
         .with_threshold(ObservabilityThreshold::new(
             ObservabilityThresholdRule::Max,
@@ -186,6 +187,52 @@ pub fn emit_stress_observability_report(
             OBS_UNIT_MS.to_string(),
             OBSERVABILITY_BUDGET_VERSION_V1.to_string(),
         ))
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_TARGET_INTERVAL_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_144HZ_REF,
+            ObservabilityStatistic::Value,
+            OBSERVABILITY_TARGET_144HZ_MS,
+        )
+        .with_timing_source(OBS_TIMING_SOURCE_SUBMISSION_PROXY)
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::unobservable(
+            OBS_METRIC_ACTUAL_PRESENTED_NEW_FRAMES,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::Total,
+            OBS_REASON_HEADLESS_NO_COMPOSITOR,
+        )
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::unobservable(
+            OBS_METRIC_GPU_EXEC_MS,
+            OBS_SCOPE_GPU,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::P95,
+            OBS_REASON_HEADLESS_NO_GPU_TIMESTAMPS,
+        )
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::unobservable(
+            OBS_METRIC_GPU_WAIT_MS,
+            OBS_SCOPE_GPU,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::P95,
+            OBS_REASON_HEADLESS_NO_GPU_TIMESTAMPS,
+        )
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::unobservable(
+            OBS_METRIC_INPUT_TO_PRESENT_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_STRESS_ITERS,
+            ObservabilityStatistic::P95,
+            OBS_REASON_HEADLESS_NO_INPUT_PRESENT,
+        )
         .with_evidence_refs(ev_refs.clone()),
         ObservabilityMetric::measured_common(
             &platform_ext_id(platform_key, OBS_EXT_FRAME_P99_MS),
@@ -649,6 +696,340 @@ pub fn emit_stress_observability_report(
             true,
             Some(OBS_EVIDENCE_DESC_STRESS.to_string()),
         )],
+        adaptive_router: None,
+    }
+}
+
+/// Converts a single `ObservableMetric<f64>` into an `ObservabilityMetric` without ever faking zero on `Unobservable`.
+///
+/// # Arguments
+///
+/// - `&str` - Canonical catalog metric ID.
+/// - `&str` - Coverage scope name.
+/// - `ObservabilityUnit` - Canonical unit enum.
+/// - `ObservabilityStatistic` - Summary statistic tag.
+/// - `ObservableMetric<f64>` - Truthful runtime metric wrapper.
+/// - `&str` - Timing source wire label.
+/// - `&[String]` - Linked evidence IDs.
+///
+/// # Returns
+///
+/// - `ObservabilityMetric` - Schema-compliant metric entry.
+#[must_use]
+fn map_observable_f64_metric(
+    id: &str,
+    scope: &str,
+    unit: ObservabilityUnit,
+    statistic: ObservabilityStatistic,
+    metric: ObservableMetric<f64>,
+    timing_source: &str,
+    ev_refs: &[String],
+) -> ObservabilityMetric {
+    let entry: ObservabilityMetric = match metric {
+        ObservableMetric::Measured(val) => ObservabilityMetric::measured_common(
+            id,
+            scope,
+            unit,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            statistic,
+            val,
+        )
+        .with_timing_source(timing_source),
+        ObservableMetric::Proxy(val) => ObservabilityMetric::proxy_common(
+            id,
+            scope,
+            unit,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            statistic,
+            val,
+        )
+        .with_timing_source(OBS_TIMING_SOURCE_SUBMISSION_PROXY),
+        ObservableMetric::Unobservable(reason) => ObservabilityMetric::unobservable(
+            id,
+            scope,
+            unit,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            statistic,
+            reason,
+        ),
+    };
+    entry.with_evidence_refs(ev_refs.to_vec())
+}
+
+/// Emits a schema-v1 `ObservabilityReportV1` directly from `AdaptiveFrameMetrics` preserving `Unobservable -> null` and `adaptive_router`.
+///
+/// # Arguments
+///
+/// - `&AdaptiveFrameMetrics` - Truthful per-frame adaptive observability snapshot.
+/// - `ObservabilityPlatform` - Target platform enum.
+/// - `(&str, &str, &str, &str)` - Tuple `(os, device, backend, mode)`.
+/// - `(&str, &str)` - Tuple `(commit, profile)`.
+///
+/// # Returns
+///
+/// - `ObservabilityReportV1` - Validatable observability report v1 document.
+#[must_use]
+pub fn emit_adaptive_observability_report(
+    metrics: &AdaptiveFrameMetrics,
+    platform: ObservabilityPlatform,
+    target_labels: (&str, &str, &str, &str),
+    build_labels: (&str, &str),
+) -> ObservabilityReportV1 {
+    let (os, device, backend, mode): (&str, &str, &str, &str) = target_labels;
+    let (commit, profile): (&str, &str) = build_labels;
+    let resolved_commit: String = if commit.trim().is_empty() {
+        OBSERVABILITY_DEFAULT_COMMIT.to_string()
+    } else {
+        commit.trim().to_string()
+    };
+    let resolved_profile: String = if profile.trim().is_empty() {
+        OBSERVABILITY_DEFAULT_PROFILE.to_string()
+    } else {
+        profile.trim().to_string()
+    };
+    let timing_src: &'static str = metrics.get_present_timing_source().as_str();
+    let upload_strat: &'static str = metrics.get_upload_strategy().as_str();
+    let ev_refs: Vec<String> = vec![OBS_EVIDENCE_ID_ADAPTIVE.to_string()];
+    let presented_metric: ObservabilityMetric = match metrics.get_actual_presented_new_frames() {
+        ObservableMetric::Measured(cnt) => ObservabilityMetric::measured_common(
+            OBS_METRIC_ACTUAL_PRESENTED_NEW_FRAMES,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            ObservabilityStatistic::Total,
+            cnt as f64,
+        )
+        .with_timing_source(timing_src),
+        ObservableMetric::Proxy(cnt) => ObservabilityMetric::proxy_common(
+            OBS_METRIC_ACTUAL_PRESENTED_NEW_FRAMES,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            ObservabilityStatistic::Total,
+            cnt as f64,
+        ),
+        ObservableMetric::Unobservable(reason) => ObservabilityMetric::unobservable(
+            OBS_METRIC_ACTUAL_PRESENTED_NEW_FRAMES,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            ObservabilityStatistic::Total,
+            reason,
+        ),
+    }
+    .with_evidence_refs(ev_refs.clone());
+    let gpu_measured: bool =
+        metrics.get_gpu_exec_ms().is_measured() || metrics.get_gpu_wait_ms().is_measured();
+    let gpu_scope_status: ObservabilityCoverageStatus = if gpu_measured {
+        ObservabilityCoverageStatus::Measured
+    } else {
+        ObservabilityCoverageStatus::Unsupported
+    };
+    let gpu_scope_reason: Option<String> = if gpu_measured {
+        None
+    } else {
+        Some(UNOBSERVABLE_NO_GPU_TIMING.to_string())
+    };
+    let report_metrics: Vec<ObservabilityMetric> = vec![
+        map_observable_f64_metric(
+            OBS_METRIC_DISPLAY_MODE_HZ,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Hz,
+            ObservabilityStatistic::Value,
+            metrics.get_display_mode_hz(),
+            timing_src,
+            &ev_refs,
+        ),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_FRAME_CALLBACK_COUNT,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            ObservabilityStatistic::Total,
+            metrics.get_frame_callback_count() as f64,
+        )
+        .with_timing_source(timing_src)
+        .with_evidence_refs(ev_refs.clone()),
+        map_observable_f64_metric(
+            OBS_METRIC_FRAME_CALLBACK_INTERVAL_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            ObservabilityStatistic::Value,
+            metrics.get_frame_callback_interval_ms(),
+            timing_src,
+            &ev_refs,
+        ),
+        presented_metric,
+        map_observable_f64_metric(
+            OBS_METRIC_ACTUAL_PRESENT_INTERVAL_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            ObservabilityStatistic::P50,
+            metrics.get_actual_present_interval_p50_ms(),
+            timing_src,
+            &ev_refs,
+        ),
+        map_observable_f64_metric(
+            OBS_METRIC_ACTUAL_PRESENT_INTERVAL_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            ObservabilityStatistic::P95,
+            metrics.get_actual_present_interval_p95_ms(),
+            timing_src,
+            &ev_refs,
+        ),
+        map_observable_f64_metric(
+            OBS_METRIC_ACTUAL_PRESENT_INTERVAL_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            ObservabilityStatistic::P99,
+            metrics.get_actual_present_interval_p99_ms(),
+            timing_src,
+            &ev_refs,
+        ),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_PRESENT_SUBMIT_FAILURES,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            ObservabilityStatistic::Total,
+            metrics.get_present_submit_failures() as f64,
+        )
+        .with_evidence_refs(ev_refs.clone()),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_PRESENT_FAILURES,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Count,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            ObservabilityStatistic::Total,
+            metrics.get_present_failures() as f64,
+        )
+        .with_evidence_refs(ev_refs.clone()),
+        map_observable_f64_metric(
+            OBS_METRIC_CPU_RASTER_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            ObservabilityStatistic::Value,
+            metrics.get_cpu_raster_ms(),
+            timing_src,
+            &ev_refs,
+        ),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_TEXTURE_UPLOAD_BYTES,
+            OBS_SCOPE_LAYOUT,
+            ObservabilityUnit::Bytes,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            ObservabilityStatistic::Total,
+            metrics.get_texture_upload_bytes() as f64,
+        )
+        .with_upload_strategy(upload_strat)
+        .with_evidence_refs(ev_refs.clone()),
+        map_observable_f64_metric(
+            OBS_METRIC_GPU_EXEC_MS,
+            OBS_SCOPE_GPU,
+            ObservabilityUnit::Ms,
+            ObservabilityStatistic::Value,
+            metrics.get_gpu_exec_ms(),
+            timing_src,
+            &ev_refs,
+        ),
+        map_observable_f64_metric(
+            OBS_METRIC_GPU_WAIT_MS,
+            OBS_SCOPE_GPU,
+            ObservabilityUnit::Ms,
+            ObservabilityStatistic::Value,
+            metrics.get_gpu_wait_ms(),
+            timing_src,
+            &ev_refs,
+        ),
+        map_observable_f64_metric(
+            OBS_METRIC_INPUT_TO_PRESENT_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            ObservabilityStatistic::Value,
+            metrics.get_input_to_present_latency_ms(),
+            timing_src,
+            &ev_refs,
+        ),
+        ObservabilityMetric::measured_common(
+            OBS_METRIC_TARGET_INTERVAL_MS,
+            OBS_SCOPE_FRAME,
+            ObservabilityUnit::Ms,
+            OBS_WINDOW_ADAPTIVE_FRAME,
+            ObservabilityStatistic::Value,
+            metrics.get_target_frame_interval_ms(),
+        )
+        .with_evidence_refs(ev_refs),
+    ];
+    let has_compositor_proof: bool = metrics.get_present_timing_source()
+        == PresentTimingSource::CompositorMeasured
+        && metrics.get_actual_present_interval_p95_ms().is_measured();
+    let status: ObservabilityStatus =
+        if metrics.get_present_failures() > 0 || metrics.get_present_submit_failures() > 0 {
+            ObservabilityStatus::Fail
+        } else if has_compositor_proof {
+            ObservabilityStatus::Pass
+        } else {
+            ObservabilityStatus::Inconclusive
+        };
+    ObservabilityReportV1 {
+        schema_version: OBSERVABILITY_SCHEMA_VERSION_V1.to_string(),
+        target: ObservabilityTarget::new(
+            platform,
+            os.to_string(),
+            device.to_string(),
+            backend.to_string(),
+            mode.to_string(),
+            Some(ObservabilityExecutionKind::Headless),
+        ),
+        build: ObservabilityBuild::new(
+            resolved_commit,
+            resolved_profile,
+            Some(OBS_TOOL_VERSION.to_string()),
+        ),
+        tools: vec![ObservabilityTool::new(
+            OBS_SOURCE_ADAPTIVE_ROUTER.to_string(),
+            OBS_TOOL_VERSION.to_string(),
+            OBS_SCOPE_FRAME.to_string(),
+        )],
+        workload: ObservabilityWorkload::new(
+            OBS_FIXTURE_ADAPTIVE_RUNTIME.to_string(),
+            metrics.get_frame_callback_count(),
+            OBS_CHECKPOINT_RUNTIME_SNAPSHOT.to_string(),
+            Some(0),
+            Some(0),
+        ),
+        status,
+        coverage: vec![
+            ObservabilityCoverage::new(
+                OBS_SCOPE_FRAME.to_string(),
+                true,
+                ObservabilityCoverageStatus::Measured,
+                None,
+            ),
+            ObservabilityCoverage::new(
+                OBS_SCOPE_LAYOUT.to_string(),
+                false,
+                ObservabilityCoverageStatus::Measured,
+                None,
+            ),
+            ObservabilityCoverage::new(
+                OBS_SCOPE_GPU.to_string(),
+                false,
+                gpu_scope_status,
+                gpu_scope_reason,
+            ),
+        ],
+        metrics: report_metrics,
+        findings: Vec::new(),
+        evidence: vec![ObservabilityEvidence::new(
+            OBS_EVIDENCE_ID_ADAPTIVE.to_string(),
+            OBS_EVIDENCE_ARTIFACT_ADAPTIVE.to_string(),
+            None,
+            true,
+            Some(OBS_EVIDENCE_DESC_ADAPTIVE.to_string()),
+        )],
+        adaptive_router: Some(metrics.get_adaptive_router()),
     }
 }
 
@@ -714,9 +1095,32 @@ pub fn validate_observability_report(report: &ObservabilityReportV1) -> Result<(
                     | ObservabilityCoverageStatus::NotApplicable
             )
         );
-        if (metric.get_status() != ObservabilityMetricStatus::Measured || scope_unmeasured)
-            && metric.has_any_numeric_value()
+        let numeric_status: bool = matches!(
+            metric.get_status(),
+            ObservabilityMetricStatus::Measured | ObservabilityMetricStatus::Proxy
+        );
+        if metric.get_status() == ObservabilityMetricStatus::Unobservable
+            && metric
+                .reason_value()
+                .is_none_or(|r: &str| r.trim().is_empty())
         {
+            errors.push(format!(
+                "{}: {}",
+                OBS_ERR_UNOBSERVABLE_REASON,
+                metric.get_id()
+            ));
+        }
+        if metric.get_status() == ObservabilityMetricStatus::Proxy
+            && metric.timing_source_value()
+                == Some(PresentTimingSource::CompositorMeasured.as_str())
+        {
+            errors.push(format!(
+                "{}: {}",
+                OBS_ERR_PROXY_COMPOSITOR_CONFLICT,
+                metric.get_id()
+            ));
+        }
+        if (!numeric_status || scope_unmeasured) && metric.has_any_numeric_value() {
             errors.push(format!("{}: {}", OBS_ERR_FAKE_ZERO, metric.get_id()));
         }
         for ev_ref in metric.get_evidence_refs().iter() {

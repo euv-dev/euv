@@ -90,7 +90,10 @@ use std::{net::TcpListener, thread::spawn};
 
 use {
     lombok_macros::{CustomDebug, Data, Getter, New},
-    serde::{Deserialize, Serialize},
+    serde::{
+        Deserialize, Serialize,
+        ser::{SerializeStruct, Serializer},
+    },
     serde_json::{Value, from_str, to_string, to_string_pretty},
 };
 

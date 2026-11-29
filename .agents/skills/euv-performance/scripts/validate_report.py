@@ -38,11 +38,25 @@ VALID_STATUSES = {"pass", "fail", "inconclusive", "unsupported"}
 VALID_COVERAGE_STATUSES = {"measured", "missing", "unsupported", "not_applicable"}
 VALID_METRIC_STATUSES = {
     "measured",
+    "proxy",
+    "unobservable",
     "unmeasured",
     "unsupported",
     "not_applicable",
     "permission_denied",
     "insufficient_samples",
+}
+VALID_TIMING_SOURCES = {
+    "compositor_measured",
+    "submission_proxy",
+    "unobservable",
+}
+VALID_UPLOAD_STRATEGIES = {
+    "direct_gpu",
+    "multi_rect",
+    "merged_bbox",
+    "full_frame",
+    "none",
 }
 VALID_UNITS = {
     "bytes",
@@ -102,7 +116,7 @@ REQUIRED_TOP_KEYS = {
     "findings",
     "evidence",
 }
-ALLOWED_TOP_KEYS = REQUIRED_TOP_KEYS | {"generated_at"}
+ALLOWED_TOP_KEYS = REQUIRED_TOP_KEYS | {"generated_at", "adaptive_router"}
 
 
 class ValidationError:
@@ -454,6 +468,13 @@ def validate_report_data(report: Any, catalog: dict[str, dict[str, Any]]) -> lis
         if mstatus not in VALID_METRIC_STATUSES:
             errors.append(ValidationError("STRUCT_METRIC_STATUS", f"{mpath}.status", f"Invalid metric status {mstatus!r}", platform))
 
+        timing_source = metric.get("timing_source")
+        if timing_source is not None and timing_source not in VALID_TIMING_SOURCES:
+            errors.append(ValidationError("STRUCT_TIMING_SOURCE", f"{mpath}.timing_source", f"Invalid timing_source {timing_source!r}", platform))
+        upload_strategy = metric.get("upload_strategy")
+        if upload_strategy is not None and upload_strategy not in VALID_UPLOAD_STRATEGIES:
+            errors.append(ValidationError("STRUCT_UPLOAD_STRATEGY", f"{mpath}.upload_strategy", f"Invalid upload_strategy {upload_strategy!r}", platform))
+
         numeric_fields = ("value", "baseline", "after_drain", "slope_per_cycle")
         present_numbers = {
             k: metric.get(k) for k in numeric_fields if metric.get(k) is not None
@@ -462,16 +483,35 @@ def validate_report_data(report: Any, catalog: dict[str, dict[str, Any]]) -> lis
             if not _is_number(v):
                 errors.append(ValidationError("STRUCT_NUMBER", f"{mpath}.{k}", f"Field '{k}' must be a number or null", platform))
 
-        # Fake-zero check: if scope is unmeasured/missing/unsupported/not_applicable OR metric status != measured,
+        # Fake-zero check: if scope is unmeasured/missing/unsupported/not_applicable OR metric status is not measured/proxy,
         # numeric fields MUST all be null!
         scope_unmeasured = cov_entry is not None and cov_entry.get("status") != "measured"
-        if scope_unmeasured or mstatus != "measured":
+        has_numeric_status = mstatus in ("measured", "proxy")
+        if mstatus == "proxy" and timing_source == "compositor_measured":
+            errors.append(
+                ValidationError(
+                    "SEM_PROXY_TIMING_CONFLICT",
+                    f"{mpath}.timing_source",
+                    f"Proxy metric '{mid}' cannot claim timing_source='compositor_measured'",
+                    platform,
+                )
+            )
+        if mstatus == "unobservable" and not _is_non_empty_str(metric.get("reason")):
+            errors.append(
+                ValidationError(
+                    "SEM_UNOBSERVABLE_REASON",
+                    f"{mpath}.reason",
+                    f"Unobservable metric '{mid}' must include a non-empty reason",
+                    platform,
+                )
+            )
+        if scope_unmeasured or not has_numeric_status:
             if present_numbers:
                 errors.append(
                     ValidationError(
                         "SEM_FAKE_ZERO",
                         mpath,
-                        f"Unmeasured metric '{mid}' in scope '{mscope}' must use null values, found {present_numbers}",
+                        f"Unmeasured or unobservable metric '{mid}' in scope '{mscope}' must use null values, found {present_numbers}",
                         platform,
                     )
                 )
@@ -481,7 +521,7 @@ def validate_report_data(report: Any, catalog: dict[str, dict[str, Any]]) -> lis
                     ValidationError(
                         "SEM_MEASURED_NULL",
                         mpath,
-                        f"Measured metric '{mid}' must provide at least one numeric value",
+                        f"Measured or proxy metric '{mid}' must provide at least one numeric value",
                         platform,
                     )
                 )
@@ -714,6 +754,7 @@ def run_self_test() -> int:
     expected_invalid = {
         "invalid_wrong_unit.json": "SEM_WRONG_UNIT",
         "invalid_fake_zero_unmeasured.json": "SEM_FAKE_ZERO",
+        "invalid_fake_zero_unobservable.json": "SEM_FAKE_ZERO",
         "invalid_pass_with_missing_coverage.json": "SEM_PASS_MISSING_COVERAGE",
         "invalid_broken_evidence_ref.json": "SEM_BROKEN_EVIDENCE_REF",
         "invalid_missing_required_metric.json": "SEM_MISSING_REQUIRED_METRIC",

@@ -209,6 +209,36 @@ impl Renderer {
         };
         let semantics: RenderSemanticsContract =
             RenderSemanticsContract::from_render_config(config, 1.0);
+        let host_profile: HostCapabilityProfile =
+            HostCapabilityProfile::from_platform(platform, capabilities);
+        let mut router_cfg: AdaptiveRouterConfig = AdaptiveRouterConfig::default();
+        router_cfg.set_switch_mode(config.get_adaptive_switch_mode());
+        let mut adaptive_router: AdaptiveRenderRouter =
+            AdaptiveRenderRouter::new(router_cfg, host_profile, display_refresh_hz as f64);
+        let active_candidate: RenderBackendCandidate = match active_mode {
+            RenderMode::Software => {
+                if platform == PlatformKind::Terminal {
+                    RenderBackendCandidate::Terminal
+                } else {
+                    RenderBackendCandidate::Software
+                }
+            }
+            RenderMode::Hybrid => RenderBackendCandidate::Hybrid,
+            RenderMode::Hardware | RenderMode::Auto => {
+                if config.get_direct_gpu_present() {
+                    RenderBackendCandidate::GpuDirect
+                } else {
+                    RenderBackendCandidate::GpuUpload
+                }
+            }
+        };
+        adaptive_router.set_active_candidate(active_candidate);
+        adaptive_router.set_recommended_candidate(active_candidate);
+        let initial_metrics: AdaptiveFrameMetrics = AdaptiveFrameMetrics::with_context(
+            ObservableMetric::Measured(display_refresh_hz as f64),
+            PresentTimingSource::Unobservable,
+            adaptive_router.snapshot(),
+        );
         Self {
             config,
             active_mode,
@@ -230,6 +260,8 @@ impl Renderer {
             fallback_policy: FallbackPolicyEngine::with_display_hz(display_refresh_hz, semantics),
             composite_fast_path_frames: 0,
             cpu_fallback_frames: 0,
+            adaptive_router,
+            last_adaptive_metrics: initial_metrics,
         }
     }
 
@@ -513,6 +545,50 @@ impl Renderer {
     pub fn set_display_refresh_rate_hz(&mut self, display_refresh_hz: f32) {
         self.get_mut_fallback_policy()
             .update_display_refresh_hz(display_refresh_hz);
+        if display_refresh_hz.is_finite() && display_refresh_hz > 0.0 {
+            self.get_mut_adaptive_router()
+                .set_display_mode_hz(display_refresh_hz as f64);
+        }
+    }
+
+    /// Returns a compact serializable telemetry snapshot of the active `AdaptiveRenderRouter`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveRouterSnapshot` - Current adaptive router and handoff snapshot.
+    #[must_use]
+    pub fn adaptive_router_snapshot(&self) -> AdaptiveRouterSnapshot {
+        self.get_adaptive_router().snapshot()
+    }
+
+    /// Applies an adaptive candidate selection to the active pipeline, aligning `direct_gpu_present` strictly with GPU-first selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer reference.
+    /// - `PlatformKind` - Active platform kind.
+    /// - `PlatformCapabilities` - Host hardware capabilities.
+    /// - `RenderBackendCandidate` - Candidate backend to activate.
+    pub fn apply_adaptive_candidate(
+        &mut self,
+        platform: PlatformKind,
+        capabilities: PlatformCapabilities,
+        candidate: RenderBackendCandidate,
+    ) {
+        let direct_gpu: bool = self.get_config().resolve_direct_gpu_present(candidate);
+        let mut cfg: RenderConfig = self.get_config();
+        cfg.set_direct_gpu_present(direct_gpu);
+        self.set_config(cfg);
+        self.switch_mode(platform, capabilities, candidate.to_render_mode());
+        self.set_direct_gpu_present(direct_gpu);
+        self.get_mut_adaptive_router()
+            .set_active_candidate(candidate);
+        self.get_mut_adaptive_router()
+            .set_recommended_candidate(candidate);
     }
 
     /// Captures the active visual semantics contract verifying zero quality degradation across fallback transitions.
@@ -931,6 +1007,8 @@ impl Renderer {
             fallback_policy,
             composite_fast_path_frames,
             cpu_fallback_frames,
+            adaptive_router,
+            last_adaptive_metrics,
         } = self;
         *surface_width = phys_w;
         *surface_height = phys_h;
@@ -957,6 +1035,17 @@ impl Renderer {
                 wait_in_flight: false,
             };
             *last_stats = stats;
+            let hz: f64 = adaptive_router.get_display_mode_hz();
+            let mut skipped_metrics: AdaptiveFrameMetrics = AdaptiveFrameMetrics::with_context(
+                ObservableMetric::Measured(hz),
+                PresentTimingSource::Unobservable,
+                adaptive_router.snapshot(),
+            );
+            skipped_metrics.set_present_outcome(SurfacePresentOutcome::SkippedUnchanged);
+            skipped_metrics.set_upload_strategy(UploadStrategy::None);
+            skipped_metrics.set_texture_upload_bytes(0);
+            skipped_metrics.set_cpu_mirror_active(false);
+            *last_adaptive_metrics = skipped_metrics;
             return Ok(stats);
         }
         let _: &PaintPass = paint_pass;
@@ -979,12 +1068,16 @@ impl Renderer {
         }
         let cmd_count: usize = display_list.len();
         let mut gpu_direct_draw: bool = false;
+        let cpu_mirror_active: bool;
+        let upload_strategy: UploadStrategy;
         let cpu_rgba_upload_bytes: usize;
         let mut effective_mode: RenderMode = mode;
         let mut effective_backend: GraphicsBackend = backend;
         let (batches, pixels, hash): (usize, usize, u64) = match active_backend_impl {
             ActiveRenderBackend::Software(sw) => {
                 let (b, p): (usize, usize) = sw.render(display_list, damage);
+                cpu_mirror_active = true;
+                upload_strategy = UploadStrategy::FullFrame;
                 cpu_rgba_upload_bytes = (phys_w as usize)
                     .saturating_mul(phys_h as usize)
                     .saturating_mul(4);
@@ -999,12 +1092,17 @@ impl Renderer {
             }
             ActiveRenderBackend::Hybrid(hy) => {
                 let (b, p): (usize, usize) = hy.render(display_list, damage)?;
-                cpu_rgba_upload_bytes = (phys_w as usize)
-                    .saturating_mul(phys_h as usize)
-                    .saturating_mul(4);
+                cpu_rgba_upload_bytes = hy.get_last_cpu_upload_bytes();
+                let sparse_active: bool = hy.get_last_cpu_tile_count() > 0;
+                cpu_mirror_active = sparse_active;
+                upload_strategy = if sparse_active {
+                    UploadStrategy::MultiRect
+                } else {
+                    UploadStrategy::DirectGpu
+                };
                 let h: u64 = if p == 0 && hash_reusable {
                     last_stats.get_frame_hash()
-                } else if do_pixel_hash {
+                } else if do_pixel_hash && sparse_active {
                     hy.get_mut_software().incremental_framebuffer_hash()
                 } else {
                     display_list.fast_hash()
@@ -1027,6 +1125,8 @@ impl Renderer {
                         let (sb, sp): (usize, usize) = sw.render(display_list, damage);
                         effective_mode = RenderMode::Software;
                         effective_backend = GraphicsBackend::SoftwareCpu;
+                        cpu_mirror_active = true;
+                        upload_strategy = UploadStrategy::FullFrame;
                         cpu_rgba_upload_bytes = (phys_w as usize)
                             .saturating_mul(phys_h as usize)
                             .saturating_mul(4);
@@ -1038,6 +1138,12 @@ impl Renderer {
                         (sb, sp, h)
                     } else {
                         gpu_direct_draw = !hw.get_enable_readback();
+                        cpu_mirror_active = hw.get_enable_readback();
+                        upload_strategy = if gpu_direct_draw {
+                            UploadStrategy::DirectGpu
+                        } else {
+                            UploadStrategy::FullFrame
+                        };
                         cpu_rgba_upload_bytes = hw.get_last_cpu_rgba_upload_bytes();
                         let h: u64 = if p == 0 && hash_reusable {
                             last_stats.get_frame_hash()
@@ -1056,6 +1162,8 @@ impl Renderer {
                 Err(_) => {
                     let _: FallbackAction =
                         fallback_policy.evaluate_trigger(FallbackTrigger::DeviceLost, 0);
+                    let _: AdaptiveDecision =
+                        adaptive_router.handle_fault(FaultEventKind::DeviceLost, true, 0);
                     *cpu_fallback_frames = cpu_fallback_frames.saturating_add(1);
                     let sw: &mut SoftwareRenderer = Self::ensure_fallback_software(
                         fallback_software,
@@ -1065,6 +1173,8 @@ impl Renderer {
                     let (sb, sp): (usize, usize) = sw.render(display_list, damage);
                     effective_mode = RenderMode::Software;
                     effective_backend = GraphicsBackend::SoftwareCpu;
+                    cpu_mirror_active = true;
+                    upload_strategy = UploadStrategy::FullFrame;
                     cpu_rgba_upload_bytes = (phys_w as usize)
                         .saturating_mul(phys_h as usize)
                         .saturating_mul(4);
@@ -1097,6 +1207,18 @@ impl Renderer {
             wait_in_flight: false,
         };
         *last_stats = stats;
+        let hz: f64 = adaptive_router.get_display_mode_hz();
+        let mut frame_metrics: AdaptiveFrameMetrics = AdaptiveFrameMetrics::with_context(
+            ObservableMetric::Measured(hz),
+            PresentTimingSource::SubmissionProxy,
+            adaptive_router.snapshot(),
+        );
+        frame_metrics.set_frame_callback_count(*frame_index);
+        frame_metrics.set_present_outcome(SurfacePresentOutcome::Submitted);
+        frame_metrics.set_cpu_mirror_active(cpu_mirror_active);
+        frame_metrics.set_texture_upload_bytes(cpu_rgba_upload_bytes as u64);
+        frame_metrics.set_upload_strategy(upload_strategy);
+        *last_adaptive_metrics = frame_metrics;
         Ok(stats)
     }
 

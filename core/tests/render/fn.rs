@@ -3884,3 +3884,635 @@ fn webgl2_and_glsl_es3_shaders_enforce_highp_precision() {
     assert!(WEB_GL2_BLIT_FRAG_SHADER.contains("texelFetch("));
     assert!(WEB_GL2_BLIT_FRAG_SHADER.contains("u_view"));
 }
+
+#[test]
+fn adaptive_telemetry_unobservable_serializes_null_never_fake_zero_and_144hz_ref() {
+    let target_144: f64 = AdaptiveFrameMetrics::target_frame_interval_ms_for_hz(144.0);
+    assert!((target_144 - TARGET_FRAME_INTERVAL_144HZ_MS).abs() < 1e-9);
+    assert!((target_144 - 6.944444444444445).abs() < 1e-6);
+    let mut metrics: AdaptiveFrameMetrics = AdaptiveFrameMetrics::with_context(
+        ObservableMetric::Measured(144.0),
+        PresentTimingSource::SubmissionProxy,
+        AdaptiveRouterSnapshot::default(),
+    );
+    metrics.set_frame_callback_count(144);
+    metrics.set_frame_callback_interval_ms(ObservableMetric::Proxy(6.94));
+    metrics.set_present_outcome(SurfacePresentOutcome::Submitted);
+    metrics.set_upload_strategy(UploadStrategy::DirectGpu);
+    metrics.set_cpu_mirror_active(false);
+    metrics.set_texture_upload_bytes(0);
+    assert!(metrics.get_gpu_exec_ms().is_unobservable());
+    assert!(metrics.get_gpu_wait_ms().is_unobservable());
+    assert!(metrics.get_input_to_present_latency_ms().is_unobservable());
+    assert!(metrics.get_actual_presented_new_frames().is_unobservable());
+    assert!(metrics.get_os_refresh_throttled().is_unobservable());
+    let json_text: String = metrics.to_json_pretty();
+    let parsed: Value = from_str(&json_text).unwrap();
+    assert_eq!(parsed["gpu_exec_ms"]["status"], "unobservable");
+    assert!(parsed["gpu_exec_ms"]["value"].is_null());
+    assert!(parsed["gpu_exec_ms"]["reason"].is_string());
+    assert_eq!(parsed["gpu_wait_ms"]["status"], "unobservable");
+    assert!(parsed["gpu_wait_ms"]["value"].is_null());
+    assert_eq!(
+        parsed["input_to_present_latency_ms"]["status"],
+        "unobservable"
+    );
+    assert!(parsed["input_to_present_latency_ms"]["value"].is_null());
+    assert_eq!(parsed["frame_callback_interval_ms"]["status"], "proxy");
+    assert_eq!(parsed["display_mode_hz"]["status"], "measured");
+    assert_eq!(parsed["present_timing_source"], "submission_proxy");
+    assert_eq!(parsed["upload_strategy"], "direct_gpu");
+    assert_eq!(parsed["present_outcome"], "submitted");
+    assert_eq!(
+        SurfacePresentOutcome::from(PresentOutcome::Presented),
+        SurfacePresentOutcome::Submitted
+    );
+    assert_eq!(
+        SurfacePresentOutcome::from(PresentOutcome::SkippedNoDamage),
+        SurfacePresentOutcome::SkippedUnchanged
+    );
+    assert_eq!(
+        SurfacePresentOutcome::from(PresentOutcome::PresentFailedRetry),
+        SurfacePresentOutcome::Failed
+    );
+}
+
+#[test]
+fn adaptive_router_startup_winner_cache_hit_failover_and_invalidation() {
+    let profile: HostCapabilityProfile = HostCapabilityProfile::from_platform(
+        PlatformKind::Android,
+        PlatformCapabilities::for_platform(PlatformKind::Android),
+    );
+    let mut router: AdaptiveRenderRouter =
+        AdaptiveRenderRouter::new(AdaptiveRouterConfig::default(), profile, 144.0);
+    let _: usize = router.update_environment("pixel-9", "vulkan-531.1", 144.0, "build-047");
+    let first: AdaptiveDecision = router.select_startup_candidate(SceneProfile::SmoothScroll);
+    assert_eq!(first.get_kind(), AdaptiveDecisionKind::StartupGpuDirect);
+    assert_eq!(
+        first.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    let fail_dec: AdaptiveDecision =
+        router.on_startup_candidate_failed(RenderBackendCandidate::GpuDirect, 100);
+    assert_eq!(fail_dec.get_kind(), AdaptiveDecisionKind::StartupFailover);
+    assert_ne!(
+        fail_dec.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    let key: WinnerCacheKey = router.cache_key_for(SceneProfile::SmoothScroll);
+    router.get_mut_winner_cache().record(
+        key,
+        WinnerCacheEntry::new(RenderBackendCandidate::GpuUpload, 200, 4.8, 5.6, 0.0, 7.1),
+    );
+    let cached: AdaptiveDecision = router.select_startup_candidate(SceneProfile::SmoothScroll);
+    assert_eq!(cached.get_kind(), AdaptiveDecisionKind::UseCachedWinner);
+    assert_eq!(
+        cached.get_active_candidate(),
+        RenderBackendCandidate::GpuUpload
+    );
+    assert_eq!(router.get_cache_hits(), 1);
+    let evicted_driver: usize =
+        router.update_environment("pixel-9", "vulkan-532.0", 144.0, "build-047");
+    assert_eq!(evicted_driver, 1);
+    let after_driver: AdaptiveDecision =
+        router.select_startup_candidate(SceneProfile::SmoothScroll);
+    assert_eq!(
+        after_driver.get_kind(),
+        AdaptiveDecisionKind::StartupGpuDirect
+    );
+    let key_144: WinnerCacheKey = router.cache_key_for(SceneProfile::Game3d);
+    router.get_mut_winner_cache().record(
+        key_144,
+        WinnerCacheEntry::new(RenderBackendCandidate::Software, 300, 5.0, 6.0, 0.0, 8.0),
+    );
+    let evicted_hz: usize =
+        router.update_environment("pixel-9", "vulkan-532.0", 120.0, "build-047");
+    assert_eq!(evicted_hz, 1);
+    let key_120: WinnerCacheKey = router.cache_key_for(SceneProfile::Game3d);
+    router.get_mut_winner_cache().record(
+        key_120,
+        WinnerCacheEntry::new(RenderBackendCandidate::Software, 350, 5.0, 6.0, 0.0, 8.0),
+    );
+    let evicted_build: usize =
+        router.update_environment("pixel-9", "vulkan-532.0", 120.0, "build-048");
+    assert_eq!(evicted_build, 1);
+    let single_profile: HostCapabilityProfile = HostCapabilityProfile::single_channel(
+        PlatformKind::MiniApp,
+        RenderBackendCandidate::Software,
+        GraphicsBackend::Canvas2d,
+    );
+    let mut single_router: AdaptiveRenderRouter =
+        AdaptiveRenderRouter::new(AdaptiveRouterConfig::default(), single_profile, 60.0);
+    let single_dec: AdaptiveDecision =
+        single_router.select_startup_candidate(SceneProfile::StaticUi);
+    assert_eq!(
+        single_dec.get_kind(),
+        AdaptiveDecisionKind::LockedSingleChannel
+    );
+    assert!(
+        single_router
+            .should_trigger_probe(true, 1.0, 16.67, 10_000)
+            .is_err()
+    );
+    assert_eq!(single_router.get_probe_runs(), 0);
+}
+
+#[test]
+fn adaptive_router_visual_equivalence_and_simulated_profile_gate() {
+    let mut gpu_cap: CandidateCapabilities = CandidateCapabilities::supported_equivalent(
+        RenderBackendCandidate::GpuDirect,
+        GraphicsBackend::Vulkan,
+        false,
+    );
+    let mut degraded_contract: VisualEquivalenceContract = VisualEquivalenceContract::strict();
+    degraded_contract.set_blur_identical(false);
+    gpu_cap.set_visual_contract(degraded_contract);
+    assert_eq!(
+        gpu_cap.passes_gate(&VisualEquivalenceContract::strict()),
+        Err(VisualEquivalenceFailure::BackdropBlurMismatch)
+    );
+    let mut sim_cap: CandidateCapabilities = CandidateCapabilities::supported_equivalent(
+        RenderBackendCandidate::GpuDirect,
+        GraphicsBackend::Vulkan,
+        false,
+    );
+    sim_cap.set_is_simulated_profile(true);
+    sim_cap.set_direct_gpu_verified_on_device(false);
+    assert_eq!(
+        sim_cap.passes_gate(&VisualEquivalenceContract::strict()),
+        Err(VisualEquivalenceFailure::UnverifiedSimulatedGpu)
+    );
+    let mut profile: HostCapabilityProfile = HostCapabilityProfile::from_platform(
+        PlatformKind::Android,
+        PlatformCapabilities::for_platform(PlatformKind::Android),
+    );
+    profile.get_mut_candidates()[0] = gpu_cap;
+    let mut router: AdaptiveRenderRouter =
+        AdaptiveRenderRouter::new(AdaptiveRouterConfig::default(), profile, 120.0);
+    let start: AdaptiveDecision = router.select_startup_candidate(SceneProfile::StaticUi);
+    assert_ne!(
+        start.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+}
+
+#[test]
+fn adaptive_router_runtime_bounded_queue_drop_oldest_and_headroom_gated_probing() {
+    let mut queue: BoundedTelemetryQueue = BoundedTelemetryQueue::with_capacity(4);
+    for idx in 0_u64..6_u64 {
+        let mut sample: TelemetrySample = TelemetrySample::default();
+        sample.set_frame_index(idx);
+        sample.set_present_outcome(SurfacePresentOutcome::Submitted);
+        sample.set_present_interval_ms(6.0 + (idx as f64));
+        sample.set_present_timing_source(PresentTimingSource::CompositorMeasured);
+        sample.set_missed_deadline(idx >= 3);
+        sample.set_input_latency_measured(true);
+        sample.set_input_to_present_ms(9.0 + (idx as f64));
+        sample.set_display_mode_hz(144.0);
+        let pushed_without_drop: bool = queue.push(sample);
+        if idx < 4 {
+            assert!(pushed_without_drop);
+        } else {
+            assert!(!pushed_without_drop);
+        }
+    }
+    assert_eq!(queue.get_len(), 4);
+    assert_eq!(queue.get_dropped_oldest_count(), 2);
+    let agg: AggregatedTelemetryWindow = queue.aggregate_and_drain();
+    assert_eq!(agg.get_sample_count(), 4);
+    assert_eq!(agg.get_presented_frames(), 4);
+    assert_eq!(agg.get_missed_deadline_frames(), 3);
+    assert!(agg.get_has_compositor_timing());
+    assert!(agg.get_has_input_latency());
+    assert!(agg.get_present_p95_ms() >= agg.get_present_p50_ms());
+    assert_eq!(queue.get_len(), 0);
+    let profile: HostCapabilityProfile = HostCapabilityProfile::from_platform(
+        PlatformKind::MacOs,
+        PlatformCapabilities::for_platform(PlatformKind::MacOs),
+    );
+    let mut router: AdaptiveRenderRouter =
+        AdaptiveRenderRouter::new(AdaptiveRouterConfig::default(), profile, 144.0);
+    assert!(
+        router
+            .should_trigger_probe(true, 1.0, TARGET_FRAME_INTERVAL_144HZ_MS, 1000)
+            .is_err()
+    );
+    for idx in 0_u64..6_u64 {
+        let mut sample: TelemetrySample = TelemetrySample::default();
+        sample.set_frame_index(idx);
+        sample.set_present_outcome(SurfacePresentOutcome::Submitted);
+        sample.set_missed_deadline(true);
+        sample.set_display_mode_hz(144.0);
+        let _: bool = router.record_runtime_sample(sample);
+    }
+    assert!(!router.has_probe_headroom(false, 6.5, TARGET_FRAME_INTERVAL_144HZ_MS));
+    assert!(
+        router
+            .should_trigger_probe(false, 6.5, TARGET_FRAME_INTERVAL_144HZ_MS, 2000)
+            .is_err()
+    );
+    assert_eq!(router.get_probe_skips_no_headroom(), 1);
+    assert_eq!(router.get_probe_runs(), 0);
+    assert!(router.has_probe_headroom(false, 4.0, TARGET_FRAME_INTERVAL_144HZ_MS));
+    let probe_ok: Result<ProbeTriggerReason, &'static str> =
+        router.should_trigger_probe(false, 4.0, TARGET_FRAME_INTERVAL_144HZ_MS, 2100);
+    assert_eq!(probe_ok, Ok(ProbeTriggerReason::SustainedDeadlineMiss));
+    assert_eq!(router.get_probe_runs(), 1);
+}
+
+#[test]
+fn adaptive_router_selection_recommend_only_vs_auto_switch_hybrid_gate_and_dwell() {
+    let profile: HostCapabilityProfile = HostCapabilityProfile::from_platform(
+        PlatformKind::Windows,
+        PlatformCapabilities::for_platform(PlatformKind::Windows),
+    );
+    let mut shadow_router: AdaptiveRenderRouter =
+        AdaptiveRenderRouter::new(AdaptiveRouterConfig::default(), profile.clone(), 144.0);
+    let _: AdaptiveDecision = shadow_router.select_startup_candidate(SceneProfile::RouteTransition);
+    assert_eq!(
+        shadow_router.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    let cur_score: CandidateScore = CandidateScore::from_metrics(
+        RenderBackendCandidate::GpuDirect,
+        SceneProfile::RouteTransition,
+        hz_to_millihz(144.0),
+        (0.20, 10.5, 12.0, 14.0),
+        60,
+    );
+    let wrong_scene: CandidateScore = CandidateScore::from_metrics(
+        RenderBackendCandidate::Software,
+        SceneProfile::StaticUi,
+        hz_to_millihz(144.0),
+        (0.0, 3.0, 4.0, 5.0),
+        60,
+    );
+    assert_eq!(
+        shadow_router
+            .evaluate_candidates(cur_score, wrong_scene, 1000)
+            .get_kind(),
+        AdaptiveDecisionKind::KeepCurrent
+    );
+    let bad_hybrid: CandidateScore = CandidateScore::from_metrics(
+        RenderBackendCandidate::Hybrid,
+        SceneProfile::RouteTransition,
+        hz_to_millihz(144.0),
+        (0.0, 3.0, 4.0, 5.0),
+        60,
+    )
+    .with_hybrid_net_gain_ms(0.0);
+    assert_eq!(
+        shadow_router
+            .evaluate_candidates(cur_score, bad_hybrid, 1100)
+            .get_kind(),
+        AdaptiveDecisionKind::KeepCurrent
+    );
+    let better_sw: CandidateScore = CandidateScore::from_metrics(
+        RenderBackendCandidate::Software,
+        SceneProfile::RouteTransition,
+        hz_to_millihz(144.0),
+        (0.0, 3.5, 4.2, 5.0),
+        60,
+    );
+    assert_eq!(
+        shadow_router
+            .evaluate_candidates(cur_score, better_sw, 1200)
+            .get_kind(),
+        AdaptiveDecisionKind::KeepCurrent
+    );
+    assert_eq!(
+        shadow_router
+            .evaluate_candidates(cur_score, better_sw, 1300)
+            .get_kind(),
+        AdaptiveDecisionKind::KeepCurrent
+    );
+    let rec_dec: AdaptiveDecision = shadow_router.evaluate_candidates(cur_score, better_sw, 1400);
+    assert_eq!(rec_dec.get_kind(), AdaptiveDecisionKind::RecommendSwitch);
+    assert!(!rec_dec.get_applied());
+    assert_eq!(
+        shadow_router.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    assert_eq!(
+        rec_dec.get_recommended_candidate(),
+        RenderBackendCandidate::Software
+    );
+    assert_eq!(shadow_router.get_recommendations_logged(), 1);
+    let mut live_cfg: AdaptiveRouterConfig = AdaptiveRouterConfig::default();
+    live_cfg.set_switch_mode(AdaptiveSwitchMode::AutoSwitch);
+    let mut live_router: AdaptiveRenderRouter = AdaptiveRenderRouter::new(live_cfg, profile, 144.0);
+    let _: AdaptiveDecision = live_router.select_startup_candidate(SceneProfile::RouteTransition);
+    let _: AdaptiveDecision = live_router.evaluate_candidates(cur_score, better_sw, 1000);
+    let _: AdaptiveDecision = live_router.evaluate_candidates(cur_score, better_sw, 1100);
+    let go_dec: AdaptiveDecision = live_router.evaluate_candidates(cur_score, better_sw, 1200);
+    assert_eq!(go_dec.get_kind(), AdaptiveDecisionKind::BeginHandoff);
+    assert!(go_dec.get_applied());
+    live_router.set_last_switch_ms(1200);
+    live_router.set_has_switched_once(true);
+    live_router.set_cooldown_until_ms(4200);
+    let dwell_blocked: AdaptiveDecision =
+        live_router.evaluate_candidates(cur_score, better_sw, 2000);
+    assert_eq!(dwell_blocked.get_kind(), AdaptiveDecisionKind::KeepCurrent);
+    assert!(!dwell_blocked.get_applied());
+}
+
+#[test]
+fn handoff_coordinator_frame_boundary_commit_aborts_deferred_release_and_state_invariance() {
+    let profile: HostCapabilityProfile = HostCapabilityProfile::from_platform(
+        PlatformKind::MacOs,
+        PlatformCapabilities::for_platform(PlatformKind::MacOs),
+    );
+    let mut cfg: AdaptiveRouterConfig = AdaptiveRouterConfig::default();
+    cfg.set_switch_mode(AdaptiveSwitchMode::AutoSwitch);
+    let mut router: AdaptiveRenderRouter = AdaptiveRenderRouter::new(cfg, profile, 144.0);
+    let _: AdaptiveDecision = router.select_startup_candidate(SceneProfile::SmoothScroll);
+    let state_before: RuntimeStateSnapshot =
+        RuntimeStateSnapshot::new(0.0, 420.5, 99, 17, 5, 12_345_678, 144.0);
+    router
+        .begin_seamless_handoff(
+            RenderBackendCandidate::Software,
+            (1920, 1080, 2.0, 42),
+            1000,
+            state_before,
+        )
+        .unwrap();
+    assert_eq!(router.get_handoff().get_stage(), HandoffStage::WarmingUp);
+    assert!(router.get_handoff().get_old_resources_retained());
+    assert_eq!(
+        router.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    assert_eq!(
+        router.get_mut_handoff().step_warmup(1.0, true, 1007),
+        Ok(HandoffStage::WarmingUp)
+    );
+    assert_eq!(
+        router.get_mut_handoff().step_warmup(1.0, true, 1014),
+        Ok(HandoffStage::WarmingUp)
+    );
+    assert_eq!(
+        router.get_mut_handoff().step_warmup(1.0, true, 1021),
+        Ok(HandoffStage::ReadyForBoundary)
+    );
+    let stale_frame: HandoffFrameDescriptor =
+        HandoffFrameDescriptor::new(1920, 1080, 2.0, 41, 3.2, 6.94, true);
+    let sw_score: CandidateScore = CandidateScore::from_metrics(
+        RenderBackendCandidate::Software,
+        SceneProfile::SmoothScroll,
+        hz_to_millihz(144.0),
+        (0.0, 3.2, 4.0, 5.0),
+        30,
+    );
+    let stale_dec: AdaptiveDecision =
+        router.commit_handoff_at_boundary(stale_frame, (1920, 1080, 2.0, 42), 10, 1028, sw_score);
+    assert_eq!(stale_dec.get_kind(), AdaptiveDecisionKind::AbortHandoff);
+    assert_eq!(
+        router.get_handoff().last_abort_reason_value(),
+        Some(HandoffAbortReason::StaleSceneVersion)
+    );
+    assert_eq!(
+        router.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    assert_eq!(router.get_handoff().get_abort_count(), 1);
+    router
+        .begin_seamless_handoff(
+            RenderBackendCandidate::Software,
+            (1920, 1080, 2.0, 43),
+            2000,
+            state_before,
+        )
+        .unwrap();
+    assert_eq!(
+        router.get_mut_handoff().step_warmup(1.0, true, 2600),
+        Err(HandoffAbortReason::TimedOut)
+    );
+    assert_eq!(router.get_handoff().get_abort_count(), 2);
+    router
+        .begin_seamless_handoff(
+            RenderBackendCandidate::Software,
+            (1920, 1080, 2.0, 44),
+            3000,
+            state_before,
+        )
+        .unwrap();
+    for step_idx in 0_u64..3_u64 {
+        let _: Result<HandoffStage, HandoffAbortReason> =
+            router
+                .get_mut_handoff()
+                .step_warmup(0.9, true, 3007 + step_idx * 7);
+    }
+    let valid_frame: HandoffFrameDescriptor =
+        HandoffFrameDescriptor::new(1920, 1080, 2.0, 44, 3.1, 6.94, true);
+    let commit_dec: AdaptiveDecision =
+        router.commit_handoff_at_boundary(valid_frame, (1920, 1080, 2.0, 44), 55, 3030, sw_score);
+    assert_eq!(commit_dec.get_kind(), AdaptiveDecisionKind::CommitHandoff);
+    assert_eq!(
+        router.get_active_candidate(),
+        RenderBackendCandidate::Software
+    );
+    assert_eq!(
+        router.get_handoff().get_stage(),
+        HandoffStage::AwaitingPresentConfirmation
+    );
+    assert!(router.get_handoff().get_old_resources_retained());
+    assert!(
+        !router
+            .get_mut_handoff()
+            .confirm_post_handoff_present(true, 54)
+    );
+    assert!(router.get_handoff().get_old_resources_retained());
+    assert!(
+        router
+            .get_mut_handoff()
+            .confirm_post_handoff_present(true, 55)
+    );
+    assert!(!router.get_handoff().get_old_resources_retained());
+    assert_eq!(router.get_handoff().get_stage(), HandoffStage::Committed);
+    assert_eq!(router.get_handoff().get_seamless_success_count(), 1);
+    let state_after: RuntimeStateSnapshot =
+        RuntimeStateSnapshot::new(0.0, 420.5, 99, 17, 5, 12_345_678, 144.0);
+    assert!(
+        router
+            .get_handoff()
+            .get_preserved_state()
+            .is_preserved_by(&state_after)
+    );
+    let lowered_hz: RuntimeStateSnapshot =
+        RuntimeStateSnapshot::new(0.0, 420.5, 99, 17, 5, 12_345_678, 60.0);
+    assert!(
+        !router
+            .get_handoff()
+            .get_preserved_state()
+            .is_preserved_by(&lowered_hz)
+    );
+}
+
+#[test]
+fn adaptive_router_fault_handling_device_loss_no_blank_and_excluded_from_seamless() {
+    let profile: HostCapabilityProfile = HostCapabilityProfile::from_platform(
+        PlatformKind::Android,
+        PlatformCapabilities::for_platform(PlatformKind::Android),
+    );
+    let mut router: AdaptiveRenderRouter =
+        AdaptiveRenderRouter::new(AdaptiveRouterConfig::default(), profile, 120.0);
+    let _: AdaptiveDecision = router.select_startup_candidate(SceneProfile::Game2d);
+    assert_eq!(
+        router.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    let lost_dec: AdaptiveDecision = router.handle_fault(FaultEventKind::DeviceLost, true, 500);
+    assert_eq!(lost_dec.get_kind(), AdaptiveDecisionKind::FaultFailover);
+    assert!(lost_dec.get_applied());
+    assert!(lost_dec.get_preserve_last_valid_frame());
+    assert_eq!(lost_dec.fault_tag_value(), Some(FaultEventKind::DeviceLost));
+    assert_ne!(
+        router.get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    assert_eq!(router.get_fault_failover_count(), 1);
+    assert_eq!(router.get_handoff().get_seamless_success_count(), 0);
+    let surf_dec: AdaptiveDecision =
+        router.handle_fault(FaultEventKind::SurfaceDestroyed, false, 600);
+    assert!(!surf_dec.get_preserve_last_valid_frame());
+    assert_eq!(
+        surf_dec.fault_tag_value(),
+        Some(FaultEventKind::SurfaceDestroyed)
+    );
+    let drv_dec: AdaptiveDecision = router.handle_fault(FaultEventKind::DriverSuspended, true, 700);
+    assert_eq!(
+        drv_dec.fault_tag_value(),
+        Some(FaultEventKind::DriverSuspended)
+    );
+    let therm_dec: AdaptiveDecision =
+        router.handle_fault(FaultEventKind::ThermalThrottled, true, 800);
+    assert_eq!(
+        therm_dec.fault_tag_value(),
+        Some(FaultEventKind::ThermalThrottled)
+    );
+    assert_eq!(router.get_tagged_fault_events().len(), 4);
+    assert_eq!(router.get_handoff().get_seamless_success_count(), 0);
+}
+
+#[test]
+fn hybrid_renderer_sparse_effect_partition_zero_full_frame_cpu_and_net_gain() {
+    let mut dl_gpu_only: DisplayList = DisplayList::default();
+    dl_gpu_only.reset(Size::new(400.0, 300.0), 1.0);
+    dl_gpu_only.push(DrawCommand::Clear(COLOR_WHITE));
+    dl_gpu_only.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(20.0, 20.0, 160.0, 80.0),
+        color: Color::hex(0x2563EB),
+        radius: CornerRadius::all(8.0),
+        border: Border::default(),
+    });
+    let mut hybrid: HybridRenderer =
+        HybridRenderer::with_backend(GraphicsBackend::Metal, 400, 300, RenderConfig::hybrid());
+    let (batches_a, pixels_a): (usize, usize) =
+        hybrid.render(&dl_gpu_only, DamageRegion::full()).unwrap();
+    assert!(batches_a >= 1);
+    assert!(pixels_a > 0);
+    assert_eq!(hybrid.get_last_cpu_tile_count(), 0);
+    assert_eq!(hybrid.get_last_cpu_upload_bytes(), 0);
+    assert_eq!(hybrid.get_last_cpu_rasterized_pixels(), 0);
+    assert!(hybrid.get_last_cpu_effect_regions().is_empty());
+    let zero_gain: HybridNetGainEstimate = hybrid.evaluate_last_frame_net_gain(3.0, 6.0, 0.0, 3.0);
+    assert!(!zero_gain.get_should_use_hybrid());
+    assert!(zero_gain.get_net_gain_ms() <= 0.0);
+    assert_eq!(
+        zero_gain.get_recommended_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    let mut dl_sparse: DisplayList = DisplayList::default();
+    dl_sparse.reset(Size::new(400.0, 300.0), 1.0);
+    dl_sparse.push(DrawCommand::Clear(COLOR_WHITE));
+    dl_sparse.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(10.0, 10.0, 380.0, 280.0),
+        color: Color::hex(0xF8FAFC),
+        radius: CornerRadius::all(6.0),
+        border: Border::default(),
+    });
+    dl_sparse.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(40.0, 40.0, 80.0, 40.0),
+        radius: CornerRadius::all(8.0),
+        blur_radius: 6.0,
+    });
+    let (_, _): (usize, usize) = hybrid.render(&dl_sparse, DamageRegion::full()).unwrap();
+    assert_eq!(hybrid.get_last_cpu_effect_regions().len(), 1);
+    assert!(hybrid.get_last_cpu_tile_count() >= 1);
+    let full_frame_bytes: usize = 400 * 300 * 4;
+    assert!(hybrid.get_last_cpu_upload_bytes() > 0);
+    assert!(hybrid.get_last_cpu_upload_bytes() < full_frame_bytes / 10);
+    let sparse_gain: HybridNetGainEstimate =
+        hybrid.evaluate_last_frame_net_gain(8.0, 7.5, 1.5, 2.0);
+    assert!(sparse_gain.get_should_use_hybrid());
+    assert!(sparse_gain.get_net_gain_ms() > 0.0);
+    assert_eq!(
+        sparse_gain.get_recommended_candidate(),
+        RenderBackendCandidate::Hybrid
+    );
+    let broad_regions: Vec<Rect> = vec![Rect::new(0.0, 0.0, 380.0, 280.0)];
+    let broad_gain: HybridNetGainEstimate =
+        estimate_hybrid_net_gain(400, 300, &broad_regions, 8.0, 5.0, 4.0, 2.0);
+    assert!(!broad_gain.get_should_use_hybrid());
+    assert!(broad_gain.get_net_gain_ms() < 0.0);
+    assert_eq!(
+        broad_gain.get_recommended_candidate(),
+        RenderBackendCandidate::Software
+    );
+}
+
+#[test]
+fn renderer_adaptive_config_alignment_and_truthful_frame_metrics() {
+    let shadow_cfg: RenderConfig = RenderConfig::adaptive();
+    assert_eq!(shadow_cfg.get_mode(), RenderMode::Auto);
+    assert!(shadow_cfg.get_direct_gpu_present());
+    assert_eq!(
+        shadow_cfg.get_adaptive_switch_mode(),
+        AdaptiveSwitchMode::RecommendOnly
+    );
+    assert!(shadow_cfg.resolve_direct_gpu_present(RenderBackendCandidate::GpuDirect));
+    assert!(!shadow_cfg.resolve_direct_gpu_present(RenderBackendCandidate::GpuUpload));
+    assert!(!shadow_cfg.resolve_direct_gpu_present(RenderBackendCandidate::Software));
+    let auto_cfg: RenderConfig = RenderConfig::adaptive_auto_switch();
+    assert_eq!(
+        auto_cfg.get_adaptive_switch_mode(),
+        AdaptiveSwitchMode::AutoSwitch
+    );
+    let caps: PlatformCapabilities = PlatformCapabilities::for_platform(PlatformKind::MacOs);
+    let mut renderer: Renderer =
+        Renderer::with_display_hz(PlatformKind::MacOs, caps, 320, 200, shadow_cfg, 144.0);
+    assert_eq!(
+        renderer.adaptive_router_snapshot().get_active_candidate(),
+        RenderBackendCandidate::GpuDirect
+    );
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let box_node: NodeId = tree.create_view(
+        Style::default()
+            .width(Length::Px(120.0))
+            .height(Length::Px(60.0))
+            .background(Color::hex(0x2563EB)),
+    );
+    tree.append_child(root, box_node);
+    let mut layout: LayoutEngine = LayoutEngine::default();
+    let lstats: LayoutStats = layout.compute(&mut tree, Size::new(320.0, 200.0));
+    let _: FrameStats = renderer
+        .render_frame(
+            &tree,
+            Size::new(320.0, 200.0),
+            1.0,
+            COLOR_WHITE,
+            lstats,
+            DamageRegion::full(),
+        )
+        .unwrap();
+    let metrics: AdaptiveFrameMetrics = renderer.get_last_adaptive_metrics();
+    assert!(!metrics.get_cpu_mirror_active());
+    assert_eq!(metrics.get_upload_strategy(), UploadStrategy::DirectGpu);
+    assert_eq!(metrics.get_texture_upload_bytes(), 0);
+    assert!((metrics.get_target_frame_interval_ms() - TARGET_FRAME_INTERVAL_144HZ_MS).abs() < 1e-6);
+    assert!(metrics.get_gpu_exec_ms().is_unobservable());
+    renderer.apply_adaptive_candidate(PlatformKind::MacOs, caps, RenderBackendCandidate::Software);
+    assert_eq!(renderer.get_active_mode(), RenderMode::Software);
+    assert!(!renderer.get_config().get_direct_gpu_present());
+}

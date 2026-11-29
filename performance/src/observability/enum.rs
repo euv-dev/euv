@@ -80,8 +80,12 @@ pub enum ObservabilityCoverageStatus {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ObservabilityMetricStatus {
-    /// Metric was validly measured.
+    /// Metric was validly measured from a direct hardware, compositor, or instrumented source.
     Measured,
+    /// Metric was measured via a proxy source (such as frame callbacks or submission timestamps) rather than compositor proof.
+    Proxy,
+    /// Metric is explicitly unobservable on this host/backend and MUST serialize numeric slots as `null`.
+    Unobservable,
     /// Metric was not measured (numeric fields must be null).
     Unmeasured,
     /// Metric is unsupported on this host.

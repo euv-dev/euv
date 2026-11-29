@@ -1683,7 +1683,7 @@ pub fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatrixEntry
     );
     let latency: LatencyDistribution = accum.finish();
     let detail: String = format!(
-        "800x450 GpuDirectComposite jitter={:.1}us miss240={:.2}% miss360={:.2}% miss480={:.2}% fps={:.0} cpu_rgba_bytes={cpu_upload_bytes_total} gpu_direct={gpu_direct_frames}/{count} allocs={:.1}/f bytes={:.0}B/f",
+        "800x450 GpuDirectComposite [headless_simulation/submission_proxy] jitter={:.1}us miss240={:.2}% miss360={:.2}% miss480={:.2}% fps={:.0} cpu_rgba_bytes={cpu_upload_bytes_total} gpu_direct={gpu_direct_frames}/{count} allocs={:.1}/f bytes={:.0}B/f",
         latency.get_jitter_us(),
         latency.get_missed_240hz_pct(),
         latency.get_missed_360hz_pct(),

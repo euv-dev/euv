@@ -321,3 +321,96 @@ fn observability_report_v1_emits_validates_in_process_and_passes_python_schema_v
         String::from_utf8_lossy(&val_out.stderr)
     );
 }
+
+#[test]
+fn adaptive_observability_report_validates_unobservable_null_144hz_ref_and_python_validator() {
+    assert!((BUDGET_144HZ_MS - TARGET_FRAME_INTERVAL_144HZ_MS).abs() < 1e-9);
+    let mut metrics: AdaptiveFrameMetrics = AdaptiveFrameMetrics::with_context(
+        ObservableMetric::Measured(144.0),
+        PresentTimingSource::SubmissionProxy,
+        AdaptiveRouterSnapshot::default(),
+    );
+    metrics.set_frame_callback_count(144);
+    metrics.set_frame_callback_interval_ms(ObservableMetric::Proxy(6.94));
+    metrics.set_actual_present_interval_p95_ms(ObservableMetric::Proxy(6.85));
+    metrics.set_present_outcome(SurfacePresentOutcome::Submitted);
+    metrics.set_upload_strategy(UploadStrategy::DirectGpu);
+    metrics.set_texture_upload_bytes(0);
+    let report: ObservabilityReportV1 = emit_adaptive_observability_report(
+        &metrics,
+        ObservabilityPlatform::Android,
+        (
+            "Android 15",
+            "headless-simulation",
+            "vulkan",
+            "adaptive-shadow",
+        ),
+        ("test-adaptive-sha", "release"),
+    );
+    assert_eq!(report.get_status(), ObservabilityStatus::Inconclusive);
+    assert!(report.adaptive_router_snapshot().is_some());
+    assert!(validate_observability_report(&report).is_ok());
+    let json_text: String = observability_report_to_json(&report);
+    assert!(json_text.contains("\"status\": \"unobservable\""));
+    assert!(json_text.contains("\"value\": null"));
+    assert!(json_text.contains("\"timing_source\": \"submission_proxy\""));
+    assert!(json_text.contains("\"frame.target_interval_ms\""));
+    assert!(json_text.contains("\"adaptive_router\""));
+    let mut fake_zero_report: ObservabilityReportV1 = report.clone();
+    fake_zero_report.metrics.push(ObservabilityMetric {
+        id: "gpu.exec_ms".to_string(),
+        scope: "frame_interaction".to_string(),
+        unit: ObservabilityUnit::Ms,
+        status: ObservabilityMetricStatus::Unobservable,
+        timing_source: Some("unobservable".to_string()),
+        upload_strategy: None,
+        window: "adaptive_frame_snapshot".to_string(),
+        statistic: ObservabilityStatistic::Value,
+        value: Some(0.0),
+        baseline: None,
+        after_drain: None,
+        slope_per_cycle: None,
+        samples: None,
+        source: None,
+        clock: None,
+        sample_rate_hz: None,
+        reason: Some("unavailable".to_string()),
+        evidence_refs: Vec::new(),
+        threshold: None,
+    });
+    assert!(validate_observability_report(&fake_zero_report).is_err());
+    let mut bad_proxy_report: ObservabilityReportV1 = report.clone();
+    bad_proxy_report.metrics.push(
+        ObservabilityMetric::proxy_common(
+            "frame.interval_ms",
+            "frame_interaction",
+            ObservabilityUnit::Ms,
+            "adaptive_frame_snapshot",
+            ObservabilityStatistic::P95,
+            6.94,
+        )
+        .with_timing_source("compositor_measured"),
+    );
+    assert!(validate_observability_report(&bad_proxy_report).is_err());
+    let validator_script: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(".agents")
+        .join("skills")
+        .join("euv-performance")
+        .join("scripts")
+        .join("validate_report.py");
+    let tmp_path: PathBuf = temp_dir().join("euv_adaptive_obs_report_v1_test.json");
+    write(&tmp_path, json_text.as_bytes()).unwrap();
+    let val_out: Output = Command::new("python3")
+        .arg(&validator_script)
+        .arg(&tmp_path)
+        .output()
+        .unwrap();
+    let _: Result<(), Error> = remove_file(&tmp_path);
+    assert!(
+        val_out.status.success(),
+        "validate_report.py rejected adaptive report: stdout={} stderr={}",
+        String::from_utf8_lossy(&val_out.stdout),
+        String::from_utf8_lossy(&val_out.stderr)
+    );
+}

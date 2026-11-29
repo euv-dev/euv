@@ -111,4 +111,9 @@ pub struct Renderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) cpu_fallback_frames: u64,
+    /// Unified 5-stage adaptive render router governing startup cache, probing, selection, handoff, and faults.
+    pub(crate) adaptive_router: AdaptiveRenderRouter,
+    /// Truthful per-frame observability snapshot from the most recent rendered or skipped frame.
+    #[get(type(copy))]
+    pub(crate) last_adaptive_metrics: AdaptiveFrameMetrics,
 }
