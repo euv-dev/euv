@@ -4339,7 +4339,17 @@ fn canonical_euv_brand_logo_image_decodes_valid_rgba_dimensions_and_pixels() {
         EUV_BRAND_LOGO_URL,
         "https://devhub.vip/pages/docs/img/euv.png"
     );
+    let logo_ref: &'static ImageBuffer = euv_brand_logo_image_ref();
     let logo: ImageBuffer = euv_brand_logo_image();
+    let logo_second: ImageBuffer = euv_brand_logo_image();
+    assert!(logo.get_id() > 0);
+    assert_eq!(logo.get_id(), logo_ref.get_id());
+    assert_eq!(logo.get_id(), logo_second.get_id());
+    assert_eq!(logo.get_pixels().as_ptr(), logo_ref.get_pixels().as_ptr());
+    assert_eq!(
+        logo.get_pixels().as_ptr(),
+        logo_second.get_pixels().as_ptr()
+    );
     assert_eq!(logo.get_width(), EUV_BRAND_LOGO_SIZE);
     assert_eq!(logo.get_height(), EUV_BRAND_LOGO_SIZE);
     let expected_bytes: usize = (EUV_BRAND_LOGO_SIZE as usize) * (EUV_BRAND_LOGO_SIZE as usize) * 4;

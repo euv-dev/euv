@@ -1,15 +1,23 @@
 use super::*;
 
+/// Returns a cached zero-allocation `&'static ImageBuffer` for the canonical 96x96 transparent RGBA8 Euv brand logo.
+///
+/// # Returns
+///
+/// - `&'static ImageBuffer` - Process-wide cached RGBA8 brand logo reference.
+#[must_use]
+pub fn euv_brand_logo_image_ref() -> &'static ImageBuffer {
+    EUV_BRAND_LOGO_CACHE.get_or_init(decode_euv_brand_logo)
+}
+
 /// Decodes and caches the canonical 96x96 transparent RGBA8 Euv brand logo image derived from `https://devhub.vip/pages/docs/img/euv.png`.
 ///
 /// # Returns
 ///
-/// - `ImageBuffer` - Ready-to-render RGBA8 brand logo image buffer.
+/// - `ImageBuffer` - Zero-copy shared handle to the cached RGBA8 brand logo image buffer.
 #[must_use]
 pub fn euv_brand_logo_image() -> ImageBuffer {
-    EUV_BRAND_LOGO_CACHE
-        .get_or_init(decode_euv_brand_logo)
-        .clone()
+    euv_brand_logo_image_ref().clone()
 }
 
 /// Decodes the embedded palette-indexed RLE brand logo payload into a flat RGBA8 `ImageBuffer`.

@@ -1,7 +1,103 @@
 use super::*;
 
+/// Value equality for `ImageBuffer` with O(1) identity and shared-storage fast paths.
+impl PartialEq for ImageBuffer {
+    /// Compares two image buffers by dimensions and RGBA8 pixel content, short-circuiting on matching `ImageId` or shared `Arc` storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Left-hand image buffer.
+    /// - `&Self` - Right-hand image buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when both buffers have identical dimensions and pixel bytes.
+    fn eq(&self, other: &Self) -> bool {
+        if self.get_width() != other.get_width() || self.get_height() != other.get_height() {
+            return false;
+        }
+        if self.get_id() != 0 && self.get_id() == other.get_id() {
+            return true;
+        }
+        Arc::ptr_eq(self.pixels_arc(), other.pixels_arc())
+            || self.pixels_slice() == other.pixels_slice()
+    }
+}
+
+/// Reflexive equality marker for `ImageBuffer`.
+impl Eq for ImageBuffer {}
+
 /// Helper operations for `ImageBuffer` and `InputNodeState`.
 impl ImageBuffer {
+    /// Constructs a zero-copy shared RGBA8 `ImageBuffer` and assigns a unique monotonic `ImageId`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Width in pixels.
+    /// - `u32` - Height in pixels.
+    /// - `P` - Packed RGBA8 pixel storage convertible into `Arc<[u8]>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Populated zero-copy `ImageBuffer`.
+    #[must_use]
+    pub fn new<P>(width: u32, height: u32, pixels: P) -> Self
+    where
+        P: Into<Arc<[u8]>>,
+    {
+        let id: ImageId = NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed);
+        let shared: Arc<[u8]> = pixels.into();
+        Self {
+            id,
+            width,
+            height,
+            pixels: shared,
+        }
+    }
+
+    /// Returns a borrowed slice over the packed RGBA8 pixel bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source image buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Packed RGBA8 pixel slice.
+    #[must_use]
+    pub fn get_pixels(&self) -> &[u8] {
+        self.pixels.as_ref()
+    }
+
+    /// Returns a borrowed slice over the packed RGBA8 pixel bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source image buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Packed RGBA8 pixel slice.
+    #[must_use]
+    pub fn pixels_slice(&self) -> &[u8] {
+        self.get_pixels()
+    }
+
+    /// Returns a borrowed reference to the underlying shared `Arc<[u8]>` pixel storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source image buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `&Arc<[u8]>` - Shared atomic reference-counted pixel slice.
+    #[must_use]
+    pub fn pixels_arc(&self) -> &Arc<[u8]> {
+        let Self { pixels, .. } = self;
+        pixels
+    }
+
     /// Creates a solid-color RGBA8 image buffer for icons, placeholders, or tests.
     ///
     /// # Arguments
