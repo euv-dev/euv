@@ -1,5 +1,44 @@
 use super::*;
 
+/// Builds the default highest-performance `RenderConfig` for `mode` (hardware-first, dirty rects enabled, uncapped refresh).
+///
+/// # Arguments
+///
+/// - `RenderMode` - Requested pipeline mode.
+/// - `bool` - When `true`, enables zero-readback GPU direct-draw on explicit `RenderMode::Hardware`.
+///
+/// # Returns
+///
+/// - `RenderConfig` - Maximum-performance rendering configuration.
+#[must_use]
+pub fn default_showcase_render_config(mode: RenderMode, prefer_direct_gpu: bool) -> RenderConfig {
+    match mode {
+        RenderMode::Software => RenderConfig::software(),
+        RenderMode::Hardware => {
+            if prefer_direct_gpu {
+                RenderConfig::hardware_direct()
+            } else {
+                RenderConfig::hardware()
+            }
+        }
+        RenderMode::Hybrid => RenderConfig::hybrid(),
+        RenderMode::Auto => RenderConfig::default(),
+    }
+}
+
+/// Builds an `App` and reactive `ShowcaseState` using the default max-performance configuration (`RenderMode::Auto`).
+///
+/// # Arguments
+///
+/// - `bool` - When `true`, uses deterministic `HeadlessPlatform`; otherwise uses the active native OS backend.
+///
+/// # Returns
+///
+/// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
+pub fn create_showcase_app_default(headless: bool) -> Result<(App, ShowcaseState), PlatformError> {
+    create_showcase_app(headless, RenderMode::Auto)
+}
+
 /// Builds an `App` and reactive `ShowcaseState` configured for either native OS or headless mode.
 ///
 /// # Arguments
@@ -17,12 +56,7 @@ pub fn create_showcase_app(
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     clear_provided_theme();
-    let render_cfg: RenderConfig = match mode {
-        RenderMode::Software => RenderConfig::software(),
-        RenderMode::Hardware => RenderConfig::hardware(),
-        RenderMode::Hybrid => RenderConfig::hybrid(),
-        RenderMode::Auto => RenderConfig::default(),
-    };
+    let render_cfg: RenderConfig = default_showcase_render_config(mode, headless);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
@@ -77,12 +111,7 @@ pub fn create_showcase_app_for_platform(
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     clear_provided_theme();
-    let render_cfg: RenderConfig = match mode {
-        RenderMode::Software => RenderConfig::software(),
-        RenderMode::Hardware => RenderConfig::hardware(),
-        RenderMode::Hybrid => RenderConfig::hybrid(),
-        RenderMode::Auto => RenderConfig::default(),
-    };
+    let render_cfg: RenderConfig = default_showcase_render_config(mode, false);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
@@ -1444,7 +1473,7 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
 #[wasm_bindgen]
 pub fn euv_example_web_start() -> u64 {
     reset_reactive_runtime();
-    match create_showcase_app(false, RenderMode::Software) {
+    match create_showcase_app(false, RenderMode::Auto) {
         Ok((mut app, state)) => {
             if let Some(win) = window()
                 && let Ok(hash_str) = win.location().hash()

@@ -1,24 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
 use super::*;
 
-/// Hermite smoothstep interpolation in `[0.0, 1.0]` for analytical anti-aliasing of procedural surfaces.
-///
-/// # Arguments
-///
-/// - `f32` - Lower transition edge.
-/// - `f32` - Upper transition edge.
-/// - `f32` - Input scalar.
-///
-/// # Returns
-///
-/// - `f32` - Smooth $C^1$ interpolation weight in `[0.0, 1.0]`.
-#[must_use]
-pub(crate) fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let span: f32 = (edge1 - edge0).max(1e-5);
-    let t: f32 = ((x - edge0) / span).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// Returns the process-wide persistent 3D worker pool, lazily spawning warm worker threads once.
 ///
 /// # Returns

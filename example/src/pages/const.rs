@@ -498,3 +498,20 @@ pub(crate) const LABEL_FPS_IDLE: &str = "Idle";
 pub(crate) const BG_FREEZE_STATUS_FROZEN: &str = "FROZEN (0% CPU/GPU)";
 /// Status label displayed in the System Events Monitor when foreground execution is active.
 pub(crate) const BG_FREEZE_STATUS_ACTIVE: &str = "ACTIVE";
+/// Title of the component-scoped FPS pacing demo card on `/window`.
+pub(crate) const FPS_DEMO_CARD_TITLE: &str = "Frame Rate Pacing Preview (Card-Scoped)";
+/// Subtitle explaining that the FPS selector on `/window` is isolated from global App pacing.
+pub(crate) const FPS_DEMO_CARD_SUB: &str = "Component-scoped pacing preview up to 360Hz+; Global App remains uncapped at native display refresh rate.";
+/// Segmented option labels for the card-scoped FPS pacing demo.
+pub(crate) const FPS_OPT_NATIVE: &str = "Native Auto";
+pub(crate) const FPS_OPT_30: &str = "30 FPS";
+pub(crate) const FPS_OPT_60: &str = "60 FPS";
+pub(crate) const FPS_OPT_120: &str = "120 FPS";
+pub(crate) const FPS_OPT_144: &str = "144 FPS";
+pub(crate) const FPS_OPT_240: &str = "240 FPS";
+pub(crate) const FPS_OPT_360: &str = "360 FPS";
+/// Native select refresh rate options on `/lab` (card-scoped demo).
+pub(crate) const LAB_HZ_60: &str = "60 Hz Standard";
+pub(crate) const LAB_HZ_120: &str = "120 Hz ProMotion";
+pub(crate) const LAB_HZ_240: &str = "240 Hz Ultra";
+pub(crate) const LAB_HZ_360: &str = "360 Hz+ Native";

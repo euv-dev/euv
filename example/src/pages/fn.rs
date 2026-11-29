@@ -1445,6 +1445,43 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let p: ThemePalette = tokens.get_palette();
     let g: ThemeGeometry = tokens.get_geometry();
     let mode_idx: Signal<usize> = state.get_render_mode_index();
+    let pipeline_label = move || -> String {
+        let mode_name: &str = match mode_idx.get() {
+            1 => MODE_SOFTWARE,
+            2 => MODE_HARDWARE,
+            3 => MODE_HYBRID,
+            _ => MODE_AUTO,
+        };
+        format!("Demo Preview Pipeline: {mode_name} (Card-Scoped — Global App Unchanged)")
+    };
+    let paint_preview = move |bounds: Rect, dl: &mut DisplayList| {
+        let bw: f32 = bounds.get_width().max(120.0);
+        let rect_w: f32 = (bw * 0.28).clamp(56.0, 160.0);
+        let circle_r: f32 = (bw * 0.08).clamp(20.0, 42.0);
+        let circle_x: f32 = bounds.get_x() + 16.0 + rect_w + circle_r + 20.0;
+        let line_x0: f32 = (circle_x + circle_r + 16.0).min(bounds.right() - 24.0);
+        let line_x1: f32 = (bounds.right() - 16.0).max(line_x0);
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(bounds.get_x() + 16.0, bounds.get_y() + 16.0, rect_w, 108.0),
+            color: p.get_primary(),
+            radius: CornerRadius::all(14.0),
+            border: Border::default(),
+        });
+        dl.push(DrawCommand::Circle {
+            center: Point::new(
+                circle_x.min(bounds.right() - circle_r - 8.0),
+                bounds.get_y() + 70.0,
+            ),
+            radius: circle_r,
+            color: p.get_success(),
+        });
+        dl.push(DrawCommand::Line {
+            from: Point::new(line_x0, bounds.get_y() + 28.0),
+            to: Point::new(line_x1, bounds.get_y() + 112.0),
+            color: p.get_warning(),
+            width: 3.0,
+        });
+    };
     view! {
         EuvPage {
             title: RENDER_TITLE.to_string()
@@ -1470,14 +1507,16 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     }
                     text {
                         style: {
+                            width: Length::Percent(100.0)
                             font_size: 13.0
                             font_weight: FontWeight::Medium
                             color: p.get_primary()
                         }
-                        { move || format!("Active Pipeline Selection: {}", match mode_idx.get() { 1 => MODE_SOFTWARE, 2 => MODE_HARDWARE, 3 => MODE_HYBRID, _ => MODE_AUTO }) }
+                        { pipeline_label }
                     }
                     text {
                         style: {
+                            width: Length::Percent(100.0)
                             font_size: 13.0
                             font_weight: FontWeight::Medium
                             color: p.get_muted_foreground()
@@ -1492,31 +1531,7 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                             border: (g.get_border_width(), p.get_border())
                             radius: g.get_radius_md()
                         }
-                        painter: move |bounds: Rect, dl: &mut DisplayList| {
-                            let bw: f32 = bounds.get_width().max(120.0);
-                            let rect_w: f32 = (bw * 0.28).clamp(56.0, 160.0);
-                            let circle_r: f32 = (bw * 0.08).clamp(20.0, 42.0);
-                            let circle_x: f32 = bounds.get_x() + 16.0 + rect_w + circle_r + 20.0;
-                            let line_x0: f32 = (circle_x + circle_r + 16.0).min(bounds.right() - 24.0);
-                            let line_x1: f32 = (bounds.right() - 16.0).max(line_x0);
-                            dl.push(DrawCommand::FillRoundedRect {
-                                rect: Rect::new(bounds.get_x() + 16.0, bounds.get_y() + 16.0, rect_w, 108.0),
-                                color: p.get_primary(),
-                                radius: CornerRadius::all(14.0),
-                                border: Border::default(),
-                            });
-                            dl.push(DrawCommand::Circle {
-                                center: Point::new(circle_x.min(bounds.right() - circle_r - 8.0), bounds.get_y() + 70.0),
-                                radius: circle_r,
-                                color: p.get_success(),
-                            });
-                            dl.push(DrawCommand::Line {
-                                from: Point::new(line_x0, bounds.get_y() + 28.0),
-                                to: Point::new(line_x1, bounds.get_y() + 112.0),
-                                color: p.get_warning(),
-                                width: 3.0,
-                            });
-                        }
+                        painter: paint_preview
                     }
                 }
             }
@@ -1615,29 +1630,35 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let fps_limit_sig: Signal<Option<u32>> = ctx_win.get_fps_limit();
     let live_fps_sig: Signal<f32> = ctx_win.get_live_fps();
     let native_hz_sig: Signal<f32> = ctx_win.get_display_refresh_rate();
-    let fps_idx: Signal<usize> = Signal::new(match fps_limit_sig.get_untracked() {
-        Some(30) => 1,
-        Some(60) => 2,
-        Some(120) => 3,
-        Some(144) => 4,
-        Some(240) => 5,
-        _ => 0,
-    });
-    let (fps_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let next_cap: Option<u32> = match fps_idx.get() {
-                1 => Some(30),
-                2 => Some(60),
-                3 => Some(120),
-                4 => Some(144),
-                5 => Some(240),
-                _ => None,
-            };
-            let _: bool = fps_limit_sig.set_if_changed(next_cap);
-        })
-    });
+    let demo_fps_idx: Signal<usize> = state.get_demo_fps_cap_index();
+    let demo_fps_line = move || -> String {
+        let native_hz: f32 = native_hz_sig.get().max(24.0);
+        let (target_label, target_hz): (String, f32) = match demo_fps_idx.get() {
+            1 => (FPS_OPT_30.to_string(), 30.0),
+            2 => (FPS_OPT_60.to_string(), 60.0),
+            3 => (FPS_OPT_120.to_string(), 120.0),
+            4 => (FPS_OPT_144.to_string(), 144.0),
+            5 => (FPS_OPT_240.to_string(), 240.0),
+            6 => (FPS_OPT_360.to_string(), 360.0),
+            _ => (format!("{FPS_OPT_NATIVE} ({native_hz:.0} Hz)"), native_hz),
+        };
+        let budget_ms: f32 = 1_000.0 / target_hz;
+        format!("Demo Widget Pacing: {target_label} ({budget_ms:.2} ms/frame — Card-Scoped Only)")
+    };
+    let global_fps_line = move || -> String {
+        let native_hz: f32 = native_hz_sig.get();
+        let cap_txt: String = match fps_limit_sig.get() {
+            None => format!("{FPS_OPT_NATIVE} ({native_hz:.0} Hz)"),
+            Some(v) => format!("Capped at {v} FPS"),
+        };
+        let live_fps: f32 = live_fps_sig.get();
+        if !live_fps.is_finite() || live_fps <= 0.05 {
+            format!("Global App Policy (Read-Only): {cap_txt} | Status: {LABEL_FPS_IDLE} (0.0 FPS)")
+        } else {
+            format!("Global App Policy (Read-Only): {cap_txt} | Live Measured: {live_fps:.1} FPS")
+        }
+    };
     let mut body_id: NodeId = NodeId::default();
-    let mut fps_card_id: NodeId = NodeId::default();
     let app_state_sig: Signal<AppState> = use_app_state();
     let sys_theme_sig: Signal<SystemTheme> = use_system_theme();
     let net_status_sig: Signal<NetworkStatus> = use_network_status();
@@ -1923,43 +1944,39 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 }
             }
             EuvCard {
-                title: "Cross-Platform Frame Rate Limiter".to_string()
+                title: FPS_DEMO_CARD_TITLE.to_string()
                 tokens: tokens
-                node_ref: fps_card_id
-                subtitle: "Prioritizes native hardware refresh rate (120Hz/144Hz/180Hz+) across Desktop, Web, Android & iOS"
+                subtitle: FPS_DEMO_CARD_SUB
                 EuvSegmented {
                     options: vec![
-                        "Native Auto".to_string(),
-                        "30 FPS".to_string(),
-                        "60 FPS".to_string(),
-                        "120 FPS".to_string(),
-                        "144 FPS".to_string(),
-                        "240 FPS".to_string(),
+                        FPS_OPT_NATIVE.to_string(),
+                        FPS_OPT_30.to_string(),
+                        FPS_OPT_60.to_string(),
+                        FPS_OPT_120.to_string(),
+                        FPS_OPT_144.to_string(),
+                        FPS_OPT_240.to_string(),
+                        FPS_OPT_360.to_string(),
                     ]
-                    selected: fps_idx
+                    selected: demo_fps_idx
                     tokens: tokens
                 }
                 text {
                     style: {
+                        width: Length::Percent(100.0)
                         font_size: 13.0
                         font_weight: FontWeight::SemiBold
                         color: p.get_primary()
                     }
-                    { move || {
-                        let native_hz: f32 = native_hz_sig.get();
-                        let cap_txt: String = match fps_limit_sig.get() {
-                            None => format!("Native Auto ({native_hz:.0} Hz)"),
-                            Some(v) => format!("Capped at {v} FPS"),
-                        };
-                        let live_fps: f32 = live_fps_sig.get();
-                        if !live_fps.is_finite() || live_fps <= 0.05 {
-                            format!("Frame Rate Policy: {cap_txt} | Status: Idle (0.0 FPS)")
-                        } else {
-                            format!(
-                                "Frame Rate Policy: {cap_txt} | Live Measured: {live_fps:.1} FPS"
-                            )
-                        }
-                    } }
+                    { demo_fps_line }
+                }
+                text {
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.5
+                        font_weight: FontWeight::Medium
+                        color: p.get_muted_foreground()
+                    }
+                    { global_fps_line }
                 }
             }
             EuvCard {
@@ -2165,7 +2182,6 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     ctx_win.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(body_id, fs_scope);
-            tree.attach_scope(fps_card_id, fps_scope);
         },
         (),
     );
@@ -2575,9 +2591,10 @@ pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 }
                 EuvNativeSelect {
                     options: vec![
-                        "60 Hz Standard".to_string(),
-                        "120 Hz ProMotion".to_string(),
-                        "Unlocked Benchmark".to_string(),
+                        LAB_HZ_60.to_string(),
+                        LAB_HZ_120.to_string(),
+                        LAB_HZ_240.to_string(),
+                        LAB_HZ_360.to_string(),
                     ]
                     selected: state.get_lab_native_select_idx()
                     tokens: tokens

@@ -615,7 +615,7 @@ impl Renderer3D {
         if buf_a.len() < min_len || buf_b.len() < min_len {
             return;
         }
-        if min_len >= 8_192 && bh >= 16 {
+        if min_len >= 32_768 && bh >= 32 {
             let grain: usize = (bh / 16).clamp(8, 24);
             let src_a: &[[f32; 3]] = &buf_a[..min_len];
             let dst_b_base: usize = buf_b.as_mut_ptr() as usize;
@@ -738,44 +738,66 @@ impl Renderer3D {
             let mut raw_ray: Vec3 = row_base_dir.add(fctx.cam_right_scaled.scale(ndc_x0));
             let mut gx_cur: usize = 0;
             let mut sub_x: i32 = init_sub_x;
+            let g_row: &[u32] = &g_tri_idx[row_off..(row_off + w)];
+            let d_row: &[f32] = &depth_buf[row_off..(row_off + w)];
+            let c_row: &mut [u8] = &mut color_band[out_row_rgba..(out_row_rgba + w * 4)];
+            let l_row: &mut [u8] = &mut luma_band[out_row_luma..(out_row_luma + w)];
+            let mut cached_probe_key: (usize, u32) = (usize::MAX, u32::MAX);
+            let mut cached_taps: [usize; 4] = [0; 4];
+            let mut cached_tap_mask: u8 = 0;
+            let mut cached_tol_hi_mask: u8 = 0;
             for px in 0..w {
-                let pix_idx: usize = row_off + px;
-                let tid: u32 = g_tri_idx[pix_idx];
-                let cidx: usize = out_row_rgba + px * 4;
+                let tid: u32 = g_row[px];
+                let cidx: usize = px * 4;
                 if tid == u32::MAX {
-                    let (rgba, luma, sky_bloom, has_sky_bloom): ([u8; 4], u8, [f32; 3], bool) =
-                        if row_has_sun {
-                            let dir: Vec3 = raw_ray.normalize();
-                            let sdot: f32 = dir.dot(sun_dir).max(0.0);
-                            if sdot > 0.72 {
-                                let mut col: Vec3 = base_sky;
-                                if sdot > 0.992 {
-                                    let disk: f32 = ((sdot - 0.992) / 0.008).clamp(0.0, 1.0);
-                                    col = col.add(sun_col.scale(disk * 3.8 + 0.55));
-                                } else {
-                                    let h1: f32 = ((sdot - 0.72) / 0.28).clamp(0.0, 1.0);
-                                    let h2: f32 = h1 * h1;
-                                    col = col.add(sun_col.scale(h2 * h2 * 0.58 + h2 * 0.08));
+                    if !row_has_sun {
+                        if write_bloom_row && (px & 3) == 0 {
+                            let bidx: usize = bloom_row_off + (px >> 2);
+                            if bidx < bloom_band.len() {
+                                bloom_band[bidx] = base_sky_bloom;
+                                if base_sky_bloom_on {
+                                    bloom_emitted = true;
                                 }
-                                let exposed: Vec3 = col.scale(fctx.exposure_scale);
-                                let px_rgba: [u8; 4] = exposed.to_aces_rgba8();
-                                let px_luma: u8 = (((px_rgba[0] as u32) * 77
-                                    + (px_rgba[1] as u32) * 150
-                                    + (px_rgba[2] as u32) * 29)
-                                    >> 8) as u8;
-                                let er: f32 = (exposed.get_x() - 1.15).max(0.0);
-                                let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
-                                let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
-                                let rg_pos: bool = er > 0.0 || eg > 0.0;
-                                (px_rgba, px_luma, [er, eg, eb], rg_pos || eb > 0.0)
-                            } else {
-                                (
-                                    base_sky_rgba,
-                                    base_sky_luma,
-                                    base_sky_bloom,
-                                    base_sky_bloom_on,
-                                )
                             }
+                        }
+                        c_row[cidx..(cidx + 4)].copy_from_slice(&base_sky_rgba);
+                        l_row[px] = base_sky_luma;
+                        raw_ray = raw_ray.add(ray_dx);
+                        sub_x += 2;
+                        if sub_x >= step2_i32 {
+                            sub_x -= step2_i32;
+                            gx_cur += 1;
+                        }
+                        continue;
+                    }
+                    let (rgba, luma, sky_bloom, has_sky_bloom): ([u8; 4], u8, [f32; 3], bool) = {
+                        let raw_sdot: f32 = raw_ray.dot(sun_dir);
+                        let dir_sdot: f32 = if raw_sdot > 0.0 {
+                            raw_sdot / raw_ray.length().max(1e-6)
+                        } else {
+                            0.0
+                        };
+                        if dir_sdot > 0.72 {
+                            let mut col: Vec3 = base_sky;
+                            if dir_sdot > 0.992 {
+                                let disk: f32 = ((dir_sdot - 0.992) * 125.0).clamp(0.0, 1.0);
+                                col = col.add(sun_col.scale(disk * 3.8 + 0.55));
+                            } else {
+                                let h1: f32 = ((dir_sdot - 0.72) * (1.0 / 0.28)).clamp(0.0, 1.0);
+                                let h2: f32 = h1 * h1;
+                                col = col.add(sun_col.scale(h2 * h2 * 0.58 + h2 * 0.08));
+                            }
+                            let exposed: Vec3 = col.scale(fctx.exposure_scale);
+                            let px_rgba: [u8; 4] = exposed.to_aces_rgba8();
+                            let px_luma: u8 = (((px_rgba[0] as u32) * 77
+                                + (px_rgba[1] as u32) * 150
+                                + (px_rgba[2] as u32) * 29)
+                                >> 8) as u8;
+                            let er: f32 = (exposed.get_x() - 1.15).max(0.0);
+                            let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
+                            let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
+                            let rg_pos: bool = er > 0.0 || eg > 0.0;
+                            (px_rgba, px_luma, [er, eg, eb], rg_pos || eb > 0.0)
                         } else {
                             (
                                 base_sky_rgba,
@@ -783,7 +805,8 @@ impl Renderer3D {
                                 base_sky_bloom,
                                 base_sky_bloom_on,
                             )
-                        };
+                        }
+                    };
                     if write_bloom_row && (px & 3) == 0 {
                         let bidx: usize = bloom_row_off + (px >> 2);
                         if bidx < bloom_band.len() {
@@ -793,11 +816,8 @@ impl Renderer3D {
                             }
                         }
                     }
-                    color_band[cidx] = rgba[0];
-                    color_band[cidx + 1] = rgba[1];
-                    color_band[cidx + 2] = rgba[2];
-                    color_band[cidx + 3] = 255;
-                    luma_band[out_row_luma + px] = luma;
+                    c_row[cidx..(cidx + 4)].copy_from_slice(&rgba);
+                    l_row[px] = luma;
                     raw_ray = raw_ray.add(ray_dx);
                     sub_x += 2;
                     if sub_x >= step2_i32 {
@@ -807,7 +827,7 @@ impl Renderer3D {
                     continue;
                 }
                 let tri: &GShadeTri = &shaded_tris[tid as usize];
-                let depth: f32 = 1.0 / depth_buf[pix_idx].max(1e-6);
+                let depth: f32 = 1.0 / d_row[px].max(1e-6);
                 let world_p_px: Vec3 = fctx.cam_pos.add(raw_ray.scale(depth));
                 let mut shadow: f32 = 1.0;
                 let mut refl: Vec3 = sky_horizon;
@@ -822,17 +842,33 @@ impl Renderer3D {
                         let lut_idx: usize = (sub_x as usize).min(15);
                         (gx_cur, gx_cur + 1, fx_lut[lut_idx])
                     };
+                    let probe_key: (usize, u32) = ((gx0 << 16) | gx1, tid);
+                    if cached_probe_key != probe_key {
+                        cached_probe_key = probe_key;
+                        cached_taps = [p_row0 + gx0, p_row0 + gx1, p_row1 + gx0, p_row1 + gx1];
+                        let snx: f32 = tri.shade_n.get_x();
+                        let sny: f32 = tri.shade_n.get_y();
+                        let snz: f32 = tri.shade_n.get_z();
+                        let mut vmask: u8 = 0;
+                        let mut hmask: u8 = 0;
+                        for (t_i, &p_idx) in cached_taps.iter().enumerate() {
+                            let pr: &RtProbeSample = &probes[p_idx];
+                            if pr.valid != 0 {
+                                let ndot: f32 = snx.mul_add(pr.nx, sny.mul_add(pr.ny, snz * pr.nz));
+                                if ndot >= 0.78 {
+                                    vmask |= 1_u8 << t_i;
+                                    if ndot > 0.95 {
+                                        hmask |= 1_u8 << t_i;
+                                    }
+                                }
+                            }
+                        }
+                        cached_tap_mask = vmask;
+                        cached_tol_hi_mask = hmask;
+                    }
                     let wx0: f32 = 1.0 - fx;
                     let wx1: f32 = fx;
-                    let taps: [(&RtProbeSample, f32); 4] = [
-                        (&probes[p_row0 + gx0], wx0 * wy0),
-                        (&probes[p_row0 + gx1], wx1 * wy0),
-                        (&probes[p_row1 + gx0], wx0 * wy1),
-                        (&probes[p_row1 + gx1], wx1 * wy1),
-                    ];
-                    let snx: f32 = tri.shade_n.get_x();
-                    let sny: f32 = tri.shade_n.get_y();
-                    let snz: f32 = tri.shade_n.get_z();
+                    let bws: [f32; 4] = [wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1];
                     let do_refl_tri: bool = tri.do_refl;
                     let mut w_sum: f32 = 0.0;
                     let mut s_sum: f32 = 0.0;
@@ -846,40 +882,48 @@ impl Renderer3D {
                     let mut gb_sum: f32 = 0.0;
                     let mut ao_sum: f32 = 0.0;
                     let mut valid_matches: u32 = 0;
-                    for (pr, bw_tap) in taps.into_iter() {
-                        if pr.valid == 0 {
-                            continue;
+                    if cached_tap_mask != 0 {
+                        let tol_hi: f32 = depth.mul_add(0.58, 2.4);
+                        let inv_tol_hi: f32 = 1.0 / tol_hi;
+                        let tol_lo: f32 = depth.mul_add(0.20, 0.75);
+                        let mut inv_tol_lo: f32 = 0.0;
+                        for t_i in 0..4usize {
+                            let bit: u8 = 1_u8 << t_i;
+                            if (cached_tap_mask & bit) == 0 {
+                                continue;
+                            }
+                            let pr: &RtProbeSample = &probes[cached_taps[t_i]];
+                            let (depth_tol, inv_tol): (f32, f32) =
+                                if (cached_tol_hi_mask & bit) != 0 {
+                                    (tol_hi, inv_tol_hi)
+                                } else {
+                                    if inv_tol_lo == 0.0 {
+                                        inv_tol_lo = 1.0 / tol_lo;
+                                    }
+                                    (tol_lo, inv_tol_lo)
+                                };
+                            let d_diff: f32 = (depth - pr.depth).abs();
+                            if d_diff > depth_tol {
+                                continue;
+                            }
+                            let wt: f32 = bws[t_i].mul_add(1.0 - d_diff * inv_tol, 1e-4);
+                            w_sum += wt;
+                            s_sum = pr.shadow.mul_add(wt, s_sum);
+                            s_min = s_min.min(pr.shadow);
+                            s_max = s_max.max(pr.shadow);
+                            if do_refl_tri {
+                                rr_sum = pr.refl_r.mul_add(wt, rr_sum);
+                                rg_sum = pr.refl_g.mul_add(wt, rg_sum);
+                                rb_sum = pr.refl_b.mul_add(wt, rb_sum);
+                            }
+                            if gi_active {
+                                gr_sum = pr.gi_r.mul_add(wt, gr_sum);
+                                gg_sum = pr.gi_g.mul_add(wt, gg_sum);
+                                gb_sum = pr.gi_b.mul_add(wt, gb_sum);
+                                ao_sum = pr.ao.mul_add(wt, ao_sum);
+                            }
+                            valid_matches += 1;
                         }
-                        let ndot: f32 = snx.mul_add(pr.nx, sny.mul_add(pr.ny, snz * pr.nz));
-                        if ndot < 0.78 {
-                            continue;
-                        }
-                        let depth_tol: f32 = if ndot > 0.95 {
-                            depth.mul_add(0.58, 2.4)
-                        } else {
-                            depth.mul_add(0.20, 0.75)
-                        };
-                        let d_diff: f32 = (depth - pr.depth).abs();
-                        if d_diff > depth_tol {
-                            continue;
-                        }
-                        let wt: f32 = bw_tap.mul_add(1.0 - d_diff / depth_tol, 1e-4);
-                        w_sum += wt;
-                        s_sum = pr.shadow.mul_add(wt, s_sum);
-                        s_min = s_min.min(pr.shadow);
-                        s_max = s_max.max(pr.shadow);
-                        if do_refl_tri {
-                            rr_sum = pr.refl_r.mul_add(wt, rr_sum);
-                            rg_sum = pr.refl_g.mul_add(wt, rg_sum);
-                            rb_sum = pr.refl_b.mul_add(wt, rb_sum);
-                        }
-                        if gi_active {
-                            gr_sum = pr.gi_r.mul_add(wt, gr_sum);
-                            gg_sum = pr.gi_g.mul_add(wt, gg_sum);
-                            gb_sum = pr.gi_b.mul_add(wt, gb_sum);
-                            ao_sum = pr.ao.mul_add(wt, ao_sum);
-                        }
-                        valid_matches += 1;
                     }
                     let inv_ws: f32 = if w_sum > 1e-5 { 1.0 / w_sum } else { 0.0 };
                     let need_exact_shadow: bool = tri.n_dot_l > 0.02
@@ -971,20 +1015,31 @@ impl Renderer3D {
                         } else {
                             world_p_px.get_x()
                         };
-                        let fx_win: f32 = (u_coord * 0.45).rem_euclid(1.0);
-                        let fy_win: f32 = (world_p_px.get_y() * 0.32).rem_euclid(1.0);
+                        let su: f32 = u_coord * 0.45;
+                        let su_fl: f32 = su.floor();
+                        let fx_win: f32 = su - su_fl;
+                        let sy: f32 = world_p_px.get_y() * 0.32;
+                        let sy_fl: f32 = sy.floor();
+                        let fy_win: f32 = sy - sy_fl;
                         let aa_u: f32 = (world_px_size * 0.45).clamp(0.02, 0.34);
                         let aa_v: f32 = (world_px_size * 0.32).clamp(0.02, 0.34);
-                        let pane_u: f32 = smoothstep_f32(0.16 - aa_u, 0.16 + aa_u, fx_win)
-                            * (1.0 - smoothstep_f32(0.84 - aa_u, 0.84 + aa_u, fx_win));
-                        let pane_v: f32 = smoothstep_f32(0.20 - aa_v, 0.20 + aa_v, fy_win)
-                            * (1.0 - smoothstep_f32(0.82 - aa_v, 0.82 + aa_v, fy_win));
-                        let dist_fade: f32 = 1.0 - smoothstep_f32(48.0, 125.0, depth);
+                        let inv_2aa_u: f32 = 0.5 / aa_u;
+                        let inv_2aa_v: f32 = 0.5 / aa_v;
+                        let tu0: f32 = ((fx_win - (0.16 - aa_u)) * inv_2aa_u).clamp(0.0, 1.0);
+                        let tu1: f32 = ((fx_win - (0.84 - aa_u)) * inv_2aa_u).clamp(0.0, 1.0);
+                        let tv0: f32 = ((fy_win - (0.20 - aa_v)) * inv_2aa_v).clamp(0.0, 1.0);
+                        let tv1: f32 = ((fy_win - (0.82 - aa_v)) * inv_2aa_v).clamp(0.0, 1.0);
+                        let pane_u: f32 = (tu0 * tu0 * (3.0 - 2.0 * tu0))
+                            * (1.0 - (tu1 * tu1 * (3.0 - 2.0 * tu1)));
+                        let pane_v: f32 = (tv0 * tv0 * (3.0 - 2.0 * tv0))
+                            * (1.0 - (tv1 * tv1 * (3.0 - 2.0 * tv1)));
+                        let td: f32 = ((depth - 48.0) * (1.0 / 77.0)).clamp(0.0, 1.0);
+                        let dist_fade: f32 = 1.0 - (td * td * (3.0 - 2.0 * td));
                         let pane_w: f32 = (pane_u * pane_v * dist_fade).clamp(0.0, 1.0);
                         let wall_base: Vec3 = surf_base.scale(0.84);
                         if pane_w > 0.01 {
-                            let cell_x: i32 = (u_coord * 0.45).floor() as i32;
-                            let cell_y: i32 = (world_p_px.get_y() * 0.32).floor() as i32;
+                            let cell_x: i32 = su_fl as i32;
+                            let cell_y: i32 = sy_fl as i32;
                             let h_bits: u32 = ((cell_x.wrapping_mul(73856093))
                                 ^ (cell_y.wrapping_mul(19349663)))
                                 as u32;
@@ -1010,9 +1065,13 @@ impl Renderer3D {
                     {
                         let abs_x: f32 = world_p_px.get_x().abs();
                         let edge_aa: f32 = (world_px_size * 1.4).clamp(0.05, 0.42);
-                        let curb_w: f32 = smoothstep_f32(9.9 - edge_aa, 9.9 + edge_aa, abs_x);
-                        let walk_w: f32 = smoothstep_f32(10.6 - edge_aa, 10.6 + edge_aa, abs_x);
-                        let micro_fade: f32 = 1.0 - smoothstep_f32(18.0, 58.0, depth);
+                        let inv_2edge: f32 = 0.5 / edge_aa;
+                        let tc: f32 = ((abs_x - (9.9 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
+                        let tw: f32 = ((abs_x - (10.6 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
+                        let tm: f32 = ((depth - 18.0) * (1.0 / 40.0)).clamp(0.0, 1.0);
+                        let curb_w: f32 = tc * tc * (3.0 - 2.0 * tc);
+                        let walk_w: f32 = tw * tw * (3.0 - 2.0 * tw);
+                        let micro_fade: f32 = 1.0 - (tm * tm * (3.0 - 2.0 * tm));
                         let micro: f32 = (((world_p_px.get_x() * 3.1).floor() as i32
                             ^ (world_p_px.get_z() * 3.1).floor() as i32)
                             & 3) as f32;
@@ -1041,8 +1100,12 @@ impl Renderer3D {
                     radiance = radiance.lerp(refl, refl_blend);
                 }
                 if fctx.fog_on {
-                    let height_atten: f32 =
-                        (1.0 / (1.0 + world_p_px.get_y().max(0.0) * 0.045)).clamp(0.32, 1.0);
+                    let py_world: f32 = world_p_px.get_y();
+                    let height_atten: f32 = if py_world > 0.0 {
+                        (1.0 / (1.0 + py_world * 0.045)).max(0.32)
+                    } else {
+                        1.0
+                    };
                     let fd: f32 = depth * fctx.inv_fog_dist * height_atten;
                     let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.85);
                     let sun_align: f32 = (-v_dot_l).max(0.0);
@@ -1066,11 +1129,8 @@ impl Renderer3D {
                     }
                 }
                 let rgba: [u8; 4] = exposed.to_aces_rgba8();
-                color_band[cidx] = rgba[0];
-                color_band[cidx + 1] = rgba[1];
-                color_band[cidx + 2] = rgba[2];
-                color_band[cidx + 3] = 255;
-                luma_band[out_row_luma + px] =
+                c_row[cidx..(cidx + 4)].copy_from_slice(&rgba);
+                l_row[px] =
                     (((rgba[0] as u32) * 77 + (rgba[1] as u32) * 150 + (rgba[2] as u32) * 29) >> 8)
                         as u8;
                 raw_ray = raw_ray.add(ray_dx);
@@ -1265,15 +1325,98 @@ impl Renderer3D {
             let row_up: usize = (y - 1) * w;
             let row_dn: usize = (y + 1) * w;
             let y_i32: i32 = y as i32;
-            for x in 1..(w - 1) {
-                let lc: i32 = luma[row + x] as i32;
-                let ln: i32 = luma[row_up + x] as i32;
-                let ls: i32 = luma[row_dn + x] as i32;
-                let le: i32 = luma[row + x + 1] as i32;
-                let lw: i32 = luma[row + x - 1] as i32;
+            let luma_c: &[u8] = &luma[row..(row + w)];
+            let luma_u: &[u8] = &luma[row_up..(row_up + w)];
+            let luma_d: &[u8] = &luma[row_dn..(row_dn + w)];
+            let bloom_row_mask: &[u8] = if has_bloom {
+                &bloom_active[bloom_r0..(bloom_r0 + bw)]
+            } else {
+                &[]
+            };
+            let row_has_bloom: bool =
+                has_bloom && bloom_row_mask.iter().any(|&flag: &u8| flag != 0);
+            let mut x: usize = 1;
+            let x_end: usize = w - 1;
+            while x < x_end {
+                let no_bloom_8: bool = x + 8 <= x_end
+                    && (!row_has_bloom
+                        || (bloom_row_mask[(x >> 2).min(bw_max)] == 0
+                            && bloom_row_mask[((x + 4) >> 2).min(bw_max)] == 0
+                            && bloom_row_mask[((x + 7) >> 2).min(bw_max)] == 0));
+                if no_bloom_8 {
+                    let lc_u8: u8 = luma_c[x];
+                    let splat: u64 = (lc_u8 as u64) * 0x0101_0101_0101_0101_u64;
+                    // SAFETY: `x >= 1` and `x + 8 <= w - 1`, so all 8-byte unaligned loads and boundary bytes are in bounds.
+                    let flat_8: bool = unsafe {
+                        let c8: u64 = luma_c.as_ptr().add(x).cast::<u64>().read_unaligned();
+                        let u8_w: u64 = luma_u.as_ptr().add(x).cast::<u64>().read_unaligned();
+                        let d8: u64 = luma_d.as_ptr().add(x).cast::<u64>().read_unaligned();
+                        c8 == splat
+                            && u8_w == splat
+                            && d8 == splat
+                            && luma_c[x - 1] == lc_u8
+                            && luma_c[x + 8] == lc_u8
+                            && luma_u[x - 1] == lc_u8
+                            && luma_u[x + 8] == lc_u8
+                            && luma_d[x - 1] == lc_u8
+                            && luma_d[x + 8] == lc_u8
+                    };
+                    if flat_8 {
+                        let sc8: usize = (row + x) * 4;
+                        let dc8: usize = dst_off + x * 4;
+                        // SAFETY: 32-byte range `[dc8..dc8+32]` lies strictly within this band row.
+                        unsafe {
+                            dst_ptr
+                                .add(dc8)
+                                .copy_from_nonoverlapping(src.as_ptr().add(sc8), 32);
+                        }
+                        x += 8;
+                        continue;
+                    }
+                }
+                let lc: i32 = luma_c[x] as i32;
+                let ln: i32 = luma_u[x] as i32;
+                let ls: i32 = luma_d[x] as i32;
+                let le: i32 = luma_c[x + 1] as i32;
+                let lw: i32 = luma_c[x - 1] as i32;
                 let lmax: i32 = lc.max(ln).max(ls).max(le).max(lw);
                 let lmin: i32 = lc.min(ln).min(ls).min(le).min(lw);
                 let contrast: i32 = lmax - lmin;
+                let sc: usize = (row + x) * 4;
+                let dc: usize = dst_off + x * 4;
+                if contrast < 3 {
+                    let pix_bloom: bool =
+                        row_has_bloom && bloom_row_mask[(x >> 2).min(bw_max)] != 0;
+                    if !pix_bloom {
+                        if !has_taa {
+                            // SAFETY: 4-byte copy within valid `src` and `dst_ptr` row bounds.
+                            unsafe {
+                                dst_ptr
+                                    .add(dc)
+                                    .copy_from_nonoverlapping(src.as_ptr().add(sc), 4);
+                            }
+                            x += 1;
+                            continue;
+                        }
+                        if contrast == 0 {
+                            let lc_u8: u8 = lc as u8;
+                            if luma_u[x - 1] == lc_u8
+                                && luma_u[x + 1] == lc_u8
+                                && luma_d[x - 1] == lc_u8
+                                && luma_d[x + 1] == lc_u8
+                            {
+                                // SAFETY: 4-byte copy within valid `src` and `dst_ptr` row bounds.
+                                unsafe {
+                                    dst_ptr
+                                        .add(dc)
+                                        .copy_from_nonoverlapping(src.as_ptr().add(sc), 4);
+                                }
+                                x += 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let (geom_edge, run_fxaa): (bool, bool) = if contrast >= 3 {
                     let tid_c: u32 = g_tri_idx[row + x];
                     let edge_v_id: bool =
@@ -1285,8 +1428,6 @@ impl Renderer3D {
                 } else {
                     (false, false)
                 };
-                let sc: usize = (row + x) * 4;
-                let dc: usize = dst_off + x * 4;
                 let mut rgb: [i32; 3] = [src[sc] as i32, src[sc + 1] as i32, src[sc + 2] as i32];
                 if run_fxaa {
                     let lnw: i32 = luma[row_up + x - 1] as i32;
@@ -1453,9 +1594,9 @@ impl Renderer3D {
                         }
                     }
                 }
-                if has_bloom {
+                if row_has_bloom {
                     let bx0: usize = (x >> 2).min(bw_max);
-                    if bloom_active[bloom_r0 + bx0] != 0 {
+                    if bloom_row_mask[bx0] != 0 {
                         let tx: f32 = ((x & 3) as f32) * 0.25;
                         let bl: [f32; 3] = Self::sample_bloom_bilinear_row(
                             bloom,
@@ -1476,6 +1617,95 @@ impl Renderer3D {
                         255,
                     ]);
                 }
+                x += 1;
+            }
+        }
+    }
+
+    /// Clears and rasterizes a disjoint horizontal G-Buffer band `[y0, y1)` across pre-clipped screen-space triangles.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Framebuffer width in pixels.
+    /// - `usize` - Inclusive starting scanline `y0`.
+    /// - `&[RasterTri2D]` - Ordered precomputed screen-space triangles.
+    /// - `&mut [f32]` - Disjoint reverse-Z depth band slice.
+    /// - `&mut [u32]` - Disjoint G-Buffer triangle index band slice.
+    fn rasterize_gbuffer_band(
+        w_usize: usize,
+        y0: usize,
+        tris: &[RasterTri2D],
+        depth_band: &mut [f32],
+        g_tri_band: &mut [u32],
+    ) {
+        depth_band.fill(0.0);
+        g_tri_band.fill(u32::MAX);
+        let band_rows: usize = depth_band.len() / w_usize.max(1);
+        if band_rows == 0 {
+            return;
+        }
+        let y0_i: i32 = y0 as i32;
+        let y1_last_i: i32 = (y0 + band_rows - 1) as i32;
+        for tri in tris.iter() {
+            if tri.max_y < y0_i || tri.min_y > y1_last_i {
+                continue;
+            }
+            let py_start: i32 = tri.min_y.max(y0_i);
+            let py_end: i32 = tri.max_y.min(y1_last_i);
+            let dy: f32 = (py_start - tri.min_y) as f32;
+            let mut w0_row: f32 = tri.dw_dy[0].mul_add(dy, tri.w_start[0]);
+            let mut w1_row: f32 = tri.dw_dy[1].mul_add(dy, tri.w_start[1]);
+            let mut w2_row: f32 = tri.dw_dy[2].mul_add(dy, tri.w_start[2]);
+            let mut inv_w_row: f32 = tri.d_inv_w_dy.mul_add(dy, tri.inv_w_start);
+            let mut row_off: usize = ((py_start - y0_i) as usize) * w_usize;
+            let span_max: i32 = tri.span_max;
+            let span_max_f: f32 = span_max as f32;
+            let min_x: i32 = tri.min_x;
+            let tri_id: u32 = tri.tri_id;
+            let slopes: [f32; 3] = tri.slopes;
+            let neg_inv_slopes: [f32; 3] = tri.neg_inv_slopes;
+            let d_inv_w_dx: f32 = tri.d_inv_w_dx;
+            for _py in py_start..=py_end {
+                let vals: [f32; 3] = [w0_row + 1e-5, w1_row + 1e-5, w2_row + 1e-5];
+                let mut k_lo: f32 = 0.0;
+                let mut k_hi: f32 = span_max_f;
+                let mut valid_span: bool = true;
+                for e in 0..3 {
+                    let slope: f32 = slopes[e];
+                    let val: f32 = vals[e];
+                    if slope > 1e-9 {
+                        k_lo = k_lo.max((val * neg_inv_slopes[e]).ceil());
+                    } else if slope < -1e-9 {
+                        k_hi = k_hi.min((val * neg_inv_slopes[e]).floor());
+                    } else if val < 0.0 {
+                        valid_span = false;
+                        break;
+                    }
+                }
+                if valid_span && k_lo <= k_hi {
+                    let start_k: i32 = (k_lo as i32).max(0);
+                    let end_k: i32 = (k_hi as i32).min(span_max);
+                    if start_k <= end_k {
+                        let mut inv_w: f32 = d_inv_w_dx.mul_add(start_k as f32, inv_w_row);
+                        let px0: usize = row_off + ((min_x + start_k) as usize);
+                        let px1: usize = row_off + ((min_x + end_k) as usize);
+                        for (d_slot, g_slot) in depth_band[px0..=px1]
+                            .iter_mut()
+                            .zip(g_tri_band[px0..=px1].iter_mut())
+                        {
+                            if inv_w > *d_slot {
+                                *d_slot = inv_w;
+                                *g_slot = tri_id;
+                            }
+                            inv_w += d_inv_w_dx;
+                        }
+                    }
+                }
+                w0_row += tri.dw_dy[0];
+                w1_row += tri.dw_dy[1];
+                w2_row += tri.dw_dy[2];
+                inv_w_row += tri.d_inv_w_dy;
+                row_off += w_usize;
             }
         }
     }
@@ -1585,6 +1815,7 @@ impl Renderer3D {
             cluster_ranges_scratch,
             projected_verts_scratch,
             unique_meshes_scratch,
+            raster_tris_scratch,
             has_taa_history,
             prev_vp_m0,
             frame_index,
@@ -1612,9 +1843,8 @@ impl Renderer3D {
             visible_scratch.push((dist_sq, obj_idx));
         }
         visible_scratch.sort_unstable_by(|a: &(f32, usize), b: &(f32, usize)| a.0.total_cmp(&b.0));
-        depth_buffer.fill(0.0);
-        g_tri_idx.fill(u32::MAX);
         shaded_tris.clear();
+        raster_tris_scratch.clear();
         for &(dist_sq, obj_idx) in visible_scratch.iter() {
             let obj: &SceneObject3D = &objects[obj_idx];
             let Some(chain) = mesh_lib.get(obj.get_mesh_id()) else {
@@ -1664,10 +1894,19 @@ impl Renderer3D {
             if cluster_ranges_scratch.is_empty() {
                 continue;
             }
+            let rot_basis: (Vec3, Vec3, Vec3) = tr.rotation_basis();
+            let tr_scale: Vec3 = tr.get_scale();
+            let tr_pos: Vec3 = tr.get_position();
             projected_verts_scratch.clear();
             projected_verts_scratch.reserve(verts.len());
             for v in verts.iter() {
-                let wp: Vec3 = tr.transform_point(v.get_position());
+                let lp: Vec3 = v.get_position();
+                let scaled: Vec3 = Vec3::new(
+                    lp.get_x() * tr_scale.get_x(),
+                    lp.get_y() * tr_scale.get_y(),
+                    lp.get_z() * tr_scale.get_z(),
+                );
+                let wp: Vec3 = Transform3D::rotate_with_basis(scaled, rot_basis).add(tr_pos);
                 let cp: [f32; 4] = vp.mul_point4(wp);
                 projected_verts_scratch.push((cp, wp));
             }
@@ -1731,7 +1970,11 @@ impl Renderer3D {
                         let wn: Vec3 = match cached_wn {
                             Some(n) => n,
                             None => {
-                                let computed: Vec3 = tr.transform_normal(verts[i0].get_normal());
+                                let computed: Vec3 = Transform3D::rotate_with_basis(
+                                    verts[i0].get_normal(),
+                                    rot_basis,
+                                )
+                                .normalize();
                                 cached_wn = Some(computed);
                                 computed
                             }
@@ -1790,65 +2033,51 @@ impl Renderer3D {
                         ];
                         let slopes: [f32; 3] = [dw0_dx, dw1_dx, dw2_dx];
                         let span_max: i32 = max_x - min_x;
-                        let span_max_f: f32 = span_max as f32;
                         let fx_start: f32 = (min_x as f32) + 0.5;
                         let fy_start: f32 = (min_y as f32) + 0.5;
-                        let mut w0_row: f32 = ((sx1 - fx_start) * (sy2 - fy_start)
+                        let w0_row: f32 = ((sx1 - fx_start) * (sy2 - fy_start)
                             - (sy1 - fy_start) * (sx2 - fx_start))
                             * inv_area;
-                        let mut w1_row: f32 = ((sx2 - fx_start) * (sy0 - fy_start)
+                        let w1_row: f32 = ((sx2 - fx_start) * (sy0 - fy_start)
                             - (sy2 - fy_start) * (sx0 - fx_start))
                             * inv_area;
-                        let mut w2_row: f32 = 1.0 - w0_row - w1_row;
-                        let mut inv_w_row: f32 =
-                            w0_row * inv_w0 + w1_row * inv_w1 + w2_row * inv_w2;
-                        let mut row_off: usize = (min_y as usize) * w_usize;
-                        for _py in min_y..=max_y {
-                            let vals: [f32; 3] = [w0_row + 1e-5, w1_row + 1e-5, w2_row + 1e-5];
-                            let mut k_lo: f32 = 0.0;
-                            let mut k_hi: f32 = span_max_f;
-                            let mut valid_span: bool = true;
-                            for e in 0..3 {
-                                let slope: f32 = slopes[e];
-                                let val: f32 = vals[e];
-                                if slope > 1e-9 {
-                                    k_lo = k_lo.max((val * neg_inv_slopes[e]).ceil());
-                                } else if slope < -1e-9 {
-                                    k_hi = k_hi.min((val * neg_inv_slopes[e]).floor());
-                                } else if val < 0.0 {
-                                    valid_span = false;
-                                    break;
-                                }
-                            }
-                            if valid_span && k_lo <= k_hi {
-                                let start_k: i32 = (k_lo as i32).max(0);
-                                let end_k: i32 = (k_hi as i32).min(span_max);
-                                if start_k <= end_k {
-                                    let mut inv_w: f32 =
-                                        d_inv_w_dx.mul_add(start_k as f32, inv_w_row);
-                                    let px0: usize = row_off + ((min_x + start_k) as usize);
-                                    let px1: usize = row_off + ((min_x + end_k) as usize);
-                                    for (d_slot, g_slot) in depth_buffer[px0..=px1]
-                                        .iter_mut()
-                                        .zip(g_tri_idx[px0..=px1].iter_mut())
-                                    {
-                                        if inv_w > *d_slot {
-                                            *d_slot = inv_w;
-                                            *g_slot = tri_id;
-                                        }
-                                        inv_w += d_inv_w_dx;
-                                    }
-                                }
-                            }
-                            w0_row += dw0_dy;
-                            w1_row += dw1_dy;
-                            w2_row += dw2_dy;
-                            inv_w_row += d_inv_w_dy;
-                            row_off += w_usize;
-                        }
+                        let w2_row: f32 = 1.0 - w0_row - w1_row;
+                        let inv_w_row: f32 = w0_row * inv_w0 + w1_row * inv_w1 + w2_row * inv_w2;
+                        raster_tris_scratch.push(RasterTri2D {
+                            min_y,
+                            max_y,
+                            min_x,
+                            span_max,
+                            tri_id,
+                            slopes,
+                            neg_inv_slopes,
+                            dw_dy: [dw0_dy, dw1_dy, dw2_dy],
+                            w_start: [w0_row, w1_row, w2_row],
+                            inv_w_start: inv_w_row,
+                            d_inv_w_dx,
+                            d_inv_w_dy,
+                        });
                     }
                 }
             }
+        }
+        {
+            let tris_ref: &[RasterTri2D] = raster_tris_scratch.as_slice();
+            let depth_base: usize = depth_buffer.as_mut_ptr() as usize;
+            let gtri_base: usize = g_tri_idx.as_mut_ptr() as usize;
+            let raster_grain: usize = (h_usize / 24).clamp(16, 32);
+            parallel_for_ranges(h_usize, raster_grain, |y0: usize, y1: usize| {
+                let rows: usize = y1 - y0;
+                // SAFETY: `parallel_for_ranges` partitions `0..h_usize` into disjoint row bands.
+                let d_band: &mut [f32] = unsafe {
+                    from_raw_parts_mut((depth_base as *mut f32).add(y0 * w_usize), rows * w_usize)
+                };
+                // SAFETY: Disjoint G-Buffer index row band for `[y0, y1)`.
+                let g_band: &mut [u32] = unsafe {
+                    from_raw_parts_mut((gtri_base as *mut u32).add(y0 * w_usize), rows * w_usize)
+                };
+                Self::rasterize_gbuffer_band(w_usize, y0, tris_ref, d_band, g_band);
+            });
         }
         let rt_step: usize = if rt_mode == RayTracingMode::Off {
             0
@@ -2022,7 +2251,7 @@ impl Renderer3D {
             let luma_base: usize = luma_buffer.as_mut_ptr() as usize;
             let bloom_base: usize = bloom_a.as_mut_ptr() as usize;
             let bloom_total_len: usize = bloom_a.len();
-            let shade_grain: usize = ((h_usize / 32).div_ceil(4) * 4).clamp(8, 24);
+            let shade_grain: usize = 8;
             parallel_for_ranges(h_usize, shade_grain, |y0: usize, y1: usize| {
                 let rows: usize = y1 - y0;
                 // SAFETY: `shade_grain` is a multiple of 4 and `parallel_for_ranges` yields disjoint row bands.
@@ -2098,7 +2327,7 @@ impl Renderer3D {
             let bloom_mask_ref: &[u8] = bloom_tile_active.as_slice();
             let hist_ref: &[u8] = aa_buffer.as_slice();
             let out_base: usize = out_pixels.as_mut_ptr() as usize;
-            let post_grain: usize = (h_usize / 32).clamp(8, 24);
+            let post_grain: usize = 8;
             parallel_for_ranges(h_usize, post_grain, |y0: usize, y1: usize| {
                 // SAFETY: `out_pixels` has capacity `>= byte_len`, `parallel_for_ranges` partitions `0..h_usize`
                 // into disjoint row ranges, and `post_process_band` writes all `(y1 - y0) * w_usize * 4` bytes.
@@ -2367,47 +2596,81 @@ impl Renderer3D {
     ) -> Option<PooledFrameLease> {
         let (viewport_w, viewport_h): (u32, u32) = viewport;
         let (pool, fence_id): (&RenderBufferPool, u64) = target_pool;
-        let interp: World3DSnapshot = snapshots.sample(alpha);
-        if interp.get_camera_cut() {
+        let k: f32 = alpha.clamp(0.0, 1.0);
+        let prev_snap: &World3DSnapshot = snapshots.get_prev_state();
+        let curr_snap: &World3DSnapshot = snapshots.get_curr_state();
+        let cam_cut: bool = curr_snap.get_camera_cut();
+        if cam_cut {
             self.invalidate_taa_history();
         }
+        let interp_cam: Camera3D = if cam_cut {
+            curr_snap.get_camera()
+        } else {
+            prev_snap.get_camera().lerp(curr_snap.get_camera(), k)
+        };
         let saved_cam: Camera3D = world.get_camera();
-        let saved_objs: Vec<(usize, Transform3D, Aabb3D)> = interp
-            .get_objects()
-            .iter()
-            .filter_map(|pose: &ObjectPose3D| {
-                let idx: usize = pose.get_object_index();
-                let obj: &SceneObject3D = world.get_objects().get(idx)?;
-                Some((idx, obj.get_transform(), obj.get_world_bounds()))
-            })
-            .collect();
-        world.set_camera(interp.get_camera());
-        for pose in interp.get_objects().iter() {
-            let idx: usize = pose.get_object_index();
-            let Some(mesh_id) = world.get_objects().get(idx).map(SceneObject3D::get_mesh_id) else {
+        let mut saved_objs: Vec<(usize, Transform3D, Aabb3D)> = {
+            let Self {
+                saved_objs_scratch, ..
+            } = self;
+            take(saved_objs_scratch)
+        };
+        saved_objs.clear();
+        world.set_camera(interp_cam);
+        let prev_objs: &[ObjectPose3D] = prev_snap.get_objects().as_slice();
+        let next_objs: &[ObjectPose3D] = curr_snap.get_objects().as_slice();
+        for (slot_idx, curr) in next_objs.iter().copied().enumerate() {
+            let obj_idx: usize = curr.get_object_index();
+            let mut blended_tr: Transform3D = curr.get_transform();
+            if curr.get_visible()
+                && let Some(prev) = prev_objs.get(slot_idx).copied()
+            {
+                let continuous: bool = prev.get_visible()
+                    && prev.get_object_index() == obj_idx
+                    && prev.get_teleport_epoch() == curr.get_teleport_epoch();
+                if continuous {
+                    blended_tr = prev
+                        .get_transform()
+                        .lerp_shortest_angle(curr.get_transform(), k);
+                }
+            }
+            let Some((orig_tr, orig_wb, mesh_id)) =
+                world.get_objects().get(obj_idx).map(|o: &SceneObject3D| {
+                    (o.get_transform(), o.get_world_bounds(), o.get_mesh_id())
+                })
+            else {
                 continue;
             };
+            if orig_tr == blended_tr {
+                continue;
+            }
+            saved_objs.push((obj_idx, orig_tr, orig_wb));
             let local_bounds: Aabb3D = world
                 .get_mesh_library()
                 .get(mesh_id)
                 .and_then(|c: &MeshLodChain| c.get_levels().first())
                 .map(Mesh3D::get_bounds)
                 .unwrap_or_else(|| Aabb3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
-            let world_b: Aabb3D = pose.get_transform().transform_aabb(local_bounds);
-            if let Some(obj_mut) = world.get_mut_objects().get_mut(idx) {
-                obj_mut.set_transform(pose.get_transform());
+            let world_b: Aabb3D = blended_tr.transform_aabb(local_bounds);
+            if let Some(obj_mut) = world.get_mut_objects().get_mut(obj_idx) {
+                obj_mut.set_transform(blended_tr);
                 obj_mut.set_world_bounds(world_b);
             }
         }
         let result: Option<PooledFrameLease> =
             self.render_world_into_pool(world, viewport_w, viewport_h, quality, pool, fence_id);
         world.set_camera(saved_cam);
-        for (idx, tr, wb) in saved_objs.into_iter() {
+        for &(idx, tr, wb) in saved_objs.iter() {
             if let Some(obj_mut) = world.get_mut_objects().get_mut(idx) {
                 obj_mut.set_transform(tr);
                 obj_mut.set_world_bounds(wb);
             }
         }
+        saved_objs.clear();
+        let Self {
+            saved_objs_scratch, ..
+        } = self;
+        *saved_objs_scratch = saved_objs;
         result
     }
 

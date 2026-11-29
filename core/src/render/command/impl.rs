@@ -154,6 +154,17 @@ impl DisplayList {
                     Self::mix_hash(&mut hash, buffer.get_width() as u64);
                     Self::mix_hash(&mut hash, buffer.get_height() as u64);
                 }
+                DrawCommand::SharedImage {
+                    rect,
+                    width,
+                    height,
+                    ..
+                } => {
+                    Self::mix_hash(&mut hash, 6);
+                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
+                    Self::mix_hash(&mut hash, *width as u64);
+                    Self::mix_hash(&mut hash, *height as u64);
+                }
                 DrawCommand::Line {
                     from,
                     to,
@@ -368,6 +379,23 @@ impl DisplayList {
                     Self::mix_hash(&mut hash, buffer.get_width() as u64);
                     Self::mix_hash(&mut hash, buffer.get_height() as u64);
                     Self::mix_hash(&mut hash, buffer.get_pixels().as_ptr() as usize as u64);
+                    Self::mix_hash(&mut hash, radius.max_radius().to_bits() as u64);
+                }
+                DrawCommand::SharedImage {
+                    rect,
+                    width,
+                    height,
+                    pixels,
+                    radius,
+                } => {
+                    Self::mix_hash(&mut hash, 6);
+                    Self::mix_hash(&mut hash, rect.get_x().to_bits() as u64);
+                    Self::mix_hash(&mut hash, rect.get_y().to_bits() as u64);
+                    Self::mix_hash(&mut hash, rect.get_width().to_bits() as u64);
+                    Self::mix_hash(&mut hash, rect.get_height().to_bits() as u64);
+                    Self::mix_hash(&mut hash, *width as u64);
+                    Self::mix_hash(&mut hash, *height as u64);
+                    Self::mix_hash(&mut hash, pixels.as_ptr() as usize as u64);
                     Self::mix_hash(&mut hash, radius.max_radius().to_bits() as u64);
                 }
                 DrawCommand::Line {
@@ -873,6 +901,24 @@ impl PaintPass {
                     rect.get_height(),
                 ),
                 buffer: buffer.clone(),
+                radius: *radius,
+            },
+            DrawCommand::SharedImage {
+                rect,
+                width,
+                height,
+                pixels,
+                radius,
+            } => DrawCommand::SharedImage {
+                rect: Rect::new(
+                    rect.get_x() + dx,
+                    rect.get_y() + dy,
+                    rect.get_width(),
+                    rect.get_height(),
+                ),
+                width: *width,
+                height: *height,
+                pixels: Arc::clone(pixels),
                 radius: *radius,
             },
             DrawCommand::Line {

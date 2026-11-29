@@ -367,9 +367,9 @@ pub(crate) fn win32_display_refresh_rate_hz(hwnd: usize) -> f32 {
         let hz: i32 = GetDeviceCaps(hdc, GDI_VREFRESH);
         let _: i32 = ReleaseDC(hwnd as isize, hdc);
         if hz >= 24 {
-            (hz as f32).clamp(24.0, 480.0)
+            (hz as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
         } else {
-            60.0
+            FALLBACK_REFRESH_RATE_HZ
         }
     }
 }

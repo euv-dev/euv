@@ -198,6 +198,17 @@ impl Renderer {
         *last_hashed_mode = None;
     }
 
+    /// Synchronizes the fallback policy engine with the active native display refresh rate in Hertz.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer.
+    /// - `f32` - Active display refresh rate in Hertz.
+    pub fn set_display_refresh_rate_hz(&mut self, display_refresh_hz: f32) {
+        self.get_mut_fallback_policy()
+            .update_display_refresh_hz(display_refresh_hz);
+    }
+
     /// Captures the active visual semantics contract verifying zero quality degradation across fallback transitions.
     ///
     /// # Arguments

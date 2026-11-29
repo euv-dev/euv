@@ -65,7 +65,7 @@ impl<'a> GameRenderContext<'a> {
         *gpu_composite
     }
 
-    /// Blits a pooled CPU fallback frame lease into `rect` inside this game viewport.
+    /// Blits a pooled CPU fallback frame lease into `rect` inside this game viewport with zero per-frame pixel copy.
     ///
     /// # Arguments
     ///
@@ -73,7 +73,24 @@ impl<'a> GameRenderContext<'a> {
     /// - `Rect` - Local destination rectangle.
     /// - `&PooledFrameLease` - Rendered pooled RGBA8 frame lease.
     pub fn blit_pooled_frame(&mut self, rect: Rect, lease: &PooledFrameLease) {
-        self.blit_framebuffer(rect, lease.to_image_buffer_copy());
+        let Self {
+            bounds,
+            display_list,
+            ..
+        } = self;
+        let world: Rect = Rect::new(
+            bounds.get_x() + rect.get_x(),
+            bounds.get_y() + rect.get_y(),
+            rect.get_width(),
+            rect.get_height(),
+        );
+        display_list.push(DrawCommand::SharedImage {
+            rect: world,
+            width: lease.get_width(),
+            height: lease.get_height(),
+            pixels: lease.shared_pixels(),
+            radius: CornerRadius::default(),
+        });
     }
 
     /// Returns the logical width and height of the game viewport.
@@ -506,34 +523,31 @@ impl<'a> GameRenderContext<'a> {
         rendered
     }
 
-    /// Renders all visible 2D entities in `world` using discontinuity-safe render-time interpolation between `prev` and `curr` snapshots at `alpha`.
+    /// Renders all visible 2D entities in `world` using a pre-sampled `World2DSnapshot` with zero heap allocation for `<= 128` entities.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable render context.
     /// - `&GameWorld` - Authoritative ECS world providing sprite appearance metadata.
-    /// - `&World2DSnapshot` - Previous fixed-step immutable snapshot.
-    /// - `&World2DSnapshot` - Current fixed-step immutable snapshot.
-    /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
+    /// - `&World2DSnapshot` - Pre-interpolated world snapshot.
     ///
     /// # Returns
     ///
     /// - `usize` - Number of visible interpolated entities drawn.
-    pub fn render_interpolated_world(
+    pub fn render_snapshot_world(
         &mut self,
         world: &GameWorld,
-        prev: &World2DSnapshot,
-        curr: &World2DSnapshot,
-        alpha: f32,
+        snapshot: &World2DSnapshot,
     ) -> usize {
-        let interp: World2DSnapshot = prev.interpolate(curr, alpha);
-        let camera: Camera2D = interp.get_camera();
+        let camera: Camera2D = snapshot.get_camera();
         let vp: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(vp);
         let zoom: f32 = camera.get_zoom().max(0.25);
-        let poses: &[EntityPose2D] = interp.get_entities().as_slice();
+        let poses: &[EntityPose2D] = snapshot.get_entities().as_slice();
         let records: &[EntityRecord] = world.get_entities().as_slice();
-        let mut draw_order: Vec<(i32, usize)> = Vec::with_capacity(poses.len());
+        let mut stack_order: [(i32, usize); 128] = [(0, 0); 128];
+        let mut stack_len: usize = 0;
+        let mut heap_order: Vec<(i32, usize)> = Vec::new();
         for (idx, pose) in poses.iter().enumerate() {
             if !pose.get_alive() {
                 continue;
@@ -558,13 +572,28 @@ impl<'a> GameRenderContext<'a> {
             if bounds.intersect(vis).is_none() {
                 continue;
             }
-            draw_order.push((sp.get_z_order(), idx));
+            let item: (i32, usize) = (sp.get_z_order(), idx);
+            if heap_order.is_empty() && stack_len < stack_order.len() {
+                stack_order[stack_len] = item;
+                stack_len += 1;
+            } else {
+                if heap_order.is_empty() {
+                    heap_order.reserve(poses.len());
+                    heap_order.extend_from_slice(&stack_order[..stack_len]);
+                }
+                heap_order.push(item);
+            }
         }
-        draw_order.sort_by(|a: &(i32, usize), b: &(i32, usize)| {
+        let order_slice: &mut [(i32, usize)] = if heap_order.is_empty() {
+            &mut stack_order[..stack_len]
+        } else {
+            heap_order.as_mut_slice()
+        };
+        order_slice.sort_unstable_by(|a: &(i32, usize), b: &(i32, usize)| {
             a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
         });
-        let rendered: usize = draw_order.len();
-        for (_, idx) in draw_order.into_iter() {
+        let rendered: usize = order_slice.len();
+        for &(_, idx) in order_slice.iter() {
             let ent: &EntityRecord = &records[idx];
             let Some(sp) = ent.sprite_component() else {
                 continue;
@@ -626,6 +655,30 @@ impl<'a> GameRenderContext<'a> {
             }
         }
         rendered
+    }
+
+    /// Renders all visible 2D entities in `world` using discontinuity-safe render-time interpolation between `prev` and `curr` snapshots at `alpha`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `&GameWorld` - Authoritative ECS world providing sprite appearance metadata.
+    /// - `&World2DSnapshot` - Previous fixed-step immutable snapshot.
+    /// - `&World2DSnapshot` - Current fixed-step immutable snapshot.
+    /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of visible interpolated entities drawn.
+    pub fn render_interpolated_world(
+        &mut self,
+        world: &GameWorld,
+        prev: &World2DSnapshot,
+        curr: &World2DSnapshot,
+        alpha: f32,
+    ) -> usize {
+        let interp: World2DSnapshot = prev.interpolate(curr, alpha);
+        self.render_snapshot_world(world, &interp)
     }
 
     /// Renders all active pooled particles in `particles` through `camera` with frustum culling and lifetime interpolation.
@@ -818,30 +871,39 @@ impl GameEngineHost {
             Ok(mut clock) => (clock.tick(dt_secs), clock.get_fixed_dt()),
             Err(_) => (0, 1.0 / 60.0),
         };
-        let input_with_edges: InputState = self
-            .get_input()
-            .try_borrow()
-            .map(|guard: Ref<'_, InputState>| guard.clone())
-            .unwrap_or_default();
-        let held_only_input: InputState = input_with_edges.without_edges();
         let Self { scene, .. } = self;
         if let Ok(mut game) = scene.try_borrow_mut() {
-            for substep_idx in 0..steps {
-                let step_input: &InputState = if substep_idx == 0 {
-                    &input_with_edges
+            if steps == 0 {
+                if let Ok(input_ref) = self.get_input().try_borrow() {
+                    game.update(dt_secs, &input_ref);
                 } else {
-                    &held_only_input
-                };
-                game.fixed_update(fixed_dt, step_input);
-            }
-            let update_input: &InputState = if steps > 0 {
-                &held_only_input
+                    let fallback: InputState = InputState::default();
+                    game.update(dt_secs, &fallback);
+                }
             } else {
-                &input_with_edges
-            };
-            game.update(dt_secs, update_input);
-        }
-        if steps > 0
+                if let Ok(input_ref) = self.get_input().try_borrow() {
+                    game.fixed_update(fixed_dt, &input_ref);
+                } else {
+                    let fallback: InputState = InputState::default();
+                    game.fixed_update(fixed_dt, &fallback);
+                }
+                if let Ok(mut input_mut) = self.get_input().try_borrow_mut() {
+                    input_mut.begin_frame();
+                }
+                if let Ok(input_ref) = self.get_input().try_borrow() {
+                    for _ in 1..steps {
+                        game.fixed_update(fixed_dt, &input_ref);
+                    }
+                    game.update(dt_secs, &input_ref);
+                } else {
+                    let fallback: InputState = InputState::default();
+                    for _ in 1..steps {
+                        game.fixed_update(fixed_dt, &fallback);
+                    }
+                    game.update(dt_secs, &fallback);
+                }
+            }
+        } else if steps > 0
             && let Ok(mut input) = self.get_input().try_borrow_mut()
         {
             input.begin_frame();

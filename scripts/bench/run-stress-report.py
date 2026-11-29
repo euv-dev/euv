@@ -2,9 +2,9 @@
 """Canonical release benchmark, stress-matrix, and automation verification runner for euv.
 
 Builds `euv-performance` once in release mode, runs the 27-benchmark suite across
-N warmed passes (computing per-benchmark medians), executes the 4-scenario opt-in
+N warmed passes (computing per-benchmark medians), executes the 8-scenario opt-in
 `--stress-matrix` verification suite (including interleaved A/B partial-layout damage
-bit-exact parity), verifies `euv-automation` release tests (async DevAutomationBridge
+bit-exact parity and 240Hz/360Hz scroll & 2D/3D game stability), verifies `euv-automation` release tests (async DevAutomationBridge
 and AI Schema v2), enforces hard performance budgets, and optionally writes the single
 canonical report at `performance/BENCHMARK_REPORT.md`.
 """
@@ -44,6 +44,7 @@ BENCH_BUDGETS_MS: dict[str, float] = {
     "ui_router_freeze_switch": 5.0,
     "ui_datatable_filter_select": 5.0,
     "font_text_wrap_measure_cache": 0.1,
+    "game3d_cinematic_max_rt_125pct": 4.167,
 }
 
 
@@ -261,25 +262,69 @@ def verify_all_gates(
         "stress_virtual_list_scroll_tail",
         "stress_window_resize_reflow",
         "stress_terminal_tui_diff",
+        "stress_scroll_240hz_stability",
+        "stress_game2d_240hz_stability",
+        "stress_game3d_240hz_stability",
+        "stress_game3d_240hz_stability_gpu",
     ]
+    high_refresh_240_scenarios = {
+        "stress_scroll_240hz_stability",
+        "stress_game2d_240hz_stability",
+        "stress_game3d_240hz_stability",
+        "stress_game3d_240hz_stability_gpu",
+    }
+    high_refresh_360_scenarios = {
+        "stress_scroll_240hz_stability",
+        "stress_game2d_240hz_stability",
+        "stress_game3d_240hz_stability_gpu",
+    }
     for scenario in required_scenarios:
         if scenario not in entries:
             failures.append(f"MISSING stress scenario: {scenario}")
             continue
         entry = entries[scenario]
         lat = entry["latency"]
+        over_360 = int(lat.get("over_2_78ms_count", 0))
+        over_240 = int(lat.get("over_4_17ms_count", 0))
         over_144 = int(lat["over_6_94ms_count"])
         over_60 = int(lat["over_16_67ms_count"])
-        status = "PASS" if over_144 == 0 and over_60 == 0 else "FAIL"
+        ok = over_144 == 0 and over_60 == 0
+        if scenario in high_refresh_240_scenarios and over_240 > 0:
+            ok = False
+        if scenario in high_refresh_360_scenarios and over_360 > 0:
+            ok = False
+        status = "PASS" if ok else "FAIL"
         print(
             f"[{status}] {scenario:36s} p50={float(lat['p50_us']):7.1f}us "
             f"p95={float(lat['p95_us']):7.1f}us p99={float(lat['p99_us']):7.1f}us "
-            f">6.94ms={over_144} >16.67ms={over_60}  {entry['detail']}"
+            f">2.78ms={over_360} >4.17ms={over_240} >6.94ms={over_144} >16.67ms={over_60}  {entry['detail']}"
         )
+        if scenario in high_refresh_240_scenarios and over_240 > 0:
+            failures.append(f"{scenario}: over_4_17ms_count={over_240} (> 0, missed 240Hz budget)")
+        if scenario in high_refresh_360_scenarios and over_360 > 0:
+            failures.append(f"{scenario}: over_2_78ms_count={over_360} (> 0, missed 360Hz budget)")
         if over_144 > 0:
             failures.append(f"{scenario}: over_6_94ms_count={over_144} (> 0)")
         if over_60 > 0:
             failures.append(f"{scenario}: over_16_67ms_count={over_60} (> 0)")
+
+    scroll_240 = entries.get("stress_scroll_240hz_stability")
+    if scroll_240 and "layout_nodes=0" not in str(scroll_240.get("detail", "")):
+        failures.append(
+            f"stress_scroll_240hz_stability: non-zero relayout during scroll ({scroll_240.get('detail')})"
+        )
+
+    game3d_cpu = entries.get("stress_game3d_240hz_stability")
+    if game3d_cpu and "parity=true" not in str(game3d_cpu.get("detail", "")):
+        failures.append(
+            f"stress_game3d_240hz_stability: bit-exact parity check failed ({game3d_cpu.get('detail')})"
+        )
+
+    game3d_gpu = entries.get("stress_game3d_240hz_stability_gpu")
+    if game3d_gpu and "cpu_rgba_bytes=0" not in str(game3d_gpu.get("detail", "")):
+        failures.append(
+            f"stress_game3d_240hz_stability_gpu: unexpected CPU RGBA upload ({game3d_gpu.get('detail')})"
+        )
 
     ab = stress_payload.get("partial_damage_ab")
     if not isinstance(ab, dict):
@@ -407,10 +452,12 @@ def build_canonical_markdown_report(
                 fmt_us(float(lat["p95_us"])),
                 fmt_us(float(lat["p99_us"])),
                 fmt_us(float(lat["max_us"])),
+                fmt_us(float(lat.get("jitter_us", 0.0))),
+                str(lat.get("over_2_78ms_count", 0)),
+                str(lat.get("over_4_17ms_count", 0)),
                 str(lat["over_6_94ms_count"]),
                 str(lat["over_16_67ms_count"]),
-                f"{float(lat['mean_dirty_area_ratio']):.4f}",
-                str(lat["full_redraw_count"]),
+                f"{float(lat.get('effective_fps', 0.0)):,.0f}",
             ]
         )
     lines.extend(
@@ -422,13 +469,17 @@ def build_canonical_markdown_report(
                 "p95",
                 "p99",
                 "Max",
+                "Jitter",
+                ">2.78ms (360Hz)",
+                ">4.17ms (240Hz)",
                 ">6.94ms (144Hz)",
                 ">16.67ms (60Hz)",
-                "Dirty Ratio",
-                "Full Redraws",
+                "Eff. FPS",
             ],
             [
                 "left",
+                "right",
+                "right",
                 "right",
                 "right",
                 "right",
@@ -442,6 +493,71 @@ def build_canonical_markdown_report(
             stress_rows,
         )
     )
+
+    hr_names = [
+        "stress_scroll_240hz_stability",
+        "stress_game2d_240hz_stability",
+        "stress_game3d_240hz_stability",
+        "stress_game3d_240hz_stability_gpu",
+    ]
+    entry_map = {e["name"]: e for e in stress_payload.get("entries", [])}
+    hr_rows: list[list[str]] = []
+    for hr_name in hr_names:
+        entry = entry_map.get(hr_name)
+        if not entry:
+            continue
+        lat = entry["latency"]
+        hr_rows.append(
+            [
+                f"`{hr_name}`",
+                fmt_us(float(lat["p50_us"])),
+                fmt_us(float(lat["p95_us"])),
+                fmt_us(float(lat["p99_us"])),
+                fmt_us(float(lat["max_us"])),
+                fmt_us(float(lat.get("jitter_us", 0.0))),
+                f"{float(lat.get('missed_240hz_pct', 0.0)):.2f}%",
+                f"{float(lat.get('missed_360hz_pct', 0.0)):.2f}%",
+                f"{float(lat.get('effective_fps', 0.0)):,.0f}",
+                str(entry.get("detail", "")),
+            ]
+        )
+    if hr_rows:
+        lines.extend(
+            [
+                "",
+                "### 240Hz / 360Hz Sustained High-Refresh Stability Summary",
+                "",
+            ]
+        )
+        lines.extend(
+            format_gfm_table(
+                [
+                    "Scenario",
+                    "p50",
+                    "p95",
+                    "p99",
+                    "Max",
+                    "Jitter",
+                    "Miss 240Hz",
+                    "Miss 360Hz",
+                    "Eff. FPS",
+                    "Verification Detail",
+                ],
+                [
+                    "left",
+                    "right",
+                    "right",
+                    "right",
+                    "right",
+                    "right",
+                    "right",
+                    "right",
+                    "right",
+                    "left",
+                ],
+                hr_rows,
+            )
+        )
 
     ab = stress_payload.get("partial_damage_ab")
     if isinstance(ab, dict):

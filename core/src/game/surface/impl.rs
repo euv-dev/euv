@@ -339,13 +339,21 @@ impl RenderBufferPool {
         let free_idx_opt: Option<usize> = guard
             .get_slots()
             .iter()
-            .position(|slot: &PooledRenderBufferSlot| !slot.get_in_flight());
+            .position(|slot: &PooledRenderBufferSlot| {
+                !slot.get_in_flight() && Arc::strong_count(&slot.pixels) == 1
+            })
+            .or_else(|| {
+                guard
+                    .get_slots()
+                    .iter()
+                    .position(|slot: &PooledRenderBufferSlot| !slot.get_in_flight())
+            });
         let Some(slot_index) = free_idx_opt else {
             let rej: u64 = guard.get_backpressure_rejections().saturating_add(1);
             guard.set_backpressure_rejections(rej);
             return None;
         };
-        let mut pixels: Vec<u8> = {
+        let mut pixels_arc: Arc<Vec<u8>> = {
             let slot: &mut PooledRenderBufferSlot = &mut guard.get_mut_slots()[slot_index];
             slot.set_in_flight(true);
             slot.set_checked_out(true);
@@ -354,9 +362,17 @@ impl RenderBufferPool {
             slot.set_fence_id(fence_id);
             let next_gen: u64 = slot.get_generation().wrapping_add(1);
             slot.set_generation(next_gen);
-            take(slot.get_mut_pixels())
+            let Self { .. } = self;
+            take(&mut slot.pixels)
         };
         let generation: u64 = guard.get_slots()[slot_index].get_generation();
+        let exclusive: bool = Arc::get_mut(&mut pixels_arc).is_some();
+        let pixels: &mut Vec<u8> = if exclusive {
+            Arc::make_mut(&mut pixels_arc)
+        } else {
+            pixels_arc = Arc::new(Vec::new());
+            Arc::make_mut(&mut pixels_arc)
+        };
         if pixels.capacity() < needed {
             pixels.reserve_exact(needed - pixels.len());
             let allocs: u64 = guard.get_backing_allocations().saturating_add(1);
@@ -374,7 +390,7 @@ impl RenderBufferPool {
             height,
             fence_id,
             generation,
-            pixels,
+            pixels: pixels_arc,
             released: false,
         })
     }
@@ -440,8 +456,95 @@ impl RenderBufferPool {
     }
 }
 
+/// Shared pixel-buffer accessors for `PooledRenderBufferSlot`.
+impl PooledRenderBufferSlot {
+    /// Returns a read-only reference to this slot's pixel storage vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Pool slot reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Vec<u8>` - Pixel storage vector.
+    #[must_use]
+    pub fn get_pixels(&self) -> &Vec<u8> {
+        let Self { pixels, .. } = self;
+        pixels.as_ref()
+    }
+
+    /// Returns an exclusive mutable reference to this slot's pixel storage vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable pool slot reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Vec<u8>` - Mutable pixel storage vector.
+    pub fn get_mut_pixels(&mut self) -> &mut Vec<u8> {
+        let Self { pixels, .. } = self;
+        Arc::make_mut(pixels)
+    }
+
+    /// Replaces this slot's pixel storage vector with `next`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable pool slot reference.
+    /// - `Vec<u8>` - Replacement pixel storage vector.
+    pub fn set_pixels(&mut self, next: Vec<u8>) {
+        let Self { pixels, .. } = self;
+        *pixels = Arc::new(next);
+    }
+}
+
 /// Buffer access, fence-gated submission, and explicit release for `PooledFrameLease`.
 impl PooledFrameLease {
+    /// Returns a read-only reference to the leased RGBA8 pixel vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Frame lease reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&Vec<u8>` - Leased RGBA8 byte vector.
+    #[must_use]
+    pub fn get_pixels(&self) -> &Vec<u8> {
+        let Self { pixels, .. } = self;
+        pixels.as_ref()
+    }
+
+    /// Returns an exclusive mutable reference to the leased RGBA8 pixel vector (zero-alloc when uniquely owned).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable frame lease.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Vec<u8>` - Mutable RGBA8 byte vector.
+    pub fn get_mut_pixels(&mut self) -> &mut Vec<u8> {
+        let Self { pixels, .. } = self;
+        Arc::make_mut(pixels)
+    }
+
+    /// Clones an O(1) shared handle to the rendered pixel bytes for zero-copy display-list submission.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Frame lease reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Arc<Vec<u8>>` - Shared reference-counted RGBA8 pixel buffer.
+    #[must_use]
+    pub fn shared_pixels(&self) -> Arc<Vec<u8>> {
+        let Self { pixels, .. } = self;
+        Arc::clone(pixels)
+    }
+
     /// Returns a read-only slice of the rendered RGBA8 pixels.
     ///
     /// # Arguments
@@ -519,12 +622,15 @@ impl PooledFrameLease {
         let width: u32 = self.get_width();
         let height: u32 = self.get_height();
         let fence_id: u64 = self.get_fence_id();
-        let pixels: Vec<u8> = take(self.get_mut_pixels());
+        let pixels: Arc<Vec<u8>> = {
+            let Self { pixels, .. } = self;
+            take(pixels)
+        };
         let Self { state, .. } = self;
         if let Ok(mut guard) = state.try_borrow_mut() {
             let completed: u64 = guard.get_completed_fence();
             if let Some(slot) = guard.get_mut_slots().get_mut(slot_index) {
-                slot.set_pixels(pixels);
+                slot.pixels = pixels;
                 slot.set_width(width);
                 slot.set_height(height);
                 slot.set_fence_id(fence_id);

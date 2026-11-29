@@ -12,9 +12,12 @@ pub struct ShowcaseState {
     /// Derived memo computing `counter * 2` without redundant notifications.
     #[get(type(copy))]
     pub(crate) doubled: Memo<i32>,
-    /// Active render mode selector index (`0 = Auto`, `1 = Software`, `2 = Hardware`, `3 = Hybrid`).
+    /// Active component-scoped demo render pipeline preview index (`0 = Auto`, `1 = Software`, `2 = Hardware`, `3 = Hybrid`; never mutates global `App` renderer).
     #[get(type(copy))]
     pub(crate) render_mode_index: Signal<usize>,
+    /// Active component-scoped demo FPS cap index on `/window` (`0 = Native Uncapped`, `1 = 30`, `2 = 60`, `3 = 120`, `4 = 144`, `5 = 240`, `6 = 360`; never mutates global `App` frame cap).
+    #[get(type(copy))]
+    pub(crate) demo_fps_cap_index: Signal<usize>,
     /// Active reactive theme state across all 17 design schemes and light/dark modes.
     pub(crate) theme: UiThemeState,
     /// Controlled form text input value.

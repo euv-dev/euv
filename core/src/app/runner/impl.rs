@@ -214,7 +214,9 @@ impl App {
         let window_state: WindowState = platform.create_window(config.get_window())?;
         let kind: PlatformKind = platform.kind();
         let caps: PlatformCapabilities = platform.capabilities();
-        let native_hz: f32 = platform.display_refresh_rate_hz().clamp(24.0, 480.0);
+        let native_hz: f32 = platform
+            .display_refresh_rate_hz()
+            .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
         let scene: SceneHandle = SceneHandle::new_tree();
         let context: Context = Context::new(scene.clone(), kind);
         let dynamic_hub: DynamicUpdateHub = context.get_dynamic_hub().clone();
@@ -234,13 +236,14 @@ impl App {
         let _: bool = context.get_immersive_fullscreen().set(init_fs);
         let _: bool = context.get_display_refresh_rate().set(native_hz);
         let _: bool = context.get_live_fps().set(native_hz);
-        let renderer: Renderer = Renderer::new(
+        let mut renderer: Renderer = Renderer::new(
             kind,
             caps,
             window_state.get_physical_width(),
             window_state.get_physical_height(),
             config.get_window().get_render(),
         );
+        renderer.set_display_refresh_rate_hz(native_hz);
         Ok(Self {
             config,
             platform,
@@ -508,7 +511,9 @@ impl App {
     /// - `f32` - Effective target refresh cadence in Hertz.
     #[must_use]
     pub fn target_hz(&self) -> f32 {
-        let native_hz: f32 = self.get_display_refresh_rate_hz().clamp(24.0, 480.0);
+        let native_hz: f32 = self
+            .get_display_refresh_rate_hz()
+            .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
         match self.fps_limit() {
             Some(cap) => (cap.max(1) as f32).min(native_hz),
             None => native_hz,
@@ -679,11 +684,13 @@ impl App {
     /// - `&Self` - Mutable application.
     /// - `f32` - Measured or queried display refresh rate in Hertz.
     pub fn update_display_refresh_rate_hz(&mut self, hz: f32) {
-        if !hz.is_finite() || hz < 24.0 {
+        if !hz.is_finite() || hz < MIN_REFRESH_RATE_HZ {
             return;
         }
-        let clamped: f32 = (hz.clamp(24.0, 480.0) * 10.0).round() * 0.1;
+        let clamped: f32 =
+            (hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ) * 10.0).round() * 0.1;
         self.set_display_refresh_rate_hz(clamped);
+        self.get_mut_renderer().set_display_refresh_rate_hz(clamped);
         let _: bool = self
             .get_context()
             .get_display_refresh_rate()
@@ -704,10 +711,11 @@ impl App {
     /// - `&Self` - Mutable application.
     /// - `f32` - Measured host presentation cadence in Hertz.
     pub fn report_host_refresh_rate(&mut self, measured_hz: f32) {
-        if !measured_hz.is_finite() || measured_hz < 24.0 {
+        if !measured_hz.is_finite() || measured_hz < MIN_REFRESH_RATE_HZ {
             return;
         }
-        let rounded: f32 = (measured_hz.clamp(24.0, 480.0) * 10.0).round() * 0.1;
+        let rounded: f32 =
+            (measured_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ) * 10.0).round() * 0.1;
         if (rounded - self.get_display_refresh_rate_hz()).abs() >= 1.5 {
             self.update_display_refresh_rate_hz(rounded);
         } else if self.get_fps_accum_frames() == 0 {
@@ -1192,7 +1200,9 @@ impl App {
         let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
         let _: bool = self.get_context().get_live_fps().set_if_changed(0.0);
         let target_hz: f32 = self.target_hz();
-        let native_mode_hz: f32 = self.get_display_refresh_rate_hz().clamp(24.0, 480.0);
+        let native_mode_hz: f32 = self
+            .get_display_refresh_rate_hz()
+            .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
         let layout_telemetry: LayoutTelemetry = self.get_layout_engine().layout_telemetry();
         self.get_mut_surface_present().record_skipped_no_damage();
         self.set_last_frame_telemetry(FrameTelemetry {
@@ -2202,11 +2212,13 @@ impl App {
             self.set_resume_zero_dt_pending(false);
         }
         let raw_dt: f32 = self.get_frame_clock().get_delta_secs();
-        let native_hz: f32 = self.get_display_refresh_rate_hz().clamp(24.0, 480.0);
+        let native_hz: f32 = self
+            .get_display_refresh_rate_hz()
+            .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
         let anim_dt: f32 = if resume_zero_dt {
             0.0
         } else if raw_dt > 0.0001 {
-            raw_dt.clamp(1.0 / 480.0, 0.05)
+            raw_dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05)
         } else {
             1.0 / native_hz
         };
@@ -2740,7 +2752,7 @@ impl App {
         }
         let composite_only: bool = tree_composite_only
             && layout_stats.get_nodes_computed() == 0
-            && !damage.get_full_damage();
+            && (!damage.get_full_damage() || full_reason == FullRedrawReason::DamageOverflow);
         let render_params: FrameRenderParams = FrameRenderParams::new(viewport)
             .with_scale(scale)
             .with_clear(clear)
@@ -2966,6 +2978,8 @@ impl App {
         let mut loop_err: Option<PlatformError> = None;
         #[cfg(not(target_arch = "wasm32"))]
         let mut prev_instant: Instant = Instant::now();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut next_deadline: Instant = prev_instant;
         while self.get_running() {
             if self.get_background_frozen() && max_frames.is_none() {
                 #[cfg(target_os = "macos")]
@@ -2985,7 +2999,9 @@ impl App {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    prev_instant = Instant::now();
+                    let resume_now: Instant = Instant::now();
+                    prev_instant = resume_now;
+                    next_deadline = resume_now;
                 }
                 #[cfg(target_os = "macos")]
                 if !self.get_background_frozen() && !live_timer.is_null() && live_timer_paused {
@@ -3000,11 +3016,12 @@ impl App {
             if max_frames.is_none() {
                 if self.get_resume_zero_dt_pending() {
                     prev_instant = frame_start;
+                    next_deadline = frame_start;
                 } else {
                     let real_dt: f32 = frame_start
                         .duration_since(prev_instant)
                         .as_secs_f32()
-                        .clamp(1.0 / 480.0, 0.05);
+                        .clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05);
                     prev_instant = frame_start;
                     let _: u32 = self.get_mut_frame_clock().tick(real_dt);
                 }
@@ -3042,17 +3059,29 @@ impl App {
                     .fps_limit()
                     .map(|cap: u32| f64::from(cap.max(1)))
                     .unwrap_or_else(|| {
-                        f64::from(self.get_display_refresh_rate_hz().clamp(24.0, 480.0))
+                        f64::from(
+                            self.get_display_refresh_rate_hz()
+                                .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ),
+                        )
                     });
                 let target_budget: Duration = Duration::from_secs_f64(1.0 / effective_hz);
-                let elapsed: Duration = frame_start.elapsed();
-                if let Some(remaining) = target_budget.checked_sub(elapsed) {
+                next_deadline = next_deadline
+                    .checked_add(target_budget)
+                    .unwrap_or(frame_start);
+                let now: Instant = Instant::now();
+                if now >= next_deadline {
+                    if now.duration_since(next_deadline) > target_budget {
+                        next_deadline = now;
+                    }
+                } else {
+                    let remaining: Duration = next_deadline.duration_since(now);
                     if self.get_was_animating() {
-                        let spin_guard: Duration = Duration::from_micros(1500);
+                        let spin_guard: Duration =
+                            (target_budget / 3).min(Duration::from_micros(1200));
                         if let Some(coarse) = remaining.checked_sub(spin_guard) {
                             sleep(coarse);
                         }
-                        while frame_start.elapsed() < target_budget {
+                        while Instant::now() < next_deadline {
                             spin_loop();
                         }
                     } else {
@@ -3553,7 +3582,7 @@ impl App {
             let dt_est: f32 = self
                 .get_frame_clock()
                 .get_delta_secs()
-                .clamp(1.0 / 144.0, 0.02);
+                .clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.02);
             sum_dx += pend_x;
             sum_dy += pend_y;
             sum_dt += dt_est;
@@ -3595,7 +3624,7 @@ impl App {
         }
         let accum: Point = self.get_touch_vel_accum_delta();
         self.set_touch_vel_accum_delta(Point::default());
-        let safe_dt: f32 = dt_secs.clamp(1.0 / 480.0, 0.05);
+        let safe_dt: f32 = dt_secs.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05);
         let dist: f32 = accum.get_x().hypot(accum.get_y());
         if dist > 0.2 {
             self.set_touch_vel_idle_secs(0.0);
@@ -3634,7 +3663,7 @@ impl App {
             }
             return;
         }
-        let frac: f32 = (1.0 - (-15.0 * dt_secs).exp()).clamp(0.01, 1.0);
+        let frac: f32 = (1.0 - (-15.0 * dt_secs).exp()).clamp(0.001, 1.0);
         let step_dx: f32 = pending.get_x() * frac;
         let step_dy: f32 = pending.get_y() * frac;
         let locked: Option<NodeId> = {

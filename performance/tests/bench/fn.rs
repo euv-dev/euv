@@ -183,6 +183,80 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
 }
 
 #[test]
+fn stress_high_refresh_240hz_360hz_stability_reports_metrics_and_parity() {
+    let scroll_entry: StressMatrixEntry = stress_scroll_240hz_stability(8);
+    assert_eq!(
+        scroll_entry.get_name().as_str(),
+        "stress_scroll_240hz_stability"
+    );
+    assert_eq!(scroll_entry.get_latency().get_iterations(), 8);
+    assert!(scroll_entry.get_latency().get_effective_fps() > 0.0);
+    assert!(
+        scroll_entry.get_detail().contains("layout_nodes=0"),
+        "scroll must not relayout: {}",
+        scroll_entry.get_detail()
+    );
+    assert!(
+        scroll_entry.get_detail().contains("composite_only=8/8"),
+        "expected pure composite-only scroll frames: {}",
+        scroll_entry.get_detail()
+    );
+    let game2d_entry: StressMatrixEntry = stress_game2d_240hz_stability(8);
+    assert_eq!(
+        game2d_entry.get_name().as_str(),
+        "stress_game2d_240hz_stability"
+    );
+    assert_eq!(game2d_entry.get_latency().get_iterations(), 8);
+    assert!(game2d_entry.get_latency().get_effective_fps() > 0.0);
+    let game3d_cpu: StressMatrixEntry = stress_game3d_240hz_stability(4);
+    assert_eq!(
+        game3d_cpu.get_name().as_str(),
+        "stress_game3d_240hz_stability"
+    );
+    assert_eq!(game3d_cpu.get_latency().get_iterations(), 4);
+    assert!(
+        game3d_cpu.get_detail().contains("parity=true"),
+        "3D CPU stability path must preserve bit-exact parity: {}",
+        game3d_cpu.get_detail()
+    );
+    let game3d_gpu: StressMatrixEntry = stress_game3d_240hz_stability_gpu(8);
+    assert_eq!(
+        game3d_gpu.get_name().as_str(),
+        "stress_game3d_240hz_stability_gpu"
+    );
+    assert_eq!(game3d_gpu.get_latency().get_iterations(), 8);
+    assert!(
+        game3d_gpu.get_detail().contains("cpu_rgba_bytes=0"),
+        "3D GPU direct composite must upload zero CPU RGBA bytes: {}",
+        game3d_gpu.get_detail()
+    );
+    assert!(
+        game3d_gpu.get_detail().contains("gpu_direct=8/8"),
+        "expected all frames on GPU direct-draw path: {}",
+        game3d_gpu.get_detail()
+    );
+    let report: StressMatrixReport = StressMatrixReport::new(
+        vec![scroll_entry, game2d_entry, game3d_cpu, game3d_gpu],
+        None,
+    );
+    let json: String = stress_matrix_to_json(&report);
+    for expected in [
+        "stress_scroll_240hz_stability",
+        "stress_game2d_240hz_stability",
+        "stress_game3d_240hz_stability",
+        "stress_game3d_240hz_stability_gpu",
+        "jitter_us",
+        "over_2_78ms_count",
+        "over_4_17ms_count",
+        "missed_240hz_pct",
+        "missed_360hz_pct",
+        "effective_fps",
+    ] {
+        assert!(json.contains(expected), "missing JSON key {expected}");
+    }
+}
+
+#[test]
 fn observability_report_v1_emits_validates_in_process_and_passes_python_schema_validator() {
     let (ab_entry, ab_summary): (StressMatrixEntry, PartialDamageAbSummary) =
         stress_partial_single_row_update_ab(4);

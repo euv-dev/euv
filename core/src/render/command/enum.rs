@@ -78,6 +78,19 @@ pub enum DrawCommand {
         /// Corner radii mask.
         radius: CornerRadius,
     },
+    /// Blits a reference-counted pooled RGBA8 pixel buffer into `rect` with zero per-frame copy.
+    SharedImage {
+        /// Destination bounds.
+        rect: Rect,
+        /// Image width in pixels.
+        width: u32,
+        /// Image height in pixels.
+        height: u32,
+        /// Shared RGBA8 pixel bytes (`width * height * 4`).
+        pixels: Arc<Vec<u8>>,
+        /// Corner radii mask.
+        radius: CornerRadius,
+    },
     /// Draws a straight anti-aliased line segment (used by custom canvases and dividers).
     Line {
         /// Start point.

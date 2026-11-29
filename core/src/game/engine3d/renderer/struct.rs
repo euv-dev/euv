@@ -1,7 +1,8 @@
 use super::*;
 
-/// Per-worker atomic wakeup epoch and condition variable slot eliminating shared-mutex contention in `Engine3dWorkerPool`.
+/// Per-worker atomic wakeup epoch and condition variable slot eliminating shared-mutex contention and cache-line false sharing in `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
+#[repr(align(128))]
 #[derive(Debug, Default)]
 pub(crate) struct Engine3dWorkerSlot {
     /// Monotonically incremented epoch signaling this worker to run the active job.
@@ -100,6 +101,35 @@ pub struct RenderStats3D {
     /// Nanite-style meshlet clusters culled by frustum or backface normal cones.
     #[get(type(copy))]
     pub(crate) meshlets_culled: usize,
+}
+
+/// Precomputed screen-space triangle rasterization setup record for parallel band G-Buffer rasterization.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RasterTri2D {
+    /// Inclusive clamped top scanline index.
+    pub(crate) min_y: i32,
+    /// Inclusive clamped bottom scanline index.
+    pub(crate) max_y: i32,
+    /// Inclusive clamped left pixel coordinate.
+    pub(crate) min_x: i32,
+    /// Horizontal bounding-box span width (`max_x - min_x`).
+    pub(crate) span_max: i32,
+    /// Index into `shaded_tris`.
+    pub(crate) tri_id: u32,
+    /// Edge slopes `(dw0_dx, dw1_dx, dw2_dx)`.
+    pub(crate) slopes: [f32; 3],
+    /// Precomputed negative reciprocal edge slopes for span clipping.
+    pub(crate) neg_inv_slopes: [f32; 3],
+    /// Vertical barycentric step `(dw0_dy, dw1_dy, dw2_dy)`.
+    pub(crate) dw_dy: [f32; 3],
+    /// Barycentric coordinates evaluated at `(min_x + 0.5, min_y + 0.5)`.
+    pub(crate) w_start: [f32; 3],
+    /// Reverse-Z `1/w` evaluated at `(min_x + 0.5, min_y + 0.5)`.
+    pub(crate) inv_w_start: f32,
+    /// Horizontal `1/w` derivative per pixel.
+    pub(crate) d_inv_w_dx: f32,
+    /// Vertical `1/w` derivative per scanline.
+    pub(crate) d_inv_w_dy: f32,
 }
 
 /// Precomputed per-triangle Cook-Torrance GGX PBR shading record referenced by deferred G-Buffer indices.
@@ -288,6 +318,16 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) unique_meshes_scratch: HashSet<usize>,
+    /// Reusable saved dynamic-object transforms for zero-allocation interpolated rendering.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) saved_objs_scratch: Vec<(usize, Transform3D, Aabb3D)>,
+    /// Reusable screen-space triangle setup list for parallel horizontal band rasterization.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) raster_tris_scratch: Vec<RasterTri2D>,
     /// Whether `aa_buffer` holds a valid previous frame compatible with temporal anti-aliasing.
     #[get(skip)]
     #[get_mut(skip)]

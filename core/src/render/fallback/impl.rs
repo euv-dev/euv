@@ -113,9 +113,9 @@ impl FallbackPolicyEngine {
     #[must_use]
     pub fn with_display_hz(display_refresh_hz: f32, semantics: RenderSemanticsContract) -> Self {
         let clamped_hz: f32 = if display_refresh_hz.is_finite() {
-            display_refresh_hz.clamp(24.0, 480.0)
+            display_refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
         } else {
-            60.0
+            FALLBACK_REFRESH_RATE_HZ
         };
         Self {
             config: FallbackPolicyConfig::default(),
@@ -147,7 +147,7 @@ impl FallbackPolicyEngine {
         if !display_refresh_hz.is_finite() || display_refresh_hz < 24.0 {
             return;
         }
-        let clamped: f32 = display_refresh_hz.clamp(24.0, 480.0);
+        let clamped: f32 = display_refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
         let prev_max: f32 = self.get_display_refresh_hz();
         self.set_display_refresh_hz(clamped);
         if self.get_active_cadence_hz() >= prev_max - 0.5 || self.get_active_cadence_hz() > clamped

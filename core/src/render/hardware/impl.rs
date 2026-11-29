@@ -755,7 +755,8 @@ impl HardwareRenderer {
                     );
                     uploaded_instances += 1;
                 }
-                DrawCommand::Image { rect, radius, .. } => {
+                DrawCommand::Image { rect, radius, .. }
+                | DrawCommand::SharedImage { rect, radius, .. } => {
                     let snapped: Rect = snap_physical_rect(*rect, scale);
                     let quad: [f32; 4] = [
                         snapped.get_x(),
