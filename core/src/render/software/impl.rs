@@ -8423,6 +8423,251 @@ impl SoftwareRenderer {
         shaded
     }
 
+    /// Blits a fully opaque horizontal RGBA8 span using 4-byte packed L1-hot LUT `(sx0 << 9) | wx`, 1-pixel padded `vrow`, and 2x-unrolled SWAR interpolation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u32]` - Pre-blended opaque source scanline of packed little-endian RGBA8 pixels with 1 duplicate sentinel pixel at `src_w`.
+    /// - `usize` - Starting destination X pixel coordinate within `dst_row`.
+    /// - `&[u32]` - Packed horizontal LUT `(sx0 << 9) | wx` validated against `vrow.len() - 1`.
+    /// - `&mut [u8]` - Destination framebuffer row slice.
+    #[inline(always)]
+    fn blit_opaque_horiz_packed_u32(
+        vrow: &[u32],
+        dst_x0: usize,
+        x_packed: &[u32],
+        dst_row: &mut [u8],
+    ) {
+        let len: usize = x_packed.len();
+        let span_bytes_start: usize = dst_x0 * 4;
+        let span_bytes_end: usize = (dst_x0 + len) * 4;
+        if span_bytes_end > dst_row.len() || vrow.len() < 2 {
+            return;
+        }
+        let dst_chunks: &mut [[u8; 4]] = dst_row[span_bytes_start..span_bytes_end]
+            .as_chunks_mut::<4>()
+            .0;
+        let vptr: *const u32 = vrow.as_ptr();
+        let dptr: *mut [u8; 4] = dst_chunks.as_mut_ptr();
+        let lptr: *const u32 = x_packed.as_ptr();
+        let mut i: usize = 0;
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            let v256: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_splat(256);
+            let v128_round: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_splat(128);
+            let alpha_mask: core::arch::wasm32::v128 = core::arch::wasm32::u32x4_splat(0xFF00_0000);
+            while i + 2 <= len {
+                // SAFETY: `i + 1 < len == dst_chunks.len()`, and caller validated `sx0 + 1 < vrow.len()` for every entry.
+                unsafe {
+                    let e0: u32 = *lptr.add(i);
+                    let e1: u32 = *lptr.add(i + 1);
+                    let sx_a: usize = (e0 >> 9) as usize;
+                    let wx_a: u16 = (e0 & 0x1FF) as u16;
+                    let sx_b: usize = (e1 >> 9) as usize;
+                    let wx_b: u16 = (e1 & 0x1FF) as u16;
+                    let pair_a: u64 = vptr.add(sx_a).cast::<u64>().read_unaligned();
+                    let pair_b: u64 = vptr.add(sx_b).cast::<u64>().read_unaligned();
+                    let p0_u32: core::arch::wasm32::v128 =
+                        core::arch::wasm32::u32x4(pair_a as u32, pair_b as u32, 0, 0);
+                    let p1_u32: core::arch::wasm32::v128 = core::arch::wasm32::u32x4(
+                        (pair_a >> 32) as u32,
+                        (pair_b >> 32) as u32,
+                        0,
+                        0,
+                    );
+                    let p0_16: core::arch::wasm32::v128 =
+                        core::arch::wasm32::u16x8_extend_low_u8x16(p0_u32);
+                    let p1_16: core::arch::wasm32::v128 =
+                        core::arch::wasm32::u16x8_extend_low_u8x16(p1_u32);
+                    let wx_v: core::arch::wasm32::v128 =
+                        core::arch::wasm32::u16x8(wx_a, wx_a, wx_a, wx_a, wx_b, wx_b, wx_b, wx_b);
+                    let iwx_v: core::arch::wasm32::v128 = core::arch::wasm32::i16x8_sub(v256, wx_v);
+                    let sum: core::arch::wasm32::v128 = core::arch::wasm32::i16x8_add(
+                        core::arch::wasm32::i16x8_add(
+                            core::arch::wasm32::i16x8_mul(p0_16, iwx_v),
+                            core::arch::wasm32::i16x8_mul(p1_16, wx_v),
+                        ),
+                        v128_round,
+                    );
+                    let shr: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_shr(sum, 8);
+                    let packed: core::arch::wasm32::v128 = core::arch::wasm32::v128_or(
+                        core::arch::wasm32::u8x16_narrow_i16x8(shr, shr),
+                        alpha_mask,
+                    );
+                    core::arch::wasm32::v128_store64_lane::<0>(packed, dptr.add(i).cast::<u64>());
+                }
+                i += 2;
+            }
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+        while i + 2 <= len {
+            // SAFETY: `i + 1 < len == dst_chunks.len()`, and caller validated `sx0 + 1 < vrow.len()` for every entry.
+            unsafe {
+                let e0: u32 = *lptr.add(i);
+                let e1: u32 = *lptr.add(i + 1);
+                let sx_a: usize = (e0 >> 9) as usize;
+                let wx_a: u32 = e0 & 0x1FF;
+                let iwx_a: u32 = 256 - wx_a;
+                let pair_a: u64 = vptr.add(sx_a).cast::<u64>().read_unaligned();
+                let p0_a: u32 = pair_a as u32;
+                let p1_a: u32 = (pair_a >> 32) as u32;
+                let rb_a: u32 =
+                    (((p0_a & 0x00FF_00FF) * iwx_a + (p1_a & 0x00FF_00FF) * wx_a + 0x0080_0080)
+                        >> 8)
+                        & 0x00FF_00FF;
+                let g_a: u32 =
+                    ((((p0_a >> 8) & 0x00FF) * iwx_a + ((p1_a >> 8) & 0x00FF) * wx_a + 128) >> 8)
+                        << 8;
+                *dptr.add(i) = (rb_a | g_a | 0xFF00_0000).to_le_bytes();
+                let sx_b: usize = (e1 >> 9) as usize;
+                let wx_b: u32 = e1 & 0x1FF;
+                let iwx_b: u32 = 256 - wx_b;
+                let pair_b: u64 = vptr.add(sx_b).cast::<u64>().read_unaligned();
+                let p0_b: u32 = pair_b as u32;
+                let p1_b: u32 = (pair_b >> 32) as u32;
+                let rb_b: u32 =
+                    (((p0_b & 0x00FF_00FF) * iwx_b + (p1_b & 0x00FF_00FF) * wx_b + 0x0080_0080)
+                        >> 8)
+                        & 0x00FF_00FF;
+                let g_b: u32 =
+                    ((((p0_b >> 8) & 0x00FF) * iwx_b + ((p1_b >> 8) & 0x00FF) * wx_b + 128) >> 8)
+                        << 8;
+                *dptr.add(i + 1) = (rb_b | g_b | 0xFF00_0000).to_le_bytes();
+            }
+            i += 2;
+        }
+        if i < len {
+            // SAFETY: `i < len == dst_chunks.len()`, and caller validated `sx0 + 1 < vrow.len()`.
+            unsafe {
+                let e0: u32 = *lptr.add(i);
+                let sx_a: usize = (e0 >> 9) as usize;
+                let wx_a: u32 = e0 & 0x1FF;
+                let iwx_a: u32 = 256 - wx_a;
+                let pair_a: u64 = vptr.add(sx_a).cast::<u64>().read_unaligned();
+                let p0_a: u32 = pair_a as u32;
+                let p1_a: u32 = (pair_a >> 32) as u32;
+                let rb_a: u32 =
+                    (((p0_a & 0x00FF_00FF) * iwx_a + (p1_a & 0x00FF_00FF) * wx_a + 0x0080_0080)
+                        >> 8)
+                        & 0x00FF_00FF;
+                let g_a: u32 =
+                    ((((p0_a >> 8) & 0x00FF) * iwx_a + ((p1_a >> 8) & 0x00FF) * wx_a + 128) >> 8)
+                        << 8;
+                *dptr.add(i) = (rb_a | g_a | 0xFF00_0000).to_le_bytes();
+            }
+        }
+    }
+
+    /// Copies one opaque RGBA8 source row slice `sx_min..=sx_max` into packed `u32` `vrow` plus duplicate sentinel pixel at `sx_max + 1`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[[u8; 4]]` - Source opaque RGBA8 scanline.
+    /// - `(usize, usize)` - Inclusive source X column range `(sx_min, sx_max)`.
+    /// - `&mut [u32]` - Reusable destination buffer (`len > sx_max + 1`).
+    #[inline(always)]
+    fn copy_opaque_row_to_vrow(src0: &[[u8; 4]], sx_range: (usize, usize), vrow: &mut [u32]) {
+        let (sx_min, sx_max): (usize, usize) = sx_range;
+        for (&px, out) in src0[sx_min..=sx_max]
+            .iter()
+            .zip(vrow[sx_min..=sx_max].iter_mut())
+        {
+            *out = u32::from_le_bytes(px);
+        }
+        vrow[sx_max + 1] = vrow[sx_max];
+    }
+
+    /// Vertically interpolates two opaque RGBA8 source rows across `sx_range` into packed `u32` buffer `vrow` (plus duplicate sentinel at `sx_max + 1`) using SIMD/SWAR arithmetic.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[[u8; 4]]` - Top opaque source scanline (`sy0`).
+    /// - `&[[u8; 4]]` - Bottom opaque source scanline (`sy1`).
+    /// - `(usize, usize)` - Inclusive source X column range `(sx_min, sx_max)`.
+    /// - `(u32, u32)` - Vertical 8.8 weights `(wy, iwy)`.
+    /// - `&mut [u32]` - Reusable destination buffer (`len > sx_max + 1`).
+    #[inline(always)]
+    fn blend_opaque_rows_vert_swar(
+        src0: &[[u8; 4]],
+        src1: &[[u8; 4]],
+        sx_range: (usize, usize),
+        weights: (u32, u32),
+        vrow: &mut [u32],
+    ) {
+        let (sx_min, sx_max): (usize, usize) = sx_range;
+        let (wy, iwy): (u32, u32) = weights;
+        let s0_slice: &[[u8; 4]] = &src0[sx_min..=sx_max];
+        let s1_slice: &[[u8; 4]] = &src1[sx_min..=sx_max];
+        let dst_slice: &mut [u32] = &mut vrow[sx_min..=sx_max];
+        let mut idx: usize = 0;
+        let count: usize = dst_slice.len();
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        if count >= 4 {
+            // SAFETY: `s0_slice`, `s1_slice`, and `dst_slice` share length `count`, and `idx + 4 <= count` on every iteration; `simd128` is enabled on `wasm32`.
+            unsafe {
+                let s0_ptr: *const u8 = s0_slice.as_ptr().cast();
+                let s1_ptr: *const u8 = s1_slice.as_ptr().cast();
+                let d_ptr: *mut u8 = dst_slice.as_mut_ptr().cast();
+                let v_wy: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_splat(wy as u16);
+                let v_iwy: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_splat(iwy as u16);
+                let v_round: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_splat(128);
+                let v_alpha: core::arch::wasm32::v128 =
+                    core::arch::wasm32::u32x4_splat(0xFF00_0000);
+                while idx + 4 <= count {
+                    let b_off: usize = idx * 4;
+                    let a16: core::arch::wasm32::v128 =
+                        core::arch::wasm32::v128_load(s0_ptr.add(b_off).cast());
+                    let b16: core::arch::wasm32::v128 =
+                        core::arch::wasm32::v128_load(s1_ptr.add(b_off).cast());
+                    let a_lo: core::arch::wasm32::v128 =
+                        core::arch::wasm32::u16x8_extend_low_u8x16(a16);
+                    let b_lo: core::arch::wasm32::v128 =
+                        core::arch::wasm32::u16x8_extend_low_u8x16(b16);
+                    let a_hi: core::arch::wasm32::v128 =
+                        core::arch::wasm32::u16x8_extend_high_u8x16(a16);
+                    let b_hi: core::arch::wasm32::v128 =
+                        core::arch::wasm32::u16x8_extend_high_u8x16(b16);
+                    let lo: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_shr(
+                        core::arch::wasm32::i16x8_add(
+                            core::arch::wasm32::i16x8_add(
+                                core::arch::wasm32::i16x8_mul(a_lo, v_iwy),
+                                core::arch::wasm32::i16x8_mul(b_lo, v_wy),
+                            ),
+                            v_round,
+                        ),
+                        8,
+                    );
+                    let hi: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_shr(
+                        core::arch::wasm32::i16x8_add(
+                            core::arch::wasm32::i16x8_add(
+                                core::arch::wasm32::i16x8_mul(a_hi, v_iwy),
+                                core::arch::wasm32::i16x8_mul(b_hi, v_wy),
+                            ),
+                            v_round,
+                        ),
+                        8,
+                    );
+                    let packed: core::arch::wasm32::v128 = core::arch::wasm32::v128_or(
+                        core::arch::wasm32::u8x16_narrow_i16x8(lo, hi),
+                        v_alpha,
+                    );
+                    core::arch::wasm32::v128_store(d_ptr.add(b_off).cast(), packed);
+                    idx += 4;
+                }
+            }
+        }
+        while idx < count {
+            let p0: u32 = u32::from_le_bytes(s0_slice[idx]);
+            let p1: u32 = u32::from_le_bytes(s1_slice[idx]);
+            let rb: u32 = (((p0 & 0x00FF_00FF) * iwy + (p1 & 0x00FF_00FF) * wy + 0x0080_0080) >> 8)
+                & 0x00FF_00FF;
+            let g: u32 = ((((p0 >> 8) & 0x00FF) * iwy + ((p1 >> 8) & 0x00FF) * wy + 128) >> 8) << 8;
+            dst_slice[idx] = (rb | g) | 0xFF00_0000;
+            idx += 1;
+        }
+        vrow[sx_max + 1] = vrow[sx_max];
+    }
+
     /// Blits a full-coverage bilinear RGBA8 horizontal sub-span using precomputed 8.8 vertical and horizontal LUT entries.
     ///
     /// # Arguments
@@ -8627,6 +8872,153 @@ impl SoftwareRenderer {
         let x_lut_ref: &[(usize, usize, u32)] = x_lut.as_slice();
         if !has_radius {
             let x0_u: usize = x0 as usize;
+            let sx_min: usize = x_lut_ref.first().map_or(0, |e: &(usize, usize, u32)| e.0);
+            let sx_max: usize = x_lut_ref
+                .last()
+                .map_or(0, |e: &(usize, usize, u32)| e.1)
+                .min(max_sx);
+            let src_row_bytes_len: usize = src_w_usize * 4;
+            let can_fast_opaque: bool = !x_lut_ref.is_empty()
+                && sx_min <= sx_max
+                && sx_max < src_w_usize
+                && (src_h as usize) * src_row_bytes_len <= src_bytes.len();
+            if can_fast_opaque {
+                let mut cached_op_sy: usize = usize::MAX;
+                let mut cached_op_val: bool = false;
+                let mut cached_op_sy2: usize = usize::MAX;
+                let mut cached_op_val2: bool = false;
+                let ran_vrow: bool = BAND_IMAGE_VROW_U32
+                    .try_with(|cell: &RefCell<Vec<u32>>| {
+                        let _ran_packed: bool = BAND_IMAGE_X_PACKED
+                            .try_with(|pcell: &RefCell<Vec<u32>>| {
+                                if let (Ok(mut vrow_guard), Ok(mut packed_guard)) =
+                                    (cell.try_borrow_mut(), pcell.try_borrow_mut())
+                                {
+                                    if vrow_guard.len() < src_w_usize + 1 {
+                                        vrow_guard.resize(src_w_usize + 1, 0);
+                                    }
+                                    packed_guard.clear();
+                                    for &(sx0, _, wx) in x_lut_ref.iter() {
+                                        packed_guard.push(((sx0 as u32) << 9) | (wx & 0x1FF));
+                                    }
+                                    let x_packed_ref: &[u32] = packed_guard.as_slice();
+                                    let vrow: &mut [u32] = vrow_guard.as_mut_slice();
+                                    let mut prev_vkey: (usize, usize, u32) =
+                                        (usize::MAX, usize::MAX, u32::MAX);
+                                    let check_start: usize = sx_min * 4;
+                                    let check_end: usize = (sx_max + 1) * 4;
+                                    for y in y0..y1 {
+                                        let Some(dst_row) = band.row_slice_mut(y) else {
+                                            continue;
+                                        };
+                                        let v: f32 = (((y as f32) + 0.5 - rect_y) * inv_dst_h)
+                                            .clamp(0.0, 1.0);
+                                        let fy: f32 = (v * src_h_f - 0.5).clamp(0.0, max_sy as f32);
+                                        let sy0: usize = (fy.floor() as usize).min(max_sy);
+                                        let sy1: usize = (sy0 + 1).min(max_sy);
+                                        let wy: u32 =
+                                            ((fy - (sy0 as f32)) * 256.0).round().clamp(0.0, 256.0)
+                                                as u32;
+                                        let r0_off: usize = sy0 * src_row_bytes_len;
+                                        let op0: bool = if sy0 == cached_op_sy {
+                                            cached_op_val
+                                        } else if sy0 == cached_op_sy2 {
+                                            cached_op_val2
+                                        } else {
+                                            let val: bool = is_rgba_slice_opaque(
+                                                &src_bytes
+                                                    [(r0_off + check_start)..(r0_off + check_end)],
+                                            );
+                                            cached_op_sy2 = cached_op_sy;
+                                            cached_op_val2 = cached_op_val;
+                                            cached_op_sy = sy0;
+                                            cached_op_val = val;
+                                            val
+                                        };
+                                        if wy == 0 || sy0 == sy1 {
+                                            if op0 {
+                                                let vkey: (usize, usize, u32) = (sy0, sy0, 0);
+                                                if prev_vkey != vkey {
+                                                    let row0_px: &[[u8; 4]] = src_bytes
+                                                        [r0_off..(r0_off + src_row_bytes_len)]
+                                                        .as_chunks::<4>()
+                                                        .0;
+                                                    Self::copy_opaque_row_to_vrow(
+                                                        row0_px,
+                                                        (sx_min, sx_max),
+                                                        vrow,
+                                                    );
+                                                    prev_vkey = vkey;
+                                                }
+                                                Self::blit_opaque_horiz_packed_u32(
+                                                    vrow,
+                                                    x0_u,
+                                                    x_packed_ref,
+                                                    dst_row,
+                                                );
+                                                continue;
+                                            }
+                                        } else if op0 {
+                                            let r1_off: usize = sy1 * src_row_bytes_len;
+                                            let op1: bool = if sy1 == cached_op_sy {
+                                                cached_op_val
+                                            } else if sy1 == cached_op_sy2 {
+                                                cached_op_val2
+                                            } else {
+                                                let val: bool = is_rgba_slice_opaque(
+                                                    &src_bytes[(r1_off + check_start)
+                                                        ..(r1_off + check_end)],
+                                                );
+                                                cached_op_sy2 = cached_op_sy;
+                                                cached_op_val2 = cached_op_val;
+                                                cached_op_sy = sy1;
+                                                cached_op_val = val;
+                                                val
+                                            };
+                                            if op1 {
+                                                let vkey: (usize, usize, u32) = (sy0, sy1, wy);
+                                                if prev_vkey != vkey {
+                                                    let row0_px: &[[u8; 4]] = src_bytes
+                                                        [r0_off..(r0_off + src_row_bytes_len)]
+                                                        .as_chunks::<4>()
+                                                        .0;
+                                                    let row1_px: &[[u8; 4]] = src_bytes
+                                                        [r1_off..(r1_off + src_row_bytes_len)]
+                                                        .as_chunks::<4>()
+                                                        .0;
+                                                    Self::blend_opaque_rows_vert_swar(
+                                                        row0_px,
+                                                        row1_px,
+                                                        (sx_min, sx_max),
+                                                        (wy, 256 - wy),
+                                                        vrow,
+                                                    );
+                                                    prev_vkey = vkey;
+                                                }
+                                                Self::blit_opaque_horiz_packed_u32(
+                                                    vrow,
+                                                    x0_u,
+                                                    x_packed_ref,
+                                                    dst_row,
+                                                );
+                                                continue;
+                                            }
+                                        }
+                                        let y_params: (usize, usize, u32, u32) =
+                                            (sy0 * src_w_usize, sy1 * src_w_usize, wy, 256 - wy);
+                                        let _: usize = Self::blit_bilinear_span_precomputed(
+                                            y_params, x0_u, x_lut_ref, src_bytes, dst_row,
+                                        );
+                                    }
+                                }
+                            })
+                            .is_ok();
+                    })
+                    .is_ok();
+                if ran_vrow {
+                    return ((x1 - x0) as usize) * ((y1 - y0) as usize);
+                }
+            }
             for y in y0..y1 {
                 let Some(dst_row) = band.row_slice_mut(y) else {
                     continue;
@@ -8944,6 +9336,70 @@ impl SoftwareRenderer {
                 );
             }
             return shaded;
+        }
+        if !has_radius && (src_h as usize) * src_w_usize * 4 <= src_bytes.len() {
+            let x0_u: usize = x0 as usize;
+            let span_w: usize = (x1 - x0) as usize;
+            let dst_b0: usize = x0_u * 4;
+            let dst_b1: usize = (x1 as usize) * 4;
+            let src_w_f: f32 = src_w as f32;
+            let src_h_f: f32 = src_h as f32;
+            let mut sx_arr_ok: bool = false;
+            let _ran_tls_nn: bool = BAND_IMAGE_X_LUT
+                .try_with(|cell: &RefCell<Vec<(usize, usize, u32)>>| {
+                    if let Ok(mut lut) = cell.try_borrow_mut() {
+                        lut.clear();
+                        for x in x0..x1 {
+                            let u: f32 =
+                                (((x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
+                            let sx: usize = ((u * src_w_f).floor() as usize).min(max_sx);
+                            lut.push((sx, 0, 0));
+                        }
+                        let lut_ref: &[(usize, usize, u32)] = lut.as_slice();
+                        let row_bytes_len: usize = src_w_usize * 4;
+                        let mut cached_sy: usize = usize::MAX;
+                        let mut cached_opaque: bool = false;
+                        for y in y0..y1 {
+                            let Some(dst_row) = band.row_slice_mut(y) else {
+                                continue;
+                            };
+                            if dst_b1 > dst_row.len() {
+                                continue;
+                            }
+                            let v: f32 =
+                                (((y as f32) + 0.5 - rect.get_y()) * inv_dst_h).clamp(0.0, 1.0);
+                            let sy: usize = ((v * src_h_f).floor() as usize).min(max_sy);
+                            let r_off: usize = sy * row_bytes_len;
+                            let row_slice: &[u8] = &src_bytes[r_off..(r_off + row_bytes_len)];
+                            let is_op: bool = if sy == cached_sy {
+                                cached_opaque
+                            } else {
+                                cached_sy = sy;
+                                cached_opaque = is_rgba_slice_opaque(row_slice);
+                                cached_opaque
+                            };
+                            let src_px: &[[u8; 4]] = row_slice.as_chunks::<4>().0;
+                            let dst_px: &mut [[u8; 4]] =
+                                dst_row[dst_b0..dst_b1].as_chunks_mut::<4>().0;
+                            if is_op {
+                                let sptr: *const [u8; 4] = src_px.as_ptr();
+                                for (dp, &(sx, _, _)) in dst_px.iter_mut().zip(lut_ref.iter()) {
+                                    // SAFETY: Every `sx` in `lut_ref` is clamped to `<= max_sx < src_px.len()`.
+                                    *dp = unsafe { *sptr.add(sx) };
+                                }
+                            } else {
+                                for (dp, &(sx, _, _)) in dst_px.iter_mut().zip(lut_ref.iter()) {
+                                    blend_rgba_pixel_with_cov(dp, src_px[sx], 1.0);
+                                }
+                            }
+                        }
+                        sx_arr_ok = true;
+                    }
+                })
+                .is_ok();
+            if sx_arr_ok {
+                return span_w * ((y1 - y0) as usize);
+            }
         }
         let mut shaded: usize = 0;
         let r_max: f32 = if has_radius {

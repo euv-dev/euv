@@ -1005,6 +1005,33 @@ pub(crate) fn rounded_clip_coverage_cached(
     rounded_clip_coverage(x, y, mask, aa)
 }
 
+/// Returns `true` when every RGBA8 pixel in `rgba_slice` has alpha `255` using branchless 4-pixel chunk reduction.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Contiguous RGBA8 pixel slice (4 bytes per pixel).
+///
+/// # Returns
+///
+/// - `bool` - `true` when all pixels in `rgba_slice` are fully opaque (`a == 255`).
+#[inline(always)]
+#[must_use]
+pub(crate) fn is_rgba_slice_opaque(rgba_slice: &[u8]) -> bool {
+    let mut alpha_and: u8 = 0xFF;
+    let (chunks, rem): (&[[u8; 16]], &[u8]) = rgba_slice.as_chunks::<16>();
+    for c in chunks.iter() {
+        alpha_and &= c[3] & c[7] & c[11] & c[15];
+        if alpha_and != 0xFF {
+            return false;
+        }
+    }
+    let rem_px: &[[u8; 4]] = rem.as_chunks::<4>().0;
+    for px in rem_px.iter() {
+        alpha_and &= px[3];
+    }
+    alpha_and == 0xFF
+}
+
 /// Blits a contiguous 1:1 RGBA8 source scanline onto `dst_span`, using `copy_from_slice` when all pixels are opaque.
 ///
 /// # Arguments
@@ -1016,11 +1043,11 @@ pub(crate) fn blit_1to1_rgba_span(src_span: &[u8], dst_span: &mut [u8]) {
     let len: usize = src_span.len().min(dst_span.len());
     let src_s: &[u8] = &src_span[..len];
     let dst_s: &mut [u8] = &mut dst_span[..len];
-    let src_chunks: &[[u8; 4]] = src_s.as_chunks::<4>().0;
-    if src_chunks.iter().all(|px: &[u8; 4]| px[3] == 255) {
+    if is_rgba_slice_opaque(src_s) {
         dst_s.copy_from_slice(src_s);
         return;
     }
+    let src_chunks: &[[u8; 4]] = src_s.as_chunks::<4>().0;
     let dst_chunks: &mut [[u8; 4]] = dst_s.as_chunks_mut::<4>().0;
     for (sp, dp) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
         let sa: u32 = sp[3] as u32;
