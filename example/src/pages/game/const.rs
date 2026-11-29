@@ -27,6 +27,5 @@ pub(crate) const FS_CTRL_DASH: &str = "Dash";
 pub(crate) const FS_CTRL_DRIVE: &str = "Drive";
 pub(crate) const FS_CTRL_REVERSE: &str = "Rev";
 pub(crate) const FS_CTRL_CAMERA: &str = "Camera";
-pub(crate) const GAME_VIEWPORT_HEIGHT: f32 = 460.0;
 pub(crate) const FS_EXIT_BTN_SIZE: f32 = 32.0;
 pub(crate) const FS_EXIT_ICON_SIZE: f32 = 15.0;

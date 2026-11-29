@@ -11,18 +11,35 @@ use super::*;
 ///
 /// - `NodeId` - Mounted game engine showcase page node.
 pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let g: ThemeGeometry = tokens.get_geometry();
-    let p: ThemePalette = tokens.get_palette();
     let host: GameEngineHost = state.get_game_host().clone();
     let host_btn: GameEngineHost = host.clone();
     let host_wave: GameEngineHost = host.clone();
     let viewport: NodeId = host.mount_viewport(
         Style::default()
             .width(Length::Percent(100.0))
-            .height(Length::Px(GAME_VIEWPORT_HEIGHT))
-            .border(g.get_border_width(), p.get_border())
-            .radius(g.get_radius_md()),
+            .height(Length::Percent(100.0)),
     );
+    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_frame_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let h: f32 = adaptive_viewport_height(vp_sig.get().get_height());
+        Style::default()
+            .column()
+            .width(Length::Percent(100.0))
+            .height(Length::Px(h))
+            .overflow(Overflow::Hidden)
+            .border(
+                live.get_geometry().get_border_width(),
+                live.get_palette().get_border(),
+            )
+            .radius(live.get_geometry().get_radius_md())
+    };
+    let viewport_frame: NodeId = view! {
+        column {
+            bind_style: vp_frame_style
+            { viewport }
+        }
+    };
     let fs_2d_open: Signal<bool> = Signal::new(false);
     let fs_2d_portal: NodeId =
         mount_game_fullscreen_portal(fs_2d_open, &host, viewport, None, GAME_CARD_TITLE, tokens);
@@ -66,7 +83,7 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             title: GAME_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: GAME_CARD_SUB
-            { viewport }
+            { viewport_frame }
             text {
                 bind_style: hint_style
                 { GAME_HUD_CONTROLS_HINT }

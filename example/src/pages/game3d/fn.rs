@@ -11,8 +11,6 @@ use super::*;
 ///
 /// - `NodeId` - Mounted 3D engine showcase page handle.
 pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let g: ThemeGeometry = tokens.get_geometry();
-    let p: ThemePalette = tokens.get_palette();
     let host: GameEngineHost = state.get_game3d_host().clone();
     let quality_sig: Signal<RenderQualityConfig> = state.get_engine3d_quality();
     let preset_idx: Signal<usize> = state.get_engine3d_preset_idx();
@@ -25,10 +23,29 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let viewport: NodeId = host.mount_viewport(
         Style::default()
             .width(Length::Percent(100.0))
-            .height(Length::Px(GAME3D_VIEWPORT_HEIGHT))
-            .border(g.get_border_width(), p.get_border())
-            .radius(g.get_radius_md()),
+            .height(Length::Percent(100.0)),
     );
+    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_frame_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let h: f32 = adaptive_viewport_height(vp_sig.get().get_height());
+        Style::default()
+            .column()
+            .width(Length::Percent(100.0))
+            .height(Length::Px(h))
+            .overflow(Overflow::Hidden)
+            .border(
+                live.get_geometry().get_border_width(),
+                live.get_palette().get_border(),
+            )
+            .radius(live.get_geometry().get_radius_md())
+    };
+    let viewport_frame: NodeId = view! {
+        column {
+            bind_style: vp_frame_style
+            { viewport }
+        }
+    };
     let fs_3d_open: Signal<bool> = Signal::new(false);
     let fs_3d_portal: NodeId = mount_game_fullscreen_portal(
         fs_3d_open,
@@ -132,7 +149,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     width: Length::Percent(100.0)
                     gap: SPACE_MD
                 }
-                { viewport }
+                { viewport_frame }
                 EuvActionRow {
                     { ctrl_left }
                     { ctrl_fwd }

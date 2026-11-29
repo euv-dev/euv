@@ -97,6 +97,19 @@ pub(crate) fn mount_responsive_grid(children: Vec<NodeId>, max_cols: u16) -> Nod
     }
 }
 
+/// Computes an adaptive studio viewport height from the live window height so 720p/800p laptops keep toolbars above the fold while 1080p/4K displays expand generously.
+///
+/// # Arguments
+///
+/// - `f32` - Live viewport height in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Clamped studio canvas height in logical pixels.
+pub(crate) fn adaptive_viewport_height(viewport_h: f32) -> f32 {
+    (viewport_h - VIEWPORT_CHROME_RESERVE).clamp(VIEWPORT_MIN_HEIGHT, VIEWPORT_MAX_HEIGHT)
+}
+
 /// Mounts a wide studio workspace: the primary viewport (`main`) grows to fill the row while the inspector `rail` keeps a fixed comfortable width on wide screens, stacking cleanly into one full-width column on compact/tablet viewports.
 ///
 /// # Arguments

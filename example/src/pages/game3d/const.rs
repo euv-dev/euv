@@ -27,4 +27,3 @@ pub(crate) const GAME3D_RT_REFL: &str = "RT Refl";
 pub(crate) const GAME3D_RT_FULL_GI: &str = "RT Full GI";
 pub(crate) const GAME3D_FIELD_RES: &str = "Render Resolution Scale (%)";
 pub(crate) const GAME3D_FIELD_SUN: &str = "Time of Day (6h Dawn -> 17h Sunset -> 22h Night)";
-pub(crate) const GAME3D_VIEWPORT_HEIGHT: f32 = 460.0;

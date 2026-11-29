@@ -20,3 +20,6 @@ pub(crate) const GRID_BP_THREE_COLS: f32 = 1280.0;
 pub(crate) const GRID_BP_FOUR_COLS: f32 = 1920.0;
 pub(crate) const GRID_BP_STUDIO_SPLIT: f32 = 1100.0;
 pub(crate) const STUDIO_RAIL_WIDTH: f32 = 340.0;
+pub(crate) const VIEWPORT_CHROME_RESERVE: f32 = 440.0;
+pub(crate) const VIEWPORT_MIN_HEIGHT: f32 = 320.0;
+pub(crate) const VIEWPORT_MAX_HEIGHT: f32 = 640.0;
