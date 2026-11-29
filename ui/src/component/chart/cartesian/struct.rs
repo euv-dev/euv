@@ -24,6 +24,8 @@ pub(crate) struct CartesianRenderCtx<'a> {
     pub(crate) zoom: EuvChartZoomSlice,
     /// Shared chart frame context.
     pub(crate) frame: &'a ChartDrawFrame<'a>,
+    /// Deferred foreground display list collecting `MarkLine`/`MarkPoint` overlays above all series.
+    pub(crate) annotation_overlay: &'a RefCell<DisplayList>,
 }
 
 /// Bundled Cartesian axes configuration and computed scales for grid rendering.

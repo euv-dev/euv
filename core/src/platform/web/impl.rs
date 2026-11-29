@@ -729,7 +729,7 @@ impl WindowController for WebPlatform {
                         el.set_height(phys_h);
                     }
                     let css_style: String = format!(
-                        "{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_POINTER}{WEB_CANVAS_STYLE_SUFFIX}"
+                        "{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_DEFAULT}{WEB_CANVAS_STYLE_SUFFIX}"
                     );
                     drop(el.set_attribute(WEB_ATTR_STYLE, &css_style));
                 }

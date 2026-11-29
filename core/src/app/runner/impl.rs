@@ -2109,6 +2109,7 @@ impl App {
                 .get_viewport_size()
                 .set_if_changed(next_size);
         });
+        self.flush_reactive_and_scene_updates();
         let scene: SceneHandle = self.get_scene().clone();
         scene.with_write(
             |tree: &mut SceneTree| {
@@ -2128,6 +2129,7 @@ impl App {
             height: lh,
             scale_factor: safe_scale,
         });
+        notify_frame_needed();
     }
 
     /// Processes a single incoming `WindowEvent`, updating state, hit-testing, and dispatching UI callbacks.
@@ -2208,6 +2210,7 @@ impl App {
                             .get_viewport_size()
                             .set_if_changed(next_size);
                     });
+                    self.flush_reactive_and_scene_updates();
                     let scene: SceneHandle = self.get_scene().clone();
                     scene.with_write(
                         |tree: &mut SceneTree| {
@@ -2222,6 +2225,7 @@ impl App {
                     } else {
                         FullRedrawReason::Resize
                     });
+                    notify_frame_needed();
                 }
                 let plat_safe: Option<SafeAreaInsets> = {
                     let Self { platform, .. } = self;
@@ -2241,9 +2245,13 @@ impl App {
                     height: ws.get_logical_height(),
                     scale_factor: ws.get_scale_factor(),
                 });
+                notify_frame_needed();
             }
             WindowEvent::SafeAreaChanged(_, insets) => {
                 self.dispatch_system_event(SystemEvent::SafeAreaChanged(insets));
+                self.flush_reactive_and_scene_updates();
+                self.set_pending_full_damage(FullRedrawReason::Resize);
+                notify_frame_needed();
             }
             WindowEvent::ThemeChanged(_, mode) => {
                 self.dispatch_system_event(SystemEvent::ThemeChanged(mode));
@@ -3128,6 +3136,12 @@ impl App {
         self.set_last_rendered_scale(scale);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
+        let post_rev: u64 = self
+            .get_scene()
+            .with_read(SceneTree::get_revision, scene_rev);
+        if post_rev != scene_rev {
+            notify_frame_needed();
+        }
         self.set_idle_secs_since_present(0.0);
         self.set_is_idle_frame(false);
         let _: bool = self.get_context().get_is_idle().set_if_changed(false);
@@ -6368,6 +6382,8 @@ impl App {
                 KeyCode::ArrowUp => -48.0,
                 KeyCode::PageDown => 280.0,
                 KeyCode::PageUp => -280.0,
+                KeyCode::Home if key.get_modifiers() == Modifiers::default() => -100_000.0,
+                KeyCode::End if key.get_modifiers() == Modifiers::default() => 100_000.0,
                 _ => 0.0,
             };
             if key_scroll_y.abs() > 0.0 {

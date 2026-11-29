@@ -99,22 +99,36 @@ pub(crate) const WEB_REFLECT_ARG0_KEY: &str = "0";
 /// Inline style HTML attribute name.
 pub(crate) const WEB_ATTR_STYLE: &str = "style";
 
+/// DOM `id` attribute name used to deduplicate injected `<style>` elements.
+pub(crate) const WEB_ATTR_ID: &str = "id";
+
+/// HTML `<style>` tag name injected to suppress browser tap-highlight and focus-ring overlays.
+pub(crate) const WEB_STYLE_TAG: &str = "style";
+
+/// CSS selector locating the document `<head>` element without extra `web-sys` feature flags.
+pub(crate) const WEB_HEAD_SELECTOR: &str = "head";
+
+/// DOM id assigned to the injected zero-highlight browser reset stylesheet.
+pub(crate) const WEB_RESET_STYLE_ID: &str = "euv-web-reset";
+
+/// CSS rules suppressing full-canvas tap-highlight blue overlays, touch callouts, text selection, and focus outlines across Chrome, Safari, and Firefox.
+pub(crate) const WEB_RESET_STYLE_CSS: &str = "html,body,canvas{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;outline:none;}canvas:focus,canvas:focus-visible{outline:none;}";
+
 /// Tabindex HTML attribute name enabling keyboard focus on canvas.
 pub(crate) const WEB_ATTR_TABINDEX: &str = "tabindex";
 
-/// Default full-viewport body inline CSS eliminating scrollbars and borders.
-pub(crate) const WEB_BODY_STYLE: &str =
-    "margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:#09090b;";
+/// Default full-viewport body inline CSS eliminating scrollbars, tap highlights, and borders.
+pub(crate) const WEB_BODY_STYLE: &str = "margin:0;padding:0;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#09090b;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;outline:none;";
 
 /// Inline CSS prefix for the full-viewport 1:1 physical canvas surface.
 pub(crate) const WEB_CANVAS_STYLE_PREFIX: &str =
     "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;cursor:";
 
-/// Inline CSS suffix disabling browser touch panning and text selection on the active foreground canvas surface.
-pub(crate) const WEB_CANVAS_STYLE_SUFFIX: &str = ";margin:0;touch-action:none;user-select:none;-webkit-user-select:none;z-index:1;visibility:visible;opacity:1;pointer-events:auto;";
+/// Inline CSS suffix disabling browser touch panning, tap-highlight overlays, callouts, and text selection on the active foreground canvas surface.
+pub(crate) const WEB_CANVAS_STYLE_SUFFIX: &str = ";margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:1;visibility:visible;opacity:1;pointer-events:auto;";
 
 /// Inline CSS style keeping a pre-warming standby `<canvas>` hidden underneath the active canvas until atomic frame-boundary handoff.
-pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
+pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
 
 /// HTML `data-euv-canvas-role` attribute name marking active vs standby presentation canvases.
 pub(crate) const WEB_ATTR_CANVAS_ROLE: &str = "data-euv-canvas-role";
@@ -216,8 +230,17 @@ pub(crate) const WEB_CURSOR_NS_RESIZE: &str = "ns-resize";
 /// DOM Element method name entering browser fullscreen.
 pub(crate) const WEB_METHOD_REQUEST_FULLSCREEN: &str = "requestFullscreen";
 
+/// WebKit-prefixed DOM Element method name entering browser fullscreen on Safari.
+pub(crate) const WEB_METHOD_WEBKIT_REQUEST_FULLSCREEN: &str = "webkitRequestFullscreen";
+
 /// DOM Document method name exiting browser fullscreen.
 pub(crate) const WEB_METHOD_EXIT_FULLSCREEN: &str = "exitFullscreen";
+
+/// WebKit-prefixed DOM Document method name exiting browser fullscreen on Safari.
+pub(crate) const WEB_METHOD_WEBKIT_EXIT_FULLSCREEN: &str = "webkitExitFullscreen";
+
+/// WebKit-prefixed DOM Document property reporting the active fullscreen element on Safari.
+pub(crate) const WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT: &str = "webkitFullscreenElement";
 
 /// DOM `devicemotion` window event name.
 pub(crate) const WEB_EVENT_DEVICE_MOTION: &str = "devicemotion";

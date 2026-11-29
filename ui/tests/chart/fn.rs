@@ -2118,3 +2118,60 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
     });
     assert!(gauge_has_hub);
 }
+
+#[test]
+fn cartesian_mark_point_and_mark_line_pills_stay_within_narrow_mobile_bounds() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let line: EuvChartLineSeries =
+        EuvChartLineSeries::from_values(vec![120.0, 165.0, 148.0, 224.0, 288.0, 260.0, 318.0])
+            .mark_point(EuvChartMarkPoint::new(EuvChartMarkPointKind::Max, "Peak"))
+            .mark_line(EuvChartMarkLine::new(
+                EuvChartMarkLineKind::Average,
+                "Average",
+            ));
+    let series: EuvChartSeries = EuvChartSeries::new("Direct", EuvChartSeriesData::Line(line));
+    let cats: Vec<String> = vec![
+        "Mon".to_string(),
+        "Tue".to_string(),
+        "Wed".to_string(),
+        "Thu".to_string(),
+        "Fri".to_string(),
+        "Sat".to_string(),
+        "Sun".to_string(),
+    ];
+    let opt: EuvChartOption = EuvChartOption::new()
+        .x_axis(EuvChartAxis::category(cats))
+        .y_axis(EuvChartAxis::value().name("Revenue"))
+        .add_series(series);
+    let bounds: Rect = Rect::new(0.0, 0.0, 326.0, 260.0);
+    let mut dl: DisplayList = DisplayList::default();
+    let _: EuvChartRenderResult =
+        render_echart_to_display_list(&opt, &EuvChartState::default(), bounds, tokens, &mut dl);
+    let mut found_peak: bool = false;
+    let mut found_avg: bool = false;
+    for cmd in dl.get_commands().iter() {
+        if let DrawCommand::TextRun {
+            text,
+            rect: t_bounds,
+            ..
+        } = cmd
+        {
+            if text.starts_with("Peak") {
+                found_peak = true;
+                assert!(t_bounds.get_x() >= bounds.get_x());
+                assert!(
+                    t_bounds.get_x() + t_bounds.get_width() <= bounds.get_x() + bounds.get_width()
+                );
+            }
+            if text.starts_with("Average:") {
+                found_avg = true;
+                assert!(t_bounds.get_x() >= bounds.get_x());
+                assert!(
+                    t_bounds.get_x() + t_bounds.get_width() <= bounds.get_x() + bounds.get_width()
+                );
+            }
+        }
+    }
+    assert!(found_peak);
+    assert!(found_avg);
+}

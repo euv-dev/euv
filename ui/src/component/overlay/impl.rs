@@ -47,6 +47,7 @@ impl EuvModal {
                     style: {
                         width: Length::Percent(92.0)
                         max_width: Length::Px(460.0)
+                        max_height: Length::Percent(88.0)
                         padding: Edges::all(SPACE_XL)
                         gap: SPACE_MD
                         background: card_s.get_bg()

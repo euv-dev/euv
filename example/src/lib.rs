@@ -47,7 +47,7 @@ use {
 };
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Function, Reflect},
+    js_sys::{Function, Object, Reflect},
     wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen},
     web_sys::{
         Document, DomRect, Element, Event, EventTarget, HtmlCanvasElement, HtmlElement,

@@ -525,11 +525,10 @@ pub fn apply_showcase_history_route(
     let next: String = resolve_web_hash_route(raw_hash, Some(state.get_dynamic_hub()));
     let _: usize = EuvOverlayStack::dismiss_all();
     let _: bool = state.get_cmd_palette_open().set_if_changed(false);
-    if app.is_immersive_fullscreen() || is_fullscreen_active() {
+    if app.is_immersive_fullscreen() || is_fullscreen_active() || EuvOverlayStack::has_fullscreen()
+    {
+        let _: usize = sync_external_fullscreen_exit();
         app.set_immersive_fullscreen(false);
-        while is_fullscreen_active() {
-            exit_fullscreen();
-        }
     }
     let _: bool = state.get_route().set_if_changed(next.clone());
     next
@@ -659,7 +658,6 @@ pub fn euv_web_boot() {
     let on_blur: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
         web_queue_pointer_cancel(0);
         web_dispatch_system_event(SystemEvent::FocusChanged(false));
-        web_dispatch_system_event(SystemEvent::Background);
     }) as Box<dyn FnMut(Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_BLUR, on_blur.as_ref().unchecked_ref()));
     on_blur.forget();
@@ -682,8 +680,10 @@ pub fn euv_web_boot() {
         );
     })
         as Box<dyn FnMut(WheelEvent)>);
-    drop(
-        canvas.add_event_listener_with_callback(WEB_EVENT_WHEEL, on_wheel.as_ref().unchecked_ref()),
+    web_add_non_passive_listener(
+        canvas.as_ref(),
+        WEB_EVENT_WHEEL,
+        on_wheel.as_ref().unchecked_ref(),
     );
     on_wheel.forget();
     let on_key: Closure<dyn FnMut(KeyboardEvent)> =
@@ -712,6 +712,10 @@ pub fn euv_web_boot() {
                         | WEB_KEY_ARROW_DOWN
                         | WEB_KEY_ARROW_LEFT
                         | WEB_KEY_ARROW_RIGHT
+                        | WEB_KEY_PAGE_UP
+                        | WEB_KEY_PAGE_DOWN
+                        | WEB_KEY_HOME
+                        | WEB_KEY_END
                         | WEB_KEY_BACKSPACE
                         | WEB_KEY_SPACE
                 )
@@ -748,11 +752,7 @@ pub fn euv_web_boot() {
     let win_resize: Window = win.clone();
     let canvas_resize: HtmlCanvasElement = canvas.clone();
     let on_resize: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        let viewport_changed: bool = web_refresh_cached_viewport(&win_resize, &canvas_resize);
-        let safe_changed: bool = web_sync_safe_area();
-        if viewport_changed || safe_changed {
-            web_mark_needs_frame();
-        }
+        web_apply_viewport_resize_immediate(&win_resize, &canvas_resize);
     }) as Box<dyn FnMut(Event)>);
     drop(
         win.add_event_listener_with_callback(WEB_EVENT_RESIZE, on_resize.as_ref().unchecked_ref()),
@@ -769,9 +769,7 @@ pub fn euv_web_boot() {
     let win_ro: Window = win.clone();
     let canvas_ro: HtmlCanvasElement = canvas.clone();
     let on_ro: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
-        if web_refresh_cached_viewport(&win_ro, &canvas_ro) {
-            web_mark_needs_frame();
-        }
+        web_apply_viewport_resize_immediate(&win_ro, &canvas_ro);
     }) as Box<dyn FnMut()>);
     let attach_ro_fn: Function =
         Function::new_with_args(WEB_JS_ATTACH_RESIZE_ARGS, WEB_JS_ATTACH_RESIZE_OBSERVER);
@@ -784,9 +782,7 @@ pub fn euv_web_boot() {
     let win_dpr: Window = win.clone();
     let canvas_dpr: HtmlCanvasElement = canvas.clone();
     let on_dpr: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
-        if web_refresh_cached_viewport(&win_dpr, &canvas_dpr) {
-            web_mark_needs_frame();
-        }
+        web_apply_viewport_resize_immediate(&win_dpr, &canvas_dpr);
     }) as Box<dyn FnMut()>);
     let attach_dpr_fn: Function =
         Function::new_with_args(WEB_JS_WATCH_DPR_ARGS, WEB_JS_WATCH_DPR_BODY);
@@ -1127,6 +1123,75 @@ fn web_doc_is_fullscreen(doc: &Document) -> bool {
     .unwrap_or(false)
 }
 
+/// Attaches a DOM event listener with `{ passive: false }` so `preventDefault()` succeeds reliably on wheel/touch listeners across modern browsers.
+///
+/// # Arguments
+///
+/// - `&EventTarget` - Target DOM event receiver.
+/// - `&str` - Event name (for example `"wheel"`).
+/// - `&Function` - JavaScript callback function reference.
+#[cfg(target_arch = "wasm32")]
+fn web_add_non_passive_listener(target: &EventTarget, event: &str, callback: &Function) {
+    let opts: Object = Object::new();
+    let _: Result<bool, JsValue> = Reflect::set(
+        opts.as_ref(),
+        &JsValue::from_str(WEB_OPT_PASSIVE),
+        &JsValue::FALSE,
+    );
+    if let Ok(add_val) = Reflect::get(
+        target.as_ref(),
+        &JsValue::from_str(WEB_METHOD_ADD_EVENT_LISTENER),
+    ) && let Ok(add_fn) = add_val.dyn_into::<Function>()
+        && add_fn
+            .call3(
+                target.as_ref(),
+                &JsValue::from_str(event),
+                callback.as_ref(),
+                opts.as_ref(),
+            )
+            .is_ok()
+    {
+        return;
+    }
+    drop(target.add_event_listener_with_callback(event, callback));
+}
+
+/// Wakes the WebAssembly runtime back to `Foreground` when user input arrives on a visible tab whose rAF pump was parked.
+#[cfg(target_arch = "wasm32")]
+fn web_ensure_visible_foreground() {
+    if WEB_SHOULD_PUMP.with(Cell::get) {
+        return;
+    }
+    let is_hidden: bool = window()
+        .and_then(|w: Window| w.document())
+        .map(|d: Document| d.hidden())
+        .unwrap_or(false);
+    if !is_hidden {
+        web_dispatch_system_event(SystemEvent::Foreground);
+    }
+}
+
+/// Immediately applies viewport/DPR/safe-area changes to the `<canvas>` and `App`, renders synchronously to prevent blank-buffer flicker, and schedules a follow-up rAF settle frame without waiting for user input.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&HtmlCanvasElement` - Mounted showcase canvas element.
+#[cfg(target_arch = "wasm32")]
+fn web_apply_viewport_resize_immediate(win: &Window, canvas: &HtmlCanvasElement) {
+    web_ensure_visible_foreground();
+    let viewport_changed: bool = web_refresh_cached_viewport(win, canvas);
+    let safe_changed: bool = web_sync_safe_area();
+    let applied: bool = web_apply_cached_viewport(canvas);
+    let changed_metrics: bool = viewport_changed || safe_changed;
+    if changed_metrics || applied {
+        WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
+        let _: u64 = web_flush_frame(0.0);
+        web_mark_needs_frame();
+        web_start_raf_pump(win);
+    }
+}
+
 /// Reconciles `euv` immersive fullscreen state after a browser `fullscreenchange` event (including user `Escape` exit).
 ///
 /// # Arguments
@@ -1136,22 +1201,26 @@ fn web_doc_is_fullscreen(doc: &Document) -> bool {
 /// - `&HtmlCanvasElement` - Mounted showcase canvas element.
 #[cfg(target_arch = "wasm32")]
 fn web_sync_fullscreen_from_dom(win: &Window, doc: &Document, canvas: &HtmlCanvasElement) {
+    web_ensure_visible_foreground();
     let dom_fs: bool = web_doc_is_fullscreen(doc);
     if !dom_fs {
         WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
             if let Ok(mut borrow) = slot.try_borrow_mut()
                 && let Some((app, _)) = borrow.as_mut()
-                && (app.is_immersive_fullscreen() || is_fullscreen_active())
+                && (app.is_immersive_fullscreen()
+                    || is_fullscreen_active()
+                    || EuvOverlayStack::has_fullscreen())
             {
+                let _: usize = sync_external_fullscreen_exit();
                 app.set_immersive_fullscreen(false);
-                while is_fullscreen_active() {
-                    exit_fullscreen();
-                }
             }
         });
     }
     let _: bool = web_refresh_cached_viewport(win, canvas);
     let _: bool = web_sync_safe_area();
+    let _: bool = web_apply_cached_viewport(canvas);
+    WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
+    let _: u64 = web_flush_frame(0.0);
     web_mark_needs_frame();
     web_start_raf_pump(win);
 }
@@ -1186,8 +1255,7 @@ fn web_dispatch_theme_changed(mode: ThemeMode) {
 /// - `&HtmlCanvasElement` - Mounted showcase canvas element.
 #[cfg(target_arch = "wasm32")]
 fn web_handle_orientation_change(win: &Window, canvas: &HtmlCanvasElement) {
-    let _: bool = web_refresh_cached_viewport(win, canvas);
-    let _: bool = web_sync_safe_area();
+    web_apply_viewport_resize_immediate(win, canvas);
     let (_, _, css_w, css_h, _): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
     let orient: ScreenOrientation = if css_w > css_h {
         ScreenOrientation::Landscape
@@ -1195,6 +1263,7 @@ fn web_handle_orientation_change(win: &Window, canvas: &HtmlCanvasElement) {
         ScreenOrientation::Portrait
     };
     web_dispatch_system_event(SystemEvent::OrientationChanged(orient));
+    let _: u64 = web_flush_frame(0.0);
     web_mark_needs_frame();
     web_start_raf_pump(win);
 }
@@ -1568,6 +1637,7 @@ fn web_queue_pointer_move_event(ptr: PointerEvent) {
 /// - `PointerEvent` - Normalized pointer press event.
 #[cfg(target_arch = "wasm32")]
 fn web_queue_pointer_down_event(ptr: PointerEvent) {
+    web_ensure_visible_foreground();
     let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
@@ -1637,6 +1707,7 @@ fn web_queue_pointer_cancel(pointer_id: u64) {
 /// - `f32` - Vertical scroll delta.
 #[cfg(target_arch = "wasm32")]
 fn web_queue_scroll_at(x: f32, y: f32, dx: f32, dy: f32) {
+    web_ensure_visible_foreground();
     let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
@@ -1666,6 +1737,7 @@ fn web_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: bool) 
     if WEB_IME_COMPOSING.with(Cell::get) {
         return;
     }
+    web_ensure_visible_foreground();
     let ime_active: bool = WEB_IME_ACTIVE.with(Cell::get);
     let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {

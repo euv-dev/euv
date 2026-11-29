@@ -522,12 +522,16 @@ fn web_init_gl2_blit_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2BlitP
 ///
 /// - `&JsValue` - Target DOM receiver (`Element` or `Document`).
 /// - `&str` - Method property name to invoke.
-fn web_invoke_promise_method(target: &JsValue, method: &str) {
+///
+/// # Returns
+///
+/// - `bool` - `true` when the method existed on `target` and was invoked.
+fn web_invoke_promise_method(target: &JsValue, method: &str) -> bool {
     let Ok(func_val) = Reflect::get(target, &JsValue::from_str(method)) else {
-        return;
+        return false;
     };
     let Ok(func) = func_val.dyn_into::<Function>() else {
-        return;
+        return false;
     };
     if let Ok(ret) = func.call0(target)
         && let Ok(promise) = ret.dyn_into::<Promise>()
@@ -536,9 +540,33 @@ fn web_invoke_promise_method(target: &JsValue, method: &str) {
             let _: Promise = promise.catch(cb);
         });
     }
+    true
 }
 
-/// Requests or exits browser Fullscreen API cleanly on `document.documentElement`.
+/// Returns `true` when the browser document currently has a standard or WebKit-prefixed fullscreen element active.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser DOM document.
+///
+/// # Returns
+///
+/// - `bool` - `true` while browser fullscreen is active.
+#[must_use]
+fn web_doc_has_fullscreen_element(doc: &Document) -> bool {
+    if doc.fullscreen_element().is_some() {
+        return true;
+    }
+    Reflect::get(
+        doc.as_ref(),
+        &JsValue::from_str(WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT),
+    )
+    .ok()
+    .map(|v: JsValue| !v.is_null() && !v.is_undefined())
+    .unwrap_or(false)
+}
+
+/// Requests or exits browser Fullscreen API cleanly on `document.documentElement` with Safari WebKit fallback.
 ///
 /// # Arguments
 ///
@@ -547,14 +575,38 @@ pub fn web_set_fullscreen(enabled: bool) {
     let Some(doc) = window().and_then(|w: Window| w.document()) else {
         return;
     };
+    let is_fs: bool = web_doc_has_fullscreen_element(&doc);
     if enabled {
-        if doc.fullscreen_element().is_none()
+        if !is_fs
             && let Some(root) = doc.document_element()
+            && !web_invoke_promise_method(root.as_ref(), WEB_METHOD_REQUEST_FULLSCREEN)
         {
-            web_invoke_promise_method(root.as_ref(), WEB_METHOD_REQUEST_FULLSCREEN);
+            let _: bool =
+                web_invoke_promise_method(root.as_ref(), WEB_METHOD_WEBKIT_REQUEST_FULLSCREEN);
         }
-    } else if doc.fullscreen_element().is_some() {
-        web_invoke_promise_method(doc.as_ref(), WEB_METHOD_EXIT_FULLSCREEN);
+    } else if is_fs && !web_invoke_promise_method(doc.as_ref(), WEB_METHOD_EXIT_FULLSCREEN) {
+        let _: bool = web_invoke_promise_method(doc.as_ref(), WEB_METHOD_WEBKIT_EXIT_FULLSCREEN);
+    }
+}
+
+/// Injects an idempotent `<style id="euv-web-reset">` stylesheet into `<head>` to disable browser tap-highlight blue overlays and focus outlines.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser DOM document.
+fn web_ensure_reset_stylesheet(doc: &Document) {
+    if doc.get_element_by_id(WEB_RESET_STYLE_ID).is_some() {
+        return;
+    }
+    let Ok(style_el) = doc.create_element(WEB_STYLE_TAG) else {
+        return;
+    };
+    drop(style_el.set_attribute(WEB_ATTR_ID, WEB_RESET_STYLE_ID));
+    style_el.set_text_content(Some(WEB_RESET_STYLE_CSS));
+    if let Ok(Some(head)) = doc.query_selector(WEB_HEAD_SELECTOR) {
+        drop(head.append_child(&style_el));
+    } else if let Some(root) = doc.document_element() {
+        drop(root.append_child(&style_el));
     }
 }
 
@@ -580,6 +632,7 @@ pub(crate) fn web_create_canvas(
         .document()
         .ok_or_else(|| PlatformError::InitializationFailed(ERR_WEB_WINDOW_MISSING.to_string()))?;
     doc.set_title(config.get_title());
+    web_ensure_reset_stylesheet(&doc);
     let mut existing_canvas: Option<HtmlCanvasElement> = None;
     if reuse_existing
         && let Ok(Some(found)) = doc.query_selector(WEB_CANVAS_TAG)
@@ -612,7 +665,7 @@ pub(crate) fn web_create_canvas(
     canvas.set_width(phys_w);
     canvas.set_height(phys_h);
     let css_style: String =
-        format!("{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_POINTER}{WEB_CANVAS_STYLE_SUFFIX}");
+        format!("{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_DEFAULT}{WEB_CANVAS_STYLE_SUFFIX}");
     drop(canvas.set_attribute(WEB_ATTR_STYLE, &css_style));
     drop(canvas.set_attribute(WEB_ATTR_CANVAS_ROLE, WEB_CANVAS_ROLE_ACTIVE));
     drop(canvas.set_attribute(WEB_ATTR_TABINDEX, WEB_ATTR_TABINDEX_ZERO));

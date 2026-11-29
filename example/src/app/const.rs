@@ -187,9 +187,9 @@ pub(crate) const WEB_IME_ARIA_LABEL: &str = "euv text input";
 /// DOM attribute name for inline CSS `style`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_IME_ATTR_STYLE: &str = "style";
-/// Inline CSS keeping the IME proxy input visually hidden without triggering iOS Safari auto-zoom.
+/// Inline CSS keeping the IME proxy input visually hidden without triggering iOS Safari auto-zoom or tap highlights.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_IME_STYLE: &str = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;margin:0;z-index:-1;font-size:16px;";
+pub(crate) const WEB_IME_STYLE: &str = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;margin:0;z-index:-1;font-size:16px;outline:none;-webkit-tap-highlight-color:transparent;";
 /// DOM event name for text input changes.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_INPUT: &str = "input";
@@ -295,6 +295,12 @@ pub(crate) const WEB_OPEN_TARGET_BLANK: &str = "_blank";
 /// `window.open` security feature string preventing reverse tabnabbing.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_OPEN_FEATURES_SAFE: &str = "noopener,noreferrer";
+/// DOM `EventTarget.addEventListener` method name for attaching non-passive listeners.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_METHOD_ADD_EVENT_LISTENER: &str = "addEventListener";
+/// DOM `AddEventListenerOptions.passive` option key.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OPT_PASSIVE: &str = "passive";
 /// Minimum logical pixel viewport contraction treated as an active browser soft keyboard.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEYBOARD_MIN_DELTA_PX: f32 = 80.0;
