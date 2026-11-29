@@ -1168,3 +1168,727 @@ fn layout_telemetry_separates_invalidations_passes_changed_passes_and_composite_
     assert_eq!(t3.get_changed_passes(), 2);
     assert!(t3.get_changed_nodes_total() > t2.get_changed_nodes_total());
 }
+
+#[test]
+fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_siblings() {
+    let depth: usize = 14;
+    let viewport: Size = Size::new(1280.0, 900.0);
+    let mut tree_a: SceneTree = SceneTree::default();
+    let root_a: NodeId = tree_a.get_root();
+    let mut parent_a: NodeId = root_a;
+    let mut clean_siblings_a: Vec<NodeId> = Vec::with_capacity(depth);
+    let mut total_nodes_a: usize = 1;
+    for level in 0..depth {
+        let is_even: bool = level % 2 == 0;
+        let container_style: Style = if is_even {
+            Style::default()
+                .row()
+                .justify(JustifyContent::SpaceBetween)
+                .align(AlignItems::Center)
+                .padding(Edges::all(2.0))
+                .gap(4.0)
+        } else {
+            Style::default()
+                .column()
+                .justify(JustifyContent::SpaceBetween)
+                .align(AlignItems::Center)
+                .padding(Edges::all(2.0))
+                .gap(4.0)
+        };
+        let container: NodeId = tree_a.create_view(container_style);
+        let sib_card: NodeId = tree_a.create_view(
+            Style::default()
+                .column()
+                .width(Length::Px(48.0))
+                .padding(Edges::all(2.0))
+                .gap(2.0),
+        );
+        let sib_a: NodeId = tree_a.create_view(
+            Style::default()
+                .width(Length::Px(40.0))
+                .height(Length::Px(12.0)),
+        );
+        let sib_b: NodeId = tree_a.create_view(
+            Style::default()
+                .width(Length::Px(40.0))
+                .height(Length::Px(12.0)),
+        );
+        tree_a.append_child(sib_card, sib_a);
+        tree_a.append_child(sib_card, sib_b);
+        tree_a.append_child(container, sib_card);
+        tree_a.append_child(parent_a, container);
+        clean_siblings_a.push(sib_card);
+        total_nodes_a += 4;
+        parent_a = container;
+    }
+    let leaf_a: NodeId = tree_a.create_view(
+        Style::default()
+            .width(Length::Px(44.0))
+            .height(Length::Px(20.0)),
+    );
+    tree_a.append_child(parent_a, leaf_a);
+    total_nodes_a += 1;
+    let mut engine_a: LayoutEngine = LayoutEngine::default();
+    let cold_a: LayoutStats = engine_a.compute(&mut tree_a, viewport);
+    assert!(
+        cold_a.get_nodes_computed() <= total_nodes_a * 2,
+        "depth-{depth} auto-sized multi-pass flex must be O(N), got {} for N={total_nodes_a}",
+        cold_a.get_nodes_computed()
+    );
+    let clean_sizes_before: Vec<Size> = clean_siblings_a
+        .iter()
+        .copied()
+        .map(|sid: NodeId| {
+            let b: Rect = tree_a.get_node(sid).unwrap().get_layout_box().get_bounds();
+            Size::new(b.get_width(), b.get_height())
+        })
+        .collect();
+    let _: bool = tree_a.mutate_style(leaf_a, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_width(Length::Px(68.0));
+    });
+    let edit_a: LayoutStats = engine_a.compute(&mut tree_a, viewport);
+    let split_a: SplitCacheStats = engine_a.split_cache_stats();
+    let dirty_path_budget: usize = (depth + 2) * 2;
+    assert!(
+        edit_a.get_nodes_computed() <= dirty_path_budget,
+        "1-node edit must compute 0 clean siblings: got {} > budget {dirty_path_budget}",
+        edit_a.get_nodes_computed()
+    );
+    assert!(
+        split_a.measure_hits() >= depth as u64,
+        "expected >= {depth} clean-sibling measure hits, got {}",
+        split_a.measure_hits()
+    );
+    assert!(
+        split_a.final_hits() >= depth as u64,
+        "expected >= {depth} clean-sibling final hits, got {}",
+        split_a.final_hits()
+    );
+    for (idx, sid) in clean_siblings_a.iter().copied().enumerate() {
+        let b: Rect = tree_a.get_node(sid).unwrap().get_layout_box().get_bounds();
+        assert!((b.get_width() - clean_sizes_before[idx].get_width()).abs() < 0.01);
+        assert!((b.get_height() - clean_sizes_before[idx].get_height()).abs() < 0.01);
+    }
+    let new_leaf_w: f32 = tree_a
+        .get_node(leaf_a)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    assert!((new_leaf_w - 68.0).abs() < 0.01);
+    let mut tree_b: SceneTree = SceneTree::default();
+    let root_b: NodeId = tree_b.get_root();
+    let mut parent_b: NodeId = root_b;
+    let mut total_nodes_b: usize = 1;
+    for level in 0..depth {
+        let wrapper: NodeId = tree_b.create_view(
+            Style::default()
+                .row()
+                .flex_grow(1.0)
+                .align(AlignItems::Stretch)
+                .gap(2.0),
+        );
+        let fixed_sib: NodeId = tree_b.create_view(
+            Style::default()
+                .width(Length::Px(24.0))
+                .height(Length::Px(18.0 + (level as f32))),
+        );
+        let sib_inner: NodeId = tree_b.create_view(
+            Style::default()
+                .width(Length::Px(16.0))
+                .height(Length::Px(12.0)),
+        );
+        tree_b.append_child(fixed_sib, sib_inner);
+        tree_b.append_child(wrapper, fixed_sib);
+        tree_b.append_child(parent_b, wrapper);
+        total_nodes_b += 3;
+        parent_b = wrapper;
+    }
+    let leaf_b: NodeId =
+        tree_b.create_view(Style::default().flex_grow(1.0).height(Length::Px(32.0)));
+    tree_b.append_child(parent_b, leaf_b);
+    total_nodes_b += 1;
+    let mut engine_b: LayoutEngine = LayoutEngine::default();
+    let cold_b: LayoutStats = engine_b.compute(&mut tree_b, viewport);
+    assert!(
+        cold_b.get_nodes_computed() <= total_nodes_b * 2,
+        "depth-{depth} nested flex_grow+auto_cross cold layout must be O(N), got {} for N={total_nodes_b}",
+        cold_b.get_nodes_computed()
+    );
+    let _: bool = tree_b.mutate_style(leaf_b, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_height(Length::Px(42.0));
+    });
+    let edit_b: LayoutStats = engine_b.compute(&mut tree_b, viewport);
+    let split_b: SplitCacheStats = engine_b.split_cache_stats();
+    assert!(
+        edit_b.get_nodes_computed() <= (depth + 3) * 2,
+        "flex_grow 1-node edit must skip clean siblings, got {}",
+        edit_b.get_nodes_computed()
+    );
+    assert!(split_b.measure_hits() >= depth as u64);
+    assert!(split_b.final_hits() >= depth as u64);
+}
+
+#[test]
+fn display_none_preserves_frozen_page_split_cache_in_o1_on_resume() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let page_a: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Percent(100.0))
+            .height(Length::Percent(100.0))
+            .gap(6.0)
+            .padding(Edges::all(8.0)),
+    );
+    let mut sample_cards_a: Vec<NodeId> = Vec::new();
+    for section_idx in 0..10usize {
+        let section: NodeId = tree.create_view(
+            Style::default()
+                .row()
+                .width(Length::Percent(100.0))
+                .justify(JustifyContent::SpaceBetween)
+                .align(AlignItems::Center)
+                .gap(8.0),
+        );
+        for card_idx in 0..6usize {
+            let card: NodeId = tree.create_view(
+                Style::default()
+                    .column()
+                    .width(Length::Px(110.0))
+                    .padding(Edges::all(4.0))
+                    .gap(2.0),
+            );
+            let title: NodeId = tree.create_text(
+                format!("Section {section_idx} Card {card_idx}"),
+                Style::default().font_size(12.0),
+            );
+            let badge: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Px(48.0))
+                    .height(Length::Px(14.0)),
+            );
+            tree.append_child(card, title);
+            tree.append_child(card, badge);
+            tree.append_child(section, card);
+            if card_idx == 0 {
+                sample_cards_a.push(card);
+            }
+        }
+        tree.append_child(page_a, section);
+    }
+    let page_b: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Percent(100.0))
+            .height(Length::Percent(100.0))
+            .display(Display::None)
+            .gap(4.0),
+    );
+    let mut b_children: Vec<NodeId> = Vec::new();
+    for idx in 0..12usize {
+        let item: NodeId = tree.create_view(
+            Style::default()
+                .row()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(28.0)),
+        );
+        let label: NodeId = tree.create_text(
+            format!("Frozen Page B Item {idx}"),
+            Style::default().font_size(13.0),
+        );
+        tree.append_child(item, label);
+        tree.append_child(page_b, item);
+        b_children.push(label);
+    }
+    tree.append_child(root, page_a);
+    tree.append_child(root, page_b);
+    let vp: Size = Size::new(960.0, 640.0);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let init_stats: LayoutStats = engine.compute(&mut tree, vp);
+    assert!(init_stats.get_nodes_computed() >= 190);
+    let expected_a_rects: Vec<Rect> = sample_cards_a
+        .iter()
+        .copied()
+        .map(|id: NodeId| tree.get_node(id).unwrap().get_layout_box().get_bounds())
+        .collect();
+    let _: bool = tree.mutate_style(page_a, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+    });
+    let _: bool = tree.mutate_style(page_b, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
+    });
+    let freeze_stats: LayoutStats = engine.compute(&mut tree, vp);
+    assert!(engine.split_cache_stats().display_none_skips() >= 1);
+    assert_eq!(
+        tree.get_node(page_a).unwrap().get_layout_box().get_bounds(),
+        Rect::default()
+    );
+    assert!(
+        freeze_stats.get_nodes_computed() < 40,
+        "hiding 190+ node page_a must be O(1), computed={}",
+        freeze_stats.get_nodes_computed()
+    );
+    let _: bool = tree.mutate_style(page_b, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+    });
+    let _: bool = tree.mutate_style(page_a, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
+    });
+    let resume_stats: LayoutStats = engine.compute(&mut tree, vp);
+    let resume_split: SplitCacheStats = engine.split_cache_stats();
+    assert!(
+        resume_stats.get_nodes_computed() <= 6,
+        "resuming frozen 190+ node page_a must hit warm caches with 0 descendant recomputes, got {}",
+        resume_stats.get_nodes_computed()
+    );
+    assert!(resume_split.final_hits() >= 10);
+    for (idx, card_id) in sample_cards_a.iter().copied().enumerate() {
+        let actual: Rect = tree
+            .get_node(card_id)
+            .unwrap()
+            .get_layout_box()
+            .get_bounds();
+        assert_eq!(actual, expected_a_rects[idx]);
+    }
+    tree.set_text(b_children[5], "Mutated While Frozen".to_string());
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    let _: bool = tree.mutate_style(page_a, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+    });
+    let _: bool = tree.mutate_style(page_b, |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
+    });
+    let resume_b_stats: LayoutStats = engine.compute(&mut tree, vp);
+    assert!(
+        resume_b_stats.get_nodes_computed() <= 10,
+        "resuming page_b with 1 dirty descendant must recompute only the dirty path, got {}",
+        resume_b_stats.get_nodes_computed()
+    );
+    assert!(engine.split_cache_stats().final_hits() >= 11);
+}
+
+#[test]
+fn generation_stamped_snapshot_dedup_handles_repeated_passes_and_mutations_in_o1() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let grid: NodeId = tree.create_view(
+        Style::default()
+            .grid(4)
+            .width(Length::Px(440.0))
+            .gap(8.0)
+            .padding(Edges::all(8.0)),
+    );
+    let mut cells: Vec<NodeId> = Vec::new();
+    for idx in 0..16usize {
+        let cell: NodeId = tree.create_view(
+            Style::default()
+                .width(Length::Px(90.0))
+                .height(Length::Px(32.0 + ((idx % 4) as f32) * 4.0)),
+        );
+        tree.append_child(grid, cell);
+        cells.push(cell);
+    }
+    tree.append_child(root, grid);
+    let vp: Size = Size::new(600.0, 400.0);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    for step in 0..8usize {
+        let target: NodeId = cells[step % cells.len()];
+        let next_h: f32 = 44.0 + (step as f32) * 6.0;
+        let _: bool = tree.mutate_style(target, |st: &mut Style| {
+            let _: &mut LayoutStyle = st.get_mut_layout().set_height(Length::Px(next_h));
+        });
+        let (st, report): (LayoutStats, LayoutDamageReport) =
+            engine.compute_with_damage(&mut tree, vp, 2.0);
+        assert_eq!(report.fallback_kind, LAYOUT_FALLBACK_NONE);
+        assert!(st.get_nodes_changed() >= 1);
+        assert!(report.damage.bounds_rect().is_some());
+    }
+    let (idle_st, idle_report): (LayoutStats, LayoutDamageReport) =
+        engine.compute_with_damage(&mut tree, vp, 2.0);
+    assert_eq!(idle_st.get_nodes_computed(), 0);
+    assert_eq!(idle_report.fallback_kind, LAYOUT_FALLBACK_NONE);
+    assert!(idle_report.damage.bounds_rect().is_none());
+}
+
+#[test]
+fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_width() {
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let mut cache: TextSizeCache = TextSizeCache::default();
+    let sample: &str = "Interval aware text cache keeps unwrapped layout probes strictly O(1)";
+    let (ha, hb): (u64, u64) = TextSizeCache::hash_text_128(sample.as_bytes());
+    let key: (u64, u64, u32) = (ha, hb, sample.len() as u32);
+    let wrap_style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_overflow(TextOverflow::Wrap);
+    let mut calls: usize = 0;
+    let first: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        key,
+        wrap_style,
+        Some(1000.0),
+        |raw: &str, st: TextStyle, limit: Option<f32>| {
+            calls += 1;
+            measurer.measure_size(raw, st, limit)
+        },
+    );
+    assert_eq!(calls, 1);
+    assert!(first.unwrapped);
+    assert!(!first.cache_hit);
+    let max_w: f32 = first.max_content_w;
+    for probe_w in [900.0_f32, 750.0, 620.0, max_w + 1.0, max_w] {
+        let hit: TextSizeMeasurement = cache.get_or_measure_hashed(
+            sample,
+            key,
+            wrap_style,
+            Some(probe_w),
+            |raw: &str, st: TextStyle, limit: Option<f32>| {
+                calls += 1;
+                measurer.measure_size(raw, st, limit)
+            },
+        );
+        assert_eq!(calls, 1);
+        assert!(hit.cache_hit);
+        assert_eq!(hit.size, first.size);
+        assert_eq!(
+            hit.size,
+            measurer.measure_size(sample, wrap_style, Some(probe_w))
+        );
+    }
+    let wrapped: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        key,
+        wrap_style,
+        Some(140.0),
+        |raw: &str, st: TextStyle, limit: Option<f32>| {
+            calls += 1;
+            measurer.measure_size(raw, st, limit)
+        },
+    );
+    assert_eq!(calls, 2);
+    assert!(!wrapped.unwrapped);
+    assert_eq!(
+        wrapped.size,
+        measurer.measure_size(sample, wrap_style, Some(140.0))
+    );
+    let wrapped_repeat: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        key,
+        wrap_style,
+        Some(140.0),
+        |raw: &str, st: TextStyle, limit: Option<f32>| {
+            calls += 1;
+            measurer.measure_size(raw, st, limit)
+        },
+    );
+    assert_eq!(calls, 2);
+    assert!(wrapped_repeat.cache_hit);
+    assert_eq!(wrapped_repeat.size, wrapped.size);
+    let back_to_unwrapped: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        key,
+        wrap_style,
+        Some(max_w + 40.0),
+        |raw: &str, st: TextStyle, limit: Option<f32>| {
+            calls += 1;
+            measurer.measure_size(raw, st, limit)
+        },
+    );
+    assert_eq!(calls, 2);
+    assert!(back_to_unwrapped.cache_hit);
+    assert_eq!(back_to_unwrapped.size, first.size);
+    let ellipsis_style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_overflow(TextOverflow::Ellipsis);
+    let mut ell_calls: usize = 0;
+    let ell_wide: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        key,
+        ellipsis_style,
+        Some(900.0),
+        |raw: &str, st: TextStyle, limit: Option<f32>| {
+            ell_calls += 1;
+            measurer.measure_size(raw, st, limit)
+        },
+    );
+    assert_eq!(ell_calls, 1);
+    let ell_hit: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        key,
+        ellipsis_style,
+        Some(ell_wide.max_content_w + 2.0),
+        |raw: &str, st: TextStyle, limit: Option<f32>| {
+            ell_calls += 1;
+            measurer.measure_size(raw, st, limit)
+        },
+    );
+    assert_eq!(ell_calls, 1);
+    assert!(ell_hit.cache_hit);
+    let ell_narrow: TextSizeMeasurement = cache.get_or_measure_hashed(
+        sample,
+        key,
+        ellipsis_style,
+        Some(90.0),
+        |raw: &str, st: TextStyle, limit: Option<f32>| {
+            ell_calls += 1;
+            measurer.measure_size(raw, st, limit)
+        },
+    );
+    assert_eq!(ell_calls, 2);
+    assert_eq!(
+        ell_narrow.size,
+        measurer.measure_size(sample, ellipsis_style, Some(90.0))
+    );
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let row: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Percent(100.0))
+            .gap(4.0),
+    );
+    for idx in 0..8usize {
+        let txt: NodeId = tree.create_text(
+            format!("Label {idx} short text"),
+            Style::default().font_size(13.0),
+        );
+        tree.append_child(row, txt);
+    }
+    tree.append_child(root, row);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(800.0, 600.0));
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(720.0, 600.0));
+    let resize_stats: SplitCacheStats = engine.split_cache_stats();
+    assert!(
+        resize_stats.text_hash_reuses() >= 8,
+        "expected >= 8 text hash reuses on resize, got {}",
+        resize_stats.text_hash_reuses()
+    );
+    assert!(
+        resize_stats.text_interval_hits() >= 8,
+        "expected >= 8 interval text cache hits on resize, got {}",
+        resize_stats.text_interval_hits()
+    );
+}
+
+#[test]
+fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let wrapper: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Px(400.0))
+            .overflow(Overflow::Visible)
+            .gap(4.0),
+    );
+    let mut first_target: NodeId = NodeId::default();
+    let mut overflow_target: NodeId = NodeId::default();
+    let mut hidden_panel: NodeId = NodeId::default();
+    let mut overflow_panel: NodeId = NodeId::default();
+    for p_idx in 0..20usize {
+        let panel: NodeId = tree.create_view(
+            Style::default()
+                .column()
+                .width(Length::Px(200.0))
+                .height(Length::Px(30.0))
+                .overflow(if p_idx == 1 {
+                    Overflow::Hidden
+                } else {
+                    Overflow::Visible
+                }),
+        );
+        for c_idx in 0..20usize {
+            let child: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Px(40.0))
+                    .height(Length::Px(10.0)),
+            );
+            tree.append_child(panel, child);
+            if p_idx == 0 && c_idx == 0 {
+                first_target = child;
+            }
+        }
+        if p_idx == 1 {
+            hidden_panel = panel;
+            let clipped_out: NodeId = tree.create_view(
+                Style::default()
+                    .position(Position::Absolute)
+                    .inset(Some(0.0), None, None, Some(260.0))
+                    .width(Length::Px(40.0))
+                    .height(Length::Px(20.0)),
+            );
+            tree.append_child(panel, clipped_out);
+        }
+        if p_idx == 2 {
+            overflow_panel = panel;
+            let protruding: NodeId = tree.create_view(
+                Style::default()
+                    .position(Position::Absolute)
+                    .inset(Some(4.0), None, None, Some(240.0))
+                    .width(Length::Px(60.0))
+                    .height(Length::Px(20.0)),
+            );
+            tree.append_child(panel, protruding);
+            overflow_target = protruding;
+        }
+        tree.append_child(wrapper, panel);
+    }
+    tree.append_child(root, wrapper);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(500.0, 900.0));
+    let hidden_sb: Rect = engine.subtree_bounds(hidden_panel).unwrap();
+    let hidden_own: Rect = tree
+        .get_node(hidden_panel)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert_eq!(hidden_sb, hidden_own);
+    let overflow_sb: Rect = engine.subtree_bounds(overflow_panel).unwrap();
+    assert!(overflow_sb.right() >= 299.0);
+    let target_b: Rect = tree
+        .get_node(first_target)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let target_pt: Point = Point::new(target_b.get_x() + 5.0, target_b.get_y() + 5.0);
+    let (spatial_hit, visited): (Option<NodeId>, usize) =
+        engine.hit_test_with_visited(&tree, target_pt);
+    assert_eq!(spatial_hit, Some(first_target));
+    assert_eq!(hit_test(&tree, target_pt), Some(first_target));
+    assert!(
+        visited < 80,
+        "expected O(1) Overflow::Visible subtree pruning (< 80 visited of 420+ nodes), got {visited}"
+    );
+    let out_b: Rect = tree
+        .get_node(overflow_target)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let out_pt: Point = Point::new(out_b.get_x() + 10.0, out_b.get_y() + 10.0);
+    assert_eq!(engine.hit_test(&tree, out_pt), Some(overflow_target));
+    assert_eq!(hit_test(&tree, out_pt), Some(overflow_target));
+    let mut z_tree: SceneTree = SceneTree::default();
+    let z_root: NodeId = z_tree.get_root();
+    let z_stage: NodeId = z_tree.create_view(
+        Style::default()
+            .width(Length::Px(200.0))
+            .height(Length::Px(200.0)),
+    );
+    let mut winner_outer: NodeId = NodeId::default();
+    let mut winner_inner: NodeId = NodeId::default();
+    for idx in 0..48usize {
+        let z_val: i32 = if idx == 17 { 50 } else { (idx % 7) as i32 };
+        let layer: NodeId = z_tree.create_view(
+            Style::default()
+                .position(Position::Absolute)
+                .inset(Some(0.0), None, None, Some(0.0))
+                .width(Length::Px(120.0))
+                .height(Length::Px(120.0))
+                .z_index(z_val),
+        );
+        if idx == 17 {
+            winner_outer = layer;
+            for sub in 0..40usize {
+                let sub_z: i32 = if sub == 9 { 99 } else { (sub % 5) as i32 };
+                let sub_layer: NodeId = z_tree.create_view(
+                    Style::default()
+                        .position(Position::Absolute)
+                        .inset(Some(0.0), None, None, Some(0.0))
+                        .width(Length::Px(80.0))
+                        .height(Length::Px(80.0))
+                        .z_index(sub_z),
+                );
+                if sub == 9 {
+                    winner_inner = sub_layer;
+                }
+                z_tree.append_child(layer, sub_layer);
+            }
+        }
+        z_tree.append_child(z_stage, layer);
+    }
+    z_tree.append_child(z_root, z_stage);
+    let mut z_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = z_engine.compute(&mut z_tree, Size::new(240.0, 240.0));
+    assert_eq!(
+        z_engine.hit_test(&z_tree, Point::new(40.0, 40.0)),
+        Some(winner_inner)
+    );
+    assert_eq!(
+        hit_test(&z_tree, Point::new(40.0, 40.0)),
+        Some(winner_inner)
+    );
+    assert_eq!(
+        z_engine.hit_test(&z_tree, Point::new(100.0, 100.0)),
+        Some(winner_outer)
+    );
+    assert_eq!(
+        hit_test(&z_tree, Point::new(100.0, 100.0)),
+        Some(winner_outer)
+    );
+    let mut prefix_tree: SceneTree = SceneTree::default();
+    let p_root: NodeId = prefix_tree.get_root();
+    let p_box: NodeId = prefix_tree.create_view(
+        Style::default()
+            .width(Length::Px(200.0))
+            .height(Length::Px(200.0)),
+    );
+    let high_early: NodeId = prefix_tree.create_view(
+        Style::default()
+            .position(Position::Absolute)
+            .inset(Some(0.0), None, None, Some(0.0))
+            .width(Length::Px(100.0))
+            .height(Length::Px(100.0))
+            .z_index(10),
+    );
+    let zero_late: NodeId = prefix_tree.create_view(
+        Style::default()
+            .position(Position::Absolute)
+            .inset(Some(0.0), None, None, Some(0.0))
+            .width(Length::Px(100.0))
+            .height(Length::Px(100.0))
+            .z_index(0),
+    );
+    prefix_tree.append_child(p_box, high_early);
+    prefix_tree.append_child(p_box, zero_late);
+    prefix_tree.append_child(p_root, p_box);
+    let mut p_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = p_engine.compute(&mut prefix_tree, Size::new(240.0, 240.0));
+    assert_eq!(
+        p_engine.hit_test(&prefix_tree, Point::new(20.0, 20.0)),
+        Some(high_early)
+    );
+    assert_eq!(
+        hit_test(&prefix_tree, Point::new(20.0, 20.0)),
+        Some(high_early)
+    );
+    let mut portal_tree: SceneTree = SceneTree::default();
+    let pt_root: NodeId = portal_tree.get_root();
+    let mut top_portal: NodeId = NodeId::default();
+    for idx in 0..36usize {
+        let pz: i32 = if idx == 21 { 200 } else { (idx % 10) as i32 };
+        let portal: NodeId = portal_tree.create_portal(
+            Style::default()
+                .position(Position::Fixed)
+                .inset(Some(0.0), None, None, Some(0.0))
+                .width(Length::Px(120.0))
+                .height(Length::Px(120.0))
+                .z_index(pz),
+        );
+        if idx == 21 {
+            top_portal = portal;
+        }
+        portal_tree.append_child(pt_root, portal);
+    }
+    let mut pt_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = pt_engine.compute(&mut portal_tree, Size::new(240.0, 240.0));
+    assert_eq!(
+        pt_engine.hit_test(&portal_tree, Point::new(30.0, 30.0)),
+        Some(top_portal)
+    );
+    assert_eq!(
+        hit_test(&portal_tree, Point::new(30.0, 30.0)),
+        Some(top_portal)
+    );
+}
