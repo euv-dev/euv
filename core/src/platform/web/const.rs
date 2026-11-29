@@ -93,9 +93,6 @@ pub(crate) const WEB_GL2_UNIFORM_TEX: &str = "u_tex";
 /// Uniform name carrying the physical drawing-buffer size (`vec2`) in `WEB_GL2_BLIT_FRAG_SHADER`.
 pub(crate) const WEB_GL2_UNIFORM_VIEW: &str = "u_view";
 
-/// CSS pixel unit suffix stripped when parsing `getComputedStyle` inset strings.
-pub(crate) const WEB_CSS_PX_SUFFIX: &str = "px";
-
 /// Argument index key for single-argument `Reflect::construct` invocation.
 pub(crate) const WEB_REFLECT_ARG0_KEY: &str = "0";
 
@@ -284,3 +281,69 @@ pub(crate) const WEB_GRAVITY_LPF_ALPHA: f32 = 0.22;
 
 /// Minimum dot-product magnitude between orientation gravity and accelerometer gravity to auto-detect Safari vs W3C sign convention.
 pub(crate) const WEB_GRAVITY_SIGN_DOT_THRESHOLD: f32 = 12.0;
+
+/// DOM element ID for the reusable hidden CSS `env(safe-area-inset-*)` length probe.
+pub(crate) const WEB_SAFE_PROBE_ID: &str = "euv-safe-area-probe";
+
+/// HTML `div` tag name used for the hidden safe-area CSS probe element.
+pub(crate) const WEB_TAG_DIV: &str = "div";
+
+/// HTML `img` tag name used for browser-native async image decoding.
+pub(crate) const WEB_TAG_IMG: &str = "img";
+
+/// Inline CSS rule mapping `env(safe-area-inset-*)` onto real box `padding-*` lengths so every browser resolves exact pixel values.
+pub(crate) const WEB_SAFE_PROBE_STYLE: &str = "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);";
+
+/// CSS computed property name for top padding on the hidden safe-area probe.
+pub(crate) const WEB_CSS_PADDING_TOP: &str = "padding-top";
+
+/// CSS computed property name for right padding on the hidden safe-area probe.
+pub(crate) const WEB_CSS_PADDING_RIGHT: &str = "padding-right";
+
+/// CSS computed property name for bottom padding on the hidden safe-area probe.
+pub(crate) const WEB_CSS_PADDING_BOTTOM: &str = "padding-bottom";
+
+/// CSS computed property name for left padding on the hidden safe-area probe.
+pub(crate) const WEB_CSS_PADDING_LEFT: &str = "padding-left";
+
+/// HTML attribute name for DOM element IDs.
+pub(crate) const WEB_ATTR_ID: &str = "id";
+
+/// DOM `HTMLImageElement.crossOrigin` property name.
+pub(crate) const WEB_PROP_CROSS_ORIGIN: &str = "crossOrigin";
+
+/// CORS anonymous attribute value enabling `<canvas>` pixel readback on cross-origin images.
+pub(crate) const WEB_CORS_ANONYMOUS: &str = "anonymous";
+
+/// DOM `HTMLImageElement.src` property name.
+pub(crate) const WEB_PROP_SRC: &str = "src";
+
+/// DOM `HTMLImageElement.naturalWidth` property name.
+pub(crate) const WEB_PROP_NATURAL_WIDTH: &str = "naturalWidth";
+
+/// DOM `HTMLImageElement.naturalHeight` property name.
+pub(crate) const WEB_PROP_NATURAL_HEIGHT: &str = "naturalHeight";
+
+/// DOM `CanvasRenderingContext2D.drawImage` method name.
+pub(crate) const WEB_METHOD_DRAW_IMAGE: &str = "drawImage";
+
+/// DOM `load` event name for image elements.
+pub(crate) const WEB_EVENT_LOAD: &str = "load";
+
+/// DOM `error` event name for image elements.
+pub(crate) const WEB_EVENT_ERROR: &str = "error";
+
+/// HTTP scheme prefix used to detect cross-origin image fetches.
+pub(crate) const WEB_SCHEME_HTTP: &str = "http://";
+
+/// HTTPS scheme prefix used to detect cross-origin image fetches.
+pub(crate) const WEB_SCHEME_HTTPS: &str = "https://";
+
+/// Maximum rasterized image dimension in pixels when decoding network images onto a 2D canvas.
+pub(crate) const WEB_IMAGE_MAX_DIM: u32 = 1024;
+
+/// Default fallback width in pixels for vector SVG images reporting zero intrinsic width.
+pub(crate) const WEB_SVG_FALLBACK_WIDTH: u32 = 120;
+
+/// Default fallback height in pixels for vector SVG images reporting zero intrinsic height.
+pub(crate) const WEB_SVG_FALLBACK_HEIGHT: u32 = 24;

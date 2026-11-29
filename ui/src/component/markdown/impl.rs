@@ -1096,12 +1096,41 @@ impl EuvCodeBlock {
                     CODE_FULLSCREEN_OVERLAY_NAME,
                     Z_INDEX_FULLSCREEN,
                 );
+                let global_fs_sig: Signal<bool> = use_fullscreen_active();
+                let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
+                let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+                let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+                let saw_global_reset: Rc<Cell<bool>> = Rc::clone(&saw_global_fs);
+                let saw_ctx_reset: Rc<Cell<bool>> = Rc::clone(&saw_ctx_fs);
+                let fs_acquired_sync: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+                let _: Effect = Effect::new(move || {
+                    let g_active: bool = global_fs_sig.get();
+                    let c_active: bool = ctx_fs_sig.get();
+                    if !fs_acquired_sync.get() {
+                        saw_global_fs.set(false);
+                        saw_ctx_fs.set(false);
+                        return;
+                    }
+                    if g_active {
+                        saw_global_fs.set(true);
+                    }
+                    if c_active {
+                        saw_ctx_fs.set(true);
+                    }
+                    let external_exit: bool =
+                        (saw_global_fs.get() && !g_active) || (saw_ctx_fs.get() && !c_active);
+                    if external_exit {
+                        let _: bool = fs_open.set_if_changed(false);
+                    }
+                });
                 Effect::new(move || {
                     let is_open: bool = fs_open.get();
                     if is_open == prev_open.replace(is_open) {
                         return;
                     }
                     if is_open {
+                        saw_global_reset.set(false);
+                        saw_ctx_reset.set(false);
                         if !fs_acquired.replace(true) {
                             enter_fullscreen();
                         }
@@ -1329,25 +1358,204 @@ impl EuvMarkdownHeading {
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
         let row_id: NodeId = tree.create_view(row_st);
-        let mut txt_st: Style = Style::default();
-        if let Some(mode) = *text_select {
-            txt_st = txt_st.text_select(mode);
-        }
-        txt_st
-            .get_mut_layout()
-            .set_flex_grow(1.0)
-            .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0));
-        txt_st
-            .get_mut_text()
-            .set_font_size(size)
-            .set_weight(FontWeight::Bold)
-            .set_color(if lvl == 6 {
-                p.get_muted_foreground()
+        let heading_fg: Color = if lvl == 6 {
+            p.get_muted_foreground()
+        } else {
+            p.get_foreground()
+        };
+        let heading_content_id: NodeId = if has_inline_markdown_trigger(text.as_str()) {
+            let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(text.as_str());
+            let has_rich: bool = inlines
+                .iter()
+                .any(|seg: &EuvMarkdownInline| !matches!(seg, EuvMarkdownInline::Text(_)));
+            if !has_rich {
+                let mut txt_st: Style = Style::default();
+                if let Some(mode) = *text_select {
+                    txt_st = txt_st.text_select(mode);
+                }
+                txt_st
+                    .get_mut_layout()
+                    .set_flex_grow(1.0)
+                    .set_flex_shrink(1.0)
+                    .set_min_width(Length::Px(0.0));
+                txt_st
+                    .get_mut_text()
+                    .set_font_size(size)
+                    .set_weight(FontWeight::Bold)
+                    .set_color(heading_fg);
+                let plain: String = inlines
+                    .into_iter()
+                    .map(|seg: EuvMarkdownInline| match seg {
+                        EuvMarkdownInline::Text(s) => s,
+                        _ => String::new(),
+                    })
+                    .collect();
+                tree.create_text(plain, txt_st)
             } else {
-                p.get_foreground()
-            });
-        let txt_id: NodeId = tree.create_text(heading_str, txt_st);
+                let g: ThemeGeometry = tokens.get_geometry();
+                let mut wrap_st: Style = Style::default();
+                if let Some(mode) = *text_select {
+                    wrap_st = wrap_st.text_select(mode);
+                }
+                wrap_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Row)
+                    .set_flex_grow(1.0)
+                    .set_flex_shrink(1.0)
+                    .set_min_width(Length::Px(0.0))
+                    .set_flex_wrap(FlexWrap::Wrap)
+                    .set_align_items(AlignItems::Center)
+                    .set_row_gap(4.0)
+                    .set_column_gap(4.0);
+                let wrap_id: NodeId = tree.create_view(wrap_st);
+                let mut kids: Vec<NodeId> = Vec::with_capacity(inlines.len());
+                for seg in inlines.into_iter() {
+                    let kid: NodeId = match seg {
+                        EuvMarkdownInline::Code(code) => {
+                            let mut chip_st: Style = Style::default();
+                            chip_st
+                                .get_mut_layout()
+                                .set_flex_direction(FlexDirection::Row)
+                                .set_max_width(Length::Percent(100.0))
+                                .set_padding(Edges::symmetric(1.0, 6.0))
+                                .set_overflow(Overflow::Hidden);
+                            chip_st
+                                .get_mut_paint()
+                                .set_background(Some(eva.get_inline_code_bg()))
+                                .set_border(Border::new(1.0, eva.get_border()))
+                                .set_radius(CornerRadius::all(g.get_radius_sm()));
+                            let mut code_txt_st: Style = Style::default();
+                            if let Some(mode) = *text_select {
+                                code_txt_st = code_txt_st.text_select(mode);
+                            }
+                            code_txt_st
+                                .get_mut_text()
+                                .set_font_size((size * 0.86).max(12.0))
+                                .set_family(FontFamily::Monospace)
+                                .set_weight(FontWeight::Bold)
+                                .set_color(eva.get_inline_code_fg());
+                            let chip_id: NodeId = tree.create_view(chip_st);
+                            let ctxt_id: NodeId = tree.create_text(code, code_txt_st);
+                            tree.append_child(chip_id, ctxt_id);
+                            chip_id
+                        }
+                        EuvMarkdownInline::Italic(t) | EuvMarkdownInline::BoldItalic(t) => {
+                            let mut st: Style = Style::default();
+                            if let Some(mode) = *text_select {
+                                st = st.text_select(mode);
+                            }
+                            st.get_mut_text()
+                                .set_font_size(size)
+                                .set_weight(FontWeight::Bold)
+                                .set_italic(true)
+                                .set_color(heading_fg);
+                            tree.create_text(t, st)
+                        }
+                        EuvMarkdownInline::Strike(t) => {
+                            let mut st: Style = Style::default();
+                            if let Some(mode) = *text_select {
+                                st = st.text_select(mode);
+                            }
+                            st.get_mut_text()
+                                .set_font_size(size)
+                                .set_weight(FontWeight::Bold)
+                                .set_strikethrough(true)
+                                .set_color(p.get_muted_foreground());
+                            tree.create_text(t, st)
+                        }
+                        EuvMarkdownInline::Link { label, .. } => {
+                            let clean_lbl: String = if has_inline_markdown_trigger(label.as_str()) {
+                                parse_markdown_inlines(label.as_str())
+                                    .into_iter()
+                                    .map(|sub: EuvMarkdownInline| match sub {
+                                        EuvMarkdownInline::Text(s)
+                                        | EuvMarkdownInline::Bold(s)
+                                        | EuvMarkdownInline::Italic(s)
+                                        | EuvMarkdownInline::BoldItalic(s)
+                                        | EuvMarkdownInline::Code(s) => s,
+                                        _ => String::new(),
+                                    })
+                                    .collect()
+                            } else {
+                                label
+                            };
+                            let mut st: Style = Style::default();
+                            if let Some(mode) = *text_select {
+                                st = st.text_select(mode);
+                            }
+                            st.get_mut_text()
+                                .set_font_size(size)
+                                .set_weight(FontWeight::Bold)
+                                .set_underline(true)
+                                .set_color(eva.get_link());
+                            tree.create_text(clean_lbl, st)
+                        }
+                        EuvMarkdownInline::Text(t)
+                        | EuvMarkdownInline::Bold(t)
+                        | EuvMarkdownInline::Highlight(t)
+                        | EuvMarkdownInline::Superscript(t)
+                        | EuvMarkdownInline::Subscript(t)
+                        | EuvMarkdownInline::Math(t)
+                        | EuvMarkdownInline::Kbd(t) => {
+                            let mut st: Style = Style::default();
+                            if let Some(mode) = *text_select {
+                                st = st.text_select(mode);
+                            }
+                            st.get_mut_text()
+                                .set_font_size(size)
+                                .set_weight(FontWeight::Bold)
+                                .set_color(heading_fg);
+                            tree.create_text(t, st)
+                        }
+                        EuvMarkdownInline::FootnoteRef(id) => {
+                            let mut st: Style = Style::default();
+                            st.get_mut_text()
+                                .set_font_size((size * 0.65).max(10.0))
+                                .set_weight(FontWeight::Bold)
+                                .set_color(p.get_primary());
+                            tree.create_text(format!("[{id}]"), st)
+                        }
+                        EuvMarkdownInline::Image { alt, .. }
+                        | EuvMarkdownInline::LinkedImage { alt, .. } => {
+                            let mut st: Style = Style::default();
+                            st.get_mut_text()
+                                .set_font_size(size)
+                                .set_weight(FontWeight::Bold)
+                                .set_color(heading_fg);
+                            tree.create_text(alt, st)
+                        }
+                        EuvMarkdownInline::HardBreak => {
+                            let mut st: Style = Style::default();
+                            st.get_mut_layout()
+                                .set_width(Length::Px(0.0))
+                                .set_height(Length::Px(0.0));
+                            tree.create_view(st)
+                        }
+                    };
+                    kids.push(kid);
+                }
+                if !kids.is_empty() {
+                    tree.append_children(wrap_id, &kids);
+                }
+                wrap_id
+            }
+        } else {
+            let mut txt_st: Style = Style::default();
+            if let Some(mode) = *text_select {
+                txt_st = txt_st.text_select(mode);
+            }
+            txt_st
+                .get_mut_layout()
+                .set_flex_grow(1.0)
+                .set_flex_shrink(1.0)
+                .set_min_width(Length::Px(0.0));
+            txt_st
+                .get_mut_text()
+                .set_font_size(size)
+                .set_weight(FontWeight::Bold)
+                .set_color(heading_fg);
+            tree.create_text(heading_str, txt_st)
+        };
         if lvl == 1 {
             let mut bar_st: Style = Style::default();
             bar_st
@@ -1359,9 +1567,9 @@ impl EuvMarkdownHeading {
                 .set_radius(CornerRadius::all(RADIUS_PILL))
                 .set_background(Some(eva.get_keyword()));
             let bar_id: NodeId = tree.create_view(bar_st);
-            tree.append_children(row_id, &[bar_id, txt_id]);
+            tree.append_children(row_id, &[bar_id, heading_content_id]);
         } else {
-            tree.append_child(row_id, txt_id);
+            tree.append_child(row_id, heading_content_id);
         }
         if show_rule {
             let mut rule_st: Style = Style::default();
@@ -1675,6 +1883,180 @@ impl EuvMarkdownParagraph {
         self
     }
 
+    /// Sets the optional relative asset base prefix used when resolving local inline image URLs.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source paragraph.
+    /// - `S` - Relative asset base prefix (for example `"./"` or `"../"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated paragraph.
+    #[must_use]
+    pub fn asset_base<S>(mut self, base: S) -> Self
+    where
+        S: Into<String>,
+    {
+        self.set_asset_base(base.into());
+        self
+    }
+
+    /// Computes proportional display dimensions for a decoded image constrained to `(max_w, max_h)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Decoded image width in pixels.
+    /// - `u32` - Decoded image height in pixels.
+    /// - `f32` - Maximum logical display width.
+    /// - `f32` - Maximum logical display height.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Aspect-preserving logical `(width, height)`.
+    #[must_use]
+    pub(crate) fn fit_image_dims(img_w: u32, img_h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
+        let w: f32 = (img_w.max(1)) as f32;
+        let h: f32 = (img_h.max(1)) as f32;
+        let scale_w: f32 = if w > max_w { max_w / w } else { 1.0 };
+        let scale_h: f32 = if h > max_h { max_h / h } else { 1.0 };
+        let scale: f32 = scale_w.min(scale_h);
+        ((w * scale).max(1.0), (h * scale).max(1.0))
+    }
+
+    /// Mounts a decoded or asynchronously loaded inline image node into `tree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `&str` - Accessible alt caption.
+    /// - `&str` - Raw Markdown image URI.
+    /// - `&str` - Relative asset base prefix.
+    /// - `ThemeTokens` - Active theme tokens.
+    /// - `CodeThemePalette` - Resolved Eva palette.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted inline image host container handle.
+    fn mount_inline_image_in_tree(
+        tree: &mut SceneTree,
+        alt: &str,
+        raw_url: &str,
+        asset_base: &str,
+        tokens: ThemeTokens,
+        eva: CodeThemePalette,
+    ) -> NodeId {
+        let p: ThemePalette = tokens.get_palette();
+        let g: ThemeGeometry = tokens.get_geometry();
+        let resolved: String = resolve_markdown_asset_url(raw_url, asset_base);
+        let mut host_st: Style = Style::default();
+        host_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_max_width(Length::Percent(100.0))
+            .set_align_items(AlignItems::Center)
+            .set_overflow(Overflow::Hidden);
+        let host_id: NodeId = tree.create_view(host_st);
+        if let Some(buf) = cached_network_image(&resolved) {
+            let (dw, dh): (f32, f32) = Self::fit_image_dims(
+                buf.get_width(),
+                buf.get_height(),
+                MD_IMAGE_MAX_DISPLAY_WIDTH,
+                MD_IMAGE_INLINE_MAX_HEIGHT,
+            );
+            let mut img_st: Style = Style::default();
+            img_st
+                .get_mut_layout()
+                .set_width(Length::Px(dw))
+                .set_height(Length::Px(dh))
+                .set_max_width(Length::Percent(100.0));
+            img_st
+                .get_mut_paint()
+                .set_radius(CornerRadius::all(g.get_radius_sm()));
+            let img_node: NodeId = tree.create_image(buf, img_st);
+            if !alt.is_empty()
+                && let Some(node) = tree.get_node_mut(img_node)
+            {
+                *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt.to_string()));
+            }
+            tree.append_child(host_id, img_node);
+            return host_id;
+        }
+        let fallback_label: String = if alt.is_empty() {
+            MD_IMAGE_LOADING_LABEL.to_string()
+        } else {
+            alt.to_string()
+        };
+        let mut chip_st: Style = Style::default();
+        chip_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_max_width(Length::Percent(100.0))
+            .set_padding(Edges::symmetric(2.0, 6.0))
+            .set_align_items(AlignItems::Center)
+            .set_overflow(Overflow::Hidden);
+        chip_st
+            .get_mut_paint()
+            .set_radius(CornerRadius::all(g.get_radius_sm()))
+            .set_background(Some(eva.get_header_bg()))
+            .set_border(Border::new(1.0, eva.get_border()));
+        let mut cap_st: Style = Style::default();
+        cap_st
+            .get_mut_layout()
+            .set_max_width(Length::Percent(100.0));
+        cap_st
+            .get_mut_text()
+            .set_font_size(12.0)
+            .set_color(p.get_muted_foreground());
+        let chip_id: NodeId = tree.create_view(chip_st);
+        let cap_id: NodeId = tree.create_text(fallback_label, cap_st);
+        tree.append_child(chip_id, cap_id);
+        tree.append_child(host_id, chip_id);
+        let scene: SceneHandle = current_context().get_scene().clone();
+        let alt_owned: String = alt.to_string();
+        let radius_sm: f32 = g.get_radius_sm();
+        request_network_image(
+            &resolved,
+            Rc::new(move |loaded: Option<ImageBuffer>| {
+                if let Some(buf) = loaded {
+                    let (dw, dh): (f32, f32) = Self::fit_image_dims(
+                        buf.get_width(),
+                        buf.get_height(),
+                        MD_IMAGE_MAX_DISPLAY_WIDTH,
+                        MD_IMAGE_INLINE_MAX_HEIGHT,
+                    );
+                    let alt_c: String = alt_owned.clone();
+                    scene.with_write(
+                        |t: &mut SceneTree| {
+                            if t.get_node(host_id).is_none() {
+                                return;
+                            }
+                            let mut img_st: Style = Style::default();
+                            img_st
+                                .get_mut_layout()
+                                .set_width(Length::Px(dw))
+                                .set_height(Length::Px(dh))
+                                .set_max_width(Length::Percent(100.0));
+                            img_st
+                                .get_mut_paint()
+                                .set_radius(CornerRadius::all(radius_sm));
+                            let img_node: NodeId = t.create_image(buf, img_st);
+                            if !alt_c.is_empty()
+                                && let Some(node) = t.get_node_mut(img_node)
+                            {
+                                *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt_c));
+                            }
+                            t.replace_children(host_id, vec![img_node]);
+                            notify_frame_needed();
+                        },
+                        (),
+                    );
+                }
+            }),
+        );
+        host_id
+    }
+
     /// Mounts a plain body text paragraph node directly into an already-borrowed `SceneTree`.
     ///
     /// # Arguments
@@ -1735,10 +2117,9 @@ impl EuvMarkdownParagraph {
     ///
     /// - `&mut SceneTree` - Mutable scene tree.
     /// - `&EuvMarkdownInline` - Borrowed inline segment.
-    /// - `ThemeTokens` - Active theme tokens.
-    /// - `CodeThemePalette` - Resolved Eva palette.
-    /// - `(Color, Color)` - Highlight background and foreground colors.
+    /// - `(ThemeTokens, CodeThemePalette, (Color, Color))` - Active theme tokens, Eva palette, and highlight `(bg, fg)` colors.
     /// - `Option<TextSelectMode>` - Optional explicit text selection mode.
+    /// - `&str` - Relative asset base prefix for resolving local image URIs.
     /// - `Option<&MarkdownStrCallback>` - Optional link-click handler.
     ///
     /// # Returns
@@ -1747,12 +2128,12 @@ impl EuvMarkdownParagraph {
     fn render_inline_in_tree(
         tree: &mut SceneTree,
         seg: &EuvMarkdownInline,
-        tokens: ThemeTokens,
-        eva: CodeThemePalette,
-        hl_colors: (Color, Color),
+        theme: (ThemeTokens, CodeThemePalette, (Color, Color)),
         text_select: Option<TextSelectMode>,
+        asset_base: &str,
         on_link: Option<&MarkdownStrCallback>,
     ) -> NodeId {
+        let (tokens, eva, hl_colors): (ThemeTokens, CodeThemePalette, (Color, Color)) = theme;
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let (hl_bg, hl_fg): (Color, Color) = hl_colors;
@@ -1923,45 +2304,51 @@ impl EuvMarkdownParagraph {
                 tree.append_child(row_id, txt_id);
                 row_id
             }
-            EuvMarkdownInline::Image { alt, url } => {
-                let caption: &str = if alt.is_empty() {
-                    url.as_str()
-                } else {
-                    alt.as_str()
-                };
+            EuvMarkdownInline::Image { alt, url } => Self::mount_inline_image_in_tree(
+                tree,
+                alt.as_str(),
+                url.as_str(),
+                asset_base,
+                tokens,
+                eva,
+            ),
+            EuvMarkdownInline::LinkedImage {
+                alt,
+                image_url,
+                link_url,
+            } => {
+                let cb_opt: Option<MarkdownStrCallback> = on_link.cloned();
+                let url_owned: String = link_url.clone();
+                let click_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                    if let Some(cb) = cb_opt.as_ref() {
+                        cb(&url_owned);
+                    }
+                }));
                 let mut row_st: Style = Style::default();
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
                     .set_max_width(Length::Percent(100.0))
-                    .set_padding(Edges::symmetric(2.0, 6.0))
-                    .set_row_gap(4.0)
-                    .set_column_gap(4.0)
                     .set_align_items(AlignItems::Center)
                     .set_overflow(Overflow::Hidden);
-                row_st
-                    .get_mut_paint()
-                    .set_radius(CornerRadius::all(g.get_radius_sm()))
-                    .set_background(Some(eva.get_header_bg()))
-                    .set_border(Border::new(1.0, eva.get_border()));
-                let mut badge_st: Style = Style::default();
-                badge_st
-                    .get_mut_text()
-                    .set_font_size(10.0)
-                    .set_weight(FontWeight::Bold)
-                    .set_color(eva.get_keyword());
-                let mut cap_st: Style = Style::default();
-                cap_st
-                    .get_mut_layout()
-                    .set_max_width(Length::Percent(100.0));
-                cap_st
-                    .get_mut_text()
-                    .set_font_size(12.5)
-                    .set_color(p.get_foreground());
+                row_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
                 let row_id: NodeId = tree.create_view(row_st);
-                let badge_id: NodeId = tree.create_text(MD_IMAGE_BADGE.to_string(), badge_st);
-                let cap_id: NodeId = tree.create_text(caption.to_string(), cap_st);
-                tree.append_children(row_id, &[badge_id, cap_id]);
+                if let Some(node) = tree.get_node_mut(row_id) {
+                    node.get_mut_handlers().set_on_click(Some(click_handler));
+                    node.get_mut_interaction().set_focusable(true);
+                    if !alt.is_empty() {
+                        *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Link, alt.clone()));
+                    }
+                }
+                let img_host: NodeId = Self::mount_inline_image_in_tree(
+                    tree,
+                    alt.as_str(),
+                    image_url.as_str(),
+                    asset_base,
+                    tokens,
+                    eva,
+                );
+                tree.append_child(row_id, img_host);
                 row_id
             }
             EuvMarkdownInline::Kbd(key) => {
@@ -2024,8 +2411,89 @@ impl EuvMarkdownParagraph {
                     node.get_mut_handlers().set_on_click(Some(click_handler));
                     node.get_mut_interaction().set_focusable(true);
                 }
-                let txt_id: NodeId = tree.create_text(label.clone(), link_st);
-                tree.append_child(row_id, txt_id);
+                if has_inline_markdown_trigger(label.as_str()) {
+                    let sub_spans: Vec<EuvMarkdownInline> = parse_markdown_inlines(label.as_str());
+                    let mut kids: Vec<NodeId> = Vec::with_capacity(sub_spans.len());
+                    for sub in sub_spans.into_iter() {
+                        let kid: NodeId = match sub {
+                            EuvMarkdownInline::Code(code) => {
+                                let mut chip_st: Style = Style::default();
+                                chip_st
+                                    .get_mut_layout()
+                                    .set_flex_direction(FlexDirection::Row)
+                                    .set_max_width(Length::Percent(100.0))
+                                    .set_padding(Edges::symmetric(1.0, 5.0))
+                                    .set_overflow(Overflow::Hidden);
+                                chip_st
+                                    .get_mut_paint()
+                                    .set_background(Some(eva.get_inline_code_bg()))
+                                    .set_border(Border::new(1.0, eva.get_border()))
+                                    .set_radius(CornerRadius::all(g.get_radius_sm()));
+                                let mut c_st: Style = base_sel_st;
+                                c_st.get_mut_text()
+                                    .set_font_size(12.5)
+                                    .set_family(FontFamily::Monospace)
+                                    .set_weight(FontWeight::SemiBold)
+                                    .set_color(eva.get_link())
+                                    .set_underline(true);
+                                let chip_id: NodeId = tree.create_view(chip_st);
+                                let c_id: NodeId = tree.create_text(code, c_st);
+                                tree.append_child(chip_id, c_id);
+                                chip_id
+                            }
+                            EuvMarkdownInline::Bold(s) => {
+                                let mut b_st: Style = link_st;
+                                b_st.get_mut_text().set_weight(FontWeight::Bold);
+                                tree.create_text(s, b_st)
+                            }
+                            EuvMarkdownInline::Italic(s) => {
+                                let mut i_st: Style = link_st;
+                                i_st.get_mut_text().set_italic(true);
+                                tree.create_text(s, i_st)
+                            }
+                            EuvMarkdownInline::BoldItalic(s) => {
+                                let mut bi_st: Style = link_st;
+                                bi_st
+                                    .get_mut_text()
+                                    .set_weight(FontWeight::Bold)
+                                    .set_italic(true);
+                                tree.create_text(s, bi_st)
+                            }
+                            EuvMarkdownInline::Strike(s) => {
+                                let mut s_st: Style = link_st;
+                                s_st.get_mut_text().set_strikethrough(true);
+                                tree.create_text(s, s_st)
+                            }
+                            EuvMarkdownInline::Text(s)
+                            | EuvMarkdownInline::Highlight(s)
+                            | EuvMarkdownInline::Superscript(s)
+                            | EuvMarkdownInline::Subscript(s)
+                            | EuvMarkdownInline::Math(s)
+                            | EuvMarkdownInline::Kbd(s) => tree.create_text(s, link_st),
+                            EuvMarkdownInline::Image { alt, url: img_u } => {
+                                Self::mount_inline_image_in_tree(
+                                    tree,
+                                    alt.as_str(),
+                                    img_u.as_str(),
+                                    asset_base,
+                                    tokens,
+                                    eva,
+                                )
+                            }
+                            _ => continue,
+                        };
+                        kids.push(kid);
+                    }
+                    if kids.is_empty() {
+                        let txt_id: NodeId = tree.create_text(label.clone(), link_st);
+                        tree.append_child(row_id, txt_id);
+                    } else {
+                        tree.append_children(row_id, &kids);
+                    }
+                } else {
+                    let txt_id: NodeId = tree.create_text(label.clone(), link_st);
+                    tree.append_child(row_id, txt_id);
+                }
                 row_id
             }
             EuvMarkdownInline::HardBreak => {
@@ -2055,10 +2523,12 @@ impl EuvMarkdownParagraph {
         let Self {
             inlines,
             text_select,
+            asset_base,
             on_link,
             ..
         } = self;
         let para_select: Option<TextSelectMode> = *text_select;
+        let para_asset_base: &str = asset_base.as_str();
         if inlines.len() == 1
             && let EuvMarkdownInline::Text(plain) = &inlines[0]
         {
@@ -2107,7 +2577,7 @@ impl EuvMarkdownParagraph {
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden)
             .set_row_gap(4.0)
-            .set_column_gap(4.0);
+            .set_column_gap(2.0);
         let has_hard_break: bool = inlines
             .iter()
             .any(|seg: &EuvMarkdownInline| matches!(seg, EuvMarkdownInline::HardBreak));
@@ -2117,10 +2587,9 @@ impl EuvMarkdownParagraph {
                 nodes.push(Self::render_inline_in_tree(
                     tree,
                     seg,
-                    tokens,
-                    eva,
-                    hl_colors,
+                    (tokens, eva, hl_colors),
                     para_select,
+                    para_asset_base,
                     on_link_ref,
                 ));
             }
@@ -2141,10 +2610,9 @@ impl EuvMarkdownParagraph {
                 line_nodes.push(Self::render_inline_in_tree(
                     tree,
                     seg,
-                    tokens,
-                    eva,
-                    hl_colors,
+                    (tokens, eva, hl_colors),
                     para_select,
+                    para_asset_base,
                     on_link_ref,
                 ));
             }
@@ -2351,7 +2819,8 @@ impl EuvMarkdownQuote {
                         ));
                     } else {
                         let mut para: EuvMarkdownParagraph =
-                            EuvMarkdownParagraph::new(parse_markdown_inlines(line), tokens);
+                            EuvMarkdownParagraph::new(parse_markdown_inlines(line), tokens)
+                                .asset_base(self.get_asset_base().as_str());
                         if let Some(mode) = quote_select {
                             para = para.text_select(mode);
                         }
@@ -2553,11 +3022,13 @@ impl EuvMarkdownList {
         let Self {
             items,
             text_select,
+            asset_base,
             on_link,
             on_toggle_task,
             ..
         } = self;
         let list_select: Option<TextSelectMode> = *text_select;
+        let list_asset_base: &str = asset_base.as_str();
         let mut para_col_st: Style = Style::default();
         para_col_st
             .get_mut_layout()
@@ -2603,7 +3074,8 @@ impl EuvMarkdownList {
                 EuvMarkdownParagraph::mount_plain_in_tree(tree, text_ref, p, list_select)
             } else {
                 let mut para: EuvMarkdownParagraph =
-                    EuvMarkdownParagraph::new(parse_markdown_inlines(text_ref), tokens);
+                    EuvMarkdownParagraph::new(parse_markdown_inlines(text_ref), tokens)
+                        .asset_base(list_asset_base);
                 if let Some(mode) = list_select {
                     para = para.text_select(mode);
                 }
@@ -3392,12 +3864,41 @@ impl EuvMarkdownTable {
                     MD_TABLE_FULLSCREEN_OVERLAY_NAME,
                     Z_INDEX_FULLSCREEN,
                 );
+                let global_fs_sig: Signal<bool> = use_fullscreen_active();
+                let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
+                let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+                let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+                let saw_global_reset: Rc<Cell<bool>> = Rc::clone(&saw_global_fs);
+                let saw_ctx_reset: Rc<Cell<bool>> = Rc::clone(&saw_ctx_fs);
+                let fs_acquired_sync: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+                let _: Effect = Effect::new(move || {
+                    let g_active: bool = global_fs_sig.get();
+                    let c_active: bool = ctx_fs_sig.get();
+                    if !fs_acquired_sync.get() {
+                        saw_global_fs.set(false);
+                        saw_ctx_fs.set(false);
+                        return;
+                    }
+                    if g_active {
+                        saw_global_fs.set(true);
+                    }
+                    if c_active {
+                        saw_ctx_fs.set(true);
+                    }
+                    let external_exit: bool =
+                        (saw_global_fs.get() && !g_active) || (saw_ctx_fs.get() && !c_active);
+                    if external_exit {
+                        let _: bool = fs_open.set_if_changed(false);
+                    }
+                });
                 Effect::new(move || {
                     let is_open: bool = fs_open.get();
                     if is_open == prev_open.replace(is_open) {
                         return;
                     }
                     if is_open {
+                        saw_global_reset.set(false);
+                        saw_ctx_reset.set(false);
                         if !fs_acquired.replace(true) {
                             enter_fullscreen();
                         }
@@ -3923,11 +4424,88 @@ impl EuvMarkdownDivider {
     }
 }
 
+/// Fluent builder helpers for `EuvMarkdownImage`.
+impl EuvMarkdownImage {
+    /// Sets the relative asset base prefix used when resolving local Markdown image paths.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source image figure component.
+    /// - `S` - Relative asset base prefix (for example `"./"` or `"../"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated image figure component.
+    #[must_use]
+    pub fn asset_base<S>(mut self, base: S) -> Self
+    where
+        S: Into<String>,
+    {
+        self.set_asset_base(base.into());
+        self
+    }
+
+    /// Mounts a decoded `NodeKind::Image` plus optional accessible alt caption inside `tree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `ImageBuffer` - Decoded RGBA8 image buffer.
+    /// - `&str` - Accessible alt caption (omitted when empty).
+    /// - `ThemeTokens` - Active theme tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<NodeId>` - Mounted image (and optional caption) child nodes.
+    fn build_loaded_figure_children(
+        tree: &mut SceneTree,
+        buf: ImageBuffer,
+        alt: &str,
+        tokens: ThemeTokens,
+    ) -> Vec<NodeId> {
+        let p: ThemePalette = tokens.get_palette();
+        let g: ThemeGeometry = tokens.get_geometry();
+        let (dw, dh): (f32, f32) = EuvMarkdownParagraph::fit_image_dims(
+            buf.get_width(),
+            buf.get_height(),
+            MD_IMAGE_MAX_DISPLAY_WIDTH,
+            MD_IMAGE_MAX_DISPLAY_HEIGHT,
+        );
+        let mut img_st: Style = Style::default();
+        img_st
+            .get_mut_layout()
+            .set_width(Length::Px(dw))
+            .set_height(Length::Px(dh))
+            .set_max_width(Length::Percent(100.0));
+        img_st
+            .get_mut_paint()
+            .set_radius(CornerRadius::all(g.get_radius_md()));
+        let img_node: NodeId = tree.create_image(buf, img_st);
+        if !alt.is_empty()
+            && let Some(node) = tree.get_node_mut(img_node)
+        {
+            *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt.to_string()));
+        }
+        let mut out: Vec<NodeId> = Vec::with_capacity(2);
+        out.push(img_node);
+        if !alt.trim().is_empty() {
+            let mut cap_st: Style = Style::default();
+            cap_st.get_mut_layout().set_width(Length::Percent(100.0));
+            cap_st
+                .get_mut_text()
+                .set_font_size(12.0)
+                .set_color(p.get_muted_foreground());
+            out.push(tree.create_text(alt.trim().to_string(), cap_st));
+        }
+        out
+    }
+}
+
 /// Declarative `#[component]` implementation for `EuvMarkdownImage`.
 #[component]
 /// Inherent implementation of [`EuvMarkdownImage`].
 impl EuvMarkdownImage {
-    /// Renders a framed Markdown figure card with semantic alt caption and source badge.
+    /// Loads and renders a Markdown image figure natively as decoded RGBA8 pixels with aspect-ratio scaling and optional alt caption.
     ///
     /// # Arguments
     ///
@@ -3935,65 +4513,101 @@ impl EuvMarkdownImage {
     ///
     /// # Returns
     ///
-    /// - `NodeId` - Mounted image card handle.
+    /// - `NodeId` - Mounted image figure container handle.
     fn render(&self) -> NodeId {
+        let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
-        let alt: &str = self.get_alt().as_str();
-        let url: &str = self.get_url().as_str();
-        view! {
-            column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_XS
-                    background: eva.get_header_bg()
-                    border: (1.0, eva.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                }
-                row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        overflow: Overflow::Hidden
-                    }
-                    text {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            overflow: Overflow::Hidden
-                            text_overflow: TextOverflow::Ellipsis
-                            font_size: 13.5
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
-                        { alt }
-                    }
-                    EuvBadge {
-                        label: MD_IMAGE_BADGE.to_string()
-                        tone: EuvTone::Primary
-                        tokens: tokens
-                    }
-                }
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        overflow: Overflow::Hidden
-                        text_overflow: TextOverflow::Ellipsis
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: eva.get_link()
-                    }
-                    { url }
-                }
-            }
+        let alt: String = self.get_alt().clone();
+        let resolved: String =
+            resolve_markdown_asset_url(self.get_url().as_str(), self.get_asset_base().as_str());
+        let mut fig_st: Style = Style::default();
+        fig_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Percent(100.0))
+            .set_align_items(AlignItems::Start)
+            .set_row_gap(SPACE_XS)
+            .set_column_gap(SPACE_XS)
+            .set_overflow(Overflow::Hidden);
+        let scene: SceneHandle = ctx.get_scene().clone();
+        if let Some(buf) = cached_network_image(&resolved) {
+            return scene.with_write(
+                |tree: &mut SceneTree| {
+                    let root: NodeId = tree.create_view(fig_st);
+                    let kids: Vec<NodeId> =
+                        Self::build_loaded_figure_children(tree, buf, alt.as_str(), tokens);
+                    tree.append_children(root, &kids);
+                    root
+                },
+                NodeId::default(),
+            );
         }
+        let placeholder_label: String = if !alt.trim().is_empty() {
+            alt.trim().to_string()
+        } else {
+            MD_IMAGE_LOADING_LABEL.to_string()
+        };
+        let root: NodeId = scene.with_write(
+            |tree: &mut SceneTree| {
+                let root_id: NodeId = tree.create_view(fig_st);
+                let mut ph_st: Style = Style::default();
+                ph_st
+                    .get_mut_layout()
+                    .set_flex_direction(FlexDirection::Row)
+                    .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    .set_align_items(AlignItems::Center)
+                    .set_row_gap(SPACE_SM)
+                    .set_column_gap(SPACE_SM)
+                    .set_max_width(Length::Percent(100.0))
+                    .set_overflow(Overflow::Hidden);
+                ph_st
+                    .get_mut_paint()
+                    .set_background(Some(eva.get_header_bg()))
+                    .set_border(Border::new(1.0, eva.get_border()))
+                    .set_radius(CornerRadius::all(g.get_radius_md()));
+                let mut txt_st: Style = Style::default();
+                txt_st
+                    .get_mut_text()
+                    .set_font_size(12.5)
+                    .set_color(p.get_muted_foreground());
+                let ph_id: NodeId = tree.create_view(ph_st);
+                let txt_id: NodeId = tree.create_text(placeholder_label.clone(), txt_st);
+                tree.append_child(ph_id, txt_id);
+                tree.append_child(root_id, ph_id);
+                root_id
+            },
+            NodeId::default(),
+        );
+        let alt_cb: String = alt;
+        let scene_cb: SceneHandle = scene;
+        request_network_image(
+            &resolved,
+            Rc::new(move |loaded: Option<ImageBuffer>| {
+                if let Some(buf) = loaded {
+                    let alt_inner: String = alt_cb.clone();
+                    scene_cb.with_write(
+                        |tree: &mut SceneTree| {
+                            if tree.get_node(root).is_none() {
+                                return;
+                            }
+                            let kids: Vec<NodeId> = Self::build_loaded_figure_children(
+                                tree,
+                                buf,
+                                alt_inner.as_str(),
+                                tokens,
+                            );
+                            tree.replace_children(root, kids);
+                            notify_frame_needed();
+                        },
+                        (),
+                    );
+                }
+            }),
+        );
+        root
     }
 }
 
@@ -4129,6 +4743,7 @@ impl EuvMarkdownDetails {
             summary,
             body,
             text_select,
+            asset_base,
             code_block_size_mode,
             on_link,
             on_copy,
@@ -4137,8 +4752,9 @@ impl EuvMarkdownDetails {
         } = self;
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let nested_src: String = body.join("\n");
-        let mut inner_md: EuvMarkdown =
-            EuvMarkdown::new(nested_src, tokens).code_block_size_mode(active_cb_mode);
+        let mut inner_md: EuvMarkdown = EuvMarkdown::new(nested_src, tokens)
+            .code_block_size_mode(active_cb_mode)
+            .asset_base(asset_base.as_str());
         if let Some(mode) = *text_select {
             inner_md = inner_md.text_select(mode);
         }
@@ -4166,6 +4782,44 @@ impl EuvMarkdownDetails {
 
 /// Fluent callback and selection builders for `EuvMarkdown`.
 impl EuvMarkdown {
+    /// Applies a unified container/text `Style` override (including `text_select` via `style! { text_select: ... }`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `S` - Style value convertible into `Option<Style>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
+    #[must_use]
+    pub fn style<S>(mut self, style: S) -> Self
+    where
+        S: Into<Option<Style>>,
+    {
+        self.set_style(style.into());
+        self
+    }
+
+    /// Sets the relative asset base prefix used when resolving local Markdown image URLs (for example `"./"` or `"../"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `S` - Relative asset base prefix.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
+    #[must_use]
+    pub fn asset_base<S>(mut self, base: S) -> Self
+    where
+        S: Into<String>,
+    {
+        self.set_asset_base(base.into());
+        self
+    }
+
     /// Sets the default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks (`EuvCodeBlockSizeMode::AutoExpand` by default).
     ///
     /// # Arguments
@@ -4295,14 +4949,22 @@ impl EuvMarkdown {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let Self {
             source,
+            style: custom_style,
             text_select,
+            asset_base,
             code_block_size_mode,
             on_link,
             on_copy,
             on_toggle_task,
             ..
         } = self;
-        let md_select: Option<TextSelectMode> = *text_select;
+        let md_select: Option<TextSelectMode> = text_select.or_else(|| {
+            custom_style
+                .as_ref()
+                .map(|st: &Style| st.get_text().get_text_select())
+                .filter(|m: &TextSelectMode| *m != TextSelectMode::None)
+        });
+        let md_asset_base: &str = asset_base.as_str();
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
         let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(source);
         let all_pure: bool = blocks.iter().all(|blk: &EuvMarkdownBlock| {
@@ -4344,7 +5006,8 @@ impl EuvMarkdown {
                             }
                             EuvMarkdownBlock::Paragraph(inlines) => {
                                 let mut para: EuvMarkdownParagraph =
-                                    EuvMarkdownParagraph::new(inlines, tokens);
+                                    EuvMarkdownParagraph::new(inlines, tokens)
+                                        .asset_base(md_asset_base);
                                 if let Some(mode) = md_select {
                                     para = para.text_select(mode);
                                 }
@@ -4380,6 +5043,7 @@ impl EuvMarkdown {
                             EuvMarkdownBlock::Quote { kind, lines, .. } => {
                                 let mut quote: EuvMarkdownQuote =
                                     EuvMarkdownQuote::new(kind, lines, tokens);
+                                quote.set_asset_base(md_asset_base.to_string());
                                 if let Some(mode) = md_select {
                                     quote = quote.text_select(mode);
                                 }
@@ -4395,6 +5059,7 @@ impl EuvMarkdown {
                             } => {
                                 let mut list: EuvMarkdownList =
                                     EuvMarkdownList::new(ordered, items, tokens).start(start);
+                                list.set_asset_base(md_asset_base.to_string());
                                 if let Some(mode) = md_select {
                                     list = list.text_select(mode);
                                 }
@@ -4449,7 +5114,8 @@ impl EuvMarkdown {
                     heading.mount()
                 }
                 EuvMarkdownBlock::Paragraph(inlines) => {
-                    let mut para: EuvMarkdownParagraph = EuvMarkdownParagraph::new(inlines, tokens);
+                    let mut para: EuvMarkdownParagraph =
+                        EuvMarkdownParagraph::new(inlines, tokens).asset_base(md_asset_base);
                     if let Some(mode) = md_select {
                         para = para.text_select(mode);
                     }
@@ -4506,6 +5172,7 @@ impl EuvMarkdown {
                 }
                 EuvMarkdownBlock::Quote { kind, lines, .. } => {
                     let mut quote: EuvMarkdownQuote = EuvMarkdownQuote::new(kind, lines, tokens);
+                    quote.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         quote = quote.text_select(mode);
                     }
@@ -4521,6 +5188,7 @@ impl EuvMarkdown {
                 } => {
                     let mut list: EuvMarkdownList =
                         EuvMarkdownList::new(ordered, items, tokens).start(start);
+                    list.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         list = list.text_select(mode);
                     }
@@ -4573,13 +5241,9 @@ impl EuvMarkdown {
                         tokens: tokens
                     }
                 },
-                EuvMarkdownBlock::Image { alt, url } => view! {
-                    EuvMarkdownImage {
-                        alt: alt
-                        url: url
-                        tokens: tokens
-                    }
-                },
+                EuvMarkdownBlock::Image { alt, url } => EuvMarkdownImage::new(alt, url, tokens)
+                    .asset_base(md_asset_base)
+                    .mount(),
                 EuvMarkdownBlock::Details {
                     summary,
                     open,
@@ -4589,6 +5253,7 @@ impl EuvMarkdown {
                     let mut details: EuvMarkdownDetails =
                         EuvMarkdownDetails::new(summary, body, open_sig, tokens)
                             .code_block_size_mode(active_cb_mode);
+                    details.set_asset_base(md_asset_base.to_string());
                     if let Some(mode) = md_select {
                         details = details.text_select(mode);
                     }

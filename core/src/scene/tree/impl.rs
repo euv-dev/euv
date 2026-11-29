@@ -1965,6 +1965,36 @@ impl SceneTree {
         }
     }
 
+    /// Replaces the RGBA8 pixel buffer of an `Image` node (or converts a placeholder node to `NodeKind::Image`) and dirties layout and paint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target scene node handle.
+    /// - `ImageBuffer` - Decoded RGBA8 image buffer.
+    pub fn set_image(&mut self, id: NodeId, buffer: ImageBuffer) {
+        let changed: bool = match self.get_node_mut(id) {
+            Some(node) => {
+                let same: bool = match node.get_mut_kind() {
+                    NodeKind::Image(existing) => *existing == buffer,
+                    _ => false,
+                };
+                if same {
+                    false
+                } else {
+                    *node.get_mut_kind() = NodeKind::Image(buffer);
+                    true
+                }
+            }
+            None => false,
+        };
+        if changed {
+            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            self.mark_dirty(id, dirty_l | DIRTY_PAINT);
+            notify_frame_needed();
+        }
+    }
+
     /// Replaces the UTF-8 contents of a `NodeKind::Text` node in place from a borrowed `&str`, reusing existing `String` capacity with zero allocation.
     ///
     /// # Arguments

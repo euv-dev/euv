@@ -10,6 +10,24 @@ pub const DOCS_FLAG_HEADLESS: &str = "--headless";
 pub const DOCS_FLAG_GENERATE: &str = "--generate";
 /// CLI flag keeping the native documentation viewer open in an interactive event loop.
 pub const DOCS_FLAG_INTERACTIVE: &str = "--interactive";
+/// Virtual route sentinel dispatched by the mobile bottom-nav Catalog button to toggle the catalog drawer.
+pub const DOCS_BNAV_CATALOG_ROUTE: &str = "/__euv_docs_catalog__";
+/// Localized bottom navigation Home tab label (English).
+pub const DOCS_BNAV_HOME_EN: &str = "Home";
+/// Localized bottom navigation Home tab label (Chinese).
+pub const DOCS_BNAV_HOME_ZH: &str = "首页";
+/// Localized bottom navigation Home tab label (Japanese).
+pub const DOCS_BNAV_HOME_JA: &str = "ホーム";
+/// Localized bottom navigation Home tab label (Korean).
+pub const DOCS_BNAV_HOME_KO: &str = "홈";
+/// Localized bottom navigation Catalog tab label (English).
+pub const DOCS_BNAV_CATALOG_EN: &str = "Catalog";
+/// Localized bottom navigation Catalog tab label (Chinese).
+pub const DOCS_BNAV_CATALOG_ZH: &str = "目录";
+/// Localized bottom navigation Catalog tab label (Japanese).
+pub const DOCS_BNAV_CATALOG_JA: &str = "目次";
+/// Localized bottom navigation Catalog tab label (Korean).
+pub const DOCS_BNAV_CATALOG_KO: &str = "목차";
 
 pub(crate) const SEARCH_PLACEHOLDER: &str = "Search docs...";
 pub(crate) const CMD_MODAL_TITLE: &str = "Quick Search";
@@ -61,7 +79,11 @@ pub(crate) const DOCS_CATALOG_SHA_COPY: &str = "Copy SHA-256";
 pub(crate) const DOCS_CATALOG_SHA_COPIED: &str = "Copied";
 pub(crate) const DOCS_CATALOG_OPEN_BTN: &str = "Open";
 pub(crate) const DOCS_CATALOG_ERR_SHAPE: &str = "Invalid /api/page-artifacts JSON payload";
-pub(crate) const DOCS_BNAV_ICONS: [&str; 5] = ["Home", "Docs", "Guide", "API", "More"];
+pub(crate) const DOCS_BNAV_ICON_HOME: &str = "Home";
+pub(crate) const DOCS_BNAV_ICON_CATALOG: &str = "Docs";
+pub(crate) const DOCS_FOOTER_SEP: &str = " · ";
+pub(crate) const DOCS_WIDE_TOC_BREAKPOINT: f32 = 1200.0;
+pub(crate) const DOCS_RIGHT_TOC_WIDTH: f32 = 232.0;
 pub(crate) const DOCS_LANG_PREFIX_EN: &str = "en";
 pub(crate) const DOCS_LANG_PREFIX_ZH: &str = "zh";
 pub(crate) const DOCS_LANG_PREFIX_JA: &str = "ja";
@@ -108,6 +130,14 @@ pub(crate) const WEB_KEY_ARROW_RIGHT: &str = "ArrowRight";
 pub(crate) const WEB_KEY_ARROW_UP: &str = "ArrowUp";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ARROW_DOWN: &str = "ArrowDown";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEY_PAGE_UP: &str = "PageUp";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEY_PAGE_DOWN: &str = "PageDown";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEY_HOME: &str = "Home";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_KEY_END: &str = "End";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_SELECTOR_CANVAS: &str = "canvas";
 #[cfg(target_arch = "wasm32")]

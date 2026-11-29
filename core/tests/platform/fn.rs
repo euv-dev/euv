@@ -45,6 +45,30 @@ fn cold_start_and_atomic_island_safe_area_never_regresses_to_zero() {
 }
 
 #[test]
+fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present() {
+    assert_eq!(parse_css_safe_area_px(""), 0.0);
+    assert_eq!(parse_css_safe_area_px("0"), 0.0);
+    assert_eq!(parse_css_safe_area_px("0px"), 0.0);
+    assert_eq!(parse_css_safe_area_px("  0.0px  "), 0.0);
+    assert_eq!(parse_css_safe_area_px("-12px"), 0.0);
+    assert_eq!(parse_css_safe_area_px("env(safe-area-inset-top, 0px)"), 0.0);
+    assert_eq!(parse_css_safe_area_px("var(--euv-safe-top)"), 0.0);
+    assert_eq!(parse_css_safe_area_px("calc(0px + 10px)"), 0.0);
+    assert_eq!(parse_css_safe_area_px("NaN"), 0.0);
+    assert_eq!(parse_css_safe_area_px("999px"), 0.0);
+    assert!((parse_css_safe_area_px("47px") - 47.0).abs() < 0.01);
+    assert!((parse_css_safe_area_px("59.5px") - 59.5).abs() < 0.01);
+    let zero_browser: SafeAreaInsets = parse_web_safe_area_css("0px", "0px", "0px", "0px");
+    assert_eq!(zero_browser, SafeAreaInsets::default());
+    assert_eq!(zero_browser.get_top(), 0.0);
+    let notched_browser: SafeAreaInsets = parse_web_safe_area_css("59px", "0px", "34px", "0px");
+    assert!((notched_browser.get_top() - 59.0).abs() < 0.01);
+    assert!((notched_browser.get_bottom() - 34.0).abs() < 0.01);
+    assert_eq!(notched_browser.get_left(), 0.0);
+    assert_eq!(notched_browser.get_right(), 0.0);
+}
+
+#[test]
 fn high_refresh_display_mode_selection_and_frame_pacing_have_no_60hz_cap() {
     let current: DisplayModeInfo = DisplayModeInfo::new(1, 1440, 3200, 60.0);
     let supported: [DisplayModeInfo; 5] = [

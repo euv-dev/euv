@@ -34,6 +34,7 @@ impl DocsViewerState {
             active_toc_slug: Signal::new(String::new()),
             cmd_open: Signal::new(false),
             cmd_query: Signal::new(String::new()),
+            catalog_drawer_open: Signal::new(false),
             catalog_items: Signal::new(Vec::new()),
             catalog_loading: Signal::new(false),
             catalog_error: Signal::new(false),
@@ -204,7 +205,7 @@ impl DocsViewerState {
         (prev, next)
     }
 
-    /// Builds up to five primary mobile `EuvBottomNav` quick-switch items mirroring showcase navigation.
+    /// Returns the relative site-root asset base prefix (`"./"` for root locale, `"../"` for `/en/`, etc.).
     ///
     /// # Arguments
     ///
@@ -212,52 +213,61 @@ impl DocsViewerState {
     ///
     /// # Returns
     ///
-    /// - `Vec<EuvNavItem>` - Up to five mobile bottom navigation tabs.
+    /// - `String` - Relative site-root prefix for static assets and images.
+    #[must_use]
+    pub fn asset_base(&self) -> String {
+        asset_base_for_locale_prefix(self.get_site().get_locale_prefix().as_str())
+    }
+
+    /// Returns the canonical home route for this documentation site (`"/"` when present, else first page).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Canonical home route path.
+    #[must_use]
+    pub fn home_route(&self) -> String {
+        self.get_site()
+            .find_by_route("/")
+            .or_else(|| {
+                self.get_site()
+                    .get_pages()
+                    .iter()
+                    .find(|p: &&DocPage| p.get_is_home())
+            })
+            .or_else(|| self.get_site().get_pages().first())
+            .map(|p: &DocPage| p.get_route().clone())
+            .unwrap_or_else(|| "/".to_string())
+    }
+
+    /// Builds the strictly two-item mobile `EuvBottomNav` tabs (`Home` and `Catalog`) localized for the active site language.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvNavItem>` - Exactly two mobile bottom navigation tabs (`Home` and `Catalog`).
     #[must_use]
     pub fn bottom_nav_items(&self) -> Vec<EuvNavItem> {
-        let visible: Vec<&DocPage> = self
-            .get_site()
-            .get_pages()
-            .iter()
-            .filter(|p: &&DocPage| !p.get_hide_sidebar())
-            .collect();
-        let mut chosen: Vec<&DocPage> = Vec::with_capacity(5);
-        let mut seen_sections: BTreeSet<&str> = BTreeSet::new();
-        for page in visible.iter() {
-            if chosen.len() >= 5 {
-                break;
-            }
-            let sec: &str = page.get_section().as_str();
-            if chosen.is_empty() || seen_sections.insert(sec) {
-                chosen.push(*page);
-            }
-        }
-        if chosen.len() < 5 {
-            for page in visible.iter() {
-                if chosen.len() >= 5 {
-                    break;
-                }
-                if !chosen
-                    .iter()
-                    .any(|p: &&DocPage| p.get_route() == page.get_route())
-                {
-                    chosen.push(*page);
-                }
-            }
-        }
-        chosen
-            .into_iter()
-            .enumerate()
-            .map(|(idx, page): (usize, &DocPage)| {
-                let raw_label: &str = if idx == 0 {
-                    page.get_title().as_str()
-                } else {
-                    page.get_section().as_str()
-                };
-                let short_lbl: String = raw_label.chars().take(12).collect();
-                let icon_name: &str = DOCS_BNAV_ICONS[idx % DOCS_BNAV_ICONS.len()];
-                EuvNavItem::new(page.get_route().clone(), short_lbl).section(icon_name)
-            })
-            .collect()
+        let lang_lower: String = self.get_site().resolved_lang().to_ascii_lowercase();
+        let (home_lbl, catalog_lbl): (&str, &str) = if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+            (DOCS_BNAV_HOME_ZH, DOCS_BNAV_CATALOG_ZH)
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+            (DOCS_BNAV_HOME_JA, DOCS_BNAV_CATALOG_JA)
+        } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+            (DOCS_BNAV_HOME_KO, DOCS_BNAV_CATALOG_KO)
+        } else {
+            (DOCS_BNAV_HOME_EN, DOCS_BNAV_CATALOG_EN)
+        };
+        vec![
+            EuvNavItem::new(self.home_route(), home_lbl.to_string()).section(DOCS_BNAV_ICON_HOME),
+            EuvNavItem::new(DOCS_BNAV_CATALOG_ROUTE.to_string(), catalog_lbl.to_string())
+                .section(DOCS_BNAV_ICON_CATALOG),
+        ]
     }
 }

@@ -174,17 +174,17 @@ pub(crate) fn web_navigator_locale() -> String {
         .unwrap_or_else(|| DEFAULT_SYSTEM_LOCALE.to_string())
 }
 
-/// Parses a single CSS custom property value (e.g. `"44px"`) from a `CSSStyleDeclaration` without forcing layout.
+/// Parses a single CSS property value (e.g. `"0px"`, `"44px"`) from a `CSSStyleDeclaration` via `parse_css_safe_area_px`.
 ///
 /// # Arguments
 ///
-/// - `&JsValue` - `CSSStyleDeclaration` returned by `window.getComputedStyle(root)`.
+/// - `&JsValue` - `CSSStyleDeclaration` returned by `window.getComputedStyle(...)`.
 /// - `&Function` - Bound `getPropertyValue` method.
-/// - `&str` - CSS custom property name (`--euv-safe-*`).
+/// - `&str` - CSS property name (`padding-*` or `--euv-safe-*`).
 ///
 /// # Returns
 ///
-/// - `f32` - Sanitized non-negative inset in logical CSS pixels.
+/// - `f32` - Sanitized non-negative inset in logical CSS pixels (`0.0` when unset or zero).
 #[must_use]
 fn web_read_css_px_prop(style_decl: &JsValue, get_prop_fn: &Function, prop_name: &str) -> f32 {
     let Ok(raw_val) = get_prop_fn.call1(style_decl, &JsValue::from_str(prop_name)) else {
@@ -193,31 +193,44 @@ fn web_read_css_px_prop(style_decl: &JsValue, get_prop_fn: &Function, prop_name:
     let Some(text) = raw_val.as_string() else {
         return 0.0;
     };
-    let trimmed: &str = text.trim();
-    let numeric: &str = trimmed
-        .strip_suffix(WEB_CSS_PX_SUFFIX)
-        .unwrap_or(trimmed)
-        .trim();
-    let parsed: f32 = numeric.parse::<f32>().unwrap_or(0.0);
-    if parsed.is_finite() && parsed > 0.0 {
-        parsed
-    } else {
-        0.0
-    }
+    parse_css_safe_area_px(&text)
 }
 
-/// Reads browser CSS `env(safe-area-inset-*)` values via `:root` custom properties (`--euv-safe-*`) with zero DOM creation and zero forced startup reflows.
+/// Ensures a reusable zero-size hidden DOM probe element mapping `env(safe-area-inset-*)` onto real `padding-*` CSS lengths exists.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser `Document`.
 ///
 /// # Returns
 ///
-/// - `SafeAreaInsets` - Sanitized browser safe-area insets (`0.0` when unsupported or non-notched).
+/// - `Option<Element>` - Mounted hidden safe-area probe element.
+fn web_ensure_safe_area_probe(doc: &Document) -> Option<Element> {
+    if let Some(existing) = doc.get_element_by_id(WEB_SAFE_PROBE_ID) {
+        return Some(existing);
+    }
+    let probe: Element = doc.create_element(WEB_TAG_DIV).ok()?;
+    drop(probe.set_attribute(WEB_ATTR_ID, WEB_SAFE_PROBE_ID));
+    drop(probe.set_attribute(WEB_ATTR_STYLE, WEB_SAFE_PROBE_STYLE));
+    let parent: Element = doc
+        .body()
+        .map(|b: HtmlElement| b.into())
+        .or_else(|| doc.document_element())?;
+    drop(parent.append_child(probe.as_ref()));
+    Some(probe)
+}
+
+/// Reads real browser CSS `env(safe-area-inset-*)` values via computed `padding-*` on a hidden probe, returning `0.0` whenever the browser reports no safe area.
+///
+/// # Returns
+///
+/// - `SafeAreaInsets` - Exact browser-reported safe-area insets (`0.0` on every edge without a real safe area).
 #[must_use]
 pub fn web_query_safe_area_insets() -> SafeAreaInsets {
     let Some(win) = window() else {
         return SafeAreaInsets::default();
     };
-    let Some(root): Option<Element> = win.document().and_then(|d: Document| d.document_element())
-    else {
+    let Some(doc): Option<Document> = win.document() else {
         return SafeAreaInsets::default();
     };
     let Ok(get_style_val) = Reflect::get(
@@ -227,6 +240,28 @@ pub fn web_query_safe_area_insets() -> SafeAreaInsets {
         return SafeAreaInsets::default();
     };
     let Ok(get_style_fn) = get_style_val.dyn_into::<Function>() else {
+        return SafeAreaInsets::default();
+    };
+    let mut probe_insets: SafeAreaInsets = SafeAreaInsets::default();
+    if let Some(probe) = web_ensure_safe_area_probe(&doc)
+        && let Ok(style_decl) = get_style_fn.call1(win.as_ref(), probe.as_ref())
+        && let Ok(get_prop_val) = Reflect::get(
+            &style_decl,
+            &JsValue::from_str(WEB_METHOD_GET_PROPERTY_VALUE),
+        )
+        && let Ok(get_prop_fn) = get_prop_val.dyn_into::<Function>()
+    {
+        probe_insets = SafeAreaInsets::new(
+            web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_PADDING_TOP),
+            web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_PADDING_RIGHT),
+            web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_PADDING_BOTTOM),
+            web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_PADDING_LEFT),
+        );
+    }
+    if probe_insets != SafeAreaInsets::default() {
+        return probe_insets;
+    }
+    let Some(root): Option<Element> = doc.document_element() else {
         return SafeAreaInsets::default();
     };
     let Ok(style_decl) = get_style_fn.call1(win.as_ref(), root.as_ref()) else {
@@ -1480,4 +1515,109 @@ pub(crate) fn web_request_motion_permission_impl() -> bool {
         return true;
     }
     web_attach_device_motion_listeners()
+}
+
+/// Rasterizes a loaded DOM `<img>` element onto an offscreen 2D canvas and extracts its RGBA8 pixel buffer.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser `Document`.
+/// - `&Element` - Loaded `<img>` DOM element.
+///
+/// # Returns
+///
+/// - `Option<ImageBuffer>` - Decoded RGBA8 `ImageBuffer`, or `None` if decoding or canvas readback fails.
+fn web_rasterize_loaded_img(doc: &Document, img: &Element) -> Option<ImageBuffer> {
+    let raw_w: u32 = Reflect::get(img.as_ref(), &JsValue::from_str(WEB_PROP_NATURAL_WIDTH))
+        .ok()
+        .and_then(|v: JsValue| v.as_f64())
+        .map(|n: f64| n.round().max(0.0) as u32)
+        .unwrap_or(0);
+    let raw_h: u32 = Reflect::get(img.as_ref(), &JsValue::from_str(WEB_PROP_NATURAL_HEIGHT))
+        .ok()
+        .and_then(|v: JsValue| v.as_f64())
+        .map(|n: f64| n.round().max(0.0) as u32)
+        .unwrap_or(0);
+    let (src_w, src_h): (u32, u32) = if raw_w > 0 && raw_h > 0 {
+        (raw_w, raw_h)
+    } else {
+        (WEB_SVG_FALLBACK_WIDTH, WEB_SVG_FALLBACK_HEIGHT)
+    };
+    let max_side: u32 = src_w.max(src_h);
+    let (out_w, out_h): (u32, u32) = if max_side > WEB_IMAGE_MAX_DIM {
+        let scale: f64 = f64::from(WEB_IMAGE_MAX_DIM) / f64::from(max_side);
+        (
+            (f64::from(src_w) * scale).round().max(1.0) as u32,
+            (f64::from(src_h) * scale).round().max(1.0) as u32,
+        )
+    } else {
+        (src_w, src_h)
+    };
+    let canvas_el: Element = doc.create_element(WEB_CANVAS_TAG).ok()?;
+    let canvas: HtmlCanvasElement = canvas_el.dyn_into::<HtmlCanvasElement>().ok()?;
+    canvas.set_width(out_w);
+    canvas.set_height(out_h);
+    let ctx_obj: Object = canvas.get_context(WEB_CONTEXT_2D).ok()??;
+    let ctx2d: CanvasRenderingContext2d = ctx_obj.dyn_into::<CanvasRenderingContext2d>().ok()?;
+    ctx2d.clear_rect(0.0, 0.0, f64::from(out_w), f64::from(out_h));
+    let draw_val: JsValue =
+        Reflect::get(ctx2d.as_ref(), &JsValue::from_str(WEB_METHOD_DRAW_IMAGE)).ok()?;
+    let draw_fn: Function = draw_val.dyn_into::<Function>().ok()?;
+    let args: Array = Array::of5(
+        img.as_ref(),
+        &JsValue::from_f64(0.0),
+        &JsValue::from_f64(0.0),
+        &JsValue::from_f64(f64::from(out_w)),
+        &JsValue::from_f64(f64::from(out_h)),
+    );
+    let _: JsValue = draw_fn.apply(ctx2d.as_ref(), &args).ok()?;
+    let img_data: ImageData = ctx2d
+        .get_image_data(0.0, 0.0, f64::from(out_w), f64::from(out_h))
+        .ok()?;
+    let pixels: Vec<u8> = img_data.data().0;
+    Some(ImageBuffer::new(out_w, out_h, pixels))
+}
+
+/// Asynchronously fetches and decodes `url` via a browser-native `<img>` element, finalizing waiters in `complete_network_image_load`.
+///
+/// # Arguments
+///
+/// - `&str` - Resolved image URL (local relative path or remote HTTP(S) URL).
+pub(crate) fn web_load_network_image(url: &str) {
+    let Some(doc) = window().and_then(|w: Window| w.document()) else {
+        complete_network_image_load(url, None);
+        return;
+    };
+    let Ok(img) = doc.create_element(WEB_TAG_IMG) else {
+        complete_network_image_load(url, None);
+        return;
+    };
+    let lower: String = url.to_ascii_lowercase();
+    if lower.starts_with(WEB_SCHEME_HTTP) || lower.starts_with(WEB_SCHEME_HTTPS) {
+        let _: Result<bool, JsValue> = Reflect::set(
+            img.as_ref(),
+            &JsValue::from_str(WEB_PROP_CROSS_ORIGIN),
+            &JsValue::from_str(WEB_CORS_ANONYMOUS),
+        );
+    }
+    let url_load: String = url.to_string();
+    let img_load: Element = img.clone();
+    let doc_load: Document = doc.clone();
+    let on_load: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        let decoded: Option<ImageBuffer> = web_rasterize_loaded_img(&doc_load, &img_load);
+        complete_network_image_load(&url_load, decoded);
+    }) as Box<dyn FnMut(Event)>);
+    let url_err: String = url.to_string();
+    let on_err: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        complete_network_image_load(&url_err, None);
+    }) as Box<dyn FnMut(Event)>);
+    drop(img.add_event_listener_with_callback(WEB_EVENT_LOAD, on_load.as_ref().unchecked_ref()));
+    drop(img.add_event_listener_with_callback(WEB_EVENT_ERROR, on_err.as_ref().unchecked_ref()));
+    on_load.forget();
+    on_err.forget();
+    let _: Result<bool, JsValue> = Reflect::set(
+        img.as_ref(),
+        &JsValue::from_str(WEB_PROP_SRC),
+        &JsValue::from_str(url),
+    );
 }

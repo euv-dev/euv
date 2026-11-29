@@ -227,6 +227,10 @@ pub struct EuvMarkdownParagraph {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional relative asset base prefix used when resolving local image URLs (e.g. `"./"` or `"../"`).
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
     /// Optional callback invoked when a user taps a Markdown hyperlink.
     #[new(skip)]
     #[debug(skip)]
@@ -251,6 +255,10 @@ pub struct EuvMarkdownQuote {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional relative asset base prefix forwarded to inline images inside the callout.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
     /// Optional link-click callback propagated to paragraphs inside the callout.
     #[new(skip)]
     #[debug(skip)]
@@ -280,6 +288,10 @@ pub struct EuvMarkdownList {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional relative asset base prefix forwarded to inline images inside list items.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
     /// Optional link-click handler for hyperlinks inside list items.
     #[new(skip)]
     #[debug(skip)]
@@ -311,6 +323,10 @@ pub struct EuvMarkdownTable {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional relative asset base prefix forwarded to inline images inside table cells.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
     /// Optional link-click handler for links inside table cells.
     #[new(skip)]
     #[debug(skip)]
@@ -332,6 +348,10 @@ pub struct EuvMarkdownDefList {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional relative asset base prefix forwarded to inline images inside definitions.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
     /// Optional link-click handler for links inside definitions.
     #[new(skip)]
     #[debug(skip)]
@@ -353,6 +373,10 @@ pub struct EuvMarkdownFootnotes {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional relative asset base prefix forwarded to inline images inside footnotes.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
     /// Optional link-click handler for links inside footnotes.
     #[new(skip)]
     #[debug(skip)]
@@ -369,7 +393,7 @@ pub struct EuvMarkdownDivider {
     pub(crate) tokens: ThemeTokens,
 }
 
-/// Native Markdown framed image/figure card with alt caption and source pill.
+/// Native Markdown image figure loading and rendering real decoded RGBA8 pixels with optional alt caption.
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMarkdownImage {
     /// Accessible alt / caption text.
@@ -379,6 +403,10 @@ pub struct EuvMarkdownImage {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional relative asset base prefix used when resolving local image URLs (e.g. `"./"` or `"../"`).
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
 }
 
 /// Native Markdown collapsible `<details><summary>` disclosure block supporting rich nested Markdown content.
@@ -399,6 +427,10 @@ pub struct EuvMarkdownDetails {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional relative asset base prefix forwarded to nested Markdown blocks.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
     /// Default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks inside expanded details (`EuvCodeBlockSizeMode::AutoExpand` by default).
     #[new(skip)]
     #[get(type(copy))]
@@ -432,11 +464,20 @@ pub struct EuvMarkdown {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
+    /// Optional unified container/text style override (supports `text_select` via `style! { text_select: ... }`).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) style: Option<Style>,
+    /// Optional explicit text selection and copy mode (`None` inherits from `style` or ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional relative asset base prefix used when resolving local Markdown image URLs (e.g. `"./"` or `"../"`).
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) asset_base: String,
     /// Default inline sizing mode forwarded to fenced `EuvCodeBlock` blocks (`EuvCodeBlockSizeMode::AutoExpand` by default).
     #[new(skip)]
     #[get(type(copy))]

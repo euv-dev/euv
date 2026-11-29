@@ -99,11 +99,11 @@ use {
 
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Function, Object, Promise, Reflect, Uint8Array},
+    js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         CanvasRenderingContext2d, Clipboard, Document, DomRect, Element, Event, HtmlCanvasElement,
-        ImageData, MediaQueryList, Navigator, Performance, TextMetrics, WebGl2RenderingContext,
-        WebGlProgram, WebGlShader, WebGlUniformLocation, Window, window,
+        HtmlElement, ImageData, MediaQueryList, Navigator, Performance, TextMetrics,
+        WebGl2RenderingContext, WebGlProgram, WebGlShader, WebGlUniformLocation, Window, window,
     },
 };

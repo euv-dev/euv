@@ -226,14 +226,20 @@ where
             i += 1;
             while i < len {
                 if bytes[i] == CODE_BYTE_BACKSLASH && i + 1 < len {
-                    i += 2;
+                    let esc_len: usize = line[i + 1..]
+                        .chars()
+                        .next()
+                        .map(char::len_utf8)
+                        .unwrap_or(1);
+                    i += 1 + esc_len;
                     continue;
                 }
                 if bytes[i] == quote {
                     i += 1;
                     break;
                 }
-                i += 1;
+                let step: usize = line[i..].chars().next().map(char::len_utf8).unwrap_or(1);
+                i += step;
             }
             let kind: CodeTokenKind = if lang == CodeLang::Json {
                 let mut look: usize = i;
@@ -989,6 +995,490 @@ fn is_md_escapable_byte(b: u8) -> bool {
     MD_ESCAPABLE_BYTE_LUT[b as usize]
 }
 
+/// Parses a CommonMark backtick inline code span (`1..=8` backticks) from the start of `rest`.
+///
+/// # Arguments
+///
+/// - `&str` - Inline Markdown slice starting at `` ` ``.
+///
+/// # Returns
+///
+/// - `Option<(String, usize)>` - Normalized code content and total consumed byte length when matched.
+#[must_use]
+fn parse_backtick_code_span(rest: &str) -> Option<(String, usize)> {
+    let bytes: &[u8] = rest.as_bytes();
+    let ticks: usize = bytes
+        .iter()
+        .take_while(|b: &&u8| **b == CODE_BYTE_BACKTICK)
+        .count();
+    if ticks == 0 || ticks > 8 {
+        return None;
+    }
+    let mut scan: usize = ticks;
+    let len: usize = bytes.len();
+    while scan < len {
+        if bytes[scan] == CODE_BYTE_BACKTICK {
+            let run_start: usize = scan;
+            while scan < len && bytes[scan] == CODE_BYTE_BACKTICK {
+                scan += 1;
+            }
+            if scan - run_start == ticks {
+                let raw: &str = &rest[ticks..run_start];
+                let content: &str = if raw.len() >= 2
+                    && raw.starts_with(' ')
+                    && raw.ends_with(' ')
+                    && !raw.bytes().all(|b: u8| b == CODE_BYTE_SPACE)
+                {
+                    &raw[1..raw.len() - 1]
+                } else {
+                    raw
+                };
+                return Some((content.to_string(), scan));
+            }
+        } else {
+            scan += 1;
+        }
+    }
+    None
+}
+
+/// Searches for the first occurrence of ASCII delimiter `delim` in `haystack` outside backtick inline code spans and backslash escapes.
+///
+/// # Arguments
+///
+/// - `&str` - Search slice after an opening Markdown delimiter.
+/// - `&str` - Closing ASCII delimiter (for example `"**"`, `"*"`, `"~~"`, `"=="`).
+///
+/// # Returns
+///
+/// - `Option<usize>` - Byte offset of the matching closing delimiter inside `haystack`.
+#[must_use]
+fn find_delim_outside_code(haystack: &str, delim: &str) -> Option<usize> {
+    let bytes: &[u8] = haystack.as_bytes();
+    let db: &[u8] = delim.as_bytes();
+    let dlen: usize = db.len();
+    if dlen == 0 || bytes.len() < dlen {
+        return None;
+    }
+    let len: usize = bytes.len();
+    let mut idx: usize = 0;
+    while idx + dlen <= len {
+        let b: u8 = bytes[idx];
+        if b == CODE_BYTE_BACKSLASH && idx + 1 < len {
+            let esc_len: usize = haystack[idx + 1..]
+                .chars()
+                .next()
+                .map(char::len_utf8)
+                .unwrap_or(1);
+            idx += 1 + esc_len;
+            continue;
+        }
+        if b == CODE_BYTE_BACKTICK {
+            if let Some((_, consumed)) = parse_backtick_code_span(&haystack[idx..]) {
+                idx += consumed;
+                continue;
+            }
+            idx += 1;
+            continue;
+        }
+        if &bytes[idx..idx + dlen] == db {
+            return Some(idx);
+        }
+        let step: usize = haystack[idx..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+        idx += step;
+    }
+    None
+}
+
+/// Finds the matching closing `]` offset in `after_lb` while balancing nested `[...]` and skipping inline backtick code spans.
+///
+/// # Arguments
+///
+/// - `&str` - Slice immediately following an opening `[`.
+///
+/// # Returns
+///
+/// - `Option<usize>` - Byte offset of the balanced closing `]` inside `after_lb`.
+#[must_use]
+fn find_balanced_bracket_end(after_lb: &str) -> Option<usize> {
+    let bytes: &[u8] = after_lb.as_bytes();
+    let len: usize = bytes.len();
+    let mut depth: usize = 0;
+    let mut idx: usize = 0;
+    while idx < len {
+        let b: u8 = bytes[idx];
+        if b == CODE_BYTE_BACKSLASH && idx + 1 < len {
+            let esc_len: usize = after_lb[idx + 1..]
+                .chars()
+                .next()
+                .map(char::len_utf8)
+                .unwrap_or(1);
+            idx += 1 + esc_len;
+            continue;
+        }
+        if b == CODE_BYTE_BACKTICK {
+            if let Some((_, consumed)) = parse_backtick_code_span(&after_lb[idx..]) {
+                idx += consumed;
+                continue;
+            }
+            idx += 1;
+            continue;
+        }
+        if b == MD_BYTE_LBRACKET {
+            depth += 1;
+            idx += 1;
+            continue;
+        }
+        if b == b']' {
+            if depth == 0 {
+                return Some(idx);
+            }
+            depth -= 1;
+            idx += 1;
+            continue;
+        }
+        let step: usize = after_lb[idx..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+        idx += step;
+    }
+    None
+}
+
+/// Finds the matching closing `)` offset in `after_lp` while balancing nested parentheses inside URLs.
+///
+/// # Arguments
+///
+/// - `&str` - Slice immediately following `(`.
+///
+/// # Returns
+///
+/// - `Option<usize>` - Byte offset of the matching closing `)` inside `after_lp`.
+#[must_use]
+fn find_balanced_paren_end(after_lp: &str) -> Option<usize> {
+    let bytes: &[u8] = after_lp.as_bytes();
+    let len: usize = bytes.len();
+    let mut depth: usize = 0;
+    let mut idx: usize = 0;
+    while idx < len {
+        let b: u8 = bytes[idx];
+        if b == CODE_BYTE_BACKSLASH && idx + 1 < len {
+            let esc_len: usize = after_lp[idx + 1..]
+                .chars()
+                .next()
+                .map(char::len_utf8)
+                .unwrap_or(1);
+            idx += 1 + esc_len;
+            continue;
+        }
+        if b == CODE_BYTE_LPAREN {
+            depth += 1;
+            idx += 1;
+            continue;
+        }
+        if b == CODE_BYTE_RPAREN {
+            if depth == 0 {
+                return Some(idx);
+            }
+            depth -= 1;
+            idx += 1;
+            continue;
+        }
+        let step: usize = after_lp[idx..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+        idx += step;
+    }
+    None
+}
+
+/// Extracts an HTML attribute value (quoted with `"` or `'`) from the interior of an HTML start tag.
+///
+/// # Arguments
+///
+/// - `&str` - Inner HTML tag slice between `<tag` and `>`.
+/// - `&str` - Lowercase ASCII attribute name (`"src"` or `"alt"`).
+///
+/// # Returns
+///
+/// - `Option<String>` - Extracted attribute value when present.
+#[must_use]
+fn extract_html_attr(tag_inner: &str, attr_name: &str) -> Option<String> {
+    let lower: String = tag_inner.to_ascii_lowercase();
+    let needle_len: usize = attr_name.len();
+    let mut search_from: usize = 0;
+    while let Some(rel) = lower[search_from..].find(attr_name) {
+        let pos: usize = search_from + rel;
+        let before_ok: bool = pos == 0
+            || lower.as_bytes()[pos - 1].is_ascii_whitespace()
+            || lower.as_bytes()[pos - 1] == b'<';
+        let after_name: &str = tag_inner[pos + needle_len..].trim_start();
+        if before_ok && let Some(after_eq) = after_name.strip_prefix('=') {
+            let val_start: &str = after_eq.trim_start();
+            if let Some(after_q) = val_start.strip_prefix('"') {
+                let end: usize = after_q.find('"')?;
+                return Some(after_q[..end].to_string());
+            }
+            if let Some(after_q) = val_start.strip_prefix('\'') {
+                let end: usize = after_q.find('\'')?;
+                return Some(after_q[..end].to_string());
+            }
+            let bare: &str = val_start
+                .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                .next()
+                .unwrap_or("");
+            if !bare.is_empty() {
+                return Some(bare.to_string());
+            }
+        }
+        search_from = pos + needle_len;
+    }
+    None
+}
+
+/// Parses an HTML `<img ...>` tag at the start of `rest` into `(alt, src, consumed_bytes)`.
+///
+/// # Arguments
+///
+/// - `&str` - Input slice starting at `<`.
+///
+/// # Returns
+///
+/// - `Option<(String, String, usize)>` - `(alt, src, consumed_bytes)` when `rest` begins with a valid `<img>` tag.
+#[must_use]
+fn parse_html_img_tag(rest: &str) -> Option<(String, String, usize)> {
+    let prefix_len: usize = MD_HTML_IMG_PREFIX.len();
+    if rest.len() <= prefix_len
+        || !rest.as_bytes()[..prefix_len].eq_ignore_ascii_case(MD_HTML_IMG_PREFIX.as_bytes())
+    {
+        return None;
+    }
+    let next_b: u8 = rest.as_bytes()[prefix_len];
+    if !next_b.is_ascii_whitespace() && next_b != CODE_BYTE_SLASH {
+        return None;
+    }
+    let gt: usize = rest.find('>')?;
+    let inner: &str = &rest[prefix_len..gt];
+    let src: String = extract_html_attr(inner, MD_HTML_ATTR_SRC)?;
+    if src.trim().is_empty() {
+        return None;
+    }
+    let alt: String = extract_html_attr(inner, MD_HTML_ATTR_ALT).unwrap_or_default();
+    Some((alt, src, gt + 1))
+}
+
+/// Parses a standalone Markdown or HTML image line (`![alt](url)`, `<img ...>`, or `<p ...><img ...></p>`).
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed input line.
+///
+/// # Returns
+///
+/// - `Option<(String, String)>` - `(alt, url)` when the line represents a standalone image block.
+#[must_use]
+fn parse_standalone_image_line(trimmed: &str) -> Option<(String, String)> {
+    if let Some(after_bang) = trimmed.strip_prefix("![")
+        && let Some(rb) = find_balanced_bracket_end(after_bang)
+        && let Some(after_lp) = after_bang[rb + 1..].strip_prefix('(')
+        && let Some(rp) = find_balanced_paren_end(after_lp)
+        && after_lp[rp + 1..].trim().is_empty()
+    {
+        return Some((
+            after_bang[..rb].to_string(),
+            after_lp[..rp].trim().to_string(),
+        ));
+    }
+    if let Some((alt, url, consumed)) = parse_html_img_tag(trimmed)
+        && trimmed[consumed..].trim().is_empty()
+    {
+        return Some((alt, url));
+    }
+    let lower: String = trimmed.to_ascii_lowercase();
+    if (lower.starts_with(MD_HTML_P_OPEN) || lower.starts_with(MD_HTML_DIV_OPEN))
+        && let Some(open_end) = trimmed.find('>')
+    {
+        let inner: &str = trimmed[open_end + 1..].trim();
+        let stripped: &str =
+            if lower.ends_with(MD_HTML_P_CLOSE) && inner.len() >= MD_HTML_P_CLOSE.len() {
+                inner[..inner.len() - MD_HTML_P_CLOSE.len()].trim()
+            } else if lower.ends_with(MD_HTML_DIV_CLOSE) && inner.len() >= MD_HTML_DIV_CLOSE.len() {
+                inner[..inner.len() - MD_HTML_DIV_CLOSE.len()].trim()
+            } else {
+                inner
+            };
+        if let Some((alt, url, consumed)) = parse_html_img_tag(stripped)
+            && stripped[consumed..].trim().is_empty()
+        {
+            return Some((alt, url));
+        }
+    }
+    None
+}
+
+/// Returns whether a trimmed line is a harmless alignment wrapper tag (`<p align="center">`, `</p>`, `<div ...>`, `</div>`).
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed input line.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the line only opens or closes an HTML layout wrapper with no text payload.
+#[must_use]
+fn is_html_wrapper_only_line(trimmed: &str) -> bool {
+    let lower: String = trimmed.to_ascii_lowercase();
+    if lower == MD_HTML_P_CLOSE || lower == MD_HTML_DIV_CLOSE {
+        return true;
+    }
+    if (lower.starts_with(MD_HTML_P_OPEN) || lower.starts_with(MD_HTML_DIV_OPEN))
+        && let Some(gt) = trimmed.find('>')
+        && gt + 1 == trimmed.len()
+    {
+        let prefix_len: usize = if lower.starts_with(MD_HTML_DIV_OPEN) {
+            MD_HTML_DIV_OPEN.len()
+        } else {
+            MD_HTML_P_OPEN.len()
+        };
+        let next_b: u8 = trimmed.as_bytes()[prefix_len];
+        return next_b == CODE_BYTE_GT || next_b.is_ascii_whitespace();
+    }
+    false
+}
+
+/// Returns whether `ch` is CJK or fullwidth punctuation that terminates an unbracketed autolink cleanly.
+///
+/// # Arguments
+///
+/// - `char` - Candidate character inside a scanned URL.
+///
+/// # Returns
+///
+/// - `bool` - `true` when scanning should stop before `ch`.
+#[inline(always)]
+fn is_cjk_url_terminator(ch: char) -> bool {
+    matches!(
+        ch,
+        '，' | '。'
+            | '；'
+            | '：'
+            | '！'
+            | '？'
+            | '（'
+            | '）'
+            | '【'
+            | '】'
+            | '《'
+            | '》'
+            | '「'
+            | '」'
+            | '『'
+            | '』'
+            | '、'
+    )
+}
+
+/// Recursively parses `inner` (up to `MD_MAX_INLINE_NEST_DEPTH`) and emits styled inline spans into `out`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw Markdown text inside an emphasis wrapper (`**...**`, `*...*`, `~~...~~`, `==...==`).
+/// - `InlineWrapStyle` - Outer emphasis style applied to nested plain text spans.
+/// - `Option<&HashMap<String, String>>` - Optional reference link table.
+/// - `u8` - Current recursion depth.
+/// - `&mut Vec<EuvMarkdownInline>` - Destination inline span vector.
+fn push_wrapped_inlines(
+    inner: &str,
+    style: InlineWrapStyle,
+    refs: Option<&HashMap<String, String>>,
+    depth: u8,
+    out: &mut Vec<EuvMarkdownInline>,
+) {
+    if depth >= MD_MAX_INLINE_NEST_DEPTH || !has_inline_markdown_trigger(inner) {
+        let wrapped: EuvMarkdownInline = match style {
+            InlineWrapStyle::Bold => EuvMarkdownInline::Bold(inner.to_string()),
+            InlineWrapStyle::Italic => EuvMarkdownInline::Italic(inner.to_string()),
+            InlineWrapStyle::BoldItalic => EuvMarkdownInline::BoldItalic(inner.to_string()),
+            InlineWrapStyle::Strike => EuvMarkdownInline::Strike(inner.to_string()),
+            InlineWrapStyle::Highlight => EuvMarkdownInline::Highlight(inner.to_string()),
+        };
+        out.push(wrapped);
+        return;
+    }
+    let nested: Vec<EuvMarkdownInline> = parse_markdown_inlines_depth(inner, refs, depth + 1);
+    for seg in nested.into_iter() {
+        let lifted: EuvMarkdownInline = match (style, seg) {
+            (InlineWrapStyle::Bold, EuvMarkdownInline::Text(s)) => EuvMarkdownInline::Bold(s),
+            (InlineWrapStyle::Bold, EuvMarkdownInline::Italic(s)) => {
+                EuvMarkdownInline::BoldItalic(s)
+            }
+            (InlineWrapStyle::Italic, EuvMarkdownInline::Text(s)) => EuvMarkdownInline::Italic(s),
+            (InlineWrapStyle::Italic, EuvMarkdownInline::Bold(s)) => {
+                EuvMarkdownInline::BoldItalic(s)
+            }
+            (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Text(s))
+            | (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Bold(s))
+            | (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Italic(s)) => {
+                EuvMarkdownInline::BoldItalic(s)
+            }
+            (InlineWrapStyle::Strike, EuvMarkdownInline::Text(s)) => EuvMarkdownInline::Strike(s),
+            (InlineWrapStyle::Highlight, EuvMarkdownInline::Text(s)) => {
+                EuvMarkdownInline::Highlight(s)
+            }
+            (_, other) => other,
+        };
+        out.push(lifted);
+    }
+}
+
+/// Resolves a Markdown image or static asset URL against `asset_base` while leaving absolute remote/data/blob URLs untouched.
+///
+/// # Arguments
+///
+/// - `&str` - Raw Markdown image or asset URI (for example `"/img/wechatpay.webp"`, `"markdown-images/image.png"`, or `"https://..."`).
+/// - `&str` - Optional site root relative prefix (`"./"` for root locale, `"../"` for `/en/`, `""` for unchanged).
+///
+/// # Returns
+///
+/// - `String` - Resolved fetchable asset URL working under both root (`/`) and subpath (`/pages/docs/`) deployments.
+#[must_use]
+pub fn resolve_markdown_asset_url(raw_url: &str, asset_base: &str) -> String {
+    let trimmed: &str = raw_url.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lower: String = trimmed.to_ascii_lowercase();
+    if lower.starts_with(MD_SCHEME_HTTPS)
+        || lower.starts_with(MD_SCHEME_HTTP)
+        || lower.starts_with(MD_SCHEME_DATA)
+        || lower.starts_with(MD_SCHEME_BLOB)
+        || lower.starts_with("//")
+    {
+        return trimmed.to_string();
+    }
+    let base_trimmed: &str = asset_base.trim();
+    if base_trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    let rel: &str = trimmed
+        .trim_start_matches('/')
+        .strip_prefix("./")
+        .unwrap_or_else(|| trimmed.trim_start_matches('/'));
+    if base_trimmed.ends_with('/') {
+        format!("{base_trimmed}{rel}")
+    } else {
+        format!("{base_trimmed}/{rel}")
+    }
+}
+
 /// Parses rich inline Markdown formatting using an optional pre-scanned reference link table.
 ///
 /// # Arguments
@@ -1003,6 +1493,26 @@ fn is_md_escapable_byte(b: u8) -> bool {
 pub(crate) fn parse_markdown_inlines_with_refs(
     text: &str,
     refs: Option<&HashMap<String, String>>,
+) -> Vec<EuvMarkdownInline> {
+    parse_markdown_inlines_depth(text, refs, 0)
+}
+
+/// Bounded-depth recursive implementation of inline Markdown parsing supporting nested backticks, linked images, HTML inline tags, and UTF-8 safe autolinks.
+///
+/// # Arguments
+///
+/// - `&str` - Raw inline Markdown text.
+/// - `Option<&HashMap<String, String>>` - Optional reference link table.
+/// - `u8` - Current recursion depth.
+///
+/// # Returns
+///
+/// - `Vec<EuvMarkdownInline>` - Ordered inline spans.
+#[must_use]
+fn parse_markdown_inlines_depth(
+    text: &str,
+    refs: Option<&HashMap<String, String>>,
+    depth: u8,
 ) -> Vec<EuvMarkdownInline> {
     if text.is_empty() {
         return Vec::new();
@@ -1036,18 +1546,10 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                 advanced = 1;
             }
             CODE_BYTE_BACKTICK => {
-                if let Some(after) = rest.strip_prefix("``")
-                    && let Some(end) = after.find("``")
-                {
+                if let Some((code_content, consumed)) = parse_backtick_code_span(rest) {
                     flush_plain(&mut plain_buf, &mut out);
-                    out.push(EuvMarkdownInline::Code(after[..end].trim().to_string()));
-                    advanced = 4 + end;
-                } else if let Some(after) = rest.strip_prefix('`')
-                    && let Some(end) = after.find('`')
-                {
-                    flush_plain(&mut plain_buf, &mut out);
-                    out.push(EuvMarkdownInline::Code(after[..end].to_string()));
-                    advanced = 2 + end;
+                    out.push(EuvMarkdownInline::Code(code_content));
+                    advanced = consumed;
                 }
             }
             MD_BYTE_DOLLAR => {
@@ -1065,39 +1567,64 @@ pub(crate) fn parse_markdown_inlines_with_refs(
             }
             MD_BYTE_STAR => {
                 if let Some(after) = rest.strip_prefix("***")
-                    && let Some(end) = after.find("***")
+                    && let Some(end) = find_delim_outside_code(after, "***")
                     && end > 0
                 {
                     flush_plain(&mut plain_buf, &mut out);
-                    out.push(EuvMarkdownInline::BoldItalic(after[..end].to_string()));
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::BoldItalic,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
                     advanced = 6 + end;
                 } else if let Some(after) = rest.strip_prefix("**")
-                    && let Some(end) = after.find("**")
+                    && let Some(end) = find_delim_outside_code(after, "**")
                     && end > 0
                 {
                     flush_plain(&mut plain_buf, &mut out);
-                    out.push(EuvMarkdownInline::Bold(after[..end].to_string()));
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Bold,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
                     advanced = 4 + end;
                 } else {
                     let after: &str = &rest[1..];
                     if !after.starts_with('*')
                         && !after.starts_with(' ')
-                        && let Some(end) = after.find('*')
+                        && let Some(end) = find_delim_outside_code(after, "*")
                         && end > 0
+                        && !after[..end].ends_with(' ')
                     {
                         flush_plain(&mut plain_buf, &mut out);
-                        out.push(EuvMarkdownInline::Italic(after[..end].to_string()));
+                        push_wrapped_inlines(
+                            &after[..end],
+                            InlineWrapStyle::Italic,
+                            refs,
+                            depth,
+                            &mut out,
+                        );
                         advanced = 2 + end;
                     }
                 }
             }
             CODE_BYTE_UNDERSCORE => {
                 if let Some(after) = rest.strip_prefix("__")
-                    && let Some(end) = after.find("__")
+                    && let Some(end) = find_delim_outside_code(after, "__")
                     && end > 0
                 {
                     flush_plain(&mut plain_buf, &mut out);
-                    out.push(EuvMarkdownInline::Bold(after[..end].to_string()));
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Bold,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
                     advanced = 4 + end;
                 } else {
                     let after: &str = &rest[1..];
@@ -1108,7 +1635,7 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                             .last()
                             .map(|c: char| !c.is_alphanumeric())
                             .unwrap_or(true)
-                        && let Some(end) = after.find('_')
+                        && let Some(end) = find_delim_outside_code(after, "_")
                         && end > 0
                         && after[end + 1..]
                             .chars()
@@ -1117,18 +1644,30 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                             .unwrap_or(true)
                     {
                         flush_plain(&mut plain_buf, &mut out);
-                        out.push(EuvMarkdownInline::Italic(after[..end].to_string()));
+                        push_wrapped_inlines(
+                            &after[..end],
+                            InlineWrapStyle::Italic,
+                            refs,
+                            depth,
+                            &mut out,
+                        );
                         advanced = 2 + end;
                     }
                 }
             }
             CODE_BYTE_TILDE => {
                 if let Some(after) = rest.strip_prefix("~~")
-                    && let Some(end) = after.find("~~")
+                    && let Some(end) = find_delim_outside_code(after, "~~")
                     && end > 0
                 {
                     flush_plain(&mut plain_buf, &mut out);
-                    out.push(EuvMarkdownInline::Strike(after[..end].to_string()));
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Strike,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
                     advanced = 4 + end;
                 } else {
                     let after: &str = &rest[1..];
@@ -1146,11 +1685,17 @@ pub(crate) fn parse_markdown_inlines_with_refs(
             }
             MD_BYTE_EQ => {
                 if let Some(after) = rest.strip_prefix("==")
-                    && let Some(end) = after.find("==")
+                    && let Some(end) = find_delim_outside_code(after, "==")
                     && end > 0
                 {
                     flush_plain(&mut plain_buf, &mut out);
-                    out.push(EuvMarkdownInline::Highlight(after[..end].to_string()));
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Highlight,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
                     advanced = 4 + end;
                 }
             }
@@ -1159,7 +1704,13 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                     && let Some(end) = after.find(MD_MARK_CLOSE)
                 {
                     flush_plain(&mut plain_buf, &mut out);
-                    out.push(EuvMarkdownInline::Highlight(after[..end].to_string()));
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Highlight,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
                     advanced = MD_MARK_OPEN.len() + end + MD_MARK_CLOSE.len();
                 } else if let Some(after) = rest.strip_prefix(MD_KBD_OPEN)
                     && let Some(end) = after.find(MD_KBD_CLOSE)
@@ -1179,6 +1730,109 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                     flush_plain(&mut plain_buf, &mut out);
                     out.push(EuvMarkdownInline::Subscript(after[..end].to_string()));
                     advanced = MD_SUB_OPEN.len() + end + MD_SUB_CLOSE.len();
+                } else if let Some(after) = rest.strip_prefix(MD_HTML_CODE_OPEN)
+                    && let Some(end) = after.find(MD_HTML_CODE_CLOSE)
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    out.push(EuvMarkdownInline::Code(after[..end].to_string()));
+                    advanced = MD_HTML_CODE_OPEN.len() + end + MD_HTML_CODE_CLOSE.len();
+                } else if let Some(after) = rest.strip_prefix(MD_HTML_STRONG_OPEN)
+                    && let Some(end) = after.find(MD_HTML_STRONG_CLOSE)
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Bold,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
+                    advanced = MD_HTML_STRONG_OPEN.len() + end + MD_HTML_STRONG_CLOSE.len();
+                } else if let Some(after) = rest.strip_prefix(MD_HTML_B_OPEN)
+                    && let Some(end) = after.find(MD_HTML_B_CLOSE)
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Bold,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
+                    advanced = MD_HTML_B_OPEN.len() + end + MD_HTML_B_CLOSE.len();
+                } else if let Some(after) = rest.strip_prefix(MD_HTML_EM_OPEN)
+                    && let Some(end) = after.find(MD_HTML_EM_CLOSE)
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Italic,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
+                    advanced = MD_HTML_EM_OPEN.len() + end + MD_HTML_EM_CLOSE.len();
+                } else if let Some(after) = rest.strip_prefix(MD_HTML_I_OPEN)
+                    && let Some(end) = after.find(MD_HTML_I_CLOSE)
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Italic,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
+                    advanced = MD_HTML_I_OPEN.len() + end + MD_HTML_I_CLOSE.len();
+                } else if let Some(after) = rest.strip_prefix(MD_HTML_DEL_OPEN)
+                    && let Some(end) = after.find(MD_HTML_DEL_CLOSE)
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Strike,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
+                    advanced = MD_HTML_DEL_OPEN.len() + end + MD_HTML_DEL_CLOSE.len();
+                } else if let Some(after) = rest.strip_prefix(MD_HTML_S_OPEN)
+                    && let Some(end) = after.find(MD_HTML_S_CLOSE)
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    push_wrapped_inlines(
+                        &after[..end],
+                        InlineWrapStyle::Strike,
+                        refs,
+                        depth,
+                        &mut out,
+                    );
+                    advanced = MD_HTML_S_OPEN.len() + end + MD_HTML_S_CLOSE.len();
+                } else if rest.len() >= MD_HTML_BR_SPACED.len()
+                    && rest.as_bytes()[..MD_HTML_BR_SPACED.len()]
+                        .eq_ignore_ascii_case(MD_HTML_BR_SPACED.as_bytes())
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    out.push(EuvMarkdownInline::HardBreak);
+                    advanced = MD_HTML_BR_SPACED.len();
+                } else if rest.len() >= MD_HTML_BR_SELF.len()
+                    && rest.as_bytes()[..MD_HTML_BR_SELF.len()]
+                        .eq_ignore_ascii_case(MD_HTML_BR_SELF.as_bytes())
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    out.push(EuvMarkdownInline::HardBreak);
+                    advanced = MD_HTML_BR_SELF.len();
+                } else if rest.len() >= MD_HTML_BR_TAG.len()
+                    && rest.as_bytes()[..MD_HTML_BR_TAG.len()]
+                        .eq_ignore_ascii_case(MD_HTML_BR_TAG.as_bytes())
+                {
+                    flush_plain(&mut plain_buf, &mut out);
+                    out.push(EuvMarkdownInline::HardBreak);
+                    advanced = MD_HTML_BR_TAG.len();
+                } else if let Some((alt, url, consumed)) = parse_html_img_tag(rest) {
+                    flush_plain(&mut plain_buf, &mut out);
+                    out.push(EuvMarkdownInline::Image { alt, url });
+                    advanced = consumed;
                 } else {
                     let after_lt: &str = &rest[1..];
                     if let Some(gt) = after_lt.find('>') {
@@ -1215,13 +1869,14 @@ pub(crate) fn parse_markdown_inlines_with_refs(
             }
             CODE_BYTE_BANG => {
                 if let Some(after_bang) = rest.strip_prefix("![")
-                    && let Some(rb) = after_bang.find("](")
-                    && let Some(rp) = after_bang[rb + 2..].find(')')
+                    && let Some(rb) = find_balanced_bracket_end(after_bang)
+                    && let Some(after_lp) = after_bang[rb + 1..].strip_prefix('(')
+                    && let Some(rp) = find_balanced_paren_end(after_lp)
                 {
                     flush_plain(&mut plain_buf, &mut out);
                     out.push(EuvMarkdownInline::Image {
                         alt: after_bang[..rb].to_string(),
-                        url: after_bang[rb + 2..rb + 2 + rp].to_string(),
+                        url: after_lp[..rp].trim().to_string(),
                     });
                     advanced = 2 + rb + 2 + rp + 1;
                 }
@@ -1237,62 +1892,83 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                     advanced = 2 + rb + 1;
                 } else {
                     let after_lb: &str = &rest[1..];
-                    if let Some(rb) = after_lb.find("](")
-                        && !after_lb[..rb].contains(']')
-                        && let Some(rp) = after_lb[rb + 2..].find(')')
-                    {
-                        flush_plain(&mut plain_buf, &mut out);
-                        let label: String = after_lb[..rb].to_string();
-                        let url: String = after_lb[rb + 2..rb + 2 + rp].to_string();
-                        out.push(EuvMarkdownInline::Link { label, url });
-                        advanced = 1 + rb + 2 + rp + 1;
-                    } else if let Some(ref_map) = refs
-                        && !ref_map.is_empty()
-                        && let Some(rb) = after_lb.find("][")
-                        && !after_lb[..rb].contains(']')
-                        && let Some(rb2) = after_lb[rb + 2..].find(']')
-                    {
-                        let label: &str = &after_lb[..rb];
-                        let raw_key: &str = &after_lb[rb + 2..rb + 2 + rb2];
-                        let lookup: String = if raw_key.is_empty() {
-                            label.to_ascii_lowercase()
-                        } else {
-                            raw_key.to_ascii_lowercase()
-                        };
-                        if let Some(url) = ref_map.get(&lookup) {
+                    if let Some(rb) = find_balanced_bracket_end(after_lb) {
+                        let inner_label: &str = &after_lb[..rb];
+                        let tail: &str = &after_lb[rb + 1..];
+                        if let Some(after_lp) = tail.strip_prefix('(')
+                            && let Some(rp) = find_balanced_paren_end(after_lp)
+                        {
                             flush_plain(&mut plain_buf, &mut out);
-                            out.push(EuvMarkdownInline::Link {
-                                label: label.to_string(),
-                                url: url.clone(),
-                            });
-                            advanced = 1 + rb + 2 + rb2 + 1;
+                            let link_url: String = after_lp[..rp].trim().to_string();
+                            if let Some((img_alt, img_url)) =
+                                parse_standalone_image_line(inner_label.trim())
+                            {
+                                out.push(EuvMarkdownInline::LinkedImage {
+                                    alt: img_alt,
+                                    image_url: img_url,
+                                    link_url,
+                                });
+                            } else {
+                                out.push(EuvMarkdownInline::Link {
+                                    label: inner_label.to_string(),
+                                    url: link_url,
+                                });
+                            }
+                            advanced = 1 + rb + 2 + rp + 1;
+                        } else if let Some(ref_map) = refs
+                            && !ref_map.is_empty()
+                            && let Some(after_ref_lb) = tail.strip_prefix('[')
+                            && let Some(rb2) = after_ref_lb.find(']')
+                        {
+                            let raw_key: &str = &after_ref_lb[..rb2];
+                            let lookup: String = if raw_key.is_empty() {
+                                inner_label.to_ascii_lowercase()
+                            } else {
+                                raw_key.to_ascii_lowercase()
+                            };
+                            if let Some(url) = ref_map.get(&lookup) {
+                                flush_plain(&mut plain_buf, &mut out);
+                                if let Some((img_alt, img_url)) =
+                                    parse_standalone_image_line(inner_label.trim())
+                                {
+                                    out.push(EuvMarkdownInline::LinkedImage {
+                                        alt: img_alt,
+                                        image_url: img_url,
+                                        link_url: url.clone(),
+                                    });
+                                } else {
+                                    out.push(EuvMarkdownInline::Link {
+                                        label: inner_label.to_string(),
+                                        url: url.clone(),
+                                    });
+                                }
+                                advanced = 1 + rb + 2 + rb2 + 1;
+                            }
                         }
                     }
                 }
             }
             CODE_BYTE_COLON => {
                 if rest.starts_with(CODE_SCHEME_SEP) {
-                    let matched_scheme: Option<&str> = if plain_buf.len()
-                        >= CODE_SCHEME_HTTPS_WORD.len()
-                        && plain_buf[plain_buf.len() - CODE_SCHEME_HTTPS_WORD.len()..]
-                            .eq_ignore_ascii_case(CODE_SCHEME_HTTPS_WORD)
+                    let pb: &[u8] = plain_buf.as_bytes();
+                    let matched_scheme: Option<&str> = if pb.len() >= CODE_SCHEME_HTTPS_WORD.len()
+                        && pb[pb.len() - CODE_SCHEME_HTTPS_WORD.len()..]
+                            .eq_ignore_ascii_case(CODE_SCHEME_HTTPS_WORD.as_bytes())
                     {
-                        let prev_ok: bool = plain_buf.len() == CODE_SCHEME_HTTPS_WORD.len()
-                            || !plain_buf.as_bytes()
-                                [plain_buf.len() - CODE_SCHEME_HTTPS_WORD.len() - 1]
+                        let prev_ok: bool = pb.len() == CODE_SCHEME_HTTPS_WORD.len()
+                            || !pb[pb.len() - CODE_SCHEME_HTTPS_WORD.len() - 1]
                                 .is_ascii_alphanumeric();
                         if prev_ok {
                             Some(CODE_SCHEME_HTTPS_WORD)
                         } else {
                             None
                         }
-                    } else if plain_buf.len() >= CODE_SCHEME_HTTP_WORD.len()
-                        && plain_buf[plain_buf.len() - CODE_SCHEME_HTTP_WORD.len()..]
-                            .eq_ignore_ascii_case(CODE_SCHEME_HTTP_WORD)
+                    } else if pb.len() >= CODE_SCHEME_HTTP_WORD.len()
+                        && pb[pb.len() - CODE_SCHEME_HTTP_WORD.len()..]
+                            .eq_ignore_ascii_case(CODE_SCHEME_HTTP_WORD.as_bytes())
                     {
-                        let prev_ok: bool = plain_buf.len() == CODE_SCHEME_HTTP_WORD.len()
-                            || !plain_buf.as_bytes()
-                                [plain_buf.len() - CODE_SCHEME_HTTP_WORD.len() - 1]
+                        let prev_ok: bool = pb.len() == CODE_SCHEME_HTTP_WORD.len()
+                            || !pb[pb.len() - CODE_SCHEME_HTTP_WORD.len() - 1]
                                 .is_ascii_alphanumeric();
                         if prev_ok {
                             Some(CODE_SCHEME_HTTP_WORD)
@@ -1307,40 +1983,53 @@ pub(crate) fn parse_markdown_inlines_with_refs(
                         let rb: &[u8] = rest.as_bytes();
                         while url_end < rb.len() {
                             let ub: u8 = rb[url_end];
-                            if ub.is_ascii_whitespace()
-                                || ub == MD_BYTE_LT
-                                || ub == CODE_BYTE_GT
-                                || ub == CODE_BYTE_DQUOTE
-                                || ub == CODE_BYTE_SQUOTE
-                            {
+                            if ub < 0x80 {
+                                if ub.is_ascii_whitespace()
+                                    || ub == MD_BYTE_LT
+                                    || ub == CODE_BYTE_GT
+                                    || ub == CODE_BYTE_DQUOTE
+                                    || ub == CODE_BYTE_SQUOTE
+                                    || ub == CODE_BYTE_BACKTICK
+                                {
+                                    break;
+                                }
+                                url_end += 1;
+                            } else if let Some(ch) = rest[url_end..].chars().next() {
+                                if ch.is_whitespace() || is_cjk_url_terminator(ch) {
+                                    break;
+                                }
+                                url_end += ch.len_utf8();
+                            } else {
                                 break;
                             }
-                            url_end += 1;
                         }
                         while url_end > CODE_SCHEME_SEP.len() {
                             let last_b: u8 = rb[url_end - 1];
-                            let is_trail: bool = MD_URL_TRAILING_PUNCT.contains(&last_b)
-                                || (last_b == CODE_BYTE_RPAREN
-                                    && !rest[CODE_SCHEME_SEP.len()..url_end].contains('('));
+                            let is_trail: bool = last_b < 0x80
+                                && (MD_URL_TRAILING_PUNCT.contains(&last_b)
+                                    || (last_b == CODE_BYTE_RPAREN
+                                        && !rest[CODE_SCHEME_SEP.len()..url_end].contains('(')));
                             if is_trail {
                                 url_end -= 1;
                             } else {
                                 break;
                             }
                         }
-                        if url_end > CODE_SCHEME_SEP.len() {
+                        if url_end > CODE_SCHEME_SEP.len() && rest.is_char_boundary(url_end) {
                             let keep_len: usize = plain_buf.len() - scheme_word.len();
-                            let prefix_orig: String = plain_buf.split_off(keep_len);
-                            flush_plain(&mut plain_buf, &mut out);
-                            let mut full_url: String =
-                                String::with_capacity(prefix_orig.len() + url_end);
-                            full_url.push_str(&prefix_orig);
-                            full_url.push_str(&rest[..url_end]);
-                            out.push(EuvMarkdownInline::Link {
-                                label: full_url.clone(),
-                                url: full_url,
-                            });
-                            advanced = url_end;
+                            if plain_buf.is_char_boundary(keep_len) {
+                                let prefix_orig: String = plain_buf.split_off(keep_len);
+                                flush_plain(&mut plain_buf, &mut out);
+                                let mut full_url: String =
+                                    String::with_capacity(prefix_orig.len() + url_end);
+                                full_url.push_str(&prefix_orig);
+                                full_url.push_str(&rest[..url_end]);
+                                out.push(EuvMarkdownInline::Link {
+                                    label: full_url.clone(),
+                                    url: full_url,
+                                });
+                                advanced = url_end;
+                            }
                         }
                     }
                 }
@@ -1366,9 +2055,11 @@ pub(crate) fn parse_markdown_inlines_with_refs(
         }
         if advanced > 0 {
             pos += advanced;
+        } else if let Some(ch) = rest.chars().next() {
+            plain_buf.push(ch);
+            pos += ch.len_utf8();
         } else {
-            plain_buf.push(ch_byte as char);
-            pos += 1;
+            break;
         }
         let next_pos: usize = next_inline_trigger(bytes, pos);
         if next_pos > pos {
@@ -2370,15 +3061,12 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
             idx += 1;
             continue;
         }
-        if let Some(after_bang) = trimmed.strip_prefix("![")
-            && let Some(rb) = after_bang.find("](")
-            && let Some(rp) = after_bang[rb + 2..].find(')')
-            && after_bang[rb + 2 + rp + 1..].trim().is_empty()
-        {
-            blocks.push(EuvMarkdownBlock::Image {
-                alt: after_bang[..rb].to_string(),
-                url: after_bang[rb + 2..rb + 2 + rp].to_string(),
-            });
+        if let Some((alt, url)) = parse_standalone_image_line(trimmed) {
+            blocks.push(EuvMarkdownBlock::Image { alt, url });
+            idx += 1;
+            continue;
+        }
+        if is_html_wrapper_only_line(trimmed) {
             idx += 1;
             continue;
         }
@@ -2836,8 +3524,34 @@ fn estimate_markdown_cell_width(raw: &str, font_size: f32, is_bold: bool) -> f32
                 | EuvMarkdownInline::Superscript(s)
                 | EuvMarkdownInline::Subscript(s)
                 | EuvMarkdownInline::Math(s) => plain.push_str(s.as_str()),
-                EuvMarkdownInline::Link { label, .. } => plain.push_str(label.as_str()),
-                EuvMarkdownInline::Image { alt, .. } => plain.push_str(alt.as_str()),
+                EuvMarkdownInline::Link { label, .. } => {
+                    if has_inline_markdown_trigger(label.as_str()) {
+                        for sub in parse_markdown_inlines(label.as_str()).into_iter() {
+                            match sub {
+                                EuvMarkdownInline::Text(s)
+                                | EuvMarkdownInline::Bold(s)
+                                | EuvMarkdownInline::Italic(s)
+                                | EuvMarkdownInline::BoldItalic(s)
+                                | EuvMarkdownInline::Strike(s)
+                                | EuvMarkdownInline::Highlight(s)
+                                | EuvMarkdownInline::Code(s)
+                                | EuvMarkdownInline::Kbd(s)
+                                | EuvMarkdownInline::Superscript(s)
+                                | EuvMarkdownInline::Subscript(s)
+                                | EuvMarkdownInline::Math(s) => plain.push_str(s.as_str()),
+                                EuvMarkdownInline::Image { alt, .. }
+                                | EuvMarkdownInline::LinkedImage { alt, .. } => {
+                                    plain.push_str(alt.as_str());
+                                }
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        plain.push_str(label.as_str());
+                    }
+                }
+                EuvMarkdownInline::Image { alt, .. }
+                | EuvMarkdownInline::LinkedImage { alt, .. } => plain.push_str(alt.as_str()),
                 EuvMarkdownInline::FootnoteRef(id) => {
                     plain.push('[');
                     plain.push_str(id.as_str());
