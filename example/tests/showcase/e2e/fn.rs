@@ -1475,7 +1475,7 @@ fn system_event_monitor_tracks_normalized_events_and_signals_live() {
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
-    let _: bool = state.get_route().set_if_changed(ROUTE_WINDOW.to_string());
+    let _: bool = state.get_route().set_if_changed(ROUTE_SYSTEM.to_string());
     for _ in 0..20 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
@@ -1693,7 +1693,7 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
     app.dispatch_system_event(SystemEvent::Foreground);
     assert!(!state.get_game_host().is_paused());
     assert!(state.get_game3d_host().is_paused());
-    let _: bool = state.get_route().set_if_changed(ROUTE_WINDOW.to_string());
+    let _: bool = state.get_route().set_if_changed(ROUTE_SYSTEM.to_string());
     for _ in 0_u32..16 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
