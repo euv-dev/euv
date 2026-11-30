@@ -533,7 +533,7 @@ impl EuvEChart {
                 };
                 toolbox_nodes.push(build_toolbox_icon_btn(
                     base_tokens,
-                    EuvIconName::Refresh,
+                    ChartToolboxIcon::Restore,
                     ECHART_BTN_RESTORE,
                     on_restore,
                 ));
@@ -546,7 +546,7 @@ impl EuvEChart {
                 };
                 toolbox_nodes.push(build_toolbox_icon_btn(
                     base_tokens,
-                    EuvIconName::Palette,
+                    ChartToolboxIcon::MagicType,
                     ECHART_BTN_MAGIC_TYPE,
                     on_magic,
                 ));
@@ -559,7 +559,7 @@ impl EuvEChart {
                 };
                 toolbox_nodes.push(build_toolbox_icon_btn(
                     base_tokens,
-                    EuvIconName::Menu,
+                    ChartToolboxIcon::DataView,
                     ECHART_BTN_DATA_VIEW,
                     on_dv,
                 ));
@@ -570,7 +570,7 @@ impl EuvEChart {
                 };
                 toolbox_nodes.push(build_toolbox_icon_btn(
                     base_tokens,
-                    EuvIconName::Maximize,
+                    ChartToolboxIcon::Fullscreen,
                     ECHART_BTN_FULLSCREEN,
                     on_fs,
                 ));
@@ -683,7 +683,7 @@ impl EuvEChart {
             let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
                 let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
                 let close_fg: Color = cur_p.surface(SurfaceRole::Primary).get_fg();
-                draw_euv_icon(EuvIconName::Minimize, bounds, dl, close_fg);
+                draw_chart_toolbox_icon(ChartToolboxIcon::ExitFullscreen, bounds, dl, close_fg);
             };
             let on_close_fs = move |_: &UiEvent| {
                 let _: bool = fs_open.set_if_changed(false);
@@ -873,9 +873,11 @@ impl EuvEChart {
                                 a11y_label: ECHART_BTN_CLOSE.to_string()
                                 on_click: on_close_fs
                                 canvas {
+                                    caching: CanvasCaching::RetainedStatic
                                     style: {
-                                        width: Length::Px(14.0)
-                                        height: Length::Px(14.0)
+                                        width: Length::Px(16.0)
+                                        height: Length::Px(16.0)
+                                        flex_shrink: 0.0
                                     }
                                     painter: paint_close_icon
                                 }
@@ -1099,6 +1101,45 @@ impl EuvEChart {
         ctx.on_scroll(chart_scroll, move |_: &UiEvent| {
             scene_inline_scroll.mark_dirty(chart_canvas, DIRTY_PAINT);
         });
+        if has_data_zoom {
+            let portal_zoom_cb: Option<Rc<dyn Fn(f32, f32)>> = on_zoom_change.clone();
+            let portal_scene: SceneHandle = ctx.get_scene().clone();
+            ctx.on_scroll(fs_portal, move |ev: &UiEvent| {
+                if !fs_open.get_untracked() {
+                    return;
+                }
+                let UiEventKind::Scroll(delta) = ev.get_kind() else {
+                    return;
+                };
+                if delta.get_x().abs() <= delta.get_y().abs() || delta.get_x().abs() < 1e-4 {
+                    return;
+                }
+                let vp_w: f32 = portal_scene.with_read(
+                    |tree: &SceneTree| {
+                        tree.node_screen_bounds(fs_portal)
+                            .map(|r: Rect| r.get_width())
+                            .filter(|w: &f32| *w > 32.0)
+                            .unwrap_or(480.0)
+                    },
+                    480.0,
+                );
+                let mut out_range: Option<(f32, f32)> = None;
+                let _: bool = state_sig.update(|st: &mut EuvChartState| {
+                    let span: f32 = st.get_zoom_end_pct() - st.get_zoom_start_pct();
+                    if span < 99.9 {
+                        let delta_pct: f32 = (delta.get_x() / vp_w) * span;
+                        if st.pan_by_pct(delta_pct) {
+                            out_range = Some((st.get_zoom_start_pct(), st.get_zoom_end_pct()));
+                        }
+                    }
+                });
+                if let Some((lo, hi)) = out_range
+                    && let Some(cb) = portal_zoom_cb.as_ref()
+                {
+                    cb(lo, hi);
+                }
+            });
+        }
         for tb_node in toolbox_nodes.into_iter() {
             ctx.append(toolbox_row, tb_node);
         }

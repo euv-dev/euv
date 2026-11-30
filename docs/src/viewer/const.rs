@@ -30,6 +30,8 @@ pub const DOCS_BNAV_CATALOG_ZH: &str = "目录";
 pub const DOCS_BNAV_CATALOG_JA: &str = "目次";
 /// Localized bottom navigation Catalog tab label (Korean).
 pub const DOCS_BNAV_CATALOG_KO: &str = "목차";
+/// Browser `localStorage` key persisting unlocked password-protected documentation secrets across reloads.
+pub const DOCS_UNLOCKED_STORAGE_KEY: &str = "euv_docs_unlocked_v1";
 
 pub(crate) const CMD_MODAL_TITLE: &str = "Quick Search";
 pub(crate) const CMD_PLACEHOLDER: &str = "Jump to a documentation page...";

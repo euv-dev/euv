@@ -123,6 +123,261 @@ impl ImageBuffer {
 
 /// Text editing and fluent construction helpers for `InputNodeState`.
 impl InputNodeState {
+    /// Constructs an `InputNodeState` with the given text, placeholder, caret byte offset, and flags.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Initial UTF-8 input value.
+    /// - `String` - Placeholder text displayed when `value` is empty.
+    /// - `usize` - Initial caret byte offset (snapped to a valid UTF-8 char boundary).
+    /// - `bool` - Whether characters are masked as a password field.
+    /// - `bool` - Whether multi-line editing is enabled.
+    /// - `bool` - Whether user editing is disabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed `InputNodeState` with no active selection.
+    #[must_use]
+    pub fn new(
+        value: String,
+        placeholder: String,
+        caret: usize,
+        password: bool,
+        multiline: bool,
+        disabled: bool,
+    ) -> Self {
+        let clamped_caret: usize = Self::snap_utf8_boundary(value.as_str(), caret);
+        Self {
+            value,
+            placeholder,
+            caret: clamped_caret,
+            selection_anchor: None,
+            password,
+            multiline,
+            disabled,
+        }
+    }
+
+    /// Replaces the input value while preserving mid-string caret offsets (snapped to UTF-8 boundaries), advancing end-aligned carets, and clearing stale selections.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `String` - Replacement UTF-8 input value.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable reference for fluent chaining.
+    pub fn set_value(&mut self, value: String) -> &mut Self {
+        let was_at_end: bool = self.caret >= self.value.len();
+        self.value = value;
+        if was_at_end {
+            self.caret = self.value.len();
+        } else {
+            self.caret = Self::snap_utf8_boundary(self.value.as_str(), self.caret);
+        }
+        self.selection_anchor = None;
+        self
+    }
+
+    /// Snaps an arbitrary byte index `idx` downward to the nearest valid UTF-8 char boundary in `s`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - Candidate byte index.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Valid UTF-8 char boundary `<= s.len()`.
+    #[must_use]
+    fn snap_utf8_boundary(s: &str, idx: usize) -> usize {
+        let mut pos: usize = idx.min(s.len());
+        while pos > 0 && !s.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        pos
+    }
+
+    /// Returns `true` when `ch` is treated as part of a word for word-wise navigation and deletion.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Unicode scalar value to classify.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for alphanumeric characters or underscores.
+    #[must_use]
+    fn is_word_char(ch: char) -> bool {
+        ch.is_alphanumeric() || ch == '_'
+    }
+
+    /// Returns the previous UTF-8 char boundary strictly before `pos` (or `0` when at start).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - Valid char boundary byte offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Preceding UTF-8 char boundary byte offset.
+    #[must_use]
+    fn prev_char_boundary(s: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
+        s[..safe_pos]
+            .char_indices()
+            .next_back()
+            .map(|(idx, _): (usize, char)| idx)
+            .unwrap_or(0)
+    }
+
+    /// Returns the next UTF-8 char boundary strictly after `pos` (or `s.len()` when at end).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - Valid char boundary byte offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Following UTF-8 char boundary byte offset.
+    #[must_use]
+    fn next_char_boundary(s: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
+        if safe_pos >= s.len() {
+            return s.len();
+        }
+        s[safe_pos..]
+            .chars()
+            .next()
+            .map(|ch: char| safe_pos + ch.len_utf8())
+            .unwrap_or(s.len())
+    }
+
+    /// Returns the byte offset of the previous word boundary before `pos`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - Current caret byte offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Target UTF-8 char boundary byte offset.
+    #[must_use]
+    fn prev_word_boundary(s: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
+        let mut seen_non_ws: bool = false;
+        let mut target_is_word: bool = false;
+        let mut out: usize = 0;
+        for (idx, ch) in s[..safe_pos].char_indices().rev() {
+            if !seen_non_ws {
+                if ch.is_whitespace() {
+                    continue;
+                }
+                seen_non_ws = true;
+                target_is_word = Self::is_word_char(ch);
+                out = idx;
+                continue;
+            }
+            if ch.is_whitespace() || Self::is_word_char(ch) != target_is_word {
+                break;
+            }
+            out = idx;
+        }
+        out
+    }
+
+    /// Returns the byte offset of the next word boundary after `pos`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - Current caret byte offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Target UTF-8 char boundary byte offset.
+    #[must_use]
+    fn next_word_boundary(s: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
+        let tail: &str = &s[safe_pos..];
+        let mut seen_non_ws: bool = false;
+        let mut target_is_word: bool = false;
+        for (rel_idx, ch) in tail.char_indices() {
+            if !seen_non_ws {
+                if ch.is_whitespace() {
+                    continue;
+                }
+                seen_non_ws = true;
+                target_is_word = Self::is_word_char(ch);
+                continue;
+            }
+            if ch.is_whitespace() || Self::is_word_char(ch) != target_is_word {
+                return safe_pos + rel_idx;
+            }
+        }
+        s.len()
+    }
+
+    /// Returns the byte offset of the start of the line containing `pos`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - Current caret byte offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Byte offset immediately after the preceding `'\n'`, or `0`.
+    #[must_use]
+    fn line_start_offset(s: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
+        s[..safe_pos]
+            .rfind('\n')
+            .map(|idx: usize| idx + 1)
+            .unwrap_or(0)
+    }
+
+    /// Returns the byte offset of the end of the line containing `pos` (before `'\n'` or at `s.len()`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - Current caret byte offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Byte offset of the next `'\n'`, or `s.len()`.
+    #[must_use]
+    fn line_end_offset(s: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
+        s[safe_pos..]
+            .find('\n')
+            .map(|rel: usize| safe_pos + rel)
+            .unwrap_or(s.len())
+    }
+
+    /// Converts a Unicode scalar index `char_idx` inside `s` into its UTF-8 byte offset.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 string.
+    /// - `usize` - 0-based character index.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Corresponding UTF-8 byte offset in `0..=s.len()`.
+    #[must_use]
+    fn byte_offset_for_char_index(s: &str, char_idx: usize) -> usize {
+        s.char_indices()
+            .nth(char_idx)
+            .map(|(idx, _): (usize, char)| idx)
+            .unwrap_or(s.len())
+    }
+
     /// Creates an enabled single-line `InputNodeState` initialized with `value` and caret at the end.
     ///
     /// # Arguments
@@ -209,7 +464,399 @@ impl InputNodeState {
         self
     }
 
-    /// Inserts `text` at the current caret position and advances the caret.
+    /// Clamps `caret` and `selection_anchor` to valid UTF-8 char boundaries inside `value`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    pub fn clamp_caret(&mut self) {
+        let clamped_caret: usize = Self::snap_utf8_boundary(self.get_value(), self.get_caret());
+        self.set_caret(clamped_caret);
+        if let Some(anchor) = self.get_selection_anchor() {
+            let clamped_anchor: usize = Self::snap_utf8_boundary(self.get_value(), anchor);
+            if clamped_anchor == clamped_caret {
+                self.set_selection_anchor(None);
+            } else {
+                self.set_selection_anchor(Some(clamped_anchor));
+            }
+        }
+    }
+
+    /// Returns the clamped UTF-8 byte offset of the caret inside `value`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Valid UTF-8 char boundary byte offset in `0..=value.len()`.
+    #[must_use]
+    pub fn clamped_caret_byte(&self) -> usize {
+        Self::snap_utf8_boundary(self.get_value(), self.get_caret())
+    }
+
+    /// Returns the 0-based Unicode scalar character index of the caret inside `value`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Caret character index in `0..=value.chars().count()`.
+    #[must_use]
+    pub fn caret_char_index(&self) -> usize {
+        let pos: usize = self.clamped_caret_byte();
+        self.get_value()[..pos].chars().count()
+    }
+
+    /// Returns the sorted `(start_byte, end_byte)` range of the active selection, or `None` when collapsed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(usize, usize)>` - Sorted valid UTF-8 byte bounds `(start, end)` with `start < end`.
+    #[must_use]
+    pub fn selection_byte_range(&self) -> Option<(usize, usize)> {
+        let anchor_raw: usize = self.get_selection_anchor()?;
+        let anchor: usize = Self::snap_utf8_boundary(self.get_value(), anchor_raw);
+        let caret: usize = self.clamped_caret_byte();
+        if anchor == caret {
+            None
+        } else if anchor < caret {
+            Some((anchor, caret))
+        } else {
+            Some((caret, anchor))
+        }
+    }
+
+    /// Returns the sorted `(start_char, end_char)` Unicode scalar range of the active selection, or `None` when collapsed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(usize, usize)>` - Sorted character bounds `(start_char, end_char)` with `start_char < end_char`.
+    #[must_use]
+    pub fn selection_char_range(&self) -> Option<(usize, usize)> {
+        let (start_b, end_b): (usize, usize) = self.selection_byte_range()?;
+        let s: &str = self.get_value().as_str();
+        let start_c: usize = s[..start_b].chars().count();
+        let end_c: usize = s[..end_b].chars().count();
+        if start_c < end_c {
+            Some((start_c, end_c))
+        } else {
+            None
+        }
+    }
+
+    /// Returns the currently selected UTF-8 slice (or `None` when empty or password-masked).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Selected UTF-8 text slice safe to copy to the clipboard.
+    #[must_use]
+    pub fn selected_text(&self) -> Option<&str> {
+        if self.get_password() {
+            return None;
+        }
+        let (start_b, end_b): (usize, usize) = self.selection_byte_range()?;
+        Some(&self.get_value()[start_b..end_b])
+    }
+
+    /// Returns the slice of `rendered_text` preceding the caret for `DrawCommand::TextCaret` glyph measurement.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Input state reference.
+    /// - `&'a str` - Displayed text (`value`, or masked `"***"` for password inputs).
+    ///
+    /// # Returns
+    ///
+    /// - `&'a str` - UTF-8 prefix slice ending at the caret position.
+    #[must_use]
+    pub fn caret_prefix_for_display<'a>(&self, rendered_text: &'a str) -> &'a str {
+        if self.get_password() {
+            let chars_before: usize = self.caret_char_index();
+            let byte_end: usize = Self::byte_offset_for_char_index(rendered_text, chars_before);
+            return &rendered_text[..byte_end];
+        }
+        let pos: usize = Self::snap_utf8_boundary(rendered_text, self.get_caret());
+        &rendered_text[..pos]
+    }
+
+    /// Collapses any active selection without moving the caret.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if a non-empty selection was cleared.
+    pub fn clear_selection(&mut self) -> bool {
+        let had_selection: bool = self.selection_byte_range().is_some();
+        self.set_selection_anchor(None);
+        had_selection
+    }
+
+    /// Selects the entire input text value and moves the caret to the end.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when non-empty text was selected.
+    pub fn select_all(&mut self) -> bool {
+        let len: usize = self.get_value().len();
+        if len == 0 {
+            self.set_caret(0);
+            self.set_selection_anchor(None);
+            return false;
+        }
+        self.set_selection_anchor(Some(0));
+        self.set_caret(len);
+        true
+    }
+
+    /// Deletes the active selection range if present and collapses the caret to its start.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when text was deleted.
+    pub fn delete_selection(&mut self) -> bool {
+        if self.get_disabled() {
+            return false;
+        }
+        let Some((start_b, end_b)) = self.selection_byte_range() else {
+            self.set_selection_anchor(None);
+            return false;
+        };
+        self.get_mut_value().replace_range(start_b..end_b, "");
+        self.set_caret(start_b);
+        self.set_selection_anchor(None);
+        true
+    }
+
+    /// Cuts the active selection, returning the copied text (when non-password) and deleting it from `value`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Cut UTF-8 text if a copyable selection was active.
+    pub fn cut_selected(&mut self) -> Option<String> {
+        if self.get_disabled() || self.get_password() {
+            return None;
+        }
+        let cut: String = self.selected_text()?.to_string();
+        let _: bool = self.delete_selection();
+        Some(cut)
+    }
+
+    /// Updates caret to `target_byte`, either extending/starting a selection or collapsing it.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `usize` - Destination UTF-8 byte offset.
+    /// - `bool` - When `true`, preserves or initializes `selection_anchor` from the prior caret.
+    fn move_caret_to(&mut self, target_byte: usize, extend_selection: bool) {
+        let cur: usize = self.clamped_caret_byte();
+        let next: usize = Self::snap_utf8_boundary(self.get_value(), target_byte);
+        if extend_selection {
+            let anchor: usize = self
+                .get_selection_anchor()
+                .map(|a: usize| Self::snap_utf8_boundary(self.get_value(), a))
+                .unwrap_or(cur);
+            if anchor == next {
+                self.set_selection_anchor(None);
+            } else {
+                self.set_selection_anchor(Some(anchor));
+            }
+        } else {
+            self.set_selection_anchor(None);
+        }
+        self.set_caret(next);
+    }
+
+    /// Places the caret at a 0-based Unicode scalar character index (used for pointer clicks inside an input).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `usize` - Target character index in `0..=value.chars().count()`.
+    /// - `bool` - When `true`, extends the active selection to `char_idx`.
+    pub fn set_caret_char_index(&mut self, char_idx: usize, extend_selection: bool) {
+        let target: usize = Self::byte_offset_for_char_index(self.get_value(), char_idx);
+        self.move_caret_to(target, extend_selection);
+    }
+
+    /// Moves the caret left by one char, one word (`word`), or to line start (`to_line_start`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `bool` - When `true`, jumps to the previous word boundary.
+    /// - `bool` - When `true`, jumps to the start of the current line.
+    /// - `bool` - When `true`, extends the active selection.
+    pub fn move_left(&mut self, word: bool, to_line_start: bool, extend_selection: bool) {
+        if !extend_selection
+            && !word
+            && !to_line_start
+            && let Some((start_b, _)) = self.selection_byte_range()
+        {
+            self.set_caret(start_b);
+            self.set_selection_anchor(None);
+            return;
+        }
+        let cur: usize = self.clamped_caret_byte();
+        let target: usize = if to_line_start {
+            Self::line_start_offset(self.get_value(), cur)
+        } else if word {
+            Self::prev_word_boundary(self.get_value(), cur)
+        } else {
+            Self::prev_char_boundary(self.get_value(), cur)
+        };
+        self.move_caret_to(target, extend_selection);
+    }
+
+    /// Moves the caret right by one char, one word (`word`), or to line end (`to_line_end`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `bool` - When `true`, jumps to the next word boundary.
+    /// - `bool` - When `true`, jumps to the end of the current line.
+    /// - `bool` - When `true`, extends the active selection.
+    pub fn move_right(&mut self, word: bool, to_line_end: bool, extend_selection: bool) {
+        if !extend_selection
+            && !word
+            && !to_line_end
+            && let Some((_, end_b)) = self.selection_byte_range()
+        {
+            self.set_caret(end_b);
+            self.set_selection_anchor(None);
+            return;
+        }
+        let cur: usize = self.clamped_caret_byte();
+        let target: usize = if to_line_end {
+            Self::line_end_offset(self.get_value(), cur)
+        } else if word {
+            Self::next_word_boundary(self.get_value(), cur)
+        } else {
+            Self::next_char_boundary(self.get_value(), cur)
+        };
+        self.move_caret_to(target, extend_selection);
+    }
+
+    /// Moves the caret to the start of the current line, or to the start of the full text when `full_start` is `true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `bool` - When `true`, jumps to byte `0` across all lines.
+    /// - `bool` - When `true`, extends the active selection.
+    pub fn move_home(&mut self, full_start: bool, extend_selection: bool) {
+        let cur: usize = self.clamped_caret_byte();
+        let target: usize = if full_start {
+            0
+        } else {
+            Self::line_start_offset(self.get_value(), cur)
+        };
+        self.move_caret_to(target, extend_selection);
+    }
+
+    /// Moves the caret to the end of the current line, or to the end of the full text when `full_end` is `true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `bool` - When `true`, jumps to `value.len()` across all lines.
+    /// - `bool` - When `true`, extends the active selection.
+    pub fn move_end(&mut self, full_end: bool, extend_selection: bool) {
+        let cur: usize = self.clamped_caret_byte();
+        let target: usize = if full_end {
+            self.get_value().len()
+        } else {
+            Self::line_end_offset(self.get_value(), cur)
+        };
+        self.move_caret_to(target, extend_selection);
+    }
+
+    /// Moves the caret up one line (preserving column in multiline inputs) or to start in single-line inputs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `bool` - When `true`, extends the active selection.
+    pub fn move_up(&mut self, extend_selection: bool) {
+        if !self.get_multiline() {
+            self.move_caret_to(0, extend_selection);
+            return;
+        }
+        let s: &str = self.get_value().as_str();
+        let cur: usize = self.clamped_caret_byte();
+        let line_start: usize = Self::line_start_offset(s, cur);
+        if line_start == 0 {
+            self.move_caret_to(0, extend_selection);
+            return;
+        }
+        let col_chars: usize = s[line_start..cur].chars().count();
+        let prev_line_end: usize = line_start - 1;
+        let prev_line_start: usize = Self::line_start_offset(s, prev_line_end);
+        let prev_line: &str = &s[prev_line_start..prev_line_end];
+        let rel: usize = Self::byte_offset_for_char_index(prev_line, col_chars);
+        self.move_caret_to(prev_line_start + rel, extend_selection);
+    }
+
+    /// Moves the caret down one line (preserving column in multiline inputs) or to end in single-line inputs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    /// - `bool` - When `true`, extends the active selection.
+    pub fn move_down(&mut self, extend_selection: bool) {
+        if !self.get_multiline() {
+            let end_b: usize = self.get_value().len();
+            self.move_caret_to(end_b, extend_selection);
+            return;
+        }
+        let s: &str = self.get_value().as_str();
+        let cur: usize = self.clamped_caret_byte();
+        let line_start: usize = Self::line_start_offset(s, cur);
+        let line_end: usize = Self::line_end_offset(s, cur);
+        if line_end >= s.len() {
+            self.move_caret_to(s.len(), extend_selection);
+            return;
+        }
+        let col_chars: usize = s[line_start..cur].chars().count();
+        let next_line_start: usize = line_end + 1;
+        let next_line_end: usize = Self::line_end_offset(s, next_line_start);
+        let next_line: &str = &s[next_line_start..next_line_end];
+        let rel: usize = Self::byte_offset_for_char_index(next_line, col_chars);
+        self.move_caret_to(next_line_start + rel, extend_selection);
+    }
+
+    /// Inserts `text` at the current caret position (replacing any active selection) and advances the caret.
     ///
     /// # Arguments
     ///
@@ -219,27 +866,98 @@ impl InputNodeState {
         if self.get_disabled() || text.is_empty() {
             return;
         }
-        let pos: usize = self.get_caret().min(self.get_value().len());
+        let _: bool = self.delete_selection();
+        let pos: usize = self.clamped_caret_byte();
         self.get_mut_value().insert_str(pos, text);
         self.set_caret(pos + text.len());
+        self.set_selection_anchor(None);
     }
 
-    /// Removes the character immediately preceding the caret if any.
+    /// Removes the active selection or the single Unicode scalar immediately preceding the caret.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable input state.
     pub fn backspace(&mut self) {
-        if self.get_disabled() || self.get_caret() == 0 {
+        if self.get_disabled() {
             return;
         }
-        let pos: usize = self.get_caret().min(self.get_value().len());
-        let prev_char_start: usize = self.get_value()[..pos]
-            .char_indices()
-            .next_back()
-            .map(|(idx, _): (usize, char)| idx)
-            .unwrap_or(0);
+        if self.delete_selection() {
+            return;
+        }
+        let pos: usize = self.clamped_caret_byte();
+        if pos == 0 {
+            return;
+        }
+        let prev_char_start: usize = Self::prev_char_boundary(self.get_value(), pos);
         self.get_mut_value().replace_range(prev_char_start..pos, "");
         self.set_caret(prev_char_start);
+        self.set_selection_anchor(None);
+    }
+
+    /// Removes the active selection or the word immediately preceding the caret.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    pub fn backspace_word(&mut self) {
+        if self.get_disabled() {
+            return;
+        }
+        if self.delete_selection() {
+            return;
+        }
+        let pos: usize = self.clamped_caret_byte();
+        if pos == 0 {
+            return;
+        }
+        let prev_word: usize = Self::prev_word_boundary(self.get_value(), pos);
+        self.get_mut_value().replace_range(prev_word..pos, "");
+        self.set_caret(prev_word);
+        self.set_selection_anchor(None);
+    }
+
+    /// Removes the active selection or the single Unicode scalar immediately following the caret.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    pub fn delete_forward(&mut self) {
+        if self.get_disabled() {
+            return;
+        }
+        if self.delete_selection() {
+            return;
+        }
+        let pos: usize = self.clamped_caret_byte();
+        if pos >= self.get_value().len() {
+            return;
+        }
+        let next_char_end: usize = Self::next_char_boundary(self.get_value(), pos);
+        self.get_mut_value().replace_range(pos..next_char_end, "");
+        self.set_caret(pos);
+        self.set_selection_anchor(None);
+    }
+
+    /// Removes the active selection or the word immediately following the caret.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable input state.
+    pub fn delete_word_forward(&mut self) {
+        if self.get_disabled() {
+            return;
+        }
+        if self.delete_selection() {
+            return;
+        }
+        let pos: usize = self.clamped_caret_byte();
+        if pos >= self.get_value().len() {
+            return;
+        }
+        let next_word: usize = Self::next_word_boundary(self.get_value(), pos);
+        self.get_mut_value().replace_range(pos..next_word, "");
+        self.set_caret(pos);
+        self.set_selection_anchor(None);
     }
 }

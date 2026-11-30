@@ -534,6 +534,22 @@ pub fn apply_showcase_history_route(
     next
 }
 
+/// Returns `true` when a browser `keydown` event belongs to an active IME composition and must not emit raw English text.
+///
+/// # Arguments
+///
+/// - `bool` - DOM `KeyboardEvent.isComposing` flag.
+/// - `&str` - DOM `KeyboardEvent.key` string.
+/// - `u32` - DOM `KeyboardEvent.keyCode` value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the keystroke is being consumed by an active OS/browser IME.
+#[must_use]
+pub fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) -> bool {
+    is_composing || key == WEB_KEY_PROCESS || key_code == WEB_KEY_CODE_IME_PROCESS
+}
+
 /// Returns `true` when a browser `keydown` event should also emit a printable `WindowEvent::TextInput`.
 ///
 /// # Arguments
@@ -689,36 +705,37 @@ pub fn euv_web_boot() {
     let on_key: Closure<dyn FnMut(KeyboardEvent)> =
         Closure::wrap(Box::new(move |ev: KeyboardEvent| {
             let key: String = ev.key();
+            if WEB_IME_COMPOSING.with(Cell::get)
+                || web_is_ime_composition_key(ev.is_composing(), &key, ev.key_code())
+            {
+                return;
+            }
             let code_str: String = ev.code();
             let mods: Modifiers =
                 Modifiers::new(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key());
             let ime_active: bool = WEB_IME_ACTIVE.with(Cell::get);
             let cmd_or_ctrl: bool = mods.get_ctrl() || mods.get_meta();
+            let is_nav_or_edit_key: bool = matches!(
+                key.as_str(),
+                WEB_KEY_ARROW_UP
+                    | WEB_KEY_ARROW_DOWN
+                    | WEB_KEY_ARROW_LEFT
+                    | WEB_KEY_ARROW_RIGHT
+                    | WEB_KEY_HOME
+                    | WEB_KEY_END
+                    | WEB_KEY_BACKSPACE
+                    | WEB_KEY_DELETE
+            );
             let should_prevent: bool = if cmd_or_ctrl {
                 matches!(code_str.as_str(), WEB_CODE_KEY_K | WEB_CODE_KEY_A)
+                    || (ime_active && is_nav_or_edit_key)
             } else if ime_active {
-                matches!(
-                    key.as_str(),
-                    WEB_KEY_ARROW_UP
-                        | WEB_KEY_ARROW_DOWN
-                        | WEB_KEY_ARROW_LEFT
-                        | WEB_KEY_ARROW_RIGHT
-                        | WEB_KEY_BACKSPACE
-                )
+                is_nav_or_edit_key || key.as_str() == WEB_KEY_TAB
             } else {
-                matches!(
-                    key.as_str(),
-                    WEB_KEY_ARROW_UP
-                        | WEB_KEY_ARROW_DOWN
-                        | WEB_KEY_ARROW_LEFT
-                        | WEB_KEY_ARROW_RIGHT
-                        | WEB_KEY_PAGE_UP
-                        | WEB_KEY_PAGE_DOWN
-                        | WEB_KEY_HOME
-                        | WEB_KEY_END
-                        | WEB_KEY_BACKSPACE
-                        | WEB_KEY_SPACE
-                )
+                is_nav_or_edit_key
+                    || key.as_str() == WEB_KEY_PAGE_UP
+                    || key.as_str() == WEB_KEY_PAGE_DOWN
+                    || key.as_str() == WEB_KEY_SPACE
             };
             if should_prevent {
                 ev.prevent_default();
@@ -1883,21 +1900,58 @@ fn web_queue_text_input(text: String) {
     }
 }
 
-/// Reads and clears the hidden browser IME proxy `<input>` value, dispatching any pending text into `euv`.
+/// Reads and clears the hidden browser IME proxy `<input>` value, falling back to `fallback` when empty, and dispatches any committed text into `euv`.
 ///
 /// # Arguments
 ///
 /// - `&HtmlElement` - Hidden browser IME proxy element.
+/// - `Option<String>` - Optional `CompositionEvent.data` fallback when the DOM element value was already cleared.
 #[cfg(target_arch = "wasm32")]
-fn web_flush_ime_element(el: &HtmlElement) {
+fn web_flush_ime_element(el: &HtmlElement, fallback: Option<String>) {
     let key: JsValue = JsValue::from_str(WEB_PROP_VALUE);
-    if let Ok(val) = Reflect::get(el.as_ref(), &key)
-        && let Some(text) = val.as_string()
-        && !text.is_empty()
-    {
-        let _: Result<bool, JsValue> = Reflect::set(el.as_ref(), &key, &JsValue::from_str(""));
+    let el_text: Option<String> = Reflect::get(el.as_ref(), &key)
+        .ok()
+        .and_then(|val: JsValue| val.as_string())
+        .filter(|s: &String| !s.is_empty());
+    let _: Result<bool, JsValue> = Reflect::set(el.as_ref(), &key, &JsValue::from_str(""));
+    let committed: Option<String> = el_text.or_else(|| fallback.filter(|s: &String| !s.is_empty()));
+    if let Some(text) = committed {
         web_queue_text_input(text);
     }
+}
+
+/// Returns `true` when a DOM `InputEvent` reports `isComposing === true`.
+///
+/// # Arguments
+///
+/// - `&Event` - Browser DOM `input` event.
+///
+/// # Returns
+///
+/// - `bool` - `true` while an OS/browser IME composition is still in progress.
+#[cfg(target_arch = "wasm32")]
+fn web_event_is_composing(ev: &Event) -> bool {
+    Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_IS_COMPOSING))
+        .ok()
+        .and_then(|val: JsValue| val.as_bool())
+        .unwrap_or(false)
+}
+
+/// Extracts `CompositionEvent.data` as an optional non-empty UTF-8 string.
+///
+/// # Arguments
+///
+/// - `&Event` - Browser DOM `compositionend` event.
+///
+/// # Returns
+///
+/// - `Option<String>` - Committed composition string if present and non-empty.
+#[cfg(target_arch = "wasm32")]
+fn web_event_data_string(ev: &Event) -> Option<String> {
+    Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_DATA))
+        .ok()
+        .and_then(|val: JsValue| val.as_string())
+        .filter(|s: &String| !s.is_empty())
 }
 
 /// Attaches a visually hidden DOM `<input>` element so mobile browsers and CJK IMEs open native keyboards on input focus.
@@ -1925,6 +1979,16 @@ fn web_attach_ime_proxy(doc: &Document) {
     if let Some(body) = doc.body() {
         drop(body.append_child(&html_el));
     }
+    let on_ime_focus: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        WEB_IME_ACTIVE.with(|a: &Cell<bool>| a.set(true));
+    }) as Box<dyn FnMut(Event)>);
+    drop(
+        html_el.add_event_listener_with_callback(
+            WEB_EVENT_FOCUS,
+            on_ime_focus.as_ref().unchecked_ref(),
+        ),
+    );
+    on_ime_focus.forget();
     let comp_start: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
         WEB_IME_COMPOSING.with(|c: &Cell<bool>| c.set(true));
     }) as Box<dyn FnMut(Event)>);
@@ -1933,10 +1997,19 @@ fn web_attach_ime_proxy(doc: &Document) {
         comp_start.as_ref().unchecked_ref(),
     ));
     comp_start.forget();
+    let comp_update: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        WEB_IME_COMPOSING.with(|c: &Cell<bool>| c.set(true));
+    }) as Box<dyn FnMut(Event)>);
+    drop(html_el.add_event_listener_with_callback(
+        WEB_EVENT_COMPOSITION_UPDATE,
+        comp_update.as_ref().unchecked_ref(),
+    ));
+    comp_update.forget();
     let comp_el: HtmlElement = html_el.clone();
-    let comp_end: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+    let comp_end: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
         WEB_IME_COMPOSING.with(|c: &Cell<bool>| c.set(false));
-        web_flush_ime_element(&comp_el);
+        let fallback: Option<String> = web_event_data_string(&ev);
+        web_flush_ime_element(&comp_el, fallback);
     }) as Box<dyn FnMut(Event)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_END,
@@ -1944,9 +2017,9 @@ fn web_attach_ime_proxy(doc: &Document) {
     ));
     comp_end.forget();
     let inp_el: HtmlElement = html_el.clone();
-    let on_input: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        if !WEB_IME_COMPOSING.with(Cell::get) {
-            web_flush_ime_element(&inp_el);
+    let on_input: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
+        if !WEB_IME_COMPOSING.with(Cell::get) && !web_event_is_composing(&ev) {
+            web_flush_ime_element(&inp_el, None);
         }
     }) as Box<dyn FnMut(Event)>);
     drop(
@@ -2029,14 +2102,14 @@ fn web_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
         };
         if arg1 == WEB_IME_ACTION_SHOW {
             WEB_IME_ACTIVE.with(|a: &Cell<bool>| a.set(true));
-            if let Some(win) = window()
-                && let Some(doc) = win.document()
-                && let Some(active_el) = doc.active_element()
-                && active_el.id() == WEB_IME_INPUT_ID
-            {
-                drop(el.blur());
+            let already_focused: bool = window()
+                .and_then(|win: Window| win.document())
+                .and_then(|doc: Document| doc.active_element())
+                .map(|active_el: Element| active_el.id() == WEB_IME_INPUT_ID)
+                .unwrap_or(false);
+            if !already_focused {
+                drop(el.focus());
             }
-            drop(el.focus());
             true
         } else if arg1 == WEB_IME_ACTION_HIDE {
             WEB_IME_ACTIVE.with(|a: &Cell<bool>| a.set(false));

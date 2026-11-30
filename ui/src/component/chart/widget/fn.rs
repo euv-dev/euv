@@ -1,11 +1,247 @@
 use super::*;
 
+/// Projects a normalized 24x24 icon coordinate into `bounds` centered on the largest inscribed square.
+///
+/// # Arguments
+///
+/// - `f32` - Square origin X coordinate.
+/// - `f32` - Square origin Y coordinate.
+/// - `f32` - Unit scale (`side / 24.0`).
+/// - `f32` - Normalized X coordinate in `[0.0, 24.0]`.
+/// - `f32` - Normalized Y coordinate in `[0.0, 24.0]`.
+///
+/// # Returns
+///
+/// - `Point` - Projected logical canvas coordinate.
+#[must_use]
+fn tb_icon_pt(ox: f32, oy: f32, u: f32, x: f32, y: f32) -> Point {
+    Point::new(ox + x * u, oy + y * u)
+}
+
+/// Appends one stroked vector line segment for a toolbox icon.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination draw command buffer.
+/// - `Point` - Segment start point.
+/// - `Point` - Segment end point.
+/// - `Color` - Stroke color.
+/// - `f32` - Stroke width in logical pixels.
+fn tb_icon_line(dl: &mut DisplayList, from: Point, to: Point, color: Color, width: f32) {
+    dl.push(DrawCommand::Line {
+        from,
+        to,
+        color,
+        width,
+    });
+}
+
+/// Renders a crisp, optically centered 24x24 normalized vector icon for `EuvEChart` toolbox buttons with safe `[3.5..20.5]` inset margins.
+///
+/// # Arguments
+///
+/// - `ChartToolboxIcon` - Semantic toolbox icon variant.
+/// - `Rect` - Target logical canvas bounding box.
+/// - `&mut DisplayList` - Destination draw command list.
+/// - `Color` - Foreground stroke and bar fill color.
+pub fn draw_chart_toolbox_icon(
+    icon: ChartToolboxIcon,
+    bounds: Rect,
+    dl: &mut DisplayList,
+    color: Color,
+) {
+    let w: f32 = bounds.get_width().max(8.0);
+    let h: f32 = bounds.get_height().max(8.0);
+    let side: f32 = w.min(h);
+    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
+    let u: f32 = side / 24.0;
+    let sw: f32 = (side * 0.095).clamp(1.25, 2.0);
+    let join_ext: f32 = (sw / u) * 0.35;
+    match icon {
+        ChartToolboxIcon::Restore => {
+            let cx: f32 = 12.0;
+            let cy: f32 = 12.0;
+            let r: f32 = 6.6;
+            let segs: usize = 14;
+            let a_start: f32 = 0.55;
+            let a_end: f32 = 5.45;
+            let mut prev: Point =
+                tb_icon_pt(ox, oy, u, cx + r * a_start.cos(), cy + r * a_start.sin());
+            for i in 1..=segs {
+                let frac: f32 = (i as f32) / (segs as f32);
+                let ang: f32 = a_start + (a_end - a_start) * frac;
+                let cur: Point = tb_icon_pt(ox, oy, u, cx + r * ang.cos(), cy + r * ang.sin());
+                tb_icon_line(dl, prev, cur, color, sw);
+                prev = cur;
+            }
+            let tip_x: f32 = cx + r * a_end.cos();
+            let tip_y: f32 = cy + r * a_end.sin();
+            let tip: Point = tb_icon_pt(ox, oy, u, tip_x, tip_y);
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, (tip_x - 3.6).max(3.5), (tip_y + 0.6).min(20.5)),
+                tip,
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, (tip_x + 0.7).min(20.5), (tip_y - 3.4).max(3.5)),
+                tip,
+                color,
+                sw,
+            );
+        }
+        ChartToolboxIcon::MagicType => {
+            let bar_r: CornerRadius = CornerRadius::all((1.1 * u).max(0.8));
+            let bars: [(f32, f32, f32); 3] =
+                [(4.2, 14.2, 5.4), (10.3, 11.4, 8.2), (16.4, 13.0, 6.6)];
+            for (bx, by, bh) in bars {
+                dl.push(DrawCommand::FillRoundedRect {
+                    rect: Rect::new(ox + bx * u, oy + by * u, 3.4 * u, bh * u),
+                    color,
+                    radius: bar_r,
+                    border: Border::default(),
+                });
+            }
+            let trend: [(f32, f32); 4] = [(4.6, 10.4), (9.8, 6.4), (14.4, 8.6), (19.4, 4.4)];
+            for idx in 0..3 {
+                tb_icon_line(
+                    dl,
+                    tb_icon_pt(ox, oy, u, trend[idx].0, trend[idx].1),
+                    tb_icon_pt(ox, oy, u, trend[idx + 1].0, trend[idx + 1].1),
+                    color,
+                    sw,
+                );
+            }
+        }
+        ChartToolboxIcon::DataView => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(ox + 3.8 * u, oy + 4.4 * u, 16.4 * u, 15.2 * u),
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all((2.2 * u).max(1.2)),
+                border: Border::new(sw, color),
+            });
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 4.2, 9.2),
+                tb_icon_pt(ox, oy, u, 19.8, 9.2),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 4.2, 14.4),
+                tb_icon_pt(ox, oy, u, 19.8, 14.4),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 10.2, 9.2),
+                tb_icon_pt(ox, oy, u, 10.2, 19.2),
+                color,
+                sw,
+            );
+        }
+        ChartToolboxIcon::Fullscreen => {
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 14.2, 4.4),
+                tb_icon_pt(ox, oy, u, 19.6 + join_ext, 4.4),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 19.6, 4.4 - join_ext),
+                tb_icon_pt(ox, oy, u, 19.6, 9.8),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 13.8, 10.2),
+                tb_icon_pt(ox, oy, u, 19.4, 4.6),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 9.8, 19.6),
+                tb_icon_pt(ox, oy, u, 4.4 - join_ext, 19.6),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 4.4, 19.6 + join_ext),
+                tb_icon_pt(ox, oy, u, 4.4, 14.2),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 10.2, 13.8),
+                tb_icon_pt(ox, oy, u, 4.6, 19.4),
+                color,
+                sw,
+            );
+        }
+        ChartToolboxIcon::ExitFullscreen => {
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 14.0, 4.4),
+                tb_icon_pt(ox, oy, u, 14.0, 10.0 + join_ext),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 14.0 - join_ext, 10.0),
+                tb_icon_pt(ox, oy, u, 19.6, 10.0),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 19.6, 4.4),
+                tb_icon_pt(ox, oy, u, 14.2, 9.8),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 4.4, 14.0),
+                tb_icon_pt(ox, oy, u, 10.0 + join_ext, 14.0),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 10.0, 14.0 - join_ext),
+                tb_icon_pt(ox, oy, u, 10.0, 19.6),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 4.4, 19.6),
+                tb_icon_pt(ox, oy, u, 9.8, 14.2),
+                color,
+                sw,
+            );
+        }
+    }
+}
+
 /// Builds a compact square native vector icon-only toolbox button for `EuvEChart`.
 ///
 /// # Arguments
 ///
 /// - `ThemeTokens` - Active UI theme tokens.
-/// - `EuvIconName` - Built-in vector icon glyph rendered via `draw_euv_icon`.
+/// - `ChartToolboxIcon` - Semantic 24x24 vector toolbox icon variant.
 /// - `&'static str` - Accessible button label.
 /// - `F` - Click callback closure.
 ///
@@ -14,7 +250,7 @@ use super::*;
 /// - `NodeId` - Mounted compact icon button node.
 pub(crate) fn build_toolbox_icon_btn<F>(
     tokens: ThemeTokens,
-    icon: EuvIconName,
+    icon: ChartToolboxIcon,
     a11y_label: &'static str,
     on_click: F,
 ) -> NodeId
@@ -29,13 +265,15 @@ where
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
         let eff_bg: Color = blend_over(live_p.get_muted().multiply_alpha(0.55), live_p.get_card());
         let fg: Color = live_p.readable_foreground_with(live_p.get_muted_foreground(), eff_bg);
-        draw_euv_icon(icon, bounds, dl, fg);
+        draw_chart_toolbox_icon(icon, bounds, dl, fg);
     };
-    view! {
+    let mut icon_canvas: NodeId = NodeId::default();
+    let btn: NodeId = view! {
         row {
             style: {
                 width: Length::Px(btn_sz)
                 height: Length::Px(btn_sz)
+                flex_shrink: 0.0
                 justify: JustifyContent::Center
                 align: AlignItems::Center
                 radius: g.get_radius_sm()
@@ -48,14 +286,50 @@ where
             a11y_label: a11y_label.to_string()
             on_click: on_click
             canvas {
+                node_ref: icon_canvas
+                caching: CanvasCaching::RetainedStatic
                 style: {
-                    width: Length::Px(13.0)
-                    height: Length::Px(13.0)
+                    width: Length::Px(16.0)
+                    height: Length::Px(16.0)
+                    flex_shrink: 0.0
                 }
                 painter: paint_icon
             }
         }
-    }
+    };
+    let ctx: Context = current_context();
+    let scene: SceneHandle = ctx.get_scene().clone();
+    let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let next_key: ThemeKey = live_tok.key();
+            if prev_key.replace(next_key) == next_key {
+                return;
+            }
+            let live_p: ThemePalette = live_tok.get_palette();
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(n) = tree.get_node_mut(btn) {
+                        n.get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(live_p.get_muted().multiply_alpha(0.55)))
+                            .set_border(Border::new(1.0, live_p.get_border()));
+                        tree.mark_dirty(btn, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(icon_canvas, DIRTY_PAINT);
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(btn, scope);
+        },
+        (),
+    );
+    btn
 }
 
 /// Converts a screen-space pointer coordinate into canvas-local logical coordinates matching `render_echart_to_display_list`.
@@ -288,7 +562,8 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
                         .get_data_zoom()
                         .iter()
                         .any(|dz: &EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Inside);
-                    if has_inside && rect_contains(r_guard.get_plot_rect(), pt) {
+                    let cur_span: f32 = cur_st.get_zoom_end_pct() - cur_st.get_zoom_start_pct();
+                    if has_inside && cur_span < 99.9 && rect_contains(r_guard.get_plot_rect(), pt) {
                         drag_down.set((
                             ChartDragTarget::InsidePan,
                             pt.get_x(),
@@ -486,7 +761,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
         let UiEventKind::Scroll(delta) = ev.get_kind() else {
             return;
         };
-        if delta.get_x().abs() <= delta.get_y().abs() {
+        if delta.get_x().abs() <= delta.get_y().abs() || delta.get_x().abs() < 1e-4 {
             return;
         }
         let cur_opt: EuvChartOption = match opt_sig {
@@ -496,28 +771,20 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
         if cur_opt.get_data_zoom().is_empty() {
             return;
         }
-        let min_span: f32 = cur_opt
-            .get_data_zoom()
-            .first()
-            .map(EuvChartDataZoom::get_min_span_pct)
-            .unwrap_or(ECHART_ZOOM_DEFAULT_MIN_SPAN);
-        let anchor_frac: f32 = state_sig
-            .get_untracked()
-            .hover_pos_opt()
-            .and_then(|hp: Point| {
-                res_scroll
-                    .try_borrow()
-                    .ok()
-                    .map(|r: Ref<'_, EuvChartRenderResult>| {
-                        let pr: Rect = r.get_plot_rect();
-                        ((hp.get_x() - pr.get_x()) / pr.get_width().max(1.0)).clamp(0.0, 1.0)
-                    })
-            })
-            .unwrap_or(0.5);
+        let plot_w: f32 = res_scroll
+            .try_borrow()
+            .ok()
+            .map(|r: Ref<'_, EuvChartRenderResult>| r.get_plot_rect().get_width())
+            .filter(|w: &f32| *w > 16.0)
+            .unwrap_or(240.0);
         let mut out_range: Option<(f32, f32)> = None;
         let _: bool = state_sig.update(|st: &mut EuvChartState| {
-            if st.zoom_by_wheel(delta.get_x(), anchor_frac, min_span) {
-                out_range = Some((st.get_zoom_start_pct(), st.get_zoom_end_pct()));
+            let span: f32 = st.get_zoom_end_pct() - st.get_zoom_start_pct();
+            if span < 99.9 {
+                let delta_pct: f32 = (delta.get_x() / plot_w) * span;
+                if st.pan_by_pct(delta_pct) {
+                    out_range = Some((st.get_zoom_start_pct(), st.get_zoom_end_pct()));
+                }
             }
         });
         if let Some((lo, hi)) = out_range {

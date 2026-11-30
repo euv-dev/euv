@@ -564,3 +564,242 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
             .any(|t: &String| t.contains("Secret diary content"))
     );
 }
+
+#[test]
+fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo() {
+    reset_reactive_runtime();
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-docs-cohesion-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(tmp_dir.join("essay/public"));
+    let _: io::Result<()> = fs::create_dir_all(tmp_dir.join("z-last/deep"));
+    let _: io::Result<()> = fs::write(
+        tmp_dir.join("README.md"),
+        "---\nhome: true\ntitle: 首页\nsite:\n  title: vshengbro\n  footer: MIT 许可 | 基于 euv 构建\n  footer_items:\n    - text: 皖ICP备2026006804号\n      link: https://beian.miit.gov.cn/\n---\nWelcome.\n",
+    );
+    let _: io::Result<()> = fs::write(
+        tmp_dir.join("essay/README.md"),
+        "---\ntitle: 随笔\norder: 1\n---\n",
+    );
+    let _: io::Result<()> = fs::write(
+        tmp_dir.join("essay/public/hello.md"),
+        "---\ntitle: 第一篇\norder: 1\n---\n## Intro\n\nBody.\n",
+    );
+    for idx in 1..=32_usize {
+        let fname: String = format!("doc-{idx:02}.md");
+        let _: io::Result<()> = fs::write(
+            tmp_dir.join(fname),
+            format!(
+                "---\ntitle: 文档 {idx:02}\norder: {}\n---\n## Section {idx}\n\nParagraph.\n",
+                idx + 1
+            ),
+        );
+    }
+    let long_para: String = "Detailed cross-platform native Rust rendering architecture paragraph explaining layout, paint, GPU submission, and deterministic testing. ".repeat(14);
+    let deep_md: String = format!(
+        "---\ntitle: 深层目标页\norder: 99\n---\n## Alpha Section\n\n{long_para}\n\n{long_para}\n\n## Beta Section\n\n{long_para}\n\n{long_para}\n\n## Gamma Section\n\n{long_para}\n\n{long_para}\n\n## Delta Section\n\n{long_para}\n\n{long_para}\n"
+    );
+    let _: io::Result<()> = fs::write(
+        tmp_dir.join("z-last/README.md"),
+        "---\ntitle: 末尾目录\norder: 99\n---\n",
+    );
+    let _: io::Result<()> = fs::write(tmp_dir.join("z-last/deep/target.md"), deep_md);
+    let site: DocSite = load_doc_site(&tmp_dir).expect("load cohesion site");
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+    let (essay_resolved, _): (String, Option<String>) =
+        normalize_docs_history_target(&site, "#/essay/", "/");
+    assert_eq!(essay_resolved, "/essay/public/hello");
+    let (anchor_route, anchor_slug): (String, Option<String>) =
+        normalize_docs_history_target(&site, "#/z-last/deep/target#gamma-section", "/");
+    assert_eq!(anchor_route, "/z-last/deep/target");
+    assert_eq!(anchor_slug.as_deref(), Some("gamma-section"));
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/z-last/deep/target".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    assert_eq!(
+        state.get_active_route().get_untracked(),
+        "/z-last/deep/target"
+    );
+    assert_eq!(state.get_active_toc_slug().get_untracked(), "alpha-section");
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
+    let mut app: App = App::headless(cfg).expect("headless cohesion app");
+    let st_mount: DocsViewerState = state.clone();
+    let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    state.sync_post_layout_positions(app.get_scene());
+    let _: FrameStats = app.step_frame().expect("frame 2");
+    let (
+        sidebar_scroll_y,
+        target_in_sidebar_view,
+        left_gap,
+        right_gap,
+        has_brand_img,
+        bad_bold_count,
+        footer_styles_match,
+    ): (f32, bool, f32, f32, bool, usize, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let target_row: NodeId = state
+                .get_catalog_row_nodes()
+                .borrow()
+                .get("/z-last/deep/target")
+                .copied()
+                .unwrap_or_default();
+            let mut scroll_id: NodeId = NodeId::default();
+            let mut cur: Option<NodeId> = tree.get_node(target_row).and_then(SceneNode::parent_id);
+            while let Some(pid) = cur {
+                if let Some(pn) = tree.get_node(pid) {
+                    if matches!(pn.get_kind(), NodeKind::ScrollView) {
+                        scroll_id = pid;
+                        break;
+                    }
+                    cur = pn.parent_id();
+                } else {
+                    break;
+                }
+            }
+            let sy: f32 = tree
+                .get_node(scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0);
+            let sb: Rect = tree.node_screen_bounds(scroll_id).unwrap_or_default();
+            let tb: Rect = tree.node_screen_bounds(target_row).unwrap_or_default();
+            let in_view: bool = tb.get_height() > 1.0
+                && tb.get_y() >= sb.get_y() - 1.0
+                && tb.get_y() + tb.get_height() <= sb.get_y() + sb.get_height() + 1.0;
+            let top_row: NodeId = state
+                .get_catalog_row_nodes()
+                .borrow()
+                .get("/")
+                .copied()
+                .unwrap_or_default();
+            let top_b: Rect = tree.node_screen_bounds(top_row).unwrap_or_default();
+            let lg: f32 = top_b.get_x() - sb.get_x();
+            let rg: f32 = (sb.get_x() + sb.get_width()) - (top_b.get_x() + top_b.get_width());
+            let mut found_logo: bool = false;
+            let mut bold_violations: usize = 0;
+            let mut mit_style: Option<(FontWeight, Color)> = None;
+            let mut icp_style: Option<(FontWeight, Color)> = None;
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                let Some(node) = tree.get_node(nid) else {
+                    continue;
+                };
+                if let NodeKind::Image(buf) = node.get_kind()
+                    && buf.get_width() == EUV_BRAND_LOGO_SIZE
+                    && buf.get_height() == EUV_BRAND_LOGO_SIZE
+                {
+                    found_logo = true;
+                }
+                if let NodeKind::Text(txt) = node.get_kind() {
+                    let ts: TextStyle = node.style_ref().get_text();
+                    if (txt.contains("文档 01") || txt.contains("Alpha Section"))
+                        && ts.get_font_size() <= 14.0
+                        && (ts.get_weight() == FontWeight::Bold
+                            || ts.get_weight() == FontWeight::SemiBold)
+                    {
+                        bold_violations += 1;
+                    }
+                    if txt.contains("MIT 许可") {
+                        mit_style = Some((ts.get_weight(), ts.get_color()));
+                    }
+                    if txt.contains("皖ICP备2026006804号") {
+                        icp_style = Some((ts.get_weight(), ts.get_color()));
+                    }
+                }
+                for child in tree.children_vec(nid).into_iter() {
+                    stack.push(child);
+                }
+            }
+            let footer_ok: bool = mit_style.is_some() && mit_style == icp_style;
+            (sy, in_view, lg, rg, found_logo, bold_violations, footer_ok)
+        },
+        (0.0, false, 0.0, 0.0, false, 99, false),
+    );
+    assert!(
+        sidebar_scroll_y > 0.0,
+        "deep active catalog item must auto-scroll sidebar"
+    );
+    assert!(
+        target_in_sidebar_view,
+        "deep active catalog item must be inside sidebar viewport"
+    );
+    assert!(
+        (left_gap - right_gap).abs() <= 1.0,
+        "sidebar pill left ({left_gap:.1}) and right ({right_gap:.1}) insets must match symmetrically"
+    );
+    assert!(
+        has_brand_img,
+        "docs viewer must render canonical 96x96 euv_brand_logo_image"
+    );
+    assert_eq!(
+        bad_bold_count, 0,
+        "catalog and right TOC rows must not use Bold or SemiBold"
+    );
+    assert!(
+        footer_styles_match,
+        "ICP footer text must match other footer text weight and color"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(700.0, 400.0),
+    ));
+    for _ in 0..14 {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 180.0)));
+        let _: FrameStats = app.step_frame().expect("scroll down frame");
+    }
+    let slug_after_scroll: String = state.get_active_toc_slug().get_untracked();
+    assert_ne!(
+        slug_after_scroll, "alpha-section",
+        "ScrollSpy must advance active TOC heading when scrolling through article"
+    );
+    let toc_pinned_ok: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_pinned: bool = false;
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                let Some(node) = tree.get_node(nid) else {
+                    continue;
+                };
+                let ty: f32 = node
+                    .style_ref()
+                    .get_paint()
+                    .get_transform()
+                    .get_translate_y();
+                let w: f32 = node.get_layout_box().get_bounds().get_width();
+                if (w - DOCS_RIGHT_TOC_WIDTH).abs() <= 2.0
+                    && ty > 50.0
+                    && let Some(sb) = tree.node_screen_bounds(nid)
+                {
+                    found_pinned = sb.get_y() >= 0.0 && sb.get_y() + sb.get_height() <= 802.0;
+                }
+                for child in tree.children_vec(nid).into_iter() {
+                    stack.push(child);
+                }
+            }
+            found_pinned
+        },
+        false,
+    );
+    assert!(
+        toc_pinned_ok,
+        "right TOC must stick inside viewport bounds during article scroll"
+    );
+    let html: String = render_wasm_locale_shell_html(
+        "zh-CN",
+        "vshengbro",
+        "Docs",
+        "function __wbg_init(){}",
+        "euv_docs_zh_bg.wasm",
+    );
+    assert!(html.contains(EUV_BRAND_LOGO_DATA_URI));
+    assert!(html.contains("<img src=\"data:image/png;base64,"));
+    assert!(!html.contains("<svg"));
+}

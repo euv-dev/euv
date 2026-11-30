@@ -239,15 +239,26 @@ pub fn render_wasm_locale_shell_html(
     wasm_file: &str,
 ) -> String {
     let safe_title: String = escape_bundle_html(title);
-    let mut html: String =
-        String::with_capacity(inline_glue.len() + safe_title.len() * 2 + description.len() + 4096);
+    let mut html: String = String::with_capacity(
+        inline_glue.len()
+            + safe_title.len() * 2
+            + description.len()
+            + EUV_BRAND_LOGO_DATA_URI.len() * 3
+            + 4096,
+    );
     html.push_str(BUNDLE_HTML_DOCTYPE_OPEN);
     html.push_str(&escape_bundle_html(lang));
     html.push_str(BUNDLE_HTML_HEAD_MID);
     html.push_str(&escape_bundle_html(description));
     html.push_str(BUNDLE_HTML_DESC_END);
+    html.push_str(EUV_BRAND_LOGO_DATA_URI);
+    html.push_str(BUNDLE_HTML_ICON_MID);
+    html.push_str(EUV_BRAND_LOGO_DATA_URI);
+    html.push_str(BUNDLE_HTML_TITLE_OPEN);
     html.push_str(&safe_title);
     html.push_str(BUNDLE_HTML_STYLE_AND_BODY);
+    html.push_str(EUV_BRAND_LOGO_DATA_URI);
+    html.push_str(BUNDLE_HTML_LOGO_END);
     html.push_str(&safe_title);
     html.push_str(BUNDLE_HTML_LOADER_END);
     html.push_str(inline_glue);

@@ -65,7 +65,7 @@ emit_quickapp_project() {
   cat > "${out_dir}/package.json" <<EOF
 {
   "name": "euv-quickapp-${v}",
-  "version": "0.48.1",
+  "version": "0.48.2",
   "description": "Euv Native Rust UI QuickApp Host (${v})",
   "scripts": {
     "build": "hap build",
@@ -78,7 +78,7 @@ EOF
 {
   "package": "${pkg_id}",
   "name": "Euv Studio",
-  "versionName": "0.48.1",
+  "versionName": "0.48.2",
   "versionCode": 471,
   "minPlatformVersion": ${min_ver},
   "icon": "/Common/logo.png",

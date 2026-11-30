@@ -405,3 +405,203 @@ fn macos_metal_cached_pipeline_and_display_helpers() {
     let mut plat: MacOsPlatform = MacOsPlatform::default();
     assert!(!plat.reveal_window_after_first_present(WindowId::new(999)));
 }
+
+#[test]
+fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 200).set_render(RenderConfig::software());
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let mut input_id: NodeId = NodeId::default();
+    let _: NodeId = app.mount(|| {
+        let tree_handle: SceneHandle = current_context().get_scene().clone();
+        let mut st: Style = Style::default();
+        st.get_mut_layout()
+            .set_width(Length::Px(320.0))
+            .set_height(Length::Px(36.0));
+        let id: NodeId = tree_handle.with_write(
+            |tree: &mut SceneTree| {
+                let id: NodeId = tree.create_input(InputNodeState::text(""), st);
+                let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(id));
+                id
+            },
+            NodeId::default(),
+        );
+        input_id = id;
+        id
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let none: Modifiers = Modifiers::default();
+    let shift: Modifiers = Modifiers::new(true, false, false, false);
+    let ctrl: Modifiers = Modifiers::new(false, true, false, false);
+    let alt: Modifiers = Modifiers::new(false, false, true, false);
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "你好世界".to_string()));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, none, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, none, false),
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "的".to_string()));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Delete, none, false),
+    ));
+    let val_after_mid_edit: String = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(input_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(s)) => s.get_value().clone(),
+            _ => String::new(),
+        },
+        String::new(),
+    );
+    assert_eq!(val_after_mid_edit, "你好的界");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Home, none, false),
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "A".to_string()));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::End, none, false),
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "Z".to_string()));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Backspace, none, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, shift, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, shift, false),
+    ));
+    let selected_two: Option<String> = app.get_scene().get_selected_text();
+    assert_eq!(selected_two.as_deref(), Some("的界"));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), ctrl, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('x'), ctrl, false),
+    ));
+    let after_cut: String = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(input_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(s)) => s.get_value().clone(),
+            _ => String::new(),
+        },
+        String::new(),
+    );
+    assert_eq!(after_cut, "A你好");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), ctrl, false),
+    ));
+    assert_eq!(
+        app.get_scene().get_selected_text().as_deref(),
+        Some("A你好")
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, none, false),
+    ));
+    assert_eq!(app.get_scene().get_selected_text(), None);
+    assert!(app.get_scene().with_read(
+        |t: &SceneTree| t.get_focus().focused_node() == Some(input_id),
+        false
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, " hello world".to_string()));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Backspace, alt, false),
+    ));
+    let after_word_bs: String = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(input_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(s)) => s.get_value().clone(),
+            _ => String::new(),
+        },
+        String::new(),
+    );
+    assert_eq!(after_word_bs, "A你好 hello ");
+
+    let mut ml: InputNodeState = InputNodeState::text("abcde\n你好世界\n12").with_multiline(true);
+    ml.move_home(false, false);
+    ml.move_right(false, false, false);
+    ml.move_right(false, false, false);
+    assert_eq!(ml.caret_char_index(), 13);
+    ml.move_up(false);
+    assert_eq!(ml.caret_char_index(), 8);
+    ml.move_up(false);
+    assert_eq!(ml.caret_char_index(), 2);
+    ml.move_down(false);
+    assert_eq!(ml.caret_char_index(), 8);
+    ml.move_down(false);
+    assert_eq!(ml.caret_char_index(), 13);
+}
+
+#[test]
+fn input_text_caret_prefix_and_selection_rects_update_on_arrow_left() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 200).set_render(RenderConfig::software());
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(|| {
+        let tree_handle: SceneHandle = current_context().get_scene().clone();
+        let mut st: Style = Style::default();
+        st.get_mut_layout()
+            .set_width(Length::Px(320.0))
+            .set_height(Length::Px(36.0));
+        tree_handle.with_write(
+            |tree: &mut SceneTree| {
+                let id: NodeId = tree.create_input(InputNodeState::text("你好世界"), st);
+                let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(id));
+                id
+            },
+            NodeId::default(),
+        )
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let extract_caret_text: fn(&SceneHandle) -> String = |scene: &SceneHandle| -> String {
+        scene.with_read(
+            |tree: &SceneTree| {
+                let mut dl: DisplayList = DisplayList::default();
+                PaintPass::build(tree, Size::new(480.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
+                for cmd in dl.get_commands().iter() {
+                    if let DrawCommand::TextCaret { text, .. } = cmd {
+                        return text.clone();
+                    }
+                }
+                String::new()
+            },
+            String::new(),
+        )
+    };
+    assert_eq!(extract_caret_text(app.get_scene()), "你好世界");
+    let wid: WindowId = app.get_window_state().get_id();
+    let none: Modifiers = Modifiers::default();
+    let shift: Modifiers = Modifiers::new(true, false, false, false);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, none, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, none, false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(extract_caret_text(app.get_scene()), "你好");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, shift, false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(extract_caret_text(app.get_scene()), "你");
+    assert_eq!(app.get_scene().get_selected_text().as_deref(), Some("好"));
+}

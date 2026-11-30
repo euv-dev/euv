@@ -196,12 +196,25 @@ pub(crate) const WEB_EVENT_INPUT: &str = "input";
 /// DOM event name for IME composition start.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_COMPOSITION_START: &str = "compositionstart";
+/// DOM event name for IME composition update.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_COMPOSITION_UPDATE: &str = "compositionupdate";
 /// DOM event name for IME composition end.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_COMPOSITION_END: &str = "compositionend";
 /// DOM JS property name for an input element's string value.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_VALUE: &str = "value";
+/// DOM JS property name for `CompositionEvent.data` / `InputEvent.data`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_DATA: &str = "data";
+/// DOM JS property name for `InputEvent.isComposing`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_IS_COMPOSING: &str = "isComposing";
+/// DOM `KeyboardEvent.key` value emitted by browsers while an IME is processing a keystroke.
+pub(crate) const WEB_KEY_PROCESS: &str = "Process";
+/// Legacy DOM `KeyboardEvent.keyCode` value (`229`) emitted while an IME is processing a keystroke.
+pub(crate) const WEB_KEY_CODE_IME_PROCESS: u32 = 229;
 /// Native action subcommand showing the browser soft keyboard / IME proxy.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_IME_ACTION_SHOW: &str = "show";

@@ -1230,13 +1230,18 @@ impl GlyphAtlas {
             }
         }
         let min_needed_w: u32 = max_glyph_w.saturating_add(2).max(ATLAS_MIN_DIM);
+        let preferred_w: u32 = if glyph_count > 160 || total_row_w > ATLAS_DEFAULT_WIDTH * 8 {
+            (ATLAS_DEFAULT_WIDTH * 2).max(min_needed_w.next_power_of_two())
+        } else {
+            ATLAS_DEFAULT_WIDTH.max(min_needed_w.next_power_of_two())
+        };
         let atlas_w: u32 = if total_row_w <= ATLAS_DEFAULT_WIDTH {
             total_row_w
                 .max(ATLAS_MIN_DIM)
                 .next_power_of_two()
                 .min(ATLAS_DEFAULT_WIDTH)
         } else {
-            ATLAS_DEFAULT_WIDTH.max(min_needed_w.next_power_of_two())
+            preferred_w
         };
         let mut cursor_x: u32 = 1;
         let mut cursor_y: u32 = 1;

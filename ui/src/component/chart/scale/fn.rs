@@ -140,29 +140,42 @@ pub fn build_axis_scale(
     match axis.get_axis_type() {
         EuvChartAxisType::Category => {
             let all_cats: &[String] = axis.get_categories().as_slice();
-            let (start_i, end_i): (usize, usize) = if let Some(z) = zoom {
-                let len: usize = all_cats.len();
+            let len: usize = all_cats.len();
+            let (start_i, end_i, win_start, win_span): (usize, usize, f32, f32) = if let Some(z) =
+                zoom
+                && len > 0
+            {
+                let len_f: f32 = len as f32;
+                let sf: f32 = z.get_start_f().clamp(0.0, (len_f - 1.0).max(0.0));
+                let ef: f32 = z.get_end_f().clamp((sf + 1.0).min(len_f), len_f);
                 let s: usize = z.get_start_index().min(len);
                 let e: usize = z.get_end_index().clamp(s, len);
-                if s < e { (s, e) } else { (0, len) }
+                if s < e {
+                    (s, e, sf, (ef - sf).max(1.0))
+                } else {
+                    (0, len, 0.0, len_f)
+                }
             } else {
-                (0, all_cats.len())
+                (0, len, 0.0, len as f32)
             };
             let visible_cats: Vec<String> = all_cats[start_i..end_i].to_vec();
             let count: usize = visible_cats.len();
             let mut ticks: Vec<f32> = Vec::with_capacity(count);
-            for i in 0..count {
+            for i in start_i..end_i {
                 ticks.push(i as f32);
             }
-            let max_idx: f32 = if count > 0 { (count - 1) as f32 } else { 1.0 };
+            let max_idx: f32 = if end_i > 0 { (end_i - 1) as f32 } else { 1.0 };
             EuvChartAxisScale {
                 axis_type: EuvChartAxisType::Category,
-                min: 0.0,
+                min: start_i as f32,
                 max: max_idx,
                 inverse: axis.get_inverse(),
                 ticks,
                 labels: visible_cats.clone(),
                 categories: visible_cats,
+                window_start: win_start,
+                window_span: win_span,
+                category_base_index: start_i,
             }
         }
         EuvChartAxisType::Log => {
@@ -190,6 +203,9 @@ pub fn build_axis_scale(
                 ticks,
                 labels,
                 categories: Vec::new(),
+                window_start: 0.0,
+                window_span: 0.0,
+                category_base_index: 0,
             }
         }
         EuvChartAxisType::Value | EuvChartAxisType::Time => {
@@ -259,8 +275,108 @@ pub fn build_axis_scale(
                 ticks,
                 labels,
                 categories: Vec::new(),
+                window_start: 0.0,
+                window_span: 0.0,
+                category_base_index: 0,
             }
         }
+    }
+}
+
+/// Computes a continuously-padded numeric `Value` Y-axis scale with nice interior 1-2-5 ticks so panning zoomed charts never snaps vertically.
+///
+/// # Arguments
+///
+/// - `&EuvChartAxis` - Declarative numeric axis configuration.
+/// - `f32` - Smoothly interpolated visible data minimum.
+/// - `f32` - Smoothly interpolated visible data maximum.
+/// - `bool` - When `true`, anchors zero inside numeric bar/area ranges unless overridden.
+///
+/// # Returns
+///
+/// - `EuvChartAxisScale` - Smoothly bounded numeric axis scale with clean interior ticks.
+#[must_use]
+pub(crate) fn build_smooth_value_axis_scale(
+    axis: &EuvChartAxis,
+    data_min: f32,
+    data_max: f32,
+    anchor_zero: bool,
+) -> EuvChartAxisScale {
+    if axis.get_axis_type() != EuvChartAxisType::Value {
+        return build_axis_scale(axis, data_min, data_max, anchor_zero, None);
+    }
+    let split_count: usize = axis.get_split_number().clamp(2, 12);
+    let mut lo: f32 = if data_min.is_finite() { data_min } else { 0.0 };
+    let mut hi: f32 = if data_max.is_finite() {
+        data_max
+    } else {
+        100.0
+    };
+    if anchor_zero && axis.min_opt().is_none() && lo > 0.0 {
+        lo = 0.0;
+    }
+    if anchor_zero && axis.max_opt().is_none() && hi < 0.0 {
+        hi = 0.0;
+    }
+    if let Some(exp_min) = axis.min_opt() {
+        lo = exp_min;
+    }
+    if let Some(exp_max) = axis.max_opt() {
+        hi = exp_max;
+    }
+    if (hi - lo).abs() < 1e-5 {
+        let pad: f32 = if hi.abs() > 1.0 { hi.abs() * 0.2 } else { 1.0 };
+        lo -= pad;
+        hi += pad;
+    }
+    let raw_span: f32 = (hi - lo).max(1e-5);
+    let pad: f32 = raw_span * 0.06;
+    let smooth_min: f32 = if axis.min_opt().is_some() || (anchor_zero && lo == 0.0) {
+        lo
+    } else {
+        lo - pad
+    };
+    let smooth_max: f32 = if axis.max_opt().is_some() || (anchor_zero && hi == 0.0) {
+        hi
+    } else {
+        hi + pad
+    };
+    let span: f32 = (smooth_max - smooth_min).max(1e-5);
+    let step: f32 = compute_nice_step(span, split_count);
+    let first_k: i64 = (smooth_min / step).ceil() as i64;
+    let last_k: i64 = (smooth_max / step).floor() as i64;
+    let mut ticks: Vec<f32> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+    let mut k: i64 = first_k;
+    while k <= last_k && ticks.len() < 16 {
+        let tv: f32 = (k as f32) * step;
+        if tv >= smooth_min - step * 1e-4 && tv <= smooth_max + step * 1e-4 {
+            ticks.push(tv);
+            labels.push(format_chart_number(tv, axis.get_unit_suffix().as_str()));
+        }
+        k += 1;
+    }
+    if ticks.len() < 2 {
+        ticks.clear();
+        labels.clear();
+        let fallback_steps: usize = split_count.clamp(2, 6);
+        for i in 0..=fallback_steps {
+            let tv: f32 = smooth_min + (i as f32) * (span / (fallback_steps as f32));
+            ticks.push(tv);
+            labels.push(format_chart_number(tv, axis.get_unit_suffix().as_str()));
+        }
+    }
+    EuvChartAxisScale {
+        axis_type: EuvChartAxisType::Value,
+        min: smooth_min,
+        max: smooth_max,
+        inverse: axis.get_inverse(),
+        ticks,
+        labels,
+        categories: Vec::new(),
+        window_start: 0.0,
+        window_span: 0.0,
+        category_base_index: 0,
     }
 }
 
@@ -274,7 +390,7 @@ pub fn build_axis_scale(
 ///
 /// # Returns
 ///
-/// - `EuvChartZoomSlice` - Clamped index slice window.
+/// - `EuvChartZoomSlice` - Clamped continuous and discrete slice window.
 #[must_use]
 pub fn compute_zoom_slice(total_len: usize, start_pct: f32, end_pct: f32) -> EuvChartZoomSlice {
     let lo_pct: f32 = start_pct.clamp(0.0, 99.0);
@@ -285,17 +401,24 @@ pub fn compute_zoom_slice(total_len: usize, start_pct: f32, end_pct: f32) -> Euv
             end_pct: hi_pct,
             start_index: 0,
             end_index: 0,
+            start_f: 0.0,
+            end_f: 0.0,
         };
     }
-    let start_idx: usize =
-        (((total_len as f32) * lo_pct * 0.01).floor() as usize).min(total_len.saturating_sub(1));
-    let raw_end: usize = (((total_len as f32) * hi_pct * 0.01).ceil() as usize).min(total_len);
+    let total_f: f32 = total_len as f32;
+    let raw_start_f: f32 = (total_f * lo_pct * 0.01).clamp(0.0, (total_f - 1.0).max(0.0));
+    let raw_end_f: f32 =
+        (total_f * hi_pct * 0.01).clamp(raw_start_f + 1.0_f32.min(total_f), total_f);
+    let start_idx: usize = (raw_start_f.floor() as usize).min(total_len.saturating_sub(1));
+    let raw_end: usize = (raw_end_f.ceil() as usize).min(total_len);
     let end_idx: usize = raw_end.max((start_idx + 1).min(total_len));
     EuvChartZoomSlice {
         start_pct: lo_pct,
         end_pct: hi_pct,
         start_index: start_idx,
         end_index: end_idx,
+        start_f: raw_start_f,
+        end_f: raw_end_f,
     }
 }
 

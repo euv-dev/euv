@@ -26,12 +26,12 @@ pub(crate) use parser::{
 };
 
 #[cfg(target_arch = "wasm32")]
-use std::cell::{RefCell, RefMut};
+use std::cell::RefMut;
 #[cfg(test)]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{
     borrow::Cow,
-    cell::Cell,
+    cell::{Cell, Ref, RefCell},
     cmp::{Ordering, Reverse},
     collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap},
     f32::consts::{FRAC_PI_2, PI, TAU},

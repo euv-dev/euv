@@ -18,15 +18,19 @@ pub struct ImageBuffer {
 }
 
 /// Interactive text input state stored on `NodeKind::Input`.
-#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
 pub struct InputNodeState {
     /// Current UTF-8 value entered by the user.
+    #[set(skip)]
     pub(crate) value: String,
     /// Placeholder text displayed when `value` is empty.
     pub(crate) placeholder: String,
     /// Byte offset of the caret inside `value`.
     #[get(type(copy))]
     pub(crate) caret: usize,
+    /// Optional byte offset of the selection anchor inside `value` (`None` when collapsed).
+    #[get(type(copy))]
+    pub(crate) selection_anchor: Option<usize>,
     /// Whether characters should be masked as a password field.
     #[get(type(copy))]
     pub(crate) password: bool,

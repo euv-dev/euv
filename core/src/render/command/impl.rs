@@ -2869,11 +2869,35 @@ impl PaintPass {
                         };
                     let show_caret: bool = is_focused && tree.get_caret_visible();
                     let caret_text: String = if show_caret && !is_empty_value {
-                        display_list.alloc_text(rendered_text.as_str())
+                        let caret_prefix: &str =
+                            input_state.caret_prefix_for_display(rendered_text.as_str());
+                        display_list.alloc_text(caret_prefix)
                     } else {
                         String::new()
                     };
                     display_list.push(DrawCommand::PushClip(shifted_content));
+                    if is_focused
+                        && !is_empty_value
+                        && let Some(sel_range) = input_state.selection_char_range()
+                    {
+                        let sel_color: Color = tree
+                            .effective_selection_color(node_id)
+                            .multiply_alpha(opacity);
+                        let sel_rects: Vec<Rect> = compute_text_selection_rects(
+                            rendered_text.as_str(),
+                            text_style,
+                            text_rect,
+                            sel_range,
+                        );
+                        for sel_rect in sel_rects.into_iter() {
+                            display_list.push(DrawCommand::FillRoundedRect {
+                                rect: sel_rect,
+                                color: sel_color,
+                                radius: CornerRadius::all(2.0),
+                                border: Border::default(),
+                            });
+                        }
+                    }
                     display_list.push(DrawCommand::TextRun {
                         rect: run_rect,
                         text: rendered_text,

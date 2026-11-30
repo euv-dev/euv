@@ -89,7 +89,9 @@ fn cli_web_bundler_emits_zero_js_files_and_valid_html_wasm_bundle() {
     assert!(index_path.exists());
     let html: String = fs::read_to_string(&index_path).unwrap();
     assert!(html.contains("<title>Zero &lt;JS&gt; App</title>"));
-    assert!(html.contains("https://devhub.vip/pages/docs/img/euv.png"));
+    assert!(html.contains("<link rel=\"icon\" type=\"image/png\" href=\"data:image/png;base64,"));
+    assert!(html.contains("<img src=\"data:image/png;base64,"));
+    assert!(!html.contains("<svg"));
     assert!(html.contains("__wbg_init({ module_or_path: './app_bg.wasm' })"));
     assert!(html.contains("id=\"euv-wasm-loader\""));
     assert!(html.contains("prefers-color-scheme:light"));

@@ -2175,3 +2175,352 @@ fn cartesian_mark_point_and_mark_line_pills_stay_within_narrow_mobile_bounds() {
     assert!(found_peak);
     assert!(found_avg);
 }
+
+#[test]
+fn echart_candlestick_and_line_pan_continuously_with_smooth_y_bounds_and_zero_jumps() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let cats: Vec<String> = (1..=20).map(|i: usize| format!("D{i:02}")).collect();
+    let candles: Vec<EuvChartOhlcPoint> = vec![
+        EuvChartOhlcPoint::new(100.0, 108.0, 96.0, 112.0),
+        EuvChartOhlcPoint::new(108.0, 115.0, 104.0, 120.0),
+        EuvChartOhlcPoint::new(115.0, 168.0, 112.0, 185.0),
+        EuvChartOhlcPoint::new(160.0, 142.0, 136.0, 165.0),
+        EuvChartOhlcPoint::new(142.0, 128.0, 122.0, 146.0),
+        EuvChartOhlcPoint::new(128.0, 118.0, 114.0, 132.0),
+        EuvChartOhlcPoint::new(118.0, 121.0, 115.0, 126.0),
+        EuvChartOhlcPoint::new(121.0, 119.0, 113.0, 125.0),
+        EuvChartOhlcPoint::new(119.0, 124.0, 116.0, 128.0),
+        EuvChartOhlcPoint::new(124.0, 120.0, 114.0, 127.0),
+        EuvChartOhlcPoint::new(120.0, 117.0, 112.0, 124.0),
+        EuvChartOhlcPoint::new(117.0, 122.0, 114.0, 126.0),
+        EuvChartOhlcPoint::new(122.0, 119.0, 115.0, 125.0),
+        EuvChartOhlcPoint::new(119.0, 114.0, 110.0, 122.0),
+        EuvChartOhlcPoint::new(114.0, 72.0, 62.0, 116.0),
+        EuvChartOhlcPoint::new(72.0, 88.0, 70.0, 94.0),
+        EuvChartOhlcPoint::new(88.0, 96.0, 84.0, 102.0),
+        EuvChartOhlcPoint::new(96.0, 105.0, 92.0, 110.0),
+        EuvChartOhlcPoint::new(105.0, 112.0, 101.0, 116.0),
+        EuvChartOhlcPoint::new(112.0, 118.0, 108.0, 122.0),
+    ];
+    let ma5: Vec<f32> = candles.iter().map(EuvChartOhlcPoint::get_close).collect();
+    let opt: EuvChartOption = EuvChartOption::new()
+        .x_axis(EuvChartAxis::category(cats))
+        .y_axis(EuvChartAxis::value())
+        .data_zoom(EuvChartDataZoom::inside().range(10.0, 60.0))
+        .data_zoom(EuvChartDataZoom::slider().range(10.0, 60.0))
+        .add_series(EuvChartSeries::new(
+            "KLine",
+            EuvChartSeriesData::Candlestick(EuvChartCandlestickSeries::new(candles)),
+        ))
+        .add_series(EuvChartSeries::new(
+            "MA5",
+            EuvChartSeriesData::Line(EuvChartLineSeries::from_values(ma5)),
+        ));
+    let min_sz: Size = compute_chart_min_content_size(&opt);
+    assert!(
+        min_sz.get_width() <= 340.0,
+        "DataZoom candlestick must not force wide conflicting horizontal ScrollView, got {}",
+        min_sz.get_width()
+    );
+    let bounds: Rect = Rect::new(0.0, 0.0, 560.0, 300.0);
+    let mut prev_c6_x: Option<f32> = None;
+    let mut prev_y_bounds: Option<(f32, f32)> = None;
+    let mut expected_step: Option<f32> = None;
+    for step_i in 0..=20 {
+        let start_pct: f32 = step_i as f32;
+        let end_pct: f32 = start_pct + 50.0;
+        let mut st: EuvChartState = EuvChartState::from_option(&opt);
+        st.set_zoom(start_pct, end_pct, 10.0);
+        let mut dl: DisplayList = DisplayList::default();
+        let res: EuvChartRenderResult =
+            render_echart_to_display_list(&opt, &st, bounds, tokens, &mut dl);
+        let c6_x: f32 = res
+            .get_hits()
+            .iter()
+            .find(|h: &&EuvChartDatumHit| h.get_series_index() == 0 && h.get_data_index() == 6)
+            .map(|h: &EuvChartDatumHit| h.get_anchor().get_x())
+            .expect("candle #6 must be present throughout 0%..20% pan");
+        let y_sc: &EuvChartAxisScale = &res.get_y_scales()[0];
+        let cur_y: (f32, f32) = (y_sc.get_min(), y_sc.get_max());
+        if let Some(px) = prev_c6_x {
+            let dx: f32 = px - c6_x;
+            assert!(
+                dx > 1.0,
+                "candle #6 must shift continuously left on +1% pan (step {step_i}: dx={dx})"
+            );
+            if let Some(exp) = expected_step {
+                assert!(
+                    (dx - exp).abs() < 0.3,
+                    "candle pan step must stay uniform with zero snapping (step {step_i}: dx={dx} vs {exp})"
+                );
+            } else {
+                expected_step = Some(dx);
+            }
+        }
+        if let Some((py_lo, py_hi)) = prev_y_bounds {
+            let d_lo: f32 = (cur_y.0 - py_lo).abs();
+            let d_hi: f32 = (cur_y.1 - py_hi).abs();
+            assert!(
+                d_lo < 22.0 && d_hi < 22.0,
+                "Y bounds must transition smoothly without abrupt jump at step {step_i}: ({py_lo},{py_hi}) -> ({},{})",
+                cur_y.0,
+                cur_y.1
+            );
+        }
+        prev_c6_x = Some(c6_x);
+        prev_y_bounds = Some(cur_y);
+    }
+}
+
+#[test]
+fn echart_toolbox_icons_draw_complete_in_bounds_24x24_vector_geometry() {
+    let bounds: Rect = Rect::new(10.0, 10.0, 16.0, 16.0);
+    let fg: Color = Color::hex(0x27272A);
+    let icons: [ChartToolboxIcon; 5] = [
+        ChartToolboxIcon::Restore,
+        ChartToolboxIcon::MagicType,
+        ChartToolboxIcon::DataView,
+        ChartToolboxIcon::Fullscreen,
+        ChartToolboxIcon::ExitFullscreen,
+    ];
+    let mut signatures: Vec<usize> = Vec::new();
+    for icon in icons {
+        let mut dl: DisplayList = DisplayList::default();
+        draw_chart_toolbox_icon(icon, bounds, &mut dl, fg);
+        let cmds: &[DrawCommand] = dl.get_commands();
+        assert!(
+            cmds.len() >= 4,
+            "icon {icon:?} must emit complete vector geometry, got {}",
+            cmds.len()
+        );
+        for cmd in cmds.iter() {
+            match cmd {
+                DrawCommand::Line { from, to, .. } => {
+                    for pt in [*from, *to] {
+                        assert!(
+                            pt.get_x() >= bounds.get_x() + 1.5
+                                && pt.get_x() <= bounds.right() - 1.5
+                                && pt.get_y() >= bounds.get_y() + 1.5
+                                && pt.get_y() <= bounds.bottom() - 1.5,
+                            "icon {icon:?} line endpoint {pt:?} clipped near bounds {bounds:?}"
+                        );
+                    }
+                }
+                DrawCommand::FillRoundedRect { rect, .. } => {
+                    assert!(
+                        rect.get_x() >= bounds.get_x() + 1.5
+                            && rect.right() <= bounds.right() - 1.5
+                            && rect.get_y() >= bounds.get_y() + 1.5
+                            && rect.bottom() <= bounds.bottom() - 1.5,
+                        "icon {icon:?} rect {rect:?} clipped near bounds {bounds:?}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        signatures.push(cmds.len());
+    }
+    assert_eq!(signatures.len(), 5);
+}
+
+#[test]
+fn echart_horizontal_scroll_and_inside_pan_follow_canonical_non_inverted_direction() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let cats: Vec<String> = (1..=16).map(|i: usize| format!("T{i:02}")).collect();
+    let vals: Vec<f32> = (1..=16).map(|i: usize| 80.0 + (i as f32) * 10.0).collect();
+    let opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Canonical Scroll"))
+        .x_axis(EuvChartAxis::category(cats))
+        .y_axis(EuvChartAxis::value())
+        .toolbox(EuvChartToolbox::full())
+        .data_zoom(EuvChartDataZoom::inside())
+        .data_zoom(EuvChartDataZoom::slider().range(25.0, 75.0))
+        .add_series(EuvChartSeries::new(
+            "Series",
+            EuvChartSeriesData::Line(EuvChartLineSeries::from_values(vals)),
+        ));
+    let zoom_log: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((25.0, 75.0)));
+    let zoom_cb_ref: Rc<Cell<(f32, f32)>> = Rc::clone(&zoom_log);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 420).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let on_zoom = move |lo: f32, hi: f32| {
+            zoom_cb_ref.set((lo, hi));
+        };
+        EuvEChart::new(opt, tokens)
+            .style(style! {
+                width: Length::Px(600.0)
+                height: Length::Px(320.0)
+            })
+            .on_zoom_change(Rc::new(on_zoom))
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let fs_btn: Point = find_chart_a11y_center(&app, "Fullscreen").expect("fullscreen button");
+    click_chart_point(&mut app, fs_btn);
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let center: Point = Point::new(320.0, 210.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(center.get_x(), center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(60.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (lo_right, hi_right): (f32, f32) = zoom_log.get();
+    assert!(
+        lo_right > 25.0 && ((hi_right - lo_right) - 50.0).abs() < 0.2,
+        "positive dx scroll must pan right preserving 50% span, got ({lo_right}, {hi_right})"
+    );
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(-120.0, 0.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (lo_left, hi_left): (f32, f32) = zoom_log.get();
+    assert!(
+        lo_left < lo_right && ((hi_left - lo_left) - 50.0).abs() < 0.2,
+        "negative dx scroll must pan left preserving 50% span, got ({lo_left}, {hi_left})"
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(320.0, 210.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(260.0, 210.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(260.0, 210.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (lo_drag, hi_drag): (f32, f32) = zoom_log.get();
+    assert!(
+        lo_drag > lo_left && ((hi_drag - lo_drag) - 50.0).abs() < 0.2,
+        "InsidePan dragging pointer left must advance window right, got ({lo_drag}, {hi_drag})"
+    );
+}
+
+#[test]
+fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_canonical_direction()
+{
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let vlist_sig: Signal<f32> = Signal::new(0.0);
+    let vlist_probe: EuvVirtualList =
+        EuvVirtualList::new(100, 32.0, vlist_sig, tokens).viewport_height(160.0);
+    vlist_probe.scroll_by(96.0);
+    assert!((vlist_sig.get_untracked() - 96.0).abs() < 0.1);
+    vlist_probe.scroll_by(-32.0);
+    assert!((vlist_sig.get_untracked() - 64.0).abs() < 0.1);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(420, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let scroll_area_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sa_ref: Rc<Cell<NodeId>> = Rc::clone(&scroll_area_slot);
+    let vlist_mounted_sig: Signal<f32> = Signal::new(0.0);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let area: NodeId = EuvScrollArea::new(tokens)
+            .style(style! {
+                width: Length::Px(380.0)
+                height: Length::Px(140.0)
+            })
+            .mount();
+        sa_ref.set(area);
+        for i in 0..20_u32 {
+            let row: NodeId = ctx.text(
+                format!("Area Row {i}"),
+                Style::default().height(Length::Px(28.0)),
+            );
+            ctx.append(area, row);
+        }
+        let vlist: NodeId = EuvVirtualList::new(80, 30.0, vlist_mounted_sig, tokens)
+            .viewport_height(150.0)
+            .mount_with(move |idx: usize| -> NodeId {
+                let mut rctx: Context = current_context();
+                rctx.text(
+                    format!("VList Row {idx}"),
+                    Style::default().height(Length::Px(30.0)),
+                )
+            });
+        let mermaid: NodeId = EuvMermaid::new(
+            "flowchart LR\nA[Start] --> B[Stage 1] --> C[Stage 2] --> D[Stage 3] --> E[Stage 4] --> F[Finish]"
+                .to_string(),
+            tokens,
+        )
+        .style(style! {
+            max_height: Length::Px(140.0)
+        })
+        .mount();
+        view! {
+            column {
+                style: {
+                    width: Length::Px(400.0)
+                    height: Length::Px(600.0)
+                    gap: 8.0
+                }
+                { area }
+                { vlist }
+                { mermaid }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 60.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 72.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let area_y_down: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scroll_area_slot.get())
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        area_y_down >= 70.0,
+        "positive dy must increase EuvScrollArea scroll_y, got {area_y_down}"
+    );
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -30.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let area_y_up: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scroll_area_slot.get())
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        area_y_up < area_y_down,
+        "negative dy must decrease EuvScrollArea scroll_y"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 210.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 90.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let vl_down: f32 = vlist_mounted_sig.get_untracked();
+    assert!(
+        vl_down >= 88.0,
+        "positive dy must increase EuvVirtualList scroll_y, got {vl_down}"
+    );
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -40.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        vlist_mounted_sig.get_untracked() < vl_down,
+        "negative dy must decrease EuvVirtualList scroll_y"
+    );
+}

@@ -21,7 +21,16 @@ impl DocsViewerState {
         search_query: Signal<String>,
         tokens: ThemeTokens,
     ) -> Self {
-        let initial_path: String = active_route.get_untracked();
+        let initial_raw: String = active_route.get_untracked();
+        let initial_path: String = site
+            .resolve_readable_route(&initial_raw)
+            .unwrap_or(initial_raw);
+        let _: bool = active_route.set_if_changed(initial_path.clone());
+        let initial_toc_slug: String = site
+            .find_by_route(&initial_path)
+            .and_then(|p: &DocPage| p.get_toc().first())
+            .map(|it: &DocTocItem| it.get_slug().clone())
+            .unwrap_or_default();
         let router: EuvRouter =
             EuvRouter::new(&initial_path).with_default_retention(PageRetention::Freeze);
         let theme: UiThemeState = UiThemeState::new(tokens.get_scheme(), tokens.get_mode());
@@ -32,7 +41,7 @@ impl DocsViewerState {
             router,
             active_route,
             search_query,
-            active_toc_slug: Signal::new(String::new()),
+            active_toc_slug: Signal::new(initial_toc_slug),
             cmd_open: Signal::new(false),
             cmd_query: Signal::new(String::new()),
             catalog_drawer_open: Signal::new(false),
@@ -40,8 +49,13 @@ impl DocsViewerState {
             scheme_menu_open: Signal::new(false),
             last_locale_href: Signal::new(String::new()),
             last_opened_url: Signal::new(String::new()),
-            unlocked_passwords: Signal::new(Vec::new()),
+            unlocked_passwords: Signal::new(load_persisted_unlocked_passwords()),
             scroll_tick: Signal::new(0),
+            pending_anchor_scroll: Signal::new(None),
+            catalog_row_nodes: Rc::new(RefCell::new(HashMap::new())),
+            sidebar_root: Rc::new(Cell::new(NodeId::default())),
+            outlet_root: Rc::new(Cell::new(NodeId::default())),
+            pending_post_layout_sync: Rc::new(Cell::new(true)),
             catalog_tree,
             catalog_items: Signal::new(Vec::new()),
             catalog_loading: Signal::new(false),
@@ -171,6 +185,8 @@ impl DocsViewerState {
                     list.push(target);
                 }
             });
+        let snapshot: Vec<String> = self.get_unlocked_passwords().get_untracked();
+        persist_unlocked_passwords(&snapshot);
         true
     }
 
@@ -347,5 +363,15 @@ impl DocsViewerState {
             EuvNavItem::new(DOCS_BNAV_CATALOG_ROUTE.to_string(), catalog_lbl.to_string())
                 .section(DOCS_BNAV_ICON_CATALOG),
         ]
+    }
+
+    /// Synchronizes post-layout scroll alignment for the active left-sidebar catalog item, pending heading anchors, and right-hand sticky TOC / ScrollSpy state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&SceneHandle` - Active scene graph handle whose layout bounds are already computed.
+    pub fn sync_post_layout_positions(&self, scene: &SceneHandle) {
+        sync_docs_post_layout_positions(self, scene);
     }
 }

@@ -160,6 +160,11 @@ fn web_keyboard_modifier_text_input_gating_respects_ctrl_meta_and_ime() {
     assert!(!web_should_dispatch_text_input(false, meta, "v"));
     assert!(!web_should_dispatch_text_input(true, none, "a"));
     assert!(!web_should_dispatch_text_input(false, none, "Enter"));
+    assert!(web_is_ime_composition_key(true, "n", 78));
+    assert!(web_is_ime_composition_key(false, "Process", 229));
+    assert!(web_is_ime_composition_key(false, "a", 229));
+    assert!(!web_is_ime_composition_key(false, "a", 65));
+    assert!(!web_is_ime_composition_key(false, "ArrowLeft", 37));
 }
 
 #[test]

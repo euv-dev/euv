@@ -518,6 +518,7 @@ fragment float4 euv_blur_upsample(
 /// OpenGL ES 3.0 / WebGL 2 instanced 64-byte `GpuPrimitiveInstance` vertex shader paired with `GLSL_ES3_UI_FRAGMENT_SHADER`.
 pub const GLSL_ES3_UI_VERTEX_SHADER: &str = r#"#version 300 es
 precision highp float;
+precision highp int;
 uniform vec2 u_viewport;
 uniform vec2 u_scroll_offset;
 layout(location = 0) in vec2 a_corner;
@@ -576,6 +577,8 @@ void main() {
 /// OpenGL ES 3.0 / WebGL 2 fragment uber-shader matching all 8 `PrimKind` variants, exact clipping, and linear-light compositing.
 pub const GLSL_ES3_UI_FRAGMENT_SHADER: &str = r#"#version 300 es
 precision highp float;
+precision highp int;
+precision highp sampler2D;
 uniform sampler2D u_glyph_r8;
 uniform sampler2D u_glyph_rgba8;
 uniform sampler2D u_image_tex;
@@ -733,6 +736,8 @@ void main() {
 /// OpenGL ES 3.0 / WebGL 2 Dual-Kawase / separable Gaussian `BackdropBlur` fragment shader.
 pub const GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER: &str = r#"#version 300 es
 precision highp float;
+precision highp int;
+precision highp sampler2D;
 uniform sampler2D u_blur_tex;
 uniform vec2 u_texel_size;
 uniform float u_blur_offset;

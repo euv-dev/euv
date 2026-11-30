@@ -730,6 +730,32 @@ impl DocCatalogNode {
         let _: &mut Self = self.set_first_child_route(first_descendant);
     }
 
+    /// Finds a catalog node matching canonical route or relative directory key inside this subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Catalog node reference.
+    /// - `&str` - Canonical route (for example `"/essay"` or `"/euv/core/app"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Self>` - Matching catalog node if found.
+    #[must_use]
+    pub fn find_by_route_or_key(&self, route: &str) -> Option<&Self> {
+        let trimmed: &str = route.trim_matches('/');
+        if self.try_get_route().as_deref() == Some(route)
+            || (!trimmed.is_empty() && self.get_key().trim_matches('/') == trimmed)
+        {
+            return Some(self);
+        }
+        for child in self.get_children().iter() {
+            if let Some(found) = child.find_by_route_or_key(route) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     /// Appends every readable page route inside this subtree in canonical depth-first catalog order.
     ///
     /// # Arguments
@@ -1016,6 +1042,47 @@ impl DocSite {
         }
         virtual_root.finalize_recursive();
         virtual_root.children
+    }
+
+    /// Resolves any candidate route or folder path (including empty-README, `index: false`, or README-less folders) to a readable document route.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    /// - `&str` - Candidate canonical route (for example `"/essay"`, `"/euv/core"`, `"/euv/ui/component/button"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Resolved readable document route when found in the site or catalog tree.
+    #[must_use]
+    pub fn resolve_readable_route(&self, route: &str) -> Option<String> {
+        let normalized: String = {
+            let t: &str = route.trim().trim_end_matches('/');
+            if t.is_empty() {
+                "/".to_string()
+            } else if t.starts_with('/') {
+                t.to_string()
+            } else {
+                format!("/{t}")
+            }
+        };
+        let tree: Vec<DocCatalogNode> = self.catalog_tree();
+        for root in tree.iter() {
+            if let Some(node) = root.find_by_route_or_key(&normalized) {
+                if !node.get_is_dir() || (node.get_has_own_content() && !node.get_index_disabled())
+                {
+                    if let Some(r) = node.try_get_route().as_deref() {
+                        return Some(r.to_string());
+                    }
+                } else if let Some(first) = node.try_get_first_child_route().as_deref() {
+                    return Some(first.to_string());
+                } else if let Some(r) = node.try_get_route().as_deref() {
+                    return Some(r.to_string());
+                }
+            }
+        }
+        self.find_by_route(&normalized)
+            .map(|p: &DocPage| p.get_route().clone())
     }
 
     /// Returns all visible readable routes in canonical depth-first directory catalog order.
