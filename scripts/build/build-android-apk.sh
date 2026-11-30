@@ -98,7 +98,7 @@ cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 
 [package]
 name = "euv-android-host"
-version = "0.48.2"
+version = "0.48.3"
 edition = "2024"
 
 [lib]
@@ -3476,11 +3476,57 @@ public final class EuvActivity extends Activity {
         }
     }
 
+    private void applyHotUpdateIntentExtras(Intent intent) {
+        if (intent == null) return;
+        try {
+            android.content.SharedPreferences prefs =
+                getSharedPreferences("euv_hot_update_prefs", Context.MODE_PRIVATE);
+            String updateUrl = intent.getStringExtra("euv_update_url");
+            String proxyUrl = intent.getStringExtra("euv_proxy_url");
+            android.content.SharedPreferences.Editor ed = prefs.edit();
+            boolean changed = false;
+            if (updateUrl != null && !updateUrl.trim().isEmpty()) {
+                ed.putString("euv_update_url", updateUrl.trim());
+                android.system.Os.setenv("EUV_UPDATE_URL", updateUrl.trim(), true);
+                changed = true;
+            } else {
+                String savedUpdate = prefs.getString("euv_update_url", "");
+                if (savedUpdate != null && !savedUpdate.isEmpty()) {
+                    android.system.Os.setenv("EUV_UPDATE_URL", savedUpdate, true);
+                }
+            }
+            if (proxyUrl != null) {
+                String trimmedProxy = proxyUrl.trim();
+                ed.putString("euv_proxy_url", trimmedProxy);
+                if (!trimmedProxy.isEmpty()) {
+                    android.system.Os.setenv("EUV_PROXY_URL", trimmedProxy, true);
+                } else {
+                    android.system.Os.unsetenv("EUV_PROXY_URL");
+                }
+                changed = true;
+            } else {
+                String savedProxy = prefs.getString("euv_proxy_url", "");
+                if (savedProxy != null && !savedProxy.isEmpty()) {
+                    android.system.Os.setenv("EUV_PROXY_URL", savedProxy, true);
+                }
+            }
+            if (changed) {
+                ed.apply();
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void forwardIntentDeepLink(Intent intent) {
         if (intent == null || canvasView == null) return;
+        applyHotUpdateIntentExtras(intent);
         String uri = intent.getDataString();
         if (uri != null && !uri.isEmpty()) {
             canvasView.dispatchDeepLink(uri);
+        } else {
+            String updateUrl = intent.getStringExtra("euv_update_url");
+            if (updateUrl != null && !updateUrl.trim().isEmpty()) {
+                canvasView.dispatchDeepLink("euv://dynamic");
+            }
         }
     }
 
@@ -3591,6 +3637,7 @@ public final class EuvActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyHotUpdateIntentExtras(getIntent());
         activityDestroyed = false;
         sessionGen = EuvNativeBridge.registerHostActivity(this);
         Window win = getWindow();
@@ -4885,7 +4932,7 @@ cat > "${BUILD_DIR}/AndroidManifest.xml" <<EOF
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vip.ltpp.euv.showcase"
     android:versionCode="10"
-    android:versionName="0.48.2">
+    android:versionName="0.48.3">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
 ${WEAROS_FEATURE_XML}
     <uses-permission android:name="android.permission.VIBRATE" />

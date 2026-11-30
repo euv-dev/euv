@@ -32,6 +32,8 @@ pub const DOCS_BNAV_CATALOG_JA: &str = "目次";
 pub const DOCS_BNAV_CATALOG_KO: &str = "목차";
 /// Browser `localStorage` key persisting unlocked password-protected documentation secrets across reloads.
 pub const DOCS_UNLOCKED_STORAGE_KEY: &str = "euv_docs_unlocked_v1";
+/// Browser `sessionStorage` key persisting the active documentation page scroll offset and TOC heading slug across refreshes.
+pub const DOCS_SCROLL_STORAGE_KEY: &str = "euv_docs_scroll_v1";
 
 pub(crate) const CMD_MODAL_TITLE: &str = "Quick Search";
 pub(crate) const CMD_PLACEHOLDER: &str = "Jump to a documentation page...";
@@ -53,6 +55,7 @@ pub(crate) const DOCS_DROPDOWN_Z_INDEX: i32 = Z_INDEX_DRAWER + 50;
 pub(crate) const DOCS_LOCALE_OVERLAY_NAME: &str = "DocsLocaleDropdown";
 pub(crate) const DOCS_SCHEME_OVERLAY_NAME: &str = "DocsSchemeDropdown";
 pub(crate) const DOCS_DEFAULT_FOOTER: &str = "MIT Licensed | Built with euv + euv-ui";
+pub(crate) const DOCS_HTML_FILE_SUFFIX: &str = ".html";
 pub(crate) const DOCS_DEFAULT_REPO_URL: &str = "https://github.com/euv-dev/euv";
 pub(crate) const DOCS_SEARCH_BTN_EN: &str = "Search";
 pub(crate) const DOCS_SEARCH_BTN_ZH: &str = "搜索";

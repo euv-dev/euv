@@ -143,12 +143,18 @@ pub(crate) fn hit_test_text_char(text: &str, style: TextStyle, rect: Rect, point
         return start_char;
     }
     let mut pen_x: f32 = origin_x;
+    let letter_spacing: f32 = style.get_letter_spacing();
     for (col_idx, ch) in line_str.chars().enumerate() {
         let adv: f32 = measure_char_advance(ch, style).max(1.0);
-        if point.get_x() < pen_x + adv * 0.5 {
+        let step: f32 = if col_idx > 0 {
+            adv + letter_spacing
+        } else {
+            adv
+        };
+        if point.get_x() < pen_x + step * 0.5 {
             return start_char.saturating_add(col_idx).min(total_chars);
         }
-        pen_x += adv;
+        pen_x += step;
     }
     end_char.min(total_chars)
 }
@@ -183,13 +189,18 @@ pub(crate) fn compute_text_selection_rects(
         return Vec::new();
     }
     let line_h: f32 = layout.get_line_height_px().max(1.0);
+    let letter_spacing: f32 = style.get_letter_spacing();
+    let is_single_line: bool = lines.len() == 1;
+    let is_left_aligned: bool = style.get_align() == TextAlign::Left;
     let ranges: Vec<(usize, usize, f32)> = map_text_lines_to_char_ranges(text, &layout);
     let mut out: Vec<Rect> = Vec::new();
     for (line_idx, &(line_start, line_end, line_w)) in ranges.iter().enumerate() {
         let ov_start: usize = sel_start.max(line_start);
         let ov_end: usize = sel_end.min(line_end);
         let origin_x: f32 = line_aligned_origin_x(rect, line_w, style.get_align());
-        let line_y: f32 = rect.get_y() + (line_idx as f32) * line_h;
+        let line_y0: f32 = rect.get_y() + (line_idx as f32) * line_h;
+        let line_y1: f32 = rect.get_y() + ((line_idx + 1) as f32) * line_h;
+        let rect_h: f32 = (line_y1 - line_y0).max(1.0);
         if ov_start < ov_end {
             let rel_start: usize = ov_start.saturating_sub(line_start);
             let rel_end: usize = ov_end.saturating_sub(line_start);
@@ -197,20 +208,35 @@ pub(crate) fn compute_text_selection_rects(
             let mut x1: f32 = origin_x;
             for (col_idx, ch) in lines[line_idx].get_text().chars().enumerate() {
                 let adv: f32 = measure_char_advance(ch, style).max(1.0);
+                let step: f32 = if col_idx > 0 {
+                    adv + letter_spacing
+                } else {
+                    adv
+                };
                 if col_idx < rel_start {
-                    x0 += adv;
+                    x0 += step;
                 }
                 if col_idx < rel_end {
-                    x1 += adv;
+                    x1 += step;
                 } else {
                     break;
                 }
             }
+            if is_single_line && is_left_aligned && ov_start == line_start {
+                x0 = rect.get_x();
+            }
+            if ov_end == line_end {
+                let line_right: f32 = origin_x + line_w;
+                x1 = x1.max(line_right);
+                if is_single_line && is_left_aligned {
+                    x1 = x1.max(rect.right());
+                }
+            }
             let width: f32 = (x1 - x0).max(2.0);
-            out.push(Rect::new(x0, line_y, width, line_h));
+            out.push(Rect::new(x0, line_y0, width, rect_h));
         } else if line_start == line_end && sel_start <= line_start && sel_end > line_end {
             let empty_w: f32 = (style.get_font_size() * 0.35).max(4.0);
-            out.push(Rect::new(origin_x, line_y, empty_w, line_h));
+            out.push(Rect::new(origin_x, line_y0, empty_w, rect_h));
         }
     }
     out

@@ -367,7 +367,10 @@ fn docs_topbar_locale_dropdown_palette_dropdown_brand_home_and_no_sidebar_search
     let en_pt: Point = find_visible_a11y_point(&app, "English").expect("English locale menu item");
     click_point_headless(&mut app, en_pt);
     assert!(!state.get_locale_menu_open().get_untracked());
-    assert_eq!(state.get_last_locale_href().get_untracked(), "./en/");
+    assert_eq!(
+        state.get_last_locale_href().get_untracked(),
+        "./en/#/guide/intro#overview"
+    );
     let palette_pt: Point =
         find_visible_a11y_point(&app, BTN_SCHEME_A11Y).expect("Palette icon button visible");
     click_point_headless(&mut app, palette_pt);
@@ -802,4 +805,321 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
     assert!(html.contains(EUV_BRAND_LOGO_DATA_URI));
     assert!(html.contains("<img src=\"data:image/png;base64,"));
     assert!(!html.contains("<svg"));
+}
+
+#[test]
+fn docs_locale_switch_preserves_active_route_and_anchor() {
+    assert_eq!(
+        build_locale_switch_url(
+            "/pages/docs/",
+            "/en/",
+            "/euv/ui/component/button",
+            Some("props")
+        ),
+        "/pages/docs/en/#/euv/ui/component/button#props"
+    );
+    assert_eq!(
+        build_locale_switch_url("/pages/docs/", "/en/", "/euv/ui/component/button", None),
+        "/pages/docs/en/#/euv/ui/component/button"
+    );
+    assert_eq!(
+        build_locale_switch_url("./", "/en/", "/euv/ui/component/button", Some("props")),
+        "./en/#/euv/ui/component/button#props"
+    );
+    assert_eq!(
+        build_locale_switch_url("../", "/", "/euv/ui/component/button", None),
+        "../#/euv/ui/component/button"
+    );
+    assert_eq!(
+        build_locale_switch_url("/pages/docs/", "/en/", "/", None),
+        "/pages/docs/en/"
+    );
+    assert_eq!(
+        resolve_site_root_from_pathname("/pages/docs/en", "/en/"),
+        "/pages/docs/"
+    );
+    assert_eq!(
+        resolve_site_root_from_pathname("/pages/docs/en/index.html", "/en/"),
+        "/pages/docs/"
+    );
+    assert_eq!(
+        resolve_site_root_from_pathname("/pages/docs", "/"),
+        "/pages/docs/"
+    );
+    let snap_raw: String = format_docs_scroll_snapshot("/euv/ui/component/button", 312.5, "props");
+    assert_eq!(
+        parse_docs_scroll_snapshot(&snap_raw, "/euv/ui/component/button"),
+        Some((312.5, Some("props".to_string())))
+    );
+    assert_eq!(parse_docs_scroll_snapshot(&snap_raw, "/other"), None);
+    let mut site: DocSite = DocSite::new(
+        "Docs".to_string(),
+        "Tag".to_string(),
+        vec![
+            DocPage::new(
+                "/".to_string(),
+                "Home".to_string(),
+                0,
+                "Home".to_string(),
+                "Home".to_string(),
+                Vec::new(),
+                Vec::new(),
+            ),
+            DocPage::new(
+                "/euv/ui/component/button".to_string(),
+                "Button".to_string(),
+                1,
+                "Button".to_string(),
+                "Components".to_string(),
+                Vec::new(),
+                Vec::new(),
+            ),
+        ],
+    );
+    site.set_locale_prefix("/en/".to_string());
+    let (route, anchor): (String, Option<String>) =
+        normalize_docs_history_target(&site, "#/euv/ui/component/button#props", "/pages/docs/en/");
+    assert_eq!(route, "/euv/ui/component/button");
+    assert_eq!(anchor.as_deref(), Some("props"));
+    let (fallback_route, fallback_anchor): (String, Option<String>) =
+        normalize_docs_history_target(&site, "#/missing/page#sec", "/pages/docs/en/");
+    assert_eq!(fallback_route, "/");
+    assert_eq!(fallback_anchor, None);
+}
+
+#[test]
+fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_text() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let mut md: String = String::from("# Architecture\n\n");
+    let filler: &str = "Paragraph explaining deterministic layout, ScrollSpy coordinate framing, and reactive state persistence.\n\n";
+    md.push_str("## Intro Section\n\n");
+    for _ in 0..8 {
+        md.push_str(filler);
+    }
+    md.push_str("## `EuvButton` Props\n\n");
+    for _ in 0..8 {
+        md.push_str(filler);
+    }
+    md.push_str("## Bottom Second Last\n\n");
+    md.push_str("Short section near bottom.\n\n");
+    md.push_str("## Final Tail Section\n\n");
+    md.push_str("Tail closing notes.\n");
+    let toc: Vec<DocTocItem> = vec![
+        DocTocItem::new(2, "intro-section".to_string(), "Intro Section".to_string()),
+        DocTocItem::new(
+            2,
+            "euvbutton-props".to_string(),
+            "EuvButton Props".to_string(),
+        ),
+        DocTocItem::new(
+            2,
+            "bottom-second-last".to_string(),
+            "Bottom Second Last".to_string(),
+        ),
+        DocTocItem::new(
+            2,
+            "final-tail-section".to_string(),
+            "Final Tail Section".to_string(),
+        ),
+    ];
+    let mut page_arch: DocPage = DocPage::new(
+        "/guide/arch".to_string(),
+        "Architecture".to_string(),
+        0,
+        "Architecture".to_string(),
+        "Guide".to_string(),
+        Vec::new(),
+        toc,
+    );
+    page_arch.set_markdown_body(md);
+    let page_home: DocPage = DocPage::new(
+        "/".to_string(),
+        "Home".to_string(),
+        0,
+        "Home".to_string(),
+        "Home".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let site: DocSite = DocSite::new(
+        "Euv Docs".to_string(),
+        "Docs".to_string(),
+        vec![page_home, page_arch],
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site.clone(),
+        Signal::new("/guide/arch".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
+    let mut app: App = App::headless(cfg.clone()).expect("headless docs toc app");
+    let st_mount: DocsViewerState = state.clone();
+    let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    state.sync_post_layout_positions(app.get_scene());
+    let _: FrameStats = app.step_frame().expect("frame 2");
+    let active_row_id: NodeId = state
+        .get_catalog_row_nodes()
+        .borrow()
+        .get("/guide/arch")
+        .copied()
+        .expect("active catalog row");
+    let (active_row_b, active_txt_b): (Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let rb: Rect = tree.node_screen_bounds(active_row_id).unwrap_or_default();
+            let tb: Rect = tree
+                .children_iter(active_row_id)
+                .find_map(|cid: NodeId| {
+                    let n: &SceneNode = tree.get_node(cid)?;
+                    matches!(n.get_kind(), NodeKind::Text(_))
+                        .then(|| tree.node_screen_bounds(cid))
+                        .flatten()
+                })
+                .unwrap_or_default();
+            (rb, tb)
+        },
+        (Rect::default(), Rect::default()),
+    );
+    let row_cy: f32 = active_row_b.get_y() + active_row_b.get_height() * 0.5;
+    let txt_cy: f32 = active_txt_b.get_y() + active_txt_b.get_height() * 0.5;
+    assert!(
+        (row_cy - txt_cy).abs() <= 0.75,
+        "active docs left catalog text cy ({txt_cy}) must vertically center inside row cy ({row_cy}), row={active_row_b:?}, txt={active_txt_b:?}"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let home_row_id: NodeId = state
+        .get_catalog_row_nodes()
+        .borrow()
+        .get("/")
+        .copied()
+        .expect("home catalog row");
+    let home_row_b: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(home_row_id).unwrap_or_default(),
+        Rect::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            home_row_b.get_x() + home_row_b.get_width() * 0.5,
+            home_row_b.get_y() + home_row_b.get_height() * 0.5,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("hover frame");
+    let (hov_row_b, hov_txt_b): (Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let rb: Rect = tree.node_screen_bounds(home_row_id).unwrap_or_default();
+            let tb: Rect = tree
+                .children_iter(home_row_id)
+                .find_map(|cid: NodeId| {
+                    let n: &SceneNode = tree.get_node(cid)?;
+                    matches!(n.get_kind(), NodeKind::Text(_))
+                        .then(|| tree.node_screen_bounds(cid))
+                        .flatten()
+                })
+                .unwrap_or_default();
+            (rb, tb)
+        },
+        (Rect::default(), Rect::default()),
+    );
+    let hov_row_cy: f32 = hov_row_b.get_y() + hov_row_b.get_height() * 0.5;
+    let hov_txt_cy: f32 = hov_txt_b.get_y() + hov_txt_b.get_height() * 0.5;
+    assert!(
+        (hov_row_cy - hov_txt_cy).abs() <= 0.75,
+        "hovered docs left catalog text cy ({hov_txt_cy}) must vertically center inside row cy ({hov_row_cy})"
+    );
+    for (toc_label, expected_slug) in [
+        ("EuvButton Props", "euvbutton-props"),
+        ("Bottom Second Last", "bottom-second-last"),
+        ("Final Tail Section", "final-tail-section"),
+    ] {
+        let toc_btn_pt: Point = app
+            .get_scene()
+            .with_read(
+                |tree: &SceneTree| {
+                    let mut stack: Vec<NodeId> = vec![root_id];
+                    while let Some(nid) = stack.pop() {
+                        if let Some(node) = tree.get_node(nid) {
+                            if node.style_ref().get_layout().get_display() == Display::None {
+                                continue;
+                            }
+                            if let Some(a11y) = node.a11y_props_ref()
+                                && a11y.get_role() == A11yRole::Link
+                                && a11y.get_label() == toc_label
+                                && let Some(b) = tree.node_screen_bounds(nid)
+                                && b.get_x() > 900.0
+                            {
+                                return Some(Point::new(
+                                    b.get_x() + b.get_width() * 0.5,
+                                    b.get_y() + b.get_height() * 0.5,
+                                ));
+                            }
+                            stack.extend(tree.children_iter(nid));
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+            .expect("right TOC link point");
+        let ev: PointerEvent = PointerEvent::mouse(toc_btn_pt.get_x(), toc_btn_pt.get_y());
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+        let _: FrameStats = app.step_frame().expect("toc click frame");
+        assert_eq!(
+            state.get_active_toc_slug().get_untracked(),
+            expected_slug,
+            "clicking right TOC '{toc_label}' must keep '{expected_slug}' active even near page bottom"
+        );
+    }
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let state_reload: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/guide/arch".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let _: bool = state_reload
+        .get_active_toc_slug()
+        .set_if_changed("bottom-second-last".to_string());
+    let _: bool = state_reload
+        .get_pending_anchor_scroll()
+        .set_if_changed(Some("bottom-second-last".to_string()));
+    let mut app_reload: App = App::headless(cfg).expect("headless reload app");
+    let st_reload_m: DocsViewerState = state_reload.clone();
+    let _: NodeId = app_reload.mount(move || mount_docs_viewer_with_state(&st_reload_m));
+    let _: FrameStats = app_reload.step_frame().expect("reload frame 1");
+    state_reload.sync_post_layout_positions(app_reload.get_scene());
+    let _: FrameStats = app_reload.step_frame().expect("reload frame 2");
+    assert_eq!(
+        state_reload.get_active_toc_slug().get_untracked(),
+        "bottom-second-last",
+        "post-layout refresh restore must preserve exact clicked TOC anchor"
+    );
+    let restored_scroll_y: f32 = app_reload.get_scene().with_read(
+        |tree: &SceneTree| {
+            let outlet: NodeId = state_reload.get_outlet_root().get();
+            tree.children_iter(outlet)
+                .filter_map(|cid: NodeId| {
+                    let n: &SceneNode = tree.get_node(cid)?;
+                    matches!(n.get_kind(), NodeKind::ScrollView)
+                        .then(|| n.get_layout_box().get_scroll_offset().get_y())
+                })
+                .fold(0.0f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(
+        restored_scroll_y > 50.0,
+        "post-layout refresh restore must scroll page down to target heading, got {restored_scroll_y}"
+    );
 }

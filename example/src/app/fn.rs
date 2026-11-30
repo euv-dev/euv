@@ -1777,15 +1777,22 @@ fn web_queue_pointer_down_event(ptr: PointerEvent) {
 #[cfg(target_arch = "wasm32")]
 fn web_queue_pointer_up_event(ptr: PointerEvent) {
     let mut queued: bool = false;
+    let mut fs_exited: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
+            let was_fs: bool = app.is_immersive_fullscreen() || is_fullscreen_active();
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+            let now_fs: bool = app.is_immersive_fullscreen() || is_fullscreen_active();
+            fs_exited = was_fs && !now_fs;
             queued = true;
         }
     });
+    if fs_exited {
+        let _: u64 = web_flush_frame(0.0);
+    }
     if queued {
         web_mark_needs_frame();
     }
@@ -2480,6 +2487,7 @@ pub fn euv_example_web_start() -> u64 {
             {
                 let initial: String =
                     resolve_web_hash_route(&hash_str, Some(state.get_dynamic_hub()));
+                state.get_router().replace(&initial);
                 let _: bool = state.get_route().set_if_changed(initial);
             }
             let route_watch: Signal<String> = state.get_route();

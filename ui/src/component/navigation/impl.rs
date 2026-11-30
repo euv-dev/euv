@@ -135,7 +135,7 @@ impl EuvSidebarNav {
         base_lbl_st
             .get_mut_text()
             .set_font_size(13.5)
-            .set_weight(FontWeight::SemiBold)
+            .set_weight(FontWeight::Normal)
             .set_overflow(TextOverflow::Ellipsis);
         let scene: SceneHandle = ctx.get_scene().clone();
         let (root, section_lbl_nodes, bound_items): (

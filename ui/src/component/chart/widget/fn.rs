@@ -36,6 +36,50 @@ fn tb_icon_line(dl: &mut DisplayList, from: Point, to: Point, color: Color, widt
     });
 }
 
+/// Appends a sharp or rounded axis-aligned bar inside `draw_chart_toolbox_icon` without overlapping round line caps.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Destination draw command buffer.
+/// - `Rect` - Logical bar bounds.
+/// - `f32` - Uniform corner radius in logical pixels.
+/// - `Color` - Fill color.
+fn tb_icon_bar(dl: &mut DisplayList, rect: Rect, radius: f32, color: Color) {
+    dl.push(DrawCommand::FillRoundedRect {
+        rect,
+        color,
+        radius: CornerRadius::all(radius),
+        border: Border::default(),
+    });
+}
+
+/// Resolves header title, subtext, alignment, and visibility flags from an `EuvChartOption`.
+///
+/// # Arguments
+///
+/// - `&EuvChartOption` - Chart option configuration.
+///
+/// # Returns
+///
+/// - `(String, String, TextAlign, bool)` - Tuple `(title_text, subtext, text_align, has_any_title)`.
+#[must_use]
+pub(crate) fn resolve_chart_header_meta(
+    option: &EuvChartOption,
+) -> (String, String, TextAlign, bool) {
+    let Some(title) = option.title_opt() else {
+        return (String::new(), String::new(), TextAlign::Left, false);
+    };
+    let title_text: String = title.get_text().clone();
+    let subtext: String = title.get_subtext().clone();
+    let align: TextAlign = match title.get_align() {
+        EuvChartAlign::Left => TextAlign::Left,
+        EuvChartAlign::Center => TextAlign::Center,
+        EuvChartAlign::Right => TextAlign::Right,
+    };
+    let has_any: bool = !title_text.is_empty() || !subtext.is_empty();
+    (title_text, subtext, align, has_any)
+}
+
 /// Renders a crisp, optically centered 24x24 normalized vector icon for `EuvEChart` toolbox buttons with safe `[3.5..20.5]` inset margins.
 ///
 /// # Arguments
@@ -56,179 +100,193 @@ pub fn draw_chart_toolbox_icon(
     let ox: f32 = bounds.get_x() + (w - side) * 0.5;
     let oy: f32 = bounds.get_y() + (h - side) * 0.5;
     let u: f32 = side / 24.0;
-    let sw: f32 = (side * 0.095).clamp(1.25, 2.0);
-    let join_ext: f32 = (sw / u) * 0.35;
+    let sw: f32 = (side * 0.095).clamp(1.3, 2.0);
+    let arm_r: f32 = (sw * 0.45).max(0.5);
     match icon {
         ChartToolboxIcon::Restore => {
-            let cx: f32 = 12.0;
-            let cy: f32 = 12.0;
-            let r: f32 = 6.6;
-            let segs: usize = 14;
-            let a_start: f32 = 0.55;
-            let a_end: f32 = 5.45;
-            let mut prev: Point =
-                tb_icon_pt(ox, oy, u, cx + r * a_start.cos(), cy + r * a_start.sin());
-            for i in 1..=segs {
-                let frac: f32 = (i as f32) / (segs as f32);
-                let ang: f32 = a_start + (a_end - a_start) * frac;
-                let cur: Point = tb_icon_pt(ox, oy, u, cx + r * ang.cos(), cy + r * ang.sin());
-                tb_icon_line(dl, prev, cur, color, sw);
-                prev = cur;
-            }
-            let tip_x: f32 = cx + r * a_end.cos();
-            let tip_y: f32 = cy + r * a_end.sin();
-            let tip: Point = tb_icon_pt(ox, oy, u, tip_x, tip_y);
-            tb_icon_line(
-                dl,
-                tb_icon_pt(ox, oy, u, (tip_x - 3.6).max(3.5), (tip_y + 0.6).min(20.5)),
-                tip,
-                color,
-                sw,
+            let ring_rect: Rect = Rect::new(ox + 5.0 * u, oy + 5.0 * u, 14.0 * u, 14.0 * u);
+            let split_x: f32 = ox + 15.6 * u;
+            let split_y: f32 = oy + 10.2 * u;
+            let bottom_clip: Rect = Rect::new(
+                ox + 3.6 * u,
+                split_y,
+                16.8 * u,
+                (oy + 20.4 * u - split_y).max(1.0),
             );
-            tb_icon_line(
-                dl,
-                tb_icon_pt(ox, oy, u, (tip_x + 0.7).min(20.5), (tip_y - 3.4).max(3.5)),
-                tip,
-                color,
-                sw,
+            let top_left_clip: Rect = Rect::new(
+                ox + 3.6 * u,
+                oy + 3.6 * u,
+                (split_x - (ox + 3.6 * u)).max(1.0),
+                (split_y - (oy + 3.6 * u)).max(1.0),
             );
+            dl.push(DrawCommand::PushClip(bottom_clip));
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: ring_rect,
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all(RADIUS_PILL),
+                border: Border::new(sw, color),
+            });
+            dl.push(DrawCommand::PopClip);
+            dl.push(DrawCommand::PushClip(top_left_clip));
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: ring_rect,
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all(RADIUS_PILL),
+                border: Border::new(sw, color),
+            });
+            dl.push(DrawCommand::PopClip);
+            dl.push(DrawCommand::Triangle {
+                p0: tb_icon_pt(ox, oy, u, 19.2, 8.8),
+                p1: tb_icon_pt(ox, oy, u, 13.8, 8.6),
+                p2: tb_icon_pt(ox, oy, u, 18.2, 3.8),
+                color,
+            });
         }
         ChartToolboxIcon::MagicType => {
-            let bar_r: CornerRadius = CornerRadius::all((1.1 * u).max(0.8));
+            let bar_r: f32 = (1.0 * u).max(0.75);
             let bars: [(f32, f32, f32); 3] =
-                [(4.2, 14.2, 5.4), (10.3, 11.4, 8.2), (16.4, 13.0, 6.6)];
+                [(4.2, 13.8, 6.0), (10.3, 10.8, 9.0), (16.4, 12.4, 7.4)];
             for (bx, by, bh) in bars {
-                dl.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(ox + bx * u, oy + by * u, 3.4 * u, bh * u),
-                    color,
-                    radius: bar_r,
-                    border: Border::default(),
-                });
-            }
-            let trend: [(f32, f32); 4] = [(4.6, 10.4), (9.8, 6.4), (14.4, 8.6), (19.4, 4.4)];
-            for idx in 0..3 {
-                tb_icon_line(
+                tb_icon_bar(
                     dl,
-                    tb_icon_pt(ox, oy, u, trend[idx].0, trend[idx].1),
-                    tb_icon_pt(ox, oy, u, trend[idx + 1].0, trend[idx + 1].1),
+                    Rect::new(ox + bx * u, oy + by * u, 3.4 * u, bh * u),
+                    bar_r,
                     color,
-                    sw,
                 );
             }
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 4.8, 9.8),
+                tb_icon_pt(ox, oy, u, 12.0, 5.4),
+                color,
+                sw,
+            );
+            tb_icon_line(
+                dl,
+                tb_icon_pt(ox, oy, u, 12.0, 5.4),
+                tb_icon_pt(ox, oy, u, 19.2, 4.4),
+                color,
+                sw,
+            );
         }
         ChartToolboxIcon::DataView => {
+            let frame_x: f32 = ox + 3.8 * u;
+            let frame_y: f32 = oy + 4.2 * u;
+            let frame_w: f32 = 16.4 * u;
+            let frame_h: f32 = 15.6 * u;
             dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 3.8 * u, oy + 4.4 * u, 16.4 * u, 15.2 * u),
+                rect: Rect::new(frame_x, frame_y, frame_w, frame_h),
                 color: COLOR_TRANSPARENT,
                 radius: CornerRadius::all((2.2 * u).max(1.2)),
                 border: Border::new(sw, color),
             });
-            tb_icon_line(
-                dl,
-                tb_icon_pt(ox, oy, u, 4.2, 9.2),
-                tb_icon_pt(ox, oy, u, 19.8, 9.2),
-                color,
-                sw,
-            );
-            tb_icon_line(
-                dl,
-                tb_icon_pt(ox, oy, u, 4.2, 14.4),
-                tb_icon_pt(ox, oy, u, 19.8, 14.4),
-                color,
-                sw,
-            );
-            tb_icon_line(
-                dl,
-                tb_icon_pt(ox, oy, u, 10.2, 9.2),
-                tb_icon_pt(ox, oy, u, 10.2, 19.2),
-                color,
-                sw,
-            );
+            let inner_x: f32 = frame_x + sw * 0.5;
+            let inner_w: f32 = (frame_w - sw).max(1.0);
+            let row1_y: f32 = oy + 9.2 * u - sw * 0.5;
+            let row2_y: f32 = oy + 14.4 * u - sw * 0.5;
+            tb_icon_bar(dl, Rect::new(inner_x, row1_y, inner_w, sw), 0.0, color);
+            tb_icon_bar(dl, Rect::new(inner_x, row2_y, inner_w, sw), 0.0, color);
+            let col_x: f32 = ox + 10.2 * u - sw * 0.5;
+            let col_y: f32 = row1_y + sw;
+            let col_h: f32 = (frame_y + frame_h - sw * 0.5 - col_y).max(1.0);
+            tb_icon_bar(dl, Rect::new(col_x, col_y, sw, col_h), 0.0, color);
         }
         ChartToolboxIcon::Fullscreen => {
-            tb_icon_line(
+            let tr_x1: f32 = ox + 19.8 * u;
+            let tr_y0: f32 = oy + 4.2 * u;
+            let arm_len: f32 = 5.8 * u;
+            tb_icon_bar(
                 dl,
-                tb_icon_pt(ox, oy, u, 14.2, 4.4),
-                tb_icon_pt(ox, oy, u, 19.6 + join_ext, 4.4),
+                Rect::new(tr_x1 - arm_len, tr_y0, arm_len, sw),
+                arm_r,
                 color,
-                sw,
             );
-            tb_icon_line(
+            tb_icon_bar(
                 dl,
-                tb_icon_pt(ox, oy, u, 19.6, 4.4 - join_ext),
-                tb_icon_pt(ox, oy, u, 19.6, 9.8),
+                Rect::new(
+                    tr_x1 - sw,
+                    tr_y0 + sw * 0.5,
+                    sw,
+                    (arm_len - sw * 0.5).max(1.0),
+                ),
+                arm_r,
                 color,
-                sw,
             );
             tb_icon_line(
                 dl,
                 tb_icon_pt(ox, oy, u, 13.8, 10.2),
-                tb_icon_pt(ox, oy, u, 19.4, 4.6),
+                tb_icon_pt(ox, oy, u, 18.5, 5.5),
                 color,
                 sw,
             );
-            tb_icon_line(
+            let bl_x0: f32 = ox + 4.2 * u;
+            let bl_y1: f32 = oy + 19.8 * u;
+            tb_icon_bar(dl, Rect::new(bl_x0, bl_y1 - sw, arm_len, sw), arm_r, color);
+            tb_icon_bar(
                 dl,
-                tb_icon_pt(ox, oy, u, 9.8, 19.6),
-                tb_icon_pt(ox, oy, u, 4.4 - join_ext, 19.6),
+                Rect::new(bl_x0, bl_y1 - arm_len, sw, (arm_len - sw * 0.5).max(1.0)),
+                arm_r,
                 color,
-                sw,
-            );
-            tb_icon_line(
-                dl,
-                tb_icon_pt(ox, oy, u, 4.4, 19.6 + join_ext),
-                tb_icon_pt(ox, oy, u, 4.4, 14.2),
-                color,
-                sw,
             );
             tb_icon_line(
                 dl,
                 tb_icon_pt(ox, oy, u, 10.2, 13.8),
-                tb_icon_pt(ox, oy, u, 4.6, 19.4),
+                tb_icon_pt(ox, oy, u, 5.5, 18.5),
                 color,
                 sw,
             );
         }
         ChartToolboxIcon::ExitFullscreen => {
-            tb_icon_line(
+            let arm_len: f32 = 5.6 * u;
+            let tr_cx: f32 = ox + 14.0 * u;
+            let tr_cy: f32 = oy + 10.0 * u;
+            tb_icon_bar(
                 dl,
-                tb_icon_pt(ox, oy, u, 14.0, 4.4),
-                tb_icon_pt(ox, oy, u, 14.0, 10.0 + join_ext),
+                Rect::new(tr_cx, tr_cy - arm_len, sw, arm_len),
+                arm_r,
                 color,
-                sw,
+            );
+            tb_icon_bar(
+                dl,
+                Rect::new(
+                    tr_cx + sw * 0.5,
+                    tr_cy - sw,
+                    (arm_len - sw * 0.5).max(1.0),
+                    sw,
+                ),
+                arm_r,
+                color,
             );
             tb_icon_line(
                 dl,
-                tb_icon_pt(ox, oy, u, 14.0 - join_ext, 10.0),
-                tb_icon_pt(ox, oy, u, 19.6, 10.0),
+                tb_icon_pt(ox, oy, u, 19.5, 4.5),
+                tb_icon_pt(ox, oy, u, 15.2, 8.8),
                 color,
                 sw,
             );
-            tb_icon_line(
+            let bl_cx: f32 = ox + 10.0 * u;
+            let bl_cy: f32 = oy + 14.0 * u;
+            tb_icon_bar(
                 dl,
-                tb_icon_pt(ox, oy, u, 19.6, 4.4),
-                tb_icon_pt(ox, oy, u, 14.2, 9.8),
+                Rect::new(bl_cx - arm_len, bl_cy, arm_len, sw),
+                arm_r,
                 color,
-                sw,
+            );
+            tb_icon_bar(
+                dl,
+                Rect::new(
+                    bl_cx - sw,
+                    bl_cy + sw * 0.5,
+                    sw,
+                    (arm_len - sw * 0.5).max(1.0),
+                ),
+                arm_r,
+                color,
             );
             tb_icon_line(
                 dl,
-                tb_icon_pt(ox, oy, u, 4.4, 14.0),
-                tb_icon_pt(ox, oy, u, 10.0 + join_ext, 14.0),
-                color,
-                sw,
-            );
-            tb_icon_line(
-                dl,
-                tb_icon_pt(ox, oy, u, 10.0, 14.0 - join_ext),
-                tb_icon_pt(ox, oy, u, 10.0, 19.6),
-                color,
-                sw,
-            );
-            tb_icon_line(
-                dl,
-                tb_icon_pt(ox, oy, u, 4.4, 19.6),
-                tb_icon_pt(ox, oy, u, 9.8, 14.2),
+                tb_icon_pt(ox, oy, u, 4.5, 19.5),
+                tb_icon_pt(ox, oy, u, 8.8, 15.2),
                 color,
                 sw,
             );

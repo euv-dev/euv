@@ -2920,7 +2920,8 @@ pub fn rasterize_web_glyph_strip_surface(
             let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(8.0);
             let text: &str = key.get_codepoint().encode_utf8(&mut text_buf);
             let draw_x: f64 = (placement.get_x() as f64) + 1.0;
-            let draw_y: f64 = (placement.get_y() as f64) + ((size_px * 0.98) as f64);
+            let cell_h: f64 = placement.get_height() as f64;
+            let draw_y: f64 = (placement.get_y() as f64) + cell_h * 0.5 + (size_px as f64) * 0.365;
             let _: Result<(), JsValue> = ctx2d_ref.fill_text(text, draw_x, draw_y);
         }
         *total_gpu_strip_batches = total_gpu_strip_batches.saturating_add(1);
@@ -3047,7 +3048,9 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                 let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(8.0);
                 let text: &str = key.get_codepoint().encode_utf8(&mut text_buf);
                 let draw_x: f64 = (placement.get_x() as f64) + 1.0;
-                let draw_y: f64 = (placement.get_y() as f64) + ((size_px * 0.98) as f64);
+                let cell_h: f64 = placement.get_height() as f64;
+                let draw_y: f64 =
+                    (placement.get_y() as f64) + cell_h * 0.5 + (size_px as f64) * 0.365;
                 let _: Result<(), JsValue> = ctx2d_ref.fill_text(text, draw_x, draw_y);
             }
             let Ok(img) = ctx2d_ref.get_image_data(0.0, 0.0, strip_w as f64, strip_h as f64) else {

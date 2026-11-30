@@ -487,22 +487,11 @@ pub(crate) fn push_rounded_stroke(
     color: Color,
     width: f32,
 ) {
-    let cap_r: f32 = (width * 0.48).max(0.45);
     dl.push(DrawCommand::Line {
         from,
         to,
         color,
         width,
-    });
-    dl.push(DrawCommand::Circle {
-        center: from,
-        radius: cap_r,
-        color,
-    });
-    dl.push(DrawCommand::Circle {
-        center: to,
-        radius: cap_r,
-        color,
     });
 }
 
@@ -517,14 +506,14 @@ pub(crate) fn draw_topbar_search_icon(bounds: Rect, dl: &mut DisplayList, color:
     let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
     let lens_d: f32 = 13.6 * u;
     dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(ox + 4.2 * u, oy + 4.2 * u, lens_d, lens_d),
+        rect: Rect::new(ox + 4.0 * u, oy + 4.0 * u, lens_d, lens_d),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
         border: Border::new(sw, color),
     });
     push_rounded_stroke(
         dl,
-        Point::new(ox + 16.0 * u, oy + 16.0 * u),
+        Point::new(ox + 15.2 * u, oy + 15.2 * u),
         Point::new(ox + 20.2 * u, oy + 20.2 * u),
         color,
         sw,
@@ -588,18 +577,25 @@ pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Co
     let theta1_top: f32 = base_ang - alpha1;
     let theta1_bot: f32 = base_ang + alpha1;
     let theta1_end: f32 = theta1_top + 2.0 * PI;
-    let outer_steps: usize = 28;
-    let mut prev_outer: Point = Point::new(
-        ox + (c1x + r1 * theta1_bot.cos()) * u,
-        oy + (c1y + r1 * theta1_bot.sin()) * u,
-    );
+    let p_top_x: f32 = c1x + r1 * theta1_top.cos();
+    let p_top_y: f32 = c1y + r1 * theta1_top.sin();
+    let p_bot_x: f32 = c1x + r1 * theta1_bot.cos();
+    let p_bot_y: f32 = c1y + r1 * theta1_bot.sin();
+    let p_top: Point = Point::new(ox + p_top_x * u, oy + p_top_y * u);
+    let p_bot: Point = Point::new(ox + p_bot_x * u, oy + p_bot_y * u);
+    let outer_steps: usize = 20;
+    let mut prev_outer: Point = p_bot;
     for step in 1..=outer_steps {
-        let t: f32 = (step as f32) / (outer_steps as f32);
-        let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * t;
-        let next_pt: Point = Point::new(
-            ox + (c1x + r1 * ang.cos()) * u,
-            oy + (c1y + r1 * ang.sin()) * u,
-        );
+        let next_pt: Point = if step == outer_steps {
+            p_top
+        } else {
+            let t: f32 = (step as f32) / (outer_steps as f32);
+            let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * t;
+            Point::new(
+                ox + (c1x + r1 * ang.cos()) * u,
+                oy + (c1y + r1 * ang.sin()) * u,
+            )
+        };
         dl.push(DrawCommand::Line {
             from: prev_outer,
             to: next_pt,
@@ -608,24 +604,24 @@ pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Co
         });
         prev_outer = next_pt;
     }
-    let p_top_x: f32 = c1x + r1 * theta1_top.cos();
-    let p_top_y: f32 = c1y + r1 * theta1_top.sin();
-    let p_bot_x: f32 = c1x + r1 * theta1_bot.cos();
-    let p_bot_y: f32 = c1y + r1 * theta1_bot.sin();
     let mut theta2_top: f32 = (p_top_y - c2y).atan2(p_top_x - c2x);
     let theta2_bot: f32 = (p_bot_y - c2y).atan2(p_bot_x - c2x);
     if theta2_top < theta2_bot {
         theta2_top += 2.0 * PI;
     }
-    let inner_steps: usize = 18;
-    let mut prev_inner: Point = Point::new(ox + p_top_x * u, oy + p_top_y * u);
+    let inner_steps: usize = 14;
+    let mut prev_inner: Point = p_top;
     for step in 1..=inner_steps {
-        let t: f32 = (step as f32) / (inner_steps as f32);
-        let ang: f32 = theta2_top + (theta2_bot - theta2_top) * t;
-        let next_pt: Point = Point::new(
-            ox + (c2x + r2 * ang.cos()) * u,
-            oy + (c2y + r2 * ang.sin()) * u,
-        );
+        let next_pt: Point = if step == inner_steps {
+            p_bot
+        } else {
+            let t: f32 = (step as f32) / (inner_steps as f32);
+            let ang: f32 = theta2_top + (theta2_bot - theta2_top) * t;
+            Point::new(
+                ox + (c2x + r2 * ang.cos()) * u,
+                oy + (c2y + r2 * ang.sin()) * u,
+            )
+        };
         dl.push(DrawCommand::Line {
             from: prev_inner,
             to: next_pt,
@@ -634,17 +630,6 @@ pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Co
         });
         prev_inner = next_pt;
     }
-    let tip_r: f32 = (sw * 0.48).max(0.45);
-    dl.push(DrawCommand::Circle {
-        center: Point::new(ox + p_top_x * u, oy + p_top_y * u),
-        radius: tip_r,
-        color,
-    });
-    dl.push(DrawCommand::Circle {
-        center: Point::new(ox + p_bot_x * u, oy + p_bot_y * u),
-        radius: tip_r,
-        color,
-    });
     let star_x: f32 = ox + 17.8 * u;
     let star_y: f32 = oy + 6.4 * u;
     let star_arm: f32 = 2.1 * u;
@@ -665,7 +650,7 @@ pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Co
     );
 }
 
-/// Renders a Lucide / SF-Symbols grade 24x24 6-tooth smooth scalloped gear icon with concentric hollow hub into `dl`.
+/// Renders a Lucide / SF-Symbols grade 24x24 8-tooth precision cog gear icon with concentric hollow hub into `dl`.
 ///
 /// # Arguments
 ///
@@ -676,30 +661,27 @@ pub(crate) fn draw_gear_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
     let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
     let cx: f32 = ox + 12.0 * u;
     let cy: f32 = oy + 12.0 * u;
-    let teeth: f32 = 6.0;
-    let r_valley: f32 = 6.7 * u;
-    let r_crown: f32 = 9.4 * u;
-    let steepness: f32 = 2.6;
-    let norm: f32 = steepness.tanh();
-    let steps: usize = 72;
-    let start_ang: f32 = -PI * 0.5;
-    let step_ang: f32 = 2.0 * PI / (steps as f32);
-    let mut prev_pt: Point = Point::new(cx, cy - r_crown);
-    for idx in 1..=steps {
-        let ang: f32 = start_ang + ((idx % steps) as f32) * step_ang;
-        let wave: f32 = (teeth * (ang - start_ang)).cos();
-        let blend: f32 = 0.5 + 0.5 * ((steepness * wave).tanh() / norm);
-        let r: f32 = r_valley + (r_crown - r_valley) * blend;
-        let next_pt: Point = Point::new(cx + r * ang.cos(), cy + r * ang.sin());
+    let body_r: f32 = 6.3 * u;
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(cx - body_r, cy - body_r, body_r * 2.0, body_r * 2.0),
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(RADIUS_PILL),
+        border: Border::new(sw, color),
+    });
+    let tooth_in: f32 = 6.0 * u;
+    let tooth_out: f32 = 9.0 * u;
+    let tooth_w: f32 = (sw * 1.35).clamp(1.6, 2.7);
+    for idx in 0..8_u8 {
+        let ang: f32 = (idx as f32) * (PI * 0.25);
+        let (cos_a, sin_a): (f32, f32) = (ang.cos(), ang.sin());
         dl.push(DrawCommand::Line {
-            from: prev_pt,
-            to: next_pt,
+            from: Point::new(cx + tooth_in * cos_a, cy + tooth_in * sin_a),
+            to: Point::new(cx + tooth_out * cos_a, cy + tooth_out * sin_a),
             color,
-            width: sw,
+            width: tooth_w,
         });
-        prev_pt = next_pt;
     }
-    let hole_r: f32 = 3.1 * u;
+    let hole_r: f32 = 2.8 * u;
     dl.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0),
         color: COLOR_TRANSPARENT,
@@ -756,11 +738,12 @@ pub(crate) fn draw_topbar_palette_icon(
     let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
     let cx: f32 = ox + 12.0 * u;
     let cy: f32 = oy + 12.0 * u;
-    let r: f32 = 9.0 * u;
-    let start_ang: f32 = 0.46;
-    let end_ang: f32 = 2.0 * PI - 0.14;
-    let arc_steps: usize = 28;
-    let mut prev: Point = Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin());
+    let r: f32 = 8.8 * u;
+    let start_ang: f32 = 0.56;
+    let end_ang: f32 = 2.0 * PI - 0.12;
+    let p_start: Point = Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin());
+    let arc_steps: usize = 22;
+    let mut prev: Point = p_start;
     for s in 1..=arc_steps {
         let t: f32 = (s as f32) / (arc_steps as f32);
         let a: f32 = start_ang + (end_ang - start_ang) * t;
@@ -773,13 +756,16 @@ pub(crate) fn draw_topbar_palette_icon(
         });
         prev = cur;
     }
-    let notch: [Point; 4] = [
+    let notch: [Point; 7] = [
         prev,
-        Point::new(ox + 16.4 * u, oy + 12.8 * u),
-        Point::new(ox + 14.5 * u, oy + 15.2 * u),
-        Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin()),
+        Point::new(ox + 17.6 * u, oy + 11.4 * u),
+        Point::new(ox + 15.6 * u, oy + 12.2 * u),
+        Point::new(ox + 14.8 * u, oy + 13.6 * u),
+        Point::new(ox + 15.6 * u, oy + 15.0 * u),
+        Point::new(ox + 17.4 * u, oy + 15.8 * u),
+        p_start,
     ];
-    for i in 0..3usize {
+    for i in 0..6usize {
         dl.push(DrawCommand::Line {
             from: notch[i],
             to: notch[i + 1],

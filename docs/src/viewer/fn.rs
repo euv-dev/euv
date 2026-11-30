@@ -682,6 +682,143 @@ pub fn resolve_locale_switch_href(
     }
 }
 
+/// Builds a locale-switch navigation URL combining `base_url` and `target_locale_prefix` while preserving `active_route` and optional `active_anchor` in the hash fragment.
+///
+/// # Arguments
+///
+/// - `&str` - Base site URL or relative site-root prefix (for example `"/pages/docs/"`, `"./"`, or `"../"`).
+/// - `&str` - Destination locale prefix (for example `"/"`, `"/en/"`, or `"/ja/"`).
+/// - `&str` - Currently active documentation route path (for example `"/euv/ui/component/button"`).
+/// - `Option<&str>` - Optional active TOC heading anchor slug (for example `Some("props")`).
+///
+/// # Returns
+///
+/// - `String` - Locale-switch URL preserving the current page route and optional `#anchor`.
+#[must_use]
+pub fn build_locale_switch_url(
+    base_url: &str,
+    target_locale_prefix: &str,
+    active_route: &str,
+    active_anchor: Option<&str>,
+) -> String {
+    let trimmed_base: &str = base_url.trim();
+    let normalized_base: String = if trimmed_base.is_empty() {
+        "./".to_string()
+    } else if trimmed_base.ends_with('/') {
+        trimmed_base.to_string()
+    } else {
+        format!("{trimmed_base}/")
+    };
+    let target_rel: &str = target_locale_prefix.trim().trim_start_matches('/');
+    let dir_url: String = if target_rel.is_empty() {
+        normalized_base
+    } else if target_rel.ends_with('/') {
+        format!("{normalized_base}{target_rel}")
+    } else {
+        format!("{normalized_base}{target_rel}/")
+    };
+    let route_trim: &str = active_route.trim().trim_start_matches('#').trim();
+    let norm_route: String = if route_trim.is_empty() || route_trim == "/" {
+        "/".to_string()
+    } else if route_trim.starts_with('/') {
+        route_trim.to_string()
+    } else {
+        format!("/{route_trim}")
+    };
+    let clean_anchor: Option<&str> = active_anchor
+        .map(|a: &str| a.trim().trim_start_matches('#').trim())
+        .filter(|a: &&str| !a.is_empty());
+    match (norm_route.as_str(), clean_anchor) {
+        ("/", None) => dir_url,
+        ("/", Some(anchor)) => format!("{dir_url}#/#{anchor}"),
+        (route, None) => format!("{dir_url}#{route}"),
+        (route, Some(anchor)) => format!("{dir_url}#{route}#{anchor}"),
+    }
+}
+
+/// Derives the site-root URL directory from `pathname` and `active_locale_prefix`, tolerating missing trailing slashes and `index.html`.
+///
+/// # Arguments
+///
+/// - `&str` - Browser `window.location.pathname` (for example `"/pages/docs/en"` or `"/pages/docs/en/index.html"`).
+/// - `&str` - Active locale prefix (for example `"/"` or `"/en/"`).
+///
+/// # Returns
+///
+/// - `String` - Normalized site-root directory path ending in `'/'` (for example `"/pages/docs/"`).
+#[must_use]
+pub fn resolve_site_root_from_pathname(pathname: &str, active_locale_prefix: &str) -> String {
+    let mut trimmed: &str = pathname.trim();
+    if trimmed.is_empty() {
+        return asset_base_for_locale_prefix(active_locale_prefix);
+    }
+    if trimmed.ends_with(DOCS_HTML_FILE_SUFFIX)
+        && let Some((dir, _)) = trimmed.rsplit_once('/')
+    {
+        trimmed = dir;
+    }
+    let clean_path: String = format!("/{}/", trimmed.trim_matches('/')).replace("//", "/");
+    let loc_trimmed: &str = active_locale_prefix.trim().trim_matches('/');
+    if loc_trimmed.is_empty() {
+        return clean_path;
+    }
+    let loc_suffix: String = format!("/{loc_trimmed}/");
+    if let Some(root_prefix) = clean_path.strip_suffix(loc_suffix.as_str()) {
+        if root_prefix.is_empty() {
+            "/".to_string()
+        } else {
+            format!("{root_prefix}/")
+        }
+    } else {
+        asset_base_for_locale_prefix(active_locale_prefix)
+    }
+}
+
+/// Formats a compact `(route, scroll_y, active_slug)` session-storage payload for scroll-position restoration across refreshes.
+///
+/// # Arguments
+///
+/// - `&str` - Active canonical route path.
+/// - `f32` - Current vertical scroll offset in logical pixels.
+/// - `&str` - Active TOC heading anchor slug (may be empty).
+///
+/// # Returns
+///
+/// - `String` - Pipe-delimited serialized snapshot string.
+#[cfg(any(target_arch = "wasm32", test))]
+#[must_use]
+pub(crate) fn format_docs_scroll_snapshot(route: &str, scroll_y: f32, active_slug: &str) -> String {
+    format!("{:.2}|{route}|{active_slug}", scroll_y.max(0.0))
+}
+
+/// Parses a serialized `DOCS_SCROLL_STORAGE_KEY` snapshot matching `expected_route`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw `sessionStorage` string payload.
+/// - `&str` - Expected canonical route path.
+///
+/// # Returns
+///
+/// - `Option<(f32, Option<String>)>` - Restored `(scroll_y, optional_slug)` when `expected_route` matches.
+#[cfg(any(target_arch = "wasm32", test))]
+#[must_use]
+pub(crate) fn parse_docs_scroll_snapshot(
+    raw: &str,
+    expected_route: &str,
+) -> Option<(f32, Option<String>)> {
+    let mut parts: SplitN<'_, char> = raw.splitn(3, '|');
+    let y_str: &str = parts.next()?.trim();
+    let route_str: &str = parts.next()?.trim();
+    let slug_str: &str = parts.next().unwrap_or("").trim();
+    if route_str != expected_route {
+        return None;
+    }
+    let scroll_y: f32 = y_str.parse::<f32>().ok()?.max(0.0);
+    let slug_opt: Option<String> = (!slug_str.is_empty()).then(|| slug_str.to_string());
+    Some((scroll_y, slug_opt))
+}
+
 /// Computes normalized 24×24 viewbox origin, unit scale, and Lucide-grade stroke width centered inside `bounds`.
 ///
 /// # Arguments
@@ -712,22 +849,11 @@ fn docs_icon_basis(bounds: Rect) -> (f32, f32, f32, f32) {
 /// - `Color` - Stroke color.
 /// - `f32` - Stroke width in logical pixels.
 fn docs_rounded_stroke(dl: &mut DisplayList, from: Point, to: Point, color: Color, width: f32) {
-    let cap_r: f32 = (width * 0.48).max(0.45);
     dl.push(DrawCommand::Line {
         from,
         to,
         color,
         width,
-    });
-    dl.push(DrawCommand::Circle {
-        center: from,
-        radius: cap_r,
-        color,
-    });
-    dl.push(DrawCommand::Circle {
-        center: to,
-        radius: cap_r,
-        color,
     });
 }
 
@@ -774,14 +900,14 @@ fn draw_docs_search_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
     let (ox, oy, u, sw): (f32, f32, f32, f32) = docs_icon_basis(bounds);
     let lens_d: f32 = 13.6 * u;
     dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(ox + 4.2 * u, oy + 4.2 * u, lens_d, lens_d),
+        rect: Rect::new(ox + 4.0 * u, oy + 4.0 * u, lens_d, lens_d),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
         border: Border::new(sw, color),
     });
     docs_rounded_stroke(
         dl,
-        Point::new(ox + 16.0 * u, oy + 16.0 * u),
+        Point::new(ox + 15.2 * u, oy + 15.2 * u),
         Point::new(ox + 20.2 * u, oy + 20.2 * u),
         color,
         sw,
@@ -845,11 +971,12 @@ fn draw_docs_palette_icon(bounds: Rect, dl: &mut DisplayList, color: Color, acce
     let (ox, oy, u, sw): (f32, f32, f32, f32) = docs_icon_basis(bounds);
     let cx: f32 = ox + 12.0 * u;
     let cy: f32 = oy + 12.0 * u;
-    let r: f32 = 9.0 * u;
-    let start_ang: f32 = 0.46;
-    let end_ang: f32 = TAU - 0.14;
-    let arc_steps: usize = 28;
-    let mut prev: Point = Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin());
+    let r: f32 = 8.8 * u;
+    let start_ang: f32 = 0.56;
+    let end_ang: f32 = TAU - 0.12;
+    let p_start: Point = Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin());
+    let arc_steps: usize = 22;
+    let mut prev: Point = p_start;
     for s in 1..=arc_steps {
         let t: f32 = (s as f32) / (arc_steps as f32);
         let a: f32 = start_ang + (end_ang - start_ang) * t;
@@ -862,13 +989,16 @@ fn draw_docs_palette_icon(bounds: Rect, dl: &mut DisplayList, color: Color, acce
         });
         prev = cur;
     }
-    let notch: [Point; 4] = [
+    let notch: [Point; 7] = [
         prev,
-        Point::new(ox + 16.4 * u, oy + 12.8 * u),
-        Point::new(ox + 14.5 * u, oy + 15.2 * u),
-        Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin()),
+        Point::new(ox + 17.6 * u, oy + 11.4 * u),
+        Point::new(ox + 15.6 * u, oy + 12.2 * u),
+        Point::new(ox + 14.8 * u, oy + 13.6 * u),
+        Point::new(ox + 15.6 * u, oy + 15.0 * u),
+        Point::new(ox + 17.4 * u, oy + 15.8 * u),
+        p_start,
     ];
-    for i in 0..3usize {
+    for i in 0..6usize {
         dl.push(DrawCommand::Line {
             from: notch[i],
             to: notch[i + 1],
@@ -935,63 +1065,78 @@ fn draw_docs_sun_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
 /// - `Color` - Foreground stroke color.
 fn draw_docs_moon_star_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
     let (ox, oy, u, sw): (f32, f32, f32, f32) = docs_icon_basis(bounds);
-    let ocx: f32 = ox + 11.4 * u;
-    let ocy: f32 = oy + 12.6 * u;
-    let orad: f32 = 8.4 * u;
-    let outer_start: f32 = -1.78;
-    let outer_end: f32 = 0.42;
-    let steps: usize = 20;
-    let mut prev: Point = Point::new(
-        ocx + outer_start.cos() * orad,
-        ocy + outer_start.sin() * orad,
-    );
-    for s in 1..=steps {
-        let t: f32 = (s as f32) / (steps as f32);
-        let a: f32 = outer_start - t * (TAU - (outer_end - outer_start));
-        let cur: Point = Point::new(ocx + a.cos() * orad, ocy + a.sin() * orad);
+    let c1x: f32 = 11.8;
+    let c1y: f32 = 12.4;
+    let r1: f32 = 8.2;
+    let c2x: f32 = 16.4;
+    let c2y: f32 = 8.2;
+    let r2: f32 = 6.6;
+    let dx: f32 = c2x - c1x;
+    let dy: f32 = c2y - c1y;
+    let dist: f32 = (dx * dx + dy * dy).sqrt();
+    let base_ang: f32 = dy.atan2(dx);
+    let a_dist: f32 = (r1 * r1 - r2 * r2 + dist * dist) / (2.0 * dist);
+    let alpha1: f32 = (a_dist / r1).clamp(-1.0, 1.0).acos();
+    let theta1_top: f32 = base_ang - alpha1;
+    let theta1_bot: f32 = base_ang + alpha1;
+    let theta1_end: f32 = theta1_top + TAU;
+    let p_top_x: f32 = c1x + r1 * theta1_top.cos();
+    let p_top_y: f32 = c1y + r1 * theta1_top.sin();
+    let p_bot_x: f32 = c1x + r1 * theta1_bot.cos();
+    let p_bot_y: f32 = c1y + r1 * theta1_bot.sin();
+    let p_top: Point = Point::new(ox + p_top_x * u, oy + p_top_y * u);
+    let p_bot: Point = Point::new(ox + p_bot_x * u, oy + p_bot_y * u);
+    let outer_steps: usize = 20;
+    let mut prev_outer: Point = p_bot;
+    for step in 1..=outer_steps {
+        let next_pt: Point = if step == outer_steps {
+            p_top
+        } else {
+            let t: f32 = (step as f32) / (outer_steps as f32);
+            let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * t;
+            Point::new(
+                ox + (c1x + r1 * ang.cos()) * u,
+                oy + (c1y + r1 * ang.sin()) * u,
+            )
+        };
         dl.push(DrawCommand::Line {
-            from: prev,
-            to: cur,
+            from: prev_outer,
+            to: next_pt,
             color,
             width: sw,
         });
-        prev = cur;
+        prev_outer = next_pt;
     }
-    let p_end: Point = prev;
-    let p_start: Point = Point::new(
-        ocx + outer_start.cos() * orad,
-        ocy + outer_start.sin() * orad,
-    );
-    let icx: f32 = ox + 15.6 * u;
-    let icy: f32 = oy + 8.6 * u;
-    let irad: f32 = 6.2 * u;
-    let a0: f32 = (p_end.get_y() - icy).atan2(p_end.get_x() - icx);
-    let a1: f32 = (p_start.get_y() - icy).atan2(p_start.get_x() - icx);
-    let mut delta: f32 = a1 - a0;
-    if delta < 0.0 {
-        delta += TAU;
+    let mut theta2_top: f32 = (p_top_y - c2y).atan2(p_top_x - c2x);
+    let theta2_bot: f32 = (p_bot_y - c2y).atan2(p_bot_x - c2x);
+    if theta2_top < theta2_bot {
+        theta2_top += TAU;
     }
-    if delta > PI {
-        delta -= TAU;
-    }
-    let mut inner_prev: Point = p_end;
     let inner_steps: usize = 14;
-    for s in 1..=inner_steps {
-        let t: f32 = (s as f32) / (inner_steps as f32);
-        let a: f32 = a0 + t * delta;
-        let cur: Point = Point::new(icx + a.cos() * irad, icy + a.sin() * irad);
+    let mut prev_inner: Point = p_top;
+    for step in 1..=inner_steps {
+        let next_pt: Point = if step == inner_steps {
+            p_bot
+        } else {
+            let t: f32 = (step as f32) / (inner_steps as f32);
+            let ang: f32 = theta2_top + (theta2_bot - theta2_top) * t;
+            Point::new(
+                ox + (c2x + r2 * ang.cos()) * u,
+                oy + (c2y + r2 * ang.sin()) * u,
+            )
+        };
         dl.push(DrawCommand::Line {
-            from: inner_prev,
-            to: cur,
+            from: prev_inner,
+            to: next_pt,
             color,
             width: sw,
         });
-        inner_prev = cur;
+        prev_inner = next_pt;
     }
-    let sx: f32 = ox + 18.4 * u;
-    let sy: f32 = oy + 5.6 * u;
-    let s_arm: f32 = 2.4 * u;
-    let s_sw: f32 = (1.35 * u).clamp(1.0, 1.8);
+    let sx: f32 = ox + 17.8 * u;
+    let sy: f32 = oy + 6.4 * u;
+    let s_arm: f32 = 2.1 * u;
+    let s_sw: f32 = (1.45 * u).clamp(1.05, 1.75);
     docs_rounded_stroke(
         dl,
         Point::new(sx - s_arm, sy),
@@ -1591,22 +1736,73 @@ fn reset_active_scroll_in_subtree(tree: &mut SceneTree, root: NodeId) {
     }
 }
 
-/// Locates a rendered heading text node matching `target_title` inside `body_root` and scrolls its enclosing `ScrollView` directly to it.
+/// Normalizes a heading title for resilient TOC-to-scene matching (case-insensitive, stripped of inline code ticks and collapsed whitespace).
 ///
 /// # Arguments
 ///
-/// - `&mut SceneTree` - Mutable scene graph.
-/// - `NodeId` - Mounted document body root.
-/// - `&str` - Heading display title to scroll into view.
-fn scroll_doc_to_heading(tree: &mut SceneTree, body_root: NodeId, target_title: &str) {
-    let needle: String = target_title.trim().to_ascii_lowercase();
-    if needle.is_empty() {
-        return;
+/// - `&str` - Raw heading title string.
+///
+/// # Returns
+///
+/// - `String` - Normalized lowercase heading comparison key.
+#[must_use]
+fn normalize_heading_match_key(raw: &str) -> String {
+    let mut out: String = String::with_capacity(raw.len());
+    let mut prev_space: bool = true;
+    for ch in raw.chars() {
+        if ch == '`' {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            for low in ch.to_lowercase() {
+                out.push(low);
+            }
+            prev_space = false;
+        }
     }
-    let Some(scroll_id) = find_enclosing_scroll_view(tree, body_root) else {
-        return;
+    if out.ends_with(' ') {
+        let _: Option<char> = out.pop();
+    }
+    out
+}
+
+/// Resolves every TOC heading's exact content-space vertical coordinate `content_y = heading_rect.y - scroll_rect.y + cur_scroll_y` in document order.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Laid-out scene graph.
+/// - `NodeId` - Mounted document Markdown body root handle.
+/// - `NodeId` - Enclosing page `NodeKind::ScrollView` handle.
+/// - `&[DocTocItem]` - Ordered page table-of-contents heading descriptors.
+///
+/// # Returns
+///
+/// - `Vec<(String, f32)>` - Matched `(slug, content_y)` pairs in canonical document order.
+fn resolve_toc_heading_positions(
+    tree: &SceneTree,
+    body_root: NodeId,
+    scroll_id: NodeId,
+    toc_items: &[DocTocItem],
+) -> Vec<(String, f32)> {
+    if toc_items.is_empty() {
+        return Vec::new();
+    }
+    let Some(scroll_rect) = tree.node_screen_bounds(scroll_id) else {
+        return Vec::new();
     };
-    let mut matched_node: Option<NodeId> = None;
+    if scroll_rect.get_height() < 2.0 {
+        return Vec::new();
+    }
+    let cur_scroll_y: f32 = tree
+        .get_node(scroll_id)
+        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y().max(0.0))
+        .unwrap_or(0.0);
+    let mut rendered_headings: Vec<(String, f32)> = Vec::new();
     let mut stack: Vec<NodeId> = vec![body_root];
     while let Some(nid) = stack.pop() {
         let Some(node) = tree.get_node(nid) else {
@@ -1615,35 +1811,105 @@ fn scroll_doc_to_heading(tree: &mut SceneTree, body_root: NodeId, target_title: 
         if node.style_ref().get_layout().get_display() == Display::None {
             continue;
         }
-        if let NodeKind::Text(txt) = node.get_kind()
-            && txt.trim().to_ascii_lowercase() == needle
-            && node.style_ref().get_text().get_font_size() >= 15.0
+        if let Some(a11y) = node.a11y_props_ref()
+            && a11y.get_role() == A11yRole::Heading
+            && let Some(bounds) = tree.node_screen_bounds(nid)
+            && bounds.get_height() > 1.0
         {
-            matched_node = Some(nid);
-            break;
+            let content_y: f32 = (bounds.get_y() - scroll_rect.get_y() + cur_scroll_y).max(0.0);
+            rendered_headings.push((
+                normalize_heading_match_key(a11y.get_label().as_str()),
+                content_y,
+            ));
+            continue;
+        }
+        if let NodeKind::Text(txt) = node.get_kind()
+            && node.style_ref().get_text().get_font_size() >= 15.0
+            && let Some(bounds) = tree.node_screen_bounds(nid)
+            && bounds.get_height() > 1.0
+        {
+            let content_y: f32 = (bounds.get_y() - scroll_rect.get_y() + cur_scroll_y).max(0.0);
+            rendered_headings.push((normalize_heading_match_key(txt.as_str()), content_y));
         }
         let children: Vec<NodeId> = tree.children_vec(nid);
         for child in children.into_iter().rev() {
             stack.push(child);
         }
     }
-    let Some(heading_id) = matched_node else {
-        return;
-    };
-    let Some(scroll_bounds) = tree.node_screen_bounds(scroll_id) else {
-        return;
-    };
-    let Some(heading_bounds) = tree.node_screen_bounds(heading_id) else {
-        return;
-    };
-    let cur_scroll: Point = tree
+    let mut matched: Vec<(String, f32)> = Vec::with_capacity(toc_items.len());
+    let mut search_from: usize = 0;
+    for item in toc_items.iter() {
+        let needle: String = normalize_heading_match_key(item.get_title().as_str());
+        if needle.is_empty() {
+            continue;
+        }
+        let mut found_pos: Option<(usize, f32)> = None;
+        for (idx, (txt, cy)) in rendered_headings.iter().enumerate().skip(search_from) {
+            if txt == &needle {
+                found_pos = Some((idx, *cy));
+                break;
+            }
+        }
+        if found_pos.is_none() {
+            for (idx, (txt, cy)) in rendered_headings.iter().enumerate().skip(search_from) {
+                if txt.contains(&needle) || needle.contains(txt.as_str()) {
+                    found_pos = Some((idx, *cy));
+                    break;
+                }
+            }
+        }
+        if let Some((idx, cy)) = found_pos {
+            search_from = idx + 1;
+            matched.push((item.get_slug().clone(), cy));
+        }
+    }
+    matched
+}
+
+/// Scrolls the enclosing `ScrollView` to the exact `content_y` resolved for `target_slug`, returning the clamped scroll Y actually applied.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable scene graph.
+/// - `NodeId` - Mounted document body root.
+/// - `NodeId` - Enclosing page `NodeKind::ScrollView` handle.
+/// - `&[DocTocItem]` - Ordered page table-of-contents descriptors.
+/// - `&str` - Target TOC heading anchor slug.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Applied clamped `scroll_y` offset when the heading resolved in layout.
+fn scroll_doc_to_toc_slug(
+    tree: &mut SceneTree,
+    body_root: NodeId,
+    scroll_id: NodeId,
+    toc_items: &[DocTocItem],
+    target_slug: &str,
+) -> Option<f32> {
+    let scroll_bounds: Rect = tree.node_screen_bounds(scroll_id)?;
+    if scroll_bounds.get_height() < 2.0 {
+        return None;
+    }
+    let positions: Vec<(String, f32)> =
+        resolve_toc_heading_positions(tree, body_root, scroll_id, toc_items);
+    let content_y: f32 = positions
+        .iter()
+        .find(|(slug, _): &&(String, f32)| slug == target_slug)
+        .map(|(_, cy): &(String, f32)| *cy)?;
+    let (cur_scroll, content_h): (Point, f32) = tree
         .get_node(scroll_id)
-        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
-        .unwrap_or_default();
-    let target_y: f32 =
-        (cur_scroll.get_y() + (heading_bounds.get_y() - scroll_bounds.get_y()) - 16.0).max(0.0);
+        .map(|n: &SceneNode| {
+            (
+                n.get_layout_box().get_scroll_offset(),
+                n.get_layout_box().get_content_size().get_height(),
+            )
+        })
+        .unwrap_or((Point::default(), 0.0));
+    let max_scroll: f32 = (content_h - scroll_bounds.get_height()).max(0.0);
+    let target_y: f32 = (content_y - 16.0).clamp(0.0, max_scroll);
     tree.set_scroll_offset(scroll_id, Point::new(cur_scroll.get_x(), target_y));
     tree.mark_dirty(scroll_id, DIRTY_PAINT);
+    Some(target_y)
 }
 
 /// Ensures `target_id` sits comfortably inside the visible viewport of `scroll_id`, scrolling only when outside the inset band.
@@ -1743,49 +2009,18 @@ fn compute_active_toc_slug_for_scroll(
         })
         .unwrap_or((0.0, 0.0));
     let max_scroll: f32 = (content_h - scroll_rect.get_height()).max(0.0);
-    if max_scroll > 8.0 && cur_y >= max_scroll - 12.0 {
+    if max_scroll > 8.0 && cur_y >= max_scroll - 4.0 {
         return toc_items
             .last()
             .map(|it: &DocTocItem| it.get_slug().clone());
     }
-    let mut rendered_headings: Vec<(String, f32)> = Vec::new();
-    let mut stack: Vec<NodeId> = vec![body_root];
-    while let Some(nid) = stack.pop() {
-        let Some(node) = tree.get_node(nid) else {
-            continue;
-        };
-        if node.style_ref().get_layout().get_display() == Display::None {
-            continue;
-        }
-        if let NodeKind::Text(txt) = node.get_kind()
-            && node.style_ref().get_text().get_font_size() >= 15.0
-            && let Some(bounds) = tree.node_screen_bounds(nid)
-            && bounds.get_height() > 1.0
-        {
-            rendered_headings.push((txt.trim().to_ascii_lowercase(), bounds.get_y()));
-        }
-        let children: Vec<NodeId> = tree.children_vec(nid);
-        for child in children.into_iter().rev() {
-            stack.push(child);
-        }
-    }
-    let threshold_y: f32 = scroll_rect.get_y() + 84.0;
-    let mut search_from: usize = 0;
+    let positions: Vec<(String, f32)> =
+        resolve_toc_heading_positions(tree, body_root, scroll_id, toc_items);
+    let threshold_content_y: f32 = cur_y + 24.0;
     let mut active: Option<String> = None;
-    for item in toc_items.iter() {
-        let needle: String = item.get_title().trim().to_ascii_lowercase();
-        let mut matched_y: Option<f32> = None;
-        for (idx, (txt, y)) in rendered_headings.iter().enumerate().skip(search_from) {
-            if txt == &needle {
-                matched_y = Some(*y);
-                search_from = idx + 1;
-                break;
-            }
-        }
-        if let Some(hy) = matched_y
-            && hy <= threshold_y
-        {
-            active = Some(item.get_slug().clone());
+    for (slug, content_y) in positions.into_iter() {
+        if content_y <= threshold_content_y {
+            active = Some(slug);
         }
     }
     active.or_else(|| {
@@ -1939,9 +2174,10 @@ fn mount_docs_toc_tree_branch(
         Style::default()
             .row()
             .width(Length::Percent(100.0))
+            .min_height(Length::Px(28.0))
             .align(AlignItems::Center)
             .gap(SPACE_XS)
-            .padding(Edges::symmetric(5.0, SPACE_SM))
+            .padding(Edges::symmetric(4.0, SPACE_SM))
             .background(bg)
             .radius(lg.get_radius_sm())
             .overflow(Overflow::Hidden)
@@ -1973,7 +2209,7 @@ fn mount_docs_toc_tree_branch(
         } else {
             lp.get_muted_foreground()
         };
-        Style::default()
+        let mut st: Style = Style::default()
             .flex_grow(1.0)
             .flex_shrink(1.0)
             .min_width(Length::Px(0.0))
@@ -1985,7 +2221,9 @@ fn mount_docs_toc_tree_branch(
             })
             .color(fg)
             .overflow(Overflow::Hidden)
-            .text_overflow(TextOverflow::Ellipsis)
+            .text_overflow(TextOverflow::Ellipsis);
+        st.get_mut_text().set_line_height(1.25);
+        st
     };
     let slug_for_click: String = slug_owned.clone();
     let title_for_click: String = title_owned.clone();
@@ -2575,6 +2813,10 @@ fn mount_unlocked_doc_article(
     let scroll_tick_sig: Signal<u64> = state.get_scroll_tick();
     let active_route_sig: Signal<String> = state.get_active_route();
     let pending_anchor_sig: Signal<Option<String>> = state.get_pending_anchor_scroll();
+    let pending_restore_sig: Signal<Option<(f32, Option<String>)>> =
+        state.get_pending_scroll_restore();
+    let toc_click_lock: Rc<RefCell<Option<(String, String, f32)>>> =
+        Rc::clone(state.get_toc_click_lock());
     let toc_title: &str = state.get_site().resolved_toc_label();
     let toc_items_owned: Vec<DocTocItem> = page.get_toc().to_vec();
     let page_route_owned: String = page.get_route().clone();
@@ -2588,15 +2830,29 @@ fn mount_unlocked_doc_article(
     }
     let toc_row_nodes: Rc<RefCell<HashMap<String, NodeId>>> = Rc::new(RefCell::new(HashMap::new()));
     let scene_jump: SceneHandle = ctx.get_scene().clone();
-    let on_toc_pick: DocTocPickCallback = Rc::new(move |slug: &str, title_txt: &str| {
-        let _: bool = toc_slug_sig.set_if_changed(slug.to_string());
+    let toc_items_click: Vec<DocTocItem> = toc_items_owned.clone();
+    let route_for_click: String = page_route_owned.clone();
+    let click_lock_pick: Rc<RefCell<Option<(String, String, f32)>>> = Rc::clone(&toc_click_lock);
+    let on_toc_pick: DocTocPickCallback = Rc::new(move |slug: &str, _title_txt: &str| {
+        let mut applied_y_opt: Option<f32> = None;
         scene_jump.with_write(
             |tree: &mut SceneTree| {
-                scroll_doc_to_heading(tree, body_node, title_txt);
+                if let Some(scroll_id) = find_enclosing_scroll_view(tree, body_node) {
+                    applied_y_opt =
+                        scroll_doc_to_toc_slug(tree, body_node, scroll_id, &toc_items_click, slug);
+                }
             },
             (),
         );
+        let applied_y: f32 = applied_y_opt.unwrap_or(0.0);
+        if let Ok(mut lock_guard) = click_lock_pick.try_borrow_mut() {
+            *lock_guard = Some((route_for_click.clone(), slug.to_string(), applied_y));
+        }
+        let _: bool = toc_slug_sig.set_if_changed(slug.to_string());
+        sync_docs_browser_hash(&route_for_click, Some(slug));
+        persist_docs_scroll_state(&route_for_click, applied_y, slug);
         let _: bool = scroll_tick_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+        notify_frame_needed();
     });
     let right_toc_widget: NodeId = mount_docs_tree_toc(
         page.get_toc(),
@@ -2740,16 +2996,20 @@ fn mount_unlocked_doc_article(
                 let _: bool = toc_slug_sig.set_if_changed(first_it.get_slug().clone());
             }
         });
+        let click_lock_spy: Rc<RefCell<Option<(String, String, f32)>>> = Rc::clone(&toc_click_lock);
         Effect::new(move || {
             let _: u64 = scroll_tick_sig.get();
             let _: Size = vp_sig.get();
             let cur_r: String = active_route_sig.get();
             let pending_anchor: Option<String> = pending_anchor_sig.get();
+            let pending_restore: Option<(f32, Option<String>)> = pending_restore_sig.get();
             if cur_r != page_route_owned {
                 return;
             }
             let mut next_slug: Option<String> = None;
             let mut consumed_anchor: bool = false;
+            let mut consumed_restore: bool = false;
+            let mut persist_snap: Option<(f32, String)> = None;
             scene_sticky.with_write(
                 |tree: &mut SceneTree| {
                     let Some(scroll_id) = find_enclosing_scroll_view(tree, layout_root) else {
@@ -2766,9 +3026,62 @@ fn mount_unlocked_doc_article(
                             .iter()
                             .find(|it: &&DocTocItem| it.get_slug() == anchor_slug)
                     {
-                        scroll_doc_to_heading(tree, body_node, matched.get_title());
-                        next_slug = Some(matched.get_slug().clone());
-                        consumed_anchor = true;
+                        if let Some(applied_y) = scroll_doc_to_toc_slug(
+                            tree,
+                            body_node,
+                            scroll_id,
+                            &toc_items_owned,
+                            matched.get_slug().as_str(),
+                        ) {
+                            let matched_slug: String = matched.get_slug().clone();
+                            if let Ok(mut guard) = click_lock_spy.try_borrow_mut() {
+                                *guard = Some((
+                                    page_route_owned.clone(),
+                                    matched_slug.clone(),
+                                    applied_y,
+                                ));
+                            }
+                            persist_snap = Some((applied_y, matched_slug.clone()));
+                            next_slug = Some(matched_slug);
+                            consumed_anchor = true;
+                        }
+                    } else if let Some((saved_y, saved_slug_opt)) = pending_restore.as_ref() {
+                        let (cur_x, content_h): (f32, f32) = tree
+                            .get_node(scroll_id)
+                            .map(|n: &SceneNode| {
+                                (
+                                    n.get_layout_box().get_scroll_offset().get_x(),
+                                    n.get_layout_box().get_content_size().get_height(),
+                                )
+                            })
+                            .unwrap_or((0.0, 0.0));
+                        let max_scroll: f32 = (content_h - scroll_rect.get_height()).max(0.0);
+                        let clamped_y: f32 = saved_y.clamp(0.0, max_scroll);
+                        tree.set_scroll_offset(scroll_id, Point::new(cur_x, clamped_y));
+                        tree.mark_dirty(scroll_id, DIRTY_PAINT);
+                        let valid_saved: Option<String> =
+                            saved_slug_opt.clone().filter(|s: &String| {
+                                toc_items_owned
+                                    .iter()
+                                    .any(|it: &DocTocItem| it.get_slug() == s)
+                            });
+                        let resolved: Option<String> = valid_saved.or_else(|| {
+                            compute_active_toc_slug_for_scroll(
+                                tree,
+                                body_node,
+                                scroll_id,
+                                &toc_items_owned,
+                            )
+                        });
+                        if let Some(ref slug_str) = resolved {
+                            if let Ok(mut guard) = click_lock_spy.try_borrow_mut() {
+                                *guard =
+                                    Some((page_route_owned.clone(), slug_str.clone(), clamped_y));
+                            }
+                            persist_snap = Some((clamped_y, slug_str.clone()));
+                        }
+                        next_slug = resolved;
+                        consumed_restore = true;
                     }
                     let is_wide: bool =
                         tree.get_node(right_toc_host).is_some_and(|n: &SceneNode| {
@@ -2813,12 +3126,46 @@ fn mount_unlocked_doc_article(
                         }
                     }
                     if next_slug.is_none() {
-                        next_slug = compute_active_toc_slug_for_scroll(
-                            tree,
-                            body_node,
-                            scroll_id,
-                            &toc_items_owned,
-                        );
+                        let cur_scroll_y: f32 = tree
+                            .get_node(scroll_id)
+                            .map(|n: &SceneNode| {
+                                n.get_layout_box().get_scroll_offset().get_y().max(0.0)
+                            })
+                            .unwrap_or(0.0);
+                        let locked_match: Option<String> = click_lock_spy
+                            .try_borrow_mut()
+                            .ok()
+                            .and_then(|mut guard: RefMut<'_, Option<(String, String, f32)>>| {
+                                let keep: Option<String> = guard.as_ref().and_then(
+                                    |(lr, lslug, ly): &(String, String, f32)| {
+                                        if lr == &page_route_owned
+                                            && (cur_scroll_y - *ly).abs() <= 2.5
+                                        {
+                                            Some(lslug.clone())
+                                        } else {
+                                            None
+                                        }
+                                    },
+                                );
+                                if keep.is_none() {
+                                    *guard = None;
+                                }
+                                keep
+                            });
+                        if let Some(locked_slug) = locked_match {
+                            next_slug = Some(locked_slug);
+                        } else {
+                            let computed: Option<String> = compute_active_toc_slug_for_scroll(
+                                tree,
+                                body_node,
+                                scroll_id,
+                                &toc_items_owned,
+                            );
+                            if let Some(ref slug_str) = computed {
+                                persist_snap = Some((cur_scroll_y, slug_str.clone()));
+                            }
+                            next_slug = computed;
+                        }
                     }
                     let target_slug: String = next_slug
                         .clone()
@@ -2837,8 +3184,14 @@ fn mount_unlocked_doc_article(
             if consumed_anchor {
                 let _: bool = pending_anchor_sig.set_if_changed(None);
             }
+            if consumed_restore {
+                let _: bool = pending_restore_sig.set_if_changed(None);
+            }
             if let Some(slug) = next_slug {
                 let _: bool = toc_slug_sig.set_if_changed(slug);
+            }
+            if let Some((sy, sslug)) = persist_snap {
+                persist_docs_scroll_state(&page_route_owned, sy, &sslug);
             }
         })
     });
@@ -3174,7 +3527,7 @@ fn mount_docs_catalog_branch(
             .min_height(Length::Px(32.0))
             .align(AlignItems::Center)
             .gap(SPACE_XS)
-            .padding(Edges::symmetric(5.0, SPACE_SM))
+            .padding(Edges::symmetric(4.0, SPACE_SM))
             .background(bg)
             .radius(lg.get_radius_sm())
             .overflow(Overflow::Hidden)
@@ -3195,7 +3548,7 @@ fn mount_docs_catalog_branch(
         } else {
             lp.get_muted_foreground()
         };
-        Style::default()
+        let mut st: Style = Style::default()
             .flex_grow(1.0)
             .flex_shrink(1.0)
             .min_width(Length::Px(0.0))
@@ -3207,7 +3560,9 @@ fn mount_docs_catalog_branch(
             })
             .color(fg)
             .overflow(Overflow::Hidden)
-            .text_overflow(TextOverflow::Ellipsis)
+            .text_overflow(TextOverflow::Ellipsis);
+        st.get_mut_text().set_line_height(1.25);
+        st
     };
     let route_for_click: Option<String> = direct_route.clone();
     let first_for_click: Option<String> = first_child;
@@ -3497,6 +3852,8 @@ fn mount_docs_locale_dropdown_portal(
     let mut ctx: Context = current_context();
     let open_sig: Signal<bool> = state.get_locale_menu_open();
     let last_href_sig: Signal<String> = state.get_last_locale_href();
+    let active_route_sig: Signal<String> = state.get_active_route();
+    let active_toc_sig: Signal<String> = state.get_active_toc_slug();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -3517,8 +3874,8 @@ fn mount_docs_locale_dropdown_portal(
         } else {
             loc.get_dir().to_ascii_uppercase()
         };
-        let target_href: String =
-            resolve_locale_switch_href(active_prefix.as_str(), loc.get_prefix().as_str());
+        let active_prefix_pick: String = active_prefix.clone();
+        let target_prefix_pick: String = loc.get_prefix().clone();
         let (init_bg, init_fg): (Color, Color) = if is_cur {
             let s: SurfaceColors = p.surface(SurfaceRole::Primary);
             (s.get_bg(), s.get_fg())
@@ -3526,10 +3883,29 @@ fn mount_docs_locale_dropdown_portal(
             (COLOR_TRANSPARENT, card_s.get_fg())
         };
         let on_pick_locale = move |_: &UiEvent| {
+            let cur_route: String = active_route_sig.get_untracked();
+            let cur_anchor: String = active_toc_sig.get_untracked();
+            #[cfg(target_arch = "wasm32")]
+            let base_dir: String = window()
+                .and_then(|win: Window| win.location().pathname().ok())
+                .map(|pn: String| {
+                    resolve_site_root_from_pathname(pn.as_str(), active_prefix_pick.as_str())
+                })
+                .unwrap_or_else(|| asset_base_for_locale_prefix(active_prefix_pick.as_str()));
+            #[cfg(not(target_arch = "wasm32"))]
+            let base_dir: String = asset_base_for_locale_prefix(active_prefix_pick.as_str());
+            let target_href: String = build_locale_switch_url(
+                base_dir.as_str(),
+                target_prefix_pick.as_str(),
+                cur_route.as_str(),
+                (!cur_anchor.is_empty()).then_some(cur_anchor.as_str()),
+            );
             let _: bool = last_href_sig.set_if_changed(target_href.clone());
             let _: bool = open_sig.set_if_changed(false);
             #[cfg(target_arch = "wasm32")]
-            open_browser_url(&target_href, false);
+            if !is_cur {
+                open_browser_url(&target_href, false);
+            }
         };
         let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
             if is_cur {
@@ -4964,10 +5340,105 @@ pub fn apply_docs_history_navigation(
             .map(|it: &DocTocItem| it.get_slug().clone())
             .unwrap_or_default()
     });
+    if let Ok(mut guard) = state.get_toc_click_lock().try_borrow_mut() {
+        *guard = None;
+    }
     let _: bool = state.get_active_toc_slug().set_if_changed(resolved_slug);
     let _: bool = state.get_pending_anchor_scroll().set_if_changed(anchor);
+    let _: bool = state.get_pending_scroll_restore().set_if_changed(None);
     state.get_pending_post_layout_sync().set(true);
     target_route
+}
+
+/// Synchronizes browser URL hash (`#<route>` or `#<route>#<anchor>`) without pushing redundant history entries or triggering reload loops.
+///
+/// # Arguments
+///
+/// - `&str` - Active canonical documentation route path.
+/// - `Option<&str>` - Optional active TOC heading anchor slug.
+pub(crate) fn sync_docs_browser_hash(route: &str, anchor: Option<&str>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if WEB_DOCS_SYNCING_FROM_HISTORY.with(Cell::get) {
+            return;
+        }
+        let Some(win) = window() else {
+            return;
+        };
+        let norm_route: String = if route.is_empty() || route == "/" {
+            "/".to_string()
+        } else if route.starts_with('/') {
+            route.to_string()
+        } else {
+            format!("/{route}")
+        };
+        let clean_anchor: Option<&str> = anchor
+            .map(|a: &str| a.trim().trim_start_matches('#').trim())
+            .filter(|a: &&str| !a.is_empty());
+        let target_hash: String = match clean_anchor {
+            Some(slug) => format!("#{norm_route}#{slug}"),
+            None => format!("#{norm_route}"),
+        };
+        if win.location().hash().ok().as_deref() == Some(target_hash.as_str()) {
+            return;
+        }
+        let replaced: bool = win
+            .history()
+            .ok()
+            .and_then(|hist: History| {
+                hist.replace_state_with_url(&JsValue::NULL, "", Some(&target_hash))
+                    .ok()
+            })
+            .is_some();
+        if !replaced {
+            let prev: bool =
+                WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.replace(true));
+            let _: Result<(), JsValue> = win.location().set_hash(&target_hash);
+            WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _: (&str, Option<&str>) = (route, anchor);
+}
+
+/// Persists `(route, scroll_y, active_slug)` into browser `sessionStorage` (`DOCS_SCROLL_STORAGE_KEY`) so refreshing preserves reading position.
+///
+/// # Arguments
+///
+/// - `&str` - Active canonical route path.
+/// - `f32` - Current vertical scroll offset in logical pixels.
+/// - `&str` - Active TOC heading anchor slug.
+pub(crate) fn persist_docs_scroll_state(route: &str, scroll_y: f32, active_slug: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(win) = window()
+            && let Ok(Some(storage)) = win.session_storage()
+        {
+            let payload: String = format_docs_scroll_snapshot(route, scroll_y, active_slug);
+            let _: Result<(), JsValue> = storage.set_item(DOCS_SCROLL_STORAGE_KEY, &payload);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _: (&str, f32, &str) = (route, scroll_y, active_slug);
+}
+
+/// Loads a previously persisted `(scroll_y, slug)` snapshot for `expected_route` from browser `sessionStorage`.
+///
+/// # Arguments
+///
+/// - `&str` - Canonical documentation route being restored.
+///
+/// # Returns
+///
+/// - `Option<(f32, Option<String>)>` - Saved scroll position and optional TOC slug when available.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn load_persisted_docs_scroll_state(
+    expected_route: &str,
+) -> Option<(f32, Option<String>)> {
+    let win: Window = window()?;
+    let storage: Storage = win.session_storage().ok()??;
+    let raw: String = storage.get_item(DOCS_SCROLL_STORAGE_KEY).ok()??;
+    parse_docs_scroll_snapshot(&raw, expected_route)
 }
 
 /// Loads persisted unlocked documentation password secrets from browser `localStorage` (`"euv_docs_unlocked_v1"`).
@@ -5288,7 +5759,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
             .unwrap_or_else(|| "/".to_string());
         (fallback, None)
     };
-    let active_route: Signal<String> = Signal::new(initial_route);
+    let active_route: Signal<String> = Signal::new(initial_route.clone());
     let search_query: Signal<String> = Signal::new(String::new());
     let tokens: ThemeTokens = ThemeTokens::resolve(active_feature_scheme(), ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
@@ -5297,6 +5768,15 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
         let _: bool = state
             .get_pending_anchor_scroll()
             .set_if_changed(Some(anchor));
+    } else if let Some((saved_y, saved_slug)) =
+        load_persisted_docs_scroll_state(initial_route.as_str())
+    {
+        if let Some(ref slug) = saved_slug {
+            let _: bool = state.get_active_toc_slug().set_if_changed(slug.clone());
+        }
+        let _: bool = state
+            .get_pending_scroll_restore()
+            .set_if_changed(Some((saved_y, saved_slug)));
     }
     let has_home: bool = state
         .get_site()

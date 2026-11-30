@@ -36,6 +36,7 @@ use std::{
     io::{Error, Read, Write},
     net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
+    sync::Arc,
     thread::spawn,
     time::Instant,
 };

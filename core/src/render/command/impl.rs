@@ -263,6 +263,64 @@ impl DisplayList {
         arena.cur_base_digest = saved.1;
     }
 
+    /// Attenuates color and alpha channels across `commands[start..end]` by `opacity` and mixes `opacity` into streaming digests.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `usize` - Inclusive start command index.
+    /// - `usize` - Exclusive end command index.
+    /// - `f32` - Effective opacity factor in `(0.0, 1.0)`.
+    pub(crate) fn attenuate_range_opacity(&mut self, start: usize, end: usize, opacity: f32) {
+        if opacity >= 0.999 || start >= end {
+            return;
+        }
+        let clamped: f32 = opacity.clamp(0.0, 1.0);
+        let Self {
+            commands, arena, ..
+        } = self;
+        let end_clamped: usize = end.min(commands.len());
+        for cmd in commands[start..end_clamped].iter_mut() {
+            match cmd {
+                DrawCommand::Clear(c)
+                | DrawCommand::Line { color: c, .. }
+                | DrawCommand::Circle { color: c, .. }
+                | DrawCommand::Triangle { color: c, .. }
+                | DrawCommand::TextCaret { color: c, .. } => {
+                    *c = c.multiply_alpha(clamped);
+                }
+                DrawCommand::FillRoundedRect { color, border, .. } => {
+                    *color = color.multiply_alpha(clamped);
+                    border.set_color(border.get_color().multiply_alpha(clamped));
+                }
+                DrawCommand::LinearGradientRect { gradient, .. } => {
+                    gradient.set_start_color(gradient.get_start_color().multiply_alpha(clamped));
+                    gradient.set_end_color(gradient.get_end_color().multiply_alpha(clamped));
+                }
+                DrawCommand::BoxShadow { shadow, .. } => {
+                    shadow.set_color(shadow.get_color().multiply_alpha(clamped));
+                }
+                DrawCommand::TextRun { style, .. } => {
+                    style.set_color(style.get_color().multiply_alpha(clamped));
+                }
+                DrawCommand::SpriteRegion { tint, .. } => {
+                    *tint = tint.multiply_alpha(clamped);
+                }
+                DrawCommand::BackdropBlur { .. }
+                | DrawCommand::Image { .. }
+                | DrawCommand::SharedImage { .. }
+                | DrawCommand::PushClip(_)
+                | DrawCommand::PushRoundedClip { .. }
+                | DrawCommand::PopClip => {}
+            }
+        }
+        let op_bits: u64 = clamped.to_bits() as u64;
+        Self::mix_hash(&mut arena.running_fast_hash, op_bits);
+        if !arena.base_layer_finalized {
+            Self::mix_hash(&mut arena.cur_base_digest, op_bits);
+        }
+    }
+
     /// Locks the base-layer split index and bumps the monotonic `base_layer_version` only if base commands changed.
     ///
     /// # Arguments
@@ -2782,6 +2840,47 @@ impl PaintPass {
                         content_b.get_width(),
                         content_b.get_height(),
                     );
+                    let has_box_chrome: bool = style
+                        .paint
+                        .background_color()
+                        .is_some_and(|c: Color| c.get_a() > 0)
+                        || style.paint.background_gradient().is_some()
+                        || style.paint.get_border().get_width() > 0.0
+                        || style.layout.get_height() != Length::Auto
+                        || style.layout.get_min_height() != Length::Auto;
+                    let text_run_rect: Rect = if has_box_chrome
+                        && shifted_content.get_height() > 1.0
+                    {
+                        let cached_h: f32 = node.layout_box.get_content_size().get_height();
+                        let measured_h: f32 =
+                            if cached_h > 0.0 && cached_h + 0.5 < shifted_content.get_height() {
+                                cached_h
+                            } else {
+                                DeterministicTextMeasurer
+                                    .measure_size(
+                                        text.as_str(),
+                                        text_style,
+                                        Some(shifted_content.get_width().max(1.0)),
+                                    )
+                                    .get_height()
+                            };
+                        if measured_h > 0.0 && shifted_content.get_height() > measured_h + 0.5 {
+                            let v_off_phys: f32 =
+                                (((shifted_content.get_height() - measured_h) * 0.5).max(0.0)
+                                    * scale)
+                                    .round();
+                            Rect::new(
+                                shifted_content.get_x(),
+                                (cy0 + total_off_y + v_off_phys) * inv_scale,
+                                shifted_content.get_width(),
+                                measured_h,
+                            )
+                        } else {
+                            shifted_content
+                        }
+                    } else {
+                        shifted_content
+                    };
                     if let Some(sel_range) = tree.text_selection_range_for(node_id) {
                         let sel_color: Color = tree
                             .effective_selection_color(node_id)
@@ -2789,21 +2888,39 @@ impl PaintPass {
                         let sel_rects: Vec<Rect> = compute_text_selection_rects(
                             text.as_str(),
                             text_style,
-                            shifted_content,
+                            text_run_rect,
                             sel_range,
                         );
+                        let sel_single_to_end: bool = sel_rects.len() == 1
+                            && text_style.get_align() == TextAlign::Left
+                            && sel_range.1 >= text.chars().count();
+                        let exact_span_right: f32 =
+                            ((content_b.right() * scale).round() + total_off_x) * inv_scale;
                         for sel_rect in sel_rects.into_iter() {
+                            let sx0: f32 = (sel_rect.get_x() * scale).round() * inv_scale;
+                            let sy0: f32 = (sel_rect.get_y() * scale).round() * inv_scale;
+                            let sx1: f32 = if sel_single_to_end {
+                                exact_span_right.max(sx0 + inv_scale)
+                            } else {
+                                (sel_rect.right() * scale).round() * inv_scale
+                            };
+                            let sy1: f32 = (sel_rect.bottom() * scale).round() * inv_scale;
                             display_list.push(DrawCommand::FillRoundedRect {
-                                rect: sel_rect,
+                                rect: Rect::new(
+                                    sx0,
+                                    sy0,
+                                    (sx1 - sx0).max(inv_scale),
+                                    (sy1 - sy0).max(inv_scale),
+                                ),
                                 color: sel_color,
-                                radius: CornerRadius::all(2.0),
+                                radius: CornerRadius::default(),
                                 border: Border::default(),
                             });
                         }
                     }
                     let pooled_text: String = display_list.alloc_text(text.as_str());
                     display_list.push(DrawCommand::TextRun {
-                        rect: shifted_content,
+                        rect: text_run_rect,
                         text: pooled_text,
                         style: text_style,
                     });
@@ -2890,10 +3007,19 @@ impl PaintPass {
                             sel_range,
                         );
                         for sel_rect in sel_rects.into_iter() {
+                            let sx0: f32 = (sel_rect.get_x() * scale).round() * inv_scale;
+                            let sy0: f32 = (sel_rect.get_y() * scale).round() * inv_scale;
+                            let sx1: f32 = (sel_rect.right() * scale).round() * inv_scale;
+                            let sy1: f32 = (sel_rect.bottom() * scale).round() * inv_scale;
                             display_list.push(DrawCommand::FillRoundedRect {
-                                rect: sel_rect,
+                                rect: Rect::new(
+                                    sx0,
+                                    sy0,
+                                    (sx1 - sx0).max(inv_scale),
+                                    (sy1 - sy0).max(inv_scale),
+                                ),
                                 color: sel_color,
-                                radius: CornerRadius::all(2.0),
+                                radius: CornerRadius::default(),
                                 border: Border::default(),
                             });
                         }
@@ -2962,6 +3088,13 @@ impl PaintPass {
                         let canvas_cmd_start: usize = display_list.len();
                         func(bounds, display_list);
                         let canvas_cmd_end: usize = display_list.len();
+                        if opacity < 0.999 {
+                            display_list.attenuate_range_opacity(
+                                canvas_cmd_start,
+                                canvas_cmd_end,
+                                opacity,
+                            );
+                        }
                         if *caching != CanvasCaching::RetainedStatic {
                             let canvas_is_dynamic: bool =
                                 if let Some(cache) = scratch.fragments.as_deref_mut() {
@@ -3099,11 +3232,12 @@ impl PaintPass {
             let max_scroll_x: f32 = (total_w - view_w).max(0.0);
             let has_v_bar: bool = max_scroll_y > 1.0;
             let has_h_bar: bool = max_scroll_x > 1.0 && bounds.get_width() > 24.0;
-            let corner_inset: f32 = if has_v_bar && has_h_bar { 8.0 } else { 0.0 };
+            let corner_inset: f32 = if has_v_bar && has_h_bar { 6.0 } else { 0.0 };
             if has_v_bar {
                 let track_margin: f32 = 3.0;
-                let track_w: f32 = if hovered { 6.0 } else { 4.0 };
-                let track_x: f32 = (inner_x + inner_w - track_w - 2.0).max(inner_x);
+                let edge_inset: f32 = 1.0;
+                let thumb_w: f32 = if hovered || pressed { 4.5 } else { 3.0 };
+                let track_x: f32 = (inner_x + inner_w - thumb_w - edge_inset).max(inner_x);
                 let track_y: f32 = inner_y + track_margin;
                 let track_h: f32 = (inner_h - track_margin * 2.0 - corner_inset).max(16.0);
                 let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
@@ -3111,42 +3245,34 @@ impl PaintPass {
                 let thumb_h: f32 = (track_h * ratio).clamp(min_thumb_h, track_h);
                 let scroll_frac: f32 = (scroll_y / max_scroll_y).clamp(0.0, 1.0);
                 let thumb_y: f32 = track_y + (track_h - thumb_h) * scroll_frac;
-                let track_x_snapped: f32 = (track_x * scale).round() * inv_scale;
-                let track_y_snapped: f32 = (track_y * scale).round() * inv_scale;
-                let track_w_snapped: f32 = (track_w * scale).round().max(1.0) * inv_scale;
-                let track_h_snapped: f32 = (track_h * scale).round().max(1.0) * inv_scale;
+                let thumb_x_snapped: f32 = (track_x * scale).round() * inv_scale;
+                let thumb_w_snapped: f32 = (thumb_w * scale).round().max(1.0) * inv_scale;
                 let thumb_y_snapped: f32 = (thumb_y * scale).round() * inv_scale;
                 let thumb_h_snapped: f32 = (thumb_h * scale).round().max(1.0) * inv_scale;
-                if hovered {
-                    display_list.push(DrawCommand::FillRoundedRect {
-                        rect: Rect::new(
-                            track_x_snapped,
-                            track_y_snapped,
-                            track_w_snapped,
-                            track_h_snapped,
-                        ),
-                        color: Color::rgba(113, 113, 122, 24).multiply_alpha(opacity),
-                        radius: CornerRadius::all(3.0),
-                        border: Border::default(),
-                    });
-                }
-                let thumb_alpha: u8 = if hovered { 180 } else { 112 };
+                let thumb_alpha: u8 = if pressed {
+                    188
+                } else if hovered {
+                    148
+                } else {
+                    88
+                };
                 display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(
-                        track_x_snapped,
+                        thumb_x_snapped,
                         thumb_y_snapped,
-                        track_w_snapped,
+                        thumb_w_snapped,
                         thumb_h_snapped,
                     ),
                     color: Color::rgba(113, 113, 122, thumb_alpha).multiply_alpha(opacity),
-                    radius: CornerRadius::all(track_w * 0.5),
+                    radius: CornerRadius::all(thumb_w * 0.5),
                     border: Border::default(),
                 });
             }
             if has_h_bar {
                 let track_margin: f32 = 3.0;
-                let track_h: f32 = if hovered { 6.0 } else { 4.0 };
-                let track_y: f32 = (inner_y + inner_h - track_h - 2.0).max(inner_y);
+                let edge_inset: f32 = 1.0;
+                let thumb_h: f32 = if hovered || pressed { 4.5 } else { 3.0 };
+                let track_y: f32 = (inner_y + inner_h - thumb_h - edge_inset).max(inner_y);
                 let track_x: f32 = inner_x + track_margin;
                 let track_w: f32 = (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
                 let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
@@ -3154,35 +3280,26 @@ impl PaintPass {
                 let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
                 let scroll_frac: f32 = (scroll_x / max_scroll_x).clamp(0.0, 1.0);
                 let thumb_x: f32 = track_x + (track_w - thumb_w) * scroll_frac;
-                let track_x_snapped: f32 = (track_x * scale).round() * inv_scale;
-                let track_y_snapped: f32 = (track_y * scale).round() * inv_scale;
-                let track_w_snapped: f32 = (track_w * scale).round().max(1.0) * inv_scale;
-                let track_h_snapped: f32 = (track_h * scale).round().max(1.0) * inv_scale;
                 let thumb_x_snapped: f32 = (thumb_x * scale).round() * inv_scale;
+                let thumb_y_snapped: f32 = (track_y * scale).round() * inv_scale;
                 let thumb_w_snapped: f32 = (thumb_w * scale).round().max(1.0) * inv_scale;
-                if hovered {
-                    display_list.push(DrawCommand::FillRoundedRect {
-                        rect: Rect::new(
-                            track_x_snapped,
-                            track_y_snapped,
-                            track_w_snapped,
-                            track_h_snapped,
-                        ),
-                        color: Color::rgba(113, 113, 122, 24).multiply_alpha(opacity),
-                        radius: CornerRadius::all(3.0),
-                        border: Border::default(),
-                    });
-                }
-                let thumb_alpha: u8 = if hovered { 180 } else { 112 };
+                let thumb_h_snapped: f32 = (thumb_h * scale).round().max(1.0) * inv_scale;
+                let thumb_alpha: u8 = if pressed {
+                    188
+                } else if hovered {
+                    148
+                } else {
+                    88
+                };
                 display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(
                         thumb_x_snapped,
-                        track_y_snapped,
+                        thumb_y_snapped,
                         thumb_w_snapped,
-                        track_h_snapped,
+                        thumb_h_snapped,
                     ),
                     color: Color::rgba(113, 113, 122, thumb_alpha).multiply_alpha(opacity),
-                    radius: CornerRadius::all(track_h * 0.5),
+                    radius: CornerRadius::all(thumb_h * 0.5),
                     border: Border::default(),
                 });
             }

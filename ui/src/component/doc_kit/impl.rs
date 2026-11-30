@@ -1037,6 +1037,8 @@ impl EuvDocSectionNav {
                             node_ref: badge_box
                             style: {
                                 flex_shrink: 0.0
+                                justify: JustifyContent::Center
+                                align: AlignItems::Center
                                 padding: Edges::symmetric(1.0, 6.0)
                                 radius: RADIUS_PILL
                                 background: init_p.get_muted()

@@ -1,5 +1,124 @@
 use super::*;
 
+/// Encodes raw proxy credentials (`"user:pass"`) into an HTTP `Basic <base64>` header value, or preserves pre-prefixed auth schemes.
+///
+/// # Arguments
+///
+/// - `&str` - Raw proxy credential string (e.g. `"dev:secret"`, `"Basic ..."`, or `"Bearer ..."`).
+///
+/// # Returns
+///
+/// - `String` - Normalized `Proxy-Authorization` header value.
+#[must_use]
+pub fn encode_proxy_basic_auth(raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lower: String = trimmed.to_ascii_lowercase();
+    if lower.starts_with("basic ") || lower.starts_with("bearer ") {
+        return trimmed.to_string();
+    }
+    let bytes: &[u8] = trimmed.as_bytes();
+    let mut out: String = String::with_capacity(6 + bytes.len().div_ceil(3) * 4);
+    out.push_str("Basic ");
+    let mut idx: usize = 0;
+    while idx < bytes.len() {
+        let b0: u8 = bytes[idx];
+        let b1: u8 = if idx + 1 < bytes.len() {
+            bytes[idx + 1]
+        } else {
+            0
+        };
+        let b2: u8 = if idx + 2 < bytes.len() {
+            bytes[idx + 2]
+        } else {
+            0
+        };
+        let triple: u32 = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
+        out.push(BASE64_STD_TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(BASE64_STD_TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if idx + 1 < bytes.len() {
+            out.push(BASE64_STD_TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if idx + 2 < bytes.len() {
+            out.push(BASE64_STD_TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        idx += 3;
+    }
+    out
+}
+
+/// Resolves a `HotUpdateProxyConfig` using a caller-provided environment lookup closure (enabling deterministic tests).
+///
+/// # Arguments
+///
+/// - `F` - Environment lookup function mapping variable name to optional value.
+///
+/// # Returns
+///
+/// - `HotUpdateProxyConfig` - Resolved hot-update server and proxy settings.
+#[must_use]
+pub fn resolve_proxy_env_from<F>(get_var: F) -> HotUpdateProxyConfig
+where
+    F: Fn(&str) -> Option<String>,
+{
+    /// Body of the `lookup_non_empty` free function.
+    ///
+    /// # Arguments
+    ///
+    /// - `&F` - Shared reference to a `F`.
+    /// - `&str` - Shared reference to a `str`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - `Some(...)` on success, `None` otherwise.
+    fn lookup_non_empty<F>(get_var: &F, name: &str) -> Option<String>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        get_var(name)
+            .map(|v: String| v.trim().to_string())
+            .filter(|v: &String| !v.is_empty())
+    }
+    let server_url: String = lookup_non_empty(&get_var, ENV_EUV_UPDATE_URL)
+        .unwrap_or_else(|| DEFAULT_HOT_UPDATE_SERVER_URL.to_string());
+    let proxy_url: Option<String> = lookup_non_empty(&get_var, ENV_EUV_PROXY_URL)
+        .or_else(|| lookup_non_empty(&get_var, ENV_HTTPS_PROXY))
+        .or_else(|| lookup_non_empty(&get_var, ENV_HTTP_PROXY))
+        .or_else(|| lookup_non_empty(&get_var, ENV_HTTPS_PROXY_LOWER))
+        .or_else(|| lookup_non_empty(&get_var, ENV_HTTP_PROXY_LOWER));
+    HotUpdateProxyConfig::new(
+        server_url,
+        proxy_url,
+        None,
+        DEFAULT_HOT_UPDATE_CHANNEL.to_string(),
+        true,
+        DEFAULT_POLL_FALLBACK_SECS,
+    )
+}
+
+/// Resolves a `HotUpdateProxyConfig` from standard process environment variables (`EUV_UPDATE_URL`, `EUV_PROXY_URL`, `HTTPS_PROXY`, `HTTP_PROXY`).
+///
+/// # Returns
+///
+/// - `HotUpdateProxyConfig` - Resolved on-device hot-update configuration.
+#[must_use]
+pub fn resolve_proxy_env() -> HotUpdateProxyConfig {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        resolve_proxy_env_from(|name: &str| env::var(name).ok())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        resolve_proxy_env_from(|_: &str| None)
+    }
+}
+
 /// Starts the dedicated background `UpdateWorker` thread with live Hyperlane SSE subscription and manifest reconciliation (Sec 11.2 / 11.8).
 ///
 /// # Arguments
@@ -149,7 +268,7 @@ pub(crate) fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, DynamicReleaseE
     Ok(out)
 }
 
-/// Executes a single synchronous HTTP/1.1 GET request against `authority` and returns `(status_code, body)`.
+/// Executes a single synchronous HTTP/1.1 GET request against `authority` (directly or via an explicit HTTP forward proxy) and returns `(status_code, body)`.
 ///
 /// # Arguments
 ///
@@ -157,18 +276,32 @@ pub(crate) fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, DynamicReleaseE
 /// - `&str` - Request path and query string.
 /// - `&[(&str, &str)]` - Additional HTTP headers to include.
 /// - `u64` - Connect/read timeout in milliseconds.
+/// - `Option<&str>` - Optional explicit HTTP forward proxy URL (`http://proxy:port`).
+/// - `Option<&str>` - Optional `Proxy-Authorization` credential string.
 ///
 /// # Returns
 ///
 /// - `Result<(u16, Vec<u8>), DynamicReleaseError>` - HTTP status code and decoded response body.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn http_get_once(
+pub(crate) fn http_get_once_with_proxy(
     authority: &str,
     path_and_query: &str,
     extra_headers: &[(&str, &str)],
     timeout_ms: u64,
+    proxy_url: Option<&str>,
+    proxy_auth: Option<&str>,
 ) -> Result<(u16, Vec<u8>), DynamicReleaseError> {
-    let addr: SocketAddr = authority
+    let (dial_authority, request_target): (&str, String) =
+        if let Some(raw_proxy) = proxy_url.map(str::trim).filter(|p: &&str| !p.is_empty()) {
+            let (proxy_auth_host, _): (&str, &str) = parse_http_base_url(raw_proxy)?;
+            (
+                proxy_auth_host,
+                format!("{UPDATE_HTTP_SCHEME}{authority}{path_and_query}"),
+            )
+        } else {
+            (authority, path_and_query.to_string())
+        };
+    let addr: SocketAddr = dial_authority
         .to_socket_addrs()
         .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?
         .next()
@@ -179,7 +312,16 @@ pub(crate) fn http_get_once(
     let _: Result<(), io::Error> = stream.set_read_timeout(Some(timeout));
     let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
     let mut req: String =
-        format!("GET {path_and_query} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
+        format!("GET {request_target} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
+    if let Some(auth) = proxy_auth.map(str::trim).filter(|a: &&str| !a.is_empty()) {
+        let encoded: String = encode_proxy_basic_auth(auth);
+        if !encoded.is_empty() {
+            req.push_str(HDR_PROXY_AUTHORIZATION);
+            req.push_str(": ");
+            req.push_str(&encoded);
+            req.push_str("\r\n");
+        }
+    }
     for (k, v) in extra_headers.iter() {
         req.push_str(k);
         req.push_str(": ");
@@ -468,10 +610,16 @@ pub(crate) fn prepare_release_with_shared(
 /// - `Arc<UpdateWorkerShared>` - Shared worker coordination state.
 #[cfg(not(target_arch = "wasm32"))]
 fn run_update_worker_loop(shared: Arc<UpdateWorkerShared>) {
-    let transport: HttpReleaseTransport = HttpReleaseTransport::new(
+    let mut transport: HttpReleaseTransport = HttpReleaseTransport::new(
         shared.config.get_base_url().clone(),
         shared.config.get_http_timeout_ms(),
     );
+    if let Some(proxy) = shared.config.proxy_url_str() {
+        let _: &mut HttpReleaseTransport = transport.set_proxy_url(Some(proxy.to_string()));
+    }
+    if let Some(auth) = shared.config.proxy_auth_str() {
+        let _: &mut HttpReleaseTransport = transport.set_proxy_auth(Some(auth.to_string()));
+    }
     let backoff: Duration = Duration::from_millis(shared.config.get_reconnect_backoff_ms().max(25));
     while shared.running.load(Ordering::Acquire) {
         if shared.reconcile_requested.swap(false, Ordering::AcqRel) {
@@ -546,7 +694,18 @@ fn stream_sse_session(
     transport: &HttpReleaseTransport,
 ) -> Result<(), DynamicReleaseError> {
     let (authority, prefix): (&str, &str) = parse_http_base_url(shared.config.get_base_url())?;
-    let addr: SocketAddr = authority
+    let proxy_opt: Option<&str> = shared
+        .config
+        .proxy_url_str()
+        .map(str::trim)
+        .filter(|p: &&str| !p.is_empty());
+    let dial_authority: &str = if let Some(raw_proxy) = proxy_opt {
+        let (proxy_host, _): (&str, &str) = parse_http_base_url(raw_proxy)?;
+        proxy_host
+    } else {
+        authority
+    };
+    let addr: SocketAddr = dial_authority
         .to_socket_addrs()
         .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?
         .next()
@@ -568,14 +727,33 @@ fn stream_sse_session(
         shared.config.get_channel(),
         shared.config.get_host_abi()
     );
+    let request_target: String = if proxy_opt.is_some() {
+        format!("{UPDATE_HTTP_SCHEME}{authority}{path}")
+    } else {
+        path
+    };
     let last_id: Option<String> = shared
         .last_event_id
         .lock()
         .ok()
         .and_then(|g: MutexGuard<'_, Option<String>>| g.clone());
     let mut req: String = format!(
-        "GET {path} HTTP/1.1\r\nHost: {authority}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\n"
+        "GET {request_target} HTTP/1.1\r\nHost: {authority}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\n"
     );
+    if proxy_opt.is_some() {
+        req.push_str(&format!("{HDR_PROXY_CONNECTION}: keep-alive\r\n"));
+        if let Some(auth) = shared
+            .config
+            .proxy_auth_str()
+            .map(str::trim)
+            .filter(|a: &&str| !a.is_empty())
+        {
+            let encoded: String = encode_proxy_basic_auth(auth);
+            if !encoded.is_empty() {
+                req.push_str(&format!("{HDR_PROXY_AUTHORIZATION}: {encoded}\r\n"));
+            }
+        }
+    }
     if let Some(cursor) = last_id.as_deref() {
         req.push_str(&format!("{HDR_LAST_EVENT_ID}: {cursor}\r\n"));
     }

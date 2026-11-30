@@ -25,13 +25,13 @@ pub(crate) use parser::{
     should_skip_dir, slugify,
 };
 
-#[cfg(target_arch = "wasm32")]
-use std::cell::RefMut;
+#[cfg(any(target_arch = "wasm32", test))]
+use std::str::SplitN;
 #[cfg(test)]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{
     borrow::Cow,
-    cell::{Cell, Ref, RefCell},
+    cell::{Cell, Ref, RefCell, RefMut},
     cmp::{Ordering, Reverse},
     collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap},
     f32::consts::{FRAC_PI_2, PI, TAU},
@@ -68,5 +68,5 @@ use {
     js_sys::{Function, Promise, Reflect},
     wasm_bindgen::{JsCast, JsValue, closure::Closure},
     wasm_bindgen_futures::{JsFuture, spawn_local},
-    web_sys::{Document, HtmlCanvasElement, MediaQueryList, Window, window},
+    web_sys::{Document, History, HtmlCanvasElement, MediaQueryList, Storage, Window, window},
 };

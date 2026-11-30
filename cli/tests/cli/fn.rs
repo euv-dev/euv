@@ -1003,3 +1003,348 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
     server.shutdown();
     drop(fs::remove_dir_all(&base));
 }
+
+#[cfg(feature = "update-server")]
+#[test]
+fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
+    assert_eq!(
+        resolve_proxy_base_url("https://ota.euv.dev/v1/", None, None, None).as_deref(),
+        Some("https://ota.euv.dev/v1")
+    );
+    assert_eq!(
+        resolve_proxy_base_url("", Some("https"), Some("edge.euv.dev"), Some("/updates/"))
+            .as_deref(),
+        Some("https://edge.euv.dev/updates")
+    );
+    assert_eq!(
+        resolve_proxy_base_url("", None, None, Some("ota-prefix/")).as_deref(),
+        Some("/ota-prefix")
+    );
+    let base: PathBuf = env::temp_dir().join(format!("euv_cli_proxy_hot_update_{}", process::id()));
+    drop(fs::remove_dir_all(&base));
+    fs::create_dir_all(&base).unwrap();
+    let store_dir: PathBuf = base.join("store");
+    let key: &[u8] = b"euv-proxy-hot-update-test-key";
+    let mut srv_cfg: UpdateServerConfig = UpdateServerConfig::default();
+    srv_cfg
+        .set_store_root(store_dir)
+        .set_host("127.0.0.1".to_string())
+        .set_port(0)
+        .set_proxy_base("https://proxy.euv.dev/ota".to_string())
+        .set_heartbeat_ms(200)
+        .set_watch_poll_ms(25);
+    let mut server: UpdateServerHandle = start_update_server(srv_cfg).unwrap();
+    let upstream_addr: SocketAddr = server.address();
+    let expected_auth_hdr: String = encode_proxy_basic_auth("dev:secret");
+    let proxy_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy_addr: SocketAddr = proxy_listener.local_addr().unwrap();
+    proxy_listener.set_nonblocking(true).unwrap();
+    let proxy_running: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+    let proxy_http_count: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let proxy_sse_count: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let proxy_auth_ok: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let p_run: Arc<AtomicBool> = Arc::clone(&proxy_running);
+    let p_http: Arc<AtomicUsize> = Arc::clone(&proxy_http_count);
+    let p_sse: Arc<AtomicUsize> = Arc::clone(&proxy_sse_count);
+    let p_auth: Arc<AtomicUsize> = Arc::clone(&proxy_auth_ok);
+    let exp_auth_thread: String = expected_auth_hdr.clone();
+    let proxy_thread: thread::JoinHandle<()> = thread::spawn(move || {
+        while p_run.load(Ordering::Acquire) {
+            match proxy_listener.accept() {
+                Ok((mut client, _)) => {
+                    let p_http_c: Arc<AtomicUsize> = Arc::clone(&p_http);
+                    let p_sse_c: Arc<AtomicUsize> = Arc::clone(&p_sse);
+                    let p_auth_c: Arc<AtomicUsize> = Arc::clone(&p_auth);
+                    let p_run_c: Arc<AtomicBool> = Arc::clone(&p_run);
+                    let exp_auth_c: String = exp_auth_thread.clone();
+                    let _: thread::JoinHandle<()> = thread::spawn(move || {
+                        let _: io::Result<()> =
+                            client.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut req_buf: Vec<u8> = Vec::with_capacity(1024);
+                        let mut tmp: [u8; 512] = [0; 512];
+                        loop {
+                            match io::Read::read(&mut client, &mut tmp) {
+                                Ok(0) => return,
+                                Ok(n) => {
+                                    req_buf.extend_from_slice(&tmp[..n]);
+                                    if req_buf.windows(4).any(|w: &[u8]| w == b"\r\n\r\n") {
+                                        break;
+                                    }
+                                }
+                                Err(_) => return,
+                            }
+                        }
+                        let req_str: String = String::from_utf8_lossy(&req_buf).into_owned();
+                        let mut lines = req_str.lines();
+                        let first: &str = lines.next().unwrap_or("");
+                        let mut parts = first.split_whitespace();
+                        let method: &str = parts.next().unwrap_or("GET");
+                        let raw_target: &str = parts.next().unwrap_or("/");
+                        let version: &str = parts.next().unwrap_or("HTTP/1.1");
+                        let target_path: String =
+                            if let Some(rest) = raw_target.strip_prefix("http://") {
+                                if let Some((_, p)) = rest.split_once('/') {
+                                    format!("/{p}")
+                                } else {
+                                    "/".to_string()
+                                }
+                            } else {
+                                raw_target.to_string()
+                            };
+                        let is_sse: bool = target_path.contains("/events");
+                        let mut forwarded: String = format!("{method} {target_path} {version}\r\n");
+                        let mut saw_auth: bool = false;
+                        for line in lines {
+                            if line.is_empty() {
+                                break;
+                            }
+                            let low: String = line.to_ascii_lowercase();
+                            if low.starts_with("proxy-authorization:") {
+                                if line.contains(exp_auth_c.as_str()) {
+                                    saw_auth = true;
+                                }
+                                continue;
+                            }
+                            if low.starts_with("proxy-connection:") {
+                                continue;
+                            }
+                            forwarded.push_str(line);
+                            forwarded.push_str("\r\n");
+                        }
+                        forwarded.push_str("\r\n");
+                        if saw_auth {
+                            let _: usize = p_auth_c.fetch_add(1, Ordering::AcqRel);
+                        }
+                        if is_sse {
+                            let _: usize = p_sse_c.fetch_add(1, Ordering::AcqRel);
+                        } else {
+                            let _: usize = p_http_c.fetch_add(1, Ordering::AcqRel);
+                        }
+                        let Ok(mut upstream) = TcpStream::connect(upstream_addr) else {
+                            return;
+                        };
+                        let _: io::Result<()> =
+                            upstream.set_read_timeout(Some(Duration::from_millis(250)));
+                        if io::Write::write_all(&mut upstream, forwarded.as_bytes()).is_err() {
+                            return;
+                        }
+                        let _: io::Result<()> = io::Write::flush(&mut upstream);
+                        let mut chunk: [u8; 4096] = [0; 4096];
+                        while p_run_c.load(Ordering::Acquire) {
+                            match io::Read::read(&mut upstream, &mut chunk) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    if io::Write::write_all(&mut client, &chunk[..n]).is_err() {
+                                        break;
+                                    }
+                                    let _: io::Result<()> = io::Write::flush(&mut client);
+                                }
+                                Err(err)
+                                    if err.kind() == ErrorKind::WouldBlock
+                                        || err.kind() == ErrorKind::TimedOut =>
+                                {
+                                    if !is_sse {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    });
+                }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let build_decl_release =
+        |seq: u64, title: &str| -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
+            let page_spec: DynamicNodeSpec = DynamicNodeSpec::text(title.to_string());
+            let page_bytes: Vec<u8> = serde_json::to_vec(&page_spec).unwrap();
+            let page_sha: String = sha256_hex(&page_bytes);
+            let banner_spec: DynamicNodeSpec = DynamicNodeSpec::text(format!("Banner {title}"));
+            let banner_bytes: Vec<u8> = serde_json::to_vec(&banner_spec).unwrap();
+            let banner_sha: String = sha256_hex(&banner_bytes);
+            let page_key: String = format!("page-live@{seq}.0.0");
+            let banner_key: String = format!("banner@{seq}.0.0");
+            let mut page_art: BlobArtifact = BlobArtifact::new(
+                "page-live".to_string(),
+                format!("{seq}.0.0"),
+                page_sha.clone(),
+                page_bytes.len() as u64,
+                ArtifactKind::DeclarativeSpec,
+            );
+            page_art
+                .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+                .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+                .set_dependencies(vec![banner_key.clone()]);
+            let mut banner_art: BlobArtifact = BlobArtifact::new(
+                "banner".to_string(),
+                format!("{seq}.0.0"),
+                banner_sha.clone(),
+                banner_bytes.len() as u64,
+                ArtifactKind::DeclarativeSpec,
+            );
+            banner_art
+                .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+                .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+            let mut slots: BTreeMap<String, String> = BTreeMap::new();
+            let _: Option<String> = slots.insert("proxy_banner".to_string(), banner_key.clone());
+            let mut route: RouteManifest =
+                RouteManifest::new("/live-proxy".to_string(), page_key.clone());
+            route.set_slot_bindings(slots);
+            let mut manifest: ReleaseManifest = ReleaseManifest::new(
+                DYNAMIC_MANIFEST_SCHEMA_V1,
+                "showcase".to_string(),
+                "prod".to_string(),
+                default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::DeclarativeData),
+                seq,
+                DeliveryChannelMode::DeclarativeData,
+            );
+            manifest
+                .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+                .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+            manifest.insert_artifact(page_art);
+            manifest.insert_artifact(banner_art);
+            manifest.insert_route(route).unwrap();
+            let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+            let _: Option<Vec<u8>> = blobs.insert(page_sha, page_bytes);
+            let _: Option<Vec<u8>> = blobs.insert(banner_sha, banner_bytes);
+            (manifest, blobs)
+        };
+
+    let (m1, b1): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_decl_release(1, "Live Proxy v1");
+    let _: PublishReport = server.store().publish_direct(m1, &b1, key).unwrap();
+
+    let manifest_raw: String = http_get_string(
+        upstream_addr,
+        "/v1/projects/showcase/channels/prod/manifest?protocol=1&abi=1&mode=declarative_data",
+    );
+    let manifest_low: String = manifest_raw.to_ascii_lowercase();
+    let manifest_compact: String = manifest_low.replace(": ", ":");
+    assert!(
+        manifest_compact.contains("access-control-allow-origin:*"),
+        "expected CORS header in manifest response, got: {manifest_raw}"
+    );
+    assert!(
+        manifest_compact.contains("x-euv-proxy-base:https://proxy.euv.dev/ota"),
+        "expected proxy base header in manifest response, got: {manifest_raw}"
+    );
+
+    let mut sse_probe: TcpStream = TcpStream::connect(upstream_addr).unwrap();
+    sse_probe
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    io::Write::write_all(
+        &mut sse_probe,
+        format!(
+            "GET /v1/projects/showcase/channels/prod/events HTTP/1.1\r\nHost: {upstream_addr}\r\nAccept: text/event-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let mut sse_head_buf: [u8; 512] = [0; 512];
+    let sse_n: usize = io::Read::read(&mut sse_probe, &mut sse_head_buf).unwrap();
+    let sse_head_low: String = String::from_utf8_lossy(&sse_head_buf[..sse_n]).to_ascii_lowercase();
+    let sse_head_compact: String = sse_head_low.replace(": ", ":");
+    assert!(sse_head_compact.contains("x-accel-buffering:no"));
+    assert!(sse_head_compact.contains("access-control-allow-origin:*"));
+    drop(sse_probe);
+
+    let proxy_cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+        server.url(),
+        Some(format!("http://{proxy_addr}")),
+        Some("dev:secret".to_string()),
+        "prod".to_string(),
+        true,
+        10,
+    );
+    let mut client_cfg: UpdateClientConfig =
+        proxy_cfg.to_client_config("showcase".to_string(), key.to_vec());
+    client_cfg
+        .set_delivery_mode(DeliveryChannelMode::DeclarativeData)
+        .set_reconnect_backoff_ms(30)
+        .set_http_timeout_ms(2_000);
+    let mut worker: UpdateWorkerHandle =
+        start_updates(client_cfg, Arc::new(DefaultStateMigrator::default()), None).unwrap();
+    let hub: DynamicUpdateHub = DynamicUpdateHub::new();
+
+    let mut applied_v1: bool = false;
+    for _ in 0..80 {
+        if let Ok(Some(cand)) = hub.sync_from_worker(&worker)
+            && cand.get_manifest().get_release_seq() == 1
+        {
+            applied_v1 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(applied_v1);
+    assert_eq!(hub.page_version("/live-proxy"), 1);
+    assert_eq!(hub.component_version("proxy_banner"), 1);
+
+    let (m2, b2): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_decl_release(2, "Live Proxy v2");
+    let _: PublishReport = server.store().publish_direct(m2, &b2, key).unwrap();
+
+    let mut applied_v2: bool = false;
+    for _ in 0..80 {
+        if let Ok(Some(cand)) = hub.sync_from_worker(&worker)
+            && cand.get_manifest().get_release_seq() == 2
+        {
+            applied_v2 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(applied_v2);
+    assert_eq!(hub.page_version("/live-proxy"), 2);
+    assert_eq!(hub.component_version("proxy_banner"), 2);
+
+    let rb_report: PublishReport = server
+        .store()
+        .rollback_release("showcase", "prod", 1, key)
+        .unwrap();
+    assert_eq!(rb_report.get_to_release(), 3);
+    assert_eq!(rb_report.rollback_of_seq(), Some(1));
+
+    let mut applied_rb: bool = false;
+    for _ in 0..80 {
+        if let Ok(Some(cand)) = hub.sync_from_worker(&worker)
+            && cand.get_manifest().get_release_seq() == 3
+        {
+            assert_eq!(cand.get_manifest().rollback_of_seq(), Some(1));
+            applied_rb = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(applied_rb);
+    assert_eq!(hub.page_version("/live-proxy"), 3);
+
+    let mut bad_bundle: DynamicUpdateBundle = DynamicUpdateBundle::new("corrupt".to_string(), 4);
+    let mut bad_page: DynamicPageUpdate = DynamicPageUpdate::new(
+        "/live-proxy".to_string(),
+        "Corrupt".to_string(),
+        4,
+        DynamicNodeSpec::text("Tampered".to_string()),
+    );
+    bad_page.set_checksum(123_456);
+    bad_bundle.set_pages(vec![bad_page]);
+    assert!(hub.apply_bundle(bad_bundle).is_err());
+    assert_eq!(hub.page_version("/live-proxy"), 3);
+
+    assert!(proxy_http_count.load(Ordering::Acquire) >= 4);
+    assert!(proxy_sse_count.load(Ordering::Acquire) >= 1);
+    assert!(proxy_auth_ok.load(Ordering::Acquire) >= 4);
+
+    worker.stop();
+    proxy_running.store(false, Ordering::Release);
+    let _ = proxy_thread.join();
+    server.shutdown();
+    drop(fs::remove_dir_all(&base));
+}

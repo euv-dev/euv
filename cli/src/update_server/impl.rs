@@ -12,6 +12,7 @@ impl Default for UpdateServerConfig {
             store_root: PathBuf::from(STORE_DIR_STATE),
             host: DEFAULT_UPDATE_SERVER_HOST.to_string(),
             port: DEFAULT_UPDATE_SERVER_PORT,
+            proxy_base: String::new(),
             heartbeat_ms: DEFAULT_UPDATE_HEARTBEAT_MS,
             retry_ms: 3_000,
             replay_capacity: DEFAULT_UPDATE_EVENT_LOG_CAP,
@@ -899,6 +900,7 @@ impl UpdateStore {
 
 /// Shared state management for the Hyperlane update server.
 #[cfg(feature = "update-server")]
+/// Inherent implementation of [`UpdateServerState`].
 impl UpdateServerState {
     /// Creates a new `UpdateServerState` wrapping `store` and a fresh `SseHub`.
     ///
@@ -917,9 +919,44 @@ impl UpdateServerState {
             store,
             sse_hub,
             sse_config,
+            proxy_base: String::new(),
             dispatched_seqs: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    /// Configures an external reverse-proxy base URL advertised to manifest consumers.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source server state.
+    /// - `String` - External proxy base URL (e.g. `https://ota.example.com/euv`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated server state.
+    #[must_use]
+    pub fn with_proxy_base(mut self, proxy_base: String) -> Self {
+        let Self {
+            proxy_base: slot, ..
+        } = &mut self;
+        *slot = proxy_base;
+        self
+    }
+
+    /// Returns the configured external reverse-proxy base URL (empty when unset).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Server state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Configured proxy base URL string.
+    #[must_use]
+    pub fn proxy_base(&self) -> &str {
+        let Self { proxy_base, .. } = self;
+        proxy_base.as_str()
     }
 
     /// Returns a reference to the backing `UpdateStore`.
@@ -1020,6 +1057,7 @@ impl UpdateServerState {
 
 /// Lifecycle control methods on `UpdateServerHandle`.
 #[cfg(feature = "update-server")]
+/// Inherent implementation of [`UpdateServerHandle`].
 impl UpdateServerHandle {
     /// Returns the bound `SocketAddr` of the running Hyperlane update server.
     ///
@@ -1108,6 +1146,7 @@ impl UpdateServerHandle {
 
 /// Automatic server cleanup when `UpdateServerHandle` is dropped.
 #[cfg(feature = "update-server")]
+/// Implements [`Drop`] for [`UpdateServerHandle`].
 impl Drop for UpdateServerHandle {
     /// Stops the Hyperlane listener and reclaims resources cleanly.
     fn drop(&mut self) {
@@ -1117,6 +1156,7 @@ impl Drop for UpdateServerHandle {
 
 /// Hyperlane `ServerHook` serving `GET /v1/projects/{project}/channels/{channel}/manifest`.
 #[cfg(feature = "update-server")]
+/// Implements [`ServerHook`] for [`ManifestRouteHook`].
 impl ServerHook for ManifestRouteHook {
     /// Constructs a stateless `ManifestRouteHook`.
     ///
@@ -1143,6 +1183,9 @@ impl ServerHook for ManifestRouteHook {
     ///
     /// - `Status` - Request lifecycle status.
     async fn handle(self, stream: &mut Stream, ctx: &mut Context) -> Status {
+        if ctx.get_request().get_method().is_options() {
+            return send_hyperlane_bytes(stream, ctx, 204, UPDATE_MIME_JSON, Vec::new()).await;
+        }
         let method_ok: bool = {
             let method: &Method = ctx.get_request().get_method();
             method.is_get() || method.is_head()
@@ -1212,9 +1255,28 @@ impl ServerHook for ManifestRouteHook {
             Ok(Ok(manifest)) => {
                 let etag: String = manifest.manifest_sha256().unwrap_or_default();
                 let body: Vec<u8> = to_vec(&manifest).unwrap_or_default();
-                ctx.get_mut_response()
+                let fwd_proto: Option<String> = ctx
+                    .get_request()
+                    .try_get_header_front(UPDATE_HDR_X_FWD_PROTO);
+                let fwd_host: Option<String> = ctx
+                    .get_request()
+                    .try_get_header_front(UPDATE_HDR_X_FWD_HOST);
+                let fwd_prefix: Option<String> = ctx
+                    .get_request()
+                    .try_get_header_front(UPDATE_HDR_X_FWD_PREFIX);
+                let resolved_proxy_base: Option<String> = resolve_proxy_base_url(
+                    state.proxy_base(),
+                    fwd_proto.as_deref(),
+                    fwd_host.as_deref(),
+                    fwd_prefix.as_deref(),
+                );
+                let resp: &mut Response = ctx
+                    .get_mut_response()
                     .set_header(CACHE_CONTROL, UPDATE_CACHE_NO_CACHE)
                     .set_header(UPDATE_HDR_ETAG, format!("\"{etag}\""));
+                if let Some(base) = resolved_proxy_base {
+                    let _: &mut Response = resp.set_header(UPDATE_HDR_X_PROXY_BASE, base);
+                }
                 send_hyperlane_bytes(stream, ctx, 200, UPDATE_MIME_JSON, body).await
             }
             Ok(Err(reason)) => {
@@ -1248,6 +1310,7 @@ impl ServerHook for ManifestRouteHook {
 
 /// Hyperlane `ServerHook` serving immutable content-addressed blobs at `GET /v1/blobs/{sha256}` with Range resume support.
 #[cfg(feature = "update-server")]
+/// Implements [`ServerHook`] for [`BlobRouteHook`].
 impl ServerHook for BlobRouteHook {
     /// Constructs a stateless `BlobRouteHook`.
     ///
@@ -1274,6 +1337,9 @@ impl ServerHook for BlobRouteHook {
     ///
     /// - `Status` - Request lifecycle status.
     async fn handle(self, stream: &mut Stream, ctx: &mut Context) -> Status {
+        if ctx.get_request().get_method().is_options() {
+            return send_hyperlane_bytes(stream, ctx, 204, UPDATE_MIME_JSON, Vec::new()).await;
+        }
         let method_ok: bool = {
             let method: &Method = ctx.get_request().get_method();
             method.is_get() || method.is_head()
@@ -1379,6 +1445,7 @@ impl ServerHook for BlobRouteHook {
 
 /// Hyperlane `ServerHook` streaming minimal `release.activated` SSE notifications with `Last-Event-ID` replay.
 #[cfg(feature = "update-server")]
+/// Implements [`ServerHook`] for [`EventsRouteHook`].
 impl ServerHook for EventsRouteHook {
     /// Constructs a stateless `EventsRouteHook`.
     ///
@@ -1405,6 +1472,9 @@ impl ServerHook for EventsRouteHook {
     ///
     /// - `Status` - `Status::Reject` after stream closes to prevent duplicate response writes.
     async fn handle(self, stream: &mut Stream, ctx: &mut Context) -> Status {
+        if ctx.get_request().get_method().is_options() {
+            return send_hyperlane_bytes(stream, ctx, 204, UPDATE_MIME_JSON, Vec::new()).await;
+        }
         if !ctx.get_request().get_method().is_get() {
             return send_hyperlane_bytes(
                 stream,

@@ -52,6 +52,8 @@ impl DocsViewerState {
             unlocked_passwords: Signal::new(load_persisted_unlocked_passwords()),
             scroll_tick: Signal::new(0),
             pending_anchor_scroll: Signal::new(None),
+            pending_scroll_restore: Signal::new(None),
+            toc_click_lock: Rc::new(RefCell::new(None)),
             catalog_row_nodes: Rc::new(RefCell::new(HashMap::new())),
             sidebar_root: Rc::new(Cell::new(NodeId::default())),
             outlet_root: Rc::new(Cell::new(NodeId::default())),

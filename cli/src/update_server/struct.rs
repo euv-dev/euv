@@ -10,6 +10,9 @@ pub struct UpdateServerConfig {
     /// Bind TCP port (`0` selects an ephemeral port).
     #[get(type(copy))]
     pub(crate) port: u16,
+    /// Optional external reverse-proxy base URL (e.g. `https://ota.example.com/euv`).
+    #[serde(default)]
+    pub(crate) proxy_base: String,
     /// SSE keep-alive heartbeat interval in milliseconds.
     #[get(type(copy))]
     pub(crate) heartbeat_ms: u64,
@@ -184,6 +187,8 @@ pub struct UpdateServerState {
     pub(crate) sse_hub: SseHub,
     /// SSE stream heartbeat and reconnect configuration.
     pub(crate) sse_config: SseConfig,
+    /// Optional configured reverse-proxy base URL advertised to clients.
+    pub(crate) proxy_base: String,
     /// Last release sequence dispatched per `(project, channel)` to ensure exactly-once SSE fan-out per sequence.
     pub(crate) dispatched_seqs: Arc<Mutex<HashMap<(String, String), u64>>>,
     /// Cooperative running flag shared with the background pointer watcher.

@@ -13,6 +13,45 @@ pub const DEFAULT_SSE_RECONNECT_MS: u64 = 100;
 /// Dedicated OS thread name assigned to the background `UpdateWorker`.
 pub const UPDATE_WORKER_THREAD_NAME: &str = "euv-update-worker";
 
+/// Environment variable overriding the dynamic hot-update server base URL.
+pub const ENV_EUV_UPDATE_URL: &str = "EUV_UPDATE_URL";
+
+/// Environment variable configuring an explicit HTTP forward proxy for hot updates.
+pub const ENV_EUV_PROXY_URL: &str = "EUV_PROXY_URL";
+
+/// Standard uppercase HTTPS proxy environment variable consulted by `resolve_proxy_env`.
+pub const ENV_HTTPS_PROXY: &str = "HTTPS_PROXY";
+
+/// Standard uppercase HTTP proxy environment variable consulted by `resolve_proxy_env`.
+pub const ENV_HTTP_PROXY: &str = "HTTP_PROXY";
+
+/// Standard lowercase HTTPS proxy environment variable fallback.
+pub const ENV_HTTPS_PROXY_LOWER: &str = "https_proxy";
+
+/// Standard lowercase HTTP proxy environment variable fallback.
+pub const ENV_HTTP_PROXY_LOWER: &str = "http_proxy";
+
+/// Default hot-update server URL used when `EUV_UPDATE_URL` is unset.
+pub const DEFAULT_HOT_UPDATE_SERVER_URL: &str = "http://127.0.0.1:8787";
+
+/// Default hot-update channel name used by `HotUpdateProxyConfig`.
+pub const DEFAULT_HOT_UPDATE_CHANNEL: &str = "prod";
+
+/// Default periodic manifest poll fallback cadence in seconds when SSE disconnects.
+pub const DEFAULT_POLL_FALLBACK_SECS: u64 = 30;
+
+/// HTTP header name carrying forward-proxy credentials.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HDR_PROXY_AUTHORIZATION: &str = "Proxy-Authorization";
+
+/// HTTP header name keeping forward-proxied SSE streams alive.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HDR_PROXY_CONNECTION: &str = "Proxy-Connection";
+
+/// Standard Base64 encoding alphabet used for HTTP Basic `Proxy-Authorization`.
+pub(crate) const BASE64_STD_TABLE: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
 /// HTTP scheme prefix accepted by `HttpReleaseTransport`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const UPDATE_HTTP_SCHEME: &str = "http://";

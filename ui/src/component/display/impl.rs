@@ -1619,34 +1619,7 @@ impl EuvTable {
                                 if fs_acquired.replace(false) {
                                     exit_fullscreen();
                                 }
-                                handle_ov.with_write(
-                                    |t: &mut SceneTree| {
-                                        let cur_op: f32 = t
-                                            .get_node(fs_portal)
-                                            .map(|n: &SceneNode| {
-                                                n.style_ref().get_paint().get_opacity()
-                                            })
-                                            .unwrap_or(1.0);
-                                        t.cancel_subtree_transitions(fs_portal);
-                                        if let Some(n) = t.get_node_mut(fs_portal) {
-                                            n.get_mut_style()
-                                                .get_mut_paint()
-                                                .set_pointer_events(PointerEvents::None);
-                                        }
-                                        t.mark_dirty(fs_portal, DIRTY_PAINT);
-                                        t.start_transition(
-                                            NodeTransition::fade(
-                                                fs_portal,
-                                                cur_op,
-                                                0.0,
-                                                motion_duration(MOTION_STANDARD_SECS),
-                                                true,
-                                            )
-                                            .with_easing(MOTION_EASE_EXIT),
-                                        );
-                                    },
-                                    (),
-                                );
+                                handle_ov.dismiss_portal_immediate(fs_portal);
                             }
                         })
                     });

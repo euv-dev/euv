@@ -304,11 +304,29 @@ pub(crate) const NS_WINDOW_STYLE_MINIATURIZABLE: usize = 1 << 2;
 /// AppKit style mask bit for resizable window.
 pub(crate) const NS_WINDOW_STYLE_RESIZABLE: usize = 1 << 3;
 
+/// AppKit style mask bit for macOS native fullscreen space (`NSWindowStyleMaskFullScreen = 1 << 14`).
+pub(crate) const NS_WINDOW_STYLE_FULLSCREEN: usize = 1 << 14;
+
 /// AppKit style mask bit for immersive full-size content view behind transparent titlebar.
 pub(crate) const NS_WINDOW_STYLE_FULL_SIZE_CONTENT: usize = 1 << 15;
 
 /// AppKit style mask for borderless window.
 pub(crate) const NS_WINDOW_STYLE_BORDERLESS: usize = 0;
+
+/// Objective-C selector for `styleMask` on `NSWindow`.
+pub(crate) const OBJC_SEL_STYLE_MASK: &str = "styleMask\0";
+
+/// Objective-C selector for `frame` on `NSWindow` and `NSScreen`.
+pub(crate) const OBJC_SEL_FRAME: &str = "frame\0";
+
+/// Objective-C selector for `setFrame:display:` on `NSWindow`.
+pub(crate) const OBJC_SEL_SET_FRAME_DISPLAY: &str = "setFrame:display:\0";
+
+/// Objective-C selector for `setPresentationOptions:` on `NSApplication`.
+pub(crate) const OBJC_SEL_SET_PRESENTATION_OPTIONS: &str = "setPresentationOptions:\0";
+
+/// AppKit `NSApplicationPresentationAutoHideDock | NSApplicationPresentationAutoHideMenuBar` (`(1 << 0) | (1 << 2)`).
+pub(crate) const NS_APP_PRESENTATION_IMMERSIVE: usize = (1 << 0) | (1 << 2);
 
 /// AppKit buffered backing store constant (`NSBackingStoreBuffered = 2`).
 pub(crate) const NS_BACKING_STORE_BUFFERED: usize = 2;

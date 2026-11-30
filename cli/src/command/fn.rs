@@ -229,6 +229,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             store,
             host,
             port,
+            proxy_base,
             heartbeat_ms,
             poll_ms,
             once,
@@ -238,6 +239,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             cfg.set_store_root(store.clone())
                 .set_host(host.clone())
                 .set_port(*port)
+                .set_proxy_base(proxy_base.clone().unwrap_or_default())
                 .set_heartbeat_ms(*heartbeat_ms)
                 .set_watch_poll_ms(*poll_ms)
                 .set_once(*once);

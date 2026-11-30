@@ -2753,6 +2753,9 @@ impl EuvAppShell {
                     },
                     (),
                 );
+                if is_fullscreen != was_fullscreen {
+                    notify_frame_needed();
+                }
             });
             let last_g_seq: Rc<Cell<u64>> = Rc::new(Cell::new(
                 gesture_sig

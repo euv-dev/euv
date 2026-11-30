@@ -86,3 +86,29 @@ pub(crate) const DYNAMIC_FAULT_MSG_EXPORT: &str = "Blocked Missing Export";
 pub(crate) const DYNAMIC_FAULT_MSG_FUEL: &str = "Terminated Runaway Loop";
 pub(crate) const DYNAMIC_FAULT_MSG_TRAP: &str = "Isolated Runtime Trap";
 pub(crate) const DYNAMIC_FAULT_MSG_BIG: &str = "Blocked Oversized Binary";
+/// Title for the proxy-aware on-device live hot-update card.
+pub(crate) const DYNAMIC_PROXY_CARD_TITLE: &str = "Proxy-Aware On-Device Hot Update (HTTP + SSE)";
+/// Subtitle for the proxy-aware live hot-update card.
+pub(crate) const DYNAMIC_PROXY_CARD_SUB: &str = "Connect directly, through a reverse proxy, or via an explicit HTTP forward proxy to receive live CLI SSE push updates and atomically hot-swap verified bundles.";
+/// Placeholder for the update server URL input.
+pub(crate) const DYNAMIC_PROXY_SERVER_PLACEHOLDER: &str =
+    "Update Server URL (e.g. http://127.0.0.1:8787)";
+/// Placeholder for the optional HTTP proxy URL input.
+pub(crate) const DYNAMIC_PROXY_URL_PLACEHOLDER: &str =
+    "Optional Proxy URL (e.g. http://127.0.0.1:7890)";
+/// Button label connecting live SSE hot updates.
+pub(crate) const DYNAMIC_PROXY_BTN_CONNECT: &str = "Connect Live SSE";
+/// Button label disconnecting live SSE hot updates.
+pub(crate) const DYNAMIC_PROXY_BTN_DISCONNECT: &str = "Disconnect SSE";
+/// Button label triggering an immediate manifest check and pull.
+pub(crate) const DYNAMIC_PROXY_BTN_PULL: &str = "Check & Pull Now";
+/// Button label rolling back the latest hot-swapped page or component.
+pub(crate) const DYNAMIC_PROXY_BTN_ROLLBACK: &str = "Rollback";
+/// Default project identifier for showcase live hot updates.
+pub(crate) const DYNAMIC_PROXY_PROJECT: &str = "euv-showcase";
+/// Browser localStorage key persisting the hot-update server URL.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const DYNAMIC_LS_SERVER_KEY: &str = "euv_hot_update_server_v1";
+/// Browser localStorage key persisting the optional hot-update proxy URL.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const DYNAMIC_LS_PROXY_KEY: &str = "euv_hot_update_proxy_v1";

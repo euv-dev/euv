@@ -2632,7 +2632,9 @@ impl SceneTree {
             };
             if let Some((opacity, transform)) = sample_opt {
                 self.record_node_logical_damage(target);
+                let mut is_portal_hide: bool = false;
                 if let Some(node) = self.get_node_mut(target) {
+                    is_portal_hide = hide && matches!(node.get_kind(), NodeKind::Portal);
                     let style: &mut Style = node.get_mut_style();
                     style.get_mut_paint().set_opacity(opacity);
                     style.get_mut_paint().set_transform(transform);
@@ -2644,6 +2646,10 @@ impl SceneTree {
                     self.clear_subtree_hover(target);
                     let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     self.mark_dirty(target, layout_dirty | DIRTY_PAINT);
+                    if is_portal_hide {
+                        self.set_full_damage_pending(true);
+                        self.clear_dirty_paint_queue();
+                    }
                 } else {
                     self.mark_dirty(target, DIRTY_COMPOSITE);
                 }
@@ -2666,7 +2672,7 @@ impl SceneTree {
     ///
     /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Root node being hidden.
-    pub(crate) fn clear_subtree_hover(&mut self, root: NodeId) {
+    pub fn clear_subtree_hover(&mut self, root: NodeId) {
         let hovered_opt: Option<NodeId> = self.get_focus().hovered_node();
         if let Some(hovered_id) = hovered_opt
             && self.is_in_subtree(hovered_id, root)
@@ -4534,6 +4540,35 @@ impl SceneHandle {
         finalize_disposed_subtree(scopes, observers);
     }
 
+    /// Immediately tears down a fullscreen or modal `Portal`'s mounted subtree, hides the portal, marks full damage, and wakes the frame pump.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle.
+    /// - `NodeId` - Portal node handle to dismiss immediately.
+    pub fn dismiss_portal_immediate(&self, portal: NodeId) {
+        self.replace_children_safe(portal, Vec::new());
+        self.with_write(
+            |tree: &mut SceneTree| {
+                tree.cancel_subtree_transitions(portal);
+                tree.clear_subtree_hover(portal);
+                if let Some(node) = tree.get_node_mut(portal) {
+                    let st: &mut Style = node.get_mut_style();
+                    st.get_mut_layout().set_display(Display::None);
+                    st.get_mut_paint()
+                        .set_pointer_events(PointerEvents::None)
+                        .set_opacity(0.0);
+                }
+                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                tree.mark_dirty(portal, dirty_l | DIRTY_PAINT);
+                tree.set_full_damage_pending(true);
+                tree.clear_dirty_paint_queue();
+            },
+            (),
+        );
+        notify_frame_needed();
+    }
+
     /// Removes `child` from `parent`, disposes its subtree, and invokes `on_unmount`/`on_destroy` outside any scene borrow.
     ///
     /// # Arguments
@@ -5112,14 +5147,17 @@ impl Context {
     /// - `bool` - `true` to enter immersive fullscreen; `false` to exit and restore bars.
     pub fn set_immersive_fullscreen(&self, enabled: bool) {
         let Self { shared, .. } = self;
-        if enabled {
+        let changed: bool = if enabled {
             if shared.fullscreen_depth.get() == 0 {
                 shared.fullscreen_depth.set(1);
             }
-            let _: bool = self.get_immersive_fullscreen().set_if_changed(true);
+            self.get_immersive_fullscreen().set_if_changed(true)
         } else {
             shared.fullscreen_depth.set(0);
-            let _: bool = self.get_immersive_fullscreen().set_if_changed(false);
+            self.get_immersive_fullscreen().set_if_changed(false)
+        };
+        if changed {
+            notify_frame_needed();
         }
     }
 
@@ -5132,7 +5170,9 @@ impl Context {
         let Self { shared, .. } = self;
         let next: u32 = shared.fullscreen_depth.get().saturating_add(1);
         shared.fullscreen_depth.set(next);
-        let _: bool = self.get_immersive_fullscreen().set_if_changed(true);
+        if self.get_immersive_fullscreen().set_if_changed(true) {
+            notify_frame_needed();
+        }
     }
 
     /// Decrements the nested immersive fullscreen entry count and restores bars when the count reaches zero.
@@ -5144,8 +5184,8 @@ impl Context {
         let Self { shared, .. } = self;
         let next: u32 = shared.fullscreen_depth.get().saturating_sub(1);
         shared.fullscreen_depth.set(next);
-        if next == 0 {
-            let _: bool = self.get_immersive_fullscreen().set_if_changed(false);
+        if next == 0 && self.get_immersive_fullscreen().set_if_changed(false) {
+            notify_frame_needed();
         }
     }
 

@@ -161,7 +161,7 @@ pub(crate) const CODE_GUTTER_PAD_RIGHT: f32 = 10.0;
 pub(crate) const CODE_GUTTER_MIN_WIDTH: f32 = 28.0;
 pub(crate) const CODE_BODY_PAD_X: f32 = 10.0;
 pub(crate) const CODE_BODY_PAD_Y: f32 = 8.0;
-pub(crate) const CODE_LINE_GAP: f32 = 1.0;
+pub(crate) const CODE_LINE_GAP: f32 = 0.0;
 pub(crate) const MD_ALERT_LABEL_NOTE: &str = "NOTE";
 pub(crate) const MD_ALERT_LABEL_TIP: &str = "TIP";
 pub(crate) const MD_ALERT_LABEL_IMPORTANT: &str = "IMPORTANT";
@@ -230,6 +230,21 @@ pub(crate) const MD_HTML_DIV_OPEN: &str = "<div";
 pub(crate) const MD_IMAGE_MAX_DISPLAY_WIDTH: f32 = 680.0;
 pub(crate) const MD_IMAGE_MAX_DISPLAY_HEIGHT: f32 = 520.0;
 pub(crate) const MD_IMAGE_INLINE_MAX_HEIGHT: f32 = 28.0;
+pub(crate) const MD_BADGE_HEIGHT: f32 = 20.0;
+pub(crate) const MD_BADGE_MIN_WIDTH: f32 = 44.0;
+pub(crate) const MD_BADGE_MAX_WIDTH: f32 = 260.0;
+pub(crate) const MD_BADGE_MAX_NATURAL_HEIGHT: u32 = 44;
+pub(crate) const MD_BADGE_ROW_GAP: f32 = 6.0;
+pub(crate) const MD_BADGE_HOST_PATTERNS: [&str; 8] = [
+    "img.shields.io",
+    "shields.io/badge",
+    "badgen.net",
+    "flat.badgen.net",
+    "codecov.io",
+    "badge.svg",
+    "actions/workflows/",
+    "crates.io/crates/",
+];
 pub(crate) const MD_IMAGE_LOADING_LABEL: &str = "Loading image...";
 pub(crate) const MD_IMAGE_LIGHTBOX_OVERLAY_NAME: &str = "EuvMarkdownImageLightbox";
 pub(crate) const MD_LIGHTBOX_A11Y_PREVIEW: &str = "Image preview";

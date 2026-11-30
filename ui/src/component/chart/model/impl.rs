@@ -4476,6 +4476,22 @@ impl EuvChartOption {
         title.as_ref()
     }
 
+    /// Returns a cloned chart option with its `title` cleared so host header chrome can render the title once without canvas duplication.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source chart option.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Cloned option with `title` set to `None`.
+    #[must_use]
+    pub fn without_title(&self) -> Self {
+        let mut copy: Self = self.clone();
+        copy.set_title(None);
+        copy
+    }
+
     /// Returns the optional legend reference.
     ///
     /// # Arguments

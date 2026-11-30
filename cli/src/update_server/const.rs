@@ -123,6 +123,67 @@ pub(crate) const UPDATE_CACHE_IMMUTABLE: &str = "public, max-age=31536000, immut
 #[cfg(feature = "update-server")]
 pub(crate) const UPDATE_CACHE_NO_CACHE: &str = "no-cache";
 
+/// Proxy-safe no-cache directive disabling response buffering and transforms on SSE streams.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_SSE_CACHE_CONTROL: &str = "no-cache, no-transform";
+
+/// HTTP header name disabling reverse-proxy buffering on Nginx/Caddy/Cloudflare SSE streams.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_ACCEL_BUFFERING: &str = "x-accel-buffering";
+
+/// Header value disabling Nginx/proxy SSE response buffering.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_VAL_NO_BUFFER: &str = "no";
+
+/// HTTP CORS allow-origin header name.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_CORS_ORIGIN: &str = "access-control-allow-origin";
+
+/// HTTP CORS allow-methods header name.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_CORS_METHODS: &str = "access-control-allow-methods";
+
+/// HTTP CORS allow-headers header name.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_CORS_HEADERS: &str = "access-control-allow-headers";
+
+/// HTTP CORS expose-headers header name.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_CORS_EXPOSE: &str = "access-control-expose-headers";
+
+/// HTTP CORS wildcard origin value.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_VAL_CORS_ANY: &str = "*";
+
+/// HTTP CORS allowed methods list.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_VAL_CORS_METHODS: &str = "GET, HEAD, OPTIONS";
+
+/// HTTP CORS allowed request headers list.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_VAL_CORS_HEADERS: &str = "Range, Last-Event-ID, Authorization, Proxy-Authorization, X-Forwarded-Prefix, X-Forwarded-Host, X-Forwarded-Proto";
+
+/// HTTP CORS exposed response headers list.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_VAL_CORS_EXPOSE: &str =
+    "ETag, Content-Range, Accept-Ranges, X-Euv-Proxy-Base";
+
+/// Incoming reverse-proxy prefix header name.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_X_FWD_PREFIX: &str = "x-forwarded-prefix";
+
+/// Incoming reverse-proxy host header name.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_X_FWD_HOST: &str = "x-forwarded-host";
+
+/// Incoming reverse-proxy protocol header name.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_X_FWD_PROTO: &str = "x-forwarded-proto";
+
+/// Response header advertising the resolved proxy-aware base URL for manifest/blob consumers.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_X_PROXY_BASE: &str = "x-euv-proxy-base";
+
 /// MIME type for JSON responses.
 #[cfg(feature = "update-server")]
 pub(crate) const UPDATE_MIME_JSON: &str = "application/json; charset=utf-8";
