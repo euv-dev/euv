@@ -25,11 +25,16 @@ impl EuvChartAxisScale {
                 (v_log - lo) / span
             }
             EuvChartAxisType::Category => {
-                let count: usize = self.get_categories().len();
-                if count == 0 {
-                    0.5
+                let win_span: f32 = self.get_window_span();
+                if win_span > 1e-4 {
+                    (value + 0.5 - self.get_window_start()) / win_span
                 } else {
-                    (value + 0.5) / (count as f32)
+                    let count: usize = self.get_categories().len();
+                    if count == 0 {
+                        0.5
+                    } else {
+                        (value + 0.5) / (count as f32)
+                    }
                 }
             }
             EuvChartAxisType::Value | EuvChartAxisType::Time => {
@@ -128,6 +133,100 @@ impl EuvChartAxisScale {
         };
         self.map_x(zero_val, plot_rect)
             .clamp(plot_rect.get_x(), plot_rect.get_x() + plot_rect.get_width())
+    }
+
+    /// Returns the continuous visible category slot count for stable candle/bar width computation during panning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Axis scale reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Positive visible category slot count.
+    #[must_use]
+    pub fn visible_slot_count(&self) -> f32 {
+        let win_span: f32 = self.get_window_span();
+        if win_span > 1e-4 {
+            win_span
+        } else {
+            (self.get_categories().len().max(1)) as f32
+        }
+    }
+
+    /// Resolves the category label for a global sample index when inside the active slice.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Category axis scale reference.
+    /// - `usize` - Global zero-based category index.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Matching category label when available.
+    #[must_use]
+    pub fn category_label_at(&self, global_idx: usize) -> Option<&str> {
+        let local_idx: usize = global_idx.checked_sub(self.get_category_base_index())?;
+        self.get_categories().get(local_idx).map(String::as_str)
+    }
+}
+
+/// Continuous window helpers for `EuvChartZoomSlice`.
+impl EuvChartZoomSlice {
+    /// Returns `true` when the active zoom window covers strictly less than the full `[0%, 100%]` domain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Zoom slice reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when zoomed in.
+    #[must_use]
+    pub fn is_zoomed(&self) -> bool {
+        (self.get_end_pct() - self.get_start_pct()) < 99.9
+    }
+
+    /// Returns the padded `[render_start, render_end)` index range covering visible plus one neighbor on each side for smooth clipped panning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Zoom slice reference.
+    /// - `usize` - Total series sample count.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize)` - Half-open global index range clamped to `[0, total_len]`.
+    #[must_use]
+    pub fn render_index_range(&self, total_len: usize) -> (usize, usize) {
+        if total_len == 0 {
+            return (0, 0);
+        }
+        let s: usize = (self.get_start_f().floor() as usize)
+            .saturating_sub(1)
+            .min(total_len.saturating_sub(1));
+        let e: usize = ((self.get_end_f().ceil() as usize) + 1)
+            .min(total_len)
+            .max((s + 1).min(total_len));
+        (s, e)
+    }
+
+    /// Computes the smooth fractional overlap weight in `[0.0, 1.0]` of sample slot `[idx, idx + 1]` against `[start_f, end_f]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Zoom slice reference.
+    /// - `usize` - Global zero-based sample index.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Smoothstep visibility weight in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn sample_visibility_weight(&self, idx: usize) -> f32 {
+        let a: f32 = idx as f32;
+        let b: f32 = a + 1.0;
+        let overlap: f32 = (b.min(self.get_end_f()) - a.max(self.get_start_f())).clamp(0.0, 1.0);
+        overlap * overlap * (3.0 - 2.0 * overlap)
     }
 }
 

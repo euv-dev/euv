@@ -1077,12 +1077,32 @@ pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
         }
         let col_count: usize = x_cats.max(heatmap_cols);
         if col_count > 0 {
+            let init_zoom_frac: f32 = if has_zoom && heatmap_cols == 0 {
+                option
+                    .get_data_zoom()
+                    .iter()
+                    .find(|dz: &&EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Slider)
+                    .or_else(|| option.get_data_zoom().first())
+                    .map(|dz: &EuvChartDataZoom| {
+                        ((dz.get_end_pct() - dz.get_start_pct()) * 0.01).clamp(0.1, 1.0)
+                    })
+                    .unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            let eff_cols: f32 = if init_zoom_frac < 0.999 {
+                ((col_count as f32) * init_zoom_frac).max(1.0)
+            } else {
+                col_count as f32
+            };
             let per_col: f32 = if heatmap_cols > 0 {
                 44.0
-            } else if has_zoom && col_count <= 12 {
-                38.0
             } else if bar_groups >= 2 {
                 54.0
+            } else if has_zoom && init_zoom_frac < 0.999 {
+                24.0
+            } else if has_zoom && col_count <= 12 {
+                38.0
             } else {
                 46.0
             };
@@ -1091,7 +1111,7 @@ pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
             } else {
                 26.0
             };
-            let cat_w: f32 = (col_count as f32) * per_col + 68.0 + right_extra;
+            let cat_w: f32 = eff_cols * per_col + 68.0 + right_extra;
             min_w = min_w.max(cat_w);
         }
         if y_cats > 0 || heatmap_rows > 0 {
@@ -1569,11 +1589,18 @@ fn render_cartesian_subplots(
         };
         x_scales.push(build_axis_scale(ax, d_min, d_max, anchor_zero, z_opt));
     }
+    let smooth_y: bool = zoom.is_zoomed() && !option.get_data_zoom().is_empty();
     let mut y_scales: Vec<EuvChartAxisScale> = Vec::with_capacity(y_axes.len());
     for (ax_i, ax) in y_axes.iter().enumerate() {
         let (d_min, d_max, anchor_zero): (f32, f32, bool) =
             compute_axis_domain(ax_i, false, ax, series, visible, option.dataset_opt(), zoom);
-        y_scales.push(build_axis_scale(ax, d_min, d_max, anchor_zero, None));
+        let scale: EuvChartAxisScale = if smooth_y && ax.get_axis_type() == EuvChartAxisType::Value
+        {
+            build_smooth_value_axis_scale(ax, d_min, d_max, anchor_zero)
+        } else {
+            build_axis_scale(ax, d_min, d_max, anchor_zero, None)
+        };
+        y_scales.push(scale);
     }
     let mut plot_rects: Vec<Rect> = Vec::with_capacity(grid_count);
     let mut subplot_bundles: Vec<DeferredSubplotAxes> = Vec::with_capacity(grid_count);
@@ -1882,6 +1909,47 @@ fn max_series_category_len(series: &[EuvChartSeries], dataset: Option<&EuvChartD
     max_len
 }
 
+/// Blends partially-visible boundary samples smoothly into `(lo, hi)` using their fractional visibility weights so panning never causes sudden Y-axis snaps.
+///
+/// # Arguments
+///
+/// - `&[(f32, f32, f32)]` - Triples `(sample_lo, sample_hi, weight)` for samples overlapping `[start_f, end_f]`.
+/// - `&mut f32` - Running axis minimum accumulator.
+/// - `&mut f32` - Running axis maximum accumulator.
+fn blend_weighted_y_samples(samples: &[(f32, f32, f32)], lo: &mut f32, hi: &mut f32) {
+    if samples.is_empty() {
+        return;
+    }
+    let mut core_lo: f32 = f32::INFINITY;
+    let mut core_hi: f32 = f32::NEG_INFINITY;
+    let mut best_w: f32 = -1.0;
+    let mut best_pair: (f32, f32) = (0.0, 0.0);
+    for &(s_lo, s_hi, w) in samples.iter() {
+        if w > best_w {
+            best_w = w;
+            best_pair = (s_lo, s_hi);
+        }
+        if w >= 0.999 {
+            core_lo = core_lo.min(s_lo);
+            core_hi = core_hi.max(s_hi);
+        }
+    }
+    if !core_lo.is_finite() || !core_hi.is_finite() {
+        core_lo = best_pair.0;
+        core_hi = best_pair.1;
+    }
+    let mut eff_lo: f32 = core_lo;
+    let mut eff_hi: f32 = core_hi;
+    for &(s_lo, s_hi, w) in samples.iter() {
+        if w > 0.0 && w < 0.999 {
+            eff_lo = eff_lo.min(core_lo + (s_lo - core_lo) * w);
+            eff_hi = eff_hi.max(core_hi + (s_hi - core_hi) * w);
+        }
+    }
+    *lo = (*lo).min(eff_lo);
+    *hi = (*hi).max(eff_hi);
+}
+
 /// Computes `(data_min, data_max, anchor_zero)` for one X or Y axis across all visible bound series (accounting for stacks and zoom!).
 ///
 /// # Arguments
@@ -1919,6 +1987,7 @@ fn compute_axis_domain(
     let mut anchor_zero: bool = false;
     let mut stack_pos: HashMap<(String, usize), f32> = HashMap::new();
     let mut stack_neg: HashMap<(String, usize), f32> = HashMap::new();
+    let mut weighted_samples: Vec<(f32, f32, f32)> = Vec::new();
     for (s_i, s) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
@@ -1947,25 +2016,34 @@ fn compute_axis_domain(
                     let vals: Vec<Option<f32>> = resolve_line_values(l, dataset);
                     let s_i0: usize = zoom.get_start_index().min(vals.len());
                     let e_i0: usize = zoom.get_end_index().clamp(s_i0, vals.len());
-                    let slice: &[Option<f32>] = if s_i0 < e_i0 {
-                        &vals[s_i0..e_i0]
+                    let use_range: (usize, usize) = if s_i0 < e_i0 {
+                        (s_i0, e_i0)
                     } else {
-                        &vals
+                        (0, vals.len())
                     };
-                    for (local_i, opt_v) in slice.iter().enumerate() {
+                    for (global_i, opt_v) in
+                        vals.iter().enumerate().take(use_range.1).skip(use_range.0)
+                    {
                         if let Some(v) = *opt_v
                             && v.is_finite()
                         {
-                            if let Some(st) = l.stack_opt() {
-                                let acc: &mut f32 =
-                                    stack_pos.entry((st.to_string(), local_i)).or_insert(0.0);
-                                *acc += v;
-                                lo = lo.min(*acc);
-                                hi = hi.max(*acc);
+                            let w: f32 = if zoom.is_zoomed() {
+                                zoom.sample_visibility_weight(global_i)
                             } else {
-                                lo = lo.min(v);
-                                hi = hi.max(v);
+                                1.0
+                            };
+                            if w <= 0.0 {
+                                continue;
                             }
+                            let eff_v: f32 = if let Some(st) = l.stack_opt() {
+                                let acc: &mut f32 =
+                                    stack_pos.entry((st.to_string(), global_i)).or_insert(0.0);
+                                *acc += v;
+                                *acc
+                            } else {
+                                v
+                            };
+                            weighted_samples.push((eff_v, eff_v, w));
                         }
                     }
                 }
@@ -1977,32 +2055,38 @@ fn compute_axis_domain(
                 let vals: Vec<Option<f32>> = resolve_bar_values(b, dataset);
                 let s_i0: usize = zoom.get_start_index().min(vals.len());
                 let e_i0: usize = zoom.get_end_index().clamp(s_i0, vals.len());
-                let slice: &[Option<f32>] = if s_i0 < e_i0 {
-                    &vals[s_i0..e_i0]
+                let use_range: (usize, usize) = if s_i0 < e_i0 {
+                    (s_i0, e_i0)
                 } else {
-                    &vals
+                    (0, vals.len())
                 };
-                for (local_i, opt_v) in slice.iter().enumerate() {
+                for (global_i, opt_v) in vals.iter().enumerate().take(use_range.1).skip(use_range.0)
+                {
                     if let Some(v) = *opt_v
                         && v.is_finite()
                     {
+                        let w: f32 = if zoom.is_zoomed() && !is_x {
+                            zoom.sample_visibility_weight(global_i)
+                        } else {
+                            1.0
+                        };
+                        if w <= 0.0 {
+                            continue;
+                        }
                         if let Some(st) = b.stack_opt() {
                             if v >= 0.0 {
                                 let acc: &mut f32 =
-                                    stack_pos.entry((st.to_string(), local_i)).or_insert(0.0);
+                                    stack_pos.entry((st.to_string(), global_i)).or_insert(0.0);
                                 *acc += v;
-                                hi = hi.max(*acc);
-                                lo = lo.min(0.0);
+                                weighted_samples.push((0.0, *acc, w));
                             } else {
                                 let acc: &mut f32 =
-                                    stack_neg.entry((st.to_string(), local_i)).or_insert(0.0);
+                                    stack_neg.entry((st.to_string(), global_i)).or_insert(0.0);
                                 *acc += v;
-                                lo = lo.min(*acc);
-                                hi = hi.max(0.0);
+                                weighted_samples.push((*acc, 0.0, w));
                             }
                         } else {
-                            lo = lo.min(v);
-                            hi = hi.max(v);
+                            weighted_samples.push((v, v, w));
                         }
                     }
                 }
@@ -2023,10 +2107,20 @@ fn compute_axis_domain(
                 let all: &[EuvChartOhlcPoint] = cs.get_candles().as_slice();
                 let s_i0: usize = zoom.get_start_index().min(all.len());
                 let e_i0: usize = zoom.get_end_index().clamp(s_i0, all.len());
-                let slice: &[EuvChartOhlcPoint] = if s_i0 < e_i0 { &all[s_i0..e_i0] } else { all };
-                for c in slice.iter() {
-                    lo = lo.min(c.get_low());
-                    hi = hi.max(c.get_high());
+                let use_range: (usize, usize) = if s_i0 < e_i0 {
+                    (s_i0, e_i0)
+                } else {
+                    (0, all.len())
+                };
+                for (global_i, c) in all.iter().enumerate().take(use_range.1).skip(use_range.0) {
+                    let w: f32 = if zoom.is_zoomed() {
+                        zoom.sample_visibility_weight(global_i)
+                    } else {
+                        1.0
+                    };
+                    if w > 0.0 {
+                        weighted_samples.push((c.get_low(), c.get_high(), w));
+                    }
                 }
             }
             EuvChartSeriesData::Boxplot(bx) if !is_x => {
@@ -2068,6 +2162,7 @@ fn compute_axis_domain(
             _ => {}
         }
     }
+    blend_weighted_y_samples(weighted_samples.as_slice(), &mut lo, &mut hi);
     if !lo.is_finite() || !hi.is_finite() {
         (0.0, 100.0, anchor_zero)
     } else {

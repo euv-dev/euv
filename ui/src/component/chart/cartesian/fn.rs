@@ -131,6 +131,9 @@ pub(crate) fn render_cartesian_axes_foreground(
         };
         for (t_i, &tv) in ticks.iter().enumerate() {
             let px: f32 = x_scale.map_x(tv, plot);
+            if px < x0 - 1.0 || px > x1 + 1.0 {
+                continue;
+            }
             if x_axis.get_show_axis_tick() {
                 let tick_dy: f32 = if side == EuvChartPosition::Top {
                     -CARTESIAN_TICK_LEN
@@ -426,14 +429,8 @@ pub(crate) fn render_line_series(
         }
     } else {
         let all_vals: Vec<Option<f32>> = resolve_line_values(line, ctx.frame.dataset);
-        let s_idx: usize = ctx.zoom.get_start_index().min(all_vals.len());
-        let e_idx: usize = ctx.zoom.get_end_index().clamp(s_idx, all_vals.len());
-        let slice: &[Option<f32>] = if s_idx < e_idx {
-            &all_vals[s_idx..e_idx]
-        } else {
-            all_vals.as_slice()
-        };
-        for (local_i, opt_v) in slice.iter().enumerate() {
+        let (r_start, r_end): (usize, usize) = ctx.zoom.render_index_range(all_vals.len());
+        for (global_i, opt_v) in all_vals.iter().enumerate().take(r_end).skip(r_start) {
             let Some(raw_v) = *opt_v else {
                 if !line.get_connect_nulls() && !cur_run.is_empty() {
                     runs.push(take(&mut cur_run));
@@ -442,7 +439,7 @@ pub(crate) fn render_line_series(
             };
             let (prev_stack, stacked_v): (f32, f32) = if let Some(st_key) = line.stack_opt() {
                 let entry: &mut f32 = line_stacks
-                    .entry((st_key.to_string(), local_i))
+                    .entry((st_key.to_string(), global_i))
                     .or_insert(0.0);
                 let prev: f32 = *entry;
                 *entry = prev + raw_v;
@@ -450,7 +447,7 @@ pub(crate) fn render_line_series(
             } else {
                 (0.0, raw_v)
             };
-            let px: f32 = ctx.x_scale.map_x(local_i as f32, ctx.plot_rect);
+            let px: f32 = ctx.x_scale.map_x(global_i as f32, ctx.plot_rect);
             let py: f32 = ctx.y_scale.map_y(stacked_v, ctx.plot_rect);
             let by: f32 = if line.stack_opt().is_some() {
                 ctx.y_scale.map_y(prev_stack, ctx.plot_rect)
@@ -459,15 +456,14 @@ pub(crate) fn render_line_series(
             };
             let cat: String = ctx
                 .x_scale
-                .get_categories()
-                .get(local_i)
-                .cloned()
-                .unwrap_or_else(|| format!("{}", s_idx + local_i));
-            sample_values.push((local_i as f32, stacked_v));
+                .category_label_at(global_i)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{}", global_i));
+            sample_values.push((global_i as f32, stacked_v));
             cur_run.push(LineRunPoint {
                 top: Point::new(px, py),
                 bot: Point::new(px, by),
-                idx: local_i,
+                idx: global_i,
                 cat,
                 val: raw_v,
             });
@@ -641,12 +637,10 @@ pub(crate) fn render_bar_series(
     let horizontal: bool = ctx.y_scale.get_axis_type() == EuvChartAxisType::Category
         && ctx.x_scale.get_axis_type() != EuvChartAxisType::Category;
     let all_vals: Vec<Option<f32>> = resolve_bar_values(bar, ctx.frame.dataset);
-    let s_idx: usize = ctx.zoom.get_start_index().min(all_vals.len());
-    let e_idx: usize = ctx.zoom.get_end_index().clamp(s_idx, all_vals.len());
-    let slice: &[Option<f32>] = if s_idx < e_idx {
-        &all_vals[s_idx..e_idx]
+    let (r_start, r_end): (usize, usize) = if horizontal {
+        (0, all_vals.len())
     } else {
-        all_vals.as_slice()
+        ctx.zoom.render_index_range(all_vals.len())
     };
     let slot_key: String = bar
         .stack_opt()
@@ -658,10 +652,14 @@ pub(crate) fn render_bar_series(
         .position(|k: &String| k == &slot_key)
         .unwrap_or(0);
     let total_slots: usize = slots.slot_keys.len().max(1);
-    let cat_count: usize = if horizontal {
-        ctx.y_scale.get_categories().len().max(slice.len()).max(1)
+    let vis_slots: f32 = if horizontal {
+        (ctx.y_scale
+            .get_categories()
+            .len()
+            .max(all_vals.len())
+            .max(1)) as f32
     } else {
-        ctx.x_scale.get_categories().len().max(slice.len()).max(1)
+        ctx.x_scale.visible_slot_count().max(1.0)
     };
     let bg_track: Color = ctx
         .frame
@@ -673,7 +671,7 @@ pub(crate) fn render_bar_series(
     let rad: f32 = bar.get_bar_radius();
     let mut sample_values: Vec<(f32, f32)> = Vec::new();
     dl.push(DrawCommand::PushClip(ctx.plot_rect));
-    for (local_i, opt_v) in slice.iter().enumerate() {
+    for (global_i, opt_v) in all_vals.iter().enumerate().take(r_end).skip(r_start) {
         let Some(val) = *opt_v else {
             continue;
         };
@@ -689,7 +687,7 @@ pub(crate) fn render_bar_series(
             if val >= 0.0 {
                 let entry: &mut f32 = slots
                     .pos_acc
-                    .entry((slot_key.clone(), local_i))
+                    .entry((slot_key.clone(), global_i))
                     .or_insert(0.0);
                 let prev: f32 = *entry;
                 *entry = prev + val;
@@ -697,7 +695,7 @@ pub(crate) fn render_bar_series(
             } else {
                 let entry: &mut f32 = slots
                     .neg_acc
-                    .entry((slot_key.clone(), local_i))
+                    .entry((slot_key.clone(), global_i))
                     .or_insert(0.0);
                 let prev: f32 = *entry;
                 *entry = prev + val;
@@ -707,10 +705,10 @@ pub(crate) fn render_bar_series(
             (0.0, val)
         };
         if horizontal {
-            let band_h: f32 = ctx.plot_rect.get_height() / (cat_count as f32);
+            let band_h: f32 = ctx.plot_rect.get_height() / vis_slots;
             let group_h: f32 = band_h * bar.get_bar_width_ratio().clamp(0.15, 0.92);
             let single_h: f32 = (group_h / (total_slots as f32) - 2.0).max(3.0);
-            let cy: f32 = ctx.y_scale.map_y(local_i as f32, ctx.plot_rect);
+            let cy: f32 = ctx.y_scale.map_y(global_i as f32, ctx.plot_rect);
             let top_y: f32 =
                 cy - group_h * 0.5 + (slot_pos as f32) * (group_h / (total_slots as f32)) + 1.0;
             if bar.get_show_background() {
@@ -756,23 +754,22 @@ pub(crate) fn render_bar_series(
             }
             let cat: String = ctx
                 .y_scale
-                .get_categories()
-                .get(local_i)
-                .cloned()
-                .unwrap_or_else(|| format!("{}", s_idx + local_i));
-            sample_values.push((top_v, local_i as f32));
+                .category_label_at(global_i)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{}", global_i));
+            sample_values.push((top_v, global_i as f32));
             hits.push(EuvChartDatumHit::rect_hit(
-                (meta.index, meta.name.to_string(), local_i),
+                (meta.index, meta.name.to_string(), global_i),
                 (cat, val, format_chart_number(val, "")),
                 fill,
                 Point::new(x_b, top_y + single_h * 0.5),
                 rect,
             ));
         } else {
-            let band_w: f32 = ctx.plot_rect.get_width() / (cat_count as f32);
+            let band_w: f32 = ctx.plot_rect.get_width() / vis_slots;
             let group_w: f32 = band_w * bar.get_bar_width_ratio().clamp(0.15, 0.92);
             let single_w: f32 = (group_w / (total_slots as f32) - 2.0).max(3.0);
-            let cx: f32 = ctx.x_scale.map_x(local_i as f32, ctx.plot_rect);
+            let cx: f32 = ctx.x_scale.map_x(global_i as f32, ctx.plot_rect);
             let left_x: f32 =
                 cx - group_w * 0.5 + (slot_pos as f32) * (group_w / (total_slots as f32)) + 1.0;
             if bar.get_show_background() {
@@ -823,13 +820,12 @@ pub(crate) fn render_bar_series(
             }
             let cat: String = ctx
                 .x_scale
-                .get_categories()
-                .get(local_i)
-                .cloned()
-                .unwrap_or_else(|| format!("{}", s_idx + local_i));
-            sample_values.push((local_i as f32, top_v));
+                .category_label_at(global_i)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{}", global_i));
+            sample_values.push((global_i as f32, top_v));
             hits.push(EuvChartDatumHit::rect_hit(
-                (meta.index, meta.name.to_string(), local_i),
+                (meta.index, meta.name.to_string(), global_i),
                 (cat, val, format_chart_number(val, "")),
                 fill,
                 Point::new(left_x + single_w * 0.5, y_b),
@@ -962,24 +958,18 @@ pub(crate) fn render_candlestick_series(
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
     let all: &[EuvChartOhlcPoint] = candle_s.get_candles().as_slice();
-    let s_idx: usize = ctx.zoom.get_start_index().min(all.len());
-    let e_idx: usize = ctx.zoom.get_end_index().clamp(s_idx, all.len());
-    let slice: &[EuvChartOhlcPoint] = if s_idx < e_idx {
-        &all[s_idx..e_idx]
-    } else {
-        all
-    };
-    if slice.is_empty() {
+    if all.is_empty() {
         return;
     }
+    let (r_start, r_end): (usize, usize) = ctx.zoom.render_index_range(all.len());
     let bull: Color = candle_s.resolved_bull_color();
     let bear: Color = candle_s.resolved_bear_color();
-    let slot_w: f32 = ctx.plot_rect.get_width() / (slice.len().max(1) as f32);
+    let slot_w: f32 = ctx.plot_rect.get_width() / ctx.x_scale.visible_slot_count().max(1.0);
     let body_w: f32 = (slot_w * 0.58).clamp(3.0, 24.0);
-    let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(slice.len());
+    let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(r_end.saturating_sub(r_start));
     dl.push(DrawCommand::PushClip(ctx.plot_rect));
-    for (local_i, c) in slice.iter().enumerate() {
-        let cx: f32 = ctx.x_scale.map_x(local_i as f32, ctx.plot_rect);
+    for (global_i, c) in all.iter().enumerate().take(r_end).skip(r_start) {
+        let cx: f32 = ctx.x_scale.map_x(global_i as f32, ctx.plot_rect);
         let y_open: f32 = ctx.y_scale.map_y(c.get_open(), ctx.plot_rect);
         let y_close: f32 = ctx.y_scale.map_y(c.get_close(), ctx.plot_rect);
         let y_high: f32 = ctx.y_scale.map_y(c.get_high(), ctx.plot_rect);
@@ -1006,10 +996,9 @@ pub(crate) fn render_candlestick_series(
         });
         let cat: String = ctx
             .x_scale
-            .get_categories()
-            .get(local_i)
-            .cloned()
-            .unwrap_or_else(|| format!("{}", s_idx + local_i));
+            .category_label_at(global_i)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{}", global_i));
         let detail: String = format!(
             "O:{} C:{} L:{} H:{}",
             format_chart_number(c.get_open(), ""),
@@ -1017,19 +1006,21 @@ pub(crate) fn render_candlestick_series(
             format_chart_number(c.get_low(), ""),
             format_chart_number(c.get_high(), ""),
         );
-        sample_values.push((local_i as f32, c.get_close()));
-        hits.push(EuvChartDatumHit::rect_hit(
-            (meta.index, meta.name.to_string(), local_i),
-            (cat, c.get_close(), detail),
-            col,
-            Point::new(cx, y_close),
-            Rect::new(
-                cx - body_w * 0.6,
-                y_high.min(y_low),
-                body_w * 1.2,
-                (y_low - y_high).abs().max(8.0),
-            ),
-        ));
+        sample_values.push((global_i as f32, c.get_close()));
+        if cx >= ctx.plot_rect.get_x() - body_w && cx <= ctx.plot_rect.right() + body_w {
+            hits.push(EuvChartDatumHit::rect_hit(
+                (meta.index, meta.name.to_string(), global_i),
+                (cat, c.get_close(), detail),
+                col,
+                Point::new(cx, y_close),
+                Rect::new(
+                    cx - body_w * 0.6,
+                    y_high.min(y_low),
+                    body_w * 1.2,
+                    (y_low - y_high).abs().max(8.0),
+                ),
+            ));
+        }
     }
     render_cartesian_annotations(dl, candle_s.get_annotations(), &sample_values, bull, ctx);
     dl.push(DrawCommand::PopClip);
@@ -1055,13 +1046,14 @@ pub(crate) fn render_boxplot_series(
     if items.is_empty() {
         return;
     }
-    let slot_w: f32 = ctx.plot_rect.get_width() / (items.len().max(1) as f32);
+    let (r_start, r_end): (usize, usize) = ctx.zoom.render_index_range(items.len());
+    let slot_w: f32 = ctx.plot_rect.get_width() / ctx.x_scale.visible_slot_count().max(1.0);
     let box_w: f32 = (slot_w * 0.44).clamp(10.0, 42.0);
     let cap_w: f32 = box_w * 0.56;
     let fill_col: Color = meta.color.multiply_alpha(0.22);
-    let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(items.len());
+    let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(r_end.saturating_sub(r_start));
     dl.push(DrawCommand::PushClip(ctx.plot_rect));
-    for (idx, item) in items.iter().enumerate() {
+    for (idx, item) in items.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx.x_scale.map_x(idx as f32, ctx.plot_rect);
         let y_min: f32 = ctx.y_scale.map_y(item.get_min(), ctx.plot_rect);
         let y_q1: f32 = ctx.y_scale.map_y(item.get_q1(), ctx.plot_rect);
@@ -1386,12 +1378,14 @@ pub(crate) fn render_pictorial_bar_series(
     if vals.is_empty() {
         return;
     }
+    let (r_start, r_end): (usize, usize) = ctx.zoom.render_index_range(vals.len());
     let base_y: f32 = ctx.y_scale.baseline_y(ctx.plot_rect);
     let halo: Color = ctx.frame.tokens.get_palette().get_card();
     let sym_r: f32 = (pic.get_symbol_size() * 0.5).clamp(3.0, 14.0);
     let step_y: f32 = sym_r * 2.25;
+    let vis_slots: f32 = ctx.x_scale.visible_slot_count().max(1.0);
     dl.push(DrawCommand::PushClip(ctx.plot_rect));
-    for (idx, &val) in vals.iter().enumerate() {
+    for (idx, &val) in vals.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx.x_scale.map_x(idx as f32, ctx.plot_rect);
         let top_y: f32 = ctx.y_scale.map_y(val, ctx.plot_rect);
         let span_h: f32 = (base_y - top_y).abs().max(2.0);
@@ -1408,8 +1402,7 @@ pub(crate) fn render_pictorial_bar_series(
                 draw_symbol(dl, pic.get_symbol(), Point::new(cx, cy), sym_r, fill, halo);
             }
         } else {
-            let half_w: f32 =
-                (ctx.plot_rect.get_width() / (vals.len() as f32) * 0.28).clamp(6.0, 26.0);
+            let half_w: f32 = (ctx.plot_rect.get_width() / vis_slots * 0.28).clamp(6.0, 26.0);
             dl.push(DrawCommand::Triangle {
                 p0: Point::new(cx, top_y),
                 p1: Point::new(cx + half_w, base_y),
@@ -1815,6 +1808,7 @@ pub(crate) fn render_cartesian_annotations(
     ctx: &CartesianRenderCtx<'_>,
 ) {
     let plot: Rect = ctx.plot_rect;
+    let mut deferred_area_labels: Vec<(Rect, String, Color)> = Vec::new();
     for area in ann.get_mark_areas().iter() {
         let (sx, ex, sy, ey): (Option<f32>, Option<f32>, Option<f32>, Option<f32>) =
             area.bounds_opt();
@@ -1842,15 +1836,11 @@ pub(crate) fn render_cartesian_annotations(
             border: Border::default(),
         });
         if !area.get_name().is_empty() {
-            draw_label(
-                dl,
+            deferred_area_labels.push((
                 Rect::new(rx + 4.0, ry + 3.0, (rw - 8.0).max(24.0), 12.0),
                 area.get_name().clone(),
-                9.5,
-                FontWeight::SemiBold,
-                TextAlign::Center,
                 tint,
-            );
+            ));
         }
     }
     let stats: Option<SampleExtrema> = compute_sample_extrema(samples);
@@ -1988,6 +1978,17 @@ pub(crate) fn render_cartesian_annotations(
                 col,
             );
         }
+    }
+    for (lbl_rect, lbl_text, tint) in deferred_area_labels.into_iter() {
+        draw_label(
+            target_dl,
+            lbl_rect,
+            lbl_text,
+            9.5,
+            FontWeight::SemiBold,
+            TextAlign::Center,
+            tint,
+        );
     }
 }
 

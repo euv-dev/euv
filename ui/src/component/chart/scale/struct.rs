@@ -21,6 +21,15 @@ pub struct EuvChartAxisScale {
     pub(crate) labels: Vec<String>,
     /// Visible category labels (sliced by active `DataZoom` window when applicable).
     pub(crate) categories: Vec<String>,
+    /// Continuous lower category index bound for fractional DataZoom panning (`0.0` when unzoomed).
+    #[get(type(copy))]
+    pub(crate) window_start: f32,
+    /// Continuous visible category slot span (`0.0` falls back to `categories.len()`).
+    #[get(type(copy))]
+    pub(crate) window_span: f32,
+    /// Global category index corresponding to `categories[0]`.
+    #[get(type(copy))]
+    pub(crate) category_base_index: usize,
 }
 
 /// Active index/percentage slice window computed from `DataZoom` state.
@@ -38,6 +47,12 @@ pub struct EuvChartZoomSlice {
     /// Exclusive upper category/sample index inside the zoomed slice.
     #[get(type(copy))]
     pub(crate) end_index: usize,
+    /// Continuous fractional lower category index in `[0.0, total_len]`.
+    #[get(type(copy))]
+    pub(crate) start_f: f32,
+    /// Continuous fractional upper category index in `[0.0, total_len]`.
+    #[get(type(copy))]
+    pub(crate) end_f: f32,
 }
 
 /// Resolved visual-map color evaluator supporting `Continuous` and `Piecewise` modes.
