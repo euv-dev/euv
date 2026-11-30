@@ -4818,3 +4818,331 @@ fn gles3_ui_shaders_declare_highp_int_and_sampler_and_direct_gpu_honors_text_ali
         "centered text at 4x scale should offset right of left edge, got x={first_x}"
     );
 }
+
+#[test]
+fn gpu_line_primitive_pads_quad_symmetrically_and_canvas_attenuates_ancestor_opacity() {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(64.0, 64.0), 2.0);
+    dl.push(DrawCommand::Line {
+        from: Point::new(10.0, 20.0),
+        to: Point::new(26.0, 20.0),
+        color: Color::rgb(39, 39, 42),
+        width: 2.0,
+    });
+    let batch: DirectGpuFrameBatch = compile_display_list_direct_gpu_batch(&dl, None, None, 0);
+    assert_eq!(batch.get_primitives().len(), 1);
+    let prim: GpuPrimitiveInstance = batch.get_primitives()[0];
+    assert_eq!(prim.prim_kind(), PrimKind::VectorShape);
+    assert_eq!(prim.clip_or_sub_kind(), VectorSubKind::Line as u16);
+    let rect: [f32; 4] = prim.get_rect();
+    assert!(
+        rect[1] <= 36.6 && (rect[1] + rect[3]) >= 43.4,
+        "horizontal GPU line quad must pad symmetrically above and below y=40px, got {rect:?}"
+    );
+    assert!(
+        rect[0] <= 16.6 && (rect[0] + rect[2]) >= 55.4,
+        "horizontal GPU line quad must pad round caps past x=[20, 52], got {rect:?}"
+    );
+    let uv: [u16; 4] = prim.get_uv_rect();
+    assert!(
+        (uv[1] as i32 - 32768).abs() <= 64 && (uv[3] as i32 - 32768).abs() <= 64,
+        "horizontal line endpoints must center vertically at uv.y ~= 0.5, got {uv:?}"
+    );
+
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.get_node_mut(root)
+        .unwrap()
+        .get_mut_style()
+        .get_mut_layout()
+        .set_width(Length::Px(120.0))
+        .set_height(Length::Px(80.0));
+    let mut wrap_style: Style = Style::default();
+    wrap_style
+        .get_mut_layout()
+        .set_width(Length::Px(100.0))
+        .set_height(Length::Px(60.0));
+    wrap_style.get_mut_paint().set_opacity(0.25);
+    let wrapper: NodeId = tree.create_view(wrap_style);
+    tree.append_child(root, wrapper);
+    let mut canvas_style: Style = Style::default();
+    canvas_style
+        .get_mut_layout()
+        .set_width(Length::Px(100.0))
+        .set_height(Length::Px(60.0));
+    let paint_opaque: CanvasDrawCallback =
+        Rc::new(RefCell::new(move |bounds: Rect, out: &mut DisplayList| {
+            out.push(DrawCommand::FillRoundedRect {
+                rect: bounds,
+                color: Color::rgba(255, 255, 255, 255),
+                radius: CornerRadius::default(),
+                border: Border::default(),
+            });
+        }));
+    let canvas_id: NodeId = tree.create_canvas(canvas_style, paint_opaque);
+    tree.append_child(wrapper, canvas_id);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_engine.compute(&mut tree, Size::new(120.0, 80.0));
+    let mut out_dl: DisplayList = DisplayList::default();
+    PaintPass::build(
+        &tree,
+        Size::new(120.0, 80.0),
+        1.0,
+        COLOR_TRANSPARENT,
+        &mut out_dl,
+    );
+    let fill_alpha: Option<u8> = out_dl.get_commands().iter().find_map(|c: &DrawCommand| {
+        if let DrawCommand::FillRoundedRect { color, .. } = c {
+            Some(color.get_a())
+        } else {
+            None
+        }
+    });
+    assert_eq!(fill_alpha, Some(64));
+}
+
+#[test]
+fn flex_row_min_height_and_boxed_text_and_direct_gpu_tight_line_height_vertically_center_text() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.get_node_mut(root)
+        .unwrap()
+        .get_mut_style()
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_width(Length::Px(320.0))
+        .set_height(Length::Px(240.0));
+    let mut row_st: Style = Style::default();
+    row_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_width(Length::Percent(100.0))
+        .set_min_height(Length::Px(36.0))
+        .set_align_items(AlignItems::Center)
+        .set_padding(Edges::symmetric(4.0, 8.0));
+    row_st
+        .get_mut_paint()
+        .set_background(Some(Color::rgb(24, 24, 27)));
+    let row_id: NodeId = tree.create_view(row_st);
+    let mut lbl_st: Style = Style::default();
+    lbl_st
+        .get_mut_text()
+        .set_font_size(12.5)
+        .set_line_height(1.25);
+    let lbl_id: NodeId = tree.create_text("Sidebar Active Item".to_string(), lbl_st);
+    tree.append_child(row_id, lbl_id);
+    let mut boxed_txt_st: Style = Style::default();
+    boxed_txt_st
+        .get_mut_layout()
+        .set_width(Length::Px(140.0))
+        .set_height(Length::Px(36.0));
+    boxed_txt_st
+        .get_mut_paint()
+        .set_background(Some(Color::rgb(37, 99, 235)));
+    boxed_txt_st
+        .get_mut_text()
+        .set_font_size(13.0)
+        .set_line_height(1.25)
+        .set_color(Color::rgb(255, 255, 255));
+    let boxed_txt_id: NodeId = tree.create_text("Direct Pill".to_string(), boxed_txt_st);
+    tree.append_children(root, &[row_id, boxed_txt_id]);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_engine.compute(&mut tree, Size::new(320.0, 240.0));
+    let row_b: Rect = tree.node_screen_bounds(row_id).unwrap();
+    let lbl_b: Rect = tree.node_screen_bounds(lbl_id).unwrap();
+    assert!((row_b.get_height() - 36.0).abs() <= 0.5);
+    let row_cy: f32 = row_b.get_y() + row_b.get_height() * 0.5;
+    let lbl_cy: f32 = lbl_b.get_y() + lbl_b.get_height() * 0.5;
+    assert!(
+        (row_cy - lbl_cy).abs() <= 0.5,
+        "min_height flex row must vertically center text child: row_cy={row_cy}, lbl_cy={lbl_cy}"
+    );
+    let mut dl: DisplayList = DisplayList::default();
+    PaintPass::build(
+        &tree,
+        Size::new(320.0, 240.0),
+        2.0,
+        COLOR_TRANSPARENT,
+        &mut dl,
+    );
+    let boxed_b: Rect = tree.node_screen_bounds(boxed_txt_id).unwrap();
+    let boxed_cy: f32 = boxed_b.get_y() + boxed_b.get_height() * 0.5;
+    let pill_run_rect: Rect = dl
+        .get_commands()
+        .iter()
+        .find_map(|c: &DrawCommand| match c {
+            DrawCommand::TextRun { rect, text, .. } if text == "Direct Pill" => Some(*rect),
+            _ => None,
+        })
+        .expect("boxed TextRun");
+    let pill_cy: f32 = pill_run_rect.get_y() + pill_run_rect.get_height() * 0.5;
+    assert!(
+        (boxed_cy - pill_cy).abs() <= 0.75,
+        "standalone backgrounded Text node must vertically center TextRun: boxed_cy={boxed_cy}, pill_cy={pill_cy}"
+    );
+    let mut gpu_dl: DisplayList = DisplayList::default();
+    gpu_dl.reset(Size::new(120.0, 40.0), 2.0);
+    let mut tight_ts: TextStyle = TextStyle::default();
+    tight_ts.set_font_size(14.0).set_line_height(1.0);
+    gpu_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(10.0, 12.0, 80.0, 14.0),
+        text: "H".to_string(),
+        style: tight_ts,
+    });
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    let batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&gpu_dl, Some(&mut atlas), None, 0);
+    assert_eq!(batch.get_primitives().len(), 1);
+    let g_rect: [f32; 4] = batch.get_primitives()[0].get_rect();
+    let line_cy_phys: f32 = (12.0 + 7.0) * 2.0;
+    let glyph_cy_phys: f32 = g_rect[1] + g_rect[3] * 0.5;
+    assert!(
+        (glyph_cy_phys - line_cy_phys).abs() <= 1.0,
+        "DirectGpu tight line_height glyph must center symmetrically: glyph_cy={glyph_cy_phys}, line_cy={line_cy_phys}"
+    );
+}
+
+#[test]
+fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.get_node_mut(root)
+        .unwrap()
+        .get_mut_style()
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_width(Length::Px(220.0))
+        .set_height(Length::Px(240.0));
+    let mut para_st: Style = Style::default().text_select(TextSelectMode::SelectAndCopy);
+    para_st.get_mut_layout().set_width(Length::Px(180.0));
+    para_st
+        .get_mut_text()
+        .set_font_size(14.0)
+        .set_line_height(1.4);
+    let para_text: String =
+        "Selection highlight across multiple wrapped lines should be seamless without gaps or wavy corners".to_string();
+    let para_len: usize = para_text.chars().count();
+    let para_id: NodeId = tree.create_text(para_text, para_st);
+    let mut span_row_st: Style = Style::default().text_select(TextSelectMode::SelectAndCopy);
+    span_row_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_width(Length::Px(220.0));
+    let span_row: NodeId = tree.create_view(span_row_st);
+    let mut tok_st: Style = Style::default();
+    tok_st
+        .get_mut_text()
+        .set_font_size(13.0)
+        .set_line_height(1.62)
+        .set_family(FontFamily::Monospace)
+        .set_overflow(TextOverflow::Clip);
+    let s0: NodeId = tree.create_text("let".to_string(), tok_st);
+    let s1: NodeId = tree.create_text(" ".to_string(), tok_st);
+    let s2: NodeId = tree.create_text("count".to_string(), tok_st);
+    tree.append_children(span_row, &[s0, s1, s2]);
+    tree.append_children(root, &[para_id, span_row]);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(220.0, 240.0));
+    tree.set_text_selection(Some(SelectionState::new(para_id, 0, para_id, para_len)));
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let mut dl: DisplayList = DisplayList::default();
+        PaintPass::build(
+            &tree,
+            Size::new(220.0, 240.0),
+            scale,
+            COLOR_TRANSPARENT,
+            &mut dl,
+        );
+        let sel_rects: Vec<(Rect, CornerRadius)> = dl
+            .get_commands()
+            .iter()
+            .filter_map(|cmd: &DrawCommand| match cmd {
+                DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    radius,
+                    ..
+                } if *color == DEFAULT_TEXT_SELECTION_COLOR => Some((*rect, *radius)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            sel_rects.len() >= 3,
+            "expected multi-line selection rects at scale {scale}, got {}",
+            sel_rects.len()
+        );
+        for &(r, rad) in sel_rects.iter() {
+            assert_eq!(
+                rad,
+                CornerRadius::default(),
+                "selection highlight rect {r:?} must have 0 corner radius to avoid wavy notches"
+            );
+        }
+        for pair in sel_rects.windows(2) {
+            let gap: f32 = (pair[1].0.get_y() - pair[0].0.bottom()).abs();
+            assert!(
+                gap <= 1e-3,
+                "consecutive selection lines must be flush at scale {scale}: prev={:?}, next={:?}, gap={gap}",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+    }
+    tree.set_text_selection(Some(SelectionState::new(s0, 1, s2, 3)));
+    let mut dl_spans: DisplayList = DisplayList::default();
+    PaintPass::build(
+        &tree,
+        Size::new(220.0, 240.0),
+        2.0,
+        COLOR_TRANSPARENT,
+        &mut dl_spans,
+    );
+    let span_rects: Vec<(Rect, CornerRadius)> = dl_spans
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                radius,
+                ..
+            } if *color == DEFAULT_TEXT_SELECTION_COLOR => Some((*rect, *radius)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(span_rects.len(), 3);
+    for &(r, rad) in span_rects.iter() {
+        assert_eq!(rad, CornerRadius::default());
+        assert!(r.get_width() > 0.0);
+    }
+    for pair in span_rects.windows(2) {
+        let h_gap: f32 = (pair[1].0.get_x() - pair[0].0.right()).abs();
+        assert!(
+            h_gap <= 1e-3,
+            "adjacent selected spans must join flush horizontally: prev={:?}, next={:?}, gap={h_gap}",
+            pair[0].0,
+            pair[1].0
+        );
+    }
+    let mut circle_dl: DisplayList = DisplayList::default();
+    circle_dl.reset(Size::new(64.0, 64.0), 2.0);
+    circle_dl.push(DrawCommand::Circle {
+        center: Point::new(16.0, 16.0),
+        radius: 4.0,
+        color: Color::rgb(24, 24, 27),
+    });
+    let gpu_circle: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&circle_dl, None, None, 0);
+    assert_eq!(gpu_circle.get_primitives().len(), 1);
+    let c_prim: GpuPrimitiveInstance = gpu_circle.get_primitives()[0];
+    let c_rect: [f32; 4] = c_prim.get_rect();
+    assert!(
+        c_rect[2] >= 18.5 && c_rect[3] >= 18.5,
+        "GPU circle primitive must include symmetric AA quad padding: {c_rect:?}"
+    );
+    assert_ne!(
+        c_prim.get_extra_param() & 0xFFFF,
+        0,
+        "GPU circle primitive must encode exact physical radius in extra_param"
+    );
+}

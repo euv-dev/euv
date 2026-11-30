@@ -61,6 +61,11 @@ pub(crate) struct ContainerFrame {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) definite_height: bool,
+    /// Inner minimum content dimensions derived from `min_width` / `min_height` after subtracting padding and border.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) min_inner_size: Size,
 }
 
 /// Telemetry counters recorded per layout pass.

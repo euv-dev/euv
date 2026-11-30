@@ -56,14 +56,14 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
     match name {
         EuvIconName::Copy => {
             dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(ox + 5.5 * u, oy + 5.5 * u, 8.0 * u, 8.5 * u),
+                rect: Rect::new(ox + 5.5 * u, oy + 5.5 * u, 8.0 * u, 8.0 * u),
                 color: COLOR_TRANSPARENT,
                 radius: CornerRadius::all((1.8 * u).max(1.0)),
                 border: Border::new(sw, color),
             });
             icon_line(
                 dl,
-                icon_pt(ox, oy, u, 10.5, 4.0),
+                icon_pt(ox, oy, u, 10.5, 5.5),
                 icon_pt(ox, oy, u, 10.5, 2.5),
                 color,
                 sw,
@@ -71,21 +71,21 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             icon_line(
                 dl,
                 icon_pt(ox, oy, u, 10.5, 2.5),
-                icon_pt(ox, oy, u, 3.2, 2.5),
+                icon_pt(ox, oy, u, 2.5, 2.5),
                 color,
                 sw,
             );
             icon_line(
                 dl,
-                icon_pt(ox, oy, u, 3.2, 2.5),
-                icon_pt(ox, oy, u, 3.2, 10.8),
+                icon_pt(ox, oy, u, 2.5, 2.5),
+                icon_pt(ox, oy, u, 2.5, 10.5),
                 color,
                 sw,
             );
             icon_line(
                 dl,
-                icon_pt(ox, oy, u, 3.2, 10.8),
-                icon_pt(ox, oy, u, 4.6, 10.8),
+                icon_pt(ox, oy, u, 2.5, 10.5),
+                icon_pt(ox, oy, u, 5.5, 10.5),
                 color,
                 sw,
             );
@@ -254,7 +254,7 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             });
             icon_line(
                 dl,
-                icon_pt(ox, oy, u, 10.0, 10.0),
+                icon_pt(ox, oy, u, 9.3, 9.3),
                 icon_pt(ox, oy, u, 13.8, 13.8),
                 color,
                 sw,
@@ -326,21 +326,70 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             );
         }
         EuvIconName::Moon => {
-            let pts: [Point; 9] = [
-                icon_pt(ox, oy, u, 10.2, 2.2),
-                icon_pt(ox, oy, u, 6.6, 3.2),
-                icon_pt(ox, oy, u, 3.8, 5.8),
-                icon_pt(ox, oy, u, 3.4, 9.6),
-                icon_pt(ox, oy, u, 5.6, 12.8),
-                icon_pt(ox, oy, u, 9.4, 13.8),
-                icon_pt(ox, oy, u, 12.8, 12.0),
-                icon_pt(ox, oy, u, 9.0, 10.6),
-                icon_pt(ox, oy, u, 7.8, 6.8),
-            ];
-            for idx in 0..8 {
-                icon_line(dl, pts[idx], pts[idx + 1], color, sw);
+            let c1x: f32 = 8.0;
+            let c1y: f32 = 8.4;
+            let r1: f32 = 5.4;
+            let c2x: f32 = 11.0;
+            let c2y: f32 = 5.6;
+            let r2: f32 = 4.4;
+            let dx: f32 = c2x - c1x;
+            let dy: f32 = c2y - c1y;
+            let dist: f32 = (dx * dx + dy * dy).sqrt();
+            let base_ang: f32 = dy.atan2(dx);
+            let a_dist: f32 = (r1 * r1 - r2 * r2 + dist * dist) / (2.0 * dist);
+            let alpha1: f32 = (a_dist / r1).clamp(-1.0, 1.0).acos();
+            let theta1_top: f32 = base_ang - alpha1;
+            let theta1_bot: f32 = base_ang + alpha1;
+            let theta1_end: f32 = theta1_top + TAU;
+            let p_top: Point = icon_pt(
+                ox,
+                oy,
+                u,
+                c1x + r1 * theta1_top.cos(),
+                c1y + r1 * theta1_top.sin(),
+            );
+            let p_bot: Point = icon_pt(
+                ox,
+                oy,
+                u,
+                c1x + r1 * theta1_bot.cos(),
+                c1y + r1 * theta1_bot.sin(),
+            );
+            let outer_steps: usize = 18;
+            let mut prev_outer: Point = p_bot;
+            for step in 1..=outer_steps {
+                let next_pt: Point = if step == outer_steps {
+                    p_top
+                } else {
+                    let t: f32 = (step as f32) / (outer_steps as f32);
+                    let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * t;
+                    icon_pt(ox, oy, u, c1x + r1 * ang.cos(), c1y + r1 * ang.sin())
+                };
+                icon_line(dl, prev_outer, next_pt, color, sw);
+                prev_outer = next_pt;
             }
-            icon_line(dl, pts[8], pts[0], color, sw);
+            let p_top_x: f32 = c1x + r1 * theta1_top.cos();
+            let p_top_y: f32 = c1y + r1 * theta1_top.sin();
+            let p_bot_x: f32 = c1x + r1 * theta1_bot.cos();
+            let p_bot_y: f32 = c1y + r1 * theta1_bot.sin();
+            let mut theta2_top: f32 = (p_top_y - c2y).atan2(p_top_x - c2x);
+            let theta2_bot: f32 = (p_bot_y - c2y).atan2(p_bot_x - c2x);
+            if theta2_top < theta2_bot {
+                theta2_top += TAU;
+            }
+            let inner_steps: usize = 12;
+            let mut prev_inner: Point = p_top;
+            for step in 1..=inner_steps {
+                let next_pt: Point = if step == inner_steps {
+                    p_bot
+                } else {
+                    let t: f32 = (step as f32) / (inner_steps as f32);
+                    let ang: f32 = theta2_top + (theta2_bot - theta2_top) * t;
+                    icon_pt(ox, oy, u, c2x + r2 * ang.cos(), c2y + r2 * ang.sin())
+                };
+                icon_line(dl, prev_inner, next_pt, color, sw);
+                prev_inner = next_pt;
+            }
         }
         EuvIconName::Palette => {
             let d: f32 = 11.6 * u;
@@ -391,27 +440,12 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             );
         }
         EuvIconName::Play => {
-            icon_line(
-                dl,
-                icon_pt(ox, oy, u, 4.6, 3.0),
-                icon_pt(ox, oy, u, 12.6, 8.0),
+            dl.push(DrawCommand::Triangle {
+                p0: icon_pt(ox, oy, u, 4.6, 3.0),
+                p1: icon_pt(ox, oy, u, 13.0, 8.0),
+                p2: icon_pt(ox, oy, u, 4.6, 13.0),
                 color,
-                sw,
-            );
-            icon_line(
-                dl,
-                icon_pt(ox, oy, u, 12.6, 8.0),
-                icon_pt(ox, oy, u, 4.6, 13.0),
-                color,
-                sw,
-            );
-            icon_line(
-                dl,
-                icon_pt(ox, oy, u, 4.6, 13.0),
-                icon_pt(ox, oy, u, 4.6, 3.0),
-                color,
-                sw,
-            );
+            });
         }
         EuvIconName::Pause => {
             let bar_w: f32 = (2.6 * u).max(2.0);
@@ -430,38 +464,27 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             });
         }
         EuvIconName::Refresh => {
-            let arc: [Point; 6] = [
-                icon_pt(ox, oy, u, 12.8, 6.0),
-                icon_pt(ox, oy, u, 10.6, 3.2),
-                icon_pt(ox, oy, u, 6.4, 3.0),
-                icon_pt(ox, oy, u, 3.4, 5.8),
-                icon_pt(ox, oy, u, 3.6, 10.2),
-                icon_pt(ox, oy, u, 7.2, 13.0),
-            ];
-            for idx in 0..5 {
-                icon_line(dl, arc[idx], arc[idx + 1], color, sw);
+            let r: f32 = 5.0;
+            let start_ang: f32 = -0.45;
+            let sweep: f32 = -4.95;
+            let steps: usize = 20;
+            let head_pt: Point = icon_pt(
+                ox,
+                oy,
+                u,
+                8.0 + r * start_ang.cos(),
+                8.0 + r * start_ang.sin(),
+            );
+            let mut prev: Point = head_pt;
+            for step in 1..=steps {
+                let t: f32 = (step as f32) / (steps as f32);
+                let ang: f32 = start_ang + sweep * t;
+                let cur: Point = icon_pt(ox, oy, u, 8.0 + r * ang.cos(), 8.0 + r * ang.sin());
+                icon_line(dl, prev, cur, color, sw);
+                prev = cur;
             }
-            icon_line(
-                dl,
-                icon_pt(ox, oy, u, 7.2, 13.0),
-                icon_pt(ox, oy, u, 11.6, 11.8),
-                color,
-                sw,
-            );
-            icon_line(
-                dl,
-                icon_pt(ox, oy, u, 12.8, 3.2),
-                icon_pt(ox, oy, u, 12.8, 6.4),
-                color,
-                sw,
-            );
-            icon_line(
-                dl,
-                icon_pt(ox, oy, u, 9.6, 6.4),
-                icon_pt(ox, oy, u, 12.8, 6.4),
-                color,
-                sw,
-            );
+            icon_line(dl, head_pt, icon_pt(ox, oy, u, 12.6, 2.8), color, sw);
+            icon_line(dl, head_pt, icon_pt(ox, oy, u, 9.6, 5.9), color, sw);
         }
         EuvIconName::Trash => {
             icon_line(
@@ -473,8 +496,22 @@ pub fn draw_euv_icon(name: EuvIconName, bounds: Rect, dl: &mut DisplayList, colo
             );
             icon_line(
                 dl,
-                icon_pt(ox, oy, u, 6.0, 2.6),
-                icon_pt(ox, oy, u, 10.0, 2.6),
+                icon_pt(ox, oy, u, 5.8, 4.4),
+                icon_pt(ox, oy, u, 5.8, 2.4),
+                color,
+                sw,
+            );
+            icon_line(
+                dl,
+                icon_pt(ox, oy, u, 5.8, 2.4),
+                icon_pt(ox, oy, u, 10.2, 2.4),
+                color,
+                sw,
+            );
+            icon_line(
+                dl,
+                icon_pt(ox, oy, u, 10.2, 2.4),
+                icon_pt(ox, oy, u, 10.2, 4.4),
                 color,
                 sw,
             );

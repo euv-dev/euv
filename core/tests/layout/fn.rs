@@ -1892,3 +1892,153 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
         Some(top_portal)
     );
 }
+
+#[test]
+fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
+    reset_reactive_runtime();
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(800, 640).clone());
+    let mut app: App = App::with_platform(cfg, Box::new(HeadlessPlatform::default())).unwrap();
+    let clicked: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicked_cb: Rc<Cell<u32>> = Rc::clone(&clicked);
+    let scroller_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let child_row_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let edge_btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scroller_mount: Rc<Cell<NodeId>> = Rc::clone(&scroller_ref);
+    let child_row_mount: Rc<Cell<NodeId>> = Rc::clone(&child_row_ref);
+    let edge_btn_mount: Rc<Cell<NodeId>> = Rc::clone(&edge_btn_ref);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let sc: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(200.0)),
+        );
+        scroller_mount.set(sc);
+        let row: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(44.0))
+                .justify(JustifyContent::End)
+                .align(AlignItems::Center),
+        );
+        child_row_mount.set(row);
+        let btn: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(60.0))
+                .height(Length::Px(32.0))
+                .background(Color::hex(0x2563EB))
+                .cursor(CursorIcon::Pointer),
+        );
+        edge_btn_mount.set(btn);
+        ctx.on_click(btn, move |_: &UiEvent| {
+            clicked_cb.set(clicked_cb.get() + 1);
+        });
+        let filler: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(800.0)),
+        );
+        ctx.append(row, btn);
+        ctx.append(sc, row);
+        ctx.append(sc, filler);
+        sc
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let sc_id: NodeId = scroller_ref.get();
+    let row_id: NodeId = child_row_ref.get();
+    let btn_id: NodeId = edge_btn_ref.get();
+    let (sc_content_w, row_w, btn_bounds): (f32, f32, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let cw: f32 = tree
+                .get_node(sc_id)
+                .unwrap()
+                .get_layout_box()
+                .get_content_bounds()
+                .get_width();
+            let rw: f32 = tree
+                .get_node(row_id)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds()
+                .get_width();
+            let bb: Rect = tree.node_screen_bounds(btn_id).unwrap();
+            (cw, rw, bb)
+        },
+        (0.0, 0.0, Rect::default()),
+    );
+    assert!(
+        (sc_content_w - 400.0).abs() <= 0.1 && (row_w - 400.0).abs() <= 0.1,
+        "overlay scrollbar must reserve 0px layout width: sc_content_w={sc_content_w}, row_w={row_w}"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(sc_id) {
+                n.get_mut_interaction().set_hovered(true);
+            }
+        },
+        (),
+    );
+    let mut dl: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(
+                tree,
+                Size::new(800.0, 640.0),
+                2.0,
+                Color::hex(0xFFFFFF),
+                &mut dl,
+            );
+        },
+        (),
+    );
+    let scrollbar_cmds: Vec<Rect> = dl
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect { rect, .. }
+                if rect.get_width() <= 6.5 && rect.get_x() > 380.0 =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        scrollbar_cmds.len(),
+        1,
+        "hovered overlay scrollbar must emit only the floating thumb without a full-height track gutter: {scrollbar_cmds:?}"
+    );
+    assert!(scrollbar_cmds[0].get_width() <= 5.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    let click_pt: Point = Point::new(btn_bounds.right() - 10.0, btn_bounds.get_y() + 16.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            click_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            click_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    assert_eq!(
+        clicked.get(),
+        1,
+        "clicking an interactive child 10px from the scroll edge must trigger child on_click instead of scrollbar grab"
+    );
+}

@@ -1505,6 +1505,7 @@ impl EuvTooltip {
                     node_ref: tip
                     style: {
                         display: if pinned { Display::Flex } else { Display::None }
+                        align: AlignItems::Center
                         padding: Edges::symmetric(SPACE_XS, SPACE_SM)
                         background: tip_bg
                         radius: g.get_radius_sm()

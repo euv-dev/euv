@@ -252,6 +252,13 @@ impl EuvEChart {
         let min_content_sz: Size = compute_chart_min_content_size(&initial_opt);
         let toolbox_cfg: Option<EuvChartToolbox> = initial_opt.toolbox_opt().cloned();
         let show_toolbox: bool = toolbox_cfg.as_ref().is_some_and(EuvChartToolbox::get_show);
+        let (init_title_text, init_subtext, init_title_align, init_has_title): (
+            String,
+            String,
+            TextAlign,
+            bool,
+        ) = resolve_chart_header_meta(&initial_opt);
+        let has_header: bool = init_has_title || show_toolbox;
         let inline_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let inline_scroll_paint: Rc<Cell<NodeId>> = Rc::clone(&inline_scroll_cell);
         let scene_inline_paint: SceneHandle = ctx.get_scene().clone();
@@ -302,9 +309,10 @@ impl EuvEChart {
                 Some(sig) => sig.get_untracked(),
                 None => (*paint_opt_rc).clone(),
             };
+            let canvas_opt: EuvChartOption = opt_snapshot.without_title();
             let mut scratch: DisplayList = DisplayList::default();
             let res: EuvChartRenderResult = render_echart_in_viewport(
-                &opt_snapshot,
+                &canvas_opt,
                 &cur_state,
                 bounds,
                 vis_vp,
@@ -655,9 +663,10 @@ impl EuvEChart {
                     Some(sig) => sig.get_untracked(),
                     None => (*modal_opt_rc).clone(),
                 };
+                let modal_canvas_opt: EuvChartOption = live_opt.without_title();
                 let mut scratch: DisplayList = DisplayList::default();
                 let res: EuvChartRenderResult = render_echart_in_viewport(
-                    &live_opt,
+                    &modal_canvas_opt,
                     &cur_st,
                     bounds,
                     vis_vp,
@@ -967,6 +976,9 @@ impl EuvEChart {
                     let safe: SafeAreaInsets = safe_sig.get();
                     let vp: Size = vp_sig.get();
                     let z: f32 = zoom_sig.get();
+                    if !fs_open.get_untracked() {
+                        return;
+                    }
                     let next_w: f32 = (vp.get_width() - safe.get_left() - safe.get_right())
                         .max(modal_base_min_w)
                         * z;
@@ -1020,10 +1032,29 @@ impl EuvEChart {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Start);
+        let mut header_row: NodeId = NodeId::default();
+        let mut title_col: NodeId = NodeId::default();
+        let mut title_txt_node: NodeId = NodeId::default();
+        let mut subtext_txt_node: NodeId = NodeId::default();
         let mut toolbox_row: NodeId = NodeId::default();
         let mut chart_scroll: NodeId = NodeId::default();
         let mut chart_canvas: NodeId = NodeId::default();
         let mut fs_portal: NodeId = NodeId::default();
+        let init_title_vis: Display = if init_title_text.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        let init_subtext_vis: Display = if init_subtext.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        let init_header_justify: JustifyContent = if init_has_title {
+            JustifyContent::SpaceBetween
+        } else {
+            JustifyContent::End
+        };
         let outer_style: Style = style! {
             width: width
             background: p.get_card()
@@ -1036,14 +1067,63 @@ impl EuvEChart {
             column {
                 style: outer_style
                 row {
-                    node_ref: toolbox_row
+                    node_ref: header_row
                     style: {
                         width: Length::Percent(100.0)
-                        display: if show_toolbox { Display::Flex } else { Display::None }
-                        justify: JustifyContent::End
+                        display: if has_header { Display::Flex } else { Display::None }
+                        justify: init_header_justify
                         align: AlignItems::Center
-                        padding: Edges::new(SPACE_SM, SPACE_SM, 0.0, SPACE_SM)
-                        gap: SPACE_XS
+                        padding: Edges::new(SPACE_SM, SPACE_MD, SPACE_XS, SPACE_MD)
+                        gap: SPACE_SM
+                        overflow: Overflow::Hidden
+                    }
+                    column {
+                        node_ref: title_col
+                        style: {
+                            display: if init_has_title { Display::Flex } else { Display::None }
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            justify: JustifyContent::Center
+                            gap: 2.0
+                            overflow: Overflow::Hidden
+                        }
+                        text {
+                            node_ref: title_txt_node
+                            style: {
+                                width: Length::Percent(100.0)
+                                display: init_title_vis
+                                font_size: 13.5
+                                font_weight: FontWeight::SemiBold
+                                color: p.get_foreground()
+                                text_align: init_title_align
+                                overflow: Overflow::Hidden
+                                text_overflow: TextOverflow::Ellipsis
+                            }
+                            { init_title_text }
+                        }
+                        text {
+                            node_ref: subtext_txt_node
+                            style: {
+                                width: Length::Percent(100.0)
+                                display: init_subtext_vis
+                                font_size: 11.0
+                                color: p.get_muted_foreground()
+                                text_align: init_title_align
+                                overflow: Overflow::Hidden
+                                text_overflow: TextOverflow::Ellipsis
+                            }
+                            { init_subtext }
+                        }
+                    }
+                    row {
+                        node_ref: toolbox_row
+                        style: {
+                            display: if show_toolbox { Display::Flex } else { Display::None }
+                            flex_shrink: 0.0
+                            align: AlignItems::Center
+                            gap: SPACE_XS
+                        }
                     }
                 }
                 scroll {
@@ -1191,21 +1271,104 @@ impl EuvEChart {
                 let _: EuvChartState = state_sig.get();
                 scene_st.mark_dirty(chart_canvas, DIRTY_PAINT);
             });
+            let scene_theme: SceneHandle = scene_dirty.clone();
+            let prev_theme_key: Cell<ThemeKey> = Cell::new(tokens.key());
+            let _: Effect = Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let next_key: ThemeKey = live_tok.key();
+                if prev_theme_key.replace(next_key) == next_key {
+                    return;
+                }
+                let live_p: ThemePalette = live_tok.get_palette();
+                scene_theme.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(n) = tree.get_node_mut(title_txt_node) {
+                            n.get_mut_style()
+                                .get_mut_text()
+                                .set_color(live_p.get_foreground());
+                            tree.mark_dirty(title_txt_node, DIRTY_PAINT);
+                        }
+                        if let Some(n) = tree.get_node_mut(subtext_txt_node) {
+                            n.get_mut_style()
+                                .get_mut_text()
+                                .set_color(live_p.get_muted_foreground());
+                            tree.mark_dirty(subtext_txt_node, DIRTY_PAINT);
+                        }
+                        tree.mark_dirty(chart_canvas, DIRTY_PAINT);
+                    },
+                    (),
+                );
+            });
             if let Some(sig) = opt_sig_opt {
                 let scene_opt: SceneHandle = scene_dirty.clone();
                 let _: Effect = Effect::new(move || {
                     let cur_opt: EuvChartOption = sig.get();
                     let next_min: Size = compute_chart_min_content_size(&cur_opt);
+                    let next_show_tb: bool =
+                        cur_opt.toolbox_opt().is_some_and(EuvChartToolbox::get_show);
+                    let (next_title, next_sub, next_align, next_has_title): (
+                        String,
+                        String,
+                        TextAlign,
+                        bool,
+                    ) = resolve_chart_header_meta(&cur_opt);
+                    let next_has_header: bool = next_has_title || next_show_tb;
                     rev_watch.set(rev_watch.get().wrapping_add(1));
                     scene_opt.with_write(
                         |tree: &mut SceneTree| {
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            if let Some(n) = tree.get_node_mut(header_row) {
+                                let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                                lay.set_display(if next_has_header {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                })
+                                .set_justify_content(
+                                    if next_has_title {
+                                        JustifyContent::SpaceBetween
+                                    } else {
+                                        JustifyContent::End
+                                    },
+                                );
+                                tree.mark_dirty(header_row, dirty_l | DIRTY_PAINT);
+                            }
+                            if let Some(n) = tree.get_node_mut(title_col) {
+                                n.get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(if next_has_title {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    });
+                                tree.mark_dirty(title_col, dirty_l | DIRTY_PAINT);
+                            }
+                            if let Some(n) = tree.get_node_mut(title_txt_node) {
+                                let st: &mut Style = n.get_mut_style();
+                                st.get_mut_layout().set_display(if next_title.is_empty() {
+                                    Display::None
+                                } else {
+                                    Display::Flex
+                                });
+                                st.get_mut_text().set_align(next_align);
+                            }
+                            tree.set_text(title_txt_node, next_title);
+                            if let Some(n) = tree.get_node_mut(subtext_txt_node) {
+                                let st: &mut Style = n.get_mut_style();
+                                st.get_mut_layout().set_display(if next_sub.is_empty() {
+                                    Display::None
+                                } else {
+                                    Display::Flex
+                                });
+                                st.get_mut_text().set_align(next_align);
+                            }
+                            tree.set_text(subtext_txt_node, next_sub);
                             if let Some(n) = tree.get_node_mut(chart_canvas) {
                                 n.get_mut_style()
                                     .get_mut_layout()
                                     .set_min_width(Length::Px(next_min.get_width()))
                                     .set_min_height(Length::Px(next_min.get_height()));
                             }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(chart_canvas, dirty_l | DIRTY_PAINT);
                         },
                         (),
@@ -1263,32 +1426,7 @@ impl EuvEChart {
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
                     }
-                    scene_fs.with_write(
-                        |tree: &mut SceneTree| {
-                            let cur_op: f32 = tree
-                                .get_node(fs_portal)
-                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
-                                .unwrap_or(1.0);
-                            tree.cancel_subtree_transitions(fs_portal);
-                            if let Some(n) = tree.get_node_mut(fs_portal) {
-                                n.get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                            }
-                            tree.mark_dirty(fs_portal, DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    fs_portal,
-                                    cur_op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        },
-                        (),
-                    );
+                    scene_fs.dismiss_portal_immediate(fs_portal);
                 }
             })
         });

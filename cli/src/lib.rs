@@ -67,8 +67,8 @@ use {
 use {
     euv_core::SSE_EVENT_RELEASE_ACTIVATED,
     hyperlane::{
-        CACHE_CONTROL, CONTENT_TYPE, Context, Method, ResponseData, ResponseError, Server,
-        ServerConfig, ServerControlHook, ServerError, ServerHook, Status, Stream,
+        CACHE_CONTROL, CONTENT_TYPE, Context, Method, Response, ResponseData, ResponseError,
+        Server, ServerConfig, ServerControlHook, ServerHook, Status, Stream,
         tokio::{
             runtime, select, task,
             time::{Instant, Interval, MissedTickBehavior, interval},

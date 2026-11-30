@@ -1042,7 +1042,18 @@ impl App {
             FULLSCREEN_ACTION_OFF
         };
         let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, action_arg, "");
+        self.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let root_id: NodeId = tree.get_root();
+                if root_id != NodeId::default() {
+                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    tree.mark_dirty(root_id, dirty_l | DIRTY_PAINT);
+                }
+            },
+            (),
+        );
         self.set_pending_full_damage(FullRedrawReason::Forced);
+        notify_frame_needed();
     }
 
     /// Flushes any pending `WindowCommand` entries in FIFO order to the active `PlatformBackend`.
@@ -4914,7 +4925,7 @@ impl App {
                             .unwrap_or_else(|| lbox.get_content_size().get_height());
                         let max_y_ref: f32 = (total_h_ref - view_h).max(0.0);
                         let corner_inset: f32 = if max_y_ref > 1.0 && max_x > 1.0 {
-                            8.0
+                            6.0
                         } else {
                             0.0
                         };
@@ -5219,6 +5230,9 @@ impl App {
         };
         let prev_click_age: f32 = self.get_text_last_click_age_secs();
         let prev_click_count: u8 = self.get_text_click_count();
+        let vp_for_sb: Size = self.get_context().get_viewport_size().get_untracked();
+        let show_desktop_scrollbar: bool =
+            vp_for_sb.get_width().min(vp_for_sb.get_height()) >= 540.0;
         let scene: SceneHandle = self.get_scene().clone();
         let plan: PointerDownPlan = scene.with_write(
             |tree: &mut SceneTree| {
@@ -5241,7 +5255,29 @@ impl App {
                 );
                 let mut scrollbar_target: Option<(NodeId, u8)> = None;
                 let mut sb_callbacks: Vec<(UiEventHandler, UiEvent)> = hover_out;
-                if ptr.get_device() != PointerDevice::Touch {
+                if ptr.get_device() != PointerDevice::Touch && show_desktop_scrollbar {
+                    let hit_is_interactive: bool = hit.is_some_and(|hid: NodeId| {
+                        let mut cur: Option<NodeId> = Some(hid);
+                        while let Some(nid) = cur {
+                            let Some(n) = tree.get_node(nid) else {
+                                break;
+                            };
+                            if n.get_style().get_layout().get_overflow() == Overflow::Scroll {
+                                break;
+                            }
+                            if n.get_handlers()
+                                .handler_for(&UiEventKind::Click(pos))
+                                .is_some()
+                                || n.get_interaction().get_focusable()
+                                || matches!(n.get_kind(), NodeKind::Input(_))
+                            {
+                                return true;
+                            }
+                            cur = n.parent_id();
+                        }
+                        false
+                    });
+                    let sb_hit_zone: f32 = if hit_is_interactive { 6.0 } else { 8.0 };
                     let mut sb_walk: Option<NodeId> = hit;
                     while let Some(aid) = sb_walk {
                         let next_parent: Option<NodeId> =
@@ -5283,11 +5319,11 @@ impl App {
                             let max_y: f32 = (total_h - view_h).max(0.0);
                             let has_v_bar: bool = max_y > 1.0;
                             let has_h_bar: bool = max_x > 1.0 && screen_outer.get_width() > 24.0;
-                            let corner_inset: f32 = if has_v_bar && has_h_bar { 8.0 } else { 0.0 };
+                            let corner_inset: f32 = if has_v_bar && has_h_bar { 6.0 } else { 0.0 };
                             if has_v_bar
-                                && pos.get_x() >= inner_right - 14.0
+                                && pos.get_x() >= inner_right - sb_hit_zone
                                 && pos.get_x() <= screen_outer.right()
-                                && (!has_h_bar || pos.get_y() < inner_bottom - 14.0)
+                                && (!has_h_bar || pos.get_y() < inner_bottom - sb_hit_zone)
                             {
                                 let track_margin: f32 = 3.0;
                                 let track_y: f32 = screen_outer.get_y() + border_w + track_margin;
@@ -5323,7 +5359,7 @@ impl App {
                                 break;
                             }
                             if has_h_bar
-                                && pos.get_y() >= inner_bottom - 14.0
+                                && pos.get_y() >= inner_bottom - sb_hit_zone
                                 && pos.get_y() <= screen_outer.bottom()
                             {
                                 let track_margin: f32 = 3.0;

@@ -1,5 +1,28 @@
 use super::*;
 
+/// Proxy-aware on-device hot-update connection configuration bridging direct, reverse-proxy, and HTTP forward-proxy transports.
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct HotUpdateProxyConfig {
+    /// Target update server base URL (direct `http://127.0.0.1:8787` or reverse proxy `https://proxy.host/euv`).
+    pub(crate) server_url: String,
+    /// Optional explicit HTTP forward proxy URL (`http://proxy.local:7890`).
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) proxy_url: Option<String>,
+    /// Optional proxy credentials (`"user:pass"`, `"Basic ..."`, or `"Bearer ..."`).
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) proxy_auth: Option<String>,
+    /// Release channel name (e.g. `"prod"` or `"dev"`).
+    pub(crate) channel: String,
+    /// Whether verified incoming candidates apply automatically without manual prompt.
+    #[get(type(copy))]
+    pub(crate) auto_apply: bool,
+    /// Fallback manifest polling interval in seconds when SSE is unavailable.
+    #[get(type(copy))]
+    pub(crate) poll_fallback_secs: u64,
+}
+
 /// Client configuration controlling the background `UpdateWorker`, negotiation, verification, and budgets.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct UpdateClientConfig {
@@ -11,6 +34,14 @@ pub struct UpdateClientConfig {
     pub(crate) channel: String,
     /// Trusted HMAC-SHA256 verification key bytes.
     pub(crate) verify_key: Vec<u8>,
+    /// Optional explicit HTTP forward proxy URL (`http://proxy:port`).
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) proxy_url: Option<String>,
+    /// Optional forward-proxy `Proxy-Authorization` credential (`"user:pass"` or `"Basic ..."`).
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) proxy_auth: Option<String>,
     /// Running host ABI version.
     #[new(skip)]
     #[get(type(copy))]
@@ -51,11 +82,19 @@ pub struct UpdateClientConfig {
 /// Pure-std HTTP/1.1 release transport fetching signed manifests and range-resumable content-addressed blobs.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct HttpReleaseTransport {
-    /// Base HTTP URL (`http://host:port`).
+    /// Base HTTP URL (`http://host:port` or reverse-proxy prefix `http://proxy:port/prefix`).
     pub(crate) base_url: String,
     /// Connect and read timeout in milliseconds.
     #[get(type(copy))]
     pub(crate) timeout_ms: u64,
+    /// Optional explicit HTTP forward proxy URL (`http://proxy:port`).
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) proxy_url: Option<String>,
+    /// Optional forward-proxy `Proxy-Authorization` credential.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) proxy_auth: Option<String>,
 }
 
 /// Fully verified, pre-compiled, and pre-migrated release candidate handed from `UpdateWorker` to the UI thread.

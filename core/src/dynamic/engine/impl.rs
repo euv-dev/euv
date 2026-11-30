@@ -1,5 +1,157 @@
 use super::*;
 
+/// Production defaults for `HotUpdateProxyConfig`.
+impl Default for HotUpdateProxyConfig {
+    /// Returns default local hot-update server and direct connection settings.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default hot-update proxy configuration.
+    fn default() -> Self {
+        Self {
+            server_url: DEFAULT_HOT_UPDATE_SERVER_URL.to_string(),
+            proxy_url: None,
+            proxy_auth: None,
+            channel: DEFAULT_HOT_UPDATE_CHANNEL.to_string(),
+            auto_apply: true,
+            poll_fallback_secs: DEFAULT_POLL_FALLBACK_SECS,
+        }
+    }
+}
+
+/// Construction, proxy helpers, and client conversion on `HotUpdateProxyConfig`.
+impl HotUpdateProxyConfig {
+    /// Constructs a `HotUpdateProxyConfig` with explicit server, proxy, channel, and polling policy.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Target update server base URL (direct or reverse-proxy prefix).
+    /// - `Option<String>` - Optional explicit HTTP forward proxy URL.
+    /// - `Option<String>` - Optional `Proxy-Authorization` credential string.
+    /// - `String` - Target release channel name.
+    /// - `bool` - Whether verified updates apply automatically.
+    /// - `u64` - Fallback manifest polling cadence in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured hot-update proxy settings.
+    #[must_use]
+    pub fn new(
+        server_url: String,
+        proxy_url: Option<String>,
+        proxy_auth: Option<String>,
+        channel: String,
+        auto_apply: bool,
+        poll_fallback_secs: u64,
+    ) -> Self {
+        let clean_server: String = server_url.trim().trim_end_matches('/').to_string();
+        let clean_proxy: Option<String> = proxy_url
+            .map(|p: String| p.trim().trim_end_matches('/').to_string())
+            .filter(|p: &String| !p.is_empty());
+        let clean_auth: Option<String> = proxy_auth
+            .map(|a: String| a.trim().to_string())
+            .filter(|a: &String| !a.is_empty());
+        let clean_channel: String = if channel.trim().is_empty() {
+            DEFAULT_HOT_UPDATE_CHANNEL.to_string()
+        } else {
+            channel.trim().to_string()
+        };
+        Self {
+            server_url: if clean_server.is_empty() {
+                DEFAULT_HOT_UPDATE_SERVER_URL.to_string()
+            } else {
+                clean_server
+            },
+            proxy_url: clean_proxy,
+            proxy_auth: clean_auth,
+            channel: clean_channel,
+            auto_apply,
+            poll_fallback_secs: poll_fallback_secs.max(1),
+        }
+    }
+
+    /// Returns the optional configured HTTP forward proxy URL.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Proxy configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Forward proxy URL when configured.
+    #[must_use]
+    pub fn proxy_url_str(&self) -> Option<&str> {
+        let Self { proxy_url, .. } = self;
+        proxy_url.as_deref()
+    }
+
+    /// Returns the optional configured `Proxy-Authorization` credential string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Proxy configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Proxy credential string when configured.
+    #[must_use]
+    pub fn proxy_auth_str(&self) -> Option<&str> {
+        let Self { proxy_auth, .. } = self;
+        proxy_auth.as_deref()
+    }
+
+    /// Resolves the effective base URL for Web `fetch` / `EventSource` clients (preferring a reverse-proxy base when provided).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Proxy configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized browser-reachable base URL without trailing slash.
+    #[must_use]
+    pub fn effective_web_base_url(&self) -> String {
+        if let Some(proxy) = self.proxy_url_str() {
+            let trimmed: &str = proxy.trim().trim_end_matches('/');
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        self.get_server_url()
+            .trim()
+            .trim_end_matches('/')
+            .to_string()
+    }
+
+    /// Converts this `HotUpdateProxyConfig` into an `UpdateClientConfig` ready for `start_updates`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Proxy configuration reference.
+    /// - `String` - Logical project identifier.
+    /// - `Vec<u8>` - Trusted HMAC-SHA256 manifest verification key bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `UpdateClientConfig` - Ready background worker client configuration.
+    #[must_use]
+    pub fn to_client_config(&self, project: String, verify_key: Vec<u8>) -> UpdateClientConfig {
+        let mut cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+            self.get_server_url().clone(),
+            project,
+            self.get_channel().clone(),
+            verify_key,
+        );
+        if let Some(proxy) = self.proxy_url_str() {
+            let _: &mut UpdateClientConfig = cfg.set_proxy_url(Some(proxy.to_string()));
+        }
+        if let Some(auth) = self.proxy_auth_str() {
+            let _: &mut UpdateClientConfig = cfg.set_proxy_auth(Some(auth.to_string()));
+        }
+        cfg
+    }
+}
+
 /// Safe defaults and builder helpers on `UpdateClientConfig`.
 impl UpdateClientConfig {
     /// Creates a production-configured `UpdateClientConfig` with default ABI, WasmComponent mode, and budgets.
@@ -45,6 +197,54 @@ impl UpdateClientConfig {
         preferred_track.as_deref()
     }
 
+    /// Returns the optional explicit HTTP forward proxy URL.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Client configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Forward proxy URL when configured.
+    #[must_use]
+    pub fn proxy_url_str(&self) -> Option<&str> {
+        let Self { proxy_url, .. } = self;
+        proxy_url.as_deref()
+    }
+
+    /// Returns the optional forward-proxy `Proxy-Authorization` credential string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Client configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Proxy credential string when configured.
+    #[must_use]
+    pub fn proxy_auth_str(&self) -> Option<&str> {
+        let Self { proxy_auth, .. } = self;
+        proxy_auth.as_deref()
+    }
+
+    /// Attaches an explicit HTTP forward proxy URL and optional credential string to this client configuration.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source client configuration.
+    /// - `Option<String>` - Optional HTTP forward proxy URL (`http://proxy:port`).
+    /// - `Option<String>` - Optional `Proxy-Authorization` credential string.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated client configuration.
+    #[must_use]
+    pub fn with_proxy(mut self, proxy_url: Option<String>, proxy_auth: Option<String>) -> Self {
+        let _: &mut Self = self.set_proxy_url(proxy_url);
+        let _: &mut Self = self.set_proxy_auth(proxy_auth);
+        self
+    }
+
     /// Builds a `ClientNegotiation` descriptor from this client configuration.
     ///
     /// # Returns
@@ -62,6 +262,39 @@ impl UpdateClientConfig {
             neg = neg.with_preferred_track(track.to_string());
         }
         neg
+    }
+}
+
+/// Proxy accessor helpers on `HttpReleaseTransport`.
+impl HttpReleaseTransport {
+    /// Returns the optional explicit HTTP forward proxy URL.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Transport reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Forward proxy URL when configured.
+    #[must_use]
+    pub fn proxy_url_str(&self) -> Option<&str> {
+        let Self { proxy_url, .. } = self;
+        proxy_url.as_deref()
+    }
+
+    /// Returns the optional `Proxy-Authorization` credential string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Transport reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Proxy credential string when configured.
+    #[must_use]
+    pub fn proxy_auth_str(&self) -> Option<&str> {
+        let Self { proxy_auth, .. } = self;
+        proxy_auth.as_deref()
     }
 }
 
@@ -101,8 +334,14 @@ impl ReleaseTransport for HttpReleaseTransport {
             if let Some(track) = negotiation.preferred_track_str() {
                 path.push_str(&format!("&track={track}"));
             }
-            let (status, body): (u16, Vec<u8>) =
-                http_get_once(authority, &path, &[], self.get_timeout_ms())?;
+            let (status, body): (u16, Vec<u8>) = http_get_once_with_proxy(
+                authority,
+                &path,
+                &[],
+                self.get_timeout_ms(),
+                self.proxy_url_str(),
+                self.proxy_auth_str(),
+            )?;
             if status == 409 {
                 let reason: String = String::from_utf8_lossy(&body).into_owned();
                 return Err(DynamicReleaseError::ProtocolIncompatible(reason));
@@ -157,8 +396,14 @@ impl ReleaseTransport for HttpReleaseTransport {
             } else {
                 Vec::new()
             };
-            let (status, body): (u16, Vec<u8>) =
-                http_get_once(authority, &path, &headers, self.get_timeout_ms())?;
+            let (status, body): (u16, Vec<u8>) = http_get_once_with_proxy(
+                authority,
+                &path,
+                &headers,
+                self.get_timeout_ms(),
+                self.proxy_url_str(),
+                self.proxy_auth_str(),
+            )?;
             if status == 404 {
                 return Err(DynamicReleaseError::BlobMissing(sha256.to_string()));
             }
@@ -176,6 +421,92 @@ impl ReleaseTransport for HttpReleaseTransport {
                 ERR_WASM32_SYNC_HTTP.to_string(),
             ))
         }
+    }
+}
+
+/// Atomic release-candidate application bridge connecting `UpdateWorkerHandle` directly to `DynamicUpdateHub`.
+impl DynamicUpdateHub {
+    /// Atomically applies all declarative page and component artifacts from a verified `PreparedReleaseCandidate` into `DynamicUpdateHub`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Target live dynamic update hub.
+    /// - `&PreparedReleaseCandidate` - Verified, pre-warmed release candidate from `UpdateWorkerHandle`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<usize, DynamicReleaseError>` - Number of declarative pages and component slots atomically swapped.
+    pub fn apply_prepared_release(
+        &self,
+        candidate: &PreparedReleaseCandidate,
+    ) -> Result<usize, DynamicReleaseError> {
+        let manifest: &ReleaseManifest = candidate.get_manifest();
+        let seq: u64 = manifest.get_release_seq().max(1);
+        let mut pages: Vec<DynamicPageUpdate> = Vec::new();
+        let mut components: Vec<DynamicComponentUpdate> = Vec::new();
+        let mut seen_slots: HashSet<String> = HashSet::new();
+        for (route_path, route_manifest) in manifest.get_routes().iter() {
+            let entry_key: &str = route_manifest.get_entry_module().as_str();
+            if let Some(WarmedArtifact::Declarative(spec)) =
+                candidate.get_warmed_artifacts().get(entry_key)
+            {
+                let mut page_upd: DynamicPageUpdate = DynamicPageUpdate::new(
+                    route_path.clone(),
+                    format!("{} v{seq}", route_manifest.get_entry_module()),
+                    seq,
+                    spec.clone(),
+                );
+                let _: &mut DynamicPageUpdate = page_upd.set_allow_downgrade(true);
+                pages.push(page_upd);
+            }
+            for (slot_key, art_key) in route_manifest.get_slot_bindings().iter() {
+                if !seen_slots.insert(slot_key.clone()) {
+                    continue;
+                }
+                if let Some(WarmedArtifact::Declarative(spec)) =
+                    candidate.get_warmed_artifacts().get(art_key)
+                {
+                    let mut comp_upd: DynamicComponentUpdate =
+                        DynamicComponentUpdate::new(slot_key.clone(), seq, spec.clone());
+                    let _: &mut DynamicComponentUpdate = comp_upd.set_allow_downgrade(true);
+                    components.push(comp_upd);
+                }
+            }
+        }
+        let applied_count: usize = pages.len() + components.len();
+        if applied_count == 0 {
+            return Ok(0);
+        }
+        let mut bundle: DynamicUpdateBundle =
+            DynamicUpdateBundle::new(format!("{}-{seq}", manifest.get_channel()), seq);
+        let _: &mut DynamicUpdateBundle = bundle.set_components(components).set_pages(pages);
+        let _: DynamicTelemetry =
+            self.apply_bundle(bundle)
+                .map_err(|err: DynamicUpdateError| {
+                    DynamicReleaseError::StorageError(err.to_string())
+                })?;
+        Ok(applied_count)
+    }
+
+    /// Drains the newest verified release candidate from `worker` without blocking and atomically applies it into `DynamicUpdateHub`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Target live dynamic update hub.
+    /// - `&UpdateWorkerHandle` - Active background hot-update worker handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<PreparedReleaseCandidate>, DynamicReleaseError>` - Applied candidate when a new release was ready, or `None`.
+    pub fn sync_from_worker(
+        &self,
+        worker: &UpdateWorkerHandle,
+    ) -> Result<Option<PreparedReleaseCandidate>, DynamicReleaseError> {
+        let Some(candidate) = worker.try_take_ready_candidate() else {
+            return Ok(None);
+        };
+        let _: usize = self.apply_prepared_release(&candidate)?;
+        Ok(Some(candidate))
     }
 }
 

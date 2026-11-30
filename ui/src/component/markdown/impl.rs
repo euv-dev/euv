@@ -1251,33 +1251,7 @@ impl EuvCodeBlock {
                         if fs_acquired.replace(false) {
                             exit_fullscreen();
                         }
-                        handle_ov.with_write(
-                            |t: &mut SceneTree| {
-                                let cur_op: f32 = t
-                                    .get_node(fs_portal)
-                                    .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
-                                    .unwrap_or(1.0);
-                                t.cancel_subtree_transitions(fs_portal);
-                                if let Some(n) = t.get_node_mut(fs_portal) {
-                                    n.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
-                                }
-                                t.mark_dirty(fs_portal, DIRTY_PAINT);
-                                t.start_transition(
-                                    NodeTransition::fade(
-                                        fs_portal,
-                                        cur_op,
-                                        0.0,
-                                        motion_duration(MOTION_STANDARD_SECS),
-                                        true,
-                                    )
-                                    .with_easing(MOTION_EASE_EXIT),
-                                );
-                                notify_frame_needed();
-                            },
-                            (),
-                        );
+                        handle_ov.dismiss_portal_immediate(fs_portal);
                     }
                 })
             });
@@ -1393,6 +1367,33 @@ impl EuvMarkdownHeading {
         } else {
             text.clone()
         };
+        let a11y_heading_title: String = if has_inline_markdown_trigger(text.as_str()) {
+            let expanded_inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(text.as_str());
+            let mut plain_buf: String = String::with_capacity(text.len());
+            for seg in expanded_inlines.into_iter() {
+                match seg {
+                    EuvMarkdownInline::Text(s)
+                    | EuvMarkdownInline::Bold(s)
+                    | EuvMarkdownInline::Italic(s)
+                    | EuvMarkdownInline::BoldItalic(s)
+                    | EuvMarkdownInline::Code(s)
+                    | EuvMarkdownInline::Strike(s)
+                    | EuvMarkdownInline::Highlight(s)
+                    | EuvMarkdownInline::Superscript(s)
+                    | EuvMarkdownInline::Subscript(s)
+                    | EuvMarkdownInline::Math(s)
+                    | EuvMarkdownInline::Kbd(s) => plain_buf.push_str(&s),
+                    EuvMarkdownInline::Link { label, .. } => plain_buf.push_str(&label),
+                    EuvMarkdownInline::Image { alt, .. }
+                    | EuvMarkdownInline::LinkedImage { alt, .. } => plain_buf.push_str(&alt),
+                    EuvMarkdownInline::FootnoteRef(id) => plain_buf.push_str(&format!("[{id}]")),
+                    EuvMarkdownInline::HardBreak => plain_buf.push(' '),
+                }
+            }
+            plain_buf.trim().to_string()
+        } else {
+            heading_str.trim().to_string()
+        };
         let mut col_st: Style = Style::default();
         col_st
             .get_mut_layout()
@@ -1474,6 +1475,7 @@ impl EuvMarkdownHeading {
                             chip_st
                                 .get_mut_layout()
                                 .set_flex_direction(FlexDirection::Row)
+                                .set_align_items(AlignItems::Center)
                                 .set_max_width(Length::Percent(100.0))
                                 .set_padding(Edges::symmetric(1.0, 6.0))
                                 .set_overflow(Overflow::Hidden);
@@ -1628,6 +1630,9 @@ impl EuvMarkdownHeading {
             tree.append_children(row_id, &[bar_id, heading_content_id]);
         } else {
             tree.append_child(row_id, heading_content_id);
+        }
+        if let Some(root_node) = tree.get_node_mut(root) {
+            *root_node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Heading, a11y_heading_title));
         }
         if show_rule {
             let mut rule_st: Style = Style::default();
@@ -1982,6 +1987,60 @@ impl EuvMarkdownParagraph {
         ((w * scale).max(1.0), (h * scale).max(1.0))
     }
 
+    /// Returns `true` when `url` points to a known badge image host or badge SVG endpoint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw or resolved Markdown image URL.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the URL matches a badge provider pattern.
+    #[must_use]
+    pub(crate) fn is_badge_image_url(url: &str) -> bool {
+        let lower: String = url.to_ascii_lowercase();
+        MD_BADGE_HOST_PATTERNS
+            .iter()
+            .any(|pat: &&str| lower.contains(pat))
+    }
+
+    /// Computes uniform fixed-height (`MD_BADGE_HEIGHT`) aspect-preserving dimensions for inline badges, or standard constrained inline dimensions for non-badge inline images.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Decoded image natural width in pixels.
+    /// - `u32` - Decoded image natural height in pixels.
+    /// - `&str` - Resolved image URL.
+    /// - `bool` - Whether the surrounding inline context explicitly marks this image as a badge.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Logical `(width, height)` preserving badge height parity.
+    #[must_use]
+    pub(crate) fn fit_inline_image_dims(
+        img_w: u32,
+        img_h: u32,
+        url: &str,
+        force_badge: bool,
+    ) -> (f32, f32) {
+        let is_badge: bool = force_badge
+            || Self::is_badge_image_url(url)
+            || (img_h <= MD_BADGE_MAX_NATURAL_HEIGHT && img_w >= img_h);
+        if is_badge {
+            let nat_w: f32 = img_w.max(1) as f32;
+            let nat_h: f32 = img_h.max(1) as f32;
+            let width: f32 =
+                (MD_BADGE_HEIGHT * (nat_w / nat_h)).clamp(MD_BADGE_MIN_WIDTH, MD_BADGE_MAX_WIDTH);
+            return (width, MD_BADGE_HEIGHT);
+        }
+        Self::fit_image_dims(
+            img_w,
+            img_h,
+            MD_IMAGE_MAX_DISPLAY_WIDTH,
+            MD_IMAGE_INLINE_MAX_HEIGHT,
+        )
+    }
+
     /// Mounts a decoded or asynchronously loaded inline image node into `tree`.
     ///
     /// # Arguments
@@ -1992,6 +2051,7 @@ impl EuvMarkdownParagraph {
     /// - `&str` - Relative asset base prefix.
     /// - `(ThemeTokens, CodeThemePalette)` - Active theme tokens and Eva palette.
     /// - `bool` - Whether clicking the rendered image opens the interactive lightbox preview portal.
+    /// - `bool` - Whether this inline image belongs to a badge context requiring fixed `MD_BADGE_HEIGHT`.
     ///
     /// # Returns
     ///
@@ -2003,19 +2063,27 @@ impl EuvMarkdownParagraph {
         asset_base: &str,
         theme: (ThemeTokens, CodeThemePalette),
         enable_lightbox: bool,
+        force_badge: bool,
     ) -> NodeId {
         let (tokens, eva): (ThemeTokens, CodeThemePalette) = theme;
         let p: ThemePalette = tokens.get_palette();
         let g: ThemeGeometry = tokens.get_geometry();
         let ctx: Context = current_context();
         let resolved: String = resolve_markdown_asset_url(raw_url, asset_base);
+        let is_badge_hint: bool = force_badge || Self::is_badge_image_url(&resolved);
         let mut host_st: Style = Style::default();
         host_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
+            .set_flex_shrink(0.0)
             .set_max_width(Length::Percent(100.0))
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden);
+        if is_badge_hint {
+            host_st
+                .get_mut_layout()
+                .set_height(Length::Px(MD_BADGE_HEIGHT));
+        }
         let host_id: NodeId = tree.create_view(host_st);
         let lb_portal_opt: Option<NodeId> = if enable_lightbox {
             Some(create_image_lightbox_portal(tree))
@@ -2023,17 +2091,18 @@ impl EuvMarkdownParagraph {
             None
         };
         if let Some(buf) = cached_network_image(&resolved) {
-            let (dw, dh): (f32, f32) = Self::fit_image_dims(
+            let (dw, dh): (f32, f32) = Self::fit_inline_image_dims(
                 buf.get_width(),
                 buf.get_height(),
-                MD_IMAGE_MAX_DISPLAY_WIDTH,
-                MD_IMAGE_INLINE_MAX_HEIGHT,
+                &resolved,
+                is_badge_hint,
             );
             let mut img_st: Style = Style::default();
             img_st
                 .get_mut_layout()
                 .set_width(Length::Px(dw))
                 .set_height(Length::Px(dh))
+                .set_flex_shrink(0.0)
                 .set_max_width(Length::Percent(100.0));
             img_st
                 .get_mut_paint()
@@ -2070,10 +2139,20 @@ impl EuvMarkdownParagraph {
         chip_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
+            .set_flex_shrink(0.0)
             .set_max_width(Length::Percent(100.0))
-            .set_padding(Edges::symmetric(2.0, 6.0))
+            .set_padding(if is_badge_hint {
+                Edges::symmetric(0.0, 6.0)
+            } else {
+                Edges::symmetric(2.0, 6.0)
+            })
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden);
+        if is_badge_hint {
+            chip_st
+                .get_mut_layout()
+                .set_height(Length::Px(MD_BADGE_HEIGHT));
+        }
         chip_st
             .get_mut_paint()
             .set_radius(CornerRadius::all(g.get_radius_sm()))
@@ -2085,7 +2164,7 @@ impl EuvMarkdownParagraph {
             .set_max_width(Length::Percent(100.0));
         cap_st
             .get_mut_text()
-            .set_font_size(12.0)
+            .set_font_size(if is_badge_hint { 11.0 } else { 12.0 })
             .set_color(p.get_muted_foreground());
         let chip_id: NodeId = tree.create_view(chip_st);
         let cap_id: NodeId = tree.create_text(fallback_label, cap_st);
@@ -2097,17 +2176,18 @@ impl EuvMarkdownParagraph {
         }
         let scene: SceneHandle = ctx.get_scene().clone();
         let alt_owned: String = alt.to_string();
+        let resolved_cb: String = resolved.clone();
         let radius_sm: f32 = g.get_radius_sm();
         let ctx_cb: Context = ctx;
         request_network_image(
             &resolved,
             Rc::new(move |loaded: Option<ImageBuffer>| {
                 if let Some(buf) = loaded {
-                    let (dw, dh): (f32, f32) = Self::fit_image_dims(
+                    let (dw, dh): (f32, f32) = Self::fit_inline_image_dims(
                         buf.get_width(),
                         buf.get_height(),
-                        MD_IMAGE_MAX_DISPLAY_WIDTH,
-                        MD_IMAGE_INLINE_MAX_HEIGHT,
+                        &resolved_cb,
+                        is_badge_hint,
                     );
                     let alt_c: String = alt_owned.clone();
                     let ctx_inner: Context = ctx_cb.clone();
@@ -2121,6 +2201,7 @@ impl EuvMarkdownParagraph {
                                 .get_mut_layout()
                                 .set_width(Length::Px(dw))
                                 .set_height(Length::Px(dh))
+                                .set_flex_shrink(0.0)
                                 .set_max_width(Length::Percent(100.0));
                             img_st
                                 .get_mut_paint()
@@ -2294,6 +2375,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
                     .set_padding(Edges::symmetric(1.0, 5.0))
                     .set_overflow(Overflow::Hidden);
@@ -2413,6 +2495,7 @@ impl EuvMarkdownParagraph {
                 asset_base,
                 (tokens, eva),
                 true,
+                false,
             ),
             EuvMarkdownInline::LinkedImage {
                 alt,
@@ -2430,6 +2513,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0))
                     .set_align_items(AlignItems::Center)
                     .set_overflow(Overflow::Hidden);
@@ -2449,6 +2533,7 @@ impl EuvMarkdownParagraph {
                     asset_base,
                     (tokens, eva),
                     false,
+                    true,
                 );
                 tree.append_child(row_id, img_host);
                 row_id
@@ -2492,6 +2577,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
                     .set_padding(Edges::symmetric(1.0, 3.0));
                 row_st
@@ -2523,6 +2609,7 @@ impl EuvMarkdownParagraph {
                                 chip_st
                                     .get_mut_layout()
                                     .set_flex_direction(FlexDirection::Row)
+                                    .set_align_items(AlignItems::Center)
                                     .set_max_width(Length::Percent(100.0))
                                     .set_padding(Edges::symmetric(1.0, 5.0))
                                     .set_overflow(Overflow::Hidden);
@@ -2580,6 +2667,7 @@ impl EuvMarkdownParagraph {
                                     asset_base,
                                     (tokens, eva),
                                     false,
+                                    true,
                                 )
                             }
                             _ => continue,
@@ -2666,6 +2754,18 @@ impl EuvMarkdownParagraph {
             ),
         };
         let on_link_ref: Option<&MarkdownStrCallback> = on_link.as_ref();
+        let is_badge_row: bool = inlines.iter().any(|seg: &EuvMarkdownInline| {
+            matches!(
+                seg,
+                EuvMarkdownInline::LinkedImage { .. } | EuvMarkdownInline::Image { .. }
+            )
+        }) && inlines.iter().all(|seg: &EuvMarkdownInline| match seg {
+            EuvMarkdownInline::LinkedImage { .. }
+            | EuvMarkdownInline::Image { .. }
+            | EuvMarkdownInline::HardBreak => true,
+            EuvMarkdownInline::Text(s) => s.trim().is_empty(),
+            _ => false,
+        });
         let mut wrap_row_st: Style = match para_select {
             Some(mode) => Style::default().text_select(mode),
             None => Style::default(),
@@ -2678,8 +2778,8 @@ impl EuvMarkdownParagraph {
             .set_flex_wrap(FlexWrap::Wrap)
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden)
-            .set_row_gap(4.0)
-            .set_column_gap(2.0);
+            .set_row_gap(if is_badge_row { MD_BADGE_ROW_GAP } else { 4.0 })
+            .set_column_gap(if is_badge_row { MD_BADGE_ROW_GAP } else { 2.0 });
         let has_hard_break: bool = inlines
             .iter()
             .any(|seg: &EuvMarkdownInline| matches!(seg, EuvMarkdownInline::HardBreak));
@@ -4253,32 +4353,7 @@ impl EuvMarkdownTable {
                         if fs_acquired.replace(false) {
                             exit_fullscreen();
                         }
-                        handle_ov.with_write(
-                            |t: &mut SceneTree| {
-                                let cur_op: f32 = t
-                                    .get_node(fs_portal)
-                                    .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
-                                    .unwrap_or(1.0);
-                                t.cancel_subtree_transitions(fs_portal);
-                                if let Some(n) = t.get_node_mut(fs_portal) {
-                                    n.get_mut_style()
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
-                                }
-                                t.mark_dirty(fs_portal, DIRTY_PAINT);
-                                t.start_transition(
-                                    NodeTransition::fade(
-                                        fs_portal,
-                                        cur_op,
-                                        0.0,
-                                        motion_duration(MOTION_STANDARD_SECS),
-                                        true,
-                                    )
-                                    .with_easing(MOTION_EASE_EXIT),
-                                );
-                            },
-                            (),
-                        );
+                        handle_ov.dismiss_portal_immediate(fs_portal);
                     }
                 })
             });

@@ -1320,6 +1320,62 @@ pub(crate) fn mount_settings_adaptive_render_card(
     card_node
 }
 
+/// Mounts a concise Hot Update & Proxy status card linking directly to the Dynamic OTA studio.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `ThemeTokens` - Active resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted hot-update status card handle.
+pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let p: ThemePalette = tokens.get_palette();
+    let cfg: HotUpdateProxyConfig = resolve_proxy_env();
+    let proxy_label: &str = cfg.proxy_url_str().unwrap_or("Direct (no proxy)");
+    let summary: String = format!(
+        "Server: {}  |  Proxy: {proxy_label}  |  Channel: {}",
+        cfg.get_server_url(),
+        cfg.get_channel()
+    );
+    let route_sig: Signal<String> = state.get_route();
+    let on_open_dynamic = move |_: &UiEvent| {
+        let _: bool = route_sig.set_if_changed(ROUTE_DYNAMIC.to_string());
+    };
+    view! {
+        EuvCard {
+            title: SETTINGS_HOT_UPDATE_TITLE.to_string()
+            tokens: tokens
+            subtitle: SETTINGS_HOT_UPDATE_SUB
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_SM
+                    overflow: Overflow::Hidden
+                }
+                text {
+                    style: {
+                        width: Length::Percent(100.0)
+                        font_size: 12.0
+                        font_family: FontFamily::Monospace
+                        color: p.get_muted_foreground()
+                    }
+                    { summary }
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: SETTINGS_BTN_OPEN_HOT_UPDATE.to_string()
+                        tokens: tokens
+                        outline()
+                        on_click: on_open_dynamic
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Mounts the unified showcase `/settings` preferences page.
 ///
 /// # Arguments
@@ -1336,6 +1392,7 @@ pub fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let chrome_card: NodeId = mount_settings_chrome_card(state, tokens);
     let motion_card: NodeId = mount_settings_motion_card(state, tokens);
     let adaptive_card: NodeId = mount_settings_adaptive_render_card(state, tokens);
+    let hot_update_card: NodeId = mount_settings_hot_update_card(state, tokens);
     let runtime_card: NodeId = mount_settings_runtime_card(state, action_log, tokens);
     let top_grid: NodeId = mount_responsive_grid(vec![chrome_card, motion_card], 2);
     view! {
@@ -1346,6 +1403,7 @@ pub fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             { appearance_card }
             { top_grid }
             { adaptive_card }
+            { hot_update_card }
             { runtime_card }
         }
     }

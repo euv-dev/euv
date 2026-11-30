@@ -660,3 +660,149 @@ fn redesign_game3d_and_charts_button_variant_hierarchy_and_theme_coherence() {
         dark_primary
     );
 }
+
+#[test]
+fn sidebar_non_top_level_route_items_use_normal_font_weight() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 1.0)
+            .expect("showcase app");
+    let _: FrameStats = settle_route_frames(&mut app);
+    let nav_labels: Vec<String> = ShowcaseState::nav_items()
+        .into_iter()
+        .map(|it: EuvNavItem| it.get_label().clone())
+        .collect();
+    let check_weights = |a: &App| {
+        let matched: Vec<(String, FontWeight)> = a.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<(String, FontWeight)> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(n) = tree.get_node(nid) {
+                        if tree.is_node_visible(nid)
+                            && let NodeKind::Text(t) = n.get_kind()
+                            && nav_labels
+                                .iter()
+                                .any(|lbl: &String| lbl.as_str() == t.as_str())
+                            && (n.style_ref().get_text().get_font_size() - 13.5).abs() < 0.1
+                            && let Some(r) = tree.node_screen_bounds(nid)
+                            && r.get_x() < SHELL_DESKTOP_SIDEBAR_WIDTH
+                            && r.get_y() >= SHELL_DESKTOP_HEADER_HEIGHT
+                        {
+                            out.push((t.clone(), n.style_ref().get_text().get_weight()));
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                out
+            },
+            Vec::new(),
+        );
+        assert!(
+            matched.len() >= 10,
+            "expected desktop sidebar route items, got {}",
+            matched.len()
+        );
+        for (lbl, w) in matched.iter() {
+            assert_eq!(
+                *w,
+                FontWeight::Normal,
+                "sidebar route item '{lbl}' must use FontWeight::Normal, got {w:?}"
+            );
+        }
+    };
+    check_weights(&app);
+    let _: bool = state.get_route().set_if_changed(ROUTE_CHARTS.to_string());
+    let _: FrameStats = settle_route_frames(&mut app);
+    check_weights(&app);
+}
+
+#[test]
+fn topbar_vector_icons_emit_continuous_connected_strokes_and_padded_gpu_primitives() {
+    let bounds: Rect = Rect::new(0.0, 0.0, TOPBAR_ICON_SIZE, TOPBAR_ICON_SIZE);
+    let fg: Color = Color::rgb(24, 24, 27);
+    let accent: Color = Color::rgb(37, 99, 235);
+    let mut icon_lists: Vec<(&str, DisplayList)> = Vec::new();
+    let mut dl_search: DisplayList = DisplayList::default();
+    dl_search.reset(Size::new(TOPBAR_ICON_SIZE, TOPBAR_ICON_SIZE), 2.0);
+    draw_topbar_search_icon(bounds, &mut dl_search, fg);
+    icon_lists.push(("search", dl_search));
+    let mut dl_palette: DisplayList = DisplayList::default();
+    dl_palette.reset(Size::new(TOPBAR_ICON_SIZE, TOPBAR_ICON_SIZE), 2.0);
+    draw_topbar_palette_icon(bounds, &mut dl_palette, fg, accent);
+    icon_lists.push(("palette", dl_palette));
+    let mut dl_sun: DisplayList = DisplayList::default();
+    dl_sun.reset(Size::new(TOPBAR_ICON_SIZE, TOPBAR_ICON_SIZE), 2.0);
+    draw_theme_sun_icon(bounds, &mut dl_sun, fg);
+    icon_lists.push(("sun", dl_sun));
+    let mut dl_moon: DisplayList = DisplayList::default();
+    dl_moon.reset(Size::new(TOPBAR_ICON_SIZE, TOPBAR_ICON_SIZE), 2.0);
+    draw_theme_moon_icon(bounds, &mut dl_moon, fg);
+    icon_lists.push(("moon", dl_moon));
+    let mut dl_gear: DisplayList = DisplayList::default();
+    dl_gear.reset(Size::new(TOPBAR_ICON_SIZE, TOPBAR_ICON_SIZE), 2.0);
+    draw_gear_icon(bounds, &mut dl_gear, fg);
+    icon_lists.push(("gear", dl_gear));
+    for (name, dl) in icon_lists.iter() {
+        assert!(!dl.is_empty(), "topbar icon {name} must emit draw commands");
+        for cmd in dl.get_commands().iter() {
+            if let DrawCommand::Line {
+                from, to, width, ..
+            } = cmd
+            {
+                assert!(
+                    *width >= 1.0,
+                    "topbar icon {name} stroke width too thin: {width}"
+                );
+                for pt in [*from, *to] {
+                    assert!(
+                        pt.get_x() >= 0.0
+                            && pt.get_x() <= TOPBAR_ICON_SIZE
+                            && pt.get_y() >= 0.0
+                            && pt.get_y() <= TOPBAR_ICON_SIZE,
+                        "topbar icon {name} endpoint out of bounds: {pt:?}"
+                    );
+                }
+            }
+        }
+        let gpu_batch: DirectGpuFrameBatch =
+            compile_display_list_direct_gpu_batch(dl, None, None, 0);
+        assert!(
+            !gpu_batch.get_primitives().is_empty(),
+            "topbar icon {name} must compile to GPU primitives"
+        );
+        for prim in gpu_batch.get_primitives().iter() {
+            let r: [f32; 4] = prim.get_rect();
+            assert!(
+                r[2] >= 2.0 && r[3] >= 2.0,
+                "topbar icon {name} GPU quad must be AA-padded: {r:?}"
+            );
+        }
+    }
+    let moon_lines: Vec<(Point, Point)> = icon_lists[3]
+        .1
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::Line { from, to, .. } => Some((*from, *to)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moon_lines.len(), 36);
+    for pair in moon_lines[..34].windows(2) {
+        let gap: f32 = ((pair[1].0.get_x() - pair[0].1.get_x()).powi(2)
+            + (pair[1].0.get_y() - pair[0].1.get_y()).powi(2))
+        .sqrt();
+        assert!(
+            gap <= 1e-4,
+            "moon crescent contour must be continuous with 0 gap, got {gap}"
+        );
+    }
+    let close_gap: f32 = ((moon_lines[33].1.get_x() - moon_lines[0].0.get_x()).powi(2)
+        + (moon_lines[33].1.get_y() - moon_lines[0].0.get_y()).powi(2))
+    .sqrt();
+    assert!(
+        close_gap <= 1e-4,
+        "moon crescent contour must close exactly, got {close_gap}"
+    );
+}

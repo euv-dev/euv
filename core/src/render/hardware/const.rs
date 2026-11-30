@@ -164,7 +164,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     if (kind == 6u) {
         var shape_cov = 0.0;
         if (sub_kind == 0u) {
-            let rad = min(in.half_size.x, in.half_size.y);
+            let rad = select(min(in.half_size.x, in.half_size.y), in.params.x, in.params.x > 0.0);
             shape_cov = unit_cov(length(in.local_pos) - rad);
         } else if (sub_kind == 1u) {
             let a = (in.uv_raw.xy - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
@@ -416,7 +416,7 @@ fragment float4 euv_ui_fragment(
     if (kind == 6u) {
         float shape_cov = 0.0f;
         if (sub_kind == 0u) {
-            float rad = min(in.half_size.x, in.half_size.y);
+            float rad = (in.params.x > 0.0f) ? in.params.x : min(in.half_size.x, in.half_size.y);
             shape_cov = euv_unit_cov(length(in.local_pos) - rad);
         } else if (sub_kind == 1u) {
             float2 a = (in.uv_raw.xy - 0.5f) * (in.half_size * 2.0f);
@@ -689,7 +689,7 @@ void main() {
     if (kind == 6u) {
         float shape_cov = 0.0;
         if (sub_kind == 0u) {
-            float rad = min(v_half_size.x, v_half_size.y);
+            float rad = (v_params.x > 0.0) ? v_params.x : min(v_half_size.x, v_half_size.y);
             shape_cov = unit_cov(length(v_local_pos) - rad);
         } else if (sub_kind == 1u) {
             vec2 a = (v_uv_raw.xy - 0.5) * (v_half_size * 2.0);
@@ -931,7 +931,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     if (kind == 6u) {
         float shape_cov = 0.0;
         if (sub_kind == 0u) {
-            float rad = min(input.half_size.x, input.half_size.y);
+            float rad = (input.params.x > 0.0) ? input.params.x : min(input.half_size.x, input.half_size.y);
             shape_cov = UnitCov(length(input.local_pos) - rad);
         } else if (sub_kind == 1u) {
             float2 a = (input.uv_raw.xy - 0.5) * (input.half_size * 2.0);

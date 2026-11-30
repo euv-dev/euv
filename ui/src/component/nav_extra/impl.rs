@@ -97,6 +97,7 @@ impl EuvBreadcrumb {
                     row {
                         node_ref: row_id
                         style: {
+                            align: AlignItems::Center
                             padding: Edges::symmetric(2.0, 6.0)
                             radius: g.get_radius_sm()
                             background: init_bg
@@ -805,6 +806,7 @@ impl EuvToc {
                     node_ref: row_id
                     style: {
                         width: Length::Percent(100.0)
+                        align: AlignItems::Center
                         padding: Edges::symmetric(SPACE_XS, SPACE_SM)
                         radius: row_radius
                         background: init_bg

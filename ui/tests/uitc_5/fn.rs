@@ -606,7 +606,7 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
             |tree: &SceneTree| {
                 let st: Style = tree.get_node(portal_id).unwrap().get_style();
                 assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::None);
-                assert_eq!(st.get_layout().get_display(), Display::Flex);
+                assert_eq!(st.get_layout().get_display(), Display::None);
             },
             (),
         );
@@ -1110,4 +1110,205 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 80.0)));
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(uitc_page_scroll_y(&app, page_id), page_y_locked);
+}
+
+#[test]
+fn all_buttons_and_backgrounded_text_components_vertically_center_labels() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route: Signal<String> = Signal::new("/overview".to_string());
+    let tab_sig: Signal<usize> = Signal::new(0);
+    let seg_sig: Signal<usize> = Signal::new(0);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(960, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let root_id: NodeId = app.mount(move || {
+        let nav_items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/overview".to_string(), "Overview".to_string()).section("CORE"),
+            EuvNavItem::new("/controls".to_string(), "Controls".to_string()).section("CORE"),
+        ];
+        view! {
+            column {
+                style: {
+                    width: Length::Px(800.0)
+                    padding: Edges::all(SPACE_MD)
+                    gap: SPACE_SM
+                }
+                row {
+                    style: {
+                        align: AlignItems::Center
+                        gap: SPACE_SM
+                    }
+                    EuvButton { label: "Small Btn".to_string() tokens: tokens sm() }
+                    EuvButton { label: "Default Btn".to_string() tokens: tokens }
+                    EuvButton { label: "Large Btn".to_string() tokens: tokens lg() }
+                    EuvBadge { label: "Badge Pill".to_string() tokens: tokens }
+                    EuvTag { label: "Tag Pill".to_string() tokens: tokens }
+                    EuvKbd { key: "Cmd+K".to_string() tokens: tokens }
+                }
+                EuvTabs {
+                    labels: vec!["First Tab".to_string(), "Second Tab".to_string()]
+                    active: tab_sig
+                    tokens: tokens
+                }
+                EuvSegmented {
+                    options: vec!["Alpha".to_string(), "Beta".to_string()]
+                    selected: seg_sig
+                    tokens: tokens
+                }
+                EuvSidebarNav {
+                    items: nav_items
+                    active_route: route
+                    tokens: tokens
+                }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let expected_labels: [&str; 10] = [
+        "Small Btn",
+        "Default Btn",
+        "Large Btn",
+        "Badge Pill",
+        "Tag Pill",
+        "Cmd+K",
+        "First Tab",
+        "Alpha",
+        "Overview",
+        "Controls",
+    ];
+    let checked: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut count: usize = 0;
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                let Some(node) = tree.get_node(nid) else {
+                    continue;
+                };
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && expected_labels.contains(&txt.as_str())
+                    && let Some(parent_id) = node.parent_id()
+                    && let Some(tb) = tree.node_screen_bounds(nid)
+                    && let Some(pb) = tree.node_screen_bounds(parent_id)
+                {
+                    let txt_cy: f32 = tb.get_y() + tb.get_height() * 0.5;
+                    let par_cy: f32 = pb.get_y() + pb.get_height() * 0.5;
+                    assert!(
+                        (txt_cy - par_cy).abs() <= 1.0,
+                        "label '{txt}' cy ({txt_cy}) must vertically center inside parent cy ({par_cy})"
+                    );
+                    count += 1;
+                }
+                stack.extend(tree.children_iter(nid));
+            }
+            count
+        },
+        0,
+    );
+    assert_eq!(checked, expected_labels.len());
+}
+
+#[test]
+fn all_euv_and_bottom_nav_vector_icons_render_continuous_in_bounds_geometry() {
+    let icon_names: [EuvIconName; 16] = [
+        EuvIconName::Copy,
+        EuvIconName::Check,
+        EuvIconName::Maximize,
+        EuvIconName::Minimize,
+        EuvIconName::Close,
+        EuvIconName::Search,
+        EuvIconName::Sun,
+        EuvIconName::Moon,
+        EuvIconName::Palette,
+        EuvIconName::Menu,
+        EuvIconName::Play,
+        EuvIconName::Pause,
+        EuvIconName::Refresh,
+        EuvIconName::Trash,
+        EuvIconName::ChevronDown,
+        EuvIconName::ArrowLeft,
+    ];
+    let bounds: Rect = Rect::new(0.0, 0.0, 24.0, 24.0);
+    let fg: Color = Color::rgb(24, 24, 27);
+    for icon in icon_names {
+        let mut dl: DisplayList = DisplayList::default();
+        dl.reset(Size::new(24.0, 24.0), 2.0);
+        draw_euv_icon(icon, bounds, &mut dl, fg);
+        assert!(
+            !dl.is_empty(),
+            "EuvIconName::{icon:?} must emit vector commands"
+        );
+        for cmd in dl.get_commands().iter() {
+            match cmd {
+                DrawCommand::Line {
+                    from, to, width, ..
+                } => {
+                    assert!(*width >= 1.2);
+                    for pt in [*from, *to] {
+                        assert!(
+                            pt.get_x() >= 0.0
+                                && pt.get_x() <= 24.0
+                                && pt.get_y() >= 0.0
+                                && pt.get_y() <= 24.0,
+                            "icon {icon:?} line point out of bounds: {pt:?}"
+                        );
+                    }
+                }
+                DrawCommand::Circle { center, radius, .. } => {
+                    assert!(
+                        center.get_x() - *radius >= 0.0
+                            && center.get_x() + *radius <= 24.0
+                            && center.get_y() - *radius >= 0.0
+                            && center.get_y() + *radius <= 24.0,
+                        "icon {icon:?} circle out of bounds: {center:?} r={radius}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        let gpu_batch: DirectGpuFrameBatch =
+            compile_display_list_direct_gpu_batch(&dl, None, None, 0);
+        assert!(
+            !gpu_batch.get_primitives().is_empty(),
+            "icon {icon:?} must compile into GPU primitives"
+        );
+        for prim in gpu_batch.get_primitives().iter() {
+            let r: [f32; 4] = prim.get_rect();
+            assert!(
+                r[2] >= 2.0 && r[3] >= 2.0,
+                "icon {icon:?} GPU primitive quad must have padded dimensions: {r:?}"
+            );
+        }
+    }
+    let mut stress_dl: DisplayList = DisplayList::default();
+    draw_bottom_nav_icon(
+        Rect::new(0.0, 0.0, 20.0, 18.0),
+        &mut stress_dl,
+        "/stress",
+        "Stress",
+        fg,
+    );
+    let stress_lines: Vec<(Point, Point)> = stress_dl
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::Line { from, to, .. } => Some((*from, *to)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        stress_lines.len(),
+        6,
+        "lightning bolt bottom-nav icon must be a closed 6-segment contour"
+    );
+    assert!(
+        (stress_lines[5].1.get_x() - stress_lines[0].0.get_x()).abs() <= 1e-4
+            && (stress_lines[5].1.get_y() - stress_lines[0].0.get_y()).abs() <= 1e-4,
+        "lightning bolt contour must close back onto start vertex"
+    );
 }

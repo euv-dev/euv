@@ -1020,3 +1020,71 @@ fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight
         "trailing right space must stay tightly symmetrical (~{CODE_BODY_PAD_X}px), got {tail_gap_px}px"
     );
 }
+
+#[test]
+fn markdown_inline_badges_render_at_uniform_20px_height() {
+    reset_reactive_runtime();
+    clear_network_image_cache();
+    let badgen_url: &str = "https://flat.badgen.net/github/license/euv-dev/euv";
+    let shields_url: &str = "https://img.shields.io/crates/v/euv.svg?style=for-the-badge";
+    let fallback_url: &str = "https://example.com/custom-ci-badge.png";
+    cache_network_image(badgen_url, ImageBuffer::new(80, 20, vec![255; 80 * 20 * 4]));
+    cache_network_image(
+        shields_url,
+        ImageBuffer::new(180, 28, vec![255; 180 * 28 * 4]),
+    );
+    cache_network_image(
+        fallback_url,
+        ImageBuffer::new(120, 24, vec![255; 120 * 24 * 4]),
+    );
+    let md: String = format!(
+        "[![License]({badgen_url})](https://github.com/euv-dev/euv) [![Crates]({shields_url})](https://crates.io/crates/euv) [![CI]({fallback_url})](https://github.com/euv-dev/euv/actions)"
+    );
+    let mut wcfg: WindowConfig = WindowConfig::default();
+    wcfg.set_size(960, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(wcfg);
+    let mut app: App = App::headless(cfg).expect("app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
+    let _: NodeId = app.mount(move || EuvMarkdown::new(md, tokens).mount());
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let _: FrameStats = app.step_frame().expect("frame 2");
+    let badge_sizes: Vec<(String, f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<(String, f32, f32)> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(n) = tree.get_node(nid) {
+                    if matches!(n.get_kind(), NodeKind::Image(_))
+                        && let Some(r) = tree.node_screen_bounds(nid)
+                    {
+                        let lbl: String = n
+                            .a11y_props_ref()
+                            .map(|a: &A11yProps| a.get_label().clone())
+                            .unwrap_or_default();
+                        out.push((lbl, r.get_width(), r.get_height()));
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    clear_network_image_cache();
+    assert_eq!(
+        badge_sizes.len(),
+        3,
+        "expected 3 badge images: {badge_sizes:?}"
+    );
+    for (lbl, w, h) in badge_sizes.iter() {
+        assert!(
+            (*h - 20.0).abs() <= 0.5,
+            "badge '{lbl}' must lay out at uniform 20px height, got {w}x{h}"
+        );
+        assert!(
+            *w >= 44.0 && *w <= 260.0,
+            "badge '{lbl}' width must preserve aspect ratio cleanly, got {w}x{h}"
+        );
+    }
+}

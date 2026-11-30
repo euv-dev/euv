@@ -1328,3 +1328,62 @@ fn steady_state_scroll_frames_perform_zero_dynamic_calls_serializations_or_manif
     assert_eq!(delta.get_boundary_serializations(), 0);
     assert_eq!(delta.get_manifest_lookups(), 0);
 }
+
+#[test]
+fn hot_update_proxy_env_resolution_auth_and_client_config_work() {
+    let cfg_direct: HotUpdateProxyConfig = resolve_proxy_env_from(|name: &str| match name {
+        "EUV_UPDATE_URL" => Some("http://10.0.0.5:8787/".to_string()),
+        _ => None,
+    });
+    assert_eq!(cfg_direct.get_server_url(), "http://10.0.0.5:8787");
+    assert_eq!(cfg_direct.proxy_url_str(), None);
+    assert_eq!(cfg_direct.effective_web_base_url(), "http://10.0.0.5:8787");
+
+    let cfg_proxy: HotUpdateProxyConfig = resolve_proxy_env_from(|name: &str| match name {
+        "EUV_UPDATE_URL" => Some("http://127.0.0.1:8787".to_string()),
+        "EUV_PROXY_URL" => Some("http://127.0.0.1:7890/".to_string()),
+        "HTTP_PROXY" => Some("http://ignored:8080".to_string()),
+        _ => None,
+    });
+    assert_eq!(cfg_proxy.proxy_url_str(), Some("http://127.0.0.1:7890"));
+    assert_eq!(cfg_proxy.effective_web_base_url(), "http://127.0.0.1:7890");
+
+    let cfg_https_fallback: HotUpdateProxyConfig =
+        resolve_proxy_env_from(|name: &str| match name {
+            "HTTPS_PROXY" => Some("https://edge.proxy.dev/ota/".to_string()),
+            _ => None,
+        });
+    assert_eq!(
+        cfg_https_fallback.proxy_url_str(),
+        Some("https://edge.proxy.dev/ota")
+    );
+    assert_eq!(
+        cfg_https_fallback.effective_web_base_url(),
+        "https://edge.proxy.dev/ota"
+    );
+
+    assert_eq!(
+        encode_proxy_basic_auth("dev:secret"),
+        "Basic ZGV2OnNlY3JldA=="
+    );
+    assert_eq!(
+        encode_proxy_basic_auth("Basic ZGV2OnNlY3JldA=="),
+        "Basic ZGV2OnNlY3JldA=="
+    );
+    assert_eq!(encode_proxy_basic_auth("Bearer tok123"), "Bearer tok123");
+
+    let with_auth: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+        "http://127.0.0.1:8787".to_string(),
+        Some("http://127.0.0.1:7890".to_string()),
+        Some("dev:secret".to_string()),
+        "canary".to_string(),
+        true,
+        15,
+    );
+    let client_cfg: UpdateClientConfig =
+        with_auth.to_client_config("demo".to_string(), b"key-1".to_vec());
+    assert_eq!(client_cfg.get_base_url(), "http://127.0.0.1:8787");
+    assert_eq!(client_cfg.get_channel(), "canary");
+    assert_eq!(client_cfg.proxy_url_str(), Some("http://127.0.0.1:7890"));
+    assert_eq!(client_cfg.proxy_auth_str(), Some("dev:secret"));
+}

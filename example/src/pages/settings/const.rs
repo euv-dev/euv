@@ -86,3 +86,9 @@ pub(crate) const SETTINGS_ADAPTIVE_KPI_EQUIVALENCE: &str = "Visual Equivalence";
 pub(crate) const SETTINGS_ADAPTIVE_EQUIVALENCE_VAL: &str = "Enforced (Zero Readback)";
 pub(crate) const SETTINGS_ADAPTIVE_MIRROR_YES: &str = "Yes (CPU Mirror)";
 pub(crate) const SETTINGS_ADAPTIVE_MIRROR_NO: &str = "No (Direct GPU)";
+/// Title for the Hot Update & Proxy settings summary card.
+pub(crate) const SETTINGS_HOT_UPDATE_TITLE: &str = "Hot Update & Proxy";
+/// Subtitle for the Hot Update & Proxy settings summary card.
+pub(crate) const SETTINGS_HOT_UPDATE_SUB: &str = "Resolved on-device OTA server and HTTP proxy endpoints from environment or device launch extras.";
+/// Button label jumping from Settings into the Dynamic Hot Update studio.
+pub(crate) const SETTINGS_BTN_OPEN_HOT_UPDATE: &str = "Open Hot Update Studio";

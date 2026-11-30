@@ -29,10 +29,10 @@ pub(crate) fn draw_bottom_nav_icon(
         let top: Point = Point::new(cx, cy - 6.5);
         let roof_l: Point = Point::new(cx - 7.0, cy - 0.5);
         let roof_r: Point = Point::new(cx + 7.0, cy - 0.5);
-        let wall_tl: Point = Point::new(cx - 5.0, cy - 1.5);
+        let wall_tl: Point = Point::new(cx - 5.0, cy - 2.2);
         let wall_bl: Point = Point::new(cx - 5.0, cy + 6.0);
         let wall_br: Point = Point::new(cx + 5.0, cy + 6.0);
-        let wall_tr: Point = Point::new(cx + 5.0, cy - 1.5);
+        let wall_tr: Point = Point::new(cx + 5.0, cy - 2.2);
         dl.push(DrawCommand::Line {
             from: roof_l,
             to: top,
@@ -82,20 +82,20 @@ pub(crate) fn draw_bottom_nav_icon(
             border: Border::new(1.5, color),
         });
         dl.push(DrawCommand::Line {
-            from: Point::new(cx - 2.8, cy - 2.2),
-            to: Point::new(cx + 2.8, cy - 2.2),
+            from: Point::new(cx - 2.8, cy - 2.8),
+            to: Point::new(cx + 2.8, cy - 2.8),
             color,
             width: 1.4,
         });
         dl.push(DrawCommand::Line {
-            from: Point::new(cx - 2.8, cy + 0.8),
-            to: Point::new(cx + 2.8, cy + 0.8),
+            from: Point::new(cx - 2.8, cy),
+            to: Point::new(cx + 2.8, cy),
             color,
             width: 1.4,
         });
         dl.push(DrawCommand::Line {
-            from: Point::new(cx - 2.8, cy + 3.6),
-            to: Point::new(cx + 0.8, cy + 3.6),
+            from: Point::new(cx - 2.8, cy + 2.8),
+            to: Point::new(cx + 1.0, cy + 2.8),
             color,
             width: 1.4,
         });
@@ -126,52 +126,30 @@ pub(crate) fn draw_bottom_nav_icon(
         || p_low.contains(NAV_ICON_PERF)
         || l_low.contains(NAV_ICON_STRESS)
     {
-        let p0: Point = Point::new(cx + 1.5, cy - 6.5);
-        let p1: Point = Point::new(cx - 4.8, cy + 0.6);
-        let p2: Point = Point::new(cx + 0.4, cy + 0.6);
-        let p3: Point = Point::new(cx - 1.5, cy + 6.5);
-        let p4: Point = Point::new(cx + 4.8, cy - 0.8);
-        let p5: Point = Point::new(cx - 0.2, cy - 0.8);
-        dl.push(DrawCommand::Line {
-            from: p0,
-            to: p1,
-            color,
-            width: stroke,
-        });
-        dl.push(DrawCommand::Line {
-            from: p1,
-            to: p2,
-            color,
-            width: stroke,
-        });
-        dl.push(DrawCommand::Line {
-            from: p2,
-            to: p3,
-            color,
-            width: stroke,
-        });
-        dl.push(DrawCommand::Line {
-            from: p3,
-            to: p4,
-            color,
-            width: stroke,
-        });
-        dl.push(DrawCommand::Line {
-            from: p4,
-            to: p5,
-            color,
-            width: stroke,
-        });
+        let p0: Point = Point::new(cx + 1.2, cy - 6.5);
+        let p1: Point = Point::new(cx - 5.0, cy + 0.6);
+        let p2: Point = Point::new(cx + 0.2, cy + 0.6);
+        let p3: Point = Point::new(cx - 1.2, cy + 6.5);
+        let p4: Point = Point::new(cx + 5.0, cy - 0.6);
+        let p5: Point = Point::new(cx - 0.2, cy - 0.6);
+        for (a, b) in [(p0, p1), (p1, p2), (p2, p3), (p3, p4), (p4, p5), (p5, p0)].into_iter() {
+            dl.push(DrawCommand::Line {
+                from: a,
+                to: b,
+                color,
+                width: stroke,
+            });
+        }
         return;
     }
     if p_low.contains(NAV_ICON_GAME) || p_low.contains("3d") || l_low.contains("3d") {
         let top: Point = Point::new(cx, cy - 6.6);
-        let mid: Point = Point::new(cx, cy + 0.2);
-        let bot: Point = Point::new(cx, cy + 6.8);
-        let ul: Point = Point::new(cx - 6.2, cy - 3.2);
-        let ur: Point = Point::new(cx + 6.2, cy - 3.2);
-        let bl: Point = Point::new(cx - 6.2, cy + 3.4);
-        let br: Point = Point::new(cx + 6.2, cy + 3.4);
+        let mid: Point = Point::new(cx, cy);
+        let bot: Point = Point::new(cx, cy + 6.6);
+        let ul: Point = Point::new(cx - 5.8, cy - 3.3);
+        let ur: Point = Point::new(cx + 5.8, cy - 3.3);
+        let bl: Point = Point::new(cx - 5.8, cy + 3.3);
+        let br: Point = Point::new(cx + 5.8, cy + 3.3);
         for (a, b) in [
             (top, ur),
             (ur, br),

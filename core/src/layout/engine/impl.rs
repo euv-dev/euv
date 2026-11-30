@@ -867,6 +867,8 @@ impl LayoutEngine {
         let content_size: Size = if let Some(size) = leaf_content_size {
             size
         } else if let Some((child_start, child_end)) = child_range {
+            let min_inner_size: Size =
+                Size::new((min_w - chrome_h).max(0.0), (min_h - chrome_v).max(0.0));
             let frame: ContainerFrame = ContainerFrame::new(
                 parent_layout_copy,
                 Size::new(inner_avail_w, inner_avail_h),
@@ -874,6 +876,7 @@ impl LayoutEngine {
                 Point::new(content_origin_x, content_origin_y),
                 resolved_w.is_some(),
                 resolved_h.is_some(),
+                min_inner_size,
             );
             let (size, c_deps, c_min_aw): (Size, u8, f32) =
                 self.layout_children(tree, (child_start, child_end), frame, mode, stats);
@@ -1131,7 +1134,8 @@ impl LayoutEngine {
                                 let auto_row_stretch: bool = align == AlignItems::Stretch
                                     && is_row_dir
                                     && child_layout.get_height() == Length::Auto
-                                    && parent_height_auto;
+                                    && (parent_height_auto
+                                        || frame.get_min_inner_size().get_height() > 0.0);
                                 if non_start_align || auto_row_stretch {
                                     single_pass_ok = false;
                                 }
@@ -1766,10 +1770,7 @@ impl LayoutEngine {
                 if matches!(min_w_len, Length::Percent(_)) || Self::is_viewport_length(min_w_len) {
                     line_deps |= LAYOUT_DEP_VIEWPORT;
                 }
-                min_w_len
-                    .resolve(viewport.get_width(), viewport)
-                    .map(|mw: f32| (mw - parent_layout.get_padding().horizontal()).max(0.0))
-                    .unwrap_or(0.0)
+                frame.get_min_inner_size().get_width()
             }
         } else if frame.get_definite_height() {
             if total_grow > 0.0 {
@@ -1781,10 +1782,7 @@ impl LayoutEngine {
             if matches!(min_h_len, Length::Percent(_)) || Self::is_viewport_length(min_h_len) {
                 line_deps |= LAYOUT_DEP_VIEWPORT;
             }
-            min_h_len
-                .resolve(viewport.get_height(), viewport)
-                .map(|mh: f32| (mh - parent_layout.get_padding().vertical()).max(0.0))
-                .unwrap_or(0.0)
+            frame.get_min_inner_size().get_height()
         };
         let (final_used_main, line_cross): (f32, f32) = if let Some((items_main, pre_cross)) =
             precomputed
@@ -1917,9 +1915,19 @@ impl LayoutEngine {
                 (slot, slot)
             }
         };
+        let min_cross: f32 = if is_row {
+            frame.get_min_inner_size().get_height()
+        } else {
+            frame.get_min_inner_size().get_width()
+        };
         let definite_cross: bool = !is_row || frame.get_definite_height();
-        let effective_line_cross: f32 = if line_count == 1 && !wrap_enabled && definite_cross {
-            line_cross.max(cross_avail)
+        let effective_line_cross: f32 = if line_count == 1 {
+            let floor_cross: f32 = if definite_cross && (!wrap_enabled || is_row) {
+                cross_avail.max(min_cross)
+            } else {
+                min_cross
+            };
+            line_cross.max(floor_cross)
         } else {
             line_cross
         };

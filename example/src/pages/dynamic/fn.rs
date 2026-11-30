@@ -1055,6 +1055,400 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
     }
 }
 
+/// Reads a persisted hot-update preference from browser `localStorage` on `wasm32`.
+///
+/// # Arguments
+///
+/// - `&str` - Storage key name.
+///
+/// # Returns
+///
+/// - `Option<String>` - Stored non-empty string if present.
+#[cfg(target_arch = "wasm32")]
+fn read_hot_update_storage(key: &str) -> Option<String> {
+    window()
+        .and_then(|win: Window| win.local_storage().ok().flatten())
+        .and_then(|storage: web_sys::Storage| storage.get_item(key).ok().flatten())
+        .map(|val: String| val.trim().to_string())
+        .filter(|val: &String| !val.is_empty())
+}
+
+/// Persists a hot-update preference into browser `localStorage` on `wasm32`.
+///
+/// # Arguments
+///
+/// - `&str` - Storage key name.
+/// - `&str` - Value to store (empty string removes the key).
+#[cfg(target_arch = "wasm32")]
+fn write_hot_update_storage(key: &str, value: &str) {
+    if let Some(storage) = window().and_then(|win: Window| win.local_storage().ok().flatten()) {
+        let trimmed: &str = value.trim();
+        if trimmed.is_empty() {
+            let _: Result<(), JsValue> = storage.remove_item(key);
+        } else {
+            let _: Result<(), JsValue> = storage.set_item(key, trimmed);
+        }
+    }
+}
+
+/// Mounts the Proxy-Aware On-Device Hot Update control card connected to `euv update serve` + `DynamicUpdateHub`.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared showcase state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted proxy hot-update card node.
+pub(crate) fn mount_dynamic_proxy_hot_update_card(
+    state: &ShowcaseState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let p: ThemePalette = tokens.get_palette();
+    let g: ThemeGeometry = tokens.get_geometry();
+    let env_cfg: HotUpdateProxyConfig = resolve_proxy_env();
+    #[cfg(target_arch = "wasm32")]
+    let init_server: String = read_hot_update_storage(DYNAMIC_LS_SERVER_KEY)
+        .unwrap_or_else(|| env_cfg.get_server_url().clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let init_server: String = env_cfg.get_server_url().clone();
+    #[cfg(target_arch = "wasm32")]
+    let init_proxy: String = read_hot_update_storage(DYNAMIC_LS_PROXY_KEY)
+        .or_else(|| env_cfg.proxy_url_str().map(str::to_string))
+        .unwrap_or_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    let init_proxy: String = env_cfg
+        .proxy_url_str()
+        .map(str::to_string)
+        .unwrap_or_default();
+    let channel_name: String = env_cfg.get_channel().clone();
+    let server_sig: Signal<String> = Signal::new(init_server);
+    let proxy_sig: Signal<String> = Signal::new(init_proxy);
+    let connected_sig: Signal<bool> = Signal::new(false);
+    let version_sig: Signal<u64> = Signal::new(0);
+    let sha_sig: Signal<String> = Signal::new("none".to_string());
+    let detail_sig: Signal<String> = Signal::new(
+        "Idle — ready to connect via direct URL, reverse proxy, or HTTP forward proxy.".to_string(),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let worker_slot: Rc<RefCell<Option<UpdateWorkerHandle>>> = Rc::new(RefCell::new(None));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let s_persist: Signal<String> = server_sig;
+        let p_persist: Signal<String> = proxy_sig;
+        let _: Effect = Effect::new(move || {
+            let next_srv: String = s_persist.get();
+            write_hot_update_storage(DYNAMIC_LS_SERVER_KEY, &next_srv);
+            let next_prx: String = p_persist.get();
+            write_hot_update_storage(DYNAMIC_LS_PROXY_KEY, &next_prx);
+        });
+    }
+    let ch_toggle: String = channel_name.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let worker_pull: Rc<RefCell<Option<UpdateWorkerHandle>>> = Rc::clone(&worker_slot);
+    let hub_pull: DynamicUpdateHub = state.get_dynamic_hub().clone();
+    let ch_pull: String = channel_name.clone();
+    let on_pull_now = move |_: &UiEvent| {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Ok(guard) = worker_pull.try_borrow()
+                && let Some(handle) = guard.as_ref()
+            {
+                handle.request_reconcile();
+                match hub_pull.sync_from_worker(handle) {
+                    Ok(Some(cand)) => {
+                        let seq: u64 = cand.get_manifest().get_release_seq();
+                        let sha: String = cand
+                            .get_manifest_sha256()
+                            .chars()
+                            .take(12)
+                            .collect::<String>();
+                        let _: bool = version_sig.set_if_changed(seq);
+                        let _: bool = sha_sig.set_if_changed(sha.clone());
+                        let _: bool = detail_sig.set(format!(
+                            "Applied verified release v{seq} (sha256={sha}..) atomically!"
+                        ));
+                        return;
+                    }
+                    Ok(None) => {
+                        if let Some(err) = handle.last_error() {
+                            let _: bool =
+                                detail_sig.set(format!("Reconcile requested (last: {err})"));
+                        } else {
+                            let _: bool = detail_sig.set(format!(
+                                "Reconcile requested on channel `{ch_pull}` — up to date."
+                            ));
+                        }
+                        return;
+                    }
+                    Err(err) => {
+                        let _: bool = detail_sig.set(format!("Apply failed (rolled back): {err}"));
+                        return;
+                    }
+                }
+            }
+            let srv: String = server_sig.get_untracked();
+            let prx: String = proxy_sig.get_untracked();
+            let prx_opt: Option<String> = if prx.trim().is_empty() {
+                None
+            } else {
+                Some(prx.trim().to_string())
+            };
+            let cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+                srv,
+                prx_opt,
+                None,
+                ch_pull.clone(),
+                true,
+                DEFAULT_POLL_FALLBACK_SECS,
+            );
+            let mut transport: HttpReleaseTransport =
+                HttpReleaseTransport::new(cfg.get_server_url().clone(), 1_500);
+            if let Some(proxy) = cfg.proxy_url_str() {
+                let _: &mut HttpReleaseTransport = transport.set_proxy_url(Some(proxy.to_string()));
+            }
+            let neg: ClientNegotiation = ClientNegotiation::new(
+                DYNAMIC_PROTOCOL_VERSION_V1,
+                DYNAMIC_HOST_ABI_V1,
+                DeliveryChannelMode::DeclarativeData,
+            );
+            match transport.fetch_manifest(DYNAMIC_PROXY_PROJECT, cfg.get_channel(), &neg) {
+                Ok(manifest) => {
+                    let seq: u64 = manifest.get_release_seq();
+                    let sha: String = manifest
+                        .manifest_sha256()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(12)
+                        .collect::<String>();
+                    let _: bool = version_sig.set_if_changed(seq);
+                    let _: bool = sha_sig.set_if_changed(sha.clone());
+                    let _: bool = detail_sig.set(format!(
+                        "Fetched manifest v{seq} (sha256={sha}..) from {}",
+                        cfg.get_server_url()
+                    ));
+                }
+                Err(err) => {
+                    let _: bool = detail_sig.set(format!("Manifest check failed: {err}"));
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (&DynamicUpdateHub, &String) = (&hub_pull, &ch_pull);
+            let srv: String = server_sig.get_untracked();
+            let prx: String = proxy_sig.get_untracked();
+            let prx_opt: Option<String> = if prx.trim().is_empty() {
+                None
+            } else {
+                Some(prx.trim().to_string())
+            };
+            let cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+                srv,
+                prx_opt,
+                None,
+                ch_pull.clone(),
+                true,
+                DEFAULT_POLL_FALLBACK_SECS,
+            );
+            let _: bool = detail_sig.set(format!(
+                "Checked {} (channel={})",
+                cfg.effective_web_base_url(),
+                cfg.get_channel()
+            ));
+        }
+    };
+    let hub_rb: DynamicUpdateHub = state.get_dynamic_hub().clone();
+    let on_rollback_hot = move |_: &UiEvent| {
+        let page_rb: bool = hub_rb.rollback_page(ROUTE_DYNAMIC_PANEL).is_ok();
+        let comp_rb: bool = hub_rb.rollback_component(SLOT_PROMO_BANNER).is_ok();
+        if page_rb || comp_rb {
+            let _: bool = version_sig.update(|v: &mut u64| *v = v.saturating_sub(1));
+            let _: bool = detail_sig.set("Rolled back active hot-update revision.".to_string());
+        } else {
+            let _: bool = detail_sig.set("No prior hot-update revision to roll back.".to_string());
+        }
+    };
+    let ch_badge: String = channel_name;
+    let status_badge_text = move || -> String {
+        let is_conn: bool = connected_sig.get();
+        let prx: String = proxy_sig.get();
+        let mode: &str = if !is_conn {
+            "Disconnected"
+        } else if prx.trim().is_empty() {
+            "Connected (Direct)"
+        } else {
+            "Connected (Proxy)"
+        };
+        format!(
+            "State: {mode} | Channel: {ch_badge} | Version: v{} | SHA-256: {}",
+            version_sig.get(),
+            sha_sig.get()
+        )
+    };
+    let detail_text = move || -> String { detail_sig.get() };
+    #[cfg(not(target_arch = "wasm32"))]
+    let worker_slot_slot: Rc<RefCell<Option<UpdateWorkerHandle>>> = Rc::clone(&worker_slot);
+    let ch_slot: String = ch_toggle;
+    let connect_btn_slot = move || -> Vec<NodeId> {
+        let is_conn: bool = connected_sig.get();
+        let label: String = if is_conn {
+            DYNAMIC_PROXY_BTN_DISCONNECT.to_string()
+        } else {
+            DYNAMIC_PROXY_BTN_CONNECT.to_string()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let w_cb: Rc<RefCell<Option<UpdateWorkerHandle>>> = Rc::clone(&worker_slot_slot);
+        let ch_cb: String = ch_slot.clone();
+        let on_toggle_click = move |_: &UiEvent| {
+            if connected_sig.get_untracked() {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Ok(mut guard) = w_cb.try_borrow_mut()
+                    && let Some(mut handle) = guard.take()
+                {
+                    handle.stop();
+                }
+                let _: bool = connected_sig.set_if_changed(false);
+                let _: bool = detail_sig.set("Disconnected from live SSE feed.".to_string());
+                return;
+            }
+            let srv: String = server_sig.get_untracked();
+            let prx: String = proxy_sig.get_untracked();
+            let prx_opt: Option<String> = if prx.trim().is_empty() {
+                None
+            } else {
+                Some(prx.trim().to_string())
+            };
+            let cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+                srv,
+                prx_opt.clone(),
+                None,
+                ch_cb.clone(),
+                true,
+                DEFAULT_POLL_FALLBACK_SECS,
+            );
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mut client_cfg: UpdateClientConfig = cfg.to_client_config(
+                    DYNAMIC_PROXY_PROJECT.to_string(),
+                    WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
+                );
+                let _: &mut UpdateClientConfig =
+                    client_cfg.set_delivery_mode(DeliveryChannelMode::DeclarativeData);
+                match start_updates(client_cfg, Arc::new(DefaultStateMigrator::default()), None) {
+                    Ok(handle) => {
+                        if let Ok(mut guard) = w_cb.try_borrow_mut() {
+                            if let Some(mut prev) = guard.take() {
+                                prev.stop();
+                            }
+                            *guard = Some(handle);
+                        }
+                        let _: bool = connected_sig.set_if_changed(true);
+                        let via: &str = if prx_opt.is_some() { "proxy" } else { "direct" };
+                        let _: bool = detail_sig.set(format!(
+                            "Connected SSE ({via}) -> {}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events",
+                            cfg.get_server_url()
+                        ));
+                    }
+                    Err(err) => {
+                        let _: bool = detail_sig.set(format!("SSE start error: {err}"));
+                    }
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: bool = connected_sig.set_if_changed(true);
+                let web_base: String = cfg.effective_web_base_url();
+                let _: bool = detail_sig.set(format!(
+                    "Browser SSE configured -> {web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events"
+                ));
+            }
+        };
+        let btn: NodeId = view! {
+            EuvButton {
+                label: label
+                tokens: tokens
+                on_click: on_toggle_click
+            }
+        };
+        vec![btn]
+    };
+    view! {
+        EuvCard {
+            title: DYNAMIC_PROXY_CARD_TITLE.to_string()
+            tokens: tokens
+            subtitle: DYNAMIC_PROXY_CARD_SUB
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_MD
+                    overflow: Overflow::Hidden
+                }
+                EuvInput {
+                    value: server_sig
+                    placeholder: DYNAMIC_PROXY_SERVER_PLACEHOLDER
+                    tokens: tokens
+                }
+                EuvInput {
+                    value: proxy_sig
+                    placeholder: DYNAMIC_PROXY_URL_PLACEHOLDER
+                    tokens: tokens
+                }
+                EuvActionRow {
+                    row {
+                        style: {
+                            align: AlignItems::Center
+                        }
+                        bind_children: connect_btn_slot
+                    }
+                    EuvButton {
+                        label: DYNAMIC_PROXY_BTN_PULL.to_string()
+                        tokens: tokens
+                        outline()
+                        on_click: on_pull_now
+                    }
+                    EuvButton {
+                        label: DYNAMIC_PROXY_BTN_ROLLBACK.to_string()
+                        tokens: tokens
+                        outline()
+                        on_click: on_rollback_hot
+                    }
+                }
+                column {
+                    style: {
+                        width: Length::Percent(100.0)
+                        padding: Edges::all(SPACE_SM)
+                        gap: SPACE_XS
+                        background: p.get_muted()
+                        border: (g.get_border_width(), p.get_border())
+                        radius: g.get_radius_sm()
+                        overflow: Overflow::Hidden
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 12.0
+                            font_weight: FontWeight::SemiBold
+                            font_family: FontFamily::Monospace
+                            color: p.get_foreground()
+                        }
+                        { status_badge_text }
+                    }
+                    text {
+                        style: {
+                            width: Length::Percent(100.0)
+                            font_size: 12.0
+                            color: p.get_muted_foreground()
+                        }
+                        { detail_text }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Mounts the interactive component-level and page-level dynamic OTA updates showcase page.
 ///
 /// # Arguments
@@ -1067,6 +1461,7 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
 /// - `NodeId` - Mounted dynamic updates page node.
 pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.ensure_wasm_registry_loaded();
+    let proxy_card: NodeId = mount_dynamic_proxy_hot_update_card(state, tokens);
     let partial_card: NodeId = mount_dynamic_partial_wasm_card(state, tokens);
     let global_card: NodeId = mount_dynamic_global_wasm_card(state, tokens);
     let fault_card: NodeId = mount_dynamic_fault_card(state, tokens);
@@ -1079,6 +1474,7 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
             title: DYNAMIC_TITLE.to_string()
             subtitle: DYNAMIC_SUBTITLE.to_string()
             tokens: tokens
+            { proxy_card }
             { wasm_grid }
             { fault_card }
             { slots_grid }

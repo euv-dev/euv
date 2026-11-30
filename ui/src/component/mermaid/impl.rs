@@ -512,6 +512,9 @@ impl EuvMermaid {
                     let z: f32 = zoom_sig.get();
                     let next_w: f32 = (modal_base_w * z).max(240.0);
                     let next_h: f32 = (modal_base_h * z).max(160.0);
+                    if !fs_open.get_untracked() {
+                        return;
+                    }
                     let pct_label: String = format!("{}%", (z * 100.0).round() as u32);
                     handle_zoom.with_write(
                         |tree: &mut SceneTree| {
@@ -829,32 +832,7 @@ impl EuvMermaid {
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
                     }
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let cur_op: f32 = tree
-                                .get_node(fs_portal)
-                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
-                                .unwrap_or(1.0);
-                            tree.cancel_subtree_transitions(fs_portal);
-                            if let Some(n) = tree.get_node_mut(fs_portal) {
-                                n.get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                            }
-                            tree.mark_dirty(fs_portal, DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    fs_portal,
-                                    cur_op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        },
-                        (),
-                    );
+                    handle.dismiss_portal_immediate(fs_portal);
                 }
             })
         });

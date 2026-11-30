@@ -445,6 +445,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
     base_span_style
         .get_mut_text()
         .set_font_size(code_font_size)
+        .set_line_height(1.62)
         .set_family(FontFamily::Monospace)
         .set_overflow(TextOverflow::Clip);
     let mut base_gutter_row_style: Style = Style::default().text_select(TextSelectMode::None);
@@ -4947,30 +4948,25 @@ pub(crate) fn attach_image_lightbox_trigger(
                     let _: bool = pan_sig.set_if_changed(Point::default());
                     handle_open.with_write(
                         |t: &mut SceneTree| {
-                            let cur_op: f32 = t
-                                .get_node(lb_portal)
-                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
-                                .unwrap_or(1.0);
                             t.cancel_subtree_transitions(lb_portal);
                             if let Some(n) = t.get_node_mut(lb_portal) {
-                                n.get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
+                                let st: &mut Style = n.get_mut_style();
+                                st.get_mut_layout().set_display(Display::None);
+                                st.get_mut_paint()
+                                    .set_pointer_events(PointerEvents::None)
+                                    .set_opacity(0.0)
+                                    .set_transform(Transform2D::default());
                             }
-                            t.mark_dirty(lb_portal, DIRTY_PAINT);
-                            t.start_transition(
-                                NodeTransition::fade(
-                                    lb_portal,
-                                    cur_op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            t.mark_dirty(lb_portal, dirty_l | DIRTY_PAINT);
+                            let root_id: NodeId = t.get_root();
+                            if root_id != NodeId::default() {
+                                t.mark_dirty(root_id, dirty_l | DIRTY_PAINT);
+                            }
                         },
                         (),
                     );
+                    notify_frame_needed();
                 }
             })
         });

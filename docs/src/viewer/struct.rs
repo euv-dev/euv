@@ -48,6 +48,11 @@ pub struct DocsViewerState {
     /// Optional heading anchor slug queued to scroll into view after initial layout or deep-link navigation.
     #[get(type(copy))]
     pub(crate) pending_anchor_scroll: Signal<Option<String>>,
+    /// Optional persisted `(scroll_y, slug)` snapshot queued to restore after page refresh once layout completes.
+    #[get(type(copy))]
+    pub(crate) pending_scroll_restore: Signal<Option<(f32, Option<String>)>>,
+    /// Click/restore TOC guard `(route, slug, scroll_y)` preventing ScrollSpy from overwriting a clicked or restored TOC heading until user scrolls.
+    pub(crate) toc_click_lock: Rc<RefCell<Option<(String, String, f32)>>>,
     /// Registry mapping canonical routes to their mounted left-sidebar catalog row `NodeId` handles.
     pub(crate) catalog_row_nodes: Rc<RefCell<HashMap<String, NodeId>>>,
     /// Mounted left-sidebar catalog container handle for scrolling active items into view.

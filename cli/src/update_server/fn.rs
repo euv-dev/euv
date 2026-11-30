@@ -29,6 +29,78 @@ pub fn validate_store_identifier(ident: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Resolves the external proxy-aware base URL from `--proxy-base` or incoming reverse-proxy headers (`X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix`).
+///
+/// # Arguments
+///
+/// - `&str` - Explicitly configured `--proxy-base` value (may be empty).
+/// - `Option<&str>` - Optional `X-Forwarded-Proto` header value.
+/// - `Option<&str>` - Optional `X-Forwarded-Host` header value.
+/// - `Option<&str>` - Optional `X-Forwarded-Prefix` header value.
+///
+/// # Returns
+///
+/// - `Option<String>` - Normalized proxy base URL or prefix without trailing slash, if any.
+#[must_use]
+pub fn resolve_proxy_base_url(
+    configured_proxy_base: &str,
+    fwd_proto: Option<&str>,
+    fwd_host: Option<&str>,
+    fwd_prefix: Option<&str>,
+) -> Option<String> {
+    let explicit: &str = configured_proxy_base.trim().trim_end_matches('/');
+    if !explicit.is_empty() {
+        return Some(explicit.to_string());
+    }
+    let clean_prefix: String = fwd_prefix
+        .map(|p: &str| {
+            let trimmed: &str = p.trim().trim_end_matches('/');
+            if trimmed.is_empty() {
+                String::new()
+            } else if trimmed.starts_with('/') {
+                trimmed.to_string()
+            } else {
+                format!("/{trimmed}")
+            }
+        })
+        .unwrap_or_default();
+    if let Some(host_raw) = fwd_host {
+        let host: &str = host_raw
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('/');
+        if !host.is_empty() {
+            let proto: &str = fwd_proto
+                .and_then(|p: &str| p.split(',').next())
+                .map(str::trim)
+                .filter(|p: &&str| !p.is_empty())
+                .unwrap_or("http");
+            return Some(format!("{proto}://{host}{clean_prefix}"));
+        }
+    }
+    if !clean_prefix.is_empty() {
+        return Some(clean_prefix);
+    }
+    None
+}
+
+/// Applies permissive CORS response headers for browser and cross-origin proxy clients.
+///
+/// # Arguments
+///
+/// - `&mut Context` - Active Hyperlane request context.
+#[cfg(feature = "update-server")]
+pub(crate) fn apply_update_cors_headers(ctx: &mut Context) {
+    let _: &mut Response = ctx
+        .get_mut_response()
+        .set_header(UPDATE_HDR_CORS_ORIGIN, UPDATE_VAL_CORS_ANY)
+        .set_header(UPDATE_HDR_CORS_METHODS, UPDATE_VAL_CORS_METHODS)
+        .set_header(UPDATE_HDR_CORS_HEADERS, UPDATE_VAL_CORS_HEADERS)
+        .set_header(UPDATE_HDR_CORS_EXPOSE, UPDATE_VAL_CORS_EXPOSE);
+}
+
 /// Formats the Hyperlane SSE topic name isolating events per `(project, channel)`.
 ///
 /// # Arguments
@@ -209,25 +281,45 @@ pub fn start_update_server(config: UpdateServerConfig) -> io::Result<UpdateServe
     let mut store: UpdateStore = UpdateStore::new(config.get_store_root().clone());
     store.set_max_artifact_bytes(config.get_max_artifact_bytes());
     store.init_layout()?;
-    let resolved_addr: SocketAddr = resolve_bind_addr(config.get_host(), config.get_port())?;
     let sse_config: SseConfig = SseConfig::default()
         .with_heartbeat_ms(config.get_heartbeat_ms())
         .with_retry_ms(config.get_retry_ms())
         .with_replay_capacity(config.get_replay_capacity());
-    let state: Arc<UpdateServerState> = Arc::new(UpdateServerState::new(store, sse_config));
+    let state: Arc<UpdateServerState> = Arc::new(
+        UpdateServerState::new(store, sse_config).with_proxy_base(config.get_proxy_base().clone()),
+    );
     state.sync_store_events_to_sse();
-    register_server_state_for_addr(resolved_addr, Arc::clone(&state));
     let rt: runtime::Runtime = runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let mut server_cfg: ServerConfig = ServerConfig::default();
-    server_cfg.set_address(resolved_addr.to_string());
-    let mut server: Server = Server::from(server_cfg);
-    register_update_routes(&mut server, Arc::clone(&state));
-    let control: ServerControlHook = rt
-        .block_on(async move { server.run().await })
-        .map_err(|err: Box<ServerError>| Error::other(err.to_string()))?;
+    let max_attempts: usize = if config.get_port() == 0 { 8 } else { 1 };
+    let mut last_err: Option<Error> = None;
+    let mut bound_pair: Option<(SocketAddr, ServerControlHook)> = None;
+    for _ in 0..max_attempts {
+        let candidate_addr: SocketAddr = resolve_bind_addr(config.get_host(), config.get_port())?;
+        register_server_state_for_addr(candidate_addr, Arc::clone(&state));
+        let mut server_cfg: ServerConfig = ServerConfig::default();
+        server_cfg.set_address(candidate_addr.to_string());
+        let mut server: Server = Server::from(server_cfg);
+        register_update_routes(&mut server, Arc::clone(&state));
+        match rt.block_on(async move { server.run().await }) {
+            Ok(control) => {
+                bound_pair = Some((candidate_addr, control));
+                break;
+            }
+            Err(err) => {
+                unregister_server_state_for_addr(candidate_addr);
+                last_err = Some(Error::other(err.to_string()));
+            }
+        }
+    }
+    let (resolved_addr, control): (SocketAddr, ServerControlHook) = match bound_pair {
+        Some(pair) => pair,
+        None => {
+            return Err(last_err.unwrap_or_else(|| Error::from(ErrorKind::AddrInUse)));
+        }
+    };
     let watcher_state: Arc<UpdateServerState> = Arc::clone(&state);
     let poll_ms: u64 = config.get_watch_poll_ms().max(20);
     let _: task::JoinHandle<()> = rt.spawn(async move {
@@ -408,6 +500,11 @@ pub(crate) async fn serve_release_sse_stream(
     config: &SseConfig,
 ) -> Result<(), SseError> {
     SseStream::prepare(ctx);
+    apply_update_cors_headers(ctx);
+    let _: &mut Response = ctx
+        .get_mut_response()
+        .set_header(CACHE_CONTROL, UPDATE_SSE_CACHE_CONTROL)
+        .set_header(UPDATE_HDR_ACCEL_BUFFERING, UPDATE_VAL_NO_BUFFER);
     let head: ResponseData = ctx.get_mut_response().build_head();
     stream
         .try_send(&head)
@@ -513,6 +610,7 @@ pub(crate) async fn send_hyperlane_bytes(
     content_type: &str,
     body: Vec<u8>,
 ) -> Status {
+    apply_update_cors_headers(ctx);
     ctx.get_mut_response()
         .set_status_code(status_code)
         .set_header(CONTENT_TYPE, content_type)

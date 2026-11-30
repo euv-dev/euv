@@ -159,6 +159,9 @@ pub enum UpdateAction {
         /// TCP listen port (`0` selects an ephemeral port).
         #[arg(long, default_value_t = DEFAULT_UPDATE_SERVER_PORT)]
         port: u16,
+        /// Optional external reverse-proxy base URL (e.g. `https://ota.example.com/euv`).
+        #[arg(long)]
+        proxy_base: Option<String>,
         /// SSE keep-alive heartbeat interval in milliseconds.
         #[arg(long, default_value_t = DEFAULT_UPDATE_HEARTBEAT_MS)]
         heartbeat_ms: u64,

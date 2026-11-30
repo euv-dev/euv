@@ -2759,7 +2759,7 @@ pub fn compile_display_list_direct_gpu_batch(
                                 && gw > 0
                                 && gh > 0
                             {
-                                let y_off: f32 = ((line_h - (gh as f32)) * 0.5).max(0.0);
+                                let y_off: f32 = ((line_h - (gh as f32)) * 0.5).round();
                                 let prim_idx: usize = primitives.len();
                                 let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                                     rect: [
@@ -3051,18 +3051,20 @@ pub fn compile_display_list_direct_gpu_batch(
                 color,
             } => {
                 let r: f32 = radius * scale;
+                let pad: f32 = 1.5;
+                let extent: f32 = r + pad;
                 let q: GpuQuadInstance = GpuQuadInstance {
                     rect: [
-                        center.get_x() * scale - r,
-                        center.get_y() * scale - r,
-                        r * 2.0,
-                        r * 2.0,
+                        center.get_x() * scale - extent,
+                        center.get_y() * scale - extent,
+                        extent * 2.0,
+                        extent * 2.0,
                     ],
                     clip: clip_arr,
                     color: color.to_f32_array(),
                     secondary_color: [0.0; 4],
                     radii: [r; 4],
-                    stroke_or_blur: 0.0,
+                    stroke_or_blur: r,
                     angle_rad: 0.0,
                     kind: GpuPrimitiveKind::Circle as u32,
                     reserved: 0,
@@ -3082,25 +3084,30 @@ pub fn compile_display_list_direct_gpu_batch(
                 color,
                 width,
             } => {
-                let dx: f32 = (to.get_x() - from.get_x()) * scale;
-                let dy: f32 = (to.get_y() - from.get_y()) * scale;
+                let fx0: f32 = from.get_x() * scale;
+                let fy0: f32 = from.get_y() * scale;
+                let fx1: f32 = to.get_x() * scale;
+                let fy1: f32 = to.get_y() * scale;
+                let dx: f32 = fx1 - fx0;
+                let dy: f32 = fy1 - fy0;
+                let stroke_px: f32 = (width * scale).max(1.0);
+                let pad: f32 = stroke_px * 0.5 + 1.5;
+                let min_x: f32 = fx0.min(fx1) - pad;
+                let min_y: f32 = fy0.min(fy1) - pad;
+                let max_x: f32 = fx0.max(fx1) + pad;
+                let max_y: f32 = fy0.max(fy1) + pad;
                 let q: GpuQuadInstance = GpuQuadInstance {
                     rect: [
-                        from.get_x().min(to.get_x()) * scale,
-                        from.get_y().min(to.get_y()) * scale,
-                        dx.abs().max(width * scale),
-                        dy.abs().max(width * scale),
+                        min_x,
+                        min_y,
+                        (max_x - min_x).max(2.0),
+                        (max_y - min_y).max(2.0),
                     ],
                     clip: clip_arr,
                     color: color.to_f32_array(),
                     secondary_color: [0.0; 4],
-                    radii: [
-                        from.get_x() * scale,
-                        from.get_y() * scale,
-                        to.get_x() * scale,
-                        to.get_y() * scale,
-                    ],
-                    stroke_or_blur: width * scale,
+                    radii: [fx0, fy0, fx1, fy1],
+                    stroke_or_blur: stroke_px,
                     angle_rad: dy.atan2(dx),
                     kind: GpuPrimitiveKind::Line as u32,
                     reserved: 0,
@@ -3115,16 +3122,16 @@ pub fn compile_display_list_direct_gpu_batch(
                 );
             }
             DrawCommand::Triangle { p0, p1, p2, color } => {
-                let min_x: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x()) * scale;
-                let min_y: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y()) * scale;
-                let max_x: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x()) * scale;
-                let max_y: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y()) * scale;
+                let min_x: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x()) * scale - 1.5;
+                let min_y: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y()) * scale - 1.5;
+                let max_x: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x()) * scale + 1.5;
+                let max_y: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y()) * scale + 1.5;
                 let q: GpuQuadInstance = GpuQuadInstance {
                     rect: [
                         min_x,
                         min_y,
-                        (max_x - min_x).max(1.0),
-                        (max_y - min_y).max(1.0),
+                        (max_x - min_x).max(2.0),
+                        (max_y - min_y).max(2.0),
                     ],
                     clip: clip_arr,
                     color: color.to_f32_array(),

@@ -143,6 +143,12 @@ pub struct MacOsWindowRecord {
     /// Last observed `NSScreen*` pointer used to detect monitor changes and refresh Hz live.
     #[get(type(copy))]
     pub(crate) last_screen_ptr: usize,
+    /// Saved windowed `NSWindow` frame restored immediately when exiting `FullscreenMode::Borderless`.
+    #[get(type(copy))]
+    pub(crate) saved_windowed_frame: Option<CgRect>,
+    /// Saved windowed `NSWindow` style mask restored immediately when exiting `FullscreenMode::Borderless`.
+    #[get(type(copy))]
+    pub(crate) saved_style_mask: usize,
     /// Active presentation path (`GpuDirect` on Metal or `SoftwareCgImage` fallback).
     #[get(type(copy))]
     pub(crate) presentation_path: MacOsPresentationPath,

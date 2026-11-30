@@ -1748,3 +1748,138 @@ pub(crate) fn macos_pasteboard_change_count() -> isize {
     }
     objc_send_isize0(pb, objc_sel(OBJC_SEL_CHANGE_COUNT))
 }
+
+/// Queries a `CgRect` property (`frame` or `bounds`) on Apple Silicon via `objc_msgSend`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver (`NSWindow*`, `NSScreen*`, or `NSView*`).
+/// - `*mut c_void` - Objective-C selector returning `NSRect` / `CGRect`.
+///
+/// # Returns
+///
+/// - `Option<CgRect>` - Returned rectangle when non-null and positive-sized.
+#[cfg(target_arch = "aarch64")]
+#[must_use]
+pub(crate) fn macos_objc_rect(receiver: *mut c_void, sel: *mut c_void) -> Option<CgRect> {
+    if receiver.is_null() || sel.is_null() {
+        return None;
+    }
+    // SAFETY: On arm64 macOS, `objc_msgSend` returns `CGRect` directly in `d0..d3`.
+    let rect: CgRect = unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void) -> CgRect =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel)
+    };
+    if rect.size.width >= 1.0 && rect.size.height >= 1.0 {
+        Some(rect)
+    } else {
+        None
+    }
+}
+
+/// Queries a `CgRect` property (`frame` or `bounds`) on x86_64 macOS via `objc_msgSend_stret`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver (`NSWindow*`, `NSScreen*`, or `NSView*`).
+/// - `*mut c_void` - Objective-C selector returning `NSRect` / `CGRect`.
+///
+/// # Returns
+///
+/// - `Option<CgRect>` - Returned rectangle when non-null and positive-sized.
+#[cfg(target_arch = "x86_64")]
+#[must_use]
+pub(crate) fn macos_objc_rect(receiver: *mut c_void, sel: *mut c_void) -> Option<CgRect> {
+    if receiver.is_null() || sel.is_null() {
+        return None;
+    }
+    let mut rect: CgRect = CgRect::default();
+    // SAFETY: On x86_64 macOS, `CGRect` (32 bytes) uses `objc_msgSend_stret`.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut CgRect, *mut c_void, *mut c_void) =
+            transmute(objc_msgSend_stret as *const ());
+        func(&mut rect, receiver, sel);
+    }
+    if rect.size.width >= 1.0 && rect.size.height >= 1.0 {
+        Some(rect)
+    } else {
+        None
+    }
+}
+
+/// Fallback `CgRect` query on unsupported macOS architectures.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Unused receiver.
+/// - `*mut c_void` - Unused selector.
+///
+/// # Returns
+///
+/// - `Option<CgRect>` - Always `None`.
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[must_use]
+pub(crate) fn macos_objc_rect(_receiver: *mut c_void, _sel: *mut c_void) -> Option<CgRect> {
+    None
+}
+
+/// Resolves the full screen `CgRect` (`NSScreen.frame`) containing `ns_window`, falling back to `NSScreen.mainScreen`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `NSWindow*` pointer.
+///
+/// # Returns
+///
+/// - `Option<CgRect>` - Active screen frame in global AppKit coordinates.
+#[must_use]
+pub(crate) fn macos_screen_frame_for_window(ns_window: *mut c_void) -> Option<CgRect> {
+    let mut screen: *mut c_void = if ns_window.is_null() {
+        null_mut()
+    } else {
+        objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_SCREEN))
+    };
+    if screen.is_null() {
+        let screen_cls: *mut c_void = objc_class(OBJC_CLS_NS_SCREEN);
+        screen = objc_send_ptr0(screen_cls, objc_sel(OBJC_SEL_MAIN_SCREEN));
+    }
+    macos_objc_rect(screen, objc_sel(OBJC_SEL_FRAME))
+}
+
+/// Immediately sets `ns_window`'s outer frame via `-[NSWindow setFrame:display:]` without AppKit Space-transition latency.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `NSWindow*` pointer.
+/// - `CgRect` - Destination frame in global AppKit screen coordinates.
+pub(crate) fn macos_set_window_frame(ns_window: *mut c_void, frame: CgRect) {
+    if ns_window.is_null() {
+        return;
+    }
+    // SAFETY: `-[NSWindow setFrame:display:]` takes `(NSRect, BOOL)` on 64-bit macOS.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect, i8) =
+            transmute(objc_msgSend as *const ());
+        func(ns_window, objc_sel(OBJC_SEL_SET_FRAME_DISPLAY), frame, 1);
+    }
+}
+
+/// Updates `NSApplication.presentationOptions` to auto-hide or restore the macOS menu bar and Dock during borderless fullscreen.
+///
+/// # Arguments
+///
+/// - `bool` - `true` to auto-hide menu bar and Dock; `false` to restore default desktop chrome.
+pub(crate) fn macos_set_immersive_presentation(immersive: bool) {
+    let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
+    let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
+    if app.is_null() {
+        return;
+    }
+    let opts: usize = if immersive {
+        NS_APP_PRESENTATION_IMMERSIVE
+    } else {
+        0
+    };
+    objc_send_void_usize(app, objc_sel(OBJC_SEL_SET_PRESENTATION_OPTIONS), opts);
+}

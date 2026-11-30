@@ -2524,3 +2524,129 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
         "negative dy must decrease EuvVirtualList scroll_y"
     );
 }
+
+#[test]
+fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscreen_in_one_frame() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(720, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let opt: EuvChartOption = EuvChartOption::new()
+            .title(EuvChartTitle::new("Quarterly Revenue").subtext("USD Millions"))
+            .toolbox(EuvChartToolbox::full())
+            .legend(EuvChartLegend::at(EuvChartPosition::Top))
+            .x_axis(EuvChartAxis::category(vec![
+                "Q1".to_string(),
+                "Q2".to_string(),
+                "Q3".to_string(),
+                "Q4".to_string(),
+            ]))
+            .y_axis(EuvChartAxis::value())
+            .add_series(EuvChartSeries::new(
+                "Revenue",
+                EuvChartSeriesData::Line(EuvChartLineSeries::from_values(vec![
+                    120.0, 165.0, 148.0, 210.0,
+                ])),
+            ));
+        view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(SPACE_MD)
+                }
+                EuvEChart {
+                    option: opt
+                    tokens: tokens
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(280.0)
+                    }
+                }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let restore_pt: Point = find_chart_a11y_center(&app, "Restore").expect("Restore btn");
+    let fs_pt: Point = find_chart_a11y_center(&app, "Fullscreen").expect("Fullscreen btn");
+    assert!(
+        (restore_pt.get_y() - fs_pt.get_y()).abs() < 0.5,
+        "all toolbox buttons must align horizontally on one row"
+    );
+    let (title_bounds, sub_bounds, canvas_bounds): (Option<Rect>, Option<Rect>, Option<Rect>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut t_rect: Option<Rect> = None;
+                let mut s_rect: Option<Rect> = None;
+                let mut c_rect: Option<Rect> = None;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() || n.style_ref().get_layout().get_display() == Display::None {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    match n.get_kind() {
+                        NodeKind::Text(txt) if txt == "Quarterly Revenue" => {
+                            t_rect = tree.node_screen_bounds(nid);
+                        }
+                        NodeKind::Text(txt) if txt == "USD Millions" => {
+                            s_rect = tree.node_screen_bounds(nid);
+                        }
+                        NodeKind::Canvas(CanvasCaching::DynamicPerFrame) => {
+                            c_rect = tree.node_screen_bounds(nid);
+                        }
+                        _ => {}
+                    }
+                }
+                (t_rect, s_rect, c_rect)
+            },
+            (None, None, None),
+        );
+    let t_b: Rect = title_bounds.expect("header title text node");
+    let s_b: Rect = sub_bounds.expect("header subtext text node");
+    let c_b: Rect = canvas_bounds.expect("inline chart canvas");
+    let header_mid_y: f32 = (t_b.get_y() + s_b.bottom()) * 0.5;
+    assert!(
+        (header_mid_y - fs_pt.get_y()).abs() <= 4.0,
+        "title block center ({header_mid_y}) and toolbox row center ({}) must share the same header line",
+        fs_pt.get_y()
+    );
+    assert!(
+        t_b.right() <= restore_pt.get_x() - 14.0,
+        "left title block must not collide horizontally with right toolbox buttons"
+    );
+    assert!(
+        s_b.bottom() <= c_b.get_y() + 0.5,
+        "header row must sit cleanly above chart canvas without vertical overlap"
+    );
+
+    click_chart_point(&mut app, fs_pt);
+    assert!(is_fullscreen_active());
+    let close_pt: Point = find_chart_a11y_center(&app, "Close").expect("fullscreen Close btn");
+    let wid: WindowId = app.get_window_state().get_id();
+    let ev: PointerEvent = PointerEvent::mouse(close_pt.get_x(), close_pt.get_y());
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    let any_open_fs_after_one_frame: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && matches!(n.get_kind(), NodeKind::Portal)
+                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                    && n.style_ref().get_layout().get_display() != Display::None
+            })
+        },
+        true,
+    );
+    assert!(
+        !any_open_fs_after_one_frame,
+        "fullscreen portal must dismiss immediately on the very first frame after exit"
+    );
+    reset_fullscreen_state();
+}

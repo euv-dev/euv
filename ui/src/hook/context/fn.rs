@@ -153,6 +153,7 @@ pub fn exit_fullscreen() {
         let _: bool = sig.set_if_changed(false);
         let _: usize = EuvOverlayStack::dismiss_fullscreen();
         let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, FULLSCREEN_ACTION_OFF, "");
+        notify_frame_needed();
     }
 }
 
@@ -175,6 +176,7 @@ pub fn sync_external_fullscreen_exit() -> usize {
             let _: bool = sig.set_if_changed(false);
         }
     });
+    notify_frame_needed();
     dismissed
 }
 
