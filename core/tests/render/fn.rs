@@ -4764,3 +4764,57 @@ fn exact_physical_viewport_preserves_fractional_and_high_dpr_without_truncation(
         assert_eq!(fb.get_height(), phys_h);
     }
 }
+
+#[test]
+fn gles3_ui_shaders_declare_highp_int_and_sampler_and_direct_gpu_honors_text_align_and_blur_cutoff()
+{
+    assert!(GLSL_ES3_UI_VERTEX_SHADER.contains("precision highp int;"));
+    assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("precision highp int;"));
+    assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("precision highp sampler2D;"));
+    assert!(GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER.contains("precision highp int;"));
+    assert!(GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER.contains("precision highp sampler2D;"));
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(360.0, 200.0), 4.0);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 360.0, 200.0),
+        color: Color::rgb(250, 250, 250),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(0.0, 0.0, 360.0, 56.0),
+        radius: CornerRadius::default(),
+        blur_radius: 12.0,
+    });
+    let mut centered_style: TextStyle = TextStyle::default();
+    centered_style
+        .set_font_size(16.0)
+        .set_align(TextAlign::Center)
+        .set_color(Color::rgb(17, 24, 39));
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(20.0, 16.0, 320.0, 28.0),
+        text: "Hi".to_string(),
+        style: centered_style,
+    });
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    let batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&dl, Some(&mut atlas), None, 0);
+    assert_eq!(batch.get_backdrop_blurs().len(), 1);
+    assert_eq!(batch.get_backdrop_blurs()[0].get_layer_id(), 0);
+    assert!(batch.get_draw_ranges().len() >= 2);
+    assert_eq!(batch.get_draw_ranges()[0].get_layer_id(), 0);
+    assert_eq!(batch.get_draw_ranges().last().unwrap().get_layer_id(), 1);
+    let glyph_prims: Vec<&GpuPrimitiveInstance> = batch
+        .get_primitives()
+        .iter()
+        .filter(|p: &&GpuPrimitiveInstance| {
+            (p.get_kind_flags() & 0xF) == (PrimKind::GlyphAlpha8 as u32)
+        })
+        .collect();
+    assert_eq!(glyph_prims.len(), 2);
+    let first_x: f32 = glyph_prims[0].get_rect()[0];
+    assert!(
+        first_x > 200.0,
+        "centered text at 4x scale should offset right of left edge, got x={first_x}"
+    );
+}

@@ -127,14 +127,14 @@ use euv::{
     AdaptiveUploadPlan, AndroidPresentTelemetry, App, DamageRegion, DeviceMotionSample,
     DirectGpuFrameBatch, GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
     GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER, GLSL_ES3_UI_FRAGMENT_SHADER, GLSL_ES3_UI_VERTEX_SHADER,
-    GPU_PRIMITIVE_INSTANCE_BYTES, GpuPrimitiveInstance, ImeEvent, KeyCode, KeyEvent,
+    GPU_PRIMITIVE_INSTANCE_BYTES, GlyphKey, GpuPrimitiveInstance, ImeEvent, KeyCode, KeyEvent,
     MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ, MemoryPressure, MobileFailoverAction,
     MobileFailoverController, MobilePresentPath, MobileSurfaceFault, MobileUploadStrategy,
-    Modifiers, NativeSystemFont, NetworkStatus, PixelDirtyRect, Point, PointerEvent, RenderMode,
-    SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
+    Modifiers, NativeSystemFont, NetworkStatus, PixelDirtyRect, Point, PointerEvent,
+    RasterizedGlyph, RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
     compile_display_list_direct_gpu_batch, damage_region_to_pixel_dirty_rects,
-    gles3_scissor_from_top_down, gles3_ui_instance_attribs, register_native_action_bridge,
-    reset_reactive_runtime, select_adaptive_upload_plan,
+    gles3_scissor_from_top_down, gles3_ui_instance_attribs, register_external_glyph_rasterizer,
+    register_native_action_bridge, reset_reactive_runtime, select_adaptive_upload_plan,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -189,6 +189,7 @@ thread_local! {
 static BRIDGE_INIT_LOCK: Mutex<()> = Mutex::new(());
 static BRIDGE_CLASS_REF: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static ACTION_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static GLYPH_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 struct JniEnvGuard(*mut c_void);
 
@@ -243,6 +244,50 @@ fn android_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
             (table.delete_local_ref)(env, j_a2);
         }
         ok != 0
+    }
+}
+
+fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
+    let env_ptr: *mut c_void = ACTIVE_JNI_ENV.with(Cell::get);
+    let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
+    let mid_ptr: JMethodId = GLYPH_METHOD.load(Ordering::Acquire);
+    if env_ptr.is_null() || cls_ptr.is_null() || mid_ptr.is_null() {
+        return None;
+    }
+    let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).clamp(6.0, 256.0);
+    let style_flags: i32 = (if key.get_bold() { 1 } else { 0 })
+        | (if key.get_italic() { 2 } else { 0 })
+        | (if key.get_monospace() { 4 } else { 0 });
+    let args: [JValue; 3] = [
+        JValue { i: key.get_codepoint() as u32 as i32 },
+        JValue { f: size_px },
+        JValue { i: style_flags },
+    ];
+    let env: JniEnv = env_ptr.cast();
+    unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let arr: JByteArray = (table.call_static_object_method_a)(env, cls_ptr, mid_ptr, args.as_ptr());
+        if arr.is_null() {
+            return None;
+        }
+        let len_i32: i32 = (table.get_array_length)(env, arr);
+        if len_i32 < 12 {
+            (table.delete_local_ref)(env, arr);
+            return None;
+        }
+        let total_len: usize = len_i32 as usize;
+        let mut raw: Vec<u8> = vec![0u8; total_len];
+        (table.get_byte_array_region)(env, arr, 0, len_i32, raw.as_mut_ptr().cast::<i8>());
+        (table.delete_local_ref)(env, arr);
+        let out_w: u32 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+        let out_h: u32 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+        let advance: u32 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
+        let needed: usize = (out_w as usize).saturating_mul(out_h as usize);
+        if out_w == 0 || out_h == 0 || total_len < 12 + needed {
+            return None;
+        }
+        let coverage: Vec<u8> = raw[12..12 + needed].to_vec();
+        Some(RasterizedGlyph::new(out_w, out_h, advance.max(1), coverage))
     }
 }
 
@@ -358,6 +403,8 @@ const GL_UNSIGNED_INT: u32 = 0x1405;
 const GL_FLOAT: u32 = 0x1406;
 const GL_UNPACK_ALIGNMENT: u32 = 0x0CF5;
 const GL_UNPACK_ROW_LENGTH: u32 = 0x0CF2;
+const GL_UNPACK_SKIP_ROWS: u32 = 0x0CF3;
+const GL_UNPACK_SKIP_PIXELS: u32 = 0x0CF4;
 const GL_TEXTURE0: u32 = 0x84C0;
 const GL_TEXTURE1: u32 = 0x84C1;
 const GL_TEXTURE2: u32 = 0x84C2;
@@ -944,6 +991,8 @@ impl EglPresenter {
                 glBindTexture(GL_TEXTURE_2D, self.glyph_r8_tex);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+                glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
                 glTexImage2D(
                     GL_TEXTURE_2D,
                     0,
@@ -964,6 +1013,8 @@ impl EglPresenter {
                 glBindTexture(GL_TEXTURE_2D, self.image_tex);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+                glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
                 glTexImage2D(
                     GL_TEXTURE_2D,
                     0,
@@ -977,7 +1028,8 @@ impl EglPresenter {
                 );
             }
             let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-            let byte_len: usize = prims.len().saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+            let total_prims: usize = prims.len();
+            let byte_len: usize = total_prims.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glViewport(0, 0, vw as i32, vh as i32);
             glDisable(GL_SCISSOR_TEST);
@@ -997,6 +1049,13 @@ impl EglPresenter {
                     byte_len as isize,
                     prims.as_ptr().cast::<c_void>(),
                 );
+            }
+            let draw_ranges_slice = |egl_self: &EglPresenter, start_idx: usize, end_idx: usize| {
+                if byte_len == 0 || start_idx >= end_idx {
+                    return;
+                }
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glViewport(0, 0, vw as i32, vh as i32);
                 glEnable(GL_BLEND);
                 glBlendFuncSeparate(
                     GL_SRC_ALPHA,
@@ -1005,23 +1064,26 @@ impl EglPresenter {
                     GL_ONE_MINUS_SRC_ALPHA,
                 );
                 glEnable(GL_SCISSOR_TEST);
-                glUseProgram(self.direct_program);
-                if self.direct_viewport_loc >= 0 {
-                    glUniform2f(self.direct_viewport_loc, vw as f32, vh as f32);
+                glUseProgram(egl_self.direct_program);
+                if egl_self.direct_viewport_loc >= 0 {
+                    glUniform2f(egl_self.direct_viewport_loc, vw as f32, vh as f32);
                 }
                 glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, self.glyph_r8_tex);
+                glBindTexture(GL_TEXTURE_2D, egl_self.glyph_r8_tex);
                 glActiveTexture(GL_TEXTURE1);
-                glBindTexture(GL_TEXTURE_2D, self.glyph_rgba8_tex);
+                glBindTexture(GL_TEXTURE_2D, egl_self.glyph_rgba8_tex);
                 glActiveTexture(GL_TEXTURE2);
-                glBindTexture(GL_TEXTURE_2D, self.image_tex);
+                glBindTexture(GL_TEXTURE_2D, egl_self.image_tex);
                 glActiveTexture(GL_TEXTURE3);
-                glBindTexture(GL_TEXTURE_2D, self.external_tex);
-                glBindVertexArray(self.direct_vao);
-                for range in batch.get_draw_ranges().iter() {
-                    if range.get_instance_count() == 0 {
+                glBindTexture(GL_TEXTURE_2D, egl_self.external_tex);
+                glBindVertexArray(egl_self.direct_vao);
+                for range in batch.get_draw_ranges()[start_idx..end_idx].iter() {
+                    let base_inst: usize = range.get_base_instance() as usize;
+                    let count: usize = range.get_instance_count() as usize;
+                    if count == 0 || base_inst >= total_prims {
                         continue;
                     }
+                    let draw_count: usize = count.min(total_prims - base_inst);
                     let sc: [i32; 4] = gles3_scissor_from_top_down(
                         vh,
                         range.get_scissor_x(),
@@ -1030,26 +1092,26 @@ impl EglPresenter {
                         range.get_scissor_h(),
                     );
                     glScissor(sc[0], sc[1], sc[2], sc[3]);
-                    if self.direct_scroll_loc >= 0 {
+                    if egl_self.direct_scroll_loc >= 0 {
                         glUniform2f(
-                            self.direct_scroll_loc,
+                            egl_self.direct_scroll_loc,
                             range.get_scroll_x(),
                             range.get_scroll_y(),
                         );
                     }
                     let base_bytes: usize =
-                        (range.get_base_instance() as usize).saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
-                    Self::bind_instance_attribs_at(self.instance_vbo, base_bytes);
-                    glDrawArraysInstanced(
-                        GL_TRIANGLES,
-                        0,
-                        6,
-                        range.get_instance_count() as i32,
-                    );
+                        base_inst.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+                    Self::bind_instance_attribs_at(egl_self.instance_vbo, base_bytes);
+                    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, draw_count as i32);
                 }
                 glDisable(GL_SCISSOR_TEST);
-            }
-            if !batch.get_backdrop_blurs().is_empty() && self.blur_program != 0 && self.blur_fbo != 0 {
+            };
+            let total_ranges: usize = batch.get_draw_ranges().len();
+            let can_blur: bool =
+                !batch.get_backdrop_blurs().is_empty() && self.blur_program != 0 && self.blur_fbo != 0;
+            if !can_blur {
+                draw_ranges_slice(self, 0, total_ranges);
+            } else {
                 if self.blur_w != vw || self.blur_h != vh {
                     for &bt in [self.blur_tex_a, self.blur_tex_b].iter() {
                         glActiveTexture(GL_TEXTURE0);
@@ -1069,37 +1131,50 @@ impl EglPresenter {
                     self.blur_w = vw;
                     self.blur_h = vh;
                 }
-                glDisable(GL_BLEND);
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, self.blur_tex_a);
-                glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, vw as i32, vh as i32);
-                glBindFramebuffer(GL_FRAMEBUFFER, self.blur_fbo);
-                glFramebufferTexture2D(
-                    GL_FRAMEBUFFER,
-                    GL_COLOR_ATTACHMENT0,
-                    GL_TEXTURE_2D,
-                    self.blur_tex_b,
-                    0,
-                );
-                glUseProgram(self.blur_program);
-                glBindVertexArray(self.vao);
-                if self.blur_texel_loc >= 0 {
-                    glUniform2f(self.blur_texel_loc, 1.0 / (vw as f32), 1.0 / (vh as f32));
-                }
-                if self.blur_offset_loc >= 0 {
-                    glUniform1f(self.blur_offset_loc, 1.5);
-                }
-                if self.blur_mode_loc >= 0 {
-                    glUniform1i(self.blur_mode_loc, 0);
-                }
-                glDrawArrays(GL_TRIANGLES, 0, 3);
-                glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                glBindTexture(GL_TEXTURE_2D, self.blur_tex_b);
-                if self.blur_mode_loc >= 0 {
-                    glUniform1i(self.blur_mode_loc, 1);
-                }
-                glEnable(GL_SCISSOR_TEST);
+                let mut range_cursor: usize = 0;
                 for pass in batch.get_backdrop_blurs().iter() {
+                    let target_layer: u8 = pass.get_layer_id();
+                    let mut next_cursor: usize = range_cursor;
+                    while next_cursor < total_ranges
+                        && batch.get_draw_ranges()[next_cursor].get_layer_id() <= target_layer
+                    {
+                        next_cursor += 1;
+                    }
+                    if next_cursor > range_cursor {
+                        draw_ranges_slice(self, range_cursor, next_cursor);
+                        range_cursor = next_cursor;
+                    }
+                    glDisable(GL_BLEND);
+                    glDisable(GL_SCISSOR_TEST);
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, self.blur_tex_a);
+                    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, vw as i32, vh as i32);
+                    glBindFramebuffer(GL_FRAMEBUFFER, self.blur_fbo);
+                    glFramebufferTexture2D(
+                        GL_FRAMEBUFFER,
+                        GL_COLOR_ATTACHMENT0,
+                        GL_TEXTURE_2D,
+                        self.blur_tex_b,
+                        0,
+                    );
+                    glUseProgram(self.blur_program);
+                    glBindVertexArray(self.vao);
+                    if self.blur_texel_loc >= 0 {
+                        glUniform2f(self.blur_texel_loc, 1.0 / (vw as f32), 1.0 / (vh as f32));
+                    }
+                    if self.blur_offset_loc >= 0 {
+                        glUniform1f(self.blur_offset_loc, 1.5);
+                    }
+                    if self.blur_mode_loc >= 0 {
+                        glUniform1i(self.blur_mode_loc, 0);
+                    }
+                    glDrawArrays(GL_TRIANGLES, 0, 3);
+                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                    glBindTexture(GL_TEXTURE_2D, self.blur_tex_b);
+                    if self.blur_mode_loc >= 0 {
+                        glUniform1i(self.blur_mode_loc, 1);
+                    }
+                    glEnable(GL_SCISSOR_TEST);
                     let b = pass.get_bounds();
                     let sc: [i32; 4] = gles3_scissor_from_top_down(
                         vh,
@@ -1110,8 +1185,11 @@ impl EglPresenter {
                     );
                     glScissor(sc[0], sc[1], sc[2], sc[3]);
                     glDrawArrays(GL_TRIANGLES, 0, 3);
+                    glDisable(GL_SCISSOR_TEST);
                 }
-                glDisable(GL_SCISSOR_TEST);
+                if range_cursor < total_ranges {
+                    draw_ranges_slice(self, range_cursor, total_ranges);
+                }
             }
             glDisable(GL_BLEND);
         }
@@ -1440,11 +1518,21 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
                     c"invokeNativeAction".as_ptr(),
                     c"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z".as_ptr(),
                 );
+                let glyph_mid: JMethodId = (table.get_static_method_id)(
+                    env,
+                    global_cls,
+                    c"rasterizeGlyph".as_ptr(),
+                    c"(IFI)[B".as_ptr(),
+                );
                 if !global_cls.is_null() {
                     BRIDGE_CLASS_REF.store(global_cls, Ordering::Release);
                     if !act_mid.is_null() {
                         ACTION_METHOD.store(act_mid, Ordering::Release);
                         register_native_action_bridge(android_native_action_bridge);
+                    }
+                    if !glyph_mid.is_null() {
+                        GLYPH_METHOD.store(glyph_mid, Ordering::Release);
+                        register_external_glyph_rasterizer(android_jni_rasterize_glyph);
                     }
                 }
             }
@@ -1466,7 +1554,7 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
     let wid: WindowId = app.get_window_state().get_id();
     let pw: u32 = phys_width.max(200) as u32;
     let ph: u32 = phys_height.max(200) as u32;
-    let s: f32 = scale.clamp(1.0, 4.5);
+    let s: f32 = scale.clamp(1.0, 6.0);
     app.set_exact_physical_viewport(pw, ph, s);
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
@@ -1703,16 +1791,14 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
     if ptr == 0 {
         return 0;
     }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
     if choreographer_frame_time_ns > 0 {
         h.present_telemetry
             .record_choreographer_frame(choreographer_frame_time_ns as u64, h.target_refresh_hz);
     }
     let t_step = std::time::Instant::now();
-    let step_res = {
-        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-        h.app.step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
-    };
+    let step_res = h.app.step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05));
     h.last_step_us = t_step.elapsed().as_micros() as u64;
     let Ok(stats) = step_res else {
         return 0;
@@ -2754,6 +2840,11 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.VibrationEffect;
@@ -2770,6 +2861,88 @@ public final class EuvNativeBridge {
     private static final String CHANNEL_ID = "euv_native_alerts";
     private static final Object HOST_LOCK = new Object();
     private static final Object NATIVE_LOAD_LOCK = new Object();
+    private static final Object GLYPH_LOCK = new Object();
+    private static final Paint GLYPH_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
+    private static final Rect GLYPH_BOUNDS = new Rect();
+    private static Bitmap glyphBitmap = null;
+    private static Canvas glyphCanvas = null;
+    private static int[] glyphPixels = new int[0];
+    private static final Typeface[] GLYPH_TYPEFACES = new Typeface[8];
+
+    private static Typeface resolveTypeface(int styleFlags) {
+        int idx = styleFlags & 7;
+        Typeface cached = GLYPH_TYPEFACES[idx];
+        if (cached != null) return cached;
+        boolean bold = (idx & 1) != 0;
+        boolean italic = (idx & 2) != 0;
+        boolean mono = (idx & 4) != 0;
+        Typeface base = mono ? Typeface.MONOSPACE : Typeface.SANS_SERIF;
+        Typeface created;
+        if (Build.VERSION.SDK_INT >= 28) {
+            created = Typeface.create(base, bold ? 700 : 400, italic);
+        } else {
+            int tfStyle = (bold ? Typeface.BOLD : 0) | (italic ? Typeface.ITALIC : 0);
+            created = Typeface.create(base, tfStyle);
+        }
+        GLYPH_TYPEFACES[idx] = created;
+        return created;
+    }
+
+    public static byte[] rasterizeGlyph(int codepoint, float sizePx, int styleFlags) {
+        if (codepoint <= 0 || !Float.isFinite(sizePx) || sizePx < 1.0f) {
+            return null;
+        }
+        synchronized (GLYPH_LOCK) {
+            float clampedSize = Math.max(6.0f, Math.min(256.0f, sizePx));
+            GLYPH_PAINT.setTypeface(resolveTypeface(styleFlags));
+            GLYPH_PAINT.setTextSize(clampedSize);
+            GLYPH_PAINT.setColor(0xFFFFFFFF);
+            GLYPH_PAINT.setAntiAlias(true);
+            GLYPH_PAINT.setSubpixelText(true);
+            GLYPH_PAINT.setLinearText(true);
+            String text = new String(Character.toChars(codepoint));
+            Paint.FontMetricsInt fm = GLYPH_PAINT.getFontMetricsInt();
+            int ascent = Math.max(-fm.ascent, (int) Math.ceil(clampedSize * 0.80f));
+            int descent = Math.max(fm.descent, (int) Math.ceil(clampedSize * 0.24f));
+            int outH = Math.min(512, Math.max(8, ascent + descent) + 2);
+            float rawAdv = GLYPH_PAINT.measureText(text);
+            int advPx = Math.max(2, Math.round(rawAdv));
+            GLYPH_PAINT.getTextBounds(text, 0, text.length(), GLYPH_BOUNDS);
+            int padLeft = GLYPH_BOUNDS.left < 0 ? -GLYPH_BOUNDS.left : 0;
+            int contentRight = Math.max(advPx, padLeft + Math.max(0, GLYPH_BOUNDS.right));
+            int outW = Math.min(512, Math.max(4, contentRight + 3));
+            if (glyphBitmap == null || glyphBitmap.getWidth() < outW || glyphBitmap.getHeight() < outH) {
+                int bw = Math.max(outW, glyphBitmap != null ? glyphBitmap.getWidth() : 128);
+                int bh = Math.max(outH, glyphBitmap != null ? glyphBitmap.getHeight() : 128);
+                glyphBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                glyphCanvas = new Canvas(glyphBitmap);
+            }
+            glyphBitmap.eraseColor(0);
+            glyphCanvas.drawText(text, padLeft + 1.0f, ascent + 1.0f, GLYPH_PAINT);
+            int count = outW * outH;
+            if (glyphPixels.length < count) {
+                glyphPixels = new int[count];
+            }
+            glyphBitmap.getPixels(glyphPixels, 0, outW, 0, 0, outW, outH);
+            byte[] out = new byte[12 + count];
+            out[0] = (byte) (outW & 0xFF);
+            out[1] = (byte) ((outW >>> 8) & 0xFF);
+            out[2] = (byte) ((outW >>> 16) & 0xFF);
+            out[3] = (byte) ((outW >>> 24) & 0xFF);
+            out[4] = (byte) (outH & 0xFF);
+            out[5] = (byte) ((outH >>> 8) & 0xFF);
+            out[6] = (byte) ((outH >>> 16) & 0xFF);
+            out[7] = (byte) ((outH >>> 24) & 0xFF);
+            out[8] = (byte) (advPx & 0xFF);
+            out[9] = (byte) ((advPx >>> 8) & 0xFF);
+            out[10] = (byte) ((advPx >>> 16) & 0xFF);
+            out[11] = (byte) ((advPx >>> 24) & 0xFF);
+            for (int i = 0; i < count; i++) {
+                out[12 + i] = (byte) ((glyphPixels[i] >>> 24) & 0xFF);
+            }
+            return out;
+        }
+    }
     private static volatile boolean nativeLibLoaded = false;
     private static WeakReference<Activity> hostActivity = new WeakReference<>(null);
     private static long activeSessionGen = 0L;
@@ -3941,7 +4114,7 @@ public final class EuvActivity extends Activity {
 
         private void refreshDensity(Context ctx) {
             displayDensity = Math.max(1.0f, ctx.getResources().getDisplayMetrics().density);
-            renderScale = Math.max(1.0f, Math.min(4.5f, displayDensity));
+            renderScale = Math.max(1.0f, Math.min(6.0f, displayDensity));
         }
 
         void updateTargetRefreshRate(float hz) {

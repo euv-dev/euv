@@ -2352,6 +2352,7 @@ fn push_direct_gpu_primitive(
     let sh: u32 = (clip.get_height().max(1.0).ceil() as u32)
         .min(vh.saturating_sub(sy))
         .max(1);
+    let layer_id: u8 = prim.layer_id();
     let base: u32 = primitives.len() as u32;
     primitives.push(prim);
     if let Some(last) = draw_ranges.last_mut()
@@ -2359,6 +2360,7 @@ fn push_direct_gpu_primitive(
         && last.get_scissor_y() == sy
         && last.get_scissor_w() == sw
         && last.get_scissor_h() == sh
+        && last.get_layer_id() == layer_id
         && last.get_instance_count() < MAX_QUADS_PER_BATCH as u32
     {
         last.set_instance_count(last.get_instance_count().saturating_add(1));
@@ -2374,7 +2376,7 @@ fn push_direct_gpu_primitive(
         scroll_x: 0.0,
         scroll_y: 0.0,
         texture_slot: 0,
-        layer_id: 0,
+        layer_id,
         pad: [0, 0],
     });
 }
@@ -2515,6 +2517,7 @@ pub fn compile_display_list_direct_gpu_batch(
     let mut image_entries: Vec<DirectGpuImageSlice<'_>> = Vec::new();
     let mut image_fixups: Vec<(usize, usize)> = Vec::new();
     let mut clear_rgba: [f32; 4] = COLOR_WHITE.to_f32_array();
+    let mut active_layer_id: u8 = 0;
     for cmd in display_list.get_commands().iter() {
         let active_clip: Rect = clip_stack.last().copied().unwrap_or(full_clip);
         let clip_arr: [f32; 4] = [
@@ -2580,7 +2583,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -2620,7 +2623,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -2659,7 +2662,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -2690,8 +2693,9 @@ pub fn compile_display_list_direct_gpu_batch(
                     clip_rect: active_clip,
                     radii: radii_px,
                     blur_radius: phys_blur,
-                    layer_id: 0,
+                    layer_id: active_layer_id,
                 });
+                active_layer_id = active_layer_id.saturating_add(1);
             }
             DrawCommand::TextRun { rect, text, style } => {
                 if text.is_empty()
@@ -2708,15 +2712,24 @@ pub fn compile_display_list_direct_gpu_batch(
                         Some(rect.get_width().max(1.0)),
                     );
                     let line_h: f32 = meas.get_line_height_px() * scale;
+                    let letter_sp: f32 = style.get_letter_spacing() * scale;
+                    let rect_w_px: f32 = rect.get_width() * scale;
                     let color_rgba: u32 = GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
-                    let kind_flags: u32 =
-                        GpuPrimitiveInstance::pack_kind_flags(PrimKind::GlyphAlpha8, 0, 0, 0);
+                    let kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
+                        PrimKind::GlyphAlpha8,
+                        0,
+                        0,
+                        active_layer_id,
+                    );
+                    let mut line_glyphs: Vec<(Option<GlyphKey>, u32, u32, f32)> = Vec::new();
                     for (line_idx, line) in meas.get_lines().iter().enumerate() {
-                        let base_y: f32 = rect.get_y() * scale + (line_idx as f32) * line_h;
-                        let mut pen_x: f32 = rect.get_x() * scale;
+                        line_glyphs.clear();
+                        let mut line_w_px: f32 = 0.0;
                         for ch in line.get_text().chars() {
                             if ch == ' ' || ch == '\t' {
-                                pen_x += measure_char_advance(ch, *style) * scale;
+                                let sp_adv: f32 = measure_char_advance(ch, *style) * scale;
+                                line_glyphs.push((None, 0, 0, sp_adv));
+                                line_w_px += sp_adv;
                                 continue;
                             }
                             let key: GlyphKey = GlyphKey::from_text_style(ch, phys_font_px, *style);
@@ -2728,11 +2741,24 @@ pub fn compile_display_list_direct_gpu_batch(
                                 (
                                     g.get_width(),
                                     g.get_height(),
-                                    (g.get_advance() as f32)
-                                        .max(measure_char_advance(ch, *style) * scale),
+                                    (g.get_advance() as f32).max(1.0) + letter_sp,
                                 )
                             };
-                            if gw > 0 && gh > 0 {
+                            line_glyphs.push((Some(key), gw, gh, adv));
+                            line_w_px += adv;
+                        }
+                        let align_offset: f32 = match style.get_align() {
+                            TextAlign::Center => ((rect_w_px - line_w_px) * 0.5).max(0.0),
+                            TextAlign::Right => (rect_w_px - line_w_px).max(0.0),
+                            TextAlign::Left => 0.0,
+                        };
+                        let base_y: f32 = rect.get_y() * scale + (line_idx as f32) * line_h;
+                        let mut pen_x: f32 = rect.get_x() * scale + align_offset;
+                        for &(key_opt, gw, gh, adv) in line_glyphs.iter() {
+                            if let Some(key) = key_opt
+                                && gw > 0
+                                && gh > 0
+                            {
                                 let y_off: f32 = ((line_h - (gh as f32)) * 0.5).max(0.0);
                                 let prim_idx: usize = primitives.len();
                                 let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
@@ -2783,7 +2809,7 @@ pub fn compile_display_list_direct_gpu_batch(
                     push_direct_gpu_primitive(
                         &mut primitives,
                         &mut draw_ranges,
-                        GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                        GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                         active_clip,
                         phys_w,
                         phys_h,
@@ -2853,7 +2879,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -2906,7 +2932,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -2960,7 +2986,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -3012,7 +3038,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -3044,7 +3070,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -3082,7 +3108,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
@@ -3117,7 +3143,7 @@ pub fn compile_display_list_direct_gpu_batch(
                 push_direct_gpu_primitive(
                     &mut primitives,
                     &mut draw_ranges,
-                    GpuPrimitiveInstance::from_quad_instance(&q, 0, 0),
+                    GpuPrimitiveInstance::from_quad_instance(&q, 0, active_layer_id),
                     active_clip,
                     phys_w,
                     phys_h,
