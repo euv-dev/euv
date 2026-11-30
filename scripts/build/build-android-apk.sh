@@ -98,7 +98,7 @@ cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 
 [package]
 name = "euv-android-host"
-version = "0.48.1"
+version = "0.48.2"
 edition = "2024"
 
 [lib]
@@ -4727,14 +4727,23 @@ public final class EuvActivity extends Activity {
             if (event.getAction() == MotionEvent.ACTION_SCROLL
                 && (event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
                     || event.isFromSource(InputDevice.SOURCE_MOUSE))) {
-                float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
-                if (axis != 0.0f) {
-                    float factor = ViewConfiguration.get(getContext()).getScaledVerticalScrollFactor();
-                    if (factor <= 0.0f) factor = 48.0f;
-                    float dy = -axis * factor / Math.max(1.0f, renderScale);
+                boolean isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE);
+                float vAxis = isMouse
+                    ? event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                    : event.getAxisValue(MotionEvent.AXIS_SCROLL);
+                float hAxis = isMouse
+                    ? event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                    : 0.0f;
+                if (vAxis != 0.0f || hAxis != 0.0f) {
+                    float vFactor = ViewConfiguration.get(getContext()).getScaledVerticalScrollFactor();
+                    if (vFactor <= 0.0f) vFactor = 48.0f;
+                    float hFactor = ViewConfiguration.get(getContext()).getScaledHorizontalScrollFactor();
+                    if (hFactor <= 0.0f) hFactor = vFactor;
+                    float dx = hAxis * hFactor / Math.max(1.0f, renderScale);
+                    float dy = -vAxis * vFactor / Math.max(1.0f, renderScale);
                     renderHandler.post(() -> {
                         if (destroyed || handle == 0) return;
-                        EuvNativeBridge.nativeRotaryScroll(handle, 0.0f, dy);
+                        EuvNativeBridge.nativeRotaryScroll(handle, dx, dy);
                         scheduleNextFrameOnRenderThread(false);
                     });
                     return true;
@@ -4876,7 +4885,7 @@ cat > "${BUILD_DIR}/AndroidManifest.xml" <<EOF
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vip.ltpp.euv.showcase"
     android:versionCode="10"
-    android:versionName="0.48.1">
+    android:versionName="0.48.2">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
 ${WEAROS_FEATURE_XML}
     <uses-permission android:name="android.permission.VIBRATE" />
