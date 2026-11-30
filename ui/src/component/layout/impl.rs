@@ -518,6 +518,22 @@ impl EuvAppShell {
         self
     }
 
+    /// Sets an explicit raster logo image rendered inside the topbar and drawer brand badge instead of a fallback text initial.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `ImageBuffer` - Raster brand logo image buffer (for example `euv_brand_logo_image()`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn brand_logo(mut self, logo: ImageBuffer) -> Self {
+        self.set_brand_logo(Some(logo));
+        self
+    }
+
     /// Binds an external reactive signal controlling and observing the Mobile overlay drawer open state.
     ///
     /// Entering Desktop (`>= 960px`) or Fullscreen automatically resets the signal to `false`.
@@ -666,11 +682,12 @@ impl EuvAppShell {
         });
     }
 
-    /// Mounts the unified Emperor-Armor Winged Golden Dragon brand emblem shared identically between the top navbar, desktop sidebar, and mobile drawer.
+    /// Mounts the unified brand emblem (`NodeKind::Image` when explicit `custom_logo` is provided, canonical Euv emblem, or a theme-synced initial badge) shared across top navbar, desktop sidebar, and mobile drawer.
     ///
     /// # Arguments
     ///
     /// - `&str` - Single-character brand initial text.
+    /// - `Option<&ImageBuffer>` - Optional explicit raster brand logo image override.
     /// - `ThemeTokens` - Active design tokens.
     /// - `Option<&str>` - Optional interactive accessibility label when mounted as a button emblem in the top navbar.
     ///
@@ -679,6 +696,7 @@ impl EuvAppShell {
     /// - `(NodeId, Option<NodeId>)` - Mounted brand logo badge root handle and optional fallback initial text node.
     fn mount_brand_logo(
         brand_initial: &str,
+        custom_logo: Option<&ImageBuffer>,
         tokens: ThemeTokens,
         interactive_a11y: Option<&str>,
     ) -> (NodeId, Option<NodeId>) {
@@ -690,7 +708,34 @@ impl EuvAppShell {
         let initial_owned: String = brand_initial.to_string();
         if let Some(a11y_lbl) = interactive_a11y {
             let lbl_owned: String = a11y_lbl.to_string();
-            if is_euv_mark {
+            if let Some(logo_buf) = custom_logo.cloned() {
+                let badge: NodeId = view! {
+                    row {
+                        style: {
+                            width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            flex_shrink: 0.0
+                            radius: badge_r
+                            background: p.get_background()
+                            border: (g.get_border_width(), p.get_border())
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            overflow: Overflow::Hidden
+                            cursor: CursorIcon::Pointer
+                        }
+                        role: A11yRole::Button
+                        a11y_label: lbl_owned
+                        image {
+                            source: logo_buf
+                            style: {
+                                width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                                height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            }
+                        }
+                    }
+                };
+                (badge, None)
+            } else if is_euv_mark {
                 let paint_emblem = move |bounds: Rect, dl: &mut DisplayList| {
                     Self::draw_euv_brand_emblem(bounds, dl);
                 };
@@ -754,6 +799,32 @@ impl EuvAppShell {
                 };
                 (badge, Some(txt_id))
             }
+        } else if let Some(logo_buf) = custom_logo.cloned() {
+            let badge: NodeId = view! {
+                row {
+                    style: {
+                        width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        flex_shrink: 0.0
+                        radius: badge_r
+                        background: p.get_background()
+                        border: (g.get_border_width(), p.get_border())
+                        justify: JustifyContent::Center
+                        align: AlignItems::Center
+                        overflow: Overflow::Hidden
+                    }
+                    role: A11yRole::Group
+                    a11y_label: SHELL_BRAND_A11Y_LABEL.to_string()
+                    image {
+                        source: logo_buf
+                        style: {
+                            width: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                            height: Length::Px(SHELL_BRAND_BADGE_SIZE)
+                        }
+                    }
+                }
+            };
+            (badge, None)
         } else if is_euv_mark {
             let paint_emblem = move |bounds: Rect, dl: &mut DisplayList| {
                 Self::draw_euv_brand_emblem(bounds, dl);
@@ -867,6 +938,7 @@ impl EuvAppShell {
             auto_hide_chrome_signal,
             brand_url,
             on_brand_click,
+            brand_logo,
             drawer_open,
             layout_mode,
             ..
@@ -885,6 +957,7 @@ impl EuvAppShell {
         let auto_hide_chrome_signal: Option<Signal<bool>> = *auto_hide_chrome_signal;
         let brand_url_opt: Option<String> = brand_url.clone();
         let on_brand_click_opt: Option<ShellBrandClickHandler> = on_brand_click.clone();
+        let brand_logo_ref: Option<&ImageBuffer> = brand_logo.as_ref();
         let drawer_open_opt: Option<Signal<bool>> = *drawer_open;
         let layout_mode_opt: Option<Signal<EuvShellLayoutMode>> = *layout_mode;
         let brand_owned: String = brand.clone();
@@ -1157,7 +1230,7 @@ impl EuvAppShell {
                 SHELL_MENU_LABEL
             };
             let (badge_id, txt_opt): (NodeId, Option<NodeId>) =
-                Self::mount_brand_logo(&brand_initial, init_tok, Some(badge_a11y));
+                Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok, Some(badge_a11y));
             if let Some(tid) = txt_opt {
                 initial_brand_badges.push((badge_id, tid));
             } else {
@@ -1166,14 +1239,14 @@ impl EuvAppShell {
             Some(badge_id)
         };
         let (desktop_brand_badge, desktop_badge_txt_opt): (NodeId, Option<NodeId>) =
-            Self::mount_brand_logo(&brand_initial, init_tok, None);
+            Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok, None);
         if let Some(tid) = desktop_badge_txt_opt {
             initial_brand_badges.push((desktop_brand_badge, tid));
         } else {
             euv_brand_badges.push(desktop_brand_badge);
         }
         let (drawer_brand_badge, drawer_badge_txt_opt): (NodeId, Option<NodeId>) =
-            Self::mount_brand_logo(&brand_initial, init_tok, None);
+            Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok, None);
         if let Some(tid) = drawer_badge_txt_opt {
             initial_brand_badges.push((drawer_brand_badge, tid));
         } else {
@@ -2437,9 +2510,9 @@ impl EuvAppShell {
                                 .set_height(Length::Px(body_h))
                                 .set_padding(Edges::new(
                                     rail_top_pad,
-                                    SPACE_MD,
+                                    SPACE_SM,
                                     SPACE_LG,
-                                    SPACE_MD + left_inset,
+                                    SPACE_SM + left_inset,
                                 ));
                             tree.mark_dirty(nav_rail, mask_all);
                         }
@@ -2647,7 +2720,7 @@ impl EuvAppShell {
                                 drawer_top_pad,
                                 SPACE_SM,
                                 SPACE_LG,
-                                SPACE_LG + left_inset,
+                                SPACE_SM + left_inset,
                             ));
                             tree.mark_dirty(drawer_scroll, mask_all);
                         }

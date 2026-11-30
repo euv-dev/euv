@@ -93,6 +93,11 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_brand_click: Option<ShellBrandClickHandler>,
+    /// Optional explicit raster brand logo image rendered inside the topbar and drawer brand emblem badge.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) brand_logo: Option<ImageBuffer>,
     /// Optional external reactive signal synchronizing the Mobile overlay drawer open state (`false` enforced on Desktop and Fullscreen).
     #[new(skip)]
     #[get(skip)]

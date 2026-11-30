@@ -45,6 +45,17 @@ pub struct DocsViewerState {
     /// Monotonic scroll tick signal pulsed whenever the active documentation viewport scrolls.
     #[get(type(copy))]
     pub(crate) scroll_tick: Signal<u64>,
+    /// Optional heading anchor slug queued to scroll into view after initial layout or deep-link navigation.
+    #[get(type(copy))]
+    pub(crate) pending_anchor_scroll: Signal<Option<String>>,
+    /// Registry mapping canonical routes to their mounted left-sidebar catalog row `NodeId` handles.
+    pub(crate) catalog_row_nodes: Rc<RefCell<HashMap<String, NodeId>>>,
+    /// Mounted left-sidebar catalog container handle for scrolling active items into view.
+    pub(crate) sidebar_root: Rc<Cell<NodeId>>,
+    /// Mounted router outlet container handle for hooking page scroll views and post-layout sync.
+    pub(crate) outlet_root: Rc<Cell<NodeId>>,
+    /// Deferred flag signaling that active sidebar scroll-into-view / anchor alignment must run once layout completes.
+    pub(crate) pending_post_layout_sync: Rc<Cell<bool>>,
     /// Cached recursive filesystem catalog tree computed once from `site`.
     pub(crate) catalog_tree: Rc<Vec<DocCatalogNode>>,
     /// Loaded `/api/page-artifacts` catalog records rendered on `home: true` pages.

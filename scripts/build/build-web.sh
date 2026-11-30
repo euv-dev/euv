@@ -173,24 +173,42 @@ python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${OUT_DIR}/favicon.png" 64 
 python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${OUT_DIR}/apple-touch-icon.png" 180 "${EUV_APP_ICON:-}"
 python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${OUT_DIR}/euv-studio-logo-64.png" 64 "${EUV_APP_ICON:-}"
 
-python3 - "${OUT_DIR}" "${ASSET_BASE}" <<'PY'
+python3 - "${OUT_DIR}" "${ASSET_BASE}" "${REPO_ROOT}" <<'PY'
+import base64
+import re
 from pathlib import Path
 import sys
 
 out_dir = Path(sys.argv[1])
 asset_base = sys.argv[2]
+repo_root = Path(sys.argv[3])
 wasm_file = "euv_example_bg.wasm"
 wasm_href = f"{asset_base}{wasm_file}"
 js_file = out_dir / "euv_example.js"
 canonical_logo_url = "https://devhub.vip/pages/docs/img/euv.png"
-favicon_href = f"{asset_base}favicon.png" if (out_dir / "favicon.png").is_file() else canonical_logo_url
-apple_touch_href = (
+brand_const_path = repo_root / "ui" / "src" / "brand" / "const.rs"
+logo_data_uri = ""
+if brand_const_path.is_file():
+    m = re.search(
+        r'EUV_BRAND_LOGO_DATA_URI:\s*&str\s*=\s*"([^"]+)"',
+        brand_const_path.read_text(encoding="utf-8"),
+    )
+    if m:
+        logo_data_uri = m.group(1)
+if not logo_data_uri and (out_dir / "euv-studio-logo-64.png").is_file():
+    raw_png = (out_dir / "euv-studio-logo-64.png").read_bytes()
+    logo_data_uri = "data:image/png;base64," + base64.b64encode(raw_png).decode("ascii")
+loader_logo_src = logo_data_uri or canonical_logo_url
+favicon_href = logo_data_uri or (
+    f"{asset_base}favicon.png" if (out_dir / "favicon.png").is_file() else canonical_logo_url
+)
+apple_touch_href = logo_data_uri or (
     f"{asset_base}apple-touch-icon.png"
     if (out_dir / "apple-touch-icon.png").is_file()
     else canonical_logo_url
 )
 favicon_tag = (
-    f'<link rel="icon" type="image/png" sizes="64x64" href="{favicon_href}"/>\n'
+    f'<link rel="icon" type="image/png" sizes="96x96" href="{favicon_href}"/>\n'
     f'<link rel="apple-touch-icon" sizes="180x180" href="{apple_touch_href}"/>'
 )
 
@@ -228,8 +246,9 @@ loader_css = (
     'background:radial-gradient(620px circle at 50% 42%,var(--euv-glow),transparent 68%),var(--euv-bg);color:var(--euv-fg);'
     'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;transition:opacity 220ms cubic-bezier(0.22,1,0.36,1);}'
     '.euv-wl-card{width:min(320px,86vw);display:flex;flex-direction:column;align-items:center;gap:14px;}'
-    '.euv-wl-mark{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;'
-    'background:var(--euv-surface);border:1px solid var(--euv-ring);box-shadow:0 8px 28px rgba(0,0,0,0.12);}'
+    '.euv-wl-mark{width:56px;height:56px;border-radius:16px;padding:6px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;'
+    'background:var(--euv-surface);border:1px solid var(--euv-ring);box-shadow:0 8px 28px rgba(0,0,0,0.12);overflow:hidden;}'
+    '.euv-wl-mark img{display:block;width:42px;height:42px;object-fit:contain;}'
     '.euv-wl-title{font-size:16px;font-weight:600;letter-spacing:-0.015em;text-align:center;line-height:1.3;margin:0;}'
     '.euv-wl-track{width:100%;height:4px;border-radius:999px;background:var(--euv-track);overflow:hidden;position:relative;}'
     '.euv-wl-bar{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#6366f1 0%,#38bdf8 55%,#22d3ee 100%);'
@@ -249,14 +268,8 @@ loader_html = (
     '<div id="euv-wasm-loader" role="status" aria-live="polite" aria-label="Loading WebAssembly">'
     '<div class="euv-wl-card">'
     '<div class="euv-wl-mark" aria-hidden="true">'
-    '<svg width="26" height="26" viewBox="0 0 24 24" fill="none">'
-    '<defs><linearGradient id="euv-g" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">'
-    '<stop stop-color="#6366f1"/><stop offset="0.55" stop-color="#38bdf8"/><stop offset="1" stop-color="#22d3ee"/>'
-    '</linearGradient></defs>'
-    '<path d="M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4L12 2.5Z" stroke="url(#euv-g)" stroke-width="1.8" stroke-linejoin="round"/>'
-    '<path d="M12 6.8L16.8 9.6V15.2L12 18L7.2 15.2V9.6L12 6.8Z" fill="url(#euv-g)" fill-opacity="0.22" stroke="url(#euv-g)" stroke-width="1.4" stroke-linejoin="round"/>'
-    '<circle cx="12" cy="12.4" r="2.1" fill="url(#euv-g)"/>'
-    '</svg></div>'
+    f'<img src="{loader_logo_src}" width="42" height="42" alt="" decoding="sync"/>'
+    '</div>'
     '<div class="euv-wl-title">Euv Studio</div>'
     '<div class="euv-wl-track"><div class="euv-wl-bar" id="euv-wasm-bar"></div></div>'
     '<div class="euv-wl-meta"><span id="euv-wasm-status">Downloading WebAssembly…</span><span id="euv-wasm-pct">0%</span></div>'

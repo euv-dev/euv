@@ -1145,7 +1145,7 @@ fn mount_docs_footer_with_recorder(
     let asset_base: String = asset_base_for_locale_prefix(site.get_locale_prefix().as_str());
     let segments: Vec<(String, String, bool, String, String)> = build_docs_footer_segments(site);
     let mut row_children: Vec<NodeId> = Vec::with_capacity(segments.len().saturating_mul(2));
-    for (idx, (label, target_url, is_icp, icon_url, alt_txt)) in segments.into_iter().enumerate() {
+    for (idx, (label, target_url, _, icon_url, alt_txt)) in segments.into_iter().enumerate() {
         if idx > 0 {
             row_children.push(view! {
                 text {
@@ -1195,11 +1195,7 @@ fn mount_docs_footer_with_recorder(
                 open_browser_url(&click_url, true);
             }
         };
-        let text_color: Color = if is_icp {
-            p.get_primary()
-        } else {
-            p.get_muted_foreground()
-        };
+        let text_color: Color = p.get_muted_foreground();
         row_children.push(view! {
             row {
                 style: {
@@ -1217,6 +1213,7 @@ fn mount_docs_footer_with_recorder(
                 text {
                     style: {
                         font_size: 12.0
+                        font_weight: FontWeight::Normal
                         color: text_color
                         text_align: TextAlign::Center
                         selectable: true
@@ -1439,6 +1436,8 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         stat_grid_builder = stat_grid_builder.card(card);
     }
     let stat_grid: NodeId = stat_grid_builder.mount();
+    let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
+    let g: ThemeGeometry = tokens.get_geometry();
     view! {
         column {
             style: {
@@ -1446,9 +1445,63 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 gap: SPACE_LG
             }
             EuvCard {
-                title: hero_title
-                subtitle: hero_sub
+                title: String::new()
                 tokens: tokens
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        align: AlignItems::Center
+                        gap: SPACE_MD
+                    }
+                    row {
+                        style: {
+                            width: Length::Px(44.0)
+                            height: Length::Px(44.0)
+                            flex_shrink: 0.0
+                            radius: g.get_radius_md()
+                            background: p.get_background()
+                            border: (g.get_border_width(), p.get_border())
+                            justify: JustifyContent::Center
+                            align: AlignItems::Center
+                            overflow: Overflow::Hidden
+                        }
+                        image {
+                            source: hero_brand_logo
+                            style: {
+                                width: Length::Px(40.0)
+                                height: Length::Px(40.0)
+                            }
+                        }
+                    }
+                    column {
+                        style: {
+                            flex_grow: 1.0
+                            flex_shrink: 1.0
+                            min_width: Length::Px(0.0)
+                            gap: SPACE_XS
+                        }
+                        text {
+                            style: {
+                                width: Length::Percent(100.0)
+                                font_size: 20.0
+                                font_weight: FontWeight::SemiBold
+                                color: p.get_foreground()
+                            }
+                            { hero_title }
+                        }
+                        if !hero_sub.trim().is_empty() {
+                            text {
+                                style: {
+                                    width: Length::Percent(100.0)
+                                    font_size: 13.5
+                                    font_weight: FontWeight::Normal
+                                    color: p.get_muted_foreground()
+                                }
+                                { hero_sub }
+                            }
+                        }
+                    }
+                }
                 if !page.get_actions().is_empty() {
                     { action_bar }
                 }
@@ -1593,6 +1646,255 @@ fn scroll_doc_to_heading(tree: &mut SceneTree, body_root: NodeId, target_title: 
     tree.mark_dirty(scroll_id, DIRTY_PAINT);
 }
 
+/// Ensures `target_id` sits comfortably inside the visible viewport of `scroll_id`, scrolling only when outside the inset band.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable scene graph with computed layout bounds.
+/// - `NodeId` - Enclosing `NodeKind::ScrollView` handle.
+/// - `NodeId` - Descendant item handle to bring into view.
+/// - `f32` - Minimum vertical breathing margin in logical pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when layout bounds were valid and visibility was verified or adjusted.
+fn scroll_node_into_scroll_view(
+    tree: &mut SceneTree,
+    scroll_id: NodeId,
+    target_id: NodeId,
+    margin: f32,
+) -> bool {
+    if !tree.is_node_visible(scroll_id) || !tree.is_node_visible(target_id) {
+        return false;
+    }
+    let Some(scroll_rect) = tree.node_screen_bounds(scroll_id) else {
+        return false;
+    };
+    let Some(target_rect) = tree.node_screen_bounds(target_id) else {
+        return false;
+    };
+    let view_h: f32 = scroll_rect.get_height();
+    let item_h: f32 = target_rect.get_height();
+    if view_h < 2.0 || item_h < 1.0 {
+        return false;
+    }
+    let (cur_off, content_h): (Point, f32) = match tree.get_node(scroll_id) {
+        Some(n) => (
+            n.get_layout_box().get_scroll_offset(),
+            n.get_layout_box().get_content_size().get_height(),
+        ),
+        None => return false,
+    };
+    let max_scroll: f32 = (content_h - view_h).max(0.0);
+    if max_scroll <= 0.5 {
+        return true;
+    }
+    let eff_margin: f32 = margin.min((view_h - item_h).max(0.0) * 0.4);
+    let safe_top: f32 = scroll_rect.get_y() + eff_margin;
+    let safe_bottom: f32 = scroll_rect.get_y() + view_h - eff_margin;
+    let item_top: f32 = target_rect.get_y();
+    let item_bottom: f32 = item_top + item_h;
+    if item_top >= safe_top && item_bottom <= safe_bottom {
+        return true;
+    }
+    let rel_top: f32 = cur_off.get_y() + (item_top - scroll_rect.get_y());
+    let centered: f32 = (rel_top - (view_h - item_h) * 0.5).clamp(0.0, max_scroll);
+    if (centered - cur_off.get_y()).abs() > 0.5 {
+        tree.set_scroll_offset(scroll_id, Point::new(cur_off.get_x(), centered));
+        tree.mark_dirty(scroll_id, DIRTY_PAINT);
+    }
+    true
+}
+
+/// Computes the currently active TOC heading slug matching the live scroll position of `body_root` inside `scroll_id`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Laid-out scene graph.
+/// - `NodeId` - Mounted document Markdown body root handle.
+/// - `NodeId` - Enclosing page `NodeKind::ScrollView` handle.
+/// - `&[DocTocItem]` - Ordered page table-of-contents heading descriptors.
+///
+/// # Returns
+///
+/// - `Option<String>` - Active heading slug closest to the reading viewport top.
+fn compute_active_toc_slug_for_scroll(
+    tree: &SceneTree,
+    body_root: NodeId,
+    scroll_id: NodeId,
+    toc_items: &[DocTocItem],
+) -> Option<String> {
+    if toc_items.is_empty() {
+        return None;
+    }
+    let scroll_rect: Rect = tree.node_screen_bounds(scroll_id)?;
+    if scroll_rect.get_height() < 2.0 {
+        return toc_items
+            .first()
+            .map(|it: &DocTocItem| it.get_slug().clone());
+    }
+    let (cur_y, content_h): (f32, f32) = tree
+        .get_node(scroll_id)
+        .map(|n: &SceneNode| {
+            (
+                n.get_layout_box().get_scroll_offset().get_y().max(0.0),
+                n.get_layout_box().get_content_size().get_height(),
+            )
+        })
+        .unwrap_or((0.0, 0.0));
+    let max_scroll: f32 = (content_h - scroll_rect.get_height()).max(0.0);
+    if max_scroll > 8.0 && cur_y >= max_scroll - 12.0 {
+        return toc_items
+            .last()
+            .map(|it: &DocTocItem| it.get_slug().clone());
+    }
+    let mut rendered_headings: Vec<(String, f32)> = Vec::new();
+    let mut stack: Vec<NodeId> = vec![body_root];
+    while let Some(nid) = stack.pop() {
+        let Some(node) = tree.get_node(nid) else {
+            continue;
+        };
+        if node.style_ref().get_layout().get_display() == Display::None {
+            continue;
+        }
+        if let NodeKind::Text(txt) = node.get_kind()
+            && node.style_ref().get_text().get_font_size() >= 15.0
+            && let Some(bounds) = tree.node_screen_bounds(nid)
+            && bounds.get_height() > 1.0
+        {
+            rendered_headings.push((txt.trim().to_ascii_lowercase(), bounds.get_y()));
+        }
+        let children: Vec<NodeId> = tree.children_vec(nid);
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    let threshold_y: f32 = scroll_rect.get_y() + 84.0;
+    let mut search_from: usize = 0;
+    let mut active: Option<String> = None;
+    for item in toc_items.iter() {
+        let needle: String = item.get_title().trim().to_ascii_lowercase();
+        let mut matched_y: Option<f32> = None;
+        for (idx, (txt, y)) in rendered_headings.iter().enumerate().skip(search_from) {
+            if txt == &needle {
+                matched_y = Some(*y);
+                search_from = idx + 1;
+                break;
+            }
+        }
+        if let Some(hy) = matched_y
+            && hy <= threshold_y
+        {
+            active = Some(item.get_slug().clone());
+        }
+    }
+    active.or_else(|| {
+        toc_items
+            .first()
+            .map(|it: &DocTocItem| it.get_slug().clone())
+    })
+}
+
+/// Attaches a non-destructive scroll observer to every child `NodeKind::ScrollView` inside `outlet_host` so page scrolling pulses `scroll_tick`.
+///
+/// # Arguments
+///
+/// - `&SceneHandle` - Shared scene handle.
+/// - `NodeId` - Mounted `EuvRouterOutlet` root container handle.
+/// - `&Rc<RefCell<Vec<NodeId>>>` - Registry of already-hooked page scroll view handles.
+/// - `Signal<u64>` - Monotonic scroll tick signal pulsed on every page scroll event.
+fn hook_outlet_page_scrolls(
+    scene: &SceneHandle,
+    outlet_host: NodeId,
+    hooked: &Rc<RefCell<Vec<NodeId>>>,
+    scroll_tick: Signal<u64>,
+) {
+    if outlet_host == NodeId::default() {
+        return;
+    }
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            let kids: Vec<NodeId> = tree.children_vec(outlet_host);
+            for kid in kids.into_iter() {
+                let already: bool = hooked
+                    .try_borrow()
+                    .ok()
+                    .map(|list: Ref<'_, Vec<NodeId>>| list.contains(&kid))
+                    .unwrap_or(false);
+                if already {
+                    continue;
+                }
+                let is_scroll: bool = tree
+                    .get_node(kid)
+                    .map(|n: &SceneNode| matches!(n.get_kind(), NodeKind::ScrollView))
+                    .unwrap_or(false);
+                if !is_scroll {
+                    continue;
+                }
+                if let Some(wn) = tree.get_node_mut(kid) {
+                    let prev_handler: Option<UiEventHandler> = wn
+                        .get_handlers()
+                        .handler_for(&UiEventKind::Scroll(Point::default()));
+                    let wrapped: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+                        if let Some(prev) = prev_handler.as_ref()
+                            && let Ok(mut f) = prev.try_borrow_mut()
+                        {
+                            f(ev);
+                        }
+                        let _: bool = scroll_tick.update(|v: &mut u64| *v = v.wrapping_add(1));
+                    }));
+                    wn.get_mut_handlers().set_on_scroll(Some(wrapped));
+                    if let Ok(mut list) = hooked.try_borrow_mut() {
+                        list.push(kid);
+                    }
+                }
+            }
+        },
+        (),
+    );
+}
+
+/// Aligns the left-sidebar active catalog row into viewport bounds and refreshes sticky TOC / ScrollSpy after layout completes.
+///
+/// # Arguments
+///
+/// - `&DocsViewerState` - Shared documentation viewer state.
+/// - `&SceneHandle` - Laid-out scene graph handle.
+pub(crate) fn sync_docs_post_layout_positions(state: &DocsViewerState, scene: &SceneHandle) {
+    let cur_route: String = state.get_active_route().get_untracked();
+    let target_row_opt: Option<NodeId> = state.get_catalog_row_nodes().try_borrow().ok().and_then(
+        |map: Ref<'_, HashMap<String, NodeId>>| {
+            if let Some(&nid) = map.get(&cur_route) {
+                return Some(nid);
+            }
+            let mut prefix: &str = cur_route.as_str();
+            while let Some((head, _)) = prefix.rsplit_once('/') {
+                if head.is_empty() {
+                    break;
+                }
+                if let Some(&nid) = map.get(head) {
+                    return Some(nid);
+                }
+                prefix = head;
+            }
+            None
+        },
+    );
+    if let Some(row_id) = target_row_opt {
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                if let Some(scroll_id) = find_enclosing_scroll_view(tree, row_id) {
+                    let _: bool = scroll_node_into_scroll_view(tree, scroll_id, row_id, 24.0);
+                }
+            },
+            (),
+        );
+    }
+    let _: bool = state
+        .get_scroll_tick()
+        .update(|v: &mut u64| *v = v.wrapping_add(1));
+}
+
 /// Recursively mounts one nested tree-structured TOC branch with vertical guide hairlines, collapsible sub-branches, and active heading accent.
 ///
 /// # Arguments
@@ -1601,6 +1903,7 @@ fn scroll_doc_to_heading(tree: &mut SceneTree, body_root: NodeId, target_title: 
 /// - `usize` - Zero-based nesting depth inside the TOC tree.
 /// - `Signal<String>` - Active heading anchor slug signal.
 /// - `DocTocPickCallback` - Callback invoked with `(slug, title)` when a heading entry is clicked.
+/// - `Option<&Rc<RefCell<HashMap<String, NodeId>>>>` - Optional registry recording `(slug -> row_id)` for auto-scrolling the active TOC entry into view.
 /// - `ThemeTokens` - Base design tokens.
 ///
 /// # Returns
@@ -1611,6 +1914,7 @@ fn mount_docs_toc_tree_branch(
     depth: usize,
     active_slug: Signal<String>,
     on_pick: DocTocPickCallback,
+    row_registry: Option<&Rc<RefCell<HashMap<String, NodeId>>>>,
     tokens: ThemeTokens,
 ) -> NodeId {
     let has_children: bool = !node.get_children().is_empty();
@@ -1675,7 +1979,7 @@ fn mount_docs_toc_tree_branch(
             .min_width(Length::Px(0.0))
             .font_size(if depth == 0 { 12.5 } else { 12.0 })
             .font_weight(if is_active {
-                FontWeight::SemiBold
+                FontWeight::Medium
             } else {
                 FontWeight::Normal
             })
@@ -1708,12 +2012,20 @@ fn mount_docs_toc_tree_branch(
             expanded_sig.get_untracked(),
         );
     };
+    let mut row_node: NodeId = NodeId::default();
     let mut chev_canvas: NodeId = NodeId::default();
     let child_nodes: Vec<NodeId> = node
         .get_children()
         .iter()
         .map(|child: &DocTocTreeNode| {
-            mount_docs_toc_tree_branch(child, depth + 1, active_slug, Rc::clone(&on_pick), tokens)
+            mount_docs_toc_tree_branch(
+                child,
+                depth + 1,
+                active_slug,
+                Rc::clone(&on_pick),
+                row_registry,
+                tokens,
+            )
         })
         .collect();
     let child_wrap_style = move || -> Style {
@@ -1744,6 +2056,7 @@ fn mount_docs_toc_tree_branch(
                 gap: 1.0
             }
             row {
+                node_ref: row_node
                 bind_style: row_style
                 role: A11yRole::Link
                 a11y_label: title_owned.clone()
@@ -1799,6 +2112,11 @@ fn mount_docs_toc_tree_branch(
             }
         }
     };
+    if let Some(reg) = row_registry
+        && let Ok(mut map) = reg.try_borrow_mut()
+    {
+        let _: Option<NodeId> = map.insert(slug_owned, row_node);
+    }
     if has_children {
         let ctx: Context = current_context();
         let sc: SceneHandle = ctx.get_scene().clone();
@@ -1832,6 +2150,7 @@ fn mount_docs_toc_tree_branch(
 /// - `&str` - Localized TOC heading title.
 /// - `Signal<String>` - Reactive active heading slug signal.
 /// - `DocTocPickCallback` - Callback invoked with `(slug, title)` when a heading is clicked.
+/// - `Option<&Rc<RefCell<HashMap<String, NodeId>>>>` - Optional registry recording `(slug -> row_id)` for auto-scrolling the active TOC entry into view.
 /// - `ThemeTokens` - Base design tokens.
 /// - `bool` - When `true`, renders with an interactive collapsed-by-default disclosure toggle for narrow screens.
 ///
@@ -1843,6 +2162,7 @@ fn mount_docs_tree_toc(
     title: &str,
     active_slug: Signal<String>,
     on_pick: DocTocPickCallback,
+    row_registry: Option<&Rc<RefCell<HashMap<String, NodeId>>>>,
     tokens: ThemeTokens,
     collapsible_card: bool,
 ) -> NodeId {
@@ -1850,7 +2170,14 @@ fn mount_docs_tree_toc(
     let branches: Vec<NodeId> = roots
         .iter()
         .map(|node: &DocTocTreeNode| {
-            mount_docs_toc_tree_branch(node, 0, active_slug, Rc::clone(&on_pick), tokens)
+            mount_docs_toc_tree_branch(
+                node,
+                0,
+                active_slug,
+                Rc::clone(&on_pick),
+                row_registry,
+                tokens,
+            )
         })
         .collect();
     let title_owned: String = title.to_string();
@@ -1877,7 +2204,7 @@ fn mount_docs_tree_toc(
             .flex_shrink(1.0)
             .min_width(Length::Px(0.0))
             .font_size(12.0)
-            .font_weight(FontWeight::SemiBold)
+            .font_weight(FontWeight::Medium)
             .color(lp.get_foreground())
             .overflow(Overflow::Hidden)
             .text_overflow(TextOverflow::Ellipsis)
@@ -2246,7 +2573,20 @@ fn mount_unlocked_doc_article(
     let ctx: Context = current_context();
     let toc_slug_sig: Signal<String> = state.get_active_toc_slug();
     let scroll_tick_sig: Signal<u64> = state.get_scroll_tick();
+    let active_route_sig: Signal<String> = state.get_active_route();
+    let pending_anchor_sig: Signal<Option<String>> = state.get_pending_anchor_scroll();
     let toc_title: &str = state.get_site().resolved_toc_label();
+    let toc_items_owned: Vec<DocTocItem> = page.get_toc().to_vec();
+    let page_route_owned: String = page.get_route().clone();
+    let cur_slug: String = toc_slug_sig.get_untracked();
+    let cur_matches_page: bool = !cur_slug.is_empty()
+        && toc_items_owned
+            .iter()
+            .any(|it: &DocTocItem| it.get_slug() == &cur_slug);
+    if !cur_matches_page && let Some(first_it) = toc_items_owned.first() {
+        let _: bool = toc_slug_sig.set_if_changed(first_it.get_slug().clone());
+    }
+    let toc_row_nodes: Rc<RefCell<HashMap<String, NodeId>>> = Rc::new(RefCell::new(HashMap::new()));
     let scene_jump: SceneHandle = ctx.get_scene().clone();
     let on_toc_pick: DocTocPickCallback = Rc::new(move |slug: &str, title_txt: &str| {
         let _: bool = toc_slug_sig.set_if_changed(slug.to_string());
@@ -2263,6 +2603,7 @@ fn mount_unlocked_doc_article(
         toc_title,
         toc_slug_sig,
         Rc::clone(&on_toc_pick),
+        Some(&toc_row_nodes),
         tokens,
         false,
     );
@@ -2271,13 +2612,21 @@ fn mount_unlocked_doc_article(
         toc_title,
         toc_slug_sig,
         on_toc_pick,
+        None,
         tokens,
         true,
     );
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_vp: Size = vp_sig.get_untracked();
+    let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_wide: bool = init_vp.get_width() >= DOCS_WIDE_TOC_BREAKPOINT;
-    let init_toc_max_h: f32 = (init_vp.get_height() - 104.0).max(240.0);
+    let init_toc_max_h: f32 = (init_vp.get_height()
+        - SHELL_DESKTOP_HEADER_HEIGHT
+        - init_safe.get_top().max(0.0)
+        - init_safe.get_bottom().max(0.0)
+        - 32.0)
+        .max(200.0);
     let mut wide_row_node: NodeId = NodeId::default();
     let mut inline_toc_host: NodeId = NodeId::default();
     let mut right_toc_host: NodeId = NodeId::default();
@@ -2327,11 +2676,20 @@ fn mount_unlocked_doc_article(
     };
     let scene_toc: SceneHandle = ctx.get_scene().clone();
     let scene_sticky: SceneHandle = ctx.get_scene().clone();
+    let route_for_entry: String = page_route_owned.clone();
+    let toc_items_for_entry: Vec<DocTocItem> = toc_items_owned.clone();
+    let row_nodes_for_spy: Rc<RefCell<HashMap<String, NodeId>>> = Rc::clone(&toc_row_nodes);
     let (toc_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let vp: Size = vp_sig.get();
+            let safe: SafeAreaInsets = safe_sig.get();
             let is_wide: bool = vp.get_width() >= DOCS_WIDE_TOC_BREAKPOINT;
-            let max_h: f32 = (vp.get_height() - 104.0).max(240.0);
+            let max_h: f32 = (vp.get_height()
+                - SHELL_DESKTOP_HEADER_HEIGHT
+                - safe.get_top().max(0.0)
+                - safe.get_bottom().max(0.0)
+                - 32.0)
+                .max(200.0);
             scene_toc.with_write(
                 |tree: &mut SceneTree| {
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -2369,44 +2727,119 @@ fn mount_unlocked_doc_article(
             );
         });
         Effect::new(move || {
+            let cur_r: String = active_route_sig.get();
+            if cur_r != route_for_entry {
+                return;
+            }
+            let cur_s: String = toc_slug_sig.get_untracked();
+            let valid: bool = !cur_s.is_empty()
+                && toc_items_for_entry
+                    .iter()
+                    .any(|it: &DocTocItem| it.get_slug() == &cur_s);
+            if !valid && let Some(first_it) = toc_items_for_entry.first() {
+                let _: bool = toc_slug_sig.set_if_changed(first_it.get_slug().clone());
+            }
+        });
+        Effect::new(move || {
             let _: u64 = scroll_tick_sig.get();
+            let _: Size = vp_sig.get();
+            let cur_r: String = active_route_sig.get();
+            let pending_anchor: Option<String> = pending_anchor_sig.get();
+            if cur_r != page_route_owned {
+                return;
+            }
+            let mut next_slug: Option<String> = None;
+            let mut consumed_anchor: bool = false;
             scene_sticky.with_write(
                 |tree: &mut SceneTree| {
                     let Some(scroll_id) = find_enclosing_scroll_view(tree, layout_root) else {
                         return;
                     };
+                    let Some(scroll_rect) = tree.node_screen_bounds(scroll_id) else {
+                        return;
+                    };
+                    if scroll_rect.get_height() < 2.0 {
+                        return;
+                    }
+                    if let Some(anchor_slug) = pending_anchor.as_deref()
+                        && let Some(matched) = toc_items_owned
+                            .iter()
+                            .find(|it: &&DocTocItem| it.get_slug() == anchor_slug)
+                    {
+                        scroll_doc_to_heading(tree, body_node, matched.get_title());
+                        next_slug = Some(matched.get_slug().clone());
+                        consumed_anchor = true;
+                    }
                     let is_wide: bool =
                         tree.get_node(right_toc_host).is_some_and(|n: &SceneNode| {
                             n.style_ref().get_layout().get_display() != Display::None
                         });
-                    if !is_wide {
-                        return;
+                    if is_wide {
+                        let avail_h: f32 = (scroll_rect.get_height() - 32.0).max(200.0);
+                        if let Some(sn) = tree.get_node_mut(right_toc_scroll) {
+                            let cur_max: Length = sn.style_ref().get_layout().get_max_height();
+                            let needs_max_update: bool = match cur_max {
+                                Length::Px(px) => (px - avail_h).abs() > 1.0,
+                                _ => true,
+                            };
+                            if needs_max_update {
+                                sn.get_mut_style()
+                                    .get_mut_layout()
+                                    .set_max_height(Length::Px(avail_h));
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(right_toc_scroll, dirty_l | DIRTY_PAINT);
+                            }
+                        }
+                        if let Some(wide_rect) = tree.node_screen_bounds(wide_row_node) {
+                            let toc_h: f32 = tree
+                                .get_node(right_toc_host)
+                                .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
+                                .unwrap_or(0.0)
+                                .min(avail_h);
+                            let pin_screen_y: f32 = scroll_rect.get_y() + 16.0;
+                            let max_sticky: f32 = (wide_rect.get_height() - toc_h).max(0.0);
+                            let sticky_y: f32 =
+                                (pin_screen_y - wide_rect.get_y()).clamp(0.0, max_sticky);
+                            if let Some(n) = tree.get_node_mut(right_toc_host) {
+                                let cur_ty: f32 =
+                                    n.style_ref().get_paint().get_transform().get_translate_y();
+                                if (cur_ty - sticky_y).abs() > 0.25 {
+                                    n.get_mut_style().get_mut_paint().set_transform(
+                                        Transform2D::new(0.0, sticky_y, 1.0, 1.0, 0.0),
+                                    );
+                                    tree.mark_dirty(right_toc_host, DIRTY_PAINT);
+                                }
+                            }
+                        }
                     }
-                    let scroll_y: f32 = tree
-                        .get_node(scroll_id)
-                        .map(|n: &SceneNode| {
-                            n.get_layout_box().get_scroll_offset().get_y().max(0.0)
-                        })
-                        .unwrap_or(0.0);
-                    let row_h: f32 = tree
-                        .get_node(wide_row_node)
-                        .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
-                        .unwrap_or(0.0);
-                    let toc_h: f32 = tree
-                        .get_node(right_toc_host)
-                        .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
-                        .unwrap_or(0.0);
-                    let max_sticky: f32 = (row_h - toc_h).max(0.0);
-                    let sticky_y: f32 = scroll_y.clamp(0.0, max_sticky);
-                    if let Some(n) = tree.get_node_mut(right_toc_host) {
-                        n.get_mut_style()
-                            .get_mut_paint()
-                            .set_transform(Transform2D::new(0.0, sticky_y, 1.0, 1.0, 0.0));
-                        tree.mark_dirty(right_toc_host, DIRTY_PAINT);
+                    if next_slug.is_none() {
+                        next_slug = compute_active_toc_slug_for_scroll(
+                            tree,
+                            body_node,
+                            scroll_id,
+                            &toc_items_owned,
+                        );
+                    }
+                    let target_slug: String = next_slug
+                        .clone()
+                        .unwrap_or_else(|| toc_slug_sig.get_untracked());
+                    if is_wide
+                        && !target_slug.is_empty()
+                        && let Ok(map) = row_nodes_for_spy.try_borrow()
+                        && let Some(&toc_row_id) = map.get(&target_slug)
+                    {
+                        let _: bool =
+                            scroll_node_into_scroll_view(tree, right_toc_scroll, toc_row_id, 20.0);
                     }
                 },
                 (),
             );
+            if consumed_anchor {
+                let _: bool = pending_anchor_sig.set_if_changed(None);
+            }
+            if let Some(slug) = next_slug {
+                let _: bool = toc_slug_sig.set_if_changed(slug);
+            }
         })
     });
     ctx.get_scene().with_write(
@@ -2681,6 +3114,7 @@ fn docs_dropdown_anchor_rect(
 /// - `usize` - Zero-based directory nesting depth.
 /// - `bool` - Whether small-site default top-level expansion is enabled.
 /// - `Signal<String>` - Active canonical route signal.
+/// - `&Rc<RefCell<HashMap<String, NodeId>>>` - Registry recording `(route -> row_node_id)` for scrolling the active item into view.
 /// - `ThemeTokens` - Base design tokens.
 ///
 /// # Returns
@@ -2691,6 +3125,7 @@ fn mount_docs_catalog_branch(
     depth: usize,
     expand_top_default: bool,
     active_route: Signal<String>,
+    row_registry: &Rc<RefCell<HashMap<String, NodeId>>>,
     tokens: ThemeTokens,
 ) -> NodeId {
     let is_dir: bool = node.get_is_dir();
@@ -2765,8 +3200,8 @@ fn mount_docs_catalog_branch(
             .flex_shrink(1.0)
             .min_width(Length::Px(0.0))
             .font_size(if is_dir && depth == 0 { 13.0 } else { 12.5 })
-            .font_weight(if is_active || (is_dir && depth == 0) {
-                FontWeight::SemiBold
+            .font_weight(if is_active {
+                FontWeight::Medium
             } else {
                 FontWeight::Normal
             })
@@ -2851,6 +3286,7 @@ fn mount_docs_catalog_branch(
             .background(lp.get_warning())
     };
     let children_data: Vec<DocCatalogNode> = node.get_children().clone();
+    let reg_for_children: Rc<RefCell<HashMap<String, NodeId>>> = Rc::clone(row_registry);
     let build_children_lazy = move || -> Vec<NodeId> {
         if !expanded_sig.get() {
             return Vec::new();
@@ -2864,6 +3300,7 @@ fn mount_docs_catalog_branch(
                     depth + 1,
                     expand_top_default,
                     active_route,
+                    &reg_for_children,
                     live_tok,
                 )
             })
@@ -2890,6 +3327,7 @@ fn mount_docs_catalog_branch(
             .flex_shrink(0.0)
             .background(lp.get_border())
     };
+    let mut row_node: NodeId = NodeId::default();
     let mut chev_canvas: NodeId = NodeId::default();
     let branch_node: NodeId = view! {
         column {
@@ -2898,6 +3336,7 @@ fn mount_docs_catalog_branch(
                 gap: 2.0
             }
             row {
+                node_ref: row_node
                 bind_style: row_style
                 role: if is_dir { A11yRole::Button } else { A11yRole::Link }
                 a11y_label: title_owned.clone()
@@ -2955,6 +3394,11 @@ fn mount_docs_catalog_branch(
             }
         }
     };
+    if let Some(route_key) = node.try_get_route().as_deref()
+        && let Ok(mut map) = row_registry.try_borrow_mut()
+    {
+        let _: Option<NodeId> = map.insert(route_key.to_string(), row_node);
+    }
     if is_dir && has_children {
         let ctx: Context = current_context();
         let sc: SceneHandle = ctx.get_scene().clone();
@@ -2999,25 +3443,39 @@ fn mount_docs_catalog_branch(
 /// - `NodeId` - Mounted recursive directory catalog tree container.
 fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
     let active_route: Signal<String> = state.get_active_route();
+    let row_registry: &Rc<RefCell<HashMap<String, NodeId>>> = state.get_catalog_row_nodes();
+    if let Ok(mut map) = row_registry.try_borrow_mut() {
+        map.clear();
+    }
     let total_pages: usize = state.get_site().get_pages().len();
     let expand_top_default: bool = total_pages <= 24;
     let nodes: Vec<NodeId> = state
         .get_catalog_tree()
         .iter()
         .map(|entry: &DocCatalogNode| {
-            mount_docs_catalog_branch(entry, 0, expand_top_default, active_route, tokens)
+            mount_docs_catalog_branch(
+                entry,
+                0,
+                expand_top_default,
+                active_route,
+                row_registry,
+                tokens,
+            )
         })
         .collect();
-    view! {
+    let root: NodeId = view! {
         column {
             style: {
                 width: Length::Percent(100.0)
+                padding: Edges::new(0.0, 0.0, SPACE_LG, 0.0)
                 gap: 2.0
             }
             role: A11yRole::Navigation
             ..nodes
         }
-    }
+    };
+    state.get_sidebar_root().set(root);
+    root
 }
 
 /// Mounts the viewport-clamped floating Locale Dropdown portal anchored beneath the topbar Globe icon button.
@@ -4160,6 +4618,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     )
     .route(active_route)
     .drawer_open(catalog_open)
+    .brand_logo(euv_brand_logo_image())
+    .auto_hide_chrome_on_scroll(true)
     .on_brand_click(on_brand_home)
     .top_bar_actions(top_actions)
     .mobile_header_actions(mobile_actions)
@@ -4170,11 +4630,34 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     if let Some(bnav) = bottom_nav_opt {
         shell = shell.bottom_nav(bnav);
     }
+    state.get_outlet_root().set(outlet_node);
     let scroll_tick_sig: Signal<u64> = state.get_scroll_tick();
-    rctx.on_scroll(outlet_node, move |_: &UiEvent| {
-        let _: bool = scroll_tick_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
-    });
     let shell_node: NodeId = shell.mount();
+    let hooked_page_scrolls: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let hook_scene: SceneHandle = rctx.get_scene().clone();
+    let sync_state: DocsViewerState = state.clone();
+    let sync_scene: SceneHandle = rctx.get_scene().clone();
+    hook_outlet_page_scrolls(
+        &hook_scene,
+        outlet_node,
+        &hooked_page_scrolls,
+        scroll_tick_sig,
+    );
+    let (scroll_hook_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let _: String = active_route.get();
+            let _: bool = catalog_open.get();
+            hook_outlet_page_scrolls(
+                &hook_scene,
+                outlet_node,
+                &hooked_page_scrolls,
+                scroll_tick_sig,
+            );
+            sync_state.get_pending_post_layout_sync().set(true);
+            sync_docs_post_layout_positions(&sync_state, &sync_scene);
+            notify_frame_needed();
+        })
+    });
     let locale_portal_opt: Option<NodeId> = if has_multi_locales {
         Some(mount_docs_locale_dropdown_portal(
             state,
@@ -4189,6 +4672,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     rctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(shell_node, bnav_scope);
+            tree.attach_scope(shell_node, scroll_hook_scope);
         },
         (),
     );
@@ -4344,8 +4828,8 @@ fn resolve_docs_candidate_path(site: &DocSite, raw_path: &str) -> Option<String>
     } else {
         format!("/{}", normalized_segments.join("/"))
     };
-    if let Some(found) = site.find_by_route(&candidate) {
-        return Some(found.get_route().clone());
+    if let Some(found) = site.resolve_readable_route(&candidate) {
+        return Some(found);
     }
     if let Some(first_seg) = normalized_segments.first() {
         let active_locale: &str = site.get_locale_prefix().trim_matches('/');
@@ -4372,8 +4856,8 @@ fn resolve_docs_candidate_path(site: &DocSite, raw_path: &str) -> Option<String>
             } else {
                 format!("/{}", rest.join("/"))
             };
-            if let Some(found) = site.find_by_route(&stripped) {
-                return Some(found.get_route().clone());
+            if let Some(found) = site.resolve_readable_route(&stripped) {
+                return Some(found);
             }
         }
     }
@@ -4472,10 +4956,56 @@ pub fn apply_docs_history_navigation(
     let _: bool = state
         .get_active_route()
         .set_if_changed(target_route.clone());
-    let _: bool = state
-        .get_active_toc_slug()
-        .set_if_changed(anchor.unwrap_or_default());
+    let resolved_slug: String = anchor.clone().unwrap_or_else(|| {
+        state
+            .get_site()
+            .find_by_route(&target_route)
+            .and_then(|p: &DocPage| p.get_toc().first())
+            .map(|it: &DocTocItem| it.get_slug().clone())
+            .unwrap_or_default()
+    });
+    let _: bool = state.get_active_toc_slug().set_if_changed(resolved_slug);
+    let _: bool = state.get_pending_anchor_scroll().set_if_changed(anchor);
+    state.get_pending_post_layout_sync().set(true);
     target_route
+}
+
+/// Loads persisted unlocked documentation password secrets from browser `localStorage` (`"euv_docs_unlocked_v1"`).
+///
+/// # Returns
+///
+/// - `Vec<String>` - Previously unlocked password secrets, or an empty vector when unavailable.
+pub(crate) fn load_persisted_unlocked_passwords() -> Vec<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(win) = window()
+            && let Ok(Some(storage)) = win.local_storage()
+            && let Ok(Some(raw)) = storage.get_item(DOCS_UNLOCKED_STORAGE_KEY)
+            && let Ok(parsed) = serde_json::from_str::<Vec<String>>(&raw)
+        {
+            return parsed;
+        }
+    }
+    Vec::new()
+}
+
+/// Persists unlocked documentation password secrets into browser `localStorage` (`"euv_docs_unlocked_v1"`).
+///
+/// # Arguments
+///
+/// - `&[String]` - Active list of unlocked password secrets.
+pub(crate) fn persist_unlocked_passwords(list: &[String]) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(win) = window()
+            && let Ok(Some(storage)) = win.local_storage()
+            && let Ok(encoded) = serde_json::to_string(list)
+        {
+            let _: Result<(), JsValue> = storage.set_item(DOCS_UNLOCKED_STORAGE_KEY, &encoded);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _: usize = list.len();
 }
 
 /// Synchronizes the running WebAssembly documentation viewer from browser `popstate` or `hashchange` and immediately repaints.
@@ -4494,6 +5024,9 @@ fn web_docs_sync_from_browser_history(win: &Window) {
             && let Some((app, state)) = borrow.as_mut()
         {
             let _: String = apply_docs_history_navigation(app, state, &raw_hash, &raw_pathname);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            state.get_pending_post_layout_sync().set(false);
+            state.sync_post_layout_positions(app.get_scene());
             let _: Result<FrameStats, PlatformError> = app.step_frame();
         }
     });
@@ -4760,7 +5293,10 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
     let tokens: ThemeTokens = ThemeTokens::resolve(active_feature_scheme(), ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
     if let Some(anchor) = initial_anchor {
-        let _: bool = state.get_active_toc_slug().set_if_changed(anchor);
+        let _: bool = state.get_active_toc_slug().set_if_changed(anchor.clone());
+        let _: bool = state
+            .get_pending_anchor_scroll()
+            .set_if_changed(Some(anchor));
     }
     let has_home: bool = state
         .get_site()
@@ -4798,10 +5334,16 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
         },
         (),
     );
-    let hash: u64 = app
+    let first_hash: u64 = app
         .step_frame()
         .map(|stats: FrameStats| stats.get_frame_hash())
         .unwrap_or(0);
+    state.get_pending_post_layout_sync().set(false);
+    state.sync_post_layout_positions(app.get_scene());
+    let hash: u64 = app
+        .step_frame()
+        .map(|stats: FrameStats| stats.get_frame_hash())
+        .unwrap_or(first_hash);
     let fetch_state: DocsViewerState = state.clone();
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut() {
@@ -4844,6 +5386,9 @@ pub fn wasm_docs_render_route(route: &str) -> u64 {
                 return 0;
             };
             let _: String = apply_docs_history_navigation(app, state, route, &raw_pathname);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            state.get_pending_post_layout_sync().set(false);
+            state.sync_post_layout_positions(app.get_scene());
             app.step_frame()
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0)
@@ -5163,6 +5708,64 @@ pub fn wasm_docs_copy_selected() -> String {
     })
 }
 
+/// Dispatches UTF-8 text input (including composed IME/CJK text) into the running WebAssembly documentation viewer and renders immediately.
+///
+/// # Arguments
+///
+/// - `&str` - Composed or typed UTF-8 text string.
+///
+/// # Returns
+///
+/// - `u64` - Rendered frame hash.
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_docs_text_input(text: &str) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return 0,
+        };
+        let Some((app, _)) = borrow.as_mut() else {
+            return 0;
+        };
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
+        app.step_frame()
+            .map(|stats: FrameStats| stats.get_frame_hash())
+            .unwrap_or(0)
+    })
+}
+
+/// Returns `true` when the running WebAssembly documentation viewer currently has a focused `NodeKind::Input` text field.
+///
+/// # Returns
+///
+/// - `bool` - Whether an interactive text input (for example Search modal or Password gate) currently holds focus.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn wasm_docs_has_focused_input() -> bool {
+    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+        let borrow: Ref<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some((app, _)) = borrow.as_ref() else {
+            return false;
+        };
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_focus()
+                    .focused_node()
+                    .and_then(|id: NodeId| tree.get_node(id))
+                    .is_some_and(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Input(_)))
+            },
+            false,
+        )
+    })
+}
+
 /// Dispatches a browser keyboard event into the running WebAssembly documentation viewer.
 ///
 /// # Arguments
@@ -5193,9 +5796,18 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some((app, _)) = borrow.as_mut() else {
+        let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
+        let needs_post_sync: bool = state.get_pending_post_layout_sync().replace(false);
+        if needs_post_sync {
+            let _: Result<FrameStats, PlatformError> = app.step_game_frame(dt_secs.max(0.0));
+            state.sync_post_layout_positions(app.get_scene());
+            return app
+                .step_game_frame(0.0)
+                .map(|stats: FrameStats| stats.get_frame_hash())
+                .unwrap_or(0);
+        }
         if dt_secs <= 0.0 || app.has_active_animations() || take_frame_needed() {
             return app
                 .step_game_frame(dt_secs.max(0.0))
@@ -5250,7 +5862,7 @@ pub fn wasm_docs_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some((app, _)) = borrow.as_mut() else {
+        let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
         let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
@@ -5295,13 +5907,12 @@ pub fn wasm_docs_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
             .step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0);
-        let final_hash: u64 = if take_frame_needed() || app.has_active_animations() {
-            app.step_frame()
-                .map(|stats: FrameStats| stats.get_frame_hash())
-                .unwrap_or(first_hash)
-        } else {
-            first_hash
-        };
+        state.get_pending_post_layout_sync().set(false);
+        state.sync_post_layout_positions(app.get_scene());
+        let final_hash: u64 = app
+            .step_frame()
+            .map(|stats: FrameStats| stats.get_frame_hash())
+            .unwrap_or(first_hash);
         notify_frame_needed();
         final_hash
     })

@@ -727,11 +727,18 @@ pub fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Result<Pat
         .collect();
     let cleaned_loader: String = cleaned_lines.join("\n");
     let safe_title: String = escape_html_text(title);
-    let mut html: String =
-        String::with_capacity(cleaned_loader.len() + safe_title.len() * 2 + 4096);
+    let mut html: String = String::with_capacity(
+        cleaned_loader.len() + safe_title.len() * 2 + WEB_BRAND_LOGO_DATA_URI.len() * 3 + 4096,
+    );
     html.push_str(WEB_HTML_HEAD_OPEN);
+    html.push_str(WEB_BRAND_LOGO_DATA_URI);
+    html.push_str(WEB_HTML_HEAD_ICON_MID);
+    html.push_str(WEB_BRAND_LOGO_DATA_URI);
+    html.push_str(WEB_HTML_HEAD_TITLE_OPEN);
     html.push_str(&safe_title);
     html.push_str(WEB_HTML_STYLE_AND_LOADER_OPEN);
+    html.push_str(WEB_BRAND_LOGO_DATA_URI);
+    html.push_str(WEB_HTML_LOADER_LOGO_END);
     html.push_str(&safe_title);
     html.push_str(WEB_HTML_LOADER_CLOSE_SCRIPT_OPEN);
     html.push_str(&cleaned_loader);
