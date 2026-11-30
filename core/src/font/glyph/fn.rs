@@ -8,10 +8,11 @@ use super::*;
 #[must_use]
 pub(crate) const fn build_ascii_advance_lut() -> [f32; 128] {
     let mut table: [f32; 128] = [PROPORTIONAL_ADVANCE_RATIO; 128];
-    let groups: [(&[u8], f32); 9] = [
+    let groups: [(&[u8], f32); 10] = [
         (b"ilj!.,:;'", 0.29),
         (b"Ifrt()[]/", 0.37),
         (b"-\"", 0.40),
+        (b"*", 0.42),
         (b"JLsczvx", 0.52),
         (b"mw", 0.84),
         (b"MW", 0.90),

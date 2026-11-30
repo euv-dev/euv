@@ -2017,22 +2017,54 @@ impl LayoutEngine {
                 stats,
             );
             let is_clipped: bool = matches!(rec.overflow, Overflow::Hidden | Overflow::Scroll);
+            let mut placed_final: Size = placed;
+            if auto_cross_grow && matches!(align, AlignItems::Center | AlignItems::End) {
+                let actual_item_cross: f32 = if is_row {
+                    placed_final.get_height()
+                } else {
+                    placed_final.get_width()
+                };
+                let refined_offset: f32 = match align {
+                    AlignItems::Center => ((avail_item_cross - actual_item_cross) * 0.5).max(0.0),
+                    AlignItems::End => (avail_item_cross - actual_item_cross).max(0.0),
+                    AlignItems::Start | AlignItems::Stretch => cross_offset,
+                };
+                let delta_cross: f32 = refined_offset - cross_offset;
+                if delta_cross.abs() > 0.001 {
+                    let (next_x, next_y): (f32, f32) = if is_row {
+                        (x, y + delta_cross)
+                    } else {
+                        (x + delta_cross, y)
+                    };
+                    let shifted_space: AvailableSpace =
+                        AvailableSpace::new(space_w, space_h, viewport, next_x, next_y)
+                            .with_stretch(stretch_child_w, stretch_child_h);
+                    let (re_placed, _, _): (Size, u8, f32) = self.layout_node_mode(
+                        tree,
+                        child_id,
+                        shifted_space,
+                        LayoutRunMode::PerformLayout,
+                        stats,
+                    );
+                    placed_final = re_placed;
+                }
+            }
             let (desired_w, desired_h): (f32, f32) = if auto_cross_grow {
                 if is_row {
                     actual_line_cross =
-                        actual_line_cross.max(placed.get_height() + margin.vertical());
-                    (target_w, placed.get_height())
+                        actual_line_cross.max(placed_final.get_height() + margin.vertical());
+                    (target_w, placed_final.get_height())
                 } else {
                     actual_line_cross =
-                        actual_line_cross.max(placed.get_width() + margin.horizontal());
-                    (placed.get_width(), target_h)
+                        actual_line_cross.max(placed_final.get_width() + margin.horizontal());
+                    (placed_final.get_width(), target_h)
                 }
             } else if is_clipped || rec.flex_grow > 0.0 {
                 (target_w, target_h)
             } else {
                 (
-                    target_w.max(placed.get_width()),
-                    target_h.max(placed.get_height()),
+                    target_w.max(placed_final.get_width()),
+                    target_h.max(placed_final.get_height()),
                 )
             };
             let needs_box_adjust: bool = tree.get_node(child_id).is_some_and(|n: &SceneNode| {

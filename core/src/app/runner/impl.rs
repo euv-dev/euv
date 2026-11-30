@@ -4792,6 +4792,7 @@ impl App {
                             }
                             GestureResolution::CancelPending => {
                                 self.get_mut_gesture_arena().set_suppress_click(true);
+                                self.get_mut_gesture_arena().cancel_pending_focus();
                                 self.set_gesture_hold_secs(0.0);
                                 self.set_long_press_fired(false);
                                 self.cancel_pressed_node_with_event();
@@ -5233,6 +5234,8 @@ impl App {
         let vp_for_sb: Size = self.get_context().get_viewport_size().get_untracked();
         let show_desktop_scrollbar: bool =
             vp_for_sb.get_width().min(vp_for_sb.get_height()) >= 540.0;
+        let defer_focus_for_scroll_priority: bool = ptr.get_device() != PointerDevice::Mouse
+            || self.get_gesture_arena().is_wheel_isolated();
         let scene: SceneHandle = self.get_scene().clone();
         let plan: PointerDownPlan = scene.with_write(
             |tree: &mut SceneTree| {
@@ -5401,6 +5404,8 @@ impl App {
                         route_swipe_allowed: false,
                         suppress_global_gestures: true,
                         arrested_fling: false,
+                        deferred_focus_active: false,
+                        deferred_focus_target: None,
                     };
                 }
                 let mut focus_target: Option<NodeId> = None;
@@ -5555,7 +5560,9 @@ impl App {
                     tree.clear_text_selection();
                 }
                 let mut out: Vec<(UiEventHandler, UiEvent)> = sb_callbacks;
-                if !arrested_fling {
+                let deferred_focus_active: bool =
+                    !arrested_fling && defer_focus_for_scroll_priority;
+                if !arrested_fling && !deferred_focus_active {
                     out.extend(tree.update_focus(focus_target));
                     if hit_enabled_input && let Some(fid) = focus_target {
                         let clicked_char: usize = Self::hit_test_input_node_char(tree, fid, pos);
@@ -5596,6 +5603,8 @@ impl App {
                     route_swipe_allowed,
                     suppress_global_gestures: suppress_global,
                     arrested_fling,
+                    deferred_focus_active,
+                    deferred_focus_target: focus_target,
                 }
             },
             PointerDownPlan::default(),
@@ -5614,6 +5623,13 @@ impl App {
             plan.overlay_barrier,
             plan.route_swipe_allowed,
         );
+        if plan.deferred_focus_active && plan.scrollbar_node.is_none() {
+            self.get_mut_gesture_arena().set_pending_focus(
+                plan.deferred_focus_target,
+                pos,
+                plan.tapped_enabled_input,
+            );
+        }
         if let Some(sb_id) = plan.scrollbar_node {
             self.get_mut_gesture_arena()
                 .claim(ActiveGesture::ScrollbarDrag(sb_id), true);
@@ -5649,11 +5665,7 @@ impl App {
                 }
             }
         }
-        if ptr.get_device() == PointerDevice::Touch {
-            if !plan.tapped_enabled_input && !plan.arrested_fling {
-                self.sync_ime_focus();
-            }
-        } else if !plan.arrested_fling {
+        if !plan.deferred_focus_active && !plan.arrested_fling {
             self.sync_ime_focus_forced(plan.tapped_enabled_input);
         }
         Self::invoke_callbacks(plan.callbacks);
@@ -5681,6 +5693,8 @@ impl App {
         let arrested_fling: bool = self.get_gesture_arena().get_arrested_fling();
         let arena_origin: Point = self.get_gesture_arena().get_origin();
         let origin_hit: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
+        let pending_focus: Option<(Option<NodeId>, Point, bool)> =
+            self.get_mut_gesture_arena().take_pending_focus();
         let origin_opt: Option<Point> = {
             let Self { gesture_origin, .. } = self;
             *gesture_origin
@@ -5859,6 +5873,31 @@ impl App {
                         tree.mark_dirty(prev_id, DIRTY_PAINT);
                     }
                     let mut retapped_input: bool = false;
+                    if !suppress_click
+                        && (had_active_pointer || pressed.is_some())
+                        && let Some((deferred_target, _, _)) = pending_focus
+                    {
+                        let resolved_target: Option<NodeId> = deferred_target.filter(|fid: &NodeId| {
+                            tree.is_node_visible(*fid)
+                                && hit
+                                    .map(|hid: NodeId| Self::has_ancestor(tree, Some(hid), *fid))
+                                    .unwrap_or(false)
+                        });
+                        out.extend(tree.update_focus(resolved_target));
+                        if let Some(fid) = resolved_target
+                            && let Some(fnode) = tree.get_node(fid)
+                            && matches!(fnode.get_kind(), NodeKind::Input(inp) if !inp.get_disabled())
+                        {
+                            let clicked_char: usize = Self::hit_test_input_node_char(tree, fid, pos);
+                            if let Some(fnode_mut) = tree.get_node_mut(fid)
+                                && let NodeKind::Input(state) = fnode_mut.get_mut_kind()
+                            {
+                                state.set_caret_char_index(clicked_char, false);
+                                tree.mark_dirty(fid, DIRTY_PAINT | DIRTY_TEXT);
+                            }
+                            retapped_input = true;
+                        }
+                    }
                     if let Some(target_id) = hit {
                         if !is_non_click_winner
                             && pressed != Some(target_id)
@@ -6083,7 +6122,10 @@ impl App {
                         .filter(|id: &NodeId| {
                             tree.get_node(*id).is_some() && tree.is_node_visible(*id)
                         })
-                        .or_else(|| hit_test(tree, pointer_pos))
+                        .or_else(|| {
+                            let hit: Option<NodeId> = hit_test(tree, pointer_pos);
+                            find_scroll_chain_target(tree, hit, delta).or(hit)
+                        })
                         .or_else(|| {
                             tree.get_focus().hovered_node().filter(|id: &NodeId| {
                                 tree.get_node(*id).is_some() && tree.is_node_visible(*id)

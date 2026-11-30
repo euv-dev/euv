@@ -267,7 +267,7 @@ pub(crate) fn mount_overview_kpi_card(
     }
 }
 
-/// Mounts the executive Overview landing page with `euv.png` brand hero, live runtime KPI strip, categorized quick-launch cards, and framework highlights.
+/// Mounts the executive Overview landing page with remote brand hero (`https://devhub.vip/pages/docs/img/euv.png`), live runtime KPI strip, categorized quick-launch cards, and framework highlights.
 ///
 /// # Arguments
 ///
