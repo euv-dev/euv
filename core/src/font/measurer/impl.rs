@@ -19,19 +19,19 @@ impl DeterministicTextMeasurer {
         let bold_factor: f32 = if is_mono {
             1.0
         } else if style.get_weight().is_bold() {
-            1.04
+            1.08
         } else if matches!(style.get_weight(), FontWeight::Medium) {
-            1.02
+            1.03
         } else {
             1.0
         };
         let letter_spacing: f32 = style.get_letter_spacing();
         let mono_w: f32 = font_size * MONOSPACE_ADVANCE_RATIO * 1.0 + letter_spacing;
-        let wide_w: f32 = font_size * 1.04 * bold_factor + letter_spacing;
+        let wide_w: f32 = font_size * 1.10 * bold_factor + letter_spacing;
         let non_ascii_w: f32 = if is_mono {
             mono_w
         } else {
-            font_size * 0.76 * bold_factor + letter_spacing
+            font_size * 0.85 * bold_factor + letter_spacing
         };
         let space_w: f32 = if is_mono {
             mono_w
@@ -125,7 +125,9 @@ impl DeterministicTextMeasurer {
         let mut char_count: usize = 0;
         for ch in raw_line.chars() {
             let code: u32 = ch as u32;
-            let ch_w: f32 = if code < 128 {
+            let ch_w: f32 = if matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F) {
+                0.0
+            } else if code < 128 {
                 Self::ascii_advance(
                     code as u8,
                     is_mono,
@@ -201,7 +203,9 @@ impl DeterministicTextMeasurer {
             let mut acc: f32 = 0.0;
             for ch in raw_line.chars() {
                 let code: u32 = ch as u32;
-                let ch_w: f32 = if code < 128 {
+                let ch_w: f32 = if matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F) {
+                    0.0
+                } else if code < 128 {
                     Self::ascii_advance(
                         code as u8,
                         is_mono,
@@ -467,8 +471,11 @@ impl DeterministicTextMeasurer {
         } else {
             for (byte_idx, ch) in raw_line.char_indices() {
                 let code: u32 = ch as u32;
-                let wide: bool = code >= CJK_PUNCT_START && is_wide_unicode(ch);
-                let ch_w: f32 = if code < 128 {
+                let zero_w: bool = matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F);
+                let wide: bool = !zero_w && is_wide_unicode(ch);
+                let ch_w: f32 = if zero_w {
+                    0.0
+                } else if code < 128 {
                     Self::ascii_advance(
                         code as u8,
                         is_mono,
@@ -651,8 +658,11 @@ impl DeterministicTextMeasurer {
         } else {
             for ch in raw_line.chars() {
                 let code: u32 = ch as u32;
-                let wide: bool = code >= CJK_PUNCT_START && is_wide_unicode(ch);
-                let ch_w: f32 = if code < 128 {
+                let zero_w: bool = matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F);
+                let wide: bool = !zero_w && is_wide_unicode(ch);
+                let ch_w: f32 = if zero_w {
+                    0.0
+                } else if code < 128 {
                     Self::ascii_advance(
                         code as u8,
                         is_mono,
@@ -799,7 +809,9 @@ impl DeterministicTextMeasurer {
                 let mut cut_bytes: usize = 0;
                 for (byte_idx, ch) in raw_line.char_indices() {
                     let code: u32 = ch as u32;
-                    let ch_w: f32 = if code < 128 {
+                    let ch_w: f32 = if matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F) {
+                        0.0
+                    } else if code < 128 {
                         Self::ascii_advance(
                             code as u8,
                             is_mono,

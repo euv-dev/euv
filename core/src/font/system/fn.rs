@@ -13,6 +13,16 @@ use super::*;
 #[must_use]
 pub fn is_wide_unicode(ch: char) -> bool {
     let cp: u32 = ch as u32;
+    if cp < 0x2300 {
+        return false;
+    }
+    if (0x2300..=0x23FF).contains(&cp)
+        || (0x2600..=0x27BF).contains(&cp)
+        || (0x2B00..=0x2BFF).contains(&cp)
+        || (0x1F300..=0x1FAFF).contains(&cp)
+    {
+        return true;
+    }
     if cp < CJK_PUNCT_START {
         return false;
     }
@@ -1081,7 +1091,7 @@ fn rasterize_coretext_entry_into(
             &mut adv_size,
             1,
         );
-        let advance: u32 = adv_f64.ceil().max(2.0) as u32;
+        let advance: u32 = adv_f64.round().max(1.0) as u32;
         let out_w: u32 = (adv_f64.ceil() + 3.0).max(4.0) as u32;
         let out_h: u32 = (base_ascent + base_descent).ceil().max(8.0) as u32 + 2;
         let out_w_usize: usize = out_w as usize;

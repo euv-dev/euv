@@ -781,54 +781,129 @@ impl EuvMermaid {
                 MERMAID_FULLSCREEN_OVERLAY_NAME,
                 Z_INDEX_FULLSCREEN,
             );
+            let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
+            let handle_vp: SceneHandle = handle.clone();
+            let _: Effect = Effect::new(move || {
+                let vp: Size = vp_sig.get();
+                if !fs_open.get() {
+                    return;
+                }
+                let vw: f32 = vp.get_width().max(1.0);
+                let vh: f32 = vp.get_height().max(1.0);
+                handle_vp.with_write(
+                    |t: &mut SceneTree| {
+                        if let Some(n) = t.get_node_mut(fs_portal) {
+                            n.get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Px(vw))
+                                .set_height(Length::Px(vh));
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            notify_frame_needed();
+                        }
+                    },
+                    (),
+                );
+            });
+            let in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let global_fs_sig: Signal<bool> = use_fullscreen_active();
+            let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
+            let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let saw_global_reset: Rc<Cell<bool>> = Rc::clone(&saw_global_fs);
+            let saw_ctx_reset: Rc<Cell<bool>> = Rc::clone(&saw_ctx_fs);
+            let fs_acquired_sync: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+            let enter_guard_sync: Rc<Cell<bool>> = Rc::clone(&in_enter_guard);
+            let _: Effect = Effect::new(move || {
+                let g_active: bool = global_fs_sig.get();
+                let c_active: bool = ctx_fs_sig.get();
+                if enter_guard_sync.get() {
+                    if g_active {
+                        saw_global_fs.set(true);
+                    }
+                    if c_active {
+                        saw_ctx_fs.set(true);
+                    }
+                    return;
+                }
+                if !fs_acquired_sync.get() {
+                    saw_global_fs.set(false);
+                    saw_ctx_fs.set(false);
+                    return;
+                }
+                if g_active {
+                    saw_global_fs.set(true);
+                }
+                if c_active {
+                    saw_ctx_fs.set(true);
+                }
+                let external_exit: bool =
+                    (saw_global_fs.get() && !g_active) || (saw_ctx_fs.get() && !c_active);
+                if external_exit {
+                    let _: bool = fs_open.set_if_changed(false);
+                }
+            });
             Effect::new(move || {
                 let is_open: bool = fs_open.get();
                 if is_open == prev_open.replace(is_open) {
                     return;
                 }
                 if is_open {
-                    if !fs_acquired.replace(true) {
-                        enter_fullscreen();
-                    }
+                    in_enter_guard.set(true);
+                    saw_global_reset.set(false);
+                    saw_ctx_reset.set(false);
                     let live_eva: CodeThemePalette =
                         CodeThemePalette::resolve(live_tokens_untracked(base_tokens).get_mode());
+                    let vp_now: Size = vp_sig.get_untracked();
+                    let vw: f32 = vp_now.get_width().max(1.0);
+                    let vh: f32 = vp_now.get_height().max(1.0);
                     let modal_panel: NodeId = with_context(ctx_build.clone(), &build_fs_panel);
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let from_op: f32 = tree
-                                .get_node(fs_portal)
-                                .filter(|n: &&SceneNode| {
-                                    n.style_ref().get_layout().get_display() != Display::None
-                                })
-                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
-                                .unwrap_or(0.0);
-                            tree.cancel_subtree_transitions(fs_portal);
-                            tree.replace_children(fs_portal, vec![modal_panel]);
-                            if let Some(n) = tree.get_node_mut(fs_portal) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::Flex);
-                                st.get_mut_paint()
-                                    .set_background(Some(live_eva.get_background()))
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(from_op)
-                                    .set_transform(Transform2D::default());
-                            }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    fs_portal,
-                                    from_op,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        },
-                        (),
-                    );
+                    let portal_shown: bool = modal_panel != NodeId::default()
+                        && handle.with_write(
+                            |tree: &mut SceneTree| {
+                                if tree.get_node(fs_portal).is_none()
+                                    || tree.get_node(modal_panel).is_none()
+                                {
+                                    return false;
+                                }
+                                tree.cancel_subtree_transitions(fs_portal);
+                                tree.replace_children(fs_portal, vec![modal_panel]);
+                                if let Some(n) = tree.get_node_mut(fs_portal) {
+                                    let st: &mut Style = n.get_mut_style();
+                                    st.get_mut_layout()
+                                        .set_display(Display::Flex)
+                                        .set_width(Length::Px(vw))
+                                        .set_height(Length::Px(vh));
+                                    st.get_mut_paint()
+                                        .set_background(Some(live_eva.get_background()))
+                                        .set_pointer_events(PointerEvents::Auto)
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
+                                }
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                notify_frame_needed();
+                                true
+                            },
+                            false,
+                        );
+                    let entered: bool = portal_shown
+                        && (fs_acquired.get()
+                            || enter_fullscreen_for_portal(&ctx_build, fs_portal));
+                    if entered {
+                        fs_acquired.set(true);
+                    } else {
+                        handle.dismiss_portal_immediate(fs_portal);
+                        if fs_acquired.replace(false) {
+                            exit_fullscreen();
+                        }
+                        prev_open.set(false);
+                        let _: bool = fs_open.set_if_changed(false);
+                    }
+                    in_enter_guard.set(false);
+                    notify_frame_needed();
                 } else {
+                    in_enter_guard.set(false);
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
                     }

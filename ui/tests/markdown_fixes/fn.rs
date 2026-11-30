@@ -860,6 +860,151 @@ fn code_block_fullscreen_fills_viewport_and_restores_chrome_without_dom_fullscre
 }
 
 #[test]
+fn code_block_fullscreen_scrolls_across_empty_rows_and_blank_area_without_stretching_inline() {
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(800, 600).clone());
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wide_short_code: String = concat!(
+        "pub fn long_fullscreen_scroll_probe(alpha_param: f32, beta_param: f32, gamma_param: f32, delta_param: f32, epsilon_param: f32, zeta_param: f32) -> f32 {\n",
+        "\n",
+        "    alpha_param + beta_param + gamma_param + delta_param + epsilon_param + zeta_param\n",
+        "}"
+    )
+    .to_string();
+    let cb_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let cb_set: Rc<Cell<NodeId>> = Rc::clone(&cb_slot);
+    let _root: NodeId = app.mount(move || {
+        let cb: NodeId = EuvCodeBlock::new(wide_short_code, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .mount();
+        cb_set.set(cb);
+        cb
+    });
+    let _: FrameStats = app.step_frame().expect("init frame");
+    let inline_h: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(cb_slot.get())
+                .expect("inline code block bounds")
+                .get_height()
+        },
+        0.0,
+    );
+    assert!(
+        inline_h > 40.0 && inline_h < 320.0,
+        "inline code block must wrap content height rather than stretching to viewport: {inline_h}"
+    );
+    let fs_pt: Point =
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BTN_FULLSCREEN).expect("fs btn");
+    click_in_app(&mut app, fs_pt);
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs open anim");
+    }
+    assert!(is_fullscreen_active());
+    let (body_scroll, code_h_scroll, body_rect, h_rect): (NodeId, NodeId, Rect, Rect) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut portal_id: NodeId = NodeId::default();
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if n.get_alive()
+                        && matches!(n.get_kind(), NodeKind::Portal)
+                        && n.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                        && n.style_ref().get_layout().get_display() == Display::Flex
+                    {
+                        portal_id = NodeId::new(idx as u32, n.get_generation());
+                        break;
+                    }
+                }
+                let mut scroll_views: Vec<NodeId> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![portal_id];
+                while let Some(cur) = stack.pop() {
+                    if let Some(n) = tree.get_node(cur) {
+                        if matches!(n.get_kind(), NodeKind::ScrollView) {
+                            scroll_views.push(cur);
+                        }
+                        for ch in tree.children_iter(cur).rev() {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                let outer_sc: NodeId = scroll_views.first().copied().unwrap_or_default();
+                let inner_sc: NodeId = scroll_views.get(1).copied().unwrap_or_default();
+                let outer_r: Rect = tree.node_screen_bounds(outer_sc).unwrap_or_default();
+                let inner_r: Rect = tree.node_screen_bounds(inner_sc).unwrap_or_default();
+                (outer_sc, inner_sc, outer_r, inner_r)
+            },
+            (
+                NodeId::default(),
+                NodeId::default(),
+                Rect::default(),
+                Rect::default(),
+            ),
+        );
+    assert_ne!(body_scroll, NodeId::default());
+    assert_ne!(code_h_scroll, NodeId::default());
+    assert!(
+        h_rect.get_height() >= body_rect.get_height() - 16.0,
+        "fullscreen code_h_scroll must fill fullscreen body height: h={} body={}",
+        h_rect.get_height(),
+        body_rect.get_height()
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let blank_below_pt: Point = Point::new(
+        h_rect.get_x() + h_rect.get_width() * 0.5,
+        h_rect.get_y() + h_rect.get_height() - 24.0,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(blank_below_pt.get_x(), blank_below_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(140.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("blank area h-scroll");
+    let sx_after_blank: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(code_h_scroll)
+                .expect("code_h_scroll")
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x()
+        },
+        0.0,
+    );
+    assert!(
+        sx_after_blank > 40.0,
+        "scrolling in blank area below code lines must scroll fullscreen code block horizontally, got {sx_after_blank}"
+    );
+    let gutter_blank_pt: Point = Point::new(
+        body_rect.get_x() + 10.0,
+        body_rect.get_y() + body_rect.get_height() - 24.0,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(gutter_blank_pt.get_x(), gutter_blank_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(140.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("gutter blank h-scroll");
+    let sx_after_gutter: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(code_h_scroll)
+                .expect("code_h_scroll")
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_x()
+        },
+        0.0,
+    );
+    assert!(
+        sx_after_gutter > sx_after_blank + 40.0,
+        "scrolling over left gutter blank area must also fall back to horizontal code scroll: before={sx_after_blank}, after={sx_after_gutter}"
+    );
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+}
+
+#[test]
 fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight_symmetrical_padding()
  {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -1088,3 +1233,226 @@ fn markdown_inline_badges_render_at_uniform_20px_height() {
         );
     }
 }
+
+#[test]
+fn theme_switch_preserves_code_block_eva_syntax_colors() {
+    let mut wcfg: WindowConfig = WindowConfig::default();
+    wcfg.set_size(960, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(wcfg);
+    let mut app: App = App::headless(cfg).expect("app");
+    let light: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
+    let dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Dark);
+    let code: &str = "fn render(count: i32) -> &str { \"hello\" }";
+    let root_id: NodeId = app.mount(move || {
+        EuvCodeBlock::new(code.to_string(), light)
+            .language("rust")
+            .line_numbers(true)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("frame light");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| remap_subtree_theme_in_place(tree, root_id, light, dark),
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("frame dark");
+    let dark_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Dark);
+    let colors: Vec<Color> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<Color> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if matches!(node.get_kind(), NodeKind::Text(_)) {
+                        out.push(node.style_ref().get_text().get_color());
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        colors.contains(&dark_eva.get_keyword()),
+        "dark theme switch must keep Eva Dark keyword color, got {colors:?}"
+    );
+    assert!(
+        colors.contains(&dark_eva.get_function()),
+        "dark theme switch must keep Eva Dark function color, got {colors:?}"
+    );
+    assert!(
+        colors.contains(&dark_eva.get_string()),
+        "dark theme switch must keep Eva Dark string color, got {colors:?}"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| remap_subtree_theme_in_place(tree, root_id, dark, light),
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("frame light back");
+    let light_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Light);
+    let light_colors: Vec<Color> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<Color> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if matches!(node.get_kind(), NodeKind::Text(_)) {
+                        out.push(node.style_ref().get_text().get_color());
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        light_colors.contains(&light_eva.get_function()),
+        "light theme switch must keep Eva Light function color, got {light_colors:?}"
+    );
+    assert!(
+        light_colors.contains(&light_eva.get_keyword()),
+        "light theme switch must keep Eva Light keyword color, got {light_colors:?}"
+    );
+}
+
+#[test]
+fn markdown_tip_quote_left_bar_is_inset_and_pill_rounded() {
+    let mut wcfg: WindowConfig = WindowConfig::default();
+    wcfg.set_size(800, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(wcfg);
+    let mut app: App = App::headless(cfg).expect("app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
+    let quote_root: NodeId = app.mount(move || {
+        EuvMarkdownQuote::new(
+            EuvMarkdownAlertKind::Tip,
+            vec!["Tip body content".to_string()],
+            tokens,
+        )
+        .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("frame");
+    let bar_info: Option<(Edges, CornerRadius, CornerRadius)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let root_r: CornerRadius = tree.get_node(quote_root)?.style_ref().get_paint().get_radius();
+            let first_child: NodeId = tree.children_iter(quote_root).next()?;
+            let bar: &SceneNode = tree.get_node(first_child)?;
+            Some((
+                bar.style_ref().get_layout().get_margin(),
+                bar.style_ref().get_paint().get_radius(),
+                root_r,
+            ))
+        },
+        None,
+    );
+    let (margin, bar_radius, root_radius): (Edges, CornerRadius, CornerRadius) =
+        bar_info.expect("tip quote must mount a left accent bar");
+    assert!(
+        margin.get_left() >= SPACE_XS,
+        "left accent bar must be inset horizontally from rounded outer border, got {margin:?}"
+    );
+    assert!(
+        margin.get_top() >= (root_radius.get_top_left() - 1.0).max(SPACE_XS) - 0.1
+            && margin.get_bottom() >= (root_radius.get_bottom_left() - 1.0).max(SPACE_XS) - 0.1,
+        "left accent bar must clear outer rounded corners vertically, got margin={margin:?}, root_radius={root_radius:?}"
+    );
+    assert!(
+        bar_radius.get_top_left() >= RADIUS_PILL - 0.1,
+        "left accent bar must use pill corner radius, got {bar_radius:?}"
+    );
+}
+
+#[test]
+fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
+    reset_fullscreen_state();
+    let mut wcfg: WindowConfig = WindowConfig::default();
+    wcfg.set_size(800, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(wcfg);
+    let mut app: App = App::headless(cfg).expect("app");
+    let mut portal_id: NodeId = NodeId::default();
+    let _: NodeId = app.mount(|| {
+        let ctx: Context = current_context();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let root: NodeId = tree.create_view(Style::default());
+                let mut pst: Style = Style::default();
+                pst.get_mut_layout().set_display(Display::None);
+                let p: NodeId = tree.create_portal(pst);
+                tree.append_child(root, p);
+                portal_id = p;
+                root
+            },
+            NodeId::default(),
+        )
+    });
+    let ctx: Context = app.get_context().clone();
+    assert!(
+        !enter_fullscreen_for_portal(&ctx, portal_id),
+        "hidden empty portal must not trigger system fullscreen"
+    );
+    assert!(!is_fullscreen_active());
+    assert!(!ctx.immersive_fullscreen_signal().get_untracked());
+
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let child: NodeId = tree.create_view(Style::default());
+            tree.replace_children(portal_id, vec![child]);
+            if let Some(n) = tree.get_node_mut(portal_id) {
+                n.get_mut_style().get_mut_layout().set_display(Display::Flex);
+                n.get_mut_style().get_mut_paint().set_opacity(0.0);
+            }
+        },
+        (),
+    );
+    assert!(
+        !enter_fullscreen_for_portal(&ctx, portal_id),
+        "zero-opacity portal must not trigger system fullscreen"
+    );
+    assert!(!is_fullscreen_active());
+
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(portal_id) {
+                n.get_mut_style().get_mut_paint().set_opacity(1.0);
+            }
+        },
+        (),
+    );
+    assert!(
+        enter_fullscreen_for_portal(&ctx, portal_id),
+        "visible non-empty portal must enter system fullscreen"
+    );
+    assert!(is_fullscreen_active());
+    assert!(ctx.immersive_fullscreen_signal().get_untracked());
+    exit_fullscreen();
+    reset_fullscreen_state();
+}
+
+#[test]
+fn markdown_inline_emoji_and_bold_spans_measure_cleanly() {
+    let mut regular: TextStyle = TextStyle::default();
+    regular.set_font_size(14.0);
+    let mut bold: TextStyle = regular;
+    bold.set_weight(FontWeight::Bold);
+    assert!(
+        measure_char_advance('🚀', regular) >= 14.0,
+        "emoji must measure as wide unicode"
+    );
+    assert!(
+        measure_char_advance('✨', regular) >= 14.0,
+        "dingbat emoji must measure as wide unicode"
+    );
+    assert_eq!(
+        measure_char_advance('\u{FE0F}', regular),
+        0.0,
+        "variation selector must have zero advance"
+    );
+    assert!(
+        measure_char_advance('a', bold) > measure_char_advance('a', regular),
+        "bold proportional glyphs must reserve wider advance than regular"
+    );
+}
+
