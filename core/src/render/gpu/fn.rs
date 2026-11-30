@@ -2344,6 +2344,9 @@ fn push_direct_gpu_primitive(
     vw: u32,
     vh: u32,
 ) {
+    if clip.get_width() <= 0.0 || clip.get_height() <= 0.0 {
+        return;
+    }
     let sx: u32 = (clip.get_x().max(0.0).floor() as u32).min(vw.saturating_sub(1));
     let sy: u32 = (clip.get_y().max(0.0).floor() as u32).min(vh.saturating_sub(1));
     let sw: u32 = (clip.get_width().max(1.0).ceil() as u32)
@@ -2868,10 +2871,8 @@ pub fn compile_display_list_direct_gpu_batch(
                 };
                 let line_idx: usize = meas.get_lines().len().saturating_sub(1);
                 let trailing_gap_phys: f32 = if last_w_phys > 0.0 { 1.0 * scale } else { 0.0 };
-                let caret_x_phys: f32 = (text_rect.get_x() * scale
-                    + last_w_phys
-                    + trailing_gap_phys)
-                    .clamp(
+                let caret_x_phys: f32 =
+                    (text_rect.get_x() * scale + last_w_phys + trailing_gap_phys).clamp(
                         content_rect.get_x() * scale,
                         ((content_rect.right() - 2.0) * scale).max(content_rect.get_x() * scale),
                     );

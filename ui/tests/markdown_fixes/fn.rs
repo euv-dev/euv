@@ -1336,7 +1336,11 @@ fn markdown_tip_quote_left_bar_is_inset_and_pill_rounded() {
     let _: FrameStats = app.step_frame().expect("frame");
     let bar_info: Option<(Edges, CornerRadius, CornerRadius)> = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let root_r: CornerRadius = tree.get_node(quote_root)?.style_ref().get_paint().get_radius();
+            let root_r: CornerRadius = tree
+                .get_node(quote_root)?
+                .style_ref()
+                .get_paint()
+                .get_radius();
             let first_child: NodeId = tree.children_iter(quote_root).next()?;
             let bar: &SceneNode = tree.get_node(first_child)?;
             Some((
@@ -1401,7 +1405,9 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
             let child: NodeId = tree.create_view(Style::default());
             tree.replace_children(portal_id, vec![child]);
             if let Some(n) = tree.get_node_mut(portal_id) {
-                n.get_mut_style().get_mut_layout().set_display(Display::Flex);
+                n.get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
                 n.get_mut_style().get_mut_paint().set_opacity(0.0);
             }
         },
@@ -1455,4 +1461,3 @@ fn markdown_inline_emoji_and_bold_spans_measure_cleanly() {
         "bold proportional glyphs must reserve wider advance than regular"
     );
 }
-

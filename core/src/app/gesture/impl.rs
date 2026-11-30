@@ -266,12 +266,7 @@ impl GestureArena {
     /// - `Option<NodeId>` - Target focusable node (`None` blurs on clean tap).
     /// - `Point` - Logical press coordinates.
     /// - `bool` - Whether `target` is an enabled editable `NodeKind::Input`.
-    pub(crate) fn set_pending_focus(
-        &mut self,
-        target: Option<NodeId>,
-        pos: Point,
-        is_input: bool,
-    ) {
+    pub(crate) fn set_pending_focus(&mut self, target: Option<NodeId>, pos: Point, is_input: bool) {
         self.set_pending_focus_active(true);
         self.set_pending_focus_target(target);
         self.set_pending_focus_pos(pos);
@@ -517,8 +512,7 @@ impl GestureArena {
         if let Some(container_id) = first_scroll_box.or(start)
             && tree.get_node(container_id).is_some()
         {
-            let allow_descendant_fallback: bool = start == Some(container_id)
-                || tree.child_count(container_id) <= 1
+            let allow_descendant_fallback: bool = tree.child_count(container_id) <= 1
                 || tree.get_node(container_id).is_some_and(|n: &SceneNode| {
                     matches!(
                         n.style_ref().get_layout().get_flex_direction(),
@@ -627,8 +621,7 @@ impl GestureArena {
             cursor = node.parent_id();
         }
         if let Some(container_id) = fallback_container.or(start) {
-            let allow_descendant_fallback: bool = start == Some(container_id)
-                || tree.child_count(container_id) <= 1
+            let allow_descendant_fallback: bool = tree.child_count(container_id) <= 1
                 || tree.get_node(container_id).is_some_and(|n: &SceneNode| {
                     matches!(
                         n.style_ref().get_layout().get_flex_direction(),

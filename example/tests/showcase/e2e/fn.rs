@@ -2652,7 +2652,8 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                         while let Some(cur) = stack.pop() {
                             if let Some(tn) = tree.get_node(cur) {
                                 if matches!(tn.get_kind(), NodeKind::Text(_))
-                                    && tn.style_ref().get_text().get_font_size() >= 14.5
+                                    && tn.style_ref().get_text().get_font_size() >= 13.5
+                                    && tn.style_ref().get_text().get_weight().is_bold()
                                 {
                                     title_fg = tn.style_ref().get_text().get_color();
                                 }

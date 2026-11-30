@@ -12,7 +12,7 @@ categories = ["gui", "rendering", "wasm"]
 exclude.workspace = true
 
 [workspace.package]
-version = "0.48.4"
+version = "0.48.5"
 readme = "README.md"
 edition = "2024"
 authors = ["root@devhub.vip"]
@@ -52,12 +52,12 @@ resolver = "3"
 crate-type = ["rlib"]
 
 [workspace.dependencies]
-euv = { path = ".", version = "0.48.4" }
-euv-ui = { path = "ui", version = "0.48.4" }
-euv-core = { path = "core", version = "0.48.4" }
-euv-docs = { path = "docs", version = "0.48.4" }
-euv-macros = { path = "macros", version = "0.48.4" }
-euv-automation = { path = "automation", version = "0.48.4" }
+euv = { path = ".", version = "0.48.5" }
+euv-ui = { path = "ui", version = "0.48.5" }
+euv-core = { path = "core", version = "0.48.5" }
+euv-docs = { path = "docs", version = "0.48.5" }
+euv-macros = { path = "macros", version = "0.48.5" }
+euv-automation = { path = "automation", version = "0.48.5" }
 
 quote = "1.0.47"
 chrono = "0.4.45"

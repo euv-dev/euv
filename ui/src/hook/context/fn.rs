@@ -1002,9 +1002,7 @@ fn remap_contextual_text(
         (oe.get_diff_del(), ne.get_diff_del()),
     ];
     let code_mapped: Option<Color> = remap_color_from_pairs(origin_text, &code_pairs);
-    if is_code_surface
-        && let Some(matched) = code_mapped
-    {
+    if is_code_surface && let Some(matched) = code_mapped {
         return matched;
     }
     let ThemeRemapPairs { text, .. } = pairs;

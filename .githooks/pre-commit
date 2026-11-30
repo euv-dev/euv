@@ -40,22 +40,37 @@ for bin_dir in reversed(extra_bins):
         path_parts.insert(0, bin_dir)
 env["PATH"] = os.pathsep.join(path_parts)
 
-for cmd_name, install_hint in (
-    ("crate", "cargo install crate-cli"),
-    ("euv", "cargo install euv-cli"),
-):
-    binary = shutil.which(cmd_name, path=env["PATH"])
-    if binary is None:
-        print(
-            f"pre-commit (.githooks/euv): '{cmd_name}' not found on PATH. "
-            f"Install with: {install_hint}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    print(f"pre-commit (.githooks/euv): running {cmd_name} fmt ...", flush=True)
-    result = subprocess.run([binary, "fmt"], cwd=str(repo), env=env)
-    if result.returncode != 0:
-        sys.exit(result.returncode)
+crate_bin = shutil.which("crate", path=env["PATH"])
+if crate_bin is None:
+    print(
+        "pre-commit (.githooks/euv): 'crate' not found on PATH. "
+        "Install with: cargo install crate-cli",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+print("pre-commit (.githooks/euv): running crate fmt ...", flush=True)
+res = subprocess.run([crate_bin, "fmt"], cwd=str(repo), env=env)
+if res.returncode != 0:
+    sys.exit(res.returncode)
+
+euv_bin = shutil.which("euv", path=env["PATH"])
+if euv_bin is not None:
+    print("pre-commit (.githooks/euv): running euv fmt ...", flush=True)
+    res = subprocess.run([euv_bin, "fmt"], cwd=str(repo), env=env)
+else:
+    print("pre-commit (.githooks/euv): running cargo run -p euv-cli -- fmt ...", flush=True)
+    res = subprocess.run(
+        ["cargo", "run", "-p", "euv-cli", "--", "fmt"],
+        cwd=str(repo),
+        env=env,
+    )
+if res.returncode != 0:
+    sys.exit(res.returncode)
+
+print("pre-commit (.githooks/euv): running cargo fmt --all ...", flush=True)
+res = subprocess.run(["cargo", "fmt", "--all"], cwd=str(repo), env=env)
+if res.returncode != 0:
+    sys.exit(res.returncode)
 
 post_dirty = git_nul("diff", "--name-only", "-z")
 to_stage = sorted(
@@ -86,5 +101,16 @@ if [[ "${GLOBAL_PRE_COMMIT_ACTIVE:-0}" != "1" ]]; then
         if [[ -f "$SCRIPTS_DIR/staged_file_gate.py" ]]; then
             python3 "$SCRIPTS_DIR/staged_file_gate.py" "$REPO_ROOT" --staged
         fi
+    fi
+fi
+
+if [[ "${EUV_SKIP_TESTS:-0}" != "1" ]]; then
+    STAGED_CODE=$(git -C "$REPO_ROOT" diff --cached --name-only --diff-filter=ACMR -- \
+        ':(exclude)target/*' ':(exclude)*.lock' | grep -E '\.(rs|toml)$' || true)
+    if [[ -n "$STAGED_CODE" ]]; then
+        export PATH="$HOME/.cargo/bin:$PATH"
+        echo "pre-commit (.githooks/euv): running unit tests (set EUV_SKIP_TESTS=1 to bypass) ..."
+        cargo test -p euv-ui --lib --quiet
+        cargo test -p euv-example --lib --quiet
     fi
 fi

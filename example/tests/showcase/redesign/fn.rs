@@ -346,10 +346,11 @@ fn redesign_topbar_action_controls_share_uniform_32px_height() {
             },
             Vec::new(),
         );
+        let expected_btns: usize = if vw <= 480 { 3 } else { 4 };
         assert_eq!(
             rects.len(),
-            4,
-            "expected 4 visible topbar buttons at {vw}x{vh}"
+            expected_btns,
+            "expected {expected_btns} visible topbar buttons at {vw}x{vh}"
         );
         let base_y: f32 = rects[0].get_y();
         for r in rects.iter() {

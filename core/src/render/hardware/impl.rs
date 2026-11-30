@@ -1115,8 +1115,7 @@ impl HardwareRenderer {
                     let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
                     let letter_sp: f32 = style.get_letter_spacing() * scale;
                     let last_w_phys: f32 = if let Some(line) = meas.get_lines().last() {
-                        let font_provider: NativeSystemFont =
-                            readback.get_font_provider().clone();
+                        let font_provider: NativeSystemFont = readback.get_font_provider().clone();
                         let atlas: &mut GlyphAtlas = readback.get_mut_glyph_atlas();
                         let mut acc: f32 = 0.0;
                         for ch in line.get_text().chars() {
@@ -1137,13 +1136,11 @@ impl HardwareRenderer {
                     let line_idx: usize = meas.get_lines().len().saturating_sub(1);
                     let trailing_gap_phys: f32 = if last_w_phys > 0.0 { 1.0 * scale } else { 0.0 };
                     let min_x_phys: f32 = content_rect.get_x() * scale;
-                    let max_x_phys: f32 =
-                        ((content_rect.right() - 2.0) * scale).max(min_x_phys);
-                    let caret_x_phys: f32 = (text_rect.get_x() * scale
-                        + last_w_phys
-                        + trailing_gap_phys)
-                        .min(max_x_phys)
-                        .max(min_x_phys);
+                    let max_x_phys: f32 = ((content_rect.right() - 2.0) * scale).max(min_x_phys);
+                    let caret_x_phys: f32 =
+                        (text_rect.get_x() * scale + last_w_phys + trailing_gap_phys)
+                            .min(max_x_phys)
+                            .max(min_x_phys);
                     let caret_y: f32 = if *multiline {
                         (content_rect.get_y()
                             + (line_idx as f32) * meas.get_line_height_px()
