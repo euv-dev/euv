@@ -621,7 +621,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `CodeThemePalette` - Resolved Eva palette.
-/// - `(f32, bool, TextSelectMode)` - Tuple of `(gutter_w, show_nums, select_mode)`.
+/// - `(f32, bool, TextSelectMode, bool)` - Tuple of `(gutter_w, show_nums, select_mode, fill_height)`.
 /// - `(Vec<NodeId>, Vec<NodeId>)` - Parallel `(gutter_nodes, code_nodes)` lists.
 ///
 /// # Returns
@@ -630,18 +630,22 @@ pub(crate) fn build_code_split_nodes_in_tree(
 pub(crate) fn mount_code_split_body_in_tree(
     tree: &mut SceneTree,
     eva: CodeThemePalette,
-    opts: (f32, bool, TextSelectMode),
+    opts: (f32, bool, TextSelectMode, bool),
     rows: (Vec<NodeId>, Vec<NodeId>),
 ) -> (NodeId, NodeId, NodeId) {
-    let (gutter_w, show_nums, select_mode): (f32, bool, TextSelectMode) = opts;
+    let (gutter_w, show_nums, select_mode, fill_height): (f32, bool, TextSelectMode, bool) = opts;
     let (gutter_nodes, code_nodes): (Vec<NodeId>, Vec<NodeId>) = rows;
     let mut body_row_st: Style = Style::default();
     body_row_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
         .set_width(Length::Percent(100.0))
-        .set_min_height(Length::Percent(100.0))
         .set_align_items(AlignItems::Stretch);
+    if fill_height {
+        body_row_st
+            .get_mut_layout()
+            .set_min_height(Length::Percent(100.0));
+    }
     let body_row: NodeId = tree.create_view(body_row_st);
     let mut code_h_st: Style = Style::default().text_select(select_mode);
     code_h_st
@@ -650,20 +654,28 @@ pub(crate) fn mount_code_split_body_in_tree(
         .set_flex_grow(1.0)
         .set_flex_shrink(1.0)
         .set_min_width(Length::Px(0.0))
-        .set_min_height(Length::Percent(100.0))
         .set_align_items(AlignItems::Start)
         .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0));
+    if fill_height {
+        code_h_st
+            .get_mut_layout()
+            .set_min_height(Length::Percent(100.0));
+    }
     let code_h_scroll: NodeId = tree.create_scroll_view(code_h_st);
     let mut code_col_st: Style = Style::default().text_select(select_mode);
     code_col_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
         .set_min_width(Length::Percent(100.0))
-        .set_min_height(Length::Percent(100.0))
         .set_align_items(AlignItems::Stretch)
         .set_flex_shrink(0.0)
         .set_row_gap(CODE_LINE_GAP)
         .set_column_gap(0.0);
+    if fill_height {
+        code_col_st
+            .get_mut_layout()
+            .set_min_height(Length::Percent(100.0));
+    }
     let code_col: NodeId = tree.create_view(code_col_st);
     if !code_nodes.is_empty() {
         tree.append_children(code_col, &code_nodes);
@@ -734,7 +746,7 @@ pub(crate) fn mount_code_split_body(
             let (body_row, _, code_col): (NodeId, NodeId, NodeId) = mount_code_split_body_in_tree(
                 tree,
                 eva,
-                (gutter_w, show_nums, text_select),
+                (gutter_w, show_nums, text_select, true),
                 (gutter_nodes, code_nodes),
             );
             (body_row, code_col)

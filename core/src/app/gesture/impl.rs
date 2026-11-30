@@ -491,34 +491,54 @@ impl GestureArena {
         finger_dy: f32,
     ) -> Option<NodeId> {
         let scroll_dy: f32 = -finger_dy;
-        let mut hit_barrier: bool = false;
+        let mut first_scroll_box: Option<NodeId> = None;
         let mut cursor: Option<NodeId> = start;
         while let Some(aid) = cursor {
             let Some(node) = tree.get_node(aid) else {
                 break;
             };
             let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-            if metrics.get_is_scroll_box()
-                && axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), scroll_dy)
-            {
-                return Some(aid);
+            if metrics.get_is_scroll_box() {
+                if axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), scroll_dy) {
+                    return Some(aid);
+                }
+                if first_scroll_box.is_none() {
+                    first_scroll_box = Some(aid);
+                }
             }
             if is_overlay_scroll_barrier(node)
                 || (node.style_ref().paint_ref().get_stop_scroll_propagation()
                     && !metrics.get_is_scroll_box())
             {
-                hit_barrier = true;
                 break;
             }
             cursor = node.parent_id();
         }
-        if hit_barrier {
-            return None;
-        }
-        if let Some(start_id) = start
-            && tree.get_node(start_id).is_some()
+        if let Some(container_id) = first_scroll_box.or(start)
+            && tree.get_node(container_id).is_some()
         {
-            for child_id in tree.children_iter(start_id).rev() {
+            let allow_descendant_fallback: bool = start == Some(container_id)
+                || tree.child_count(container_id) <= 1
+                || tree.get_node(container_id).is_some_and(|n: &SceneNode| {
+                    matches!(
+                        n.style_ref().get_layout().get_flex_direction(),
+                        FlexDirection::Row | FlexDirection::RowReverse
+                    )
+                });
+            if !allow_descendant_fallback {
+                return None;
+            }
+            let allow_child_y: bool = match first_scroll_box
+                .and_then(|id: NodeId| tree.get_node(id))
+                .map(node_scroll_metrics)
+            {
+                Some(m) => m.get_max_y() <= SCROLL_OVERFLOW_EPS,
+                None => true,
+            };
+            if !allow_child_y {
+                return None;
+            }
+            for child_id in tree.children_iter(container_id).rev() {
                 if !tree.is_node_visible(child_id) {
                     continue;
                 }
@@ -527,16 +547,36 @@ impl GestureArena {
                     let blocked: bool = cstyle.paint_ref().get_pointer_events()
                         == PointerEvents::None
                         || is_overlay_scroll_barrier(child);
-                    if !blocked {
-                        let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
-                        if cmetrics.get_is_scroll_box()
-                            && axis_can_scroll(
-                                cmetrics.get_cur_y(),
-                                cmetrics.get_max_y(),
-                                scroll_dy,
-                            )
-                        {
-                            return Some(child_id);
+                    if blocked {
+                        continue;
+                    }
+                    let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
+                    if cmetrics.get_is_scroll_box()
+                        && axis_can_scroll(cmetrics.get_cur_y(), cmetrics.get_max_y(), scroll_dy)
+                    {
+                        return Some(child_id);
+                    }
+                    for grand_id in tree.children_iter(child_id).rev() {
+                        if !tree.is_node_visible(grand_id) {
+                            continue;
+                        }
+                        if let Some(grand) = tree.get_node(grand_id) {
+                            let gstyle: &Style = grand.style_ref();
+                            let gblocked: bool = gstyle.paint_ref().get_pointer_events()
+                                == PointerEvents::None
+                                || is_overlay_scroll_barrier(grand);
+                            if !gblocked {
+                                let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
+                                if gmetrics.get_is_scroll_box()
+                                    && axis_can_scroll(
+                                        gmetrics.get_cur_y(),
+                                        gmetrics.get_max_y(),
+                                        scroll_dy,
+                                    )
+                                {
+                                    return Some(grand_id);
+                                }
+                            }
                         }
                     }
                 }
@@ -586,12 +626,38 @@ impl GestureArena {
             }
             cursor = node.parent_id();
         }
-        if let Some(container_id) = fallback_container {
+        if let Some(container_id) = fallback_container.or(start) {
+            let allow_descendant_fallback: bool = start == Some(container_id)
+                || tree.child_count(container_id) <= 1
+                || tree.get_node(container_id).is_some_and(|n: &SceneNode| {
+                    matches!(
+                        n.style_ref().get_layout().get_flex_direction(),
+                        FlexDirection::Row | FlexDirection::RowReverse
+                    )
+                });
+            if !allow_descendant_fallback {
+                return None;
+            }
+            let allow_child_x: bool = match fallback_container
+                .and_then(|id: NodeId| tree.get_node(id))
+                .map(node_scroll_metrics)
+            {
+                Some(m) => m.get_max_x() <= SCROLL_OVERFLOW_EPS,
+                None => true,
+            };
+            if !allow_child_x {
+                return None;
+            }
             for child_id in tree.children_iter(container_id) {
                 if !tree.is_node_visible(child_id) {
                     continue;
                 }
                 if let Some(child) = tree.get_node(child_id) {
+                    if child.style_ref().paint_ref().get_pointer_events() == PointerEvents::None
+                        || is_overlay_scroll_barrier(child)
+                    {
+                        continue;
+                    }
                     let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
                     if cmetrics.get_is_scroll_box()
                         && axis_can_scroll(cmetrics.get_cur_x(), cmetrics.get_max_x(), scroll_dx)
@@ -603,6 +669,12 @@ impl GestureArena {
                             continue;
                         }
                         if let Some(grand) = tree.get_node(grand_id) {
+                            if grand.style_ref().paint_ref().get_pointer_events()
+                                == PointerEvents::None
+                                || is_overlay_scroll_barrier(grand)
+                            {
+                                continue;
+                            }
                             let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
                             if gmetrics.get_is_scroll_box()
                                 && axis_can_scroll(

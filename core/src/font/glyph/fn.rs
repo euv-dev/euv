@@ -69,13 +69,16 @@ pub fn glyph_bitmap_rows(ch: char) -> [u8; BITMAP_GLYPH_HEIGHT] {
 #[must_use]
 pub fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
     let code: u32 = ch as u32;
+    if matches!(code, 0x200B | 0x200C | 0x200D | 0xFE0E | 0xFE0F) {
+        return 0.0;
+    }
     let is_mono: bool = style.get_family() == FontFamily::Monospace;
     let bold_factor: f32 = if is_mono {
         1.0
     } else if style.get_weight().is_bold() {
-        1.04
+        1.08
     } else if matches!(style.get_weight(), FontWeight::Medium) {
-        1.02
+        1.03
     } else {
         1.0
     };
@@ -86,11 +89,11 @@ pub fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
             ASCII_ADVANCE_LUT[code as usize]
         }
     } else if is_wide_unicode(ch) {
-        1.04
+        1.10
     } else if is_mono {
         MONOSPACE_ADVANCE_RATIO
     } else {
-        0.76
+        0.85
     };
     style.get_font_size() * base_ratio * bold_factor + style.get_letter_spacing()
 }

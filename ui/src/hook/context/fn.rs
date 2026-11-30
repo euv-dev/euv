@@ -121,6 +121,74 @@ fn live_fullscreen_context() -> Option<Context> {
     })
 }
 
+/// Verifies that `portal` is a live, visible, non-empty fullscreen portal in `tree` with no hidden ancestor.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree.
+/// - `NodeId` - Fullscreen portal node handle.
+///
+/// # Returns
+///
+/// - `bool` - `true` only when `portal` is mounted as `NodeKind::Portal`, visible (`Display != None`, `opacity > 0.0`), has children, and has no hidden or zero-opacity ancestor.
+#[must_use]
+pub fn is_fullscreen_portal_visible(tree: &SceneTree, portal: NodeId) -> bool {
+    if portal == NodeId::default() {
+        return false;
+    }
+    let Some(node) = tree.get_node(portal) else {
+        return false;
+    };
+    if !matches!(node.get_kind(), NodeKind::Portal) {
+        return false;
+    }
+    if node.style_ref().get_layout().get_display() == Display::None
+        || node.style_ref().get_paint().get_opacity() <= 0.0
+        || !tree.has_children(portal)
+    {
+        return false;
+    }
+    let mut cur: Option<NodeId> = node.parent_id();
+    while let Some(anc_id) = cur {
+        let Some(anc) = tree.get_node(anc_id) else {
+            return false;
+        };
+        if anc.style_ref().get_layout().get_display() == Display::None
+            || anc.style_ref().get_paint().get_opacity() <= 0.0
+        {
+            return false;
+        }
+        cur = anc.parent_id();
+    }
+    true
+}
+
+/// Enters OS immersive fullscreen strictly when `portal` is verified live and visible in `ctx`'s scene tree.
+///
+/// Guarantees strong 1:1 consistency between fullscreen component visibility and system fullscreen state: if the portal failed to mount, was hidden, or has no children, system fullscreen is not invoked.
+///
+/// # Arguments
+///
+/// - `&Context` - Live application context handle.
+/// - `NodeId` - Fullscreen portal node handle expected to be visible.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `portal` is verified visible and fullscreen entry succeeded; `false` otherwise.
+#[must_use]
+pub fn enter_fullscreen_for_portal(ctx: &Context, portal: NodeId) -> bool {
+    bind_fullscreen_context(ctx);
+    let visible: bool = ctx.get_scene().with_read(
+        |tree: &SceneTree| is_fullscreen_portal_visible(tree, portal),
+        false,
+    );
+    if !visible {
+        return false;
+    }
+    enter_fullscreen();
+    true
+}
+
 /// Increments the global fullscreen depth counter, hiding shell navigation chrome and requesting OS immersive fullscreen on `0 -> 1`.
 pub fn enter_fullscreen() {
     let sig: Signal<bool> = fullscreen_signal();
@@ -907,6 +975,38 @@ fn remap_contextual_text(
     } else {
         None
     };
+    let oe: CodeThemePalette = CodeThemePalette::resolve(from.get_mode());
+    let ne: CodeThemePalette = CodeThemePalette::resolve(to.get_mode());
+    let is_code_surface: bool = rgb_eq(origin_eff_bg, oe.get_background())
+        || rgb_eq(origin_eff_bg, oe.get_line_highlight())
+        || rgb_eq(origin_eff_bg, oe.get_header_bg())
+        || rgb_eq(origin_eff_bg, oe.get_inline_code_bg());
+    let code_pairs: [(Color, Color); 18] = [
+        (oe.get_foreground(), ne.get_foreground()),
+        (oe.get_line_number(), ne.get_line_number()),
+        (oe.get_comment(), ne.get_comment()),
+        (oe.get_keyword(), ne.get_keyword()),
+        (oe.get_control(), ne.get_control()),
+        (oe.get_operator(), ne.get_operator()),
+        (oe.get_string(), ne.get_string()),
+        (oe.get_number(), ne.get_number()),
+        (oe.get_constant(), ne.get_constant()),
+        (oe.get_function(), ne.get_function()),
+        (oe.get_ty(), ne.get_ty()),
+        (oe.get_primitive(), ne.get_primitive()),
+        (oe.get_property(), ne.get_property()),
+        (oe.get_punctuation(), ne.get_punctuation()),
+        (oe.get_inline_code_fg(), ne.get_inline_code_fg()),
+        (oe.get_link(), ne.get_link()),
+        (oe.get_diff_add(), ne.get_diff_add()),
+        (oe.get_diff_del(), ne.get_diff_del()),
+    ];
+    let code_mapped: Option<Color> = remap_color_from_pairs(origin_text, &code_pairs);
+    if is_code_surface
+        && let Some(matched) = code_mapped
+    {
+        return matched;
+    }
     let ThemeRemapPairs { text, .. } = pairs;
     let candidate: Color = match contextual {
         Some(matched) => matched.with_alpha(origin_text.get_a()),
@@ -915,10 +1015,10 @@ fn remap_contextual_text(
     if !enforce_contrast {
         return candidate;
     }
-    let oe: CodeThemePalette = CodeThemePalette::resolve(from.get_mode());
     let is_muted: bool = rgb_eq(origin_text, op.get_muted_foreground())
         || rgb_eq(origin_text, oe.get_comment())
-        || rgb_eq(origin_text, oe.get_line_number());
+        || rgb_eq(origin_text, oe.get_line_number())
+        || code_mapped.is_some();
     let min_ratio: f32 = if is_muted {
         CONTRAST_MIN_MUTED
     } else {
