@@ -3977,7 +3977,15 @@ impl SceneTree {
     /// - `Option<String>` - Selected text string, or `None` when no text is selected.
     #[must_use]
     pub fn get_selected_text(&self) -> Option<String> {
-        self.extract_selected_text_filtered(None)
+        if let Some(sel) = self.extract_selected_text_filtered(None) {
+            return Some(sel);
+        }
+        let focused: NodeId = self.get_focus().focused_node()?;
+        let node: &SceneNode = self.get_node(focused)?;
+        if let NodeKind::Input(state) = node.get_kind() {
+            return state.selected_text().map(str::to_string);
+        }
+        None
     }
 
     /// Returns the currently selected UTF-8 substring only when the active selection lies inside `container`'s subtree.

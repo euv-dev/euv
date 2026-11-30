@@ -1709,6 +1709,59 @@ impl App {
         )
     }
 
+    /// Hit-tests `pos` in logical screen coordinates against a `NodeKind::Input` node to resolve its caret character index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Target input node handle.
+    /// - `Point` - Screen-space logical pointer coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Nearest character index in `0..=value.chars().count()`.
+    #[must_use]
+    fn hit_test_input_node_char(tree: &SceneTree, node_id: NodeId, pos: Point) -> usize {
+        let Some(node) = tree.get_node(node_id) else {
+            return 0;
+        };
+        let NodeKind::Input(state) = node.get_kind() else {
+            return 0;
+        };
+        if state.get_value().is_empty() {
+            return 0;
+        }
+        let lbox: LayoutBox = node.get_layout_box();
+        let outer: Rect = lbox.get_bounds();
+        let content_rect: Rect = lbox.get_content_bounds();
+        let screen_outer: Rect = tree.node_screen_bounds(node_id).unwrap_or(outer);
+        let screen_content: Rect = Rect::new(
+            screen_outer.get_x() + (content_rect.get_x() - outer.get_x()),
+            screen_outer.get_y() + (content_rect.get_y() - outer.get_y()),
+            content_rect.get_width(),
+            content_rect.get_height(),
+        );
+        let mut text_style: TextStyle = node.get_style().get_text();
+        let line_h: f32 = (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
+        let text_rect: Rect = if state.get_multiline() {
+            screen_content
+        } else {
+            text_style.set_overflow(TextOverflow::Clip);
+            let v_off: f32 = ((screen_content.get_height() - line_h) * 0.5).max(0.0);
+            Rect::new(
+                screen_content.get_x(),
+                screen_content.get_y() + v_off,
+                screen_content.get_width(),
+                line_h,
+            )
+        };
+        if state.get_password() {
+            let masked: String = "*".repeat(state.get_value().chars().count());
+            return hit_test_text_char(masked.as_str(), text_style, text_rect, pos);
+        }
+        hit_test_text_char(state.get_value().as_str(), text_style, text_rect, pos)
+    }
+
     /// Synchronizes OS soft-keyboard / IME visibility with the currently focused `NodeKind::Input`.
     ///
     /// # Arguments
@@ -5468,6 +5521,15 @@ impl App {
                 let mut out: Vec<(UiEventHandler, UiEvent)> = sb_callbacks;
                 if !arrested_fling {
                     out.extend(tree.update_focus(focus_target));
+                    if hit_enabled_input && let Some(fid) = focus_target {
+                        let clicked_char: usize = Self::hit_test_input_node_char(tree, fid, pos);
+                        if let Some(node) = tree.get_node_mut(fid)
+                            && let NodeKind::Input(state) = node.get_mut_kind()
+                        {
+                            state.set_caret_char_index(clicked_char, false);
+                            tree.mark_dirty(fid, DIRTY_PAINT | DIRTY_TEXT);
+                        }
+                    }
                 }
                 tree.get_mut_focus().set_pressed(press_target);
                 if let Some(id) = press_target {
@@ -6321,6 +6383,86 @@ impl App {
         {
             return;
         }
+        if focused_is_input
+            && cmd_or_ctrl
+            && matches!(key.get_code(), KeyCode::Character('a' | 'A'))
+        {
+            let selected_input: bool = scene.with_write(
+                |tree: &mut SceneTree| {
+                    tree.set_caret_visible(true);
+                    let Some(focused_id) = tree.get_focus().focused_node() else {
+                        return false;
+                    };
+                    if let Some(node) = tree.get_node_mut(focused_id)
+                        && let NodeKind::Input(state) = node.get_mut_kind()
+                    {
+                        let changed: bool = state.select_all();
+                        if changed {
+                            tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
+                        }
+                        return true;
+                    }
+                    false
+                },
+                false,
+            );
+            if selected_input {
+                return;
+            }
+        }
+        if focused_is_input
+            && cmd_or_ctrl
+            && matches!(key.get_code(), KeyCode::Character('x' | 'X'))
+        {
+            let (cut_text, cut_cbs): (Option<String>, Vec<(UiEventHandler, UiEvent)>) = scene
+                .with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_caret_visible(true);
+                        let Some(focused_id) = tree.get_focus().focused_node() else {
+                            return (None, Vec::new());
+                        };
+                        let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+                        let mut cut: Option<String> = None;
+                        if let Some(node) = tree.get_node_mut(focused_id)
+                            && let NodeKind::Input(state) = node.get_mut_kind()
+                            && let Some(removed) = state.cut_selected()
+                        {
+                            let updated: String = state.get_value().clone();
+                            cut = Some(removed);
+                            if let Some(h) = node
+                                .get_handlers()
+                                .handler_for(&UiEventKind::Change(String::new()))
+                            {
+                                out.push((
+                                    h,
+                                    UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                ));
+                            }
+                        }
+                        if cut.is_some() {
+                            let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
+                            tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                        }
+                        (cut, out)
+                    },
+                    (None, Vec::new()),
+                );
+            if let Some(removed) = cut_text {
+                let _: Result<(), PlatformError> = self.write_clipboard(removed.as_str());
+                self.sync_ime_focus();
+                Self::invoke_callbacks(cut_cbs);
+                return;
+            }
+        }
+        if focused_is_input
+            && cmd_or_ctrl
+            && matches!(key.get_code(), KeyCode::Character('v' | 'V'))
+            && let Some(pasted) = self.read_clipboard()
+            && !pasted.is_empty()
+        {
+            self.handle_text_input(pasted);
+            return;
+        }
         if !focused_is_input
             && cmd_or_ctrl
             && matches!(key.get_code(), KeyCode::Character('a' | 'A'))
@@ -6351,6 +6493,25 @@ impl App {
             }
         }
         if focused_is_input && matches!(key.get_code(), KeyCode::Back | KeyCode::Escape) {
+            let cleared_input_sel: bool = scene.with_write(
+                |tree: &mut SceneTree| {
+                    let Some(focused_id) = tree.get_focus().focused_node() else {
+                        return false;
+                    };
+                    if let Some(node) = tree.get_node_mut(focused_id)
+                        && let NodeKind::Input(state) = node.get_mut_kind()
+                        && state.clear_selection()
+                    {
+                        tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
+                        return true;
+                    }
+                    false
+                },
+                false,
+            );
+            if cleared_input_sel {
+                return;
+            }
             let blur_cbs: Vec<(UiEventHandler, UiEvent)> =
                 scene.with_write(|tree: &mut SceneTree| tree.update_focus(None), Vec::new());
             self.sync_ime_focus();
@@ -6397,52 +6558,113 @@ impl App {
                     return Vec::new();
                 };
                 let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
-                let mut dirty_input: bool = false;
+                let mut dirty_input_layout: bool = false;
+                let mut dirty_input_caret: bool = false;
                 let mut blur_single_line: bool = false;
+                let mods: Modifiers = key.get_modifiers();
+                let word_mod: bool = mods.get_alt() || mods.get_ctrl();
+                let shift_mod: bool = mods.get_shift();
+                let meta_mod: bool = mods.get_meta();
                 if let Some(node) = tree.get_node_mut(focused_id) {
                     if let Some(h) = node
                         .get_handlers()
-                        .handler_for(&UiEventKind::KeyDown(key.get_code(), key.get_modifiers()))
+                        .handler_for(&UiEventKind::KeyDown(key.get_code(), mods))
                     {
                         out.push((
                             h,
-                            UiEvent::new(
-                                focused_id,
-                                UiEventKind::KeyDown(key.get_code(), key.get_modifiers()),
-                            ),
+                            UiEvent::new(focused_id, UiEventKind::KeyDown(key.get_code(), mods)),
                         ));
                     }
                     let is_input: bool = matches!(node.get_kind(), NodeKind::Input(_));
-                    if key.get_code() == KeyCode::Backspace
-                        && let NodeKind::Input(state) = node.get_mut_kind()
-                    {
-                        state.backspace();
-                        let updated: String = state.get_value().clone();
-                        dirty_input = true;
-                        if let Some(h) = node
-                            .get_handlers()
-                            .handler_for(&UiEventKind::Change(String::new()))
-                        {
-                            out.push((h, UiEvent::new(focused_id, UiEventKind::Change(updated))));
-                        }
-                    } else if key.get_code() == KeyCode::Enter
-                        && let NodeKind::Input(state) = node.get_mut_kind()
-                    {
-                        if state.get_multiline() {
-                            state.insert_str("\n");
-                            let updated: String = state.get_value().clone();
-                            dirty_input = true;
-                            if let Some(h) = node
-                                .get_handlers()
-                                .handler_for(&UiEventKind::Change(String::new()))
-                            {
-                                out.push((
-                                    h,
-                                    UiEvent::new(focused_id, UiEventKind::Change(updated)),
-                                ));
+                    if let NodeKind::Input(state) = node.get_mut_kind() {
+                        match key.get_code() {
+                            KeyCode::Backspace => {
+                                let before: String = state.get_value().clone();
+                                if word_mod {
+                                    state.backspace_word();
+                                } else {
+                                    state.backspace();
+                                }
+                                dirty_input_caret = true;
+                                if *state.get_value() != before {
+                                    let updated: String = state.get_value().clone();
+                                    dirty_input_layout = true;
+                                    if let Some(h) = node
+                                        .get_handlers()
+                                        .handler_for(&UiEventKind::Change(String::new()))
+                                    {
+                                        out.push((
+                                            h,
+                                            UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                        ));
+                                    }
+                                }
                             }
-                        } else {
-                            blur_single_line = true;
+                            KeyCode::Delete => {
+                                let before: String = state.get_value().clone();
+                                if word_mod {
+                                    state.delete_word_forward();
+                                } else {
+                                    state.delete_forward();
+                                }
+                                dirty_input_caret = true;
+                                if *state.get_value() != before {
+                                    let updated: String = state.get_value().clone();
+                                    dirty_input_layout = true;
+                                    if let Some(h) = node
+                                        .get_handlers()
+                                        .handler_for(&UiEventKind::Change(String::new()))
+                                    {
+                                        out.push((
+                                            h,
+                                            UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                        ));
+                                    }
+                                }
+                            }
+                            KeyCode::ArrowLeft => {
+                                state.move_left(word_mod, meta_mod, shift_mod);
+                                dirty_input_caret = true;
+                            }
+                            KeyCode::ArrowRight => {
+                                state.move_right(word_mod, meta_mod, shift_mod);
+                                dirty_input_caret = true;
+                            }
+                            KeyCode::ArrowUp => {
+                                state.move_up(shift_mod);
+                                dirty_input_caret = true;
+                            }
+                            KeyCode::ArrowDown => {
+                                state.move_down(shift_mod);
+                                dirty_input_caret = true;
+                            }
+                            KeyCode::Home => {
+                                state.move_home(cmd_or_ctrl, shift_mod);
+                                dirty_input_caret = true;
+                            }
+                            KeyCode::End => {
+                                state.move_end(cmd_or_ctrl, shift_mod);
+                                dirty_input_caret = true;
+                            }
+                            KeyCode::Enter => {
+                                if state.get_multiline() {
+                                    state.insert_str("\n");
+                                    let updated: String = state.get_value().clone();
+                                    dirty_input_layout = true;
+                                    if let Some(h) = node
+                                        .get_handlers()
+                                        .handler_for(&UiEventKind::Change(String::new()))
+                                    {
+                                        out.push((
+                                            h,
+                                            UiEvent::new(focused_id, UiEventKind::Change(updated)),
+                                        ));
+                                    }
+                                } else {
+                                    blur_single_line = true;
+                                }
+                            }
+                            _ => {}
                         }
                     } else if !is_input
                         && matches!(key.get_code(), KeyCode::Enter | KeyCode::Space)
@@ -6460,9 +6682,11 @@ impl App {
                 }
                 if blur_single_line {
                     out.extend(tree.update_focus(None));
-                } else if dirty_input {
+                } else if dirty_input_layout {
                     let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
                     tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                } else if dirty_input_caret {
+                    tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
                 }
                 out
             },
