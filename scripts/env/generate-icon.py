@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate cross-platform Euv app icons from the canonical img/euv.png logo.
+"""Generate cross-platform Euv app icons from the canonical remote logo URL.
 
 Supports PNG, Windows ICO, macOS ICNS, and complete multi-platform icon suites
 with zero external Python dependencies (optional Pillow/sips acceleration).
@@ -78,8 +78,6 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _canonical_local_logo() -> Path:
-    return _repo_root() / "img" / "euv.png"
 
 
 def _is_valid_png_file(path: Path) -> bool:
@@ -161,7 +159,7 @@ def resolve_source_png(
     explicit_source: Optional[str] = None,
     explicit_url: Optional[str] = None,
 ) -> Path:
-    """Resolve the canonical RGBA PNG logo from explicit source, repo img/euv.png, or URL."""
+    """Resolve the canonical RGBA PNG logo by downloading from the remote URL (or explicit override)."""
     if explicit_source:
         src_path = Path(explicit_source)
         if src_path.is_file() and _is_valid_png_file(src_path):
@@ -181,10 +179,6 @@ def resolve_source_png(
             if downloaded is not None:
                 return downloaded
 
-    local_logo = _canonical_local_logo()
-    if local_logo.is_file() and _is_valid_png_file(local_logo):
-        return local_logo
-
     remote_url = explicit_url or os.environ.get("EUV_APP_ICON_URL", DEFAULT_LOGO_URL)
     if remote_url:
         downloaded = _download_remote_logo(remote_url)
@@ -192,7 +186,7 @@ def resolve_source_png(
             return downloaded
 
     raise RuntimeError(
-        f"Unable to locate canonical Euv logo at {local_logo} or download from {remote_url}"
+        f"Unable to download canonical Euv logo from {remote_url}"
     )
 
 
@@ -537,7 +531,7 @@ def export_branding_suite(
     source_png: Optional[Path] = None,
     source_url: Optional[str] = None,
 ) -> None:
-    """Export complete all-platform icon suite from the canonical img/euv.png source."""
+    """Export complete all-platform icon suite from the canonical remote logo URL."""
     resolved = resolve_source_png(
         explicit_source=str(source_png) if source_png is not None else None,
         explicit_url=source_url,
@@ -612,7 +606,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for arg in args_list
     ):
         parser = argparse.ArgumentParser(
-            description="Generate cross-platform Euv icons (PNG/ICO/ICNS) from img/euv.png."
+            description="Generate cross-platform Euv icons (PNG/ICO/ICNS) from the remote logo URL."
         )
         parser.add_argument(
             "--all",
@@ -629,7 +623,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "--source",
             type=Path,
             default=None,
-            help="Optional local master transparent RGBA PNG source (default: img/euv.png).",
+            help="Optional local master transparent RGBA PNG source override.",
         )
         parser.add_argument(
             "--url",

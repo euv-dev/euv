@@ -24,6 +24,10 @@ impl Default for GestureArena {
             started_ms: 0,
             wheel_isolation_secs: 0.0,
             pointer_idle_secs: HashMap::new(),
+            pending_focus_active: false,
+            pending_focus_target: None,
+            pending_focus_pos: Point::default(),
+            pending_focus_is_input: false,
         }
     }
 }
@@ -164,6 +168,7 @@ impl GestureArena {
         self.set_arrested_fling(false);
         self.set_route_swipe_allowed(false);
         self.set_started_ms(0);
+        self.cancel_pending_focus();
     }
 
     /// Resets all gesture sequence state, pointer idle timers, and wheel isolation cooldowns.
@@ -209,6 +214,7 @@ impl GestureArena {
         self.set_route_swipe_allowed(false);
         self.set_started_ms(started_ms);
         self.set_wheel_isolation_secs(0.0);
+        self.cancel_pending_focus();
         let _: Option<f32> = self.get_mut_pointer_idle_secs().insert(pointer_id, 0.0);
     }
 
@@ -248,7 +254,67 @@ impl GestureArena {
         self.set_active(winner);
         if suppress_click {
             self.set_suppress_click(true);
+            self.cancel_pending_focus();
         }
+    }
+
+    /// Queues a Tier 3 deferred focus transition awaiting clean tap release without stealing focus during scroll.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable gesture arena.
+    /// - `Option<NodeId>` - Target focusable node (`None` blurs on clean tap).
+    /// - `Point` - Logical press coordinates.
+    /// - `bool` - Whether `target` is an enabled editable `NodeKind::Input`.
+    pub(crate) fn set_pending_focus(
+        &mut self,
+        target: Option<NodeId>,
+        pos: Point,
+        is_input: bool,
+    ) {
+        self.set_pending_focus_active(true);
+        self.set_pending_focus_target(target);
+        self.set_pending_focus_pos(pos);
+        self.set_pending_focus_is_input(is_input);
+    }
+
+    /// Cancels any queued Tier 3 deferred focus transition when a higher-priority scroll, swipe, pinch, or cancel wins.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable gesture arena.
+    pub(crate) fn cancel_pending_focus(&mut self) {
+        self.set_pending_focus_active(false);
+        self.set_pending_focus_target(None);
+        self.set_pending_focus_pos(Point::default());
+        self.set_pending_focus_is_input(false);
+    }
+
+    /// Consumes and returns the queued Tier 3 deferred focus transition `(target, down_pos, is_input)`, if still active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable gesture arena.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Option<NodeId>, Point, bool)>` - Queued deferred focus payload if not cancelled by a higher-priority gesture.
+    #[must_use]
+    pub(crate) fn take_pending_focus(&mut self) -> Option<(Option<NodeId>, Point, bool)> {
+        if !self.get_pending_focus_active() {
+            return None;
+        }
+        let target: Option<NodeId> = {
+            let Self {
+                pending_focus_target,
+                ..
+            } = self;
+            *pending_focus_target
+        };
+        let pos: Point = self.get_pending_focus_pos();
+        let is_input: bool = self.get_pending_focus_is_input();
+        self.cancel_pending_focus();
+        Some((target, pos, is_input))
     }
 
     /// Marks `pointer_id` as freshly active to prevent stale-contact pruning.
@@ -314,6 +380,7 @@ impl GestureArena {
     /// - `&Self` - Mutable gesture arena.
     pub(crate) fn mark_wheel_scroll_burst(&mut self) {
         self.set_wheel_isolation_secs(GESTURE_WHEEL_ISOLATION_SECS);
+        self.cancel_pending_focus();
     }
 
     /// Returns `true` while a wheel or trackpad scroll burst is suppressing spurious hover transitions.
@@ -497,15 +564,19 @@ impl GestureArena {
     ) -> Option<NodeId> {
         let scroll_dx: f32 = -finger_dx;
         let mut cursor: Option<NodeId> = start;
+        let mut fallback_container: Option<NodeId> = None;
         while let Some(aid) = cursor {
             let Some(node) = tree.get_node(aid) else {
                 break;
             };
             let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-            if metrics.get_is_scroll_box()
-                && axis_can_scroll(metrics.get_cur_x(), metrics.get_max_x(), scroll_dx)
-            {
-                return Some(aid);
+            if metrics.get_is_scroll_box() {
+                if axis_can_scroll(metrics.get_cur_x(), metrics.get_max_x(), scroll_dx) {
+                    return Some(aid);
+                }
+                if fallback_container.is_none() {
+                    fallback_container = Some(aid);
+                }
             }
             if is_overlay_scroll_barrier(node)
                 || (node.style_ref().paint_ref().get_stop_scroll_propagation()
@@ -514,6 +585,38 @@ impl GestureArena {
                 break;
             }
             cursor = node.parent_id();
+        }
+        if let Some(container_id) = fallback_container {
+            for child_id in tree.children_iter(container_id) {
+                if !tree.is_node_visible(child_id) {
+                    continue;
+                }
+                if let Some(child) = tree.get_node(child_id) {
+                    let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
+                    if cmetrics.get_is_scroll_box()
+                        && axis_can_scroll(cmetrics.get_cur_x(), cmetrics.get_max_x(), scroll_dx)
+                    {
+                        return Some(child_id);
+                    }
+                    for grand_id in tree.children_iter(child_id) {
+                        if !tree.is_node_visible(grand_id) {
+                            continue;
+                        }
+                        if let Some(grand) = tree.get_node(grand_id) {
+                            let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
+                            if gmetrics.get_is_scroll_box()
+                                && axis_can_scroll(
+                                    gmetrics.get_cur_x(),
+                                    gmetrics.get_max_x(),
+                                    scroll_dx,
+                                )
+                            {
+                                return Some(grand_id);
+                            }
+                        }
+                    }
+                }
+            }
         }
         None
     }

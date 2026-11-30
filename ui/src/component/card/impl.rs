@@ -134,6 +134,7 @@ impl EuvHeader {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_width(Length::Percent(100.0))
+            .set_min_width(Length::Px(0.0))
             .set_row_gap(SPACE_XS)
             .set_column_gap(SPACE_XS)
             .set_padding(Edges::new(0.0, 0.0, SPACE_MD, 0.0));
@@ -142,6 +143,7 @@ impl EuvHeader {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
+            .set_min_width(Length::Px(0.0))
             .set_align_items(AlignItems::Center)
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
@@ -165,6 +167,7 @@ impl EuvHeader {
             .get_mut_text()
             .set_font_size(g.get_font_title())
             .set_weight(FontWeight::Bold)
+            .set_overflow(TextOverflow::Wrap)
             .set_color(bg_surface.get_fg());
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {

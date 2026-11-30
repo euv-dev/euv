@@ -1302,7 +1302,7 @@ impl EuvAppShell {
                                 flex_shrink: 1.0
                                 min_width: Length::Px(0.0)
                                 align: AlignItems::Center
-                                gap: SPACE_SM
+                                gap: SPACE_XS
                                 overflow: Overflow::Hidden
                                 cursor: CursorIcon::Pointer
                             }
@@ -1316,7 +1316,7 @@ impl EuvAppShell {
                                     flex_grow: 1.0
                                     flex_shrink: 1.0
                                     min_width: Length::Px(0.0)
-                                    font_size: 15.0
+                                    font_size: 14.0
                                     font_weight: FontWeight::Bold
                                     color: p.get_foreground()
                                     overflow: Overflow::Hidden
@@ -2211,15 +2211,11 @@ impl EuvAppShell {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let mask_all: u16 = dirty_l | DIRTY_PAINT;
                         if let Some(sp_n) = tree.get_node_mut(sidebar_safe_spacer) {
-                            let sp_disp: Display = if bottom_inset > 0.0 {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            };
+                            let sp_height: f32 = SPACE_LG + bottom_inset;
                             sp_n.get_mut_style()
                                 .get_mut_layout()
-                                .set_display(sp_disp)
-                                .set_height(Length::Px(bottom_inset))
+                                .set_display(Display::Flex)
+                                .set_height(Length::Px(sp_height))
                                 .set_flex_shrink(0.0);
                             tree.mark_dirty(sidebar_safe_spacer, mask_all);
                         }
@@ -2511,7 +2507,7 @@ impl EuvAppShell {
                                 .set_padding(Edges::new(
                                     rail_top_pad,
                                     SPACE_SM,
-                                    SPACE_LG,
+                                    0.0,
                                     SPACE_SM + left_inset,
                                 ));
                             tree.mark_dirty(nav_rail, mask_all);
@@ -2719,7 +2715,7 @@ impl EuvAppShell {
                             n.get_mut_style().get_mut_layout().set_padding(Edges::new(
                                 drawer_top_pad,
                                 SPACE_SM,
-                                SPACE_LG,
+                                0.0,
                                 SPACE_SM + left_inset,
                             ));
                             tree.mark_dirty(drawer_scroll, mask_all);

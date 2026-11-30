@@ -1112,18 +1112,38 @@ impl HardwareRenderer {
                             None
                         },
                     );
-                    let last_w: f32 = meas
-                        .get_lines()
-                        .last()
-                        .map(TextLine::get_width)
-                        .unwrap_or(0.0);
+                    let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
+                    let letter_sp: f32 = style.get_letter_spacing() * scale;
+                    let last_w_phys: f32 = if let Some(line) = meas.get_lines().last() {
+                        let font_provider: NativeSystemFont =
+                            readback.get_font_provider().clone();
+                        let atlas: &mut GlyphAtlas = readback.get_mut_glyph_atlas();
+                        let mut acc: f32 = 0.0;
+                        for ch in line.get_text().chars() {
+                            if ch == ' ' || ch == '\t' {
+                                acc += measure_char_advance(ch, *style) * scale + letter_sp;
+                            } else {
+                                let key: GlyphKey =
+                                    GlyphKey::from_text_style(ch, phys_font_px, *style);
+                                let g: &RasterizedGlyph =
+                                    atlas.get_or_rasterize_with(key, &font_provider);
+                                acc += (g.get_advance() as f32).max(1.0) + letter_sp;
+                            }
+                        }
+                        acc
+                    } else {
+                        0.0
+                    };
                     let line_idx: usize = meas.get_lines().len().saturating_sub(1);
-                    let trailing_gap: f32 = if last_w > 0.0 { 1.5 } else { 0.0 };
-                    let min_x: f32 = content_rect.get_x();
-                    let max_x: f32 = (content_rect.right() - 2.0).max(min_x);
-                    let caret_x: f32 = (text_rect.get_x() + last_w + trailing_gap)
-                        .min(max_x)
-                        .max(min_x);
+                    let trailing_gap_phys: f32 = if last_w_phys > 0.0 { 1.0 * scale } else { 0.0 };
+                    let min_x_phys: f32 = content_rect.get_x() * scale;
+                    let max_x_phys: f32 =
+                        ((content_rect.right() - 2.0) * scale).max(min_x_phys);
+                    let caret_x_phys: f32 = (text_rect.get_x() * scale
+                        + last_w_phys
+                        + trailing_gap_phys)
+                        .min(max_x_phys)
+                        .max(min_x_phys);
                     let caret_y: f32 = if *multiline {
                         (content_rect.get_y()
                             + (line_idx as f32) * meas.get_line_height_px()
@@ -1135,8 +1155,8 @@ impl HardwareRenderer {
                             + ((content_rect.get_height() - caret_height) * 0.5).max(0.0)
                     };
                     let quad: [f32; 4] = [
-                        caret_x * scale,
-                        caret_y * scale,
+                        caret_x_phys.round(),
+                        (caret_y * scale).round(),
                         (1.5 * scale).max(1.0),
                         (caret_height * scale).max(2.0),
                     ];

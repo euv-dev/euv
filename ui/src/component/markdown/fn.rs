@@ -640,6 +640,7 @@ pub(crate) fn mount_code_split_body_in_tree(
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
         .set_width(Length::Percent(100.0))
+        .set_min_height(Length::Percent(100.0))
         .set_align_items(AlignItems::Stretch);
     let body_row: NodeId = tree.create_view(body_row_st);
     let mut code_h_st: Style = Style::default().text_select(select_mode);
@@ -649,6 +650,7 @@ pub(crate) fn mount_code_split_body_in_tree(
         .set_flex_grow(1.0)
         .set_flex_shrink(1.0)
         .set_min_width(Length::Px(0.0))
+        .set_min_height(Length::Percent(100.0))
         .set_align_items(AlignItems::Start)
         .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0));
     let code_h_scroll: NodeId = tree.create_scroll_view(code_h_st);
@@ -657,6 +659,8 @@ pub(crate) fn mount_code_split_body_in_tree(
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
         .set_min_width(Length::Percent(100.0))
+        .set_min_height(Length::Percent(100.0))
+        .set_align_items(AlignItems::Stretch)
         .set_flex_shrink(0.0)
         .set_row_gap(CODE_LINE_GAP)
         .set_column_gap(0.0);

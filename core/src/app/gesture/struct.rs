@@ -64,6 +64,22 @@ pub(crate) struct GestureArena {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) pointer_idle_secs: HashMap<u64, f32>,
+    /// Whether a Tier 3 deferred focus transition is queued awaiting clean tap release (cancelled if scroll/swipe/pinch wins).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) pending_focus_active: bool,
+    /// Deferred focus target captured at `PointerDown` for touch/stylus or scroll-isolated contacts (`None` blurs on clean tap).
+    #[get(skip)]
+    #[set(pub(crate))]
+    pub(crate) pending_focus_target: Option<NodeId>,
+    /// Logical coordinates where the deferred focus contact started.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) pending_focus_pos: Point,
+    /// Whether `pending_focus_target` refers to an enabled editable `NodeKind::Input`.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) pending_focus_is_input: bool,
 }
 
 /// Scene-resolved targets and callbacks computed inside a single `PointerDown` write borrow.
@@ -93,4 +109,8 @@ pub(crate) struct PointerDownPlan {
     pub(crate) suppress_global_gestures: bool,
     /// Whether this press landed inside an actively flinging scroll container and arrested inertial momentum.
     pub(crate) arrested_fling: bool,
+    /// Whether focus & IME activation were deferred to clean `PointerUp` to prevent scroll-triggered keyboard popups.
+    pub(crate) deferred_focus_active: bool,
+    /// Deferred focus target (`Some(node)` to focus, `None` to blur) when `deferred_focus_active` is `true`.
+    pub(crate) deferred_focus_target: Option<NodeId>,
 }

@@ -149,12 +149,16 @@ pub(crate) fn find_scroll_chain_target(
     let dx: f32 = delta.get_x();
     let dy: f32 = delta.get_y();
     let mut cursor: Option<NodeId> = start;
+    let mut first_scroll_box: Option<NodeId> = None;
     while let Some(aid) = cursor {
         let Some(node) = tree.get_node(aid) else {
             break;
         };
         let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
         if metrics.get_is_scroll_box() {
+            if first_scroll_box.is_none() {
+                first_scroll_box = Some(aid);
+            }
             let can_x: bool = axis_can_scroll(metrics.get_cur_x(), metrics.get_max_x(), dx);
             let can_y: bool = axis_can_scroll(metrics.get_cur_y(), metrics.get_max_y(), dy);
             if can_x || can_y {
@@ -165,6 +169,36 @@ pub(crate) fn find_scroll_chain_target(
             break;
         }
         cursor = node.parent_id();
+    }
+    if dx.abs() > SCROLL_DELTA_EPS
+        && let Some(container_id) = first_scroll_box
+    {
+        for child_id in tree.children_iter(container_id) {
+            if !tree.is_node_visible(child_id) {
+                continue;
+            }
+            if let Some(child) = tree.get_node(child_id) {
+                let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
+                if cmetrics.get_is_scroll_box()
+                    && axis_can_scroll(cmetrics.get_cur_x(), cmetrics.get_max_x(), dx)
+                {
+                    return Some(child_id);
+                }
+                for grand_id in tree.children_iter(child_id) {
+                    if !tree.is_node_visible(grand_id) {
+                        continue;
+                    }
+                    if let Some(grand) = tree.get_node(grand_id) {
+                        let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
+                        if gmetrics.get_is_scroll_box()
+                            && axis_can_scroll(gmetrics.get_cur_x(), gmetrics.get_max_x(), dx)
+                        {
+                            return Some(grand_id);
+                        }
+                    }
+                }
+            }
+        }
     }
     None
 }

@@ -23,7 +23,7 @@ scripts/
 │   ├── common.sh                  # Shared logging, OS/arch detection, and env loader
 │   ├── doctor.sh                  # Multi-platform toolchain, VM, OpenHarmony, vivo BlueOS Studio & device diagnostics
 │   ├── env.sh                     # Local environment exports (gitignored SDK/NDK/OHOS/WASM paths)
-│   ├── generate-icon.py           # Cross-platform PNG/ICO/ICNS app icon generator from img/euv.png
+│   ├── generate-icon.py           # Cross-platform PNG/ICO/ICNS app icon generator from remote logo URL
 │   ├── setup-all.sh               # Full cross-platform environment bootstrap
 │   ├── setup-rust.sh              # Rust targets (16 triples incl. OHOS/watchOS) & WASM tools
 │   ├── setup-web.sh               # WebAssembly, Playwright & browser prerequisites

@@ -352,9 +352,9 @@ pub(crate) fn mount_native_app_shell(
     );
     let scheme_menu_open: Signal<bool> = Signal::new(false);
     let (top_actions, palette_btn_desk): (NodeId, NodeId) =
-        mount_topbar_actions(state_shell, scheme_menu_open, tokens);
+        mount_topbar_actions(state_shell, scheme_menu_open, tokens, true);
     let (mobile_actions, palette_btn_mob): (NodeId, NodeId) =
-        mount_topbar_actions(state_shell, scheme_menu_open, tokens);
+        mount_topbar_actions(state_shell, scheme_menu_open, tokens, false);
     let shell_node: NodeId = view! {
         EuvAppShell {
             brand: SHOWCASE_BRAND.to_string()
@@ -1172,6 +1172,7 @@ pub(crate) fn mount_topbar_actions(
     state: &ShowcaseState,
     scheme_menu_open: Signal<bool>,
     tokens: ThemeTokens,
+    include_settings: bool,
 ) -> (NodeId, NodeId) {
     let cmd_open: Signal<bool> = state.get_cmd_palette_open();
     let st_mode: ShowcaseState = state.clone();
@@ -1276,18 +1277,20 @@ pub(crate) fn mount_topbar_actions(
                     painter: paint_mode
                 }
             }
-            row {
-                bind_style: icon_btn_style
-                role: A11yRole::Button
-                a11y_label: BTN_SETTINGS_A11Y.to_string()
-                on_click: on_open_settings
-                canvas {
-                    style: {
-                        width: Length::Px(TOPBAR_ICON_SIZE)
-                        height: Length::Px(TOPBAR_ICON_SIZE)
+            if include_settings {
+                row {
+                    bind_style: icon_btn_style
+                    role: A11yRole::Button
+                    a11y_label: BTN_SETTINGS_A11Y.to_string()
+                    on_click: on_open_settings
+                    canvas {
+                        style: {
+                            width: Length::Px(TOPBAR_ICON_SIZE)
+                            height: Length::Px(TOPBAR_ICON_SIZE)
+                        }
+                        caching: CanvasCaching::RetainedStatic
+                        painter: paint_settings
                     }
-                    caching: CanvasCaching::RetainedStatic
-                    painter: paint_settings
                 }
             }
         }

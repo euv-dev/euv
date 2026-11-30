@@ -5283,7 +5283,7 @@ impl SoftwareRenderer {
         let caret_w_phys: f32 = (1.5 * scale).max(1.5);
         let min_x: f32 = content_rect.get_x() * scale;
         let max_x: f32 = (content_rect.right() * scale - caret_w_phys - 1.0).max(min_x);
-        let trailing_gap_phys: f32 = if last_w_phys > 0.0 { 1.5 * scale } else { 0.0 };
+        let trailing_gap_phys: f32 = if last_w_phys > 0.0 { 1.0 * scale } else { 0.0 };
         let caret_x_phys: f32 = (text_rect.get_x() * scale + last_w_phys + trailing_gap_phys)
             .min(max_x)
             .max(min_x);
