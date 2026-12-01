@@ -33,6 +33,7 @@ exclude = [
     "**/.DS_Store",
     "www",
     "dist",
+    ".euv-updates",
 ]
 
 [workspace]

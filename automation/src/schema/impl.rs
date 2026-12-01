@@ -862,6 +862,46 @@ impl AiAppHooks {
         self
     }
 
+    /// Registers a unified configuration mutator invoked by `AiAction::SetConfig` and `AiAction::ApplyConfig`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source hooks builder.
+    /// - `F` - Closure accepting `(key, value)` and returning `Result<Value, String>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated hooks builder.
+    #[must_use]
+    pub fn on_set_config<F>(mut self, handler: F) -> Self
+    where
+        F: FnMut(&str, &Value) -> Result<Value, String> + 'static,
+    {
+        let Self { config_handler, .. } = &mut self;
+        *config_handler = Some(Rc::new(RefCell::new(handler)));
+        self
+    }
+
+    /// Registers a read-only configuration reader invoked by `AiSchemaRequest::GetConfig`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source hooks builder.
+    /// - `F` - Closure accepting requested key slice (empty = all) and returning structured JSON.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated hooks builder.
+    #[must_use]
+    pub fn on_get_config<F>(mut self, reader: F) -> Self
+    where
+        F: FnMut(&[String]) -> Value + 'static,
+    {
+        let Self { config_reader, .. } = &mut self;
+        *config_reader = Some(Rc::new(RefCell::new(reader)));
+        self
+    }
+
     /// Invokes the route getter if registered.
     ///
     /// # Arguments
@@ -984,6 +1024,60 @@ impl AiAppHooks {
         handler
             .try_borrow_mut()
             .map_err(|err: BorrowMutError| err.to_string())?(command, payload)
+    }
+
+    /// Executes the registered configuration mutator hook.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hooks reference.
+    /// - `&str` - Dot-separated configuration key.
+    /// - `&Value` - Target JSON value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Applied value confirmation or error.
+    pub(crate) fn invoke_set_config(&self, key: &str, value: &Value) -> Result<Value, String> {
+        let Self { config_handler, .. } = self;
+        let Some(handler) = config_handler.as_ref() else {
+            return Err(ERR_NO_CONFIG_HOOK.to_string());
+        };
+        handler
+            .try_borrow_mut()
+            .map_err(|err: BorrowMutError| err.to_string())?(key, value)
+    }
+
+    /// Returns `true` when a custom configuration mutator hook has been registered.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hooks reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `on_set_config` was attached.
+    #[must_use]
+    pub(crate) fn has_config_handler(&self) -> bool {
+        let Self { config_handler, .. } = self;
+        config_handler.is_some()
+    }
+
+    /// Reads active host-application configuration entries via the registered reader hook.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hooks reference.
+    /// - `&[String]` - Requested key filter (empty = all exposed keys).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Value>` - Host configuration JSON object if a reader hook is registered.
+    #[must_use]
+    pub(crate) fn read_config(&self, keys: &[String]) -> Option<Value> {
+        let Self { config_reader, .. } = self;
+        let reader: &AiConfigReader = config_reader.as_ref()?;
+        let mut f = reader.try_borrow_mut().ok()?;
+        Some(f(keys))
     }
 }
 
@@ -4300,6 +4394,10 @@ impl AiSchemaProtocol {
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
+            AiSchemaRequest::GetConfig { keys } => {
+                let cfg: Value = Self::read_config(app, &keys, hooks);
+                AiSchemaResponse::success_v2(cfg)
+            }
             AiSchemaRequest::QueryNodes { selector } => {
                 let matches: Vec<AiLayoutNode> = Self::query_nodes_direct(app, &selector);
                 match to_value(matches) {
@@ -4375,116 +4473,8 @@ impl AiSchemaProtocol {
                 }
             }
             AiSchemaRequest::ExecuteAction { action } => {
-                let mut custom_result: Option<Value> = None;
-                let exec_res: Result<(), AutomationError> = match action {
-                    AiAction::Click { selector } => UiAutomator::new(app)
-                        .click(&selector)
-                        .map(|_: FrameStats| ()),
-                    AiAction::ClickAt { x, y } => {
-                        UiAutomator::new(app).click_at(x, y).map(|_: FrameStats| ())
-                    }
-                    AiAction::DoubleClick { selector } => UiAutomator::new(app)
-                        .double_click(&selector)
-                        .map(|_: FrameStats| ()),
-                    AiAction::Hover { selector } => UiAutomator::new(app)
-                        .hover(&selector)
-                        .map(|_: FrameStats| ()),
-                    AiAction::Focus { selector } => UiAutomator::new(app)
-                        .focus(&selector)
-                        .map(|_: FrameStats| ()),
-                    AiAction::TypeText { selector, text } => UiAutomator::new(app)
-                        .type_text(&selector, &text)
-                        .map(|_: FrameStats| ()),
-                    AiAction::ClearInput { selector } => UiAutomator::new(app)
-                        .clear_input(&selector)
-                        .map(|_: FrameStats| ()),
-                    AiAction::Drag { from, to } => UiAutomator::new(app)
-                        .drag(&from, &to)
-                        .map(|_: FrameStats| ()),
-                    AiAction::DragPoints {
-                        from_x,
-                        from_y,
-                        to_x,
-                        to_y,
-                    } => UiAutomator::new(app)
-                        .drag_points(from_x, from_y, to_x, to_y)
-                        .map(|_: FrameStats| ()),
-                    AiAction::Gesture {
-                        gesture,
-                        x,
-                        y,
-                        dx,
-                        dy,
-                        scale,
-                    } => UiAutomator::new(app)
-                        .gesture(gesture, x, y, dx, dy, scale)
-                        .map(|_: FrameStats| ()),
-                    AiAction::Scroll { selector, dx, dy } => UiAutomator::new(app)
-                        .scroll(&selector, dx, dy)
-                        .map(|_: FrameStats| ()),
-                    AiAction::PressKey { key } => UiAutomator::new(app)
-                        .press_key_name(&key)
-                        .map(|_: FrameStats| ()),
-                    AiAction::Resize {
-                        width,
-                        height,
-                        scale,
-                    } => UiAutomator::new(app)
-                        .resize(width, height, scale)
-                        .map(|_: FrameStats| ()),
-                    AiAction::StepFrames { count } => UiAutomator::new(app)
-                        .step_frames(count)
-                        .map(|_: FrameStats| ()),
-                    AiAction::StepGame { dt_secs, frames } => UiAutomator::new(app)
-                        .step_game(dt_secs, frames)
-                        .map(|_: FrameStats| ()),
-                    AiAction::SetFpsLimit { fps } => UiAutomator::new(app)
-                        .set_fps_limit(fps)
-                        .map(|_: FrameStats| ()),
-                    AiAction::Navigate { route } => match hooks {
-                        Some(h) => h
-                            .invoke_navigate(&route)
-                            .map_err(AutomationError::RuntimeError)
-                            .and_then(|()| UiAutomator::new(app).step().map(|_: FrameStats| ())),
-                        None => Err(AutomationError::RuntimeError(
-                            ERR_NO_NAVIGATE_HOOK.to_string(),
-                        )),
-                    },
-                    AiAction::SetTheme { scheme, mode } => match hooks {
-                        Some(h) => h
-                            .invoke_set_theme(scheme.as_deref(), mode.as_deref())
-                            .map_err(AutomationError::RuntimeError)
-                            .and_then(|()| UiAutomator::new(app).step().map(|_: FrameStats| ())),
-                        None => {
-                            if let Some(m) = mode.as_deref() {
-                                let wid: WindowId = app.get_window_state().get_id();
-                                let parsed: ThemeMode = if m.eq_ignore_ascii_case(THEME_MODE_DARK) {
-                                    ThemeMode::Dark
-                                } else {
-                                    ThemeMode::Light
-                                };
-                                app.dispatch_window_event(WindowEvent::ThemeChanged(wid, parsed));
-                                UiAutomator::new(app).step().map(|_: FrameStats| ())
-                            } else {
-                                Err(AutomationError::RuntimeError(ERR_NO_THEME_HOOK.to_string()))
-                            }
-                        }
-                    },
-                    AiAction::GameControl { command, payload } => match hooks {
-                        Some(h) => h
-                            .invoke_game_control(&command, &payload)
-                            .map_err(AutomationError::RuntimeError)
-                            .and_then(|val: Value| {
-                                custom_result = Some(val);
-                                UiAutomator::new(app)
-                                    .step_game(1.0 / 60.0, 1)
-                                    .map(|_: FrameStats| ())
-                            }),
-                        None => Err(AutomationError::RuntimeError(ERR_NO_GAME_HOOK.to_string())),
-                    },
-                };
-                match exec_res {
-                    Ok(()) => {
+                match Self::execute_single_action(app, action, hooks, false) {
+                    Ok((custom_result, _)) => {
                         let snap: AiRuntimeSnapshot = Self::snapshot_with_hooks(app, false, hooks);
                         match to_value(snap) {
                             Ok(mut v) => {
@@ -4499,6 +4489,18 @@ impl AiSchemaProtocol {
                             Err(err) => AiSchemaResponse::failure(err.to_string()),
                         }
                     }
+                    Err(err) => AiSchemaResponse::failure(err.to_string()),
+                }
+            }
+            AiSchemaRequest::ExecuteBatch {
+                actions,
+                step_after_each,
+                include_snapshot,
+            } => {
+                let report: AiBatchReport =
+                    Self::execute_batch(app, actions, step_after_each, include_snapshot, hooks);
+                match to_value(report) {
+                    Ok(v) => AiSchemaResponse::success_v2(v),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4532,6 +4534,657 @@ impl AiSchemaProtocol {
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
+        }
+    }
+
+    /// Reads active core and host-application configuration values without traversing the layout tree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `&[String]` - Optional key whitelist (empty returns all exposed configuration keys).
+    /// - `Option<&AiAppHooks>` - Optional host configuration reader hooks.
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - Structured JSON object mapping configuration keys to their current values.
+    #[must_use]
+    pub fn read_config(app: &App, keys: &[String], hooks: Option<&AiAppHooks>) -> Value {
+        let ws: WindowState = app.get_window_state();
+        let stats: FrameStats = app.get_renderer().get_last_stats();
+        let mut out: Map<String, Value> = Map::new();
+        let _: Option<Value> = out.insert(
+            CONFIG_KEY_FPS_LIMIT.to_string(),
+            match app.fps_limit() {
+                Some(fps) => Value::from(fps),
+                None => Value::Null,
+            },
+        );
+        let mut vp: Map<String, Value> = Map::new();
+        let _: Option<Value> = vp.insert("width".to_string(), Value::from(ws.get_logical_width()));
+        let _: Option<Value> =
+            vp.insert("height".to_string(), Value::from(ws.get_logical_height()));
+        let _: Option<Value> = vp.insert("scale".to_string(), Value::from(ws.get_scale_factor()));
+        let _: Option<Value> = out.insert(CONFIG_KEY_VIEWPORT.to_string(), Value::Object(vp));
+        let _: Option<Value> = out.insert(
+            CONFIG_KEY_THEME_MODE.to_string(),
+            Value::String(
+                Self::theme_mode_label(app.get_context().get_theme_mode().get_untracked())
+                    .to_string(),
+            ),
+        );
+        let _: Option<Value> = out.insert(
+            CONFIG_KEY_RENDER_MODE.to_string(),
+            Value::String(Self::render_mode_label(stats.get_active_mode()).to_string()),
+        );
+        let _: Option<Value> = out.insert(
+            CONFIG_KEY_RENDER_BACKEND.to_string(),
+            Value::String(Self::graphics_backend_label(stats.get_active_backend()).to_string()),
+        );
+        let _: Option<Value> = out.insert(
+            CONFIG_KEY_PLATFORM.to_string(),
+            Value::String(Self::platform_kind_label(app.platform_kind()).to_string()),
+        );
+        if let Some(route) = hooks.and_then(AiAppHooks::read_route) {
+            let _: Option<Value> = out.insert(CONFIG_KEY_ROUTE.to_string(), Value::String(route));
+        }
+        if let Some(scheme) = hooks.and_then(AiAppHooks::read_scheme) {
+            let _: Option<Value> =
+                out.insert(CONFIG_KEY_THEME_SCHEME.to_string(), Value::String(scheme));
+        }
+        if let Some(Value::Object(host_map)) = hooks.and_then(|h: &AiAppHooks| h.read_config(keys))
+        {
+            for (k, v) in host_map.into_iter() {
+                let _: Option<Value> = out.insert(k, v);
+            }
+        }
+        if keys.is_empty() {
+            return Value::Object(out);
+        }
+        let wanted: HashSet<&str> = keys.iter().map(String::as_str).collect();
+        let mut filtered: Map<String, Value> = Map::new();
+        for (k, v) in out.into_iter() {
+            if wanted.contains(k.as_str()) {
+                let _: Option<Value> = filtered.insert(k, v);
+            }
+        }
+        Value::Object(filtered)
+    }
+
+    /// Applies a single configuration key/value mutation to core `App` state or registered host hooks without stepping a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application runtime.
+    /// - `&str` - Dot-separated configuration key.
+    /// - `&Value` - Target JSON configuration value.
+    /// - `Option<&AiAppHooks>` - Optional host configuration hooks.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, AutomationError>` - Applied confirmation JSON value or error.
+    fn apply_single_config(
+        app: &mut App,
+        key: &str,
+        value: &Value,
+        hooks: Option<&AiAppHooks>,
+    ) -> Result<Value, AutomationError> {
+        if key == CONFIG_KEY_FPS_LIMIT {
+            let limit: Option<u32> = if value.is_null() {
+                None
+            } else if let Some(n) = value.as_u64() {
+                if n == 0 { None } else { Some(n as u32) }
+            } else {
+                return Err(AutomationError::RuntimeError(
+                    "fps_limit expects null or unsigned integer".to_string(),
+                ));
+            };
+            app.set_fps_limit(limit);
+            return Ok(match limit {
+                Some(fps) => Value::from(fps),
+                None => Value::Null,
+            });
+        }
+        if key == CONFIG_KEY_VIEWPORT {
+            let width: u32 = value
+                .get("width")
+                .and_then(Value::as_u64)
+                .map(|w: u64| w as u32)
+                .ok_or_else(|| {
+                    AutomationError::RuntimeError(
+                        "viewport expects object with numeric width and height".to_string(),
+                    )
+                })?;
+            let height: u32 = value
+                .get("height")
+                .and_then(Value::as_u64)
+                .map(|h: u64| h as u32)
+                .ok_or_else(|| {
+                    AutomationError::RuntimeError(
+                        "viewport expects object with numeric width and height".to_string(),
+                    )
+                })?;
+            let scale: f32 = value
+                .get("scale")
+                .and_then(Value::as_f64)
+                .map(|s: f64| s as f32)
+                .unwrap_or_else(|| app.get_window_state().get_scale_factor());
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::Resized(
+                wid,
+                width.max(64),
+                height.max(64),
+                scale,
+            ));
+            let mut res: Map<String, Value> = Map::new();
+            let _: Option<Value> = res.insert("width".to_string(), Value::from(width.max(64)));
+            let _: Option<Value> = res.insert("height".to_string(), Value::from(height.max(64)));
+            let _: Option<Value> = res.insert("scale".to_string(), Value::from(scale));
+            return Ok(Value::Object(res));
+        }
+        if let Some(h) = hooks
+            && h.has_config_handler()
+        {
+            return h
+                .invoke_set_config(key, value)
+                .map_err(AutomationError::RuntimeError);
+        }
+        if key == CONFIG_KEY_ROUTE {
+            let route: &str = value.as_str().ok_or_else(|| {
+                AutomationError::RuntimeError("route expects a string value".to_string())
+            })?;
+            return match hooks {
+                Some(h) => h
+                    .invoke_navigate(route)
+                    .map(|()| Value::String(route.to_string()))
+                    .map_err(AutomationError::RuntimeError),
+                None => Err(AutomationError::RuntimeError(
+                    ERR_NO_NAVIGATE_HOOK.to_string(),
+                )),
+            };
+        }
+        if key == CONFIG_KEY_THEME_SCHEME {
+            let scheme: &str = value.as_str().ok_or_else(|| {
+                AutomationError::RuntimeError("theme.scheme expects a string value".to_string())
+            })?;
+            return match hooks {
+                Some(h) => h
+                    .invoke_set_theme(Some(scheme), None)
+                    .map(|()| Value::String(scheme.to_string()))
+                    .map_err(AutomationError::RuntimeError),
+                None => Err(AutomationError::RuntimeError(ERR_NO_THEME_HOOK.to_string())),
+            };
+        }
+        if key == CONFIG_KEY_THEME_MODE {
+            let mode: &str = value.as_str().ok_or_else(|| {
+                AutomationError::RuntimeError("theme.mode expects a string value".to_string())
+            })?;
+            return match hooks {
+                Some(h) => h
+                    .invoke_set_theme(None, Some(mode))
+                    .map(|()| Value::String(mode.to_string()))
+                    .map_err(AutomationError::RuntimeError),
+                None => {
+                    let wid: WindowId = app.get_window_state().get_id();
+                    let parsed: ThemeMode = if mode.eq_ignore_ascii_case(THEME_MODE_DARK) {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    };
+                    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, parsed));
+                    Ok(Value::String(Self::theme_mode_label(parsed).to_string()))
+                }
+            };
+        }
+        Err(AutomationError::RuntimeError(
+            ERR_NO_CONFIG_HOOK.to_string(),
+        ))
+    }
+
+    /// Executes a single `AiAction`, optionally deferring the frame render step for coalesced batching.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application runtime.
+    /// - `AiAction` - Action command to execute.
+    /// - `Option<&AiAppHooks>` - Optional host route/theme/config/game hooks.
+    /// - `bool` - When `true`, defers stepping the frame for state-only actions (`SetConfig`, `ApplyConfig`, `Navigate`, `SetTheme`, `SetFpsLimit`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(Option<Value>, bool), AutomationError>` - `(optional_result_payload, deferred_frame_step_pending)`.
+    fn execute_single_action(
+        app: &mut App,
+        action: AiAction,
+        hooks: Option<&AiAppHooks>,
+        defer_step: bool,
+    ) -> Result<(Option<Value>, bool), AutomationError> {
+        match action {
+            AiAction::Click { selector } => UiAutomator::new(app)
+                .click(&selector)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::ClickAt { x, y } => UiAutomator::new(app)
+                .click_at(x, y)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::DoubleClick { selector } => UiAutomator::new(app)
+                .double_click(&selector)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::Hover { selector } => UiAutomator::new(app)
+                .hover(&selector)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::Focus { selector } => UiAutomator::new(app)
+                .focus(&selector)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::TypeText { selector, text } => UiAutomator::new(app)
+                .type_text(&selector, &text)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::ClearInput { selector } => UiAutomator::new(app)
+                .clear_input(&selector)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::Drag { from, to } => UiAutomator::new(app)
+                .drag(&from, &to)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::DragPoints {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+            } => UiAutomator::new(app)
+                .drag_points(from_x, from_y, to_x, to_y)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::Gesture {
+                gesture,
+                x,
+                y,
+                dx,
+                dy,
+                scale,
+            } => UiAutomator::new(app)
+                .gesture(gesture, x, y, dx, dy, scale)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::Scroll { selector, dx, dy } => UiAutomator::new(app)
+                .scroll(&selector, dx, dy)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::PressKey { key } => UiAutomator::new(app)
+                .press_key_name(&key)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::Resize {
+                width,
+                height,
+                scale,
+            } => {
+                if defer_step {
+                    let wid: WindowId = app.get_window_state().get_id();
+                    app.dispatch_window_event(WindowEvent::Resized(
+                        wid,
+                        width.max(64),
+                        height.max(64),
+                        scale,
+                    ));
+                    Ok((None, true))
+                } else {
+                    UiAutomator::new(app)
+                        .resize(width, height, scale)
+                        .map(|_: FrameStats| (None, false))
+                }
+            }
+            AiAction::StepFrames { count } => UiAutomator::new(app)
+                .step_frames(count)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::StepGame { dt_secs, frames } => UiAutomator::new(app)
+                .step_game(dt_secs, frames)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::SetFpsLimit { fps } => {
+                if defer_step {
+                    app.set_fps_limit(fps);
+                    Ok((None, true))
+                } else {
+                    UiAutomator::new(app)
+                        .set_fps_limit(fps)
+                        .map(|_: FrameStats| (None, false))
+                }
+            }
+            AiAction::Navigate { route } => match hooks {
+                Some(h) => {
+                    h.invoke_navigate(&route)
+                        .map_err(AutomationError::RuntimeError)?;
+                    if defer_step {
+                        Ok((None, true))
+                    } else {
+                        UiAutomator::new(app)
+                            .step()
+                            .map(|_: FrameStats| (None, false))
+                    }
+                }
+                None => Err(AutomationError::RuntimeError(
+                    ERR_NO_NAVIGATE_HOOK.to_string(),
+                )),
+            },
+            AiAction::SetTheme { scheme, mode } => {
+                match hooks {
+                    Some(h) => {
+                        h.invoke_set_theme(scheme.as_deref(), mode.as_deref())
+                            .map_err(AutomationError::RuntimeError)?;
+                    }
+                    None => {
+                        if let Some(m) = mode.as_deref() {
+                            let wid: WindowId = app.get_window_state().get_id();
+                            let parsed: ThemeMode = if m.eq_ignore_ascii_case(THEME_MODE_DARK) {
+                                ThemeMode::Dark
+                            } else {
+                                ThemeMode::Light
+                            };
+                            app.dispatch_window_event(WindowEvent::ThemeChanged(wid, parsed));
+                        } else {
+                            return Err(AutomationError::RuntimeError(
+                                ERR_NO_THEME_HOOK.to_string(),
+                            ));
+                        }
+                    }
+                }
+                if defer_step {
+                    Ok((None, true))
+                } else {
+                    UiAutomator::new(app)
+                        .step()
+                        .map(|_: FrameStats| (None, false))
+                }
+            }
+            AiAction::SetConfig { key, value } => {
+                let applied: Value = Self::apply_single_config(app, &key, &value, hooks)?;
+                let mut map: Map<String, Value> = Map::new();
+                let _: Option<Value> = map.insert(key, applied);
+                if defer_step {
+                    Ok((Some(Value::Object(map)), true))
+                } else {
+                    UiAutomator::new(app)
+                        .step()
+                        .map(|_: FrameStats| (Some(Value::Object(map)), false))
+                }
+            }
+            AiAction::ApplyConfig { entries } => {
+                let mut applied_map: Map<String, Value> = Map::new();
+                for (key, value) in entries.into_iter() {
+                    let applied: Value = Self::apply_single_config(app, &key, &value, hooks)?;
+                    let _: Option<Value> = applied_map.insert(key, applied);
+                }
+                if defer_step {
+                    Ok((Some(Value::Object(applied_map)), true))
+                } else {
+                    UiAutomator::new(app)
+                        .step()
+                        .map(|_: FrameStats| (Some(Value::Object(applied_map)), false))
+                }
+            }
+            AiAction::GameControl { command, payload } => match hooks {
+                Some(h) => h
+                    .invoke_game_control(&command, &payload)
+                    .map_err(AutomationError::RuntimeError)
+                    .and_then(|val: Value| {
+                        UiAutomator::new(app)
+                            .step_game(1.0 / 60.0, 1)
+                            .map(|_: FrameStats| (Some(val), false))
+                    }),
+                None => Err(AutomationError::RuntimeError(ERR_NO_GAME_HOOK.to_string())),
+            },
+        }
+    }
+
+    /// Returns `true` when `action` relies on fresh laid-out screen coordinates and requires any deferred config/route changes to flush first.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiAction` - Candidate action.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when layout must be up to date before executing `action`.
+    #[must_use]
+    fn action_requires_fresh_layout(action: &AiAction) -> bool {
+        !matches!(
+            action,
+            AiAction::SetConfig { .. }
+                | AiAction::ApplyConfig { .. }
+                | AiAction::Navigate { .. }
+                | AiAction::SetTheme { .. }
+                | AiAction::SetFpsLimit { .. }
+                | AiAction::Resize { .. }
+        )
+    }
+
+    /// Executes an ordered batch of actions in a single protocol call, coalescing consecutive config/route/theme updates into one render frame when `step_after_each == false`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application runtime.
+    /// - `Vec<AiAction>` - Ordered actions to execute.
+    /// - `bool` - When `true`, steps a frame after every action; when `false`, coalesces consecutive state-only actions.
+    /// - `bool` - When `true`, attaches a lightweight post-batch `AiRuntimeSnapshot` (without full layout tree).
+    /// - `Option<&AiAppHooks>` - Optional host route/theme/config/game hooks.
+    ///
+    /// # Returns
+    ///
+    /// - `AiBatchReport` - Per-step execution outcomes, frame telemetry, layout anomalies, and optional snapshot.
+    pub fn execute_batch(
+        app: &mut App,
+        actions: Vec<AiAction>,
+        step_after_each: bool,
+        include_snapshot: bool,
+        hooks: Option<&AiAppHooks>,
+    ) -> AiBatchReport {
+        let total_steps: usize = actions.len();
+        let mut steps: Vec<AiBatchStepResult> = Vec::with_capacity(total_steps);
+        let mut completed_steps: usize = 0;
+        let mut all_ok: bool = true;
+        let mut pending_step: bool = false;
+        for (idx, action) in actions.into_iter().enumerate() {
+            if pending_step && Self::action_requires_fresh_layout(&action) {
+                if let Err(err) = UiAutomator::new(app).step() {
+                    steps.push(AiBatchStepResult::new(
+                        idx,
+                        false,
+                        None,
+                        Some(err.to_string()),
+                    ));
+                    all_ok = false;
+                    pending_step = false;
+                    break;
+                }
+                pending_step = false;
+            }
+            let defer: bool = !step_after_each;
+            match Self::execute_single_action(app, action, hooks, defer) {
+                Ok((res_val, deferred)) => {
+                    if deferred {
+                        pending_step = true;
+                    }
+                    completed_steps += 1;
+                    steps.push(AiBatchStepResult::new(idx, true, res_val, None));
+                }
+                Err(err) => {
+                    steps.push(AiBatchStepResult::new(
+                        idx,
+                        false,
+                        None,
+                        Some(err.to_string()),
+                    ));
+                    all_ok = false;
+                    break;
+                }
+            }
+        }
+        if pending_step {
+            let _: Result<FrameStats, AutomationError> = UiAutomator::new(app).step();
+        }
+        let ws: WindowState = app.get_window_state();
+        let frame_id: u64 = app.get_renderer().get_last_stats().get_frame_index();
+        let (scene_revision, anomalies): (u64, Vec<AiLayoutAnomaly>) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut found: Vec<AiLayoutAnomaly> = Vec::new();
+                let mut scratch: Vec<(u32, AiRect)> = Vec::with_capacity(16);
+                Self::detect_anomalies_direct(
+                    tree,
+                    tree.get_root(),
+                    Point::new(0.0, 0.0),
+                    ws.get_logical_width(),
+                    (true, false),
+                    &mut scratch,
+                    &mut found,
+                );
+                (tree.get_revision(), found)
+            },
+            (app.get_last_rendered_revision(), Vec::new()),
+        );
+        let snapshot: Option<AiRuntimeSnapshot> = if include_snapshot {
+            Some(Self::snapshot_with_hooks(app, false, hooks))
+        } else {
+            None
+        };
+        AiBatchReport {
+            ok: all_ok,
+            completed_steps,
+            total_steps,
+            frame_id,
+            scene_revision,
+            steps,
+            anomalies,
+            snapshot,
+        }
+    }
+
+    /// Parses a cross-platform `euv://automation/...` deep-link URI into a typed `AiSchemaRequest`.
+    ///
+    /// Supported forms across Desktop, Web, Android, iOS, and HarmonyOS:
+    /// - `euv://automation/config?route=/markdown&theme.mode=Dark&fps_limit=60`
+    /// - `euv://automation/navigate?route=/charts`
+    /// - `euv://automation/get_config?keys=route,theme.mode`
+    /// - `euv://automation/request?json=<url-encoded-AiSchemaRequest>`
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw custom protocol URI.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiSchemaRequest>` - Decoded request if `uri` matches the `euv://automation` scheme.
+    #[must_use]
+    pub fn parse_protocol_uri(uri: &str) -> Option<AiSchemaRequest> {
+        let trimmed: &str = uri.trim();
+        let rest: &str = trimmed
+            .strip_prefix("euv://automation/")
+            .or_else(|| trimmed.strip_prefix("euv://control/"))?;
+        let (path_part, query_part): (&str, &str) = rest.split_once('?').unwrap_or((rest, ""));
+        let command: &str = path_part.trim_matches('/');
+        let mut params: BTreeMap<String, String> = BTreeMap::new();
+        for pair in query_part.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = pair.split_once('=') {
+                let dk: String = Self::percent_decode(k);
+                let dv: String = Self::percent_decode(v);
+                if !dk.is_empty() {
+                    let _: Option<String> = params.insert(dk, dv);
+                }
+            }
+        }
+        match command {
+            "request" => {
+                let raw_json: &String = params.get("json")?;
+                from_str::<AiSchemaRequest>(raw_json).ok()
+            }
+            "get_config" => {
+                let keys: Vec<String> = params
+                    .get("keys")
+                    .map(|s: &String| {
+                        s.split(',')
+                            .map(str::trim)
+                            .filter(|k: &&str| !k.is_empty())
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(AiSchemaRequest::GetConfig { keys })
+            }
+            "navigate" => {
+                let route: String = params.get("route")?.clone();
+                Some(AiSchemaRequest::ExecuteAction {
+                    action: AiAction::Navigate { route },
+                })
+            }
+            "config" => {
+                if params.is_empty() {
+                    return Some(AiSchemaRequest::GetConfig { keys: Vec::new() });
+                }
+                let mut entries: BTreeMap<String, Value> = BTreeMap::new();
+                for (k, v) in params.into_iter() {
+                    let parsed: Value = from_str::<Value>(&v).unwrap_or(Value::String(v));
+                    let _: Option<Value> = entries.insert(k, parsed);
+                }
+                Some(AiSchemaRequest::ExecuteAction {
+                    action: AiAction::ApplyConfig { entries },
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Decodes a minimal percent-encoded URI component (`%XX` and `+` -> space).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Percent-encoded slice.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Decoded UTF-8 string.
+    #[must_use]
+    fn percent_decode(input: &str) -> String {
+        let bytes: &[u8] = input.as_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'+' => {
+                    out.push(b' ');
+                    i += 1;
+                }
+                b'%' if i + 2 < bytes.len() => {
+                    let hi: Option<u8> = Self::hex_nibble(bytes[i + 1]);
+                    let lo: Option<u8> = Self::hex_nibble(bytes[i + 2]);
+                    if let (Some(h), Some(l)) = (hi, lo) {
+                        out.push((h << 4) | l);
+                        i += 3;
+                    } else {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+                other => {
+                    out.push(other);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+    }
+
+    /// Converts a single ASCII hex digit byte into its numeric nibble value (`0..=15`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - ASCII byte.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u8>` - Numeric value `0..=15` when valid hex.
+    #[must_use]
+    fn hex_nibble(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
         }
     }
 
@@ -4570,6 +5223,27 @@ impl AiSchemaProtocol {
             Err(err) => AiSchemaResponse::failure(format!("{ERR_INVALID_REQUEST_JSON}: {err}")),
         };
         to_string(&resp).unwrap_or_default()
+    }
+
+    /// Parses and executes a cross-platform `euv://automation/...` protocol URI against `app` with optional `AiAppHooks`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application runtime.
+    /// - `&str` - Raw custom protocol URI.
+    /// - `Option<&AiAppHooks>` - Optional host telemetry and control hooks.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Serialized `AiSchemaResponse` JSON string if `uri` matched the automation protocol.
+    pub fn handle_uri_with_hooks(
+        app: &mut App,
+        uri: &str,
+        hooks: Option<&AiAppHooks>,
+    ) -> Option<String> {
+        let req: AiSchemaRequest = Self::parse_protocol_uri(uri)?;
+        let resp: AiSchemaResponse = Self::handle_with_hooks(app, req, hooks);
+        Some(to_string(&resp).unwrap_or_default())
     }
 
     /// Parses a JSON string into a `serde_json::Value` (falling back to `Value::Null` on error).

@@ -184,6 +184,18 @@ pub enum AiAction {
         /// Optional appearance mode (`"Light"` or `"Dark"`).
         mode: Option<String>,
     },
+    /// Updates a single core or host-application runtime configuration key (`"fps_limit"`, `"viewport"`, `"route"`, `"theme.mode"`, etc.).
+    SetConfig {
+        /// Dot-separated configuration key.
+        key: String,
+        /// Target JSON configuration value.
+        value: Value,
+    },
+    /// Atomically applies multiple configuration key-value entries before advancing a single UI frame.
+    ApplyConfig {
+        /// Deterministic map of configuration keys to JSON values.
+        entries: BTreeMap<String, Value>,
+    },
     /// Invokes a custom 3D/2D game engine command via `AiAppHooks`.
     GameControl {
         /// Command name (e.g. `"camera_mode"`, `"reset"`, `"preset"`, `"sun_azimuth"`).
@@ -215,6 +227,12 @@ pub enum AiSchemaRequest {
     },
     /// Returns the compiled semantic accessibility tree (`Vec<AiA11yNode>`).
     AccessibilityTree,
+    /// Reads active core and host-application configuration values without traversing or building the layout tree.
+    GetConfig {
+        /// Optional list of configuration keys to read (empty returns all exposed configuration keys).
+        #[serde(default)]
+        keys: Vec<String>,
+    },
     /// Queries all visible nodes matching `selector` directly over `SceneTree` and returns their screen bounds and metadata.
     QueryNodes {
         /// Declarative UI locator.
@@ -269,6 +287,17 @@ pub enum AiSchemaRequest {
     ExecuteAction {
         /// Action command to execute.
         action: AiAction,
+    },
+    /// Executes an ordered batch of configuration changes, route switches, and UI interactions in one round-trip.
+    ExecuteBatch {
+        /// Ordered actions to execute (stops on first failure).
+        actions: Vec<AiAction>,
+        /// When `true`, forces a render frame step after each non-UI action; when `false`, coalesces consecutive config/route/theme updates into one frame step.
+        #[serde(default)]
+        step_after_each: bool,
+        /// When `true`, attaches a lightweight post-batch `AiRuntimeSnapshot` (without full layout tree).
+        #[serde(default)]
+        include_snapshot: bool,
     },
     /// Executes a declarative multi-step `UiTestScript` and returns a structured `UiTestReport`.
     RunTestScript {

@@ -12,4 +12,5 @@ dist
 .DS_Store
 .codegraph/
 .worktrees/
+.euv-updates/
 scripts/env/env.sh

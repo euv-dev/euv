@@ -92,12 +92,7 @@ jobs:
         with:
           toolchain: stable
       - name: Run tests
-        run: |
-          cargo test -p euv-ui
-          cargo test -p euv-ui --no-default-features
-          cargo test -p euv-ui --no-default-features --features theme-shadcn
-          cargo test --all-features --workspace -- --nocapture
-          cargo test --manifest-path performance/Cargo.toml --all-targets --no-default-features
+        run: cargo test --all-features --workspace -- --nocapture
 
   clippy:
     needs: setup

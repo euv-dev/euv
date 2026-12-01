@@ -73,7 +73,7 @@ impl EuvBadge {
             .set_height(Length::Px(24.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
-            .set_padding(Edges::symmetric(0.0, 10.0))
+            .set_padding(Edges::symmetric(0.0, SPACE_SM))
             .set_overflow(Overflow::Hidden);
         row_st
             .get_mut_paint()

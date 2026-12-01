@@ -138,7 +138,6 @@ impl EuvTextarea {
             background: card_surface.get_bg()
             border: (g.get_border_width(), card_surface.get_border())
             radius: g.get_radius_md()
-            focus_ring: Border::new(g.get_ring_width(), p.get_ring())
             overflow: Overflow::Hidden
             color: card_surface.get_fg()
             font_size: g.get_font_body()
@@ -1367,7 +1366,7 @@ impl EuvColorPicker {
                             radius: g.get_radius_sm()
                             overflow: Overflow::Hidden
                             background: swatch_color
-                            border: (if active { 2.0 } else { border_w }, if active { p.get_foreground() } else { p.get_border() })
+                            border: (border_w, if active { p.get_foreground() } else { p.get_border() })
                             cursor: CursorIcon::Pointer
                         }
                         role: A11yRole::Button
@@ -1431,12 +1430,7 @@ impl EuvColorPicker {
         owned_nodes.extend(swatch_nodes.iter().copied());
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_state: Cell<(Color, ThemeKey)> = Cell::new((init_color, init_tok.key()));
-        let swatch_dirty: u16 = if (border_w - 2.0).abs() > f32::EPSILON {
-            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-            dirty_l | DIRTY_PAINT
-        } else {
-            DIRTY_PAINT
-        };
+        let swatch_dirty: u16 = DIRTY_PAINT;
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_color: Color = sig.get();
@@ -1448,7 +1442,7 @@ impl EuvColorPicker {
                 }
                 let live_p: ThemePalette = tok.get_palette();
                 let live_bw: f32 = tok.get_geometry().get_border_width();
-                let active_border: Border = Border::new(2.0, live_p.get_foreground());
+                let active_border: Border = Border::new(live_bw, live_p.get_foreground());
                 let idle_border: Border = Border::new(live_bw, live_p.get_border());
                 handle.with_write(
                     |tree: &mut SceneTree| {

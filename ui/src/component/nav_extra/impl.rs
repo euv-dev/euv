@@ -582,6 +582,7 @@ impl EuvAccordion {
                             align: AlignItems::Center
                             gap: SPACE_SM
                             padding: Edges::symmetric(SPACE_SM, SPACE_MD)
+                            radius: concentric_radius(g.get_radius_md(), g.get_border_width())
                             background: init_hdr_bg
                             cursor: CursorIcon::Pointer
                             overflow: Overflow::Hidden

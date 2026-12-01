@@ -2,6 +2,7 @@
 set -euo pipefail
 
 export PYTHONDONTWRITEBYTECODE=1
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 
 python3 - "$REPO_ROOT" <<'PY'
@@ -44,26 +45,22 @@ crate_bin = shutil.which("crate", path=env["PATH"])
 if crate_bin is None:
     print(
         "pre-commit (.githooks/euv): 'crate' not found on PATH. "
-        "Install with: cargo install crate-cli",
+        "Install with: cargo install crate-cli --version 10.10.0 --locked",
         file=sys.stderr,
     )
     sys.exit(1)
+
 print("pre-commit (.githooks/euv): running crate fmt ...", flush=True)
 res = subprocess.run([crate_bin, "fmt"], cwd=str(repo), env=env)
 if res.returncode != 0:
     sys.exit(res.returncode)
 
-euv_bin = shutil.which("euv", path=env["PATH"])
-if euv_bin is not None:
-    print("pre-commit (.githooks/euv): running euv fmt ...", flush=True)
-    res = subprocess.run([euv_bin, "fmt"], cwd=str(repo), env=env)
-else:
-    print("pre-commit (.githooks/euv): running cargo run -p euv-cli -- fmt ...", flush=True)
-    res = subprocess.run(
-        ["cargo", "run", "-p", "euv-cli", "--", "fmt"],
-        cwd=str(repo),
-        env=env,
-    )
+print("pre-commit (.githooks/euv): running cargo run -p euv-cli -- fmt ...", flush=True)
+res = subprocess.run(
+    ["cargo", "run", "-p", "euv-cli", "--", "fmt"],
+    cwd=str(repo),
+    env=env,
+)
 if res.returncode != 0:
     sys.exit(res.returncode)
 
@@ -104,13 +101,54 @@ if [[ "${GLOBAL_PRE_COMMIT_ACTIVE:-0}" != "1" ]]; then
     fi
 fi
 
-if [[ "${EUV_SKIP_TESTS:-0}" != "1" ]]; then
-    STAGED_CODE=$(git -C "$REPO_ROOT" diff --cached --name-only --diff-filter=ACMR -- \
-        ':(exclude)target/*' ':(exclude)*.lock' | grep -E '\.(rs|toml)$' || true)
-    if [[ -n "$STAGED_CODE" ]]; then
-        export PATH="$HOME/.cargo/bin:$PATH"
-        echo "pre-commit (.githooks/euv): running unit tests (set EUV_SKIP_TESTS=1 to bypass) ..."
-        cargo test -p euv-ui --lib --quiet
-        cargo test -p euv-example --lib --quiet
+STAGED_CODE=$(git -C "$REPO_ROOT" diff --cached --name-only --diff-filter=ACMR -- \
+    ':(exclude)target/*' | grep -E '\.(rs|toml|lock)$|^\.github/workflows/rust\.yml$' || true)
+
+if [[ -n "$STAGED_CODE" ]]; then
+    cd "$REPO_ROOT"
+
+    # 1. CI `check` job: strict format verification
+    echo "pre-commit (.githooks/euv): [CI check] verifying formatting ..."
+    crate fmt --check
+    cargo run -p euv-cli -- fmt --check
+    cargo fmt --all -- --check
+
+    if [[ "${EUV_SKIP_TESTS:-0}" != "1" ]]; then
+        # 2. CI `clippy` job: strict lint check with warnings denied
+        echo "pre-commit (.githooks/euv): [CI clippy] running clippy (-D warnings) ..."
+        cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
+        cargo clippy --all-features --workspace --all-targets -- -D warnings
+        cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings
+
+        # 3. CI `tests` job: full workspace test suite
+        echo "pre-commit (.githooks/euv): [CI tests] running workspace tests ..."
+        cargo test --all-features --workspace
+
+        # 4. CI `build` job: 7-platform target checks (-D warnings) + headless smoke & CLI verification
+        echo "pre-commit (.githooks/euv): [CI build] checking 7 platform targets (-D warnings) ..."
+        CI_TARGETS=(
+            aarch64-apple-darwin
+            aarch64-apple-ios
+            aarch64-apple-ios-sim
+            aarch64-linux-android
+            wasm32-unknown-unknown
+            x86_64-pc-windows-msvc
+            x86_64-unknown-linux-gnu
+        )
+        INSTALLED_TARGETS="$(rustup target list --installed)"
+        for target in "${CI_TARGETS[@]}"; do
+            if ! printf '%s\n' "$INSTALLED_TARGETS" | grep -qx "$target"; then
+                echo "pre-commit (.githooks/euv): missing Rust target '${target}'. Install with: rustup target add ${target}" >&2
+                exit 1
+            fi
+            echo "  -> checking target ${target} ..."
+            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --target "$target"
+        done
+
+        echo "pre-commit (.githooks/euv): [CI build] running headless smoke & CLI checks ..."
+        cargo run -p euv-example -- --headless --software
+        cargo run -p euv-docs -- --headless
+        cargo run -p euv-cli -- doctor
+        cargo run -p euv-cli -- build --target all --plan
     fi
 fi

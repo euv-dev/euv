@@ -556,7 +556,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                     .column()
                     .width(Length::Percent(100.0))
                     .radius(lg.get_radius_lg())
-                    .border(if hovered { 1.0 } else { 0.0 }, border_c)
+                    .border(lg.get_border_width(), border_c)
                     .overflow(Overflow::Hidden)
                     .cursor(CursorIcon::Pointer)
             };
@@ -1500,7 +1500,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                     .width(Length::Percent(100.0))
                     .radius(lg.get_radius_lg())
                     .border(
-                        if hovered { 1.0 } else { 0.0 },
+                        lg.get_border_width(),
                         if hovered {
                             lp.get_primary()
                         } else {
@@ -2923,6 +2923,7 @@ fn mount_unlocked_doc_article(
                             width: Length::Percent(100.0)
                             max_height: Length::Px(init_toc_max_h)
                             overflow: Overflow::Scroll
+                            stop_scroll_propagation: true
                         }
                         { right_toc_widget }
                     }

@@ -22,6 +22,18 @@ pub const FLAG_AI_SCHEMA: &str = "--ai-schema";
 /// Dev-only CLI flag executing a single AI Schema v1 JSON request against the headless showcase.
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub const FLAG_AI_QUERY: &str = "--ai-query";
+/// Dev-only CLI flag executing a single `euv://automation/...` protocol URI against the headless showcase.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub const FLAG_AI_URI: &str = "--ai-uri";
+/// Environment variable overriding the dev automation bridge bind address (defaults to `127.0.0.1:4174`).
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub const ENV_AI_INSPECTOR_ADDR: &str = "EUV_AI_INSPECTOR_ADDR";
+/// Browser `window` property exposing the dev-only JSON automation protocol entrypoint on Web/WebView.
+#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+pub(crate) const WEB_PROP_EUV_AUTOMATION: &str = "__euv_automation";
+/// Browser `window` property exposing the dev-only `euv://automation/...` URI dispatcher on Web/WebView.
+#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+pub(crate) const WEB_PROP_EUV_AUTOMATION_URI: &str = "__euv_automation_uri";
 /// DOM KeyboardEvent key name for Enter.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_KEY_ENTER: &str = "Enter";

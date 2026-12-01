@@ -821,6 +821,61 @@ pub struct AiAppHooks {
     #[new(skip)]
     #[debug(skip)]
     pub(crate) game_control_handler: Option<AiGameControlHandler>,
+    /// Callback mutating any host-application runtime configuration key.
+    #[new(skip)]
+    #[debug(skip)]
+    pub(crate) config_handler: Option<AiConfigHandler>,
+    /// Callback reading active host-application configuration values.
+    #[new(skip)]
+    #[debug(skip)]
+    pub(crate) config_reader: Option<AiConfigReader>,
+}
+
+/// Per-action execution outcome entry emitted inside `AiBatchReport`.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiBatchStepResult {
+    /// Zero-based index of the action in the submitted batch.
+    #[get(type(copy))]
+    pub(crate) step_index: usize,
+    /// Whether this step succeeded.
+    #[get(type(copy))]
+    pub(crate) ok: bool,
+    /// Optional structured result payload returned by `SetConfig`, `ApplyConfig`, or `GameControl`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) result: Option<Value>,
+    /// Optional error message when `ok == false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) error: Option<String>,
+}
+
+/// Aggregated result returned by `AiSchemaRequest::ExecuteBatch`.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiBatchReport {
+    /// True when every action in the batch succeeded.
+    #[get(type(copy))]
+    pub(crate) ok: bool,
+    /// Number of actions completed successfully.
+    #[get(type(copy))]
+    pub(crate) completed_steps: usize,
+    /// Total actions submitted in the batch.
+    #[get(type(copy))]
+    pub(crate) total_steps: usize,
+    /// Current frame identifier after executing the batch.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Current scene revision after executing the batch.
+    #[get(type(copy))]
+    pub(crate) scene_revision: u64,
+    /// Per-step execution outcomes.
+    pub(crate) steps: Vec<AiBatchStepResult>,
+    /// Post-batch layout anomalies detected without building a full layout tree.
+    pub(crate) anomalies: Vec<AiLayoutAnomaly>,
+    /// Optional lightweight post-batch runtime snapshot when `include_snapshot == true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) snapshot: Option<AiRuntimeSnapshot>,
 }
 
 /// Result of an AI Schema `HitTest` query at logical coordinates `(x, y)`.

@@ -752,3 +752,164 @@ fn dev_bridge_enforces_loopback_session_capabilities_and_coalesced_observations(
         assert_eq!(bridge.poll(&mut app), 0);
     }
 }
+
+/// Verifies `GetConfig`, `SetConfig`, `ApplyConfig`, single-frame `ExecuteBatch`, and `euv://automation/...` URI dispatch.
+#[test]
+fn test_unified_config_batch_and_uri_protocol() {
+    let (mut app, clicks, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let mode_sig: Signal<String> = Signal::new("Light".to_string());
+    let rtl_sig: Signal<bool> = Signal::new(false);
+    let hooks: AiAppHooks = AiAppHooks::new()
+        .on_route(move || route_sig.get_untracked())
+        .on_navigate(move |r: &str| {
+            let _: bool = route_sig.set_if_changed(r.to_string());
+            Ok(())
+        })
+        .on_set_config(move |key: &str, value: &Value| match key {
+            "route" => {
+                let s: &str = value
+                    .as_str()
+                    .ok_or_else(|| "route expects string".to_string())?;
+                let _: bool = route_sig.set_if_changed(s.to_string());
+                Ok(Value::String(s.to_string()))
+            }
+            "theme.mode" => {
+                let s: &str = value
+                    .as_str()
+                    .ok_or_else(|| "theme.mode expects string".to_string())?;
+                let _: bool = mode_sig.set_if_changed(s.to_string());
+                Ok(Value::String(s.to_string()))
+            }
+            "lab.rtl" => {
+                let b: bool = value
+                    .as_bool()
+                    .ok_or_else(|| "lab.rtl expects bool".to_string())?;
+                let _: bool = rtl_sig.set_if_changed(b);
+                Ok(Value::Bool(b))
+            }
+            other => Err(format!("Unknown config key: {other}")),
+        })
+        .on_get_config(move |_keys: &[String]| {
+            json!({
+                "route": route_sig.get_untracked(),
+                "theme.mode": mode_sig.get_untracked(),
+                "lab.rtl": rtl_sig.get_untracked(),
+            })
+        });
+    let before_frame: u64 = app.get_renderer().get_last_stats().get_frame_index();
+    let mut entries: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = entries.insert("route".to_string(), json!("/markdown"));
+    let _: Option<Value> = entries.insert("theme.mode".to_string(), json!("Dark"));
+    let _: Option<Value> = entries.insert("lab.rtl".to_string(), json!(true));
+    let _: Option<Value> = entries.insert("fps_limit".to_string(), json!(60));
+    let batch_resp: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks(
+        &mut app,
+        AiSchemaRequest::ExecuteBatch {
+            actions: vec![
+                AiAction::ApplyConfig { entries },
+                AiAction::Click {
+                    selector: UiSelector::ByText("Increment Counter".to_string()),
+                },
+            ],
+            step_after_each: false,
+            include_snapshot: false,
+        },
+        Some(&hooks),
+    );
+    assert!(batch_resp.get_ok());
+    let report: AiBatchReport = from_value(batch_resp.get_data().clone()).unwrap();
+    assert!(report.get_ok());
+    assert_eq!(report.get_completed_steps(), 2);
+    assert_eq!(report.get_total_steps(), 2);
+    assert_eq!(route_sig.get_untracked(), "/markdown");
+    assert_eq!(mode_sig.get_untracked(), "Dark");
+    assert!(rtl_sig.get_untracked());
+    assert_eq!(app.fps_limit(), Some(60));
+    assert_eq!(clicks.get_untracked(), 1);
+    assert!(app.get_renderer().get_last_stats().get_frame_index() >= before_frame + 2);
+    let cfg_resp: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks(
+        &mut app,
+        AiSchemaRequest::GetConfig {
+            keys: vec![
+                "route".to_string(),
+                "theme.mode".to_string(),
+                "lab.rtl".to_string(),
+                "fps_limit".to_string(),
+            ],
+        },
+        Some(&hooks),
+    );
+    assert!(cfg_resp.get_ok());
+    assert_eq!(cfg_resp.get_data()["route"], json!("/markdown"));
+    assert_eq!(cfg_resp.get_data()["theme.mode"], json!("Dark"));
+    assert_eq!(cfg_resp.get_data()["lab.rtl"], json!(true));
+    assert_eq!(cfg_resp.get_data()["fps_limit"], json!(60));
+    let uri_out: String = AiSchemaProtocol::handle_uri_with_hooks(
+        &mut app,
+        "euv://automation/config?route=%2Fcharts&theme.mode=Light&lab.rtl=false&fps_limit=120",
+        Some(&hooks),
+    )
+    .expect("automation URI must parse");
+    assert!(uri_out.contains("\"ok\":true"));
+    assert_eq!(route_sig.get_untracked(), "/charts");
+    assert_eq!(mode_sig.get_untracked(), "Light");
+    assert!(!rtl_sig.get_untracked());
+    assert_eq!(app.fps_limit(), Some(120));
+}
+
+/// Verifies `DevAutomationBridge` HTTP `GET/POST /ai/config` and `POST /ai/batch` routes enforce read-only vs `ReadAndAct` capability gating.
+#[test]
+fn test_dev_bridge_config_and_batch_http_endpoints() {
+    let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    {
+        let route_sig: Signal<String> = Signal::new("/".to_string());
+        let hooks: AiAppHooks = AiAppHooks::new()
+            .on_route(move || route_sig.get_untracked())
+            .on_set_config(move |key: &str, value: &Value| {
+                if key == "route"
+                    && let Some(r) = value.as_str()
+                {
+                    let _: bool = route_sig.set_if_changed(r.to_string());
+                    return Ok(Value::String(r.to_string()));
+                }
+                Err(format!("Unknown key: {key}"))
+            })
+            .on_get_config(move |_keys: &[String]| json!({ "route": route_sig.get_untracked() }));
+        let mut bridge: DevAutomationBridge =
+            DevAutomationBridge::start_read_only("127.0.0.1:0").with_hooks(hooks);
+        let addr: String = bridge.bound_address().unwrap().to_string();
+        let _: DevBridgeSession =
+            bridge.issue_session("act-cfg", "tok-cfg-act", DevBridgeCapability::ReadAndAct, 0);
+        let get_reply: String = send_http_and_poll(
+            &addr,
+            b"GET /ai/config HTTP/1.1\r\nHost: localhost\r\n\r\n".to_vec(),
+            &mut bridge,
+            &mut app,
+        );
+        assert!(get_reply.contains("200 OK"));
+        assert!(get_reply.contains(r#""route":"/""#));
+        let post_body: &str = r#"{"route":"/forms","fps_limit":90}"#;
+        let denied_req: String = format!(
+            "POST /ai/config HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            post_body.len(),
+            post_body
+        );
+        let denied_reply: String =
+            send_http_and_poll(&addr, denied_req.into_bytes(), &mut bridge, &mut app);
+        assert!(denied_reply.contains("401 Unauthorized"));
+        let batch_body: &str = r#"{"actions":[{"kind":"ApplyConfig","entries":{"route":"/markdown","fps_limit":75}}],"step_after_each":false,"include_snapshot":false}"#;
+        let batch_req: String = format!(
+            "POST /ai/batch HTTP/1.1\r\nHost: localhost\r\nX-Euv-Session-Token: tok-cfg-act\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            batch_body.len(),
+            batch_body
+        );
+        let batch_reply: String =
+            send_http_and_poll(&addr, batch_req.into_bytes(), &mut bridge, &mut app);
+        assert!(batch_reply.contains("200 OK"));
+        assert!(batch_reply.contains(r#""completed_steps":1"#));
+        assert_eq!(route_sig.get_untracked(), "/markdown");
+        assert_eq!(app.fps_limit(), Some(75));
+    }
+}

@@ -4885,8 +4885,6 @@ impl App {
         }
         let is_scrollbar_drag: bool = self.get_scrollbar_dragging();
         let drag_axis: u8 = self.get_scrollbar_drag_axis();
-        let wheel_isolated: bool =
-            self.get_active_pointers().is_empty() && self.get_gesture_arena().is_wheel_isolated();
         let text_sel_node: Option<NodeId> = {
             let Self {
                 text_selecting_node,
@@ -5009,7 +5007,7 @@ impl App {
                         )));
                     }
                     let hit: Option<NodeId> = hit_test(tree, pos);
-                    if !is_touch && !wheel_isolated {
+                    if !is_touch {
                         Self::sync_hover_chain(tree, hit, out);
                     }
                     let mut resolved_cursor: CursorIcon = CursorIcon::Default;
@@ -5234,8 +5232,7 @@ impl App {
         let vp_for_sb: Size = self.get_context().get_viewport_size().get_untracked();
         let show_desktop_scrollbar: bool =
             vp_for_sb.get_width().min(vp_for_sb.get_height()) >= 540.0;
-        let defer_focus_for_scroll_priority: bool = ptr.get_device() != PointerDevice::Mouse
-            || self.get_gesture_arena().is_wheel_isolated();
+        let defer_focus_for_scroll_priority: bool = ptr.get_device() != PointerDevice::Mouse;
         let scene: SceneHandle = self.get_scene().clone();
         let plan: PointerDownPlan = scene.with_write(
             |tree: &mut SceneTree| {
@@ -6017,7 +6014,11 @@ impl App {
             return;
         }
         self.get_mut_gesture_arena().mark_wheel_scroll_burst();
-        if self.get_gesture_arena().get_active() == ActiveGesture::Pending {
+        let has_active_touch: bool = self
+            .get_active_pointer_devices()
+            .values()
+            .any(|dev: &PointerDevice| *dev != PointerDevice::Mouse);
+        if has_active_touch && self.get_gesture_arena().get_active() == ActiveGesture::Pending {
             self.get_mut_gesture_arena().set_suppress_click(true);
             self.set_gesture_hold_secs(0.0);
             self.set_long_press_fired(false);
@@ -6026,7 +6027,7 @@ impl App {
             |tree: &SceneTree| tree.get_focus().pressed_node().is_some(),
             false,
         );
-        if has_pressed && !self.get_scrollbar_dragging() {
+        if has_active_touch && has_pressed && !self.get_scrollbar_dragging() {
             self.cancel_pressed_node_with_event();
         }
         let _: bool = self
@@ -6375,6 +6376,21 @@ impl App {
             )
         };
         self.invoke_reused_callbacks();
+        if outcome.get_moved() && self.get_active_pointers().is_empty() {
+            let Self {
+                scene, frame_arena, ..
+            } = self;
+            frame_arena.callbacks.clear();
+            let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    let hit: Option<NodeId> = hit_test(tree, pointer_pos);
+                    Self::sync_hover_chain(tree, hit, out);
+                },
+                (),
+            );
+            self.invoke_reused_callbacks();
+        }
         outcome
     }
 

@@ -656,6 +656,7 @@ impl BridgeWorkerState {
         matches!(
             req,
             AiSchemaRequest::ExecuteAction { .. }
+                | AiSchemaRequest::ExecuteBatch { .. }
                 | AiSchemaRequest::RunTestScript { .. }
                 | AiSchemaRequest::RunE2eFlow { .. }
         )
@@ -820,6 +821,96 @@ impl BridgeWorkerState {
                     let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
                         ERR_CODE_INVALID_JSON,
                         format!("{ERR_INVALID_REQUEST_JSON}: {err}"),
+                    );
+                    BridgeWorkerRoute::Immediate {
+                        raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
+                        count_served: false,
+                    }
+                }
+            };
+        }
+        if path == HTTP_PATH_AI_CONFIG {
+            if method.eq_ignore_ascii_case("GET") || body.is_empty() {
+                if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected)
+                {
+                    return denied;
+                }
+                return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::GetConfig {
+                    keys: Vec::new(),
+                }));
+            }
+            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+                return denied;
+            }
+            let parsed_action: Result<AiAction, String> = match from_str::<Value>(body) {
+                Ok(Value::Object(mut obj)) => {
+                    if let (Some(Value::String(k)), Some(v)) =
+                        (obj.remove("key"), obj.remove("value"))
+                    {
+                        Ok(AiAction::SetConfig { key: k, value: v })
+                    } else if let Some(Value::Object(entries_obj)) = obj.remove("entries") {
+                        let mut entries: BTreeMap<String, Value> = BTreeMap::new();
+                        for (k, v) in entries_obj.into_iter() {
+                            let _: Option<Value> = entries.insert(k, v);
+                        }
+                        Ok(AiAction::ApplyConfig { entries })
+                    } else {
+                        let mut entries: BTreeMap<String, Value> = BTreeMap::new();
+                        for (k, v) in obj.into_iter() {
+                            let _: Option<Value> = entries.insert(k, v);
+                        }
+                        Ok(AiAction::ApplyConfig { entries })
+                    }
+                }
+                Ok(_) => Err("Expected JSON object for /ai/config".to_string()),
+                Err(err) => Err(err.to_string()),
+            };
+            return match parsed_action {
+                Ok(action) => {
+                    BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::ExecuteAction {
+                        action,
+                    }))
+                }
+                Err(err) => {
+                    let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
+                        ERR_CODE_INVALID_JSON,
+                        format!("{ERR_INVALID_CONFIG_JSON}: {err}"),
+                    );
+                    BridgeWorkerRoute::Immediate {
+                        raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
+                        count_served: false,
+                    }
+                }
+            };
+        }
+        if path == HTTP_PATH_AI_BATCH && !body.is_empty() {
+            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+                return denied;
+            }
+            let parsed_batch: Result<AiSchemaRequest, String> = match from_str::<Value>(body) {
+                Ok(Value::Object(mut obj)) => {
+                    let _: &mut Value = obj
+                        .entry("op".to_string())
+                        .or_insert_with(|| Value::String("ExecuteBatch".to_string()));
+                    from_value::<AiSchemaRequest>(Value::Object(obj))
+                        .map_err(|e: Error| e.to_string())
+                }
+                Ok(Value::Array(arr)) => from_value::<Vec<AiAction>>(Value::Array(arr))
+                    .map(|actions: Vec<AiAction>| AiSchemaRequest::ExecuteBatch {
+                        actions,
+                        step_after_each: false,
+                        include_snapshot: false,
+                    })
+                    .map_err(|e: Error| e.to_string()),
+                Ok(_) => Err("Expected JSON object or action array for /ai/batch".to_string()),
+                Err(err) => Err(err.to_string()),
+            };
+            return match parsed_batch {
+                Ok(req) => BridgeWorkerRoute::UiRequest(Box::new(req)),
+                Err(err) => {
+                    let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
+                        ERR_CODE_INVALID_JSON,
+                        format!("{ERR_INVALID_BATCH_JSON}: {err}"),
                     );
                     BridgeWorkerRoute::Immediate {
                         raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
