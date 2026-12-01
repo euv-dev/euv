@@ -19,6 +19,7 @@ pub(crate) const RULE_CODE_CONTRAST_FLOOR: &str = "contrast_floor";
 pub(crate) const RULE_CODE_SIBLING_OVERLAP: &str = "sibling_overlap";
 pub(crate) const RULE_CODE_EDGE_FLUSH_INSET: &str = "edge_flush_inset";
 pub(crate) const RULE_CODE_SAFE_AREA_COLLISION: &str = "safe_area_collision";
+pub(crate) const RULE_CODE_DUAL_SCROLL_REGION: &str = "dual_scroll_region";
 pub(crate) const RULE_CODE_DISPLAY_LIST_Z_ORDER: &str = "display_list_z_order";
 pub(crate) const RULE_CODE_REACTIVE_RENDER_COHERENCY: &str = "reactive_render_coherency";
 pub(crate) const RULE_CODE_SCROLL_TRAP_WITHOUT_CHAINING: &str = "scroll_trap_without_chaining";

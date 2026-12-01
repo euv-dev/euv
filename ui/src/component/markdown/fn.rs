@@ -422,7 +422,7 @@ pub(crate) fn compute_code_gutter_width(line_count: usize, font_size: f32) -> f3
 /// - `&str` - Raw source code string.
 /// - `CodeLang` - Pre-resolved syntax highlighting language.
 /// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
-/// - `&[usize]` - 1-based highlighted line numbers.
+/// - `&[usize]` - Legacy line number slice retained for call-site compatibility (ignored so code rows stay unshaded).
 /// - `(bool, f32, TextSelectMode)` - Tuple of `(show_nums, code_font_size, text_select)`.
 ///
 /// # Returns
@@ -433,13 +433,12 @@ pub(crate) fn build_code_split_nodes_in_tree(
     code: &str,
     code_lang: CodeLang,
     eva: CodeThemePalette,
-    highlight_lines: &[usize],
+    _highlight_lines: &[usize],
     opts: (bool, f32, TextSelectMode),
 ) -> (f32, f32, usize, Vec<NodeId>, Vec<NodeId>) {
     let (show_nums, code_font_size, _text_select): (bool, f32, TextSelectMode) = opts;
     let mono_cell_w: f32 = code_font_size * MONOSPACE_ADVANCE_RATIO;
     let line_h: f32 = (code_font_size * 1.62).max(20.0);
-    let has_highlights: bool = !highlight_lines.is_empty();
     let mut base_span_style: Style = Style::default();
     base_span_style.get_mut_layout().set_flex_shrink(0.0);
     base_span_style
@@ -485,7 +484,6 @@ pub(crate) fn build_code_split_nodes_in_tree(
         .get_mut_paint()
         .set_background(Some(COLOR_TRANSPARENT));
     let plain_fg: Color = eva.get_foreground();
-    let line_hl_bg: Color = eva.get_line_highlight();
     let est_lines: usize = (code.len() / 32).clamp(1, 256);
     let mut max_cols: usize = 0;
     let mut gutter_nodes: Vec<NodeId> = if show_nums {
@@ -498,7 +496,6 @@ pub(crate) fn build_code_split_nodes_in_tree(
     let mut line_no: usize = 0;
     for line_text in code.lines().chain(code.is_empty().then_some("")) {
         line_no += 1;
-        let is_hl: bool = has_highlights && highlight_lines.contains(&line_no);
         let expanded_opt: Option<String> = if line_text.as_bytes().contains(&b'\t') {
             Some(line_text.replace('\t', "  "))
         } else {
@@ -572,11 +569,6 @@ pub(crate) fn build_code_split_nodes_in_tree(
             }
         }
         let mut code_row_style: Style = base_code_row_style;
-        if is_hl {
-            code_row_style
-                .get_mut_paint()
-                .set_background(Some(line_hl_bg));
-        }
         code_row_style.get_mut_layout().set_padding(Edges::new(
             0.0,
             CODE_BODY_PAD_X,
@@ -587,17 +579,11 @@ pub(crate) fn build_code_split_nodes_in_tree(
         tree.append_children(code_row, &span_nodes);
         code_nodes.push(code_row);
         if show_nums {
-            let mut g_row_style: Style = base_gutter_row_style;
-            if is_hl {
-                g_row_style.get_mut_paint().set_background(Some(line_hl_bg));
-            }
-            let gutter_row: NodeId = tree.create_node(NodeKind::View, g_row_style);
-            let mut num_style: Style = base_gutter_text_style;
-            if is_hl {
-                num_style.get_mut_text().set_color(plain_fg);
-            }
-            let gutter_text: NodeId =
-                tree.create_node(NodeKind::Text(format_usize_fast(line_no)), num_style);
+            let gutter_row: NodeId = tree.create_node(NodeKind::View, base_gutter_row_style);
+            let gutter_text: NodeId = tree.create_node(
+                NodeKind::Text(format_usize_fast(line_no)),
+                base_gutter_text_style,
+            );
             tree.append_child(gutter_row, gutter_text);
             gutter_nodes.push(gutter_row);
         }
@@ -2241,6 +2227,151 @@ fn parse_markdown_inlines_depth(
 #[must_use]
 pub fn parse_markdown_inlines(text: &str) -> Vec<EuvMarkdownInline> {
     parse_markdown_inlines_with_refs(text, None)
+}
+
+/// Constructs a text-bearing `EuvMarkdownInline` variant from a compact numeric style tag.
+///
+/// # Arguments
+///
+/// - `u8` - Variant tag (`0` = `Text`, `1` = `Bold`, `2` = `Italic`, `3` = `BoldItalic`, `4` = `Strike`).
+/// - `String` - Token text payload.
+///
+/// # Returns
+///
+/// - `EuvMarkdownInline` - Constructed inline span.
+#[inline(always)]
+#[must_use]
+fn make_inline_text_variant(tag: u8, s: String) -> EuvMarkdownInline {
+    match tag {
+        1 => EuvMarkdownInline::Bold(s),
+        2 => EuvMarkdownInline::Italic(s),
+        3 => EuvMarkdownInline::BoldItalic(s),
+        4 => EuvMarkdownInline::Strike(s),
+        _ => EuvMarkdownInline::Text(s),
+    }
+}
+
+/// Splits a styled text span into word and CJK cluster tokens for flex-wrap inline flow.
+///
+/// # Arguments
+///
+/// - `&str` - Source text slice.
+/// - `u8` - Variant tag passed to `make_inline_text_variant`.
+/// - `&mut Vec<EuvMarkdownInline>` - Output inline token vector.
+fn push_word_split_inline(s: &str, tag: u8, out: &mut Vec<EuvMarkdownInline>) {
+    if s.is_empty() {
+        return;
+    }
+    let bytes: &[u8] = s.as_bytes();
+    let len: usize = bytes.len();
+    let mut pos: usize = 0;
+    while pos < len && bytes[pos] == CODE_BYTE_SPACE {
+        pos += 1;
+    }
+    if pos > 0 {
+        out.push(make_inline_text_variant(tag, s[..pos].to_string()));
+    }
+    while pos < len {
+        let start: usize = pos;
+        let first_ch: char = s[pos..].chars().next().unwrap_or(' ');
+        pos += first_ch.len_utf8();
+        if (first_ch as u32) >= 0x2E80 {
+            while pos < len {
+                let next_ch: char = s[pos..].chars().next().unwrap_or(' ');
+                let is_closing_cjk: bool = matches!(
+                    next_ch,
+                    '，' | '。'
+                        | '；'
+                        | '：'
+                        | '！'
+                        | '？'
+                        | '）'
+                        | '】'
+                        | '》'
+                        | '」'
+                        | '』'
+                        | '、'
+                );
+                if is_closing_cjk || next_ch == ' ' {
+                    pos += next_ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+        } else {
+            while pos < len {
+                let next_ch: char = s[pos..].chars().next().unwrap_or(' ');
+                if next_ch == ' ' || (next_ch as u32) >= 0x2E80 {
+                    break;
+                }
+                pos += next_ch.len_utf8();
+            }
+            while pos < len && bytes[pos] == CODE_BYTE_SPACE {
+                pos += 1;
+            }
+        }
+        out.push(make_inline_text_variant(tag, s[start..pos].to_string()));
+    }
+}
+
+/// Expands multi-word inline text spans into word-granularity spans so `FlexWrap::Wrap` rows wrap cleanly at word boundaries.
+///
+/// # Arguments
+///
+/// - `&[EuvMarkdownInline]` - Parsed inline spans.
+///
+/// # Returns
+///
+/// - `Vec<EuvMarkdownInline>` - Word-granularity inline spans preserving spaces and non-breakable chips.
+#[must_use]
+pub(crate) fn expand_inline_words_for_wrap(
+    inlines: &[EuvMarkdownInline],
+) -> Vec<EuvMarkdownInline> {
+    let mut out: Vec<EuvMarkdownInline> = Vec::with_capacity(inlines.len() * 2);
+    for seg in inlines.iter() {
+        match seg {
+            EuvMarkdownInline::Text(s) => push_word_split_inline(s.as_str(), 0, &mut out),
+            EuvMarkdownInline::Bold(s) => push_word_split_inline(s.as_str(), 1, &mut out),
+            EuvMarkdownInline::Italic(s) => push_word_split_inline(s.as_str(), 2, &mut out),
+            EuvMarkdownInline::BoldItalic(s) => push_word_split_inline(s.as_str(), 3, &mut out),
+            EuvMarkdownInline::Strike(s) => push_word_split_inline(s.as_str(), 4, &mut out),
+            EuvMarkdownInline::Link { label, url }
+                if !has_inline_markdown_trigger(label.as_str()) =>
+            {
+                let mut words: Vec<EuvMarkdownInline> = Vec::new();
+                push_word_split_inline(label.as_str(), 0, &mut words);
+                for word in words.into_iter() {
+                    if let EuvMarkdownInline::Text(piece) = word {
+                        out.push(EuvMarkdownInline::Link {
+                            label: piece,
+                            url: url.clone(),
+                        });
+                    }
+                }
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// Selects `TextOverflow::Clip` for word-granularity inline spans so space advances stay exact while falling back to `TextOverflow::Wrap` on unbroken tokens over 24 characters.
+///
+/// # Arguments
+///
+/// - `&str` - Inline word token slice.
+///
+/// # Returns
+///
+/// - `TextOverflow` - Resolved overflow behavior for the inline span.
+#[inline(always)]
+#[must_use]
+pub(crate) fn inline_word_overflow(s: &str) -> TextOverflow {
+    if s.chars().count() <= 24 {
+        TextOverflow::Clip
+    } else {
+        TextOverflow::Wrap
+    }
 }
 
 /// Flushes accumulated plain text into `out` if non-empty.
@@ -3997,37 +4128,48 @@ fn parse_list_line(raw: &str) -> Option<(bool, usize, EuvMarkdownListItem)> {
 /// - `f32` - Estimated single-line display width in logical pixels.
 #[must_use]
 fn estimate_markdown_cell_width(raw: &str, font_size: f32, is_bold: bool) -> f32 {
+    let mut pill_extra_px: f32 = 0.0;
+    let mut has_inline_bold: bool = is_bold;
     let visible: String = if has_inline_markdown_trigger(raw) {
         let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(raw);
         let mut plain: String = String::with_capacity(raw.len());
         for seg in inlines.into_iter() {
             match seg {
-                EuvMarkdownInline::Text(s)
-                | EuvMarkdownInline::Bold(s)
-                | EuvMarkdownInline::Italic(s)
-                | EuvMarkdownInline::BoldItalic(s)
-                | EuvMarkdownInline::Strike(s)
-                | EuvMarkdownInline::Highlight(s)
-                | EuvMarkdownInline::Code(s)
+                EuvMarkdownInline::Bold(s) | EuvMarkdownInline::BoldItalic(s) => {
+                    has_inline_bold = true;
+                    plain.push_str(s.as_str());
+                }
+                EuvMarkdownInline::Code(s)
                 | EuvMarkdownInline::Kbd(s)
+                | EuvMarkdownInline::Math(s)
+                | EuvMarkdownInline::Highlight(s) => {
+                    pill_extra_px += 16.0;
+                    plain.push_str(s.as_str());
+                }
+                EuvMarkdownInline::Text(s)
+                | EuvMarkdownInline::Italic(s)
+                | EuvMarkdownInline::Strike(s)
                 | EuvMarkdownInline::Superscript(s)
-                | EuvMarkdownInline::Subscript(s)
-                | EuvMarkdownInline::Math(s) => plain.push_str(s.as_str()),
+                | EuvMarkdownInline::Subscript(s) => plain.push_str(s.as_str()),
                 EuvMarkdownInline::Link { label, .. } => {
+                    pill_extra_px += 8.0;
                     if has_inline_markdown_trigger(label.as_str()) {
                         for sub in parse_markdown_inlines(label.as_str()).into_iter() {
                             match sub {
+                                EuvMarkdownInline::Code(s)
+                                | EuvMarkdownInline::Kbd(s)
+                                | EuvMarkdownInline::Math(s)
+                                | EuvMarkdownInline::Highlight(s) => {
+                                    pill_extra_px += 16.0;
+                                    plain.push_str(s.as_str());
+                                }
                                 EuvMarkdownInline::Text(s)
                                 | EuvMarkdownInline::Bold(s)
                                 | EuvMarkdownInline::Italic(s)
                                 | EuvMarkdownInline::BoldItalic(s)
                                 | EuvMarkdownInline::Strike(s)
-                                | EuvMarkdownInline::Highlight(s)
-                                | EuvMarkdownInline::Code(s)
-                                | EuvMarkdownInline::Kbd(s)
                                 | EuvMarkdownInline::Superscript(s)
-                                | EuvMarkdownInline::Subscript(s)
-                                | EuvMarkdownInline::Math(s) => plain.push_str(s.as_str()),
+                                | EuvMarkdownInline::Subscript(s) => plain.push_str(s.as_str()),
                                 EuvMarkdownInline::Image { alt, .. }
                                 | EuvMarkdownInline::LinkedImage { alt, .. } => {
                                     plain.push_str(alt.as_str());
@@ -4053,22 +4195,22 @@ fn estimate_markdown_cell_width(raw: &str, font_size: f32, is_bold: bool) -> f32
     } else {
         raw.to_string()
     };
-    let weight_scale: f32 = if is_bold { 1.08 } else { 1.0 };
+    let weight_scale: f32 = if has_inline_bold { 1.08 } else { 1.0 };
     let mut best_line_w: f32 = 0.0;
     for line in visible.split('\n') {
-        let mut line_w: f32 = 0.0;
+        let mut line_w: f32 = pill_extra_px;
         for ch in line.chars() {
             let factor: f32 = if !ch.is_ascii() {
-                1.15
+                1.18
             } else if matches!(
                 ch,
                 'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' | ' '
             ) {
-                0.38
+                0.40
             } else if ch.is_ascii_uppercase() || matches!(ch, 'w' | 'm' | '@' | '%' | '#' | '&') {
-                0.76
+                0.78
             } else {
-                0.60
+                0.62
             };
             line_w += font_size * factor * weight_scale;
         }

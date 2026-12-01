@@ -1031,7 +1031,9 @@ impl EuvSelect {
                                     } else {
                                         FontWeight::Normal
                                     });
-                                tree.mark_dirty(txt_id, DIRTY_PAINT);
+                                let mut dirty_txt: u16 = DIRTY_LAYOUT | DIRTY_TEXT;
+                                dirty_txt |= DIRTY_PAINT;
+                                tree.mark_dirty(txt_id, dirty_txt);
                             }
                         }
                         if old_key != tok.key() {

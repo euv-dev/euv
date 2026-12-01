@@ -96,6 +96,7 @@ impl EuvDrawer {
                             flex_grow: 1.0
                             flex_shrink: 1.0
                             min_width: Length::Px(0.0)
+                            min_height: Length::Px(0.0)
                             height: Length::Percent(100.0)
                             padding: Edges::new(
                                 SPACE_XL + init_safe.get_top(),

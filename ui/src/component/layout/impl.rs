@@ -2163,6 +2163,7 @@ impl EuvAppShell {
                     drawer_dm_layout.set(false);
                 }
                 let drawer_vp_w: f32 = vp.get_width().max(320.0);
+                let drawer_vp_h: f32 = vp.get_height().max(240.0);
                 let drawer_def_w: f32 = (drawer_vp_w * 0.68).clamp(224.0, 256.0);
                 let drawer_max_w: f32 = (drawer_vp_w * 0.88).clamp(drawer_def_w + 40.0, 380.0);
                 let drawer_target_w: f32 = if drawer_expanded.get() {
@@ -2706,18 +2707,33 @@ impl EuvAppShell {
                             }
                             tree.mark_dirty(drawer_portal, mask_all);
                         }
+                        if let Some(n) = tree.get_node_mut(drawer_portal) {
+                            n.get_mut_style()
+                                .get_mut_layout()
+                                .set_height(Length::Px(drawer_vp_h));
+                            tree.mark_dirty(drawer_portal, mask_all);
+                        }
+                        if let Some(n) = tree.get_node_mut(drawer_panel) {
+                            n.get_mut_style()
+                                .get_mut_layout()
+                                .set_height(Length::Px(drawer_vp_h));
+                            tree.mark_dirty(drawer_panel, mask_all);
+                        }
                         if let Some(n) = tree.get_node_mut(drawer_scroll) {
                             let drawer_top_pad: f32 = if top_inset > 0.0 {
                                 SPACE_SM + top_inset
                             } else {
                                 SPACE_MD
                             };
-                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
-                                drawer_top_pad,
-                                SPACE_SM,
-                                0.0,
-                                SPACE_SM + left_inset,
-                            ));
+                            n.get_mut_style()
+                                .get_mut_layout()
+                                .set_height(Length::Px(drawer_vp_h))
+                                .set_padding(Edges::new(
+                                    drawer_top_pad,
+                                    SPACE_SM,
+                                    SPACE_MD + bottom_inset,
+                                    SPACE_SM + left_inset,
+                                ));
                             tree.mark_dirty(drawer_scroll, mask_all);
                         }
                         let drawer_closing: bool = !menu_open.get_untracked()
@@ -3261,6 +3277,7 @@ impl EuvAppShell {
                     return;
                 }
                 let vp_w: f32 = raw_vp_w.max(320.0);
+                let vp_h: f32 = vp_sig.get_untracked().get_height().max(240.0);
                 let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
                 if is_open {
                     let auto_hide_active: bool = auto_hide_chrome_signal
@@ -3301,7 +3318,9 @@ impl EuvAppShell {
                             tree.cancel_subtree_transitions(drawer_panel);
                             if let Some(n) = tree.get_node_mut(drawer_portal) {
                                 let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::Flex);
+                                st.get_mut_layout()
+                                    .set_display(Display::Flex)
+                                    .set_height(Length::Px(vp_h));
                                 st.get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
                                     .set_opacity(start_opacity)
@@ -3311,10 +3330,19 @@ impl EuvAppShell {
                             tree.mark_dirty(drawer_portal, dirty_l | DIRTY_PAINT);
                             if let Some(n) = tree.get_node_mut(drawer_panel) {
                                 let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_width(Length::Px(def_w));
+                                st.get_mut_layout()
+                                    .set_width(Length::Px(def_w))
+                                    .set_height(Length::Px(vp_h));
                                 st.get_mut_paint()
                                     .set_opacity(1.0)
                                     .set_transform(Transform2D::new(start_tx, 0.0, 1.0, 1.0, 0.0));
+                                tree.mark_dirty(drawer_panel, dirty_l | DIRTY_PAINT);
+                            }
+                            if let Some(n) = tree.get_node_mut(drawer_scroll) {
+                                n.get_mut_style()
+                                    .get_mut_layout()
+                                    .set_height(Length::Px(vp_h));
+                                tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
                             }
                             let cur_y: f32 = tree
                                 .get_node(drawer_scroll)

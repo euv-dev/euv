@@ -35,4 +35,6 @@ thread_local! {
     pub(crate) static WEB_SYNCING_FROM_HISTORY: Cell<bool> = const { Cell::new(false) };
     /// Dual-canvas independent presentation coordinator tracking active/standby `<canvas>` handoffs and `SubmissionProxy` rAF telemetry.
     pub(crate) static WEB_DUAL_CANVAS_COORDINATOR: RefCell<ShowcaseWebDualCanvasCoordinator> = RefCell::new(ShowcaseWebDualCanvasCoordinator::default());
+    /// DOM event timestamp in milliseconds of the latest touch contact used to ignore synthetic post-touch mouse hover events.
+    pub(crate) static WEB_LAST_TOUCH_TS_MS: Cell<f64> = const { Cell::new(-10_000.0) };
 }

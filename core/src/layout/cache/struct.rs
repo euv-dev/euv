@@ -284,43 +284,70 @@ pub(crate) struct SplitLayoutCache {
 }
 
 /// Compact single-cache-line scratch record tracking a flex child across probe and placement passes.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Data, Debug, Default, New)]
 pub(crate) struct FlexItemRecord {
     /// Scene node handle of the flex child.
+    #[get(type(copy))]
     pub(crate) node_id: NodeId,
-    /// Current target size updated by flex grow and auto-cross re-probing.
+    /// Current target size updated by flex grow/shrink and auto-cross re-probing.
+    #[get(type(copy))]
     pub(crate) size: Size,
     /// Outer margin insets copied once from `LayoutStyle`.
+    #[get(type(copy))]
     pub(crate) margin: Edges,
     /// Flex grow factor copied once from `LayoutStyle`.
+    #[get(type(copy))]
+    #[new(skip)]
     pub(crate) flex_grow: f32,
+    /// Flex shrink factor copied once from `LayoutStyle`.
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) flex_shrink: f32,
+    /// Resolved main-axis minimum size floor for CSS §4.5/§9.7 `flex-shrink` clamping.
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) min_main: f32,
     /// Effective `align-self` override copied once from `LayoutStyle`.
+    #[get(type(copy))]
     pub(crate) align_self: AlignSelf,
     /// Overflow clipping behavior copied once from `LayoutStyle`.
+    #[get(type(copy))]
     pub(crate) overflow: Overflow,
     /// Packed boolean flags (`FLEX_ITEM_*`) describing child sizing constraints.
+    #[get(type(copy))]
     pub(crate) flags: u16,
 }
 
 /// Shared axis and container parameters passed to `LayoutEngine::layout_flex_line`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Data, Debug, New)]
 pub(crate) struct FlexLineContext {
     /// Enclosing flex container constraints and origin.
+    #[get(type(copy))]
     pub(crate) frame: ContainerFrame,
     /// `true` when main axis is horizontal (`Row`/`RowReverse`).
+    #[get(type(copy))]
     pub(crate) is_row: bool,
     /// `true` when multi-line flex wrapping is enabled.
+    #[get(type(copy))]
+    #[new(skip)]
     pub(crate) wrap_enabled: bool,
     /// Main-axis gap between adjacent items in logical pixels.
+    #[get(type(copy))]
     pub(crate) main_gap: f32,
     /// Inner available main-axis extent of the container.
+    #[get(type(copy))]
     pub(crate) main_avail: f32,
     /// Inner available cross-axis extent of the container.
+    #[get(type(copy))]
     pub(crate) cross_avail: f32,
     /// Aggregate `flex_grow` sum across items in the container.
+    #[get(type(copy))]
     pub(crate) total_grow: f32,
     /// Total number of flex lines in the container.
+    #[get(type(copy))]
+    #[new(skip)]
     pub(crate) line_count: usize,
     /// Active layout execution mode (`ComputeSize` vs `PerformLayout`).
+    #[get(type(copy))]
     pub(crate) mode: LayoutRunMode,
 }

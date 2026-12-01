@@ -371,3 +371,128 @@ pub fn request_network_image(url: &str, on_ready: NetworkImageCallback) {
         on_ready(None);
     }
 }
+
+/// Canonicalizes an `f32` into deterministic `u32` bits collapsing `-0.0` and `NaN` bit patterns.
+///
+/// # Arguments
+///
+/// - `f32` - Floating-point style scalar.
+///
+/// # Returns
+///
+/// - `u32` - Canonical 32-bit bit representation.
+#[inline(always)]
+fn canon_f32_sig_bits(val: f32) -> u32 {
+    if val.is_nan() {
+        u32::MAX
+    } else if val == 0.0 {
+        0
+    } else {
+        val.to_bits()
+    }
+}
+
+/// Mixes a 32-bit word into a 64-bit FNV-1a accumulator.
+///
+/// # Arguments
+///
+/// - `u64` - Running 64-bit hash state.
+/// - `u32` - Next 32-bit payload word.
+///
+/// # Returns
+///
+/// - `u64` - Updated 64-bit hash state.
+#[inline(always)]
+fn fnv_mix_u32(acc: u64, word: u32) -> u64 {
+    (acc ^ (word as u64)).wrapping_mul(0x0000_0100_0000_01B3)
+}
+
+/// Computes compact `(layout_sig, text_metric_sig)` 64-bit fingerprints for `style` in zero allocations.
+///
+/// Pure paint mutations (`background`, `gradient`, `color`, `border.color`, `radius`, `shadow`,
+/// `opacity`, `transform`, `cursor`, `underline`, `strikethrough`) leave both signatures unchanged
+/// so `DIRTY_PAINT` / `DIRTY_COMPOSITE` fast paths remain zero-layout-cost, while any mutation to
+/// `LayoutStyle`, `border.width`, or glyph-measuring `TextStyle` properties changes the signature.
+///
+/// # Arguments
+///
+/// - `&Style` - Compiled node style to fingerprint.
+///
+/// # Returns
+///
+/// - `(u64, u64)` - Pair `(layout_sig, text_metric_sig)`.
+#[must_use]
+#[inline]
+pub(crate) fn compute_style_sigs(style: &Style) -> (u64, u64) {
+    let lay: &LayoutStyle = style.layout_ref();
+    let vals: [f32; 7] = lay.get_length_vals();
+    let margin: Edges = lay.get_margin();
+    let padding: Edges = lay.get_padding();
+    let mut lh: u64 = 0xCBF2_9CE4_8422_2325;
+    lh = fnv_mix_u32(lh, lay.get_flags());
+    lh = fnv_mix_u32(lh, lay.get_length_tags());
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(vals[0]));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(vals[1]));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(vals[2]));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(vals[3]));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(vals[4]));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(vals[5]));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(vals[6]));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_flex_grow()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_flex_shrink()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(margin.get_top()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(margin.get_right()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(margin.get_bottom()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(margin.get_left()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(padding.get_top()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(padding.get_right()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(padding.get_bottom()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(padding.get_left()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_row_gap()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_column_gap()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_top_val()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_right_val()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_bottom_val()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_left_val()));
+    lh = fnv_mix_u32(lh, canon_f32_sig_bits(lay.get_aspect_ratio_val()));
+    lh = fnv_mix_u32(lh, lay.get_z_index() as u32);
+    lh = fnv_mix_u32(lh, u32::from(lay.get_grid_columns()));
+    lh = fnv_mix_u32(
+        lh,
+        canon_f32_sig_bits(style.paint_ref().get_border().get_width()),
+    );
+    let txt: &TextStyle = style.text_ref();
+    let fam_tag: u32 = match txt.get_family() {
+        FontFamily::Sans => 0,
+        FontFamily::Monospace => 1,
+        FontFamily::Serif => 2,
+    };
+    let weight_tag: u32 = match txt.get_weight() {
+        FontWeight::Light => 0,
+        FontWeight::Normal => 1,
+        FontWeight::Medium => 2,
+        FontWeight::SemiBold => 3,
+        FontWeight::Bold => 4,
+    };
+    let align_tag: u32 = match txt.get_align() {
+        TextAlign::Left => 0,
+        TextAlign::Center => 1,
+        TextAlign::Right => 2,
+    };
+    let ov_tag: u32 = match txt.get_overflow() {
+        TextOverflow::Wrap => 0,
+        TextOverflow::Clip => 1,
+        TextOverflow::Ellipsis => 2,
+    };
+    let packed_enums: u32 = fam_tag
+        | (weight_tag << 3)
+        | (align_tag << 7)
+        | (ov_tag << 10)
+        | (u32::from(txt.get_italic()) << 13);
+    let mut th: u64 = 0xCBF2_9CE4_8422_2325;
+    th = fnv_mix_u32(th, packed_enums);
+    th = fnv_mix_u32(th, canon_f32_sig_bits(txt.get_font_size()));
+    th = fnv_mix_u32(th, canon_f32_sig_bits(txt.get_line_height()));
+    th = fnv_mix_u32(th, canon_f32_sig_bits(txt.get_letter_spacing()));
+    (lh, th)
+}

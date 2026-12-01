@@ -163,17 +163,22 @@ pub(crate) struct RoundedClipMask {
 }
 
 /// Pre-positioned glyph instance resolved once per frame on the main thread for zero-lookup band blitting.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Data, Debug, Default, Eq, New, PartialEq)]
 pub(crate) struct PositionedGlyph {
     /// Direct arena slot index into `GlyphAtlas::entries`.
+    #[get(type(copy))]
     pub(crate) glyph_idx: u32,
     /// Rounded physical X coordinate of the glyph's left edge.
+    #[get(type(copy))]
     pub(crate) x: i32,
     /// Rounded physical Y coordinate of the glyph's top edge.
+    #[get(type(copy))]
     pub(crate) y: i32,
     /// Cached glyph bitmap width in physical pixels for fast band culling.
+    #[get(type(copy))]
     pub(crate) width: u16,
     /// Cached glyph bitmap height in physical pixels for fast band culling.
+    #[get(type(copy))]
     pub(crate) height: u16,
 }
 

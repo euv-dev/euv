@@ -592,6 +592,14 @@ pub fn euv_web_boot() {
     let _: bool = web_apply_cached_viewport(&canvas);
     let on_move: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            let ptype: String = ev.pointer_type();
+            if ptype == WEB_PTR_TYPE_TOUCH {
+                WEB_LAST_TOUCH_TS_MS.with(|c: &Cell<f64>| c.set(ev.time_stamp()));
+            } else if ev.buttons() == 0
+                && (ev.time_stamp() - WEB_LAST_TOUCH_TS_MS.with(Cell::get)).abs() < 600.0
+            {
+                return;
+            }
             let ptr: PointerEvent = web_pointer_from_dom(&ev, None);
             web_queue_pointer_move_event(ptr);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
@@ -603,6 +611,9 @@ pub fn euv_web_boot() {
     let canvas_down: HtmlCanvasElement = canvas.clone();
     let on_down: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
+                WEB_LAST_TOUCH_TS_MS.with(|c: &Cell<f64>| c.set(ev.time_stamp()));
+            }
             drop(canvas_down.set_pointer_capture(ev.pointer_id()));
             let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(true));
             web_queue_pointer_down_event(ptr);
@@ -619,6 +630,9 @@ pub fn euv_web_boot() {
     let on_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
             ev.stop_propagation();
+            if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
+                WEB_LAST_TOUCH_TS_MS.with(|c: &Cell<f64>| c.set(ev.time_stamp()));
+            }
             let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(false));
             web_queue_pointer_up_event(ptr);
             drop(canvas_up.release_pointer_capture(ev.pointer_id()));
@@ -644,6 +658,9 @@ pub fn euv_web_boot() {
     on_cancel.forget();
     let on_win_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
+                WEB_LAST_TOUCH_TS_MS.with(|c: &Cell<f64>| c.set(ev.time_stamp()));
+            }
             let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(false));
             web_queue_pointer_up_event(ptr);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
