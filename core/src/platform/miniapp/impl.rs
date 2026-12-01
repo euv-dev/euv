@@ -20,11 +20,51 @@ impl MiniAppVendor {
             Self::Baidu => MINIAPP_VENDOR_BAIDU,
             Self::Qq => MINIAPP_VENDOR_QQ,
             Self::Kuaishou => MINIAPP_VENDOR_KUAISHOU,
+            Self::Jd => MINIAPP_VENDOR_JD,
+            Self::Xiaohongshu => MINIAPP_VENDOR_XHS,
+            Self::DingTalk => MINIAPP_VENDOR_DINGTALK,
+            Self::Feishu => MINIAPP_VENDOR_FEISHU,
+            Self::Taobao => MINIAPP_VENDOR_TAOBAO,
+            Self::Meituan => MINIAPP_VENDOR_MEITUAN,
             Self::HarmonyAtomic => MINIAPP_VENDOR_HARMONY_ATOMIC,
         }
     }
 
-    /// Returns the vendor's global runtime API object name (`wx`, `my`, `tt`, `swan`, `qq`, `ks`, `atomic`).
+    /// Parses a canonical Mini-Program vendor identifier or alias into a `MiniAppVendor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Vendor identifier or alias (case-insensitive).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching `MiniAppVendor`, if recognized.
+    #[must_use]
+    pub fn from_str_id(name: &str) -> Option<Self> {
+        let lower: String = name.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            MINIAPP_VENDOR_WECHAT | MINIAPP_GLOBAL_WECHAT => Some(Self::WeChat),
+            MINIAPP_VENDOR_ALIPAY | MINIAPP_GLOBAL_ALIPAY => Some(Self::Alipay),
+            MINIAPP_VENDOR_DOUYIN | MINIAPP_GLOBAL_DOUYIN | MINIAPP_ALIAS_BYTEDANCE => {
+                Some(Self::Douyin)
+            }
+            MINIAPP_VENDOR_BAIDU | MINIAPP_GLOBAL_BAIDU => Some(Self::Baidu),
+            MINIAPP_VENDOR_QQ => Some(Self::Qq),
+            MINIAPP_VENDOR_KUAISHOU | MINIAPP_GLOBAL_KUAISHOU => Some(Self::Kuaishou),
+            MINIAPP_VENDOR_JD | MINIAPP_ALIAS_JINGDONG => Some(Self::Jd),
+            MINIAPP_VENDOR_XHS | MINIAPP_ALIAS_XIAOHONGSHU | MINIAPP_ALIAS_RED => {
+                Some(Self::Xiaohongshu)
+            }
+            MINIAPP_VENDOR_DINGTALK | MINIAPP_GLOBAL_DINGTALK => Some(Self::DingTalk),
+            MINIAPP_VENDOR_FEISHU | MINIAPP_ALIAS_LARK => Some(Self::Feishu),
+            MINIAPP_VENDOR_TAOBAO | MINIAPP_ALIAS_TB => Some(Self::Taobao),
+            MINIAPP_VENDOR_MEITUAN | MINIAPP_GLOBAL_MEITUAN => Some(Self::Meituan),
+            MINIAPP_VENDOR_HARMONY_ATOMIC | MINIAPP_ALIAS_ATOMIC => Some(Self::HarmonyAtomic),
+            _ => None,
+        }
+    }
+
+    /// Returns the vendor's global runtime API object name (`wx`, `my`, `tt`, `swan`, `qq`, `ks`, `jd`, `xhs`, `dd`, `mt`, `atomic`).
     ///
     /// # Arguments
     ///
@@ -42,6 +82,12 @@ impl MiniAppVendor {
             Self::Baidu => MINIAPP_GLOBAL_BAIDU,
             Self::Qq => MINIAPP_GLOBAL_QQ,
             Self::Kuaishou => MINIAPP_GLOBAL_KUAISHOU,
+            Self::Jd => MINIAPP_GLOBAL_JD,
+            Self::Xiaohongshu => MINIAPP_GLOBAL_XHS,
+            Self::DingTalk => MINIAPP_GLOBAL_DINGTALK,
+            Self::Feishu => MINIAPP_GLOBAL_FEISHU,
+            Self::Taobao => MINIAPP_GLOBAL_TAOBAO,
+            Self::Meituan => MINIAPP_GLOBAL_MEITUAN,
             Self::HarmonyAtomic => MINIAPP_GLOBAL_HARMONY_ATOMIC,
         }
     }
@@ -54,17 +100,96 @@ impl MiniAppVendor {
     ///
     /// # Returns
     ///
-    /// - `&'static str` - Template extension without leading dot (`wxml`, `axml`, `ttml`, `swan`, `qml`, `ksml`, `ets`).
+    /// - `&'static str` - Template extension without leading dot.
     #[must_use]
     pub const fn template_extension(&self) -> &'static str {
         match *self {
             Self::WeChat => MINIAPP_EXT_WXML,
-            Self::Alipay => MINIAPP_EXT_AXML,
-            Self::Douyin => MINIAPP_EXT_TTML,
+            Self::Alipay | Self::DingTalk | Self::Taobao => MINIAPP_EXT_AXML,
+            Self::Douyin | Self::Feishu => MINIAPP_EXT_TTML,
             Self::Baidu => MINIAPP_EXT_SWAN,
             Self::Qq => MINIAPP_EXT_QML,
             Self::Kuaishou => MINIAPP_EXT_KSML,
+            Self::Jd => MINIAPP_EXT_JXML,
+            Self::Xiaohongshu => MINIAPP_EXT_XHSML,
+            Self::Meituan => MINIAPP_EXT_MXML,
             Self::HarmonyAtomic => MINIAPP_EXT_ETS,
+        }
+    }
+
+    /// Returns the host stylesheet file extension used by the vendor shell generator.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mini-program vendor variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Stylesheet extension without leading dot.
+    #[must_use]
+    pub const fn style_extension(&self) -> &'static str {
+        match *self {
+            Self::WeChat => MINIAPP_STYLE_WXSS,
+            Self::Alipay | Self::DingTalk | Self::Taobao => MINIAPP_STYLE_ACSS,
+            Self::Douyin | Self::Feishu => MINIAPP_STYLE_TTSS,
+            Self::Baidu | Self::Kuaishou | Self::Xiaohongshu => MINIAPP_STYLE_CSS,
+            Self::Qq => MINIAPP_STYLE_QSS,
+            Self::Jd => MINIAPP_STYLE_JXSS,
+            Self::Meituan => MINIAPP_STYLE_MXSS,
+            Self::HarmonyAtomic => MINIAPP_STYLE_ETS,
+        }
+    }
+
+    /// Returns the vendor IDE project configuration filename.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mini-program vendor variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Project config filename.
+    #[must_use]
+    pub const fn config_file_name(&self) -> &'static str {
+        match *self {
+            Self::Alipay | Self::DingTalk | Self::Taobao => MINIAPP_CFG_MINI_PROJECT,
+            Self::Baidu => MINIAPP_CFG_PROJECT_SWAN,
+            Self::HarmonyAtomic => MINIAPP_CFG_MODULE_JSON5,
+            _ => MINIAPP_CFG_PROJECT_CONFIG,
+        }
+    }
+
+    /// Returns `true` when the vendor template language uses Alipay-style `onTouchStart` attributes rather than `bindtouchstart`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mini-program vendor variant.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for Alipay, DingTalk, and Taobao Mini-Programs.
+    #[must_use]
+    pub const fn uses_alipay_event_syntax(&self) -> bool {
+        matches!(*self, Self::Alipay | Self::DingTalk | Self::Taobao)
+    }
+
+    /// Returns the host WebAssembly global namespace identifier used to instantiate `.wasm` modules.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mini-program vendor variant.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Host WebAssembly global identifier.
+    #[must_use]
+    pub const fn wasm_global_name(&self) -> &'static str {
+        match *self {
+            Self::WeChat => MINIAPP_WASM_WX,
+            Self::Alipay | Self::DingTalk | Self::Taobao => MINIAPP_WASM_MY,
+            Self::Douyin | Self::Feishu => MINIAPP_WASM_TT,
+            Self::Qq => MINIAPP_WASM_QQ,
+            _ => MINIAPP_WASM_STD,
         }
     }
 
@@ -76,7 +201,7 @@ impl MiniAppVendor {
     ///
     /// # Returns
     ///
-    /// - `u8` - Numeric vendor discriminant (`1..=7`).
+    /// - `u8` - Numeric vendor discriminant (`1..=13`).
     #[must_use]
     pub const fn tag(&self) -> u8 {
         match *self {
@@ -87,16 +212,22 @@ impl MiniAppVendor {
             Self::Qq => 5,
             Self::Kuaishou => 6,
             Self::HarmonyAtomic => 7,
+            Self::Jd => 8,
+            Self::Xiaohongshu => 9,
+            Self::DingTalk => 10,
+            Self::Feishu => 11,
+            Self::Taobao => 12,
+            Self::Meituan => 13,
         }
     }
 
-    /// Returns all 7 supported Mini-Program and Atomic Service vendors.
+    /// Returns all 13 supported mainstream Mini-Program and Atomic Service vendors.
     ///
     /// # Returns
     ///
-    /// - `[Self; 7]` - Complete array of Mini-Program vendors.
+    /// - `[Self; 13]` - Complete array of Mini-Program vendors.
     #[must_use]
-    pub const fn all_vendors() -> [Self; 7] {
+    pub const fn all_vendors() -> [Self; 13] {
         [
             Self::WeChat,
             Self::Alipay,
@@ -104,6 +235,12 @@ impl MiniAppVendor {
             Self::Baidu,
             Self::Qq,
             Self::Kuaishou,
+            Self::Jd,
+            Self::Xiaohongshu,
+            Self::DingTalk,
+            Self::Feishu,
+            Self::Taobao,
+            Self::Meituan,
             Self::HarmonyAtomic,
         ]
     }
@@ -324,6 +461,39 @@ impl MiniAppPlatform {
                 KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
             ));
         }
+    }
+
+    /// Enqueues a host accelerometer/gyroscope `DeviceMotionSample` received from a Mini-Program sensor listener.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Mini-program platform.
+    /// - `DeviceMotionSample` - 6-DOF device motion sample.
+    pub fn handle_device_motion(&mut self, sample: DeviceMotionSample) {
+        self.get_mut_pending_events()
+            .push(WindowEvent::System(SystemEvent::DeviceMotion(sample)));
+    }
+
+    /// Queues a host toast notification command (`showToast`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Mini-program platform.
+    /// - `&str` - Short message text.
+    pub fn show_toast(&mut self, message: &str) {
+        self.get_mut_outbound_commands()
+            .push(MiniAppHostCommand::ShowToast(message.to_string()));
+    }
+
+    /// Queues an external URL open request for the host Mini-Program bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Mini-program platform.
+    /// - `&str` - Target URL string.
+    pub fn open_url(&mut self, url: &str) {
+        self.get_mut_outbound_commands()
+            .push(MiniAppHostCommand::OpenUrl(url.to_string()));
     }
 
     /// Translates Mini-Program `onLaunch` / `onShow` / `onHide` / `onUnload` and system hooks into canonical EUV `SystemEvent`s.

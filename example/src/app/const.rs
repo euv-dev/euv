@@ -365,6 +365,47 @@ pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str = "if(typeof ResizeObserver
 /// JS parameter list for installing a self-rearming `devicePixelRatio` media-query watcher.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_WATCH_DPR_ARGS: &str = "cb";
+/// Global JS flag set by non-DOM MiniApp/QuickApp/Wearable shells to suppress browser DOM auto-boot.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_GLOBAL_MODE_KEY: &str = "__EUV_HOST_MODE";
+/// Minimum logical viewport axis for compact wearable/host canvases in logical dp.
+pub(crate) const HOST_MIN_VIEWPORT_DIM: u32 = 120;
+/// JSON command kind for writing clipboard text on external JS hosts.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_CMD_SET_CLIPBOARD: &str = "setClipboardData";
+/// JSON command kind for toggling host IME soft keyboard.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_CMD_SHOW_KEYBOARD: &str = "showKeyboard";
+/// JSON command kind for short tactile haptics on external JS hosts.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_CMD_VIBRATE_SHORT: &str = "vibrateShort";
+/// JSON command kind for opening an external URL on external JS hosts.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_CMD_OPEN_URL: &str = "openUrl";
+/// JSON command kind for displaying a lightweight host toast.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_CMD_SHOW_TOAST: &str = "showToast";
+/// JSON command kind for toggling fullscreen presentation.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_CMD_SET_FULLSCREEN: &str = "setFullscreen";
+/// JSON command kind for popping the host navigation stack.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_CMD_NAVIGATE_BACK: &str = "navigateBack";
+/// Network status label for Wi-Fi connectivity.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_NET_WIFI: &str = "wifi";
+/// Network status label for cellular connectivity.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_NET_CELLULAR: &str = "cellular";
+/// Network status label for offline state.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_NET_NONE: &str = "none";
+/// Network status label for offline state alias.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_NET_OFFLINE: &str = "offline";
+/// Default external host vendor label when caller omits a vendor string.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const HOST_DEFAULT_VENDOR: &str = "generic";
 /// JS body listening for `devicePixelRatio` transitions via a retained `matchMedia` watcher plus a zero-reflow fallback poll catching silent Chromium/Safari DPR transitions on idle pages.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "var lastDpr=window.devicePixelRatio||1;var rearm=function(){if(typeof matchMedia!=='function'){return;}var dpr=window.devicePixelRatio||1;var m=matchMedia('(resolution: '+dpr+'dppx)');window.__euvDprMql=m;var on=function(){if(window.__euvDprMql===m){window.__euvDprMql=null;}lastDpr=window.devicePixelRatio||1;cb();rearm();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};rearm();if(typeof setInterval==='function'){window.__euvDprTimer=setInterval(function(){var cur=window.devicePixelRatio||1;if(Math.abs(cur-lastDpr)>0.005){lastDpr=cur;cb();rearm();}},250);}";

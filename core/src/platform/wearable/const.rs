@@ -87,6 +87,12 @@ pub(crate) const WEARABLE_ALIAS_AMAZFIT: &str = "amazfit";
 
 /// Vendor alias accepted by `WearableVendor::from_str_id` for generic wrist wearables.
 pub(crate) const WEARABLE_ALIAS_GENERIC: &str = "generic";
+pub(crate) const WEARABLE_ALIAS_APPLE_WATCH: &str = "apple-watch";
+pub(crate) const WEARABLE_ALIAS_SAMSUNG_WATCH: &str = "samsung-watch";
+pub(crate) const WEARABLE_ALIAS_GALAXY_WATCH: &str = "galaxy-watch";
+pub(crate) const WEARABLE_ALIAS_PIXEL_WATCH: &str = "pixel-watch";
+pub(crate) const WEARABLE_ALIAS_MI_WATCH: &str = "mi-watch";
+pub(crate) const WEARABLE_ALIAS_HUAWEI_WATCH: &str = "huawei-watch";
 
 /// Runtime ecosystem descriptor for Google Wear OS.
 pub(crate) const WEARABLE_RUNTIME_WEAR_OS: &str = "Android NDK / Wear OS";

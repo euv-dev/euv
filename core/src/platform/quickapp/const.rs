@@ -31,6 +31,9 @@ pub const QUICKAPP_FEATURE_PROMPT: &str = "system.prompt";
 /// QuickApp `@system.share` feature module identifier.
 pub const QUICKAPP_FEATURE_SHARE: &str = "system.share";
 
+/// QuickApp `@system.sensor` feature module identifier for 6-DOF accelerometer/gyroscope input.
+pub const QUICKAPP_FEATURE_SENSOR: &str = "system.sensor";
+
 /// Default QuickApp physical screen width in pixels.
 pub(crate) const QUICKAPP_DEFAULT_SCREEN_W_PX: u32 = 1080;
 
@@ -48,3 +51,11 @@ pub(crate) const QUICKAPP_DEFAULT_NAV_BAR_PX: u32 = 72;
 
 /// Default QuickApp initial page route path.
 pub(crate) const QUICKAPP_DEFAULT_ROUTE: &str = "/Index";
+
+/// Vendor alias accepted by `QuickAppVendor::from_str_id` for QuickApp Alliance.
+pub(crate) const QUICKAPP_ALIAS_ALLIANCE: &str = "alliance";
+pub(crate) const QUICKAPP_ALIAS_XIAOMI: &str = "xiaomi";
+pub(crate) const QUICKAPP_ALIAS_OPPO: &str = "oppo";
+pub(crate) const QUICKAPP_ALIAS_VIVO: &str = "vivo";
+pub(crate) const QUICKAPP_ALIAS_HONOR: &str = "honor";
+pub(crate) const QUICKAPP_ALIAS_HUAWEI: &str = "huawei";

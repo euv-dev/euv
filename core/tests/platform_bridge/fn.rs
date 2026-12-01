@@ -597,9 +597,9 @@ fn harmony_all_7_device_types_avoid_area_xcomponent_and_lifecycle() {
 }
 
 #[test]
-fn miniapp_all_7_vendors_capsule_safe_area_commands_and_lifecycle() {
-    let vendors: [MiniAppVendor; 7] = MiniAppVendor::all_vendors();
-    assert_eq!(vendors.len(), 7);
+fn miniapp_all_vendors_capsule_safe_area_commands_and_lifecycle() {
+    let vendors: [MiniAppVendor; 13] = MiniAppVendor::all_vendors();
+    assert_eq!(vendors.len(), 13);
     for vendor in vendors {
         let mut host: MiniAppPlatform = MiniAppPlatform::for_vendor(vendor);
         assert_eq!(host.kind(), PlatformKind::MiniApp);
@@ -664,8 +664,8 @@ fn miniapp_all_7_vendors_capsule_safe_area_commands_and_lifecycle() {
 
 #[test]
 fn quickapp_alliance_and_huawei_design_scale_features_and_lifecycle() {
-    let features: [QuickAppFeatureModule; 8] = QuickAppFeatureModule::core_features();
-    assert_eq!(features.len(), 8);
+    let features: [QuickAppFeatureModule; 9] = QuickAppFeatureModule::core_features();
+    assert_eq!(features.len(), 9);
     for feat in features {
         assert!(feat.manifest_name().starts_with("system."));
     }
@@ -712,4 +712,180 @@ fn quickapp_alliance_and_huawei_design_scale_features_and_lifecycle() {
             QuickAppHostCommand::StorageSet { key, value } if key == "k" && value == "v"
         )));
     }
+}
+
+#[test]
+fn harmony_pc_miniapp_13_quickapp_wearable_and_ios_metal_archive_guard() {
+    assert!(!metal_binary_archive_allowed("Apple M3", true));
+    assert!(!metal_binary_archive_allowed("Apple Simulator GPU", false));
+    assert!(!metal_binary_archive_allowed("Apple Virtual GPU", false));
+    assert!(metal_binary_archive_allowed("Apple M3 Pro", false));
+    assert!(metal_binary_archive_allowed("Apple A18 Pro", false));
+    assert_eq!(
+        HarmonyDeviceType::from_str_id("pc"),
+        Some(HarmonyDeviceType::Pc2In1)
+    );
+    assert_eq!(
+        HarmonyDeviceType::from_str_id("harmony-pc"),
+        Some(HarmonyDeviceType::Pc2In1)
+    );
+    assert_eq!(
+        HarmonyDeviceType::from_str_id("2in1"),
+        Some(HarmonyDeviceType::Pc2In1)
+    );
+    assert_eq!(
+        WearableVendor::from_str_id("apple-watch"),
+        Some(WearableVendor::WatchOs)
+    );
+    assert_eq!(
+        WearableVendor::from_str_id("galaxy-watch"),
+        Some(WearableVendor::WearOs)
+    );
+    assert_eq!(
+        WearableVendor::from_str_id("mi-watch"),
+        Some(WearableVendor::HyperOsVela)
+    );
+    assert!(MiniAppVendor::Alipay.uses_alipay_event_syntax());
+    assert!(MiniAppVendor::DingTalk.uses_alipay_event_syntax());
+    assert!(MiniAppVendor::Taobao.uses_alipay_event_syntax());
+    assert!(!MiniAppVendor::WeChat.uses_alipay_event_syntax());
+    assert_eq!(
+        MiniAppVendor::from_str_id("lark"),
+        Some(MiniAppVendor::Feishu)
+    );
+    assert_eq!(
+        MiniAppVendor::from_str_id("xiaohongshu"),
+        Some(MiniAppVendor::Xiaohongshu)
+    );
+    assert_eq!(
+        MiniAppVendor::from_str_id("jingdong"),
+        Some(MiniAppVendor::Jd)
+    );
+    for vendor in MiniAppVendor::all_vendors() {
+        assert_eq!(MiniAppVendor::from_str_id(vendor.as_str()), Some(vendor));
+        assert!(!vendor.style_extension().is_empty());
+        assert!(!vendor.config_file_name().is_empty());
+        assert!(!vendor.wasm_global_name().is_empty());
+    }
+    let mut wx: MiniAppPlatform = MiniAppPlatform::for_vendor(MiniAppVendor::WeChat);
+    let _: WindowState = wx.create_window(&WindowConfig::default()).expect("wx win");
+    wx.show_toast("saved");
+    wx.open_url("https://euv.ltpp.vip");
+    wx.handle_device_motion(DeviceMotionSample::upright());
+    let motion_evs: Vec<WindowEvent> = wx.poll_events();
+    assert!(
+        motion_evs.iter().any(|ev: &WindowEvent| matches!(
+            ev,
+            WindowEvent::System(SystemEvent::DeviceMotion(_))
+        ))
+    );
+    let wx_cmds: Vec<MiniAppHostCommand> = wx.drain_host_commands();
+    assert!(wx_cmds.iter().any(|c: &MiniAppHostCommand| matches!(
+        c,
+        MiniAppHostCommand::ShowToast(m) if m == "saved"
+    )));
+    assert!(wx_cmds.iter().any(|c: &MiniAppHostCommand| matches!(
+        c,
+        MiniAppHostCommand::OpenUrl(u) if u == "https://euv.ltpp.vip"
+    )));
+    assert_eq!(
+        QuickAppVendor::from_str_id("xiaomi"),
+        Some(QuickAppVendor::Alliance)
+    );
+    assert_eq!(
+        QuickAppVendor::from_str_id("huawei"),
+        Some(QuickAppVendor::Huawei)
+    );
+    let mut qa: QuickAppPlatform = QuickAppPlatform::for_vendor(QuickAppVendor::Huawei);
+    let qa_state: WindowState = qa.create_window(&WindowConfig::default()).expect("qa win");
+    let qa_wid: WindowId = qa_state.get_id();
+    qa.handle_device_motion(DeviceMotionSample::upright());
+    qa.handle_resize(1200, 2600, 3.0);
+    let _: Vec<WindowEvent> =
+        qa.handle_lifecycle_hook(QuickAppLifecycleHook::OnNetworkChanged(NetworkStatus::Wifi));
+    qa.apply_command(WindowCommand::SetIme(
+        qa_wid,
+        true,
+        Rect::new(0.0, 0.0, 100.0, 32.0),
+    ))
+    .expect("qa ime");
+    let qa_cmds: Vec<QuickAppHostCommand> = qa.drain_host_commands();
+    assert!(qa_cmds.iter().any(|c: &QuickAppHostCommand| matches!(
+        c,
+        QuickAppHostCommand::ShowKeyboard { enabled: true, .. }
+    )));
+    let mut pc: HarmonyPlatform = HarmonyPlatform::for_device_type(HarmonyDeviceType::Pc2In1);
+    assert!(pc.is_pc_desktop());
+    let caps: PlatformCapabilities = pc.capabilities();
+    assert!(caps.get_multi_window());
+    assert!(caps.get_hover_pointer());
+    assert!(caps.get_hardware_keyboard());
+    let win_state: WindowState = pc
+        .create_window(&WindowConfig::default())
+        .expect("harmony pc win");
+    let wid: WindowId = win_state.get_id();
+    let hover_evs: Vec<WindowEvent> = pc.handle_mouse_event(HARMONY_MOUSE_MOVE, 0, 640.0, 360.0);
+    assert!(hover_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::PointerMove(id, _) if *id == wid
+    )));
+    let press_evs: Vec<WindowEvent> = pc.handle_mouse_event(
+        HARMONY_MOUSE_PRESS,
+        HARMONY_MOUSE_BUTTON_RIGHT,
+        640.0,
+        360.0,
+    );
+    assert!(press_evs.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::PointerDown(id, p) if *id == wid && p.get_button() == PointerButton::Secondary
+    )));
+    let scroll_ev: WindowEvent = pc.handle_scroll_event(0.0, 120.0);
+    assert!(matches!(
+        scroll_ev,
+        WindowEvent::Scroll(id, d) if id == wid && d.get_y() > 0.0
+    ));
+    assert_eq!(
+        harmony_keycode_to_euv(HARMONY_KEYCODE_A),
+        KeyCode::Character('a')
+    );
+    assert_eq!(
+        harmony_cursor_to_pointer_style(CursorIcon::Pointer),
+        HARMONY_POINTER_STYLE_HAND_POINTING
+    );
+    pc.apply_command(WindowCommand::SetTitle(wid, "Euv Harmony PC".to_string()))
+        .expect("pc title");
+    pc.apply_command(WindowCommand::SetCursor(wid, CursorIcon::Pointer))
+        .expect("pc cursor");
+    pc.apply_command(WindowCommand::SetFullscreen(
+        wid,
+        FullscreenMode::Borderless,
+    ))
+    .expect("pc fullscreen");
+    let pc_cmds: Vec<HarmonyHostCommand> = pc.drain_host_commands();
+    assert!(pc_cmds.iter().any(|c: &HarmonyHostCommand| matches!(
+        c,
+        HarmonyHostCommand::SetWindowTitle(t) if t == "Euv Harmony PC"
+    )));
+    assert!(pc_cmds.iter().any(|c: &HarmonyHostCommand| matches!(
+        c,
+        HarmonyHostCommand::SetCursor(CursorIcon::Pointer)
+    )));
+    assert!(pc_cmds.iter().any(|c: &HarmonyHostCommand| matches!(
+        c,
+        HarmonyHostCommand::SetWindowMode(HarmonyWindowMode::Fullscreen)
+    )));
+    let min_evs: Vec<WindowEvent> = pc.handle_lifecycle_hook(
+        HarmonyLifecycleHook::OnWindowModeChanged(HarmonyWindowMode::Minimized),
+    );
+    assert!(pc.is_frame_pump_paused());
+    assert!(
+        min_evs
+            .iter()
+            .any(|ev: &WindowEvent| matches!(ev, WindowEvent::System(SystemEvent::Inactive)))
+    );
+    let _: Vec<WindowEvent> = pc.handle_lifecycle_hook(HarmonyLifecycleHook::OnWindowModeChanged(
+        HarmonyWindowMode::Floating,
+    ));
+    assert_eq!(pc.get_window_mode(), HarmonyWindowMode::Floating);
+    assert!(!pc.is_frame_pump_paused());
 }

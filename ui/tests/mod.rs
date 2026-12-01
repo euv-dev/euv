@@ -1,4 +1,5 @@
 mod chart;
+mod chrome_policy;
 mod components;
 mod markdown_fixes;
 mod reactive_coherency;

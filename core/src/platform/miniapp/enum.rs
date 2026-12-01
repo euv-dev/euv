@@ -1,6 +1,6 @@
 use super::*;
 
-/// All 7 supported super-app Mini-Program and Atomic Service host ecosystems.
+/// All 13 supported mainstream super-app Mini-Program and Atomic Service host ecosystems.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum MiniAppVendor {
     /// WeChat Mini-Program (`wx`, `.wxml` / `.wxss`).
@@ -16,6 +16,18 @@ pub enum MiniAppVendor {
     Qq,
     /// Kuaishou Mini-Program (`ks`, `.ksml` / `.css`).
     Kuaishou,
+    /// JD Mini-Program (`jd`, `.jxml` / `.jxss`).
+    Jd,
+    /// Xiaohongshu Mini-Program (`xhs`, `.xhsml` / `.css`).
+    Xiaohongshu,
+    /// DingTalk Mini-Program (`dd`, `.axml` / `.acss`).
+    DingTalk,
+    /// Feishu / Lark Gadget Mini-Program (`tt`, `.ttml` / `.ttss`).
+    Feishu,
+    /// Taobao Mini-Program (`my`, `.axml` / `.acss`).
+    Taobao,
+    /// Meituan Mini-Program (`mt`, `.mxml` / `.mxss`).
+    Meituan,
     /// HarmonyOS Atomic Service (`atomic`, `installationFree: true`, ArkTS `.ets`).
     HarmonyAtomic,
 }
@@ -108,4 +120,8 @@ pub enum MiniAppHostCommand {
     },
     /// Triggers a short tactile vibration pulse (`vibrateShort`).
     VibrateShort,
+    /// Displays a lightweight host toast message (`showToast`).
+    ShowToast(String),
+    /// Opens an external URL or web-view link through the host runtime.
+    OpenUrl(String),
 }

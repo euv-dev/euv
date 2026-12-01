@@ -39,12 +39,17 @@ impl WearableVendor {
     pub fn from_str_id(name: &str) -> Option<Self> {
         let lower: String = name.trim().to_ascii_lowercase();
         match lower.as_str() {
-            WEARABLE_VENDOR_WEAR_OS => Some(Self::WearOs),
-            WEARABLE_VENDOR_WATCH_OS => Some(Self::WatchOs),
-            WEARABLE_VENDOR_HARMONY_WATCH | WEARABLE_ALIAS_HARMONY_WEARABLE => {
-                Some(Self::HarmonyWatch)
+            WEARABLE_VENDOR_WEAR_OS
+            | WEARABLE_ALIAS_SAMSUNG_WATCH
+            | WEARABLE_ALIAS_GALAXY_WATCH
+            | WEARABLE_ALIAS_PIXEL_WATCH => Some(Self::WearOs),
+            WEARABLE_VENDOR_WATCH_OS | WEARABLE_ALIAS_APPLE_WATCH => Some(Self::WatchOs),
+            WEARABLE_VENDOR_HARMONY_WATCH
+            | WEARABLE_ALIAS_HARMONY_WEARABLE
+            | WEARABLE_ALIAS_HUAWEI_WATCH => Some(Self::HarmonyWatch),
+            WEARABLE_VENDOR_HYPEROS_VELA | WEARABLE_ALIAS_VELA | WEARABLE_ALIAS_MI_WATCH => {
+                Some(Self::HyperOsVela)
             }
-            WEARABLE_VENDOR_HYPEROS_VELA | WEARABLE_ALIAS_VELA => Some(Self::HyperOsVela),
             WEARABLE_VENDOR_OPPO_WATCH | WEARABLE_ALIAS_OPPO | WEARABLE_ALIAS_COLOROS_WATCH => {
                 Some(Self::OppoColorOsWatch)
             }

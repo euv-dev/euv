@@ -65,3 +65,62 @@ pub struct ShowcaseWebDualCanvasCoordinator {
     /// Ordered history of retired `<canvas>` IDs removed only after atomic commit.
     pub(crate) retired_canvas_ids: Vec<u64>,
 }
+
+/// Persistent zero-DOM WebAssembly canvas host runtime backing Mini-Programs, QuickApps, and WASM Wearables.
+#[cfg(target_arch = "wasm32")]
+#[derive(Data)]
+pub struct HostCanvasRuntime {
+    /// Active EUV application instance rendering into the software RGBA8 framebuffer.
+    pub(crate) app: App,
+    /// Shared reactive showcase state.
+    pub(crate) state: ShowcaseState,
+    /// Multi-touch contact tracker translating touch phases into pointer events and drag gestures.
+    pub(crate) touch_tracker: TouchPointerTracker,
+    /// Canonical host vendor identifier (e.g. `"wechat"`, `"alliance"`, `"vivo-watch"`).
+    pub(crate) vendor: String,
+    /// Active platform kind (`MiniApp`, `QuickApp`, or `Wearable`).
+    #[get(type(copy))]
+    pub(crate) platform_kind: PlatformKind,
+    /// Current logical viewport width in dp.
+    #[get(type(copy))]
+    pub(crate) logical_width: u32,
+    /// Current logical viewport height in dp.
+    #[get(type(copy))]
+    pub(crate) logical_height: u32,
+    /// Active display pixel ratio.
+    #[get(type(copy))]
+    pub(crate) dpr: f32,
+    /// Whether host lifecycle froze the frame pump (`onHide`/`onUnload`/screen-off).
+    #[get(type(copy))]
+    pub(crate) paused: bool,
+    /// Whether wearable Always-On Display (1Hz ambient) mode is active.
+    #[get(type(copy))]
+    pub(crate) ambient: bool,
+    /// Pending dirty flag requiring a software rasterization pass on the next host step.
+    #[get(type(copy))]
+    pub(crate) dirty: bool,
+    /// Whether the next rendered frame must report full-viewport damage (`[0, 0, phys_w, phys_h]`).
+    #[get(type(copy))]
+    pub(crate) force_full_dirty: bool,
+    /// Last rendered physical dirty rectangle X origin in pixels.
+    #[get(type(copy))]
+    pub(crate) dirty_x: u32,
+    /// Last rendered physical dirty rectangle Y origin in pixels.
+    #[get(type(copy))]
+    pub(crate) dirty_y: u32,
+    /// Last rendered physical dirty rectangle width in pixels.
+    #[get(type(copy))]
+    pub(crate) dirty_w: u32,
+    /// Last rendered physical dirty rectangle height in pixels.
+    #[get(type(copy))]
+    pub(crate) dirty_h: u32,
+    /// Total frames rasterized during this host session.
+    #[get(type(copy))]
+    pub(crate) frame_count: u64,
+    /// Deterministic pixel hash of the latest rasterized frame.
+    #[get(type(copy))]
+    pub(crate) last_frame_hash: u64,
+    /// Accumulated fractional crown detents for discrete wearable focus/directional stepping.
+    #[get(type(copy))]
+    pub(crate) crown_remainder: f32,
+}

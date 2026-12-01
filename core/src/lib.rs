@@ -35,9 +35,9 @@ pub use {
     target_os = "android"
 ))]
 use std::ffi::CStr;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::CString;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::c_char;
 #[cfg(any(unix, windows))]
 use std::ffi::c_void;
@@ -49,7 +49,7 @@ use std::mem::zeroed;
 use std::process::{Command, Stdio};
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", windows))]
+#[cfg(all(any(unix, windows), not(target_os = "android")))]
 use std::ptr::null;
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -99,7 +99,7 @@ use {
 
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
+    js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, global},
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         CanvasRenderingContext2d, Document, DomRect, Element, Event, HtmlCanvasElement,

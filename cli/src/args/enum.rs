@@ -1,6 +1,6 @@
 use super::*;
 
-/// CLI target selector covering all 27 supported euv platforms plus `native` and `all`.
+/// CLI target selector covering all 36 supported euv platforms plus `native` and `all`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 pub enum TargetArg {
     /// Browser WebAssembly target (`wasm32-unknown-unknown`).
@@ -46,6 +46,9 @@ pub enum TargetArg {
     Wearable,
     /// HarmonyOS / OpenHarmony multi-form-factor native target (phone/tablet/pc/foldable/tv/car).
     Harmony,
+    /// HarmonyOS PC / 2-in-1 desktop native target (`harmony-pc` / `harmony-2in1`).
+    #[value(name = "harmony-pc", alias = "harmony-2in1")]
+    HarmonyPc,
     /// WeChat Mini-Program target (`wx`).
     Wechat,
     /// Alipay Mini-Program target (`my`).
@@ -58,11 +61,35 @@ pub enum TargetArg {
     Qq,
     /// Kuaishou Mini-Program target (`ks`).
     Kuaishou,
+    /// JD Mini-Program target (`jd`).
+    #[value(name = "jd", alias = "jingdong")]
+    Jd,
+    /// Xiaohongshu Mini-Program target (`xhs`).
+    #[value(name = "xhs", alias = "xiaohongshu")]
+    Xhs,
+    /// DingTalk Mini-Program target (`dd`).
+    #[value(name = "dingtalk", alias = "dd")]
+    Dingtalk,
+    /// Feishu / Lark Mini-Program target (`tt`).
+    #[value(name = "feishu", alias = "lark")]
+    Feishu,
+    /// Taobao Mini-Program target (`my`).
+    #[value(name = "taobao", alias = "tb")]
+    Taobao,
+    /// Meituan Mini-Program target (`mt`).
+    #[value(name = "meituan", alias = "mt")]
+    Meituan,
     /// HarmonyOS Atomic Service target (`atomic`).
     #[value(name = "harmony-atomic")]
     HarmonyAtomic,
-    /// QuickApp Alliance / Huawei QuickApp target.
+    /// QuickApp Alliance / Huawei QuickApp unified target.
     Quickapp,
+    /// QuickApp Alliance (`@system.*` OEM distribution) target.
+    #[value(name = "quickapp-alliance")]
+    QuickappAlliance,
+    /// Huawei QuickApp (`@system.*` + `@service.*`) target.
+    #[value(name = "quickapp-huawei")]
+    QuickappHuawei,
     /// Current host native target.
     Native,
     /// Every supported euv platform.

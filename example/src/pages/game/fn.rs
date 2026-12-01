@@ -343,6 +343,7 @@ pub(crate) fn mount_game_fullscreen_portal(
     };
     let handle: SceneHandle = ctx.get_scene().clone();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
@@ -355,7 +356,8 @@ pub(crate) fn mount_game_fullscreen_portal(
         let _: Effect = EuvOverlayStack::bind_signal(open, FS_OVERLAY_NAME, Z_INDEX_FULLSCREEN);
         Effect::new(move || {
             let is_open: bool = open.get();
-            let safe: SafeAreaInsets = safe_sig.get();
+            let fs_lay: FullscreenSafeLayout =
+                resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
             if is_open != prev_fs.replace(is_open) {
                 if is_open {
                     if !fs_acquired.replace(true) {
@@ -397,23 +399,13 @@ pub(crate) fn mount_game_fullscreen_portal(
                     }
                     if let Some(n) = tree.get_node_mut(top_bar_id) {
                         let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_padding(Edges::new(
-                            SPACE_SM + safe.get_top(),
-                            SPACE_MD + safe.get_right(),
-                            SPACE_SM,
-                            SPACE_MD + safe.get_left(),
-                        ));
+                        st.get_mut_layout().set_padding(fs_lay.get_header_padding());
                         n.set_style(st);
                         tree.mark_dirty(top_bar_id, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     if let Some(n) = tree.get_node_mut(bottom_bar_id) {
                         let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_padding(Edges::new(
-                            SPACE_SM,
-                            SPACE_MD + safe.get_right(),
-                            SPACE_SM + safe.get_bottom(),
-                            SPACE_MD + safe.get_left(),
-                        ));
+                        st.get_mut_layout().set_padding(fs_lay.get_footer_padding());
                         n.set_style(st);
                         tree.mark_dirty(bottom_bar_id, DIRTY_LAYOUT | DIRTY_PAINT);
                     }

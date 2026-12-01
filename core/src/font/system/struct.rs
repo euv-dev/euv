@@ -100,7 +100,7 @@ pub struct WebCssFontCache {
     pub(crate) misses: u64,
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct CtRange {
@@ -108,7 +108,7 @@ pub(crate) struct CtRange {
     pub(crate) length: isize,
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct CtPoint {
@@ -116,7 +116,7 @@ pub(crate) struct CtPoint {
     pub(crate) y: f64,
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct CtSize {
@@ -124,7 +124,7 @@ pub(crate) struct CtSize {
     pub(crate) height: f64,
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct CtRect {
@@ -133,7 +133,7 @@ pub(crate) struct CtRect {
 }
 
 /// Cached Apple CoreText `CTFontRef` handle paired with pre-queried vertical metrics, Clock-LRU bit, and lazy cascaded fallbacks.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[derive(Clone, Copy)]
 pub(crate) struct CoreTextFontCacheEntry {
     /// Packed `(size_tenths | bold<<16 | monospace<<17 | italic<<18)` style signature (`0` when empty).
@@ -151,7 +151,7 @@ pub(crate) struct CoreTextFontCacheEntry {
 }
 
 /// Thread-local fixed O(1) Clock-LRU cache of Apple CoreText `CTFontRef` handles, singleton grayscale `CGColorSpaceRef`, and persistent bitmap context.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) struct CoreTextFontCache {
     /// Singleton device-gray `CGColorSpaceRef` reused across all glyph rasterizations on this thread.
     pub(crate) gray_space: *mut c_void,

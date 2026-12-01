@@ -184,7 +184,7 @@ pub fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph {
 /// - `SystemFontInfo` - Resolved native font backend descriptor; actual OS handles bind lazily on first glyph miss.
 #[must_use]
 pub fn probe_system_font() -> SystemFontInfo {
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
     {
         SystemFontInfo::new(
             FontRenderBackend::CoreText,
@@ -213,12 +213,12 @@ pub fn probe_system_font() -> SystemFontInfo {
                 false,
             )
         } else {
-            SystemFontInfo::new(
-                FontRenderBackend::FreeType,
-                FONT_FAMILY_LINUX_SYSTEM.to_string(),
-                true,
-                true,
-            )
+            let family: &str = if cfg!(target_env = "ohos") {
+                FONT_FAMILY_HARMONY_SYSTEM
+            } else {
+                FONT_FAMILY_LINUX_SYSTEM
+            };
+            SystemFontInfo::new(FontRenderBackend::FreeType, family.to_string(), true, true)
         }
     }
     #[cfg(target_os = "android")]
@@ -329,7 +329,7 @@ pub fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
         if let Some(ext) = try_external_glyph_rasterizer(key) {
             return Some(ext);
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
         {
             rasterize_coretext_glyph(key)
         }
@@ -382,7 +382,7 @@ pub fn rasterize_native_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(
             dst.extend_from_slice(ext.get_coverage().as_slice());
             return Some((ext.get_width(), ext.get_height(), ext.get_advance()));
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
         {
             rasterize_coretext_glyph_into(key, dst)
         }
@@ -452,7 +452,7 @@ pub fn rasterize_native_glyph_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedG
             }
             return results;
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
         {
             rasterize_coretext_batch(keys)
         }
@@ -475,7 +475,7 @@ pub fn rasterize_native_glyph_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedG
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
     /// Creates an Apple system UI `CTFontRef` at `size` points.
@@ -606,7 +606,7 @@ unsafe extern "C" {
     fn CTFontGetDescent(font: *const c_void) -> f64;
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     /// Allocates a `CFStringRef` from a UTF-16 code unit buffer.
@@ -633,7 +633,7 @@ unsafe extern "C" {
     fn CFRelease(cf: *const c_void);
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     /// Creates a device-dependent grayscale `CGColorSpaceRef`.
@@ -744,7 +744,7 @@ unsafe extern "C" {
 /// # Returns
 ///
 /// - `usize` - Starting bucket in `0..CORETEXT_FONT_INDEX_CAP`.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[inline(always)]
 #[must_use]
 fn coretext_hash_style(style_sig: u32) -> usize {
@@ -756,7 +756,7 @@ fn coretext_hash_style(style_sig: u32) -> usize {
 /// # Arguments
 ///
 /// - `&mut CoreTextFontCache` - Thread-local CoreText cache to re-index.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn coretext_rebuild_index(cache: &mut CoreTextFontCache) {
     cache.index.fill(CORETEXT_INDEX_EMPTY);
     let mask: usize = CORETEXT_FONT_INDEX_CAP - 1;
@@ -775,7 +775,7 @@ fn coretext_rebuild_index(cache: &mut CoreTextFontCache) {
 /// # Arguments
 ///
 /// - `&mut CoreTextFontCacheEntry` - Entry whose retained `CTFontRef` handles should be released.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn release_coretext_entry(entry: &mut CoreTextFontCacheEntry) {
     // SAFETY: Handles were created by CoreText and retained exclusively by this thread-local cache.
     unsafe {
@@ -799,7 +799,7 @@ fn release_coretext_entry(entry: &mut CoreTextFontCacheEntry) {
 /// - `*mut c_void` - Cached grayscale `CGColorSpaceRef` (may be null).
 /// - `*mut c_void` - Cached scratch `CGBitmapContextRef` (may be null).
 /// - `&mut [CoreTextFontCacheEntry]` - Active cached CoreText font entries to release.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) fn release_coretext_cache(
     gray_space: *mut c_void,
     scratch_ctx: *mut c_void,
@@ -830,7 +830,7 @@ pub(crate) fn release_coretext_cache(
 /// # Returns
 ///
 /// - `Option<*mut c_void>` - Ready scratch `CGBitmapContextRef`, or `None` on CoreGraphics allocation failure.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn ensure_coretext_scratch_ctx(
     cache: &mut CoreTextFontCache,
     need_w: usize,
@@ -885,7 +885,7 @@ fn ensure_coretext_scratch_ctx(
 /// # Returns
 ///
 /// - `Option<usize>` - Slot index of the matching entry inside `cache.slots`.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey) -> Option<usize> {
     let style_sig: u32 = GlyphAtlas::pack_style_sig(
         key.get_size_tenths(),
@@ -996,7 +996,7 @@ fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey)
 /// # Returns
 ///
 /// - `Option<(u32, u32, u32)>` - Tuple `(out_w, out_h, advance)` on success.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn rasterize_coretext_entry_into(
     cache: &mut CoreTextFontCache,
     key: GlyphKey,
@@ -1146,7 +1146,7 @@ fn rasterize_coretext_entry_into(
 /// # Returns
 ///
 /// - `Option<(u32, u32, u32)>` - Tuple `(width, height, advance)` or `None` on FFI failure.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn rasterize_coretext_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u32, u32, u32)> {
     CORETEXT_FONT_CACHE.with(|cell: &RefCell<CoreTextFontCache>| {
         let mut cache: RefMut<'_, CoreTextFontCache> = cell.try_borrow_mut().ok()?;
@@ -1163,7 +1163,7 @@ fn rasterize_coretext_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u3
 /// # Returns
 ///
 /// - `Option<RasterizedGlyph>` - Anti-aliased coverage bitmap or `None` on FFI failure.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn rasterize_coretext_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     let mut coverage: Vec<u8> = Vec::new();
     let (out_w, out_h, advance): (u32, u32, u32) =
@@ -1180,7 +1180,7 @@ fn rasterize_coretext_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
 /// # Returns
 ///
 /// - `Vec<Option<RasterizedGlyph>>` - Rasterized glyph results aligned 1:1 with `keys`.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn rasterize_coretext_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
     CORETEXT_FONT_CACHE
         .try_with(|cell: &RefCell<CoreTextFontCache>| {
@@ -2752,14 +2752,33 @@ fn ensure_web_surface(
     };
     let will_read_frequently: bool = !use_gpu_surface;
     if canvas.is_none() || ctx2d.is_none() {
-        let win: Window = window()?;
-        let doc: Document = win.document()?;
-        let el: Element = doc.create_element(WEB_FONT_CANVAS_TAG).ok()?;
-        let next_canvas: HtmlCanvasElement = el.dyn_into::<HtmlCanvasElement>().ok()?;
         let init_w: u32 = need_w.max(WEB_FONT_SCRATCH_INIT_DIM).next_power_of_two();
         let init_h: u32 = need_h.max(WEB_FONT_SCRATCH_INIT_DIM).next_power_of_two();
-        next_canvas.set_width(init_w);
-        next_canvas.set_height(init_h);
+        let next_canvas: HtmlCanvasElement = if let Some(el) = window()
+            .and_then(|win: Window| win.document())
+            .and_then(|doc: Document| doc.create_element(WEB_FONT_CANVAS_TAG).ok())
+            && let Ok(dom_canvas) = el.dyn_into::<HtmlCanvasElement>()
+        {
+            dom_canvas.set_width(init_w);
+            dom_canvas.set_height(init_h);
+            dom_canvas
+        } else {
+            let g: JsValue = global().into();
+            let factory_val: JsValue =
+                Reflect::get(&g, &JsValue::from_str(WEB_FONT_OFFSCREEN_FACTORY)).ok()?;
+            let factory_fn: Function = factory_val.dyn_into::<Function>().ok()?;
+            let created: JsValue = factory_fn
+                .call2(
+                    &g,
+                    &JsValue::from_f64(init_w as f64),
+                    &JsValue::from_f64(init_h as f64),
+                )
+                .ok()?;
+            if created.is_null() || created.is_undefined() {
+                return None;
+            }
+            created.unchecked_into::<HtmlCanvasElement>()
+        };
         let raw: Object = if will_read_frequently {
             let opts: Object = Object::new();
             let _: Result<bool, JsValue> = Reflect::set(
@@ -2774,8 +2793,7 @@ fn ensure_web_surface(
         } else {
             next_canvas.get_context(WEB_FONT_CTX_2D).ok()??
         };
-        let next_ctx2d: CanvasRenderingContext2d =
-            raw.dyn_into::<CanvasRenderingContext2d>().ok()?;
+        let next_ctx2d: CanvasRenderingContext2d = raw.unchecked_into::<CanvasRenderingContext2d>();
         next_ctx2d.set_fill_style_str(WEB_FONT_WHITE);
         *canvas = Some(next_canvas);
         *ctx2d = Some(next_ctx2d);

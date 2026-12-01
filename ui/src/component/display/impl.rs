@@ -1189,7 +1189,10 @@ impl EuvTable {
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-        let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let init_fs: FullscreenSafeLayout =
+            resolve_fullscreen_safe_layout(vp_sig.get_untracked(), safe_sig.get_untracked());
+        let init_body: Edges = init_fs.get_body_padding();
         let summary_text: String = format!(
             "{TABLE_HEADER_TITLE} · {} cols × {} rows",
             col_widths.len(),
@@ -1236,12 +1239,7 @@ impl EuvTable {
                     node_ref: top_bar_node
                     style: {
                         width: Length::Percent(100.0)
-                        padding: Edges::new(
-                            SPACE_SM + init_safe.get_top(),
-                            SPACE_MD + init_safe.get_right(),
-                            SPACE_SM,
-                            SPACE_MD + init_safe.get_left()
-                        )
+                        padding: init_fs.get_header_padding()
                         justify: JustifyContent::SpaceBetween
                         align: AlignItems::Center
                         gap: SPACE_SM
@@ -1304,9 +1302,9 @@ impl EuvTable {
                         align: AlignItems::Start
                         padding: Edges::new(
                             SPACE_MD,
-                            SPACE_MD + init_safe.get_right(),
-                            SPACE_MD + init_safe.get_bottom(),
-                            SPACE_MD + init_safe.get_left()
+                            SPACE_MD + init_body.get_right(),
+                            SPACE_MD + init_body.get_bottom(),
+                            SPACE_MD + init_body.get_left()
                         )
                         stop_scroll_propagation: true
                     }
@@ -1317,25 +1315,24 @@ impl EuvTable {
         let handle_safe: SceneHandle = ctx.get_scene().clone();
         let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
-                let safe: SafeAreaInsets = safe_sig.get();
+                let fs_lay: FullscreenSafeLayout =
+                    resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+                let fs_body: Edges = fs_lay.get_body_padding();
                 handle_safe.with_write(
                     |tree: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         if let Some(n) = tree.get_node_mut(top_bar_node) {
-                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
-                                SPACE_SM + safe.get_top(),
-                                SPACE_MD + safe.get_right(),
-                                SPACE_SM,
-                                SPACE_MD + safe.get_left(),
-                            ));
+                            n.get_mut_style()
+                                .get_mut_layout()
+                                .set_padding(fs_lay.get_header_padding());
                             tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
                         }
                         if let Some(n) = tree.get_node_mut(body_scroll_node) {
                             n.get_mut_style().get_mut_layout().set_padding(Edges::new(
                                 SPACE_MD,
-                                SPACE_MD + safe.get_right(),
-                                SPACE_MD + safe.get_bottom(),
-                                SPACE_MD + safe.get_left(),
+                                SPACE_MD + fs_body.get_right(),
+                                SPACE_MD + fs_body.get_bottom(),
+                                SPACE_MD + fs_body.get_left(),
                             ));
                             tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
                         }
