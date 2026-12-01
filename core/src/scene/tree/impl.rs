@@ -106,6 +106,7 @@ impl Default for SceneTree {
             .height(Length::Percent(100.0));
         let root_compact: CompactPaintStyle =
             CompactPaintStyle::from_paint(root_style.paint_ref(), EFFECT_ID_NONE);
+        let root_sigs: (u64, u64) = compute_style_sigs(&root_style);
         let root_node: SceneNode = SceneNode::new(1, NodeKind::View, root_style);
         Self {
             nodes: vec![root_node],
@@ -136,6 +137,7 @@ impl Default for SceneTree {
             last_collect_composite_only: false,
             theme_entries: HashMap::new(),
             paint_epochs: vec![0],
+            style_sigs: vec![root_sigs],
             has_stale_hidden_dirty: false,
         }
     }
@@ -1212,6 +1214,7 @@ impl SceneTree {
         {
             return false;
         }
+        self.clear_subtree_hover(parent);
         let parent_idx: usize = parent.as_usize();
         self.unlink_all_children_at(parent_idx);
         for child in new_children.iter().copied() {
@@ -1259,6 +1262,7 @@ impl SceneTree {
         if self.get_topology()[old_idx].get_parent() != parent_idx as u32 {
             return false;
         }
+        self.clear_subtree_hover(old_child);
         let prev_parent: u32 = self.get_topology()[new_idx].get_parent();
         if prev_parent != NODE_INDEX_NONE {
             self.unlink_child_at(prev_parent as usize, new_idx);
@@ -1323,6 +1327,7 @@ impl SceneTree {
         let effect_id: u32 = self.get_mut_effect_table().insert(effect_entry);
         let compact_paint: CompactPaintStyle =
             CompactPaintStyle::from_paint(style.paint_ref(), effect_id);
+        let init_sigs: (u64, u64) = compute_style_sigs(&style);
         let id: NodeId = if let Some(index) = self.get_mut_free_list().pop() {
             let slot_idx: usize = index as usize;
             let slot: &mut SceneNode = &mut self.get_mut_nodes()[slot_idx];
@@ -1334,6 +1339,9 @@ impl SceneTree {
             if let Some(ep) = self.get_mut_paint_epochs().get_mut(slot_idx) {
                 *ep = ep.wrapping_add(1);
             }
+            if let Some(sigs) = self.get_mut_style_sigs().get_mut(slot_idx) {
+                *sigs = init_sigs;
+            }
             NodeId::new(index, next_gen)
         } else {
             let index: u32 = self.get_nodes().len() as u32;
@@ -1343,6 +1351,7 @@ impl SceneTree {
             self.get_mut_topology().push(NodeTopology::default());
             self.get_mut_compact_paints().push(compact_paint);
             self.get_mut_paint_epochs().push(0);
+            self.get_mut_style_sigs().push(init_sigs);
             NodeId::new(index, 1)
         };
         if is_portal {
@@ -2678,8 +2687,23 @@ impl SceneTree {
             && self.is_in_subtree(hovered_id, root)
         {
             self.get_mut_focus().set_hovered(None);
-            if let Some(node) = self.get_node_mut(hovered_id) {
-                node.get_mut_interaction().set_hovered(false);
+            let mut walk: Option<NodeId> = Some(hovered_id);
+            while let Some(cur) = walk {
+                let mut dirty_paint: bool = false;
+                let next_parent: Option<NodeId> = if let Some(node) = self.get_node_mut(cur) {
+                    if node.get_interaction().get_hovered() {
+                        node.get_mut_interaction().set_hovered(false);
+                        dirty_paint = node.hover_paint().is_some()
+                            || node.style_ref().layout_ref().get_overflow() == Overflow::Scroll;
+                    }
+                    node.parent_id()
+                } else {
+                    None
+                };
+                if dirty_paint {
+                    self.mark_dirty(cur, DIRTY_PAINT);
+                }
+                walk = next_parent;
             }
         }
         let pressed_opt: Option<NodeId> = self.get_focus().pressed_node();
@@ -2980,7 +3004,25 @@ impl SceneTree {
     /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Mutated node handle.
     /// - `u16` - Dirty flag bits to set.
-    pub fn mark_dirty(&mut self, id: NodeId, mask: u16) {
+    pub fn mark_dirty(&mut self, id: NodeId, mut mask: u16) {
+        let node_idx: usize = id.as_usize();
+        if let Some(cur_sigs) = self
+            .get_node(id)
+            .map(|node: &SceneNode| compute_style_sigs(node.style_ref()))
+            && let Some(slot_sigs) = self.get_mut_style_sigs().get_mut(node_idx)
+        {
+            let prev_sigs: (u64, u64) = *slot_sigs;
+            if cur_sigs != prev_sigs {
+                *slot_sigs = cur_sigs;
+                if cur_sigs.0 != prev_sigs.0 {
+                    mask |= DIRTY_LAYOUT | DIRTY_PAINT;
+                }
+                if cur_sigs.1 != prev_sigs.1 {
+                    mask |= DIRTY_TEXT | DIRTY_LAYOUT;
+                    mask |= DIRTY_PAINT;
+                }
+            }
+        }
         let check_layout_registries: bool = (mask & DIRTY_LAYOUT) != 0;
         let (mut parent_opt, portal_state, scroll_state, nonzero_z_state): (
             Option<NodeId>,
@@ -3005,7 +3047,6 @@ impl SceneTree {
             }
             None => return,
         };
-        let node_idx: usize = id.as_usize();
         if (mask & (DIRTY_PAINT | DIRTY_FULL_DAMAGE_MASK)) != 0
             && let Some(epoch) = self.get_mut_paint_epochs().get_mut(node_idx)
         {
@@ -3332,6 +3373,7 @@ impl SceneTree {
         }
         self.record_subtree_logical_damage(id);
         self.cancel_subtree_transitions(id);
+        self.clear_subtree_hover(id);
         let root_parent: u32 = self.get_topology()[id.as_usize()].get_parent();
         if root_parent != NODE_INDEX_NONE {
             self.unlink_child_at(root_parent as usize, id.as_usize());

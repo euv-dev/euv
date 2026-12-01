@@ -342,6 +342,14 @@ pub struct App {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) last_immersive_fullscreen: bool,
+    /// Most recently observed input pointer device kind (`Mouse`, `Touch`, or `Pen`).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_pointer_device: PointerDevice,
+    /// Monotonic frame timestamp in nanoseconds of the most recent active touch contact or touch fling step.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_touch_event_ns: u64,
     /// Surface presentation generation and automatic same-generation submit-failure retry tracker.
     pub(crate) surface_present: SurfacePresentState,
     /// Bounded, cancellable, context-validated route pre-warming pipeline.

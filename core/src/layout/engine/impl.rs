@@ -1091,10 +1091,16 @@ impl LayoutEngine {
         );
         let parent_align: AlignItems = parent_layout.get_align_items();
         let parent_height_auto: bool = parent_layout.get_height() == Length::Auto;
+        let parent_bounded_main: bool = if is_row_dir {
+            frame.get_definite_width() || parent_layout.get_max_width() != Length::Auto
+        } else {
+            frame.get_definite_height() || parent_layout.get_max_height() != Length::Auto
+        };
         let mut single_pass_ok: bool = flex_dir_opt.is_some()
             && parent_layout.get_flex_wrap() != FlexWrap::Wrap
             && !is_reverse_dir
             && parent_layout.get_justify_content() == JustifyContent::Start;
+        let mut shrinkable_flow_children: usize = 0;
         let flow_start: usize = self.get_flow_scratch().len();
         let abs_start: usize = self.get_abs_scratch().len();
         for idx in child_start..child_end {
@@ -1119,6 +1125,21 @@ impl LayoutEngine {
                 match child_layout.get_position() {
                     Position::Relative => {
                         if single_pass_ok {
+                            if parent_bounded_main && child_layout.get_flex_shrink() > 0.0 {
+                                let can_shrink_child: bool = if is_row_dir {
+                                    child_layout.get_min_width() != Length::Auto
+                                        || child_layout.get_overflow() != Overflow::Visible
+                                        || !matches!(child_node.get_kind(), NodeKind::Text(_))
+                                        || child_node.style_ref().text_ref().get_overflow()
+                                            != TextOverflow::Clip
+                                } else {
+                                    child_layout.get_min_height() != Length::Auto
+                                        || child_layout.get_overflow() != Overflow::Visible
+                                };
+                                if can_shrink_child {
+                                    shrinkable_flow_children += 1;
+                                }
+                            }
                             if child_layout.get_flex_grow() > 0.0 {
                                 single_pass_ok = false;
                             } else {
@@ -1152,6 +1173,10 @@ impl LayoutEngine {
             }
         }
         let flow_end: usize = self.get_flow_scratch().len();
+        let flow_count: usize = flow_end.saturating_sub(flow_start);
+        if single_pass_ok && shrinkable_flow_children > 0 && (!is_row_dir || flow_count >= 2) {
+            single_pass_ok = false;
+        }
         let abs_end: usize = self.get_abs_scratch().len();
         let flow_result: (Size, u8, f32) = if let Some(flex_dir) = flex_dir_opt {
             self.layout_flex(
@@ -1430,15 +1455,14 @@ impl LayoutEngine {
                         }
                     }
                     if stretch_w {
-                        self.get_mut_flex_items_scratch().push(FlexItemRecord {
-                            node_id: child_id,
-                            size: Size::new(target_w, target_h),
+                        self.get_mut_flex_items_scratch().push(FlexItemRecord::new(
+                            child_id,
+                            Size::new(target_w, target_h),
                             margin,
-                            flex_grow: 0.0,
-                            align_self: AlignSelf::Stretch,
-                            overflow: c_overflow,
-                            flags: 0,
-                        });
+                            AlignSelf::Stretch,
+                            c_overflow,
+                            0,
+                        ));
                     }
                 }
                 if is_row {
@@ -1460,10 +1484,10 @@ impl LayoutEngine {
                 for rec_idx in records_start..records_end {
                     let rec: FlexItemRecord = self.get_flex_items_scratch()[rec_idx];
                     let widened: f32 =
-                        (max_cross - rec.margin.horizontal()).max(rec.size.get_width());
-                    self.record_layout_snapshot(tree, rec.node_id);
+                        (max_cross - rec.get_margin().horizontal()).max(rec.get_size().get_width());
+                    self.record_layout_snapshot(tree, rec.get_node_id());
                     let updated_opt: Option<(Rect, Transform2D)> =
-                        if let Some(node) = tree.get_node_mut(rec.node_id) {
+                        if let Some(node) = tree.get_node_mut(rec.get_node_id()) {
                             let tr: Transform2D = node.style_ref().paint_ref().get_transform();
                             let mut b: Rect = node.get_layout_box().get_bounds();
                             b.set_width(widened);
@@ -1474,9 +1498,9 @@ impl LayoutEngine {
                         };
                     if let Some((b, tr)) = updated_opt {
                         let is_clipped: bool =
-                            matches!(rec.overflow, Overflow::Hidden | Overflow::Scroll);
+                            matches!(rec.get_overflow(), Overflow::Hidden | Overflow::Scroll);
                         let Self { split_cache, .. } = self;
-                        split_cache.mark_post_stretched(rec.node_id, b, tr, is_clipped);
+                        split_cache.mark_post_stretched(rec.get_node_id(), b, tr, is_clipped);
                     }
                 }
             }
@@ -1503,24 +1527,46 @@ impl LayoutEngine {
         let mut pass1_min_aw: f32 = 0.0;
         for flow_idx in flow_start..flow_end {
             let child_id: NodeId = self.get_flow_scratch()[flow_idx];
-            let mut rec: FlexItemRecord = FlexItemRecord {
-                node_id: child_id,
-                size: Size::default(),
-                margin: Edges::default(),
-                flex_grow: 0.0,
-                align_self: AlignSelf::Auto,
-                overflow: Overflow::Visible,
-                flags: FLEX_ITEM_DEFAULT_FLAGS,
-            };
+            let mut rec: FlexItemRecord = FlexItemRecord::new(
+                child_id,
+                Size::default(),
+                Edges::default(),
+                AlignSelf::Auto,
+                Overflow::Visible,
+                FLEX_ITEM_DEFAULT_FLAGS,
+            );
+            let _: &mut FlexItemRecord = rec.set_flex_shrink(1.0);
             let mut zero_basis_size: Option<Size> = None;
+            let mut explicit_min_main: Option<f32> = None;
+            let mut is_unwrapped_clip_text: bool = false;
+            let mut has_px_main: bool = false;
             if let Some(node) = tree.get_node(child_id) {
-                let Style {
-                    layout: child_layout,
-                    ..
-                } = node.style_ref();
+                let child_style: &Style = node.style_ref();
+                let child_layout: &LayoutStyle = child_style.layout_ref();
+                let child_text: &TextStyle = child_style.text_ref();
                 let width_len: Length = child_layout.get_width();
                 let height_len: Length = child_layout.get_height();
+                has_px_main = matches!(if is_row { width_len } else { height_len }, Length::Px(_));
+                let min_main_len: Length = if is_row {
+                    child_layout.get_min_width()
+                } else {
+                    child_layout.get_min_height()
+                };
+                if matches!(min_main_len, Length::Percent(_)) {
+                    pass1_deps |= if is_row {
+                        LAYOUT_DEP_AVAIL_W
+                    } else {
+                        LAYOUT_DEP_AVAIL_H
+                    };
+                }
+                if Self::is_viewport_length(min_main_len) {
+                    pass1_deps |= LAYOUT_DEP_VIEWPORT;
+                }
+                explicit_min_main = min_main_len.resolve(main_avail, viewport);
+                is_unwrapped_clip_text = matches!(node.get_kind(), NodeKind::Text(_))
+                    && child_text.get_overflow() == TextOverflow::Clip;
                 let grow: f32 = child_layout.get_flex_grow();
+                let shrink: f32 = child_layout.get_flex_shrink().max(0.0);
                 let width_auto: bool = width_len == Length::Auto;
                 let height_auto: bool = height_len == Length::Auto;
                 let mut f: u16 = 0;
@@ -1559,13 +1605,14 @@ impl LayoutEngine {
                         zero_basis_size = Some(Size::new(w, 0.0));
                     }
                 }
-                rec.margin = child_layout.get_margin();
-                rec.flex_grow = grow;
-                rec.align_self = child_layout.get_align_self();
-                rec.overflow = child_layout.get_overflow();
-                rec.flags = f;
+                let _: &mut FlexItemRecord = rec.set_margin(child_layout.get_margin());
+                let _: &mut FlexItemRecord = rec.set_flex_grow(grow);
+                let _: &mut FlexItemRecord = rec.set_flex_shrink(shrink);
+                let _: &mut FlexItemRecord = rec.set_align_self(child_layout.get_align_self());
+                let _: &mut FlexItemRecord = rec.set_overflow(child_layout.get_overflow());
+                let _: &mut FlexItemRecord = rec.set_flags(f);
             }
-            total_grow += rec.flex_grow;
+            total_grow += rec.get_flex_grow();
             let child_size: Size = if let Some(zb) = zero_basis_size {
                 zb
             } else {
@@ -1578,37 +1625,52 @@ impl LayoutEngine {
                 );
                 pass1_deps |= c_deps;
                 if c_min_aw > 0.0 {
-                    pass1_min_aw = pass1_min_aw.max(c_min_aw + rec.margin.horizontal());
+                    pass1_min_aw = pass1_min_aw.max(c_min_aw + rec.get_margin().horizontal());
                 }
                 measured
             };
+            let resolved_min_main: f32 = if let Some(explicit_min) = explicit_min_main {
+                explicit_min.max(0.0)
+            } else if rec.get_overflow() == Overflow::Scroll
+                || (rec.get_overflow() == Overflow::Hidden && !has_px_main)
+            {
+                0.0
+            } else if is_row {
+                if is_unwrapped_clip_text {
+                    child_size.get_width()
+                } else {
+                    0.0
+                }
+            } else {
+                child_size.get_height()
+            };
+            let _: &mut FlexItemRecord = rec.set_min_main(resolved_min_main);
             if !wrap_enabled {
                 if is_row {
-                    single_line_main += child_size.get_width() + rec.margin.horizontal();
-                    single_line_cross =
-                        single_line_cross.max(child_size.get_height() + rec.margin.vertical());
+                    single_line_main += child_size.get_width() + rec.get_margin().horizontal();
+                    single_line_cross = single_line_cross
+                        .max(child_size.get_height() + rec.get_margin().vertical());
                 } else {
-                    single_line_main += child_size.get_height() + rec.margin.vertical();
-                    single_line_cross =
-                        single_line_cross.max(child_size.get_width() + rec.margin.horizontal());
+                    single_line_main += child_size.get_height() + rec.get_margin().vertical();
+                    single_line_cross = single_line_cross
+                        .max(child_size.get_width() + rec.get_margin().horizontal());
                 }
             }
-            rec.size = child_size;
+            let _: &mut FlexItemRecord = rec.set_size(child_size);
             self.get_mut_flex_items_scratch().push(rec);
         }
         let items_end: usize = self.get_flex_items_scratch().len();
         if !wrap_enabled {
-            let line_ctx: FlexLineContext = FlexLineContext {
+            let mut line_ctx: FlexLineContext = FlexLineContext::new(
                 frame,
                 is_row,
-                wrap_enabled: false,
                 main_gap,
                 main_avail,
                 cross_avail,
                 total_grow,
-                line_count: 1,
                 mode,
-            };
+            );
+            let _: &mut FlexLineContext = line_ctx.set_line_count(1);
             let (line_size, line_deps, line_min_aw): (Size, u8, f32) = self.layout_flex_line(
                 tree,
                 (items_start, items_end),
@@ -1630,9 +1692,9 @@ impl LayoutEngine {
         for item_idx in items_start..items_end {
             let item: FlexItemRecord = self.get_flex_items_scratch()[item_idx];
             let item_main: f32 = if is_row {
-                item.size.get_width() + item.margin.horizontal()
+                item.get_size().get_width() + item.get_margin().horizontal()
             } else {
-                item.size.get_height() + item.margin.vertical()
+                item.get_size().get_height() + item.get_margin().vertical()
             };
             let line_empty: bool = item_idx == cur_line_start;
             let needed: f32 = if line_empty {
@@ -1673,19 +1735,19 @@ impl LayoutEngine {
                 self.get_flex_lines_scratch()[lines_start + line_offset];
             let mut line_grow: f32 = 0.0;
             for item_idx in line_range.0..line_range.1 {
-                line_grow += self.get_flex_items_scratch()[item_idx].flex_grow;
+                line_grow += self.get_flex_items_scratch()[item_idx].get_flex_grow();
             }
-            let line_ctx: FlexLineContext = FlexLineContext {
+            let mut line_ctx: FlexLineContext = FlexLineContext::new(
                 frame,
                 is_row,
-                wrap_enabled: true,
                 main_gap,
                 main_avail,
                 cross_avail,
-                total_grow: line_grow,
-                line_count,
+                line_grow,
                 mode,
-            };
+            );
+            let _: &mut FlexLineContext = line_ctx.set_wrap_enabled(true);
+            let _: &mut FlexLineContext = line_ctx.set_line_count(line_count);
             let (line_size, l_deps, l_min_aw): (Size, u8, f32) =
                 self.layout_flex_line(tree, line_range, cross_cursor, None, line_ctx, stats);
             wrap_deps |= l_deps;
@@ -1737,15 +1799,15 @@ impl LayoutEngine {
         stats: &mut LayoutStats,
     ) -> (Size, u8, f32) {
         let (line_start, line_end): (usize, usize) = line_range;
-        let frame: ContainerFrame = ctx.frame;
-        let is_row: bool = ctx.is_row;
-        let wrap_enabled: bool = ctx.wrap_enabled;
-        let main_gap: f32 = ctx.main_gap;
-        let main_avail: f32 = ctx.main_avail;
-        let cross_avail: f32 = ctx.cross_avail;
-        let total_grow: f32 = ctx.total_grow;
-        let line_count: usize = ctx.line_count;
-        let mode: LayoutRunMode = ctx.mode;
+        let frame: ContainerFrame = ctx.get_frame();
+        let is_row: bool = ctx.get_is_row();
+        let wrap_enabled: bool = ctx.get_wrap_enabled();
+        let main_gap: f32 = ctx.get_main_gap();
+        let main_avail: f32 = ctx.get_main_avail();
+        let cross_avail: f32 = ctx.get_cross_avail();
+        let total_grow: f32 = ctx.get_total_grow();
+        let line_count: usize = ctx.get_line_count();
+        let mode: LayoutRunMode = ctx.get_mode();
         let parent_layout: LayoutStyle = frame.get_parent_layout();
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
@@ -1784,9 +1846,22 @@ impl LayoutEngine {
             }
             frame.get_min_inner_size().get_height()
         };
+        let has_main_cap: bool = parent_layout.get_overflow() != Overflow::Scroll
+            && if is_row {
+                frame.get_definite_width() || parent_layout.get_max_width() != Length::Auto
+            } else {
+                frame.get_definite_height() || parent_layout.get_max_height() != Length::Auto
+            };
+        let pre_overflows: bool = !wrap_enabled
+            && has_main_cap
+            && precomputed
+                .map(|(items_main, _): (f32, f32)| items_main + gaps_total > main_avail + 0.5)
+                .unwrap_or(false);
+        let mut line_shrunk: bool = false;
         let (final_used_main, line_cross): (f32, f32) = if let Some((items_main, pre_cross)) =
             precomputed
             && total_grow == 0.0
+            && !pre_overflows
         {
             (items_main + gaps_total, pre_cross)
         } else {
@@ -1797,52 +1872,119 @@ impl LayoutEngine {
                 for item_idx in line_start..line_end {
                     let item: FlexItemRecord = self.get_flex_items_scratch()[item_idx];
                     let sz: f32 = if is_row {
-                        item.size.get_width() + item.margin.horizontal()
+                        item.get_size().get_width() + item.get_margin().horizontal()
                     } else {
-                        item.size.get_height() + item.margin.vertical()
+                        item.get_size().get_height() + item.get_margin().vertical()
                     };
                     acc += sz;
                 }
                 acc
             };
             let free_main: f32 = (effective_main_avail - used_main).max(0.0);
+            let mut any_main_resized: bool = false;
             if total_grow > 0.0 && free_main > 0.0 {
                 for item_idx in line_start..line_end {
                     let item: &mut FlexItemRecord =
                         &mut self.get_mut_flex_items_scratch()[item_idx];
-                    let grow: f32 = item.flex_grow;
+                    let grow: f32 = item.get_flex_grow();
                     if grow > 0.0 {
                         let extra: f32 = free_main * (grow / total_grow);
                         if is_row {
-                            item.size.set_width(item.size.get_width() + extra);
+                            let next_w: f32 = item.get_size().get_width() + extra;
+                            item.get_mut_size().set_width(next_w);
                         } else {
-                            item.size.set_height(item.size.get_height() + extra);
+                            let next_h: f32 = item.get_size().get_height() + extra;
+                            item.get_mut_size().set_height(next_h);
                         }
+                        any_main_resized = true;
                     }
                 }
+            } else if !wrap_enabled && has_main_cap && used_main > main_avail + 0.5 {
+                line_deps |= if is_row {
+                    LAYOUT_DEP_AVAIL_W
+                } else {
+                    LAYOUT_DEP_AVAIL_H
+                };
+                let mut rem_overflow: f32 = used_main - main_avail;
+                for _ in 0..4usize {
+                    if rem_overflow <= 0.05 {
+                        break;
+                    }
+                    let mut weighted_sum: f32 = 0.0;
+                    for item_idx in line_start..line_end {
+                        let item: FlexItemRecord = self.get_flex_items_scratch()[item_idx];
+                        let cur_main: f32 = if is_row {
+                            item.get_size().get_width()
+                        } else {
+                            item.get_size().get_height()
+                        };
+                        if item.get_flex_shrink() > 0.0 && cur_main > item.get_min_main() + 0.05 {
+                            weighted_sum += item.get_flex_shrink() * cur_main.max(1.0);
+                        }
+                    }
+                    if weighted_sum <= 0.0 {
+                        break;
+                    }
+                    let pass_overflow: f32 = rem_overflow;
+                    let mut absorbed: f32 = 0.0;
+                    for item_idx in line_start..line_end {
+                        let item: &mut FlexItemRecord =
+                            &mut self.get_mut_flex_items_scratch()[item_idx];
+                        let cur_main: f32 = if is_row {
+                            item.get_size().get_width()
+                        } else {
+                            item.get_size().get_height()
+                        };
+                        let min_m: f32 = item.get_min_main();
+                        let shrink_f: f32 = item.get_flex_shrink();
+                        if shrink_f > 0.0 && cur_main > min_m + 0.05 {
+                            let w: f32 = shrink_f * cur_main.max(1.0);
+                            let raw_cut: f32 = pass_overflow * (w / weighted_sum);
+                            let next_main: f32 = (cur_main - raw_cut).max(min_m);
+                            let cut: f32 = cur_main - next_main;
+                            if cut > 0.01 {
+                                if is_row {
+                                    item.get_mut_size().set_width(next_main);
+                                } else {
+                                    item.get_mut_size().set_height(next_main);
+                                }
+                                absorbed += cut;
+                                any_main_resized = true;
+                                line_shrunk = true;
+                            }
+                        }
+                    }
+                    if absorbed <= 0.01 {
+                        break;
+                    }
+                    rem_overflow = (rem_overflow - absorbed).max(0.0);
+                }
             }
-            if total_grow > 0.0 {
+            if total_grow > 0.0 || any_main_resized {
                 for item_idx in line_start..line_end {
                     let item: FlexItemRecord = self.get_flex_items_scratch()[item_idx];
-                    let auto_cross: bool = item.flex_grow > 0.0
+                    let resized_item: bool = item.get_flex_grow() > 0.0 || any_main_resized;
+                    let auto_cross: bool = resized_item
                         && if is_row {
-                            (item.flags & FLEX_ITEM_HEIGHT_AUTO) != 0
+                            (item.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0
                         } else {
-                            (item.flags & FLEX_ITEM_WIDTH_AUTO) != 0
+                            (item.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0
                         };
                     if auto_cross {
                         let probe_w: f32 = if is_row {
-                            item.size.get_width()
+                            item.get_size().get_width()
                         } else {
                             cross_avail
                         };
                         let probe_h: f32 = if is_row {
                             cross_avail
                         } else {
-                            item.size.get_height()
+                            item.get_size().get_height()
                         };
-                        let stretch_pw: bool = is_row && (item.flags & FLEX_ITEM_WIDTH_AUTO) != 0;
-                        let stretch_ph: bool = !is_row && (item.flags & FLEX_ITEM_HEIGHT_AUTO) != 0;
+                        let stretch_pw: bool =
+                            is_row && (item.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0;
+                        let stretch_ph: bool =
+                            !is_row && (item.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0;
                         let probe_sp: AvailableSpace = AvailableSpace::new(
                             probe_w,
                             probe_h,
@@ -1853,21 +1995,22 @@ impl LayoutEngine {
                         .with_stretch(stretch_pw, stretch_ph);
                         let (measured, c_deps, c_min_aw): (Size, u8, f32) = self.layout_node_mode(
                             tree,
-                            item.node_id,
+                            item.get_node_id(),
                             probe_sp,
                             LayoutRunMode::ComputeSize,
                             stats,
                         );
                         line_deps |= c_deps;
                         if c_min_aw > 0.0 {
-                            line_min_aw = line_min_aw.max(c_min_aw + item.margin.horizontal());
+                            line_min_aw =
+                                line_min_aw.max(c_min_aw + item.get_margin().horizontal());
                         }
                         let slot: &mut FlexItemRecord =
                             &mut self.get_mut_flex_items_scratch()[item_idx];
                         if is_row {
-                            slot.size.set_height(measured.get_height());
+                            slot.get_mut_size().set_height(measured.get_height());
                         } else {
-                            slot.size.set_width(measured.get_width());
+                            slot.get_mut_size().set_width(measured.get_width());
                         }
                     }
                 }
@@ -1877,11 +2020,13 @@ impl LayoutEngine {
             for item_idx in line_start..line_end {
                 let item: FlexItemRecord = self.get_flex_items_scratch()[item_idx];
                 if is_row {
-                    sum_main += item.size.get_width() + item.margin.horizontal();
-                    max_cross = max_cross.max(item.size.get_height() + item.margin.vertical());
+                    sum_main += item.get_size().get_width() + item.get_margin().horizontal();
+                    max_cross =
+                        max_cross.max(item.get_size().get_height() + item.get_margin().vertical());
                 } else {
-                    sum_main += item.size.get_height() + item.margin.vertical();
-                    max_cross = max_cross.max(item.size.get_width() + item.margin.horizontal());
+                    sum_main += item.get_size().get_height() + item.get_margin().vertical();
+                    max_cross =
+                        max_cross.max(item.get_size().get_width() + item.get_margin().horizontal());
                 }
             }
             (sum_main, max_cross)
@@ -1935,17 +2080,17 @@ impl LayoutEngine {
         let parent_align: AlignItems = parent_layout.get_align_items();
         for idx in 0..count {
             let rec: FlexItemRecord = self.get_flex_items_scratch()[line_start + idx];
-            let child_id: NodeId = rec.node_id;
-            let child_size: Size = rec.size;
-            let margin: Edges = rec.margin;
-            let width_auto: bool = (rec.flags & FLEX_ITEM_WIDTH_AUTO) != 0;
-            let height_auto: bool = (rec.flags & FLEX_ITEM_HEIGHT_AUTO) != 0;
+            let child_id: NodeId = rec.get_node_id();
+            let child_size: Size = rec.get_size();
+            let margin: Edges = rec.get_margin();
+            let width_auto: bool = (rec.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0;
+            let height_auto: bool = (rec.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0;
             let item_cross: f32 = if is_row {
                 child_size.get_height()
             } else {
                 child_size.get_width()
             };
-            let align: AlignItems = match rec.align_self {
+            let align: AlignItems = match rec.get_align_self() {
                 AlignSelf::Auto => parent_align,
                 AlignSelf::Stretch => AlignItems::Stretch,
                 AlignSelf::Start => AlignItems::Start,
@@ -1964,8 +2109,9 @@ impl LayoutEngine {
                 AlignItems::Center => ((avail_item_cross - item_cross) * 0.5).max(0.0),
                 AlignItems::End => (avail_item_cross - item_cross).max(0.0),
             };
+            let main_resized_item: bool = rec.get_flex_grow() > 0.0 || line_shrunk;
             let auto_cross_grow: bool =
-                rec.flex_grow > 0.0 && if is_row { height_auto } else { width_auto };
+                main_resized_item && if is_row { height_auto } else { width_auto };
             let target_w: f32 = if !is_row && align == AlignItems::Stretch && width_auto {
                 avail_item_cross.max(child_size.get_width())
             } else {
@@ -1987,14 +2133,14 @@ impl LayoutEngine {
                     content_origin.get_y() + main_cursor + margin.get_top(),
                 )
             };
-            let space_w: f32 = if (rec.flags & FLEX_ITEM_WIDTH_PERCENT) != 0 {
+            let space_w: f32 = if (rec.get_flags() & FLEX_ITEM_WIDTH_PERCENT) != 0 {
                 inner_avail.get_width()
             } else if auto_cross_grow && !is_row {
                 cross_avail
             } else {
                 target_w
             };
-            let space_h: f32 = if (rec.flags & FLEX_ITEM_HEIGHT_PERCENT) != 0 {
+            let space_h: f32 = if (rec.get_flags() & FLEX_ITEM_HEIGHT_PERCENT) != 0 {
                 inner_avail.get_height()
             } else if auto_cross_grow && is_row {
                 cross_avail
@@ -2003,10 +2149,10 @@ impl LayoutEngine {
             };
             let stretch_child_w: bool = !(auto_cross_grow && !is_row)
                 && ((!is_row && align == AlignItems::Stretch && width_auto)
-                    || (is_row && rec.flex_grow > 0.0 && width_auto));
+                    || (is_row && main_resized_item && width_auto));
             let stretch_child_h: bool = !(auto_cross_grow && is_row)
                 && ((is_row && align == AlignItems::Stretch && height_auto)
-                    || (!is_row && rec.flex_grow > 0.0 && height_auto));
+                    || (!is_row && main_resized_item && height_auto));
             let final_space: AvailableSpace = AvailableSpace::new(space_w, space_h, viewport, x, y)
                 .with_stretch(stretch_child_w, stretch_child_h);
             let (placed, _, _): (Size, u8, f32) = self.layout_node_mode(
@@ -2016,7 +2162,8 @@ impl LayoutEngine {
                 LayoutRunMode::PerformLayout,
                 stats,
             );
-            let is_clipped: bool = matches!(rec.overflow, Overflow::Hidden | Overflow::Scroll);
+            let is_clipped: bool =
+                matches!(rec.get_overflow(), Overflow::Hidden | Overflow::Scroll);
             let mut placed_final: Size = placed;
             if auto_cross_grow && matches!(align, AlignItems::Center | AlignItems::End) {
                 let actual_item_cross: f32 = if is_row {
@@ -2059,7 +2206,7 @@ impl LayoutEngine {
                         actual_line_cross.max(placed_final.get_width() + margin.horizontal());
                     (placed_final.get_width(), target_h)
                 }
-            } else if is_clipped || rec.flex_grow > 0.0 {
+            } else if is_clipped || main_resized_item {
                 (target_w, target_h)
             } else {
                 (
@@ -2076,11 +2223,17 @@ impl LayoutEngine {
                 self.record_layout_snapshot(tree, child_id);
                 let adjusted_opt: Option<(Rect, Transform2D)> =
                     if let Some(node) = tree.get_node_mut(child_id) {
+                        let pad: Edges = node.style_ref().layout_ref().get_padding();
+                        let bw: f32 = node.style_ref().paint_ref().get_border().get_width();
                         let tr: Transform2D = node.style_ref().paint_ref().get_transform();
                         let mut b: Rect = node.get_layout_box().get_bounds();
                         b.set_width(desired_w);
                         b.set_height(desired_h);
+                        let mut cb: Rect = node.get_layout_box().get_content_bounds();
+                        cb.set_width((desired_w - pad.horizontal() - bw * 2.0).max(0.0));
+                        cb.set_height((desired_h - pad.vertical() - bw * 2.0).max(0.0));
                         node.get_mut_layout_box().set_bounds(b);
+                        node.get_mut_layout_box().set_content_bounds(cb);
                         Some((b, tr))
                     } else {
                         None

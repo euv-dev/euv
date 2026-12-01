@@ -1087,21 +1087,23 @@ pub(crate) fn web_draw_gl2_direct_batches(
 /// - `u32` - Inclusive top pixel coordinate.
 /// - `u32` - Sub-rectangle width in pixels.
 /// - `u32` - Sub-rectangle height in pixels.
-///
-/// # Returns
-///
-/// - `Vec<u8>` - Tightly packed RGBA8 sub-rectangle pixels.
-fn web_pack_rgba_subrect(
+/// - `&mut Vec<u8>` - Reusable destination staging buffer cleared and filled in place.
+fn web_pack_rgba_subrect_into(
     framebuffer: &Framebuffer,
     x0: u32,
     y0: u32,
     width: u32,
     height: u32,
-) -> Vec<u8> {
+    out: &mut Vec<u8>,
+) {
     let fb_w: usize = framebuffer.get_width() as usize;
     let src: &[u8] = framebuffer.get_pixels().as_slice();
     let row_bytes: usize = (width as usize) * 4;
-    let mut out: Vec<u8> = Vec::with_capacity(row_bytes * (height as usize));
+    let needed: usize = row_bytes * (height as usize);
+    out.clear();
+    if out.capacity() < needed {
+        out.reserve(needed - out.capacity());
+    }
     for row in y0..(y0 + height) {
         let start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
         let end: usize = start + row_bytes;
@@ -1109,7 +1111,6 @@ fn web_pack_rgba_subrect(
             out.extend_from_slice(&src[start..end]);
         }
     }
-    out
 }
 
 /// Uploads full or dirty sub-rectangle RGBA8 pixels directly from WASM linear memory (`precision highp float` + `texelFetch`, `GpuUpload` path with `cpu_mirror_active = true`) and returns the exact uploaded byte count.
@@ -1319,11 +1320,24 @@ pub(crate) fn web_present_image_data_region(
         }
         let rw: u32 = x1 - x0;
         let rh: u32 = y1 - y0;
-        let sub: Vec<u8> = web_pack_rgba_subrect(framebuffer, x0, y0, rw, rh);
-        let copied_bytes: u64 = sub.len() as u64;
-        let clamped: Clamped<&[u8]> = Clamped(sub.as_slice());
-        let img: ImageData = ImageData::new_with_u8_clamped_array_and_sh(clamped, rw, rh).map_err(
-            |_: JsValue| PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string()),
+        let (img, copied_bytes): (ImageData, u64) = WEB_SUBRECT_SCRATCH.with(
+            |cell: &RefCell<Vec<u8>>| -> Result<(ImageData, u64), PlatformError> {
+                let Ok(mut sub) = cell.try_borrow_mut() else {
+                    return Err(PlatformError::SurfaceError(
+                        ERR_WEB_PRESENT_FAILED.to_string(),
+                    ));
+                };
+                web_pack_rgba_subrect_into(framebuffer, x0, y0, rw, rh, &mut sub);
+                let copied_bytes: u64 = sub.len() as u64;
+                let clamped: Clamped<&[u8]> = Clamped(sub.as_slice());
+                let img_res: Result<ImageData, JsValue> =
+                    ImageData::new_with_u8_clamped_array_and_sh(clamped, rw, rh);
+                drop(sub);
+                let img: ImageData = img_res.map_err(|_: JsValue| {
+                    PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
+                })?;
+                Ok((img, copied_bytes))
+            },
         )?;
         ctx2d
             .put_image_data(&img, x0 as f64, y0 as f64)

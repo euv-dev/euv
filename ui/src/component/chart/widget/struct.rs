@@ -40,10 +40,13 @@ pub struct EuvEChart {
 }
 
 /// Bundled shared handles used to attach pointer, click, drag, and wheel listeners to `EuvEChart`.
+#[derive(Clone, CustomDebug, Data, New)]
 pub(crate) struct ChartPointerWiring {
     /// Mounted chart canvas node handle.
+    #[get(type(copy))]
     pub(crate) canvas_node: NodeId,
     /// Reactive interactive chart state signal.
+    #[get(type(copy))]
     pub(crate) state_sig: Signal<EuvChartState>,
     /// Latest painted chart hit-testing snapshot.
     pub(crate) last_render: Rc<RefCell<EuvChartRenderResult>>,
@@ -54,30 +57,46 @@ pub(crate) struct ChartPointerWiring {
     /// Static declarative option fallback.
     pub(crate) static_opt: Rc<EuvChartOption>,
     /// Optional reactive option signal.
+    #[debug(skip)]
+    #[new(skip)]
     pub(crate) opt_sig: Option<Signal<EuvChartOption>>,
     /// Optional datum click callback.
+    #[debug(skip)]
+    #[new(skip)]
     pub(crate) on_point_click: Option<EuvChartHitCallback>,
     /// Optional legend change callback.
+    #[debug(skip)]
+    #[new(skip)]
     pub(crate) on_legend_change: Option<EuvChartLegendCallback>,
     /// Optional data-zoom change callback.
+    #[debug(skip)]
+    #[new(skip)]
     pub(crate) on_zoom_change: Option<Rc<dyn Fn(f32, f32)>>,
     /// Whether `PointerDown` drag handlers should be attached (enabled only when DataZoom is active).
+    #[get(type(copy))]
+    #[new(skip)]
     pub(crate) enable_drag: bool,
 }
 
-/// Cached vector `DrawCommand` snapshot reused across identical chart frames.
-#[derive(Clone, Debug)]
+/// Cached static base-layer `DrawCommand` snapshot reused across chart hover frames.
+#[derive(Clone, Data, Debug, New)]
 pub(crate) struct ChartPaintCache {
     /// Logical bounds associated with this cached display list.
+    #[get(type(copy))]
     pub(crate) bounds: Rect,
     /// Visible scroll viewport associated with this cached display list.
+    #[get(type(copy))]
     pub(crate) visible_viewport: Rect,
     /// Theme tokens active when cached.
+    #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Chart interaction state active when cached.
-    pub(crate) state: EuvChartState,
+    /// Hover-independent chart state active when cached.
+    pub(crate) base_state: EuvChartState,
     /// Monotonic reactive option revision when cached.
+    #[get(type(copy))]
     pub(crate) rev: u64,
-    /// Cached vector drawing commands.
-    pub(crate) commands: Vec<DrawCommand>,
+    /// Cached static base-layer vector drawing commands.
+    pub(crate) base_commands: Vec<DrawCommand>,
+    /// Cached static base-layer render result holding datum and legend hit boxes.
+    pub(crate) base_result: EuvChartRenderResult,
 }

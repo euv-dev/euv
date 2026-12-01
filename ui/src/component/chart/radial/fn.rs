@@ -43,15 +43,15 @@ pub(crate) fn render_pie_series(
         .iter()
         .enumerate()
         .any(|(i, sl): (usize, &EuvChartPieSlice)| {
-            sl.get_selected() || frame.selected_pie_slice == Some(i)
+            sl.get_selected() || *frame.try_get_selected_pie_slice() == Some(i)
         });
     let pad_rad: f32 = pie.get_pad_angle_deg().to_radians() * 0.5;
     let mut cursor_rad: f32 = -pie.get_start_angle_deg().to_radians();
-    let label_col: Color = frame.tokens.get_palette().get_foreground();
-    let line_col: Color = frame.tokens.get_palette().get_muted_foreground();
-    let card_bg: Color = frame.tokens.get_palette().get_card();
+    let label_col: Color = frame.get_tokens().get_palette().get_foreground();
+    let line_col: Color = frame.get_tokens().get_palette().get_muted_foreground();
+    let card_bg: Color = frame.get_tokens().get_palette().get_card();
     let count_f: f32 = slices.len() as f32;
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     for (idx, sl) in slices.iter().enumerate() {
         let v: f32 = sl.get_value().max(0.0);
         let pct: f32 = (v / total) * 100.0;
@@ -70,14 +70,14 @@ pub(crate) fn render_pie_series(
                 inner_r + (outer_r - inner_r) * ratio
             }
         };
-        let is_popped: bool = sl.get_selected() || frame.selected_pie_slice == Some(idx);
+        let is_popped: bool = sl.get_selected() || *frame.try_get_selected_pie_slice() == Some(idx);
         let pop: f32 = if is_popped {
             pie.get_selected_offset()
         } else {
             0.0
         };
         let sc: Point = Point::new(cx + pop * mid.cos(), cy + pop * mid.sin());
-        let col: Color = sl.color_opt().unwrap_or(frame.palette[idx % pal_len]);
+        let col: Color = sl.color_opt().unwrap_or(frame.get_palette()[idx % pal_len]);
         let draw_r0: f32 = if is_popped { inner_r } else { 0.0 };
         draw_annular_sector(dl, sc, draw_r0, slice_outer_r, a0, a1, col);
         let mid_r: f32 = (inner_r + slice_outer_r) * 0.5;
@@ -86,7 +86,7 @@ pub(crate) fn render_pie_series(
             sc.get_y() + mid_r * mid.sin(),
         );
         hits.push(EuvChartDatumHit::point_hit(
-            (meta.index, meta.name.to_string(), idx),
+            (meta.get_index(), meta.get_name().to_string(), idx),
             (
                 sl.get_name().clone(),
                 v,
@@ -177,7 +177,7 @@ pub(crate) fn render_radar_system(
     if inds.len() < 3 {
         return;
     }
-    let p: ThemePalette = frame.tokens.get_palette();
+    let p: ThemePalette = frame.get_tokens().get_palette();
     let web_col: Color = p.get_border();
     let label_col: Color = p.get_muted_foreground();
     let halo: Color = p.get_card();
@@ -217,7 +217,7 @@ pub(crate) fn render_radar_system(
             width: 1.0,
         });
     }
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     let mut item_color_cursor: usize = 0;
     for (s_i, s) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
@@ -230,7 +230,7 @@ pub(crate) fn render_radar_system(
             let col: Color = item
                 .color_opt()
                 .or_else(|| s.color_opt())
-                .unwrap_or(frame.palette[item_color_cursor % pal_len]);
+                .unwrap_or(frame.get_palette()[item_color_cursor % pal_len]);
             item_color_cursor += 1;
             let mut poly: Vec<Point> = Vec::with_capacity(n);
             for (k, ind) in inds.iter().enumerate() {
@@ -314,7 +314,7 @@ pub(crate) fn render_polar_system(
     frame: &ChartDrawFrame<'_>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
-    let p: ThemePalette = frame.tokens.get_palette();
+    let p: ThemePalette = frame.get_tokens().get_palette();
     let cx: f32 = plot.get_x() + plot.get_width() * polar.get_center_x_ratio();
     let cy: f32 = plot.get_y() + plot.get_height() * polar.get_center_y_ratio();
     let center: Point = Point::new(cx, cy);
@@ -381,12 +381,12 @@ pub(crate) fn render_polar_system(
         });
     }
     let halo: Color = p.get_card();
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     for (s_i, s) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        let col: Color = s.color_opt().unwrap_or(frame.palette[s_i % pal_len]);
+        let col: Color = s.color_opt().unwrap_or(frame.get_palette()[s_i % pal_len]);
         match s.get_data() {
             EuvChartSeriesData::Bar(b)
                 if b.get_coordinate_system() == EuvChartCoordinateSystem::Polar =>
@@ -528,7 +528,7 @@ pub(crate) fn render_gauge_series(
     frame: &ChartDrawFrame<'_>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
-    let p: ThemePalette = frame.tokens.get_palette();
+    let p: ThemePalette = frame.get_tokens().get_palette();
     let cx: f32 = plot.get_x() + plot.get_width() * 0.5;
     let cy: f32 = plot.get_y() + plot.get_height() * 0.56;
     let center: Point = Point::new(cx, cy);
@@ -570,7 +570,15 @@ pub(crate) fn render_gauge_series(
     }
     if gauge.get_show_progress() && frac > 0.005 {
         let val_rad: f32 = start_rad + total_sweep * frac;
-        draw_annular_sector(dl, center, inner_r, outer_r, start_rad, val_rad, meta.color);
+        draw_annular_sector(
+            dl,
+            center,
+            inner_r,
+            outer_r,
+            start_rad,
+            val_rad,
+            meta.get_color(),
+        );
     }
     let splits: usize = gauge.get_split_number().max(2);
     let total_minor: usize = splits * RADIAL_GAUGE_MINOR_SUBDIVS;
@@ -655,17 +663,17 @@ pub(crate) fn render_gauge_series(
         );
     }
     hits.push(EuvChartDatumHit::point_hit(
-        (meta.index, meta.name.to_string(), 0),
+        (meta.get_index(), meta.get_name().to_string(), 0),
         (
             if gauge.get_title().is_empty() {
-                meta.name.to_string()
+                meta.get_name().to_string()
             } else {
                 gauge.get_title().clone()
             },
             gauge.get_value(),
             readout,
         ),
-        meta.color,
+        meta.get_color(),
         center,
         outer_r,
     ));
@@ -722,12 +730,14 @@ pub(crate) fn render_sunburst_series(
         hit_idx: 0,
         hits,
     };
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     let mut cursor: f32 = -FRAC_PI_2;
     for (r_i, node) in roots.iter().enumerate() {
         let w: f32 = node.total_value();
         let sweep: f32 = (w / total) * TAU;
-        let col: Color = node.color_opt().unwrap_or(frame.palette[r_i % pal_len]);
+        let col: Color = node
+            .color_opt()
+            .unwrap_or(frame.get_palette()[r_i % pal_len]);
         render_sunburst_branch(dl, &mut walk, node, (0, cursor, cursor + sweep), col);
         cursor += sweep;
     }
@@ -736,7 +746,7 @@ pub(crate) fn render_sunburst_series(
             dl,
             center,
             inner_r + 0.5,
-            frame.tokens.get_palette().get_card(),
+            frame.get_tokens().get_palette().get_card(),
             Border::default(),
         );
     }
@@ -789,7 +799,7 @@ fn render_sunburst_branch(
     let idx: usize = walk.hit_idx;
     walk.hit_idx += 1;
     walk.hits.push(EuvChartDatumHit::point_hit(
-        (walk.meta.index, walk.meta.name.to_string(), idx),
+        (walk.meta.get_index(), walk.meta.get_name().to_string(), idx),
         (node.get_name().clone(), val, format_chart_number(val, "")),
         fill,
         anchor,
@@ -878,7 +888,7 @@ pub(crate) fn render_funnel_series(
     let row_h: f32 = ((plot.get_height() - total_gap) / (n as f32)).max(12.0);
     let max_w: f32 = (plot.get_width() * 0.82).max(40.0);
     let cx: f32 = plot.get_x() + plot.get_width() * 0.5;
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     for (row_i, &(orig_i, stage)) in ordered.iter().enumerate() {
         let cur_frac: f32 = (stage.get_value().max(0.0) / max_val).clamp(0.08, 1.0);
         let next_frac: f32 = if row_i + 1 < n {
@@ -898,7 +908,9 @@ pub(crate) fn render_funnel_series(
             Point::new(cx + bot_w * 0.5, y1),
             Point::new(cx - bot_w * 0.5, y1),
         ];
-        let col: Color = stage.color_opt().unwrap_or(frame.palette[orig_i % pal_len]);
+        let col: Color = stage
+            .color_opt()
+            .unwrap_or(frame.get_palette()[orig_i % pal_len]);
         draw_polygon_fill(dl, &poly, col);
         let pct: f32 = (stage.get_value().max(0.0) / max_val) * 100.0;
         let detail: String = if funnel.get_show_percent() {
@@ -933,7 +945,7 @@ pub(crate) fn render_funnel_series(
         }
         let hit_w: f32 = top_w.max(bot_w);
         hits.push(EuvChartDatumHit::rect_hit(
-            (meta.index, meta.name.to_string(), orig_i),
+            (meta.get_index(), meta.get_name().to_string(), orig_i),
             (stage.get_name().clone(), stage.get_value(), detail),
             col,
             Point::new(cx, (y0 + y1) * 0.5),

@@ -13,13 +13,14 @@ use super::*;
 #[must_use]
 pub fn is_wide_unicode(ch: char) -> bool {
     let cp: u32 = ch as u32;
-    if cp < 0x2300 {
+    if cp < 0x2013 {
         return false;
     }
-    if (0x2300..=0x23FF).contains(&cp)
-        || (0x2600..=0x27BF).contains(&cp)
-        || (0x2B00..=0x2BFF).contains(&cp)
-        || (0x1F300..=0x1FAFF).contains(&cp)
+    if (0x2013..=0x2026).contains(&cp)
+        || (0x2190..=0x22FF).contains(&cp)
+        || (0x2300..=0x27BF).contains(&cp)
+        || (0x2900..=0x2BFF).contains(&cp)
+        || (0x1F000..=0x1FAFF).contains(&cp)
     {
         return true;
     }

@@ -2750,9 +2750,15 @@ pub fn compile_display_list_direct_gpu_batch(
                             line_glyphs.push((Some(key), gw, gh, adv));
                             line_w_px += adv;
                         }
+                        let fit_scale: f32 = if rect_w_px > 1.0 && line_w_px > rect_w_px + 1.0 {
+                            (rect_w_px / line_w_px).clamp(0.72, 1.0)
+                        } else {
+                            1.0
+                        };
+                        let fitted_line_w: f32 = line_w_px * fit_scale;
                         let align_offset: f32 = match style.get_align() {
-                            TextAlign::Center => ((rect_w_px - line_w_px) * 0.5).max(0.0),
-                            TextAlign::Right => (rect_w_px - line_w_px).max(0.0),
+                            TextAlign::Center => ((rect_w_px - fitted_line_w) * 0.5).max(0.0),
+                            TextAlign::Right => (rect_w_px - fitted_line_w).max(0.0),
                             TextAlign::Left => 0.0,
                         };
                         let base_y: f32 = rect.get_y() * scale + (line_idx as f32) * line_h;
@@ -2789,7 +2795,7 @@ pub fn compile_display_list_direct_gpu_batch(
                                 );
                                 glyph_fixups.push((prim_idx, key));
                             }
-                            pen_x += adv;
+                            pen_x += adv * fit_scale;
                         }
                     }
                 } else {

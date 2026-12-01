@@ -232,7 +232,6 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             .language(lang)
             .filename(fname)
             .line_numbers(true)
-            .highlight_lines(vec![1, 4])
             .size_mode(mode)
             .max_height(MD_CODE_MAX_HEIGHT)
             .text_select(TextSelectMode::SelectAndCopy)

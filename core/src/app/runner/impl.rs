@@ -329,6 +329,8 @@ impl App {
             background_frozen_scopes: Vec::new(),
             gesture_arena: GestureArena::new(),
             last_immersive_fullscreen: init_fs,
+            last_pointer_device: PointerDevice::Mouse,
+            last_touch_event_ns: 0,
             surface_present: SurfacePresentState::default(),
             route_prewarmer: RoutePrewarmer::default(),
             page_lifecycle: PageLifecycleController::default(),
@@ -4225,6 +4227,9 @@ impl App {
             } = self;
             *touch_scroll_target
         };
+        if self.get_last_pointer_device() != PointerDevice::Mouse || locked_target.is_some() {
+            self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
+        }
         let prev_ptr: Point = self.get_input_state().get_pointer_position();
         let fling_pos: Point = self.get_scroll_fling_pos();
         self.get_mut_input_state().set_pointer_position(fling_pos);
@@ -4473,6 +4478,24 @@ impl App {
     fn handle_pointer_move_event(&mut self, ptr: PointerEvent) {
         let pos: Point = ptr.get_position();
         let pid: u64 = ptr.get_pointer_id();
+        if ptr.get_device() == PointerDevice::Touch {
+            self.set_last_pointer_device(PointerDevice::Touch);
+            self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
+        } else if ptr.get_device() == PointerDevice::Mouse
+            && self.get_active_pointers().is_empty()
+            && self.get_last_touch_event_ns() > 0
+            && (self.get_last_pointer_device() == PointerDevice::Touch
+                && (self.get_scroll_velocity().get_x().abs() > 0.5
+                    || self.get_scroll_velocity().get_y().abs() > 0.5)
+                || self
+                    .get_monotonic_clock_ns()
+                    .saturating_sub(self.get_last_touch_event_ns())
+                    < 600_000_000)
+        {
+            return;
+        } else {
+            self.set_last_pointer_device(ptr.get_device());
+        }
         if ptr.get_device() == PointerDevice::Mouse && ptr.get_pressure() <= 0.0 {
             if self.get_mut_active_pointers().remove(&pid).is_some() {
                 let _: Option<PointerDevice> = self.get_mut_active_pointer_devices().remove(&pid);
@@ -5045,7 +5068,8 @@ impl App {
                     {
                         out.push((h, UiEvent::new(pid, UiEventKind::PointerMove(pos))));
                     }
-                    if let Some(target_id) = hit
+                    if !is_touch
+                        && let Some(target_id) = hit
                         && pressed_opt != Some(target_id)
                         && let Some(node) = tree.get_node(target_id)
                         && let Some(h) = node
@@ -5127,6 +5151,12 @@ impl App {
     fn handle_pointer_down_event(&mut self, ptr: PointerEvent) {
         let pos: Point = ptr.get_position();
         let pid: u64 = ptr.get_pointer_id();
+        if ptr.get_device() == PointerDevice::Touch {
+            self.set_last_pointer_device(PointerDevice::Touch);
+            self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
+        } else {
+            self.set_last_pointer_device(ptr.get_device());
+        }
         self.prune_dead_or_hidden_gesture_targets();
         self.recover_stale_pointers_before_down(pid, ptr.get_device());
         let fling_vel: Point = self.get_scroll_velocity();
@@ -5408,6 +5438,7 @@ impl App {
                 let mut focus_target: Option<NodeId> = None;
                 let mut press_target: Option<NodeId> = None;
                 let mut direct_drag_target: Option<NodeId> = None;
+                let mut saw_scroll_box: bool = false;
                 let mut has_canvas: bool = false;
                 let mut stops_event_prop: bool = false;
                 let mut target_walk: Option<NodeId> = hit;
@@ -5432,9 +5463,15 @@ impl App {
                             has_canvas = true;
                         }
                         if direct_drag_target.is_none()
-                            && (is_interactive_canvas || (has_ptr_down && has_ptr_move))
+                            && (is_interactive_canvas
+                                || (has_ptr_down
+                                    && has_ptr_move
+                                    && (!saw_scroll_box || hit == Some(aid))))
                         {
                             direct_drag_target = Some(aid);
+                        }
+                        if node_scroll_metrics(node).get_is_scroll_box() {
+                            saw_scroll_box = true;
                         }
                         if node.get_style().get_paint().get_stop_event_propagation() {
                             stops_event_prop = true;
@@ -5677,6 +5714,12 @@ impl App {
     fn handle_pointer_up_event(&mut self, ptr: PointerEvent) {
         let pos: Point = ptr.get_position();
         let pid: u64 = ptr.get_pointer_id();
+        if ptr.get_device() == PointerDevice::Touch {
+            self.set_last_pointer_device(PointerDevice::Touch);
+            self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
+        } else {
+            self.set_last_pointer_device(ptr.get_device());
+        }
         let had_active_pointer: bool = self.get_mut_active_pointers().remove(&pid).is_some();
         let _: Option<PointerDevice> = self.get_mut_active_pointer_devices().remove(&pid);
         self.get_mut_gesture_arena().remove_pointer(pid);
@@ -5893,6 +5936,23 @@ impl App {
                                 tree.mark_dirty(fid, DIRTY_PAINT | DIRTY_TEXT);
                             }
                             retapped_input = true;
+                        }
+                    }
+                    if ptr.get_device() == PointerDevice::Touch {
+                        for leave_id in [origin_hit, hit].into_iter().flatten() {
+                            let duplicate: bool = origin_hit == hit
+                                && out.iter().any(|(_, ev): &(UiEventHandler, UiEvent)| {
+                                    ev.get_target() == leave_id
+                                        && matches!(ev.get_kind(), UiEventKind::PointerLeave)
+                                });
+                            if !duplicate
+                                && let Some(node) = tree.get_node(leave_id)
+                                && let Some(h) = node
+                                    .get_handlers()
+                                    .handler_for(&UiEventKind::PointerLeave)
+                            {
+                                out.push((h, UiEvent::new(leave_id, UiEventKind::PointerLeave)));
+                            }
                         }
                     }
                     if let Some(target_id) = hit {
@@ -6377,6 +6437,12 @@ impl App {
         };
         self.invoke_reused_callbacks();
         if outcome.get_moved() && self.get_active_pointers().is_empty() {
+            let allow_hover_sync: bool = self.get_last_pointer_device() == PointerDevice::Mouse
+                && (self.get_last_touch_event_ns() == 0
+                    || self
+                        .get_monotonic_clock_ns()
+                        .saturating_sub(self.get_last_touch_event_ns())
+                        >= 600_000_000);
             let Self {
                 scene, frame_arena, ..
             } = self;
@@ -6384,8 +6450,12 @@ impl App {
             let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
             scene.with_write(
                 |tree: &mut SceneTree| {
-                    let hit: Option<NodeId> = hit_test(tree, pointer_pos);
-                    Self::sync_hover_chain(tree, hit, out);
+                    let next_hover: Option<NodeId> = if allow_hover_sync {
+                        hit_test(tree, pointer_pos)
+                    } else {
+                        None
+                    };
+                    Self::sync_hover_chain(tree, next_hover, out);
                 },
                 (),
             );

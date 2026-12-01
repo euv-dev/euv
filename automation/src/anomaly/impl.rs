@@ -23,6 +23,7 @@ impl UiAnomalyRule {
             Self::ScrollTrapWithoutChaining => RULE_CODE_SCROLL_TRAP_WITHOUT_CHAINING,
             Self::ReactiveRenderCoherency => RULE_CODE_REACTIVE_RENDER_COHERENCY,
             Self::DisplayListZOrder => RULE_CODE_DISPLAY_LIST_Z_ORDER,
+            Self::DualScrollRegion => RULE_CODE_DUAL_SCROLL_REGION,
         }
     }
 }
@@ -196,6 +197,7 @@ impl Default for UiAnomalyAuditConfig {
             check_sibling_control_height_parity: true,
             check_scroll_trap_without_chaining: true,
             check_display_list_z_order: true,
+            check_dual_scroll_region: true,
             fail_on_warnings: false,
         }
     }
@@ -1029,6 +1031,7 @@ impl UiAnomalyAuditor {
             parent_card: None,
             non_scroll_clip: None,
             visible_clip: None,
+            ancestor_scroll: None,
         };
         Self::walk_node(
             tree,
@@ -1107,6 +1110,11 @@ impl UiAnomalyAuditor {
             None
         } else {
             state.parent_card
+        };
+        let eff_ancestor_scroll: Option<AncestorScrollContext> = if is_top_layer {
+            None
+        } else {
+            state.ancestor_scroll
         };
         let lbox: LayoutBox = node.get_layout_box();
         let raw_b: Rect = lbox.get_bounds();
@@ -1190,6 +1198,31 @@ impl UiAnomalyAuditor {
                     ),
                 ));
             }
+            if config.get_check_dual_scroll_region() && is_scroll_view {
+                let cur_max_x: f32 = Self::node_max_scroll_x(node);
+                let cur_max_y: f32 = Self::node_max_scroll_y(node);
+                if let Some(anc) = eff_ancestor_scroll {
+                    let dup_x: bool = anc.get_max_scroll_x() > ANOMALY_SCROLL_MOVED_EPS
+                        && cur_max_x > ANOMALY_SCROLL_MOVED_EPS;
+                    let dup_y: bool = anc.get_bounded_widget_scroll()
+                        && anc.get_max_scroll_y() > ANOMALY_SCROLL_MOVED_EPS
+                        && cur_max_y > ANOMALY_SCROLL_MOVED_EPS;
+                    if dup_x || dup_y {
+                        findings.push(UiAnomalyFinding::new(
+                            UiAnomalyRule::DualScrollRegion,
+                            UiAnomalySeverity::Error,
+                            Some(node_id.get_index()),
+                            Some(anc.get_node_index()),
+                            AiRect::from_rect(screen),
+                            format!(
+                                "Nested ScrollView #{} duplicates active scroll axis inside enclosing ScrollView #{}",
+                                node_id.get_index(),
+                                anc.get_node_index()
+                            ),
+                        ));
+                    }
+                }
+            }
         }
         let child_count: usize = tree.child_count(node_id);
         if child_count == 0 {
@@ -1217,6 +1250,12 @@ impl UiAnomalyAuditor {
                     config,
                     findings,
                 );
+            }
+            if config.get_check_dual_scroll_region()
+                && !is_scroll_view
+                && screen.get_height() <= 560.0
+            {
+                Self::check_sibling_dual_scroll_regions(tree, node_id, child_scroll, findings);
             }
         }
         let child_parent_card: Option<ParentCardContext> = if is_scroll_view {
@@ -1260,6 +1299,16 @@ impl UiAnomalyAuditor {
         } else {
             eff_ancestor_max_scroll_y
         };
+        let child_ancestor_scroll: Option<AncestorScrollContext> = if is_scroll_view && visible {
+            Some(AncestorScrollContext::new(
+                node_id.get_index(),
+                Self::node_max_scroll_x(node),
+                Self::node_max_scroll_y(node),
+                screen.get_height() < viewport.get_height() * 0.65,
+            ))
+        } else {
+            eff_ancestor_scroll
+        };
         let mut positioned_backdrops: Vec<(NodeId, i32, Rect, Color)> = Vec::new();
         for cid in tree.children_iter(node_id) {
             let Some(cn) = tree.get_node(cid) else {
@@ -1291,6 +1340,7 @@ impl UiAnomalyAuditor {
             parent_card: child_parent_card,
             non_scroll_clip: child_non_scroll_clip,
             visible_clip: child_visible_clip,
+            ancestor_scroll: child_ancestor_scroll,
         };
         for child_id in tree.children_iter(node_id) {
             let mut child_state: AuditWalkState = next_state;
@@ -2452,5 +2502,145 @@ impl UiAnomalyAuditor {
             out.push(ch);
         }
         out
+    }
+
+    /// Computes the maximum horizontal scroll travel of `node` in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Scrollable scene node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Maximum horizontal scroll travel (`>= 0.0`).
+    #[must_use]
+    fn node_max_scroll_x(node: &SceneNode) -> f32 {
+        let lbox: LayoutBox = node.get_layout_box();
+        (lbox.get_content_size().get_width() - lbox.get_content_bounds().get_width()).max(0.0)
+    }
+
+    /// Returns whether `root` or any visible direct/nested child renders a `NodeKind::Canvas` (such as a chart viewport).
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Subtree root handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a visible canvas node exists inside `root`.
+    #[must_use]
+    fn subtree_has_visible_canvas(tree: &SceneTree, root: NodeId) -> bool {
+        let mut stack: Vec<NodeId> = vec![root];
+        while let Some(cur) = stack.pop() {
+            let Some(n) = tree.get_node(cur) else {
+                continue;
+            };
+            let lay: LayoutStyle = n.style_ref().get_layout();
+            let pnt: PaintStyle = n.style_ref().get_paint();
+            if lay.get_display() == Display::None || pnt.get_opacity() <= 0.0 {
+                continue;
+            }
+            if matches!(n.get_kind(), NodeKind::Canvas(_)) {
+                return true;
+            }
+            for cid in tree.children_iter(cur) {
+                stack.push(cid);
+            }
+        }
+        false
+    }
+
+    /// Flags compact widget containers whose direct visible `ScrollView` children expose competing scroll regions simultaneously.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Enclosing non-scroll widget container.
+    /// - `Point` - Accumulated ancestor scroll offset.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings vector.
+    fn check_sibling_dual_scroll_regions(
+        tree: &SceneTree,
+        parent_id: NodeId,
+        scroll_off: Point,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let mut scrollers: Vec<(u32, Rect, f32, f32, bool)> = Vec::new();
+        for cid in tree.children_iter(parent_id) {
+            let Some(cn) = tree.get_node(cid) else {
+                continue;
+            };
+            let lay: LayoutStyle = cn.style_ref().get_layout();
+            let pnt: PaintStyle = cn.style_ref().get_paint();
+            if lay.get_display() == Display::None
+                || lay.get_position() != Position::Relative
+                || pnt.get_opacity() <= 0.0
+            {
+                continue;
+            }
+            let is_sv: bool = matches!(cn.get_kind(), NodeKind::ScrollView)
+                || lay.get_overflow() == Overflow::Scroll;
+            if !is_sv {
+                continue;
+            }
+            let raw: Rect = cn.get_layout_box().get_bounds();
+            let screen: Rect = Rect::new(
+                raw.get_x() - scroll_off.get_x(),
+                raw.get_y() - scroll_off.get_y(),
+                raw.get_width(),
+                raw.get_height(),
+            );
+            if screen.get_width() <= 1.0 || screen.get_height() <= 1.0 {
+                continue;
+            }
+            scrollers.push((
+                cid.get_index(),
+                screen,
+                Self::node_max_scroll_x(cn),
+                Self::node_max_scroll_y(cn),
+                Self::subtree_has_visible_canvas(tree, cid),
+            ));
+        }
+        if scrollers.len() < 2 {
+            return;
+        }
+        for i in 0..scrollers.len() {
+            for j in (i + 1)..scrollers.len() {
+                let (id_a, rect_a, mx_a, my_a, canvas_a): (u32, Rect, f32, f32, bool) =
+                    scrollers[i];
+                let (id_b, rect_b, mx_b, my_b, canvas_b): (u32, Rect, f32, f32, bool) =
+                    scrollers[j];
+                let x_overlap: f32 =
+                    rect_a.right().min(rect_b.right()) - rect_a.get_x().max(rect_b.get_x());
+                if x_overlap <= 8.0 {
+                    continue;
+                }
+                let both_v_scroll: bool =
+                    my_a > ANOMALY_SCROLL_MOVED_EPS && my_b > ANOMALY_SCROLL_MOVED_EPS;
+                let canvas_plus_sibling_scroll: bool = (canvas_a
+                    && (mx_a > ANOMALY_SCROLL_MOVED_EPS
+                        || my_a > ANOMALY_SCROLL_MOVED_EPS
+                        || my_b > ANOMALY_SCROLL_MOVED_EPS))
+                    || (canvas_b
+                        && (mx_b > ANOMALY_SCROLL_MOVED_EPS
+                            || my_b > ANOMALY_SCROLL_MOVED_EPS
+                            || my_a > ANOMALY_SCROLL_MOVED_EPS));
+                if both_v_scroll || canvas_plus_sibling_scroll {
+                    findings.push(UiAnomalyFinding::new(
+                        UiAnomalyRule::DualScrollRegion,
+                        UiAnomalySeverity::Error,
+                        Some(id_b),
+                        Some(id_a),
+                        AiRect::from_rect(rect_b),
+                        format!(
+                            "Widget #{} simultaneously displays two ScrollView regions (#{} and #{})",
+                            parent_id.get_index(),
+                            id_a,
+                            id_b
+                        ),
+                    ));
+                }
+            }
+        }
     }
 }

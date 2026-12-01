@@ -1467,8 +1467,10 @@ impl EuvMarkdownHeading {
                     .set_row_gap(4.0)
                     .set_column_gap(0.0);
                 let wrap_id: NodeId = tree.create_view(wrap_st);
-                let mut kids: Vec<NodeId> = Vec::with_capacity(inlines.len());
-                for seg in inlines.into_iter() {
+                let expanded_inlines: Vec<EuvMarkdownInline> =
+                    expand_inline_words_for_wrap(&inlines);
+                let mut kids: Vec<NodeId> = Vec::with_capacity(expanded_inlines.len());
+                for seg in expanded_inlines.into_iter() {
                     let kid: NodeId = match seg {
                         EuvMarkdownInline::Code(code) => {
                             let mut chip_st: Style = Style::default();
@@ -1504,10 +1506,12 @@ impl EuvMarkdownHeading {
                             if let Some(mode) = *text_select {
                                 st = st.text_select(mode);
                             }
+                            st.get_mut_layout().set_max_width(Length::Percent(100.0));
                             st.get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
                                 .set_italic(true)
+                                .set_overflow(inline_word_overflow(t.as_str()))
                                 .set_color(heading_fg);
                             tree.create_text(t, st)
                         }
@@ -1516,10 +1520,12 @@ impl EuvMarkdownHeading {
                             if let Some(mode) = *text_select {
                                 st = st.text_select(mode);
                             }
+                            st.get_mut_layout().set_max_width(Length::Percent(100.0));
                             st.get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
                                 .set_strikethrough(true)
+                                .set_overflow(inline_word_overflow(t.as_str()))
                                 .set_color(p.get_muted_foreground());
                             tree.create_text(t, st)
                         }
@@ -1543,10 +1549,12 @@ impl EuvMarkdownHeading {
                             if let Some(mode) = *text_select {
                                 st = st.text_select(mode);
                             }
+                            st.get_mut_layout().set_max_width(Length::Percent(100.0));
                             st.get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
                                 .set_underline(true)
+                                .set_overflow(inline_word_overflow(clean_lbl.as_str()))
                                 .set_color(eva.get_link());
                             tree.create_text(clean_lbl, st)
                         }
@@ -1561,9 +1569,11 @@ impl EuvMarkdownHeading {
                             if let Some(mode) = *text_select {
                                 st = st.text_select(mode);
                             }
+                            st.get_mut_layout().set_max_width(Length::Percent(100.0));
                             st.get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
+                                .set_overflow(inline_word_overflow(t.as_str()))
                                 .set_color(heading_fg);
                             tree.create_text(t, st)
                         }
@@ -2330,6 +2340,7 @@ impl EuvMarkdownParagraph {
                 st.get_mut_layout().set_max_width(Length::Percent(100.0));
                 st.get_mut_text()
                     .set_font_size(14.0)
+                    .set_overflow(inline_word_overflow(t.as_str()))
                     .set_color(p.get_foreground());
                 tree.create_text(t.clone(), st)
             }
@@ -2339,6 +2350,7 @@ impl EuvMarkdownParagraph {
                 st.get_mut_text()
                     .set_font_size(14.0)
                     .set_weight(FontWeight::Bold)
+                    .set_overflow(inline_word_overflow(t.as_str()))
                     .set_color(p.get_foreground());
                 tree.create_text(t.clone(), st)
             }
@@ -2348,6 +2360,7 @@ impl EuvMarkdownParagraph {
                 st.get_mut_text()
                     .set_font_size(14.0)
                     .set_italic(true)
+                    .set_overflow(inline_word_overflow(t.as_str()))
                     .set_color(p.get_foreground());
                 tree.create_text(t.clone(), st)
             }
@@ -2358,6 +2371,7 @@ impl EuvMarkdownParagraph {
                     .set_font_size(14.0)
                     .set_weight(FontWeight::Bold)
                     .set_italic(true)
+                    .set_overflow(inline_word_overflow(t.as_str()))
                     .set_color(p.get_foreground());
                 tree.create_text(t.clone(), st)
             }
@@ -2366,6 +2380,7 @@ impl EuvMarkdownParagraph {
                 st.get_mut_layout().set_max_width(Length::Percent(100.0));
                 st.get_mut_text()
                     .set_font_size(14.0)
+                    .set_overflow(inline_word_overflow(t.as_str()))
                     .set_color(p.get_muted_foreground())
                     .set_strikethrough(true);
                 tree.create_text(t.clone(), st)
@@ -2577,6 +2592,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_flex_wrap(FlexWrap::Wrap)
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
                     .set_padding(Edges::symmetric(1.0, 3.0));
@@ -2600,7 +2616,8 @@ impl EuvMarkdownParagraph {
                     node.get_mut_interaction().set_focusable(true);
                 }
                 if has_inline_markdown_trigger(label.as_str()) {
-                    let sub_spans: Vec<EuvMarkdownInline> = parse_markdown_inlines(label.as_str());
+                    let raw_subs: Vec<EuvMarkdownInline> = parse_markdown_inlines(label.as_str());
+                    let sub_spans: Vec<EuvMarkdownInline> = expand_inline_words_for_wrap(&raw_subs);
                     let mut kids: Vec<NodeId> = Vec::with_capacity(sub_spans.len());
                     for sub in sub_spans.into_iter() {
                         let kid: NodeId = match sub {
@@ -2632,12 +2649,16 @@ impl EuvMarkdownParagraph {
                             }
                             EuvMarkdownInline::Bold(s) => {
                                 let mut b_st: Style = link_st;
-                                b_st.get_mut_text().set_weight(FontWeight::Bold);
+                                b_st.get_mut_text()
+                                    .set_weight(FontWeight::Bold)
+                                    .set_overflow(inline_word_overflow(s.as_str()));
                                 tree.create_text(s, b_st)
                             }
                             EuvMarkdownInline::Italic(s) => {
                                 let mut i_st: Style = link_st;
-                                i_st.get_mut_text().set_italic(true);
+                                i_st.get_mut_text()
+                                    .set_italic(true)
+                                    .set_overflow(inline_word_overflow(s.as_str()));
                                 tree.create_text(s, i_st)
                             }
                             EuvMarkdownInline::BoldItalic(s) => {
@@ -2645,12 +2666,15 @@ impl EuvMarkdownParagraph {
                                 bi_st
                                     .get_mut_text()
                                     .set_weight(FontWeight::Bold)
-                                    .set_italic(true);
+                                    .set_italic(true)
+                                    .set_overflow(inline_word_overflow(s.as_str()));
                                 tree.create_text(s, bi_st)
                             }
                             EuvMarkdownInline::Strike(s) => {
                                 let mut s_st: Style = link_st;
-                                s_st.get_mut_text().set_strikethrough(true);
+                                s_st.get_mut_text()
+                                    .set_strikethrough(true)
+                                    .set_overflow(inline_word_overflow(s.as_str()));
                                 tree.create_text(s, s_st)
                             }
                             EuvMarkdownInline::Text(s)
@@ -2658,7 +2682,12 @@ impl EuvMarkdownParagraph {
                             | EuvMarkdownInline::Superscript(s)
                             | EuvMarkdownInline::Subscript(s)
                             | EuvMarkdownInline::Math(s)
-                            | EuvMarkdownInline::Kbd(s) => tree.create_text(s, link_st),
+                            | EuvMarkdownInline::Kbd(s) => {
+                                let mut t_st: Style = link_st;
+                                t_st.get_mut_text()
+                                    .set_overflow(inline_word_overflow(s.as_str()));
+                                tree.create_text(s, t_st)
+                            }
                             EuvMarkdownInline::Image { alt, url: img_u } => {
                                 Self::mount_inline_image_in_tree(
                                     tree,
@@ -2784,8 +2813,15 @@ impl EuvMarkdownParagraph {
             .iter()
             .any(|seg: &EuvMarkdownInline| matches!(seg, EuvMarkdownInline::HardBreak));
         if !has_hard_break {
-            let mut nodes: Vec<NodeId> = Vec::with_capacity(inlines.len());
-            for seg in inlines {
+            let expanded_buf: Vec<EuvMarkdownInline>;
+            let iter_slice: &[EuvMarkdownInline] = if is_badge_row {
+                inlines.as_slice()
+            } else {
+                expanded_buf = expand_inline_words_for_wrap(inlines);
+                expanded_buf.as_slice()
+            };
+            let mut nodes: Vec<NodeId> = Vec::with_capacity(iter_slice.len());
+            for seg in iter_slice {
                 nodes.push(Self::render_inline_in_tree(
                     tree,
                     seg,
@@ -2806,9 +2842,16 @@ impl EuvMarkdownParagraph {
         for line_segs in
             inlines.split(|seg: &EuvMarkdownInline| matches!(seg, EuvMarkdownInline::HardBreak))
         {
+            let expanded_line: Vec<EuvMarkdownInline>;
+            let seg_slice: &[EuvMarkdownInline] = if is_badge_row {
+                line_segs
+            } else {
+                expanded_line = expand_inline_words_for_wrap(line_segs);
+                expanded_line.as_slice()
+            };
             line_nodes.clear();
-            line_nodes.reserve(line_segs.len());
-            for seg in line_segs {
+            line_nodes.reserve(seg_slice.len());
+            for seg in seg_slice {
                 line_nodes.push(Self::render_inline_in_tree(
                     tree,
                     seg,

@@ -18,6 +18,23 @@ pub(crate) struct AncestorClipContext {
     pub(crate) clip_rect: Rect,
 }
 
+/// Internal enclosing `ScrollView` descriptor for `DualScrollRegion` traversal.
+#[derive(Clone, Copy, Data, Debug, New)]
+pub(crate) struct AncestorScrollContext {
+    /// Arena index of the enclosing `ScrollView`.
+    #[get(type(copy))]
+    pub(crate) node_index: u32,
+    /// Maximum horizontal scroll travel in logical pixels.
+    #[get(type(copy))]
+    pub(crate) max_scroll_x: f32,
+    /// Maximum vertical scroll travel in logical pixels.
+    #[get(type(copy))]
+    pub(crate) max_scroll_y: f32,
+    /// Whether the enclosing `ScrollView` is a bounded widget/card scroller rather than a full-page scroller.
+    #[get(type(copy))]
+    pub(crate) bounded_widget_scroll: bool,
+}
+
 /// Internal per-node recursive traversal state threaded across `UiAnomalyAuditor` tree walks.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AuditWalkState {
@@ -41,6 +58,8 @@ pub(crate) struct AuditWalkState {
     pub(crate) non_scroll_clip: Option<AncestorClipContext>,
     /// Effective screen-space clip rect across ALL clipping ancestors (including `ScrollView`) for Rule 3 visible hit bounds.
     pub(crate) visible_clip: Option<Rect>,
+    /// Nearest enclosing `ScrollView` context for `DualScrollRegion` checks.
+    pub(crate) ancestor_scroll: Option<AncestorScrollContext>,
 }
 
 /// Internal sibling geometry record used for Rule 4 overlap and Rule 6 control height parity checks.
@@ -138,6 +157,9 @@ pub struct UiAnomalyAuditConfig {
     /// Enables Rule 9 (`DisplayListZOrder`) when auditing a live `App`.
     #[get(type(copy))]
     pub(crate) check_display_list_z_order: bool,
+    /// Enables `DualScrollRegion` checks preventing nested same-axis or competing widget scrollbars.
+    #[get(type(copy))]
+    pub(crate) check_dual_scroll_region: bool,
     /// When `true`, `UiAnomalyReport::assert_clean_for` treats warnings as failures as well.
     #[get(type(copy))]
     pub(crate) fail_on_warnings: bool,

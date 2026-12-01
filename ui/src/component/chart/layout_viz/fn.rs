@@ -29,7 +29,14 @@ pub(crate) fn render_treemap_series(
         hit_idx: 0,
         hits,
     };
-    render_treemap_level(dl, &mut walk, tm.get_nodes(), plot, frame.palette, None);
+    render_treemap_level(
+        dl,
+        &mut walk,
+        tm.get_nodes(),
+        plot,
+        frame.get_palette(),
+        None,
+    );
 }
 
 /// Recursively lays out one level of treemap siblings using a squarified slice-and-dice partition.
@@ -180,7 +187,7 @@ fn render_treemap_level(
             let idx: usize = walk.hit_idx;
             walk.hit_idx += 1;
             walk.hits.push(EuvChartDatumHit::rect_hit(
-                (walk.meta.index, walk.meta.name.to_string(), idx),
+                (walk.meta.get_index(), walk.meta.get_name().to_string(), idx),
                 (node.get_name().clone(), val, format_chart_number(val, "")),
                 base_col,
                 Point::new(
@@ -377,13 +384,15 @@ pub(crate) fn render_sankey_series(
     let node_gap: f32 = sankey.get_node_gap().clamp(3.0, 24.0);
     let inner_x0: f32 = plot.get_x() + 6.0;
     let usable_w: f32 = (plot.get_width() - 12.0 - node_w).max(20.0);
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     let mut boxes: Vec<SankeyNodeBox> = Vec::with_capacity(n_count);
     for i in 0..n_count {
         boxes.push(SankeyNodeBox {
             depth: depths[i],
             rect: Rect::default(),
-            color: nodes[i].color_opt().unwrap_or(frame.palette[i % pal_len]),
+            color: nodes[i]
+                .color_opt()
+                .unwrap_or(frame.get_palette()[i % pal_len]),
             flow: in_flow[i].max(out_flow[i]).max(1.0),
             out_cursor_y: 0.0,
             in_cursor_y: 0.0,
@@ -466,7 +475,7 @@ pub(crate) fn render_sankey_series(
         let col: Color = boxes[s_i].color.lerp(boxes[t_i].color, 0.35);
         draw_ribbon_fill(dl, &top_pts, &bot_pts, col.multiply_alpha(ribbon_alpha));
     }
-    let label_col: Color = frame.tokens.get_palette().get_foreground();
+    let label_col: Color = frame.get_tokens().get_palette().get_foreground();
     for (i, b) in boxes.iter().enumerate() {
         dl.push(DrawCommand::FillRoundedRect {
             rect: b.rect,
@@ -495,7 +504,7 @@ pub(crate) fn render_sankey_series(
             label_col,
         );
         hits.push(EuvChartDatumHit::rect_hit(
-            (meta.index, meta.name.to_string(), i),
+            (meta.get_index(), meta.get_name().to_string(), i),
             (
                 nodes[i].get_name().clone(),
                 b.flow,
@@ -643,7 +652,7 @@ pub(crate) fn render_graph_series(
         }
     }
     let edge_col: Color = frame
-        .tokens
+        .get_tokens()
         .get_palette()
         .get_muted_foreground()
         .multiply_alpha(0.55);
@@ -687,15 +696,15 @@ pub(crate) fn render_graph_series(
             }
         }
     }
-    let halo: Color = frame.tokens.get_palette().get_card();
-    let label_col: Color = frame.tokens.get_palette().get_foreground();
-    let pal_len: usize = frame.palette.len().max(1);
+    let halo: Color = frame.get_tokens().get_palette().get_card();
+    let label_col: Color = frame.get_tokens().get_palette().get_foreground();
+    let pal_len: usize = frame.get_palette().len().max(1);
     for (i, node) in nodes.iter().enumerate() {
         let pos: Point = Point::new(positions[i].0, positions[i].1);
         let r: f32 = node.get_size().clamp(5.0, 22.0);
         let col: Color = node
             .color_opt()
-            .unwrap_or(frame.palette[node.get_category() % pal_len]);
+            .unwrap_or(frame.get_palette()[node.get_category() % pal_len]);
         draw_symbol(dl, EuvChartSymbol::Circle, pos, r, col, halo);
         if graph.get_show_labels() && !node.get_name().is_empty() {
             draw_label(
@@ -709,7 +718,7 @@ pub(crate) fn render_graph_series(
             );
         }
         hits.push(EuvChartDatumHit::point_hit(
-            (meta.index, meta.name.to_string(), i),
+            (meta.get_index(), meta.get_name().to_string(), i),
             (
                 node.get_name().clone(),
                 node.get_value(),
@@ -785,7 +794,7 @@ pub(crate) fn render_tree_series(
             }
         };
     }
-    let edge_col: Color = frame.tokens.get_palette().get_border();
+    let edge_col: Color = frame.get_tokens().get_palette().get_border();
     for item in flat.iter() {
         let Some(p_idx) = item.parent else {
             continue;
@@ -817,12 +826,14 @@ pub(crate) fn render_tree_series(
         };
         draw_polyline(dl, &curve, edge_col, 1.4, false);
     }
-    let halo: Color = frame.tokens.get_palette().get_card();
-    let label_col: Color = frame.tokens.get_palette().get_foreground();
-    let pal_len: usize = frame.palette.len().max(1);
+    let halo: Color = frame.get_tokens().get_palette().get_card();
+    let label_col: Color = frame.get_tokens().get_palette().get_foreground();
+    let pal_len: usize = frame.get_palette().len().max(1);
     let r: f32 = tree.get_symbol_size().clamp(3.0, 12.0);
     for (i, item) in flat.iter().enumerate() {
-        let col: Color = item.color.unwrap_or(frame.palette[item.depth % pal_len]);
+        let col: Color = item
+            .color
+            .unwrap_or(frame.get_palette()[item.depth % pal_len]);
         draw_symbol(dl, EuvChartSymbol::Circle, item.pos, r, col, halo);
         if tree.get_show_labels() && !item.name.is_empty() {
             let (lx, ly, align): (f32, f32, TextAlign) = match tree.get_layout() {
@@ -848,7 +859,7 @@ pub(crate) fn render_tree_series(
             );
         }
         hits.push(EuvChartDatumHit::point_hit(
-            (meta.index, meta.name.to_string(), i),
+            (meta.get_index(), meta.get_name().to_string(), i),
             (
                 item.name.clone(),
                 item.value,
@@ -934,7 +945,7 @@ pub(crate) fn render_parallel_series(
     if axes.len() < 2 {
         return;
     }
-    let p: ThemePalette = frame.tokens.get_palette();
+    let p: ThemePalette = frame.get_tokens().get_palette();
     let pad_x: f32 = 28.0;
     let pad_top: f32 = 24.0;
     let pad_bot: f32 = 16.0;
@@ -973,7 +984,7 @@ pub(crate) fn render_parallel_series(
             width: 1.4,
         });
     }
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     let alpha: f32 = parallel.get_line_opacity().clamp(0.15, 1.0);
     for (r_i, row) in parallel.get_rows().iter().enumerate() {
         let mut pts: Vec<Point> = Vec::with_capacity(axes.len());
@@ -986,10 +997,10 @@ pub(crate) fn render_parallel_series(
         }
         let last_v: f32 = row.get_values().last().copied().unwrap_or(0.0);
         let col: Color = row.color_opt().unwrap_or_else(|| {
-            if let Some(vm) = frame.visual_eval {
+            if let Some(vm) = *frame.try_get_visual_eval() {
                 vm.map_color(last_v)
             } else {
-                frame.palette[row.get_category() % pal_len]
+                frame.get_palette()[row.get_category() % pal_len]
             }
         });
         draw_polyline(
@@ -1001,7 +1012,7 @@ pub(crate) fn render_parallel_series(
         );
         if let Some(&mid) = pts.get(pts.len() / 2) {
             hits.push(EuvChartDatumHit::point_hit(
-                (meta.index, meta.name.to_string(), r_i),
+                (meta.get_index(), meta.get_name().to_string(), r_i),
                 (
                     row.get_name().clone(),
                     last_v,
@@ -1184,7 +1195,7 @@ pub(crate) fn render_geo_system(
             vp_h,
         ),
     };
-    let p: ThemePalette = frame.tokens.get_palette();
+    let p: ThemePalette = frame.get_tokens().get_palette();
     let ocean_bg: Color = p.get_muted().multiply_alpha(0.32);
     dl.push(DrawCommand::FillRoundedRect {
         rect: plot,
@@ -1218,8 +1229,7 @@ pub(crate) fn render_geo_system(
             .or_else(|| region_values.get(&reg.get_code().to_ascii_lowercase()));
         let fill: Color = match lookup {
             Some(&(v, exp_col, _, _)) => exp_col.unwrap_or_else(|| {
-                frame
-                    .visual_eval
+                (*frame.try_get_visual_eval())
                     .map(|vm: &EuvChartVisualEvaluator| vm.map_color(v))
                     .unwrap_or_else(|| p.get_primary().multiply_alpha(0.75))
             }),
@@ -1273,12 +1283,12 @@ pub(crate) fn render_geo_system(
         }
     }
     let halo: Color = p.get_card();
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     for (s_i, s) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        let base_col: Color = s.color_opt().unwrap_or(frame.palette[s_i % pal_len]);
+        let base_col: Color = s.color_opt().unwrap_or(frame.get_palette()[s_i % pal_len]);
         match s.get_data() {
             EuvChartSeriesData::Lines(lines)
                 if lines.get_coordinate_system() == EuvChartCoordinateSystem::Geo =>
@@ -1322,7 +1332,7 @@ pub(crate) fn render_geo_system(
                     } else {
                         sc.get_default_size().clamp(3.0, 16.0)
                     };
-                    let fill: Color = match (frame.visual_eval, pt.value_opt()) {
+                    let fill: Color = match (*frame.try_get_visual_eval(), pt.value_opt()) {
                         (Some(vm), Some(mv)) => vm.map_color(mv),
                         _ => base_col,
                     };

@@ -293,16 +293,45 @@ impl EuvEChart {
             if let Ok(mut b_guard) = paint_bounds.try_borrow_mut() {
                 *b_guard = bounds;
             }
+            let base_state: EuvChartState = cur_state.without_hover();
             if let Ok(guard) = inline_cache.try_borrow()
                 && let Some(cached) = guard.as_ref()
-                && cached.bounds == bounds
-                && cached.visible_viewport == vis_vp
-                && cached.tokens == live_tok
-                && cached.state == cur_state
-                && cached.rev == cur_rev
+                && cached.get_bounds() == bounds
+                && cached.get_visible_viewport() == vis_vp
+                && cached.get_tokens() == live_tok
+                && cached.get_base_state() == &base_state
+                && cached.get_rev() == cur_rev
             {
                 dl.get_mut_commands()
-                    .extend_from_slice(cached.commands.as_slice());
+                    .extend_from_slice(cached.get_base_commands().as_slice());
+                let matched: Vec<EuvChartDatumHit> = if cur_state.hover_pos_opt().is_some() {
+                    match opt_sig_opt {
+                        Some(sig) => {
+                            let live_opt: EuvChartOption = sig.get_untracked();
+                            render_echart_hover_overlay(
+                                &live_opt,
+                                &cur_state,
+                                cached.get_base_result(),
+                                vis_vp,
+                                live_tok,
+                                dl,
+                            )
+                        }
+                        None => render_echart_hover_overlay(
+                            paint_opt_rc.as_ref(),
+                            &cur_state,
+                            cached.get_base_result(),
+                            vis_vp,
+                            live_tok,
+                            dl,
+                        ),
+                    }
+                } else {
+                    Vec::new()
+                };
+                if let Ok(mut r_guard) = paint_res.try_borrow_mut() {
+                    r_guard.set_active_tooltip_hits(matched);
+                }
                 return;
             }
             let opt_snapshot: EuvChartOption = match opt_sig_opt {
@@ -311,28 +340,36 @@ impl EuvEChart {
             };
             let canvas_opt: EuvChartOption = opt_snapshot.without_title();
             let mut scratch: DisplayList = DisplayList::default();
-            let res: EuvChartRenderResult = render_echart_in_viewport(
+            let base_res: EuvChartRenderResult = render_echart_in_viewport(
                 &canvas_opt,
-                &cur_state,
+                &base_state,
                 bounds,
                 vis_vp,
                 live_tok,
                 &mut scratch,
             );
-            if let Ok(mut r_guard) = paint_res.try_borrow_mut() {
-                *r_guard = res;
+            let base_cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
+            dl.get_mut_commands()
+                .extend_from_slice(base_cmds.as_slice());
+            let matched: Vec<EuvChartDatumHit> = render_echart_hover_overlay(
+                &canvas_opt,
+                &cur_state,
+                &base_res,
+                vis_vp,
+                live_tok,
+                dl,
+            );
+            let mut full_res: EuvChartRenderResult = base_res.clone();
+            if !matched.is_empty() {
+                full_res.set_active_tooltip_hits(matched);
             }
-            let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
-            dl.get_mut_commands().extend_from_slice(cmds.as_slice());
+            if let Ok(mut r_guard) = paint_res.try_borrow_mut() {
+                *r_guard = full_res;
+            }
             if let Ok(mut guard) = inline_cache.try_borrow_mut() {
-                *guard = Some(ChartPaintCache {
-                    bounds,
-                    visible_viewport: vis_vp,
-                    tokens: live_tok,
-                    state: cur_state,
-                    rev: cur_rev,
-                    commands: cmds,
-                });
+                *guard = Some(ChartPaintCache::new(
+                    bounds, vis_vp, live_tok, base_state, cur_rev, base_cmds, base_res,
+                ));
             }
         };
         let dv_opt_rc: Rc<EuvChartOption> = Rc::clone(&static_opt_rc);
@@ -647,16 +684,45 @@ impl EuvEChart {
                 if let Ok(mut b_guard) = modal_bounds_paint.try_borrow_mut() {
                     *b_guard = bounds;
                 }
+                let base_state: EuvChartState = cur_st.without_hover();
                 if let Ok(guard) = modal_cache.try_borrow()
                     && let Some(cached) = guard.as_ref()
-                    && cached.bounds == bounds
-                    && cached.visible_viewport == vis_vp
-                    && cached.tokens == cur_tok
-                    && cached.state == cur_st
-                    && cached.rev == cur_rev
+                    && cached.get_bounds() == bounds
+                    && cached.get_visible_viewport() == vis_vp
+                    && cached.get_tokens() == cur_tok
+                    && cached.get_base_state() == &base_state
+                    && cached.get_rev() == cur_rev
                 {
                     dl.get_mut_commands()
-                        .extend_from_slice(cached.commands.as_slice());
+                        .extend_from_slice(cached.get_base_commands().as_slice());
+                    let matched: Vec<EuvChartDatumHit> = if cur_st.hover_pos_opt().is_some() {
+                        match opt_sig_opt {
+                            Some(sig) => {
+                                let live_opt: EuvChartOption = sig.get_untracked();
+                                render_echart_hover_overlay(
+                                    &live_opt,
+                                    &cur_st,
+                                    cached.get_base_result(),
+                                    vis_vp,
+                                    cur_tok,
+                                    dl,
+                                )
+                            }
+                            None => render_echart_hover_overlay(
+                                modal_opt_rc.as_ref(),
+                                &cur_st,
+                                cached.get_base_result(),
+                                vis_vp,
+                                cur_tok,
+                                dl,
+                            ),
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                    if let Ok(mut r_guard) = modal_render_paint.try_borrow_mut() {
+                        r_guard.set_active_tooltip_hits(matched);
+                    }
                     return;
                 }
                 let live_opt: EuvChartOption = match opt_sig_opt {
@@ -665,28 +731,36 @@ impl EuvEChart {
                 };
                 let modal_canvas_opt: EuvChartOption = live_opt.without_title();
                 let mut scratch: DisplayList = DisplayList::default();
-                let res: EuvChartRenderResult = render_echart_in_viewport(
+                let base_res: EuvChartRenderResult = render_echart_in_viewport(
                     &modal_canvas_opt,
-                    &cur_st,
+                    &base_state,
                     bounds,
                     vis_vp,
                     cur_tok,
                     &mut scratch,
                 );
-                if let Ok(mut r_guard) = modal_render_paint.try_borrow_mut() {
-                    *r_guard = res;
+                let base_cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
+                dl.get_mut_commands()
+                    .extend_from_slice(base_cmds.as_slice());
+                let matched: Vec<EuvChartDatumHit> = render_echart_hover_overlay(
+                    &modal_canvas_opt,
+                    &cur_st,
+                    &base_res,
+                    vis_vp,
+                    cur_tok,
+                    dl,
+                );
+                let mut full_res: EuvChartRenderResult = base_res.clone();
+                if !matched.is_empty() {
+                    full_res.set_active_tooltip_hits(matched);
                 }
-                let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
-                dl.get_mut_commands().extend_from_slice(cmds.as_slice());
+                if let Ok(mut r_guard) = modal_render_paint.try_borrow_mut() {
+                    *r_guard = full_res;
+                }
                 if let Ok(mut guard) = modal_cache.try_borrow_mut() {
-                    *guard = Some(ChartPaintCache {
-                        bounds,
-                        visible_viewport: vis_vp,
-                        tokens: cur_tok,
-                        state: cur_st,
-                        rev: cur_rev,
-                        commands: cmds,
-                    });
+                    *guard = Some(ChartPaintCache::new(
+                        bounds, vis_vp, cur_tok, base_state, cur_rev, base_cmds, base_res,
+                    ));
                 }
             };
             let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
@@ -730,7 +804,7 @@ impl EuvEChart {
                 (init_vp.get_width() - init_safe.get_left() - init_safe.get_right())
                     .max(modal_base_min_w);
             let init_canvas_h: f32 =
-                (init_vp.get_height() - 56.0 - init_safe.get_top() - init_safe.get_bottom())
+                (init_vp.get_height() - 64.0 - init_safe.get_top() - init_safe.get_bottom())
                     .max(modal_base_min_h);
             let mut modal_scroll_st: Style = Style::default();
             modal_scroll_st
@@ -909,7 +983,7 @@ impl EuvEChart {
                             min_height: Length::Px(0.0)
                             width: Length::Percent(100.0)
                             padding: Edges::new(
-                                SPACE_XS,
+                                0.0,
                                 init_safe.get_right(),
                                 init_safe.get_bottom(),
                                 init_safe.get_left()
@@ -935,22 +1009,21 @@ impl EuvEChart {
                 scene_modal_scroll.mark_dirty(modal_canvas, DIRTY_PAINT);
             });
             if interactive {
-                wire_chart_pointer_events(
-                    &mut local_fs_ctx,
-                    ChartPointerWiring {
-                        canvas_node: modal_canvas,
-                        state_sig,
-                        last_render: modal_render,
-                        last_bounds: modal_bounds,
-                        drag_state: Rc::clone(&modal_drag),
-                        static_opt: modal_opt_wire,
-                        opt_sig: opt_sig_opt,
-                        on_point_click: fs_click_cb.clone(),
-                        on_legend_change: fs_legend_cb.clone(),
-                        on_zoom_change: fs_zoom_cb.clone(),
-                        enable_drag: has_data_zoom,
-                    },
+                let mut modal_wiring: ChartPointerWiring = ChartPointerWiring::new(
+                    modal_canvas,
+                    state_sig,
+                    modal_render,
+                    modal_bounds,
+                    Rc::clone(&modal_drag),
+                    modal_opt_wire,
                 );
+                let _: &mut ChartPointerWiring = modal_wiring
+                    .set_opt_sig(opt_sig_opt)
+                    .set_on_point_click(fs_click_cb.clone())
+                    .set_on_legend_change(fs_legend_cb.clone())
+                    .set_on_zoom_change(fs_zoom_cb.clone())
+                    .set_enable_drag(has_data_zoom);
+                wire_chart_pointer_events(&mut local_fs_ctx, modal_wiring);
             }
             let handle_safe: SceneHandle = local_fs_ctx.get_scene().clone();
             let handle_modal_st: SceneHandle = handle_safe.clone();
@@ -1225,22 +1298,21 @@ impl EuvEChart {
         }
         let drag_bg_reset: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&drag_state);
         if interactive {
-            wire_chart_pointer_events(
-                &mut ctx,
-                ChartPointerWiring {
-                    canvas_node: chart_canvas,
-                    state_sig,
-                    last_render,
-                    last_bounds,
-                    drag_state,
-                    static_opt: static_opt_rc,
-                    opt_sig: opt_sig_opt,
-                    on_point_click: on_point_click.clone(),
-                    on_legend_change: on_legend_change.clone(),
-                    on_zoom_change: on_zoom_change.clone(),
-                    enable_drag: has_data_zoom,
-                },
+            let mut inline_wiring: ChartPointerWiring = ChartPointerWiring::new(
+                chart_canvas,
+                state_sig,
+                last_render,
+                last_bounds,
+                drag_state,
+                static_opt_rc,
             );
+            let _: &mut ChartPointerWiring = inline_wiring
+                .set_opt_sig(opt_sig_opt)
+                .set_on_point_click(on_point_click.clone())
+                .set_on_legend_change(on_legend_change.clone())
+                .set_on_zoom_change(on_zoom_change.clone())
+                .set_enable_drag(has_data_zoom);
+            wire_chart_pointer_events(&mut ctx, inline_wiring);
         }
         let scene_dirty: SceneHandle = ctx.get_scene().clone();
         let scene_fs: SceneHandle = ctx.get_scene().clone();
@@ -1267,8 +1339,28 @@ impl EuvEChart {
                 Z_INDEX_FULLSCREEN,
             );
             let scene_st: SceneHandle = scene_dirty.clone();
+            let prev_dv_open: Cell<bool> = Cell::new(false);
             let _: Effect = Effect::new(move || {
-                let _: EuvChartState = state_sig.get();
+                let st_now: EuvChartState = state_sig.get();
+                let dv_open: bool = st_now.get_data_view_open();
+                if prev_dv_open.replace(dv_open) != dv_open {
+                    let next_disp: Display = if dv_open {
+                        Display::None
+                    } else {
+                        Display::Flex
+                    };
+                    scene_st.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(n) = tree.get_node_mut(chart_scroll) {
+                                n.get_mut_style().get_mut_layout().set_display(next_disp);
+                            }
+                            let mut dirty_root: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            dirty_root |= DIRTY_PAINT;
+                            tree.mark_dirty(root, dirty_root);
+                        },
+                        (),
+                    );
+                }
                 scene_st.mark_dirty(chart_canvas, DIRTY_PAINT);
             });
             let scene_theme: SceneHandle = scene_dirty.clone();

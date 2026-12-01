@@ -1,11 +1,13 @@
 use super::*;
 
 /// Shared frame-level rendering context passed to coordinate and series renderers.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Data, Debug, New)]
 pub(crate) struct ChartDrawFrame<'a> {
     /// Active UI theme tokens.
+    #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
     /// Resolved categorical color palette.
+    #[get(type(copy))]
     pub(crate) palette: &'a [Color],
     /// Optional visual-map color evaluator.
     pub(crate) visual_eval: Option<&'a EuvChartVisualEvaluator>,
@@ -18,13 +20,16 @@ pub(crate) struct ChartDrawFrame<'a> {
 }
 
 /// Lightweight per-series metadata passed into individual series painters.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Data, Debug, New)]
 pub(crate) struct SeriesMeta<'a> {
     /// Zero-based index inside `EuvChartOption::series`.
+    #[get(type(copy))]
     pub(crate) index: usize,
     /// Series legend and tooltip name.
+    #[get(type(copy))]
     pub(crate) name: &'a str,
     /// Resolved base series color.
+    #[get(type(copy))]
     pub(crate) color: Color,
 }
 
@@ -149,6 +154,9 @@ pub struct EuvChartRenderResult {
     pub(crate) x_scales: Vec<EuvChartAxisScale>,
     /// Computed Y axis scales for Cartesian subplots.
     pub(crate) y_scales: Vec<EuvChartAxisScale>,
+    /// Whether any 2D Cartesian subplot was rendered into the base display list.
+    #[get(type(copy))]
+    pub(crate) cartesian_rendered: bool,
 }
 
 /// Bundled Cartesian subplot inputs passed into `render_cartesian_subplots`.

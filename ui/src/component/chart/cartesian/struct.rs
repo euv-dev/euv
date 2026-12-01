@@ -1,7 +1,7 @@
 use super::*;
 
 /// Precomputed group slot layout for grouped and stacked bar series.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Data, Debug, Default, New)]
 pub(crate) struct BarSlotLayout {
     /// Ordered unique bar slot keys (stack key or individual series index key).
     pub(crate) slot_keys: Vec<String>,
@@ -9,24 +9,37 @@ pub(crate) struct BarSlotLayout {
     pub(crate) pos_acc: HashMap<(String, usize), f32>,
     /// Negative stacked baseline accumulators keyed by `(slot_key, category_idx)`.
     pub(crate) neg_acc: HashMap<(String, usize), f32>,
+    /// Outermost non-negative series index per `(slot_key, category_idx)` receiving top/right cap rounding.
+    pub(crate) last_pos_series: HashMap<(String, usize), usize>,
+    /// Outermost negative series index per `(slot_key, category_idx)` receiving bottom/left cap rounding.
+    pub(crate) last_neg_series: HashMap<(String, usize), usize>,
+    /// Tracks whether the background track for `(slot_key, category_idx)` has already been painted.
+    pub(crate) bg_drawn: HashMap<(String, usize), bool>,
 }
 
 /// Shared rendering context passed into Cartesian series painters.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Data, Debug, New)]
 pub(crate) struct CartesianRenderCtx<'a> {
     /// Active plot rectangle in logical pixels.
+    #[get(type(copy))]
     pub(crate) plot_rect: Rect,
     /// Visible horizontal/vertical plot clip intersected with pinned Y-axis margins during scroll.
+    #[get(type(copy))]
     pub(crate) visible_clip: Rect,
     /// Active X axis scale.
+    #[get(type(copy))]
     pub(crate) x_scale: &'a EuvChartAxisScale,
     /// Active Y axis scale.
+    #[get(type(copy))]
     pub(crate) y_scale: &'a EuvChartAxisScale,
     /// Active data-zoom index slice window.
+    #[get(type(copy))]
     pub(crate) zoom: EuvChartZoomSlice,
     /// Shared chart frame context.
+    #[get(type(copy))]
     pub(crate) frame: &'a ChartDrawFrame<'a>,
     /// Deferred foreground display list collecting `MarkLine`/`MarkPoint` overlays above all series.
+    #[get(type(copy))]
     pub(crate) annotation_overlay: &'a RefCell<DisplayList>,
 }
 

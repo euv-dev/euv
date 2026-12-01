@@ -185,14 +185,14 @@ pub fn render_echart_in_viewport(
             next_vm.get_height(),
         );
     }
-    let frame: ChartDrawFrame<'_> = ChartDrawFrame {
+    let frame: ChartDrawFrame<'_> = ChartDrawFrame::new(
         tokens,
-        palette: palette.as_slice(),
-        visual_eval: visual_eval.as_ref(),
-        dataset: option.dataset_opt(),
-        hover_pos: state.hover_pos_opt(),
-        selected_pie_slice: state.selected_pie_slice_opt(),
-    };
+        palette.as_slice(),
+        visual_eval.as_ref(),
+        option.dataset_opt(),
+        state.hover_pos_opt(),
+        state.selected_pie_slice_opt(),
+    );
     let mut plot_rect: Rect = content;
     let mut cartesian_rendered: bool = false;
     if let Some(geo) = option.geo_opt() {
@@ -264,11 +264,11 @@ pub fn render_echart_in_viewport(
             if let EuvChartSeriesData::Heatmap(hm) = s.get_data()
                 && hm.get_coordinate_system() == EuvChartCoordinateSystem::Calendar
             {
-                let meta: SeriesMeta<'_> = SeriesMeta {
-                    index: s_i,
-                    name: s.get_name().as_str(),
-                    color: s.color_opt().unwrap_or(palette[s_i % palette.len().max(1)]),
-                };
+                let meta: SeriesMeta<'_> = SeriesMeta::new(
+                    s_i,
+                    s.get_name().as_str(),
+                    s.color_opt().unwrap_or(palette[s_i % palette.len().max(1)]),
+                );
                 render_calendar_heatmap(
                     dl,
                     plot_rect,
@@ -285,11 +285,11 @@ pub fn render_echart_in_viewport(
         if !visible[s_i] {
             continue;
         }
-        let meta: SeriesMeta<'_> = SeriesMeta {
-            index: s_i,
-            name: s.get_name().as_str(),
-            color: s.color_opt().unwrap_or(palette[s_i % palette.len().max(1)]),
-        };
+        let meta: SeriesMeta<'_> = SeriesMeta::new(
+            s_i,
+            s.get_name().as_str(),
+            s.color_opt().unwrap_or(palette[s_i % palette.len().max(1)]),
+        );
         match s.get_data() {
             EuvChartSeriesData::Pie(pie) => {
                 render_pie_series(dl, plot_rect, meta, pie, &frame, result.get_mut_hits());
@@ -388,6 +388,41 @@ pub fn render_echart_in_viewport(
             render_data_zoom_slider(dl, s_rect, state, &preview_vals, tokens);
         result.set_slider_rects(Some(slider_geom));
     }
+    result.set_cartesian_rendered(cartesian_rendered);
+    let matched: Vec<EuvChartDatumHit> =
+        render_echart_hover_overlay(option, state, &result, vis, tokens, dl);
+    if !matched.is_empty() {
+        result.set_active_tooltip_hits(matched);
+    }
+    result
+}
+
+/// Appends only the lightweight interactive crosshair/axis-pointer and tooltip card onto `dl` above a cached base chart.
+///
+/// # Arguments
+///
+/// - `&EuvChartOption` - Declarative chart option.
+/// - `&EuvChartState` - Active chart interaction state containing `hover_pos`.
+/// - `&EuvChartRenderResult` - Cached base-layer render result with datum hit targets.
+/// - `Rect` - Visible viewport rectangle in logical canvas coordinates.
+/// - `ThemeTokens` - Active resolved UI theme tokens.
+/// - `&mut DisplayList` - Target display list receiving the hover overlay commands.
+///
+/// # Returns
+///
+/// - `Vec<EuvChartDatumHit>` - Matched active tooltip datum hits (empty when no hover is active).
+pub(crate) fn render_echart_hover_overlay(
+    option: &EuvChartOption,
+    state: &EuvChartState,
+    base_res: &EuvChartRenderResult,
+    vis: Rect,
+    tokens: ThemeTokens,
+    dl: &mut DisplayList,
+) -> Vec<EuvChartDatumHit> {
+    let Some(hover) = state.hover_pos_opt() else {
+        return Vec::new();
+    };
+    let cartesian_rendered: bool = base_res.get_cartesian_rendered();
     let effective_tip: Option<EuvChartTooltip> = match option.tooltip_opt() {
         Some(tip) => {
             if tip.get_show() && tip.get_trigger() != EuvChartTooltipTrigger::None {
@@ -402,30 +437,28 @@ pub fn render_echart_in_viewport(
             EuvChartTooltip::item()
         }),
     };
-    if let Some(hover) = state.hover_pos_opt()
-        && let Some(tip) = effective_tip.as_ref()
-    {
-        let matched: Vec<EuvChartDatumHit> =
-            hit_test_chart(result.get_hits(), hover, tip.get_trigger());
-        if !matched.is_empty() {
-            if cartesian_rendered {
-                let ptr_clip: Rect = plot_rect.intersect(vis).unwrap_or(vis);
-                if ptr_clip.get_width() > 0.5 && ptr_clip.get_height() > 0.5 {
-                    render_axis_pointer(
-                        dl,
-                        ptr_clip,
-                        hover,
-                        &matched,
-                        tip.get_axis_pointer(),
-                        tokens,
-                    );
-                }
+    let Some(tip) = effective_tip.as_ref() else {
+        return Vec::new();
+    };
+    let matched: Vec<EuvChartDatumHit> =
+        hit_test_chart(base_res.get_hits(), hover, tip.get_trigger());
+    if !matched.is_empty() {
+        if cartesian_rendered {
+            let ptr_clip: Rect = base_res.get_plot_rect().intersect(vis).unwrap_or(vis);
+            if ptr_clip.get_width() > 0.5 && ptr_clip.get_height() > 0.5 {
+                render_axis_pointer(
+                    dl,
+                    ptr_clip,
+                    hover,
+                    &matched,
+                    tip.get_axis_pointer(),
+                    tokens,
+                );
             }
-            render_tooltip_card(dl, vis, hover, &matched, tokens);
-            result.set_active_tooltip_hits(matched);
         }
+        render_tooltip_card(dl, vis, hover, &matched, tokens);
     }
-    result
+    matched
 }
 
 /// Applies the active toolbox `MagicType` transformation (`Line`, `Bar`, `Stack`) onto Cartesian line/bar series.
@@ -1155,22 +1188,11 @@ pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
             _ => {}
         }
     }
-    if let Some(leg) = option.legend_opt()
-        && leg.get_show()
-    {
-        let leg_count: usize = if leg.get_items().is_empty() {
-            series.len()
-        } else {
-            leg.get_items().len()
-        };
-        if leg_count >= 5 {
-            min_w = min_w.max(((leg_count as f32) * 76.0).min(640.0));
-        }
-    }
     if has_slider {
         min_h = min_h.max(260.0);
+        return Size::new(260.0, min_h.clamp(220.0, 680.0));
     }
-    Size::new(min_w.clamp(300.0, 1440.0), min_h.clamp(220.0, 680.0))
+    Size::new(min_w.clamp(260.0, 1440.0), min_h.clamp(220.0, 680.0))
 }
 
 /// Renders interactive legend chips along the requested dock edge and returns the remaining inner rect.
@@ -1668,7 +1690,7 @@ fn render_cartesian_subplots(
             show_border: g.get_show_border(),
         };
         dl.push(DrawCommand::PushClip(vis_clip));
-        render_cartesian_grid_backdrop(dl, pr, &bundle, frame.tokens);
+        render_cartesian_grid_backdrop(dl, pr, &bundle, frame.get_tokens());
         dl.push(DrawCommand::PopClip);
         subplot_bundles.push(DeferredSubplotAxes {
             plot_rect: pr,
@@ -1691,23 +1713,46 @@ fn render_cartesian_subplots(
                 .stack_opt()
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("s_{}", s_i));
-            if !bar_slots.slot_keys.contains(&key) {
-                bar_slots.slot_keys.push(key);
+            if !bar_slots.get_slot_keys().contains(&key) {
+                bar_slots.get_mut_slot_keys().push(key.clone());
+            }
+            if b.stack_opt().is_some() {
+                let vals: Vec<Option<f32>> = resolve_bar_values(b, *frame.try_get_dataset());
+                for (cat_i, v_opt) in vals.into_iter().enumerate() {
+                    if let Some(v) = v_opt
+                        && v.is_finite()
+                    {
+                        if v > 0.0 {
+                            let _: Option<usize> = bar_slots
+                                .get_mut_last_pos_series()
+                                .insert((key.clone(), cat_i), s_i);
+                        } else if v < 0.0 {
+                            let _: Option<usize> = bar_slots
+                                .get_mut_last_neg_series()
+                                .insert((key.clone(), cat_i), s_i);
+                        } else {
+                            let _: &mut usize = bar_slots
+                                .get_mut_last_pos_series()
+                                .entry((key.clone(), cat_i))
+                                .or_insert(s_i);
+                        }
+                    }
+                }
             }
         }
     }
     let mut line_stacks: HashMap<(String, usize), f32> = HashMap::new();
-    let pal_len: usize = frame.palette.len().max(1);
+    let pal_len: usize = frame.get_palette().len().max(1);
     let annotation_overlay: RefCell<DisplayList> = RefCell::new(DisplayList::default());
     for (s_i, s) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        let meta: SeriesMeta<'_> = SeriesMeta {
-            index: s_i,
-            name: s.get_name().as_str(),
-            color: s.color_opt().unwrap_or(frame.palette[s_i % pal_len]),
-        };
+        let meta: SeriesMeta<'_> = SeriesMeta::new(
+            s_i,
+            s.get_name().as_str(),
+            s.color_opt().unwrap_or(frame.get_palette()[s_i % pal_len]),
+        );
         let (xi, yi): (usize, usize) = series_axis_indices(s.get_data());
         let x_idx: usize = xi.min(x_scales.len().saturating_sub(1));
         let y_idx: usize = yi.min(y_scales.len().saturating_sub(1));
@@ -1717,15 +1762,15 @@ fn render_cartesian_subplots(
             .unwrap_or(0)
             .min(plot_rects.len().saturating_sub(1));
         let vis_clip: Rect = visible_plot_clips[g_idx];
-        let ctx: CartesianRenderCtx<'_> = CartesianRenderCtx {
-            plot_rect: plot_rects[g_idx],
-            visible_clip: vis_clip,
-            x_scale: &x_scales[x_idx],
-            y_scale: &y_scales[y_idx],
+        let ctx: CartesianRenderCtx<'_> = CartesianRenderCtx::new(
+            plot_rects[g_idx],
+            vis_clip,
+            &x_scales[x_idx],
+            &y_scales[y_idx],
             zoom,
             frame,
-            annotation_overlay: &annotation_overlay,
-        };
+            &annotation_overlay,
+        );
         dl.push(DrawCommand::PushClip(vis_clip));
         match s.get_data() {
             EuvChartSeriesData::Bar(b)
@@ -1742,10 +1787,10 @@ fn render_cartesian_subplots(
             EuvChartSeriesData::Heatmap(hm)
                 if hm.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                let fallback: EuvChartVisualEvaluator = frame
-                    .visual_eval
-                    .cloned()
-                    .unwrap_or_else(|| build_visual_evaluator(None, 0.0, 100.0, frame.tokens));
+                let fallback: EuvChartVisualEvaluator =
+                    (*frame.try_get_visual_eval()).cloned().unwrap_or_else(|| {
+                        build_visual_evaluator(None, 0.0, 100.0, frame.get_tokens())
+                    });
                 render_cartesian_heatmap(dl, meta, hm, &ctx, &fallback, result.get_mut_hits());
             }
             EuvChartSeriesData::PictorialBar(pb) => {
@@ -1793,7 +1838,7 @@ fn render_cartesian_subplots(
             sub.plot_rect,
             input.visible_viewport,
             &bundle,
-            frame.tokens,
+            frame.get_tokens(),
             input.backing_bg,
         );
     }

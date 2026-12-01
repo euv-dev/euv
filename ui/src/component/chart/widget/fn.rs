@@ -519,16 +519,16 @@ pub(crate) fn compute_data_view_col_widths(table: &EuvChartDataViewTable) -> (Ve
 /// - `&mut Context` - Active framework context.
 /// - `ChartPointerWiring` - Bundled canvas node, state signal, hit caches, and user callbacks.
 pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring) {
-    let canvas_node: NodeId = w.canvas_node;
-    let state_sig: Signal<EuvChartState> = w.state_sig;
-    let opt_sig: Option<Signal<EuvChartOption>> = w.opt_sig;
-    if w.enable_drag {
+    let canvas_node: NodeId = w.get_canvas_node();
+    let state_sig: Signal<EuvChartState> = w.get_state_sig();
+    let opt_sig: Option<Signal<EuvChartOption>> = *w.try_get_opt_sig();
+    if w.get_enable_drag() {
         let scene_down: SceneHandle = ctx.get_scene().clone();
-        let res_down: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
-        let b_down: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
-        let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
-        let opt_down: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
-        let z_cb_down: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change.clone();
+        let res_down: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(w.get_last_render());
+        let b_down: Rc<RefCell<Rect>> = Rc::clone(w.get_last_bounds());
+        let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(w.get_drag_state());
+        let opt_down: Rc<EuvChartOption> = Rc::clone(w.get_static_opt());
+        let z_cb_down: Option<Rc<dyn Fn(f32, f32)>> = w.try_get_on_zoom_change().clone();
         ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
             let UiEventKind::PointerDown(raw_pt) = ev.get_kind() else {
                 return;
@@ -643,11 +643,11 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
         });
     }
     let scene_move: SceneHandle = ctx.get_scene().clone();
-    let res_move: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
-    let b_move: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
-    let drag_move: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
-    let opt_move: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
-    let z_cb_move: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change.clone();
+    let res_move: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(w.get_last_render());
+    let b_move: Rc<RefCell<Rect>> = Rc::clone(w.get_last_bounds());
+    let drag_move: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(w.get_drag_state());
+    let opt_move: Rc<EuvChartOption> = Rc::clone(w.get_static_opt());
+    let z_cb_move: Option<Rc<dyn Fn(f32, f32)>> = w.try_get_on_zoom_change().clone();
     ctx.on_pointer_move(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::PointerMove(raw_pt) = ev.get_kind() else {
             return;
@@ -736,23 +736,32 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
                 return;
             }
         }
-        let _: bool = state_sig.update(|st: &mut EuvChartState| {
-            st.set_hover_pos(Some(pt));
-        });
-        scene_move.mark_dirty(canvas_node, DIRTY_PAINT);
+        let prev_hover: Option<Point> = state_sig.get_untracked().hover_pos_opt();
+        let moved_enough: bool = match prev_hover {
+            Some(prev) => {
+                (prev.get_x() - pt.get_x()).abs() > 0.25 || (prev.get_y() - pt.get_y()).abs() > 0.25
+            }
+            None => true,
+        };
+        if moved_enough {
+            let _: bool = state_sig.update(|st: &mut EuvChartState| {
+                st.set_hover_pos(Some(pt));
+            });
+            scene_move.mark_dirty(canvas_node, DIRTY_PAINT);
+        }
     });
-    let drag_up: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
+    let drag_up: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(w.get_drag_state());
     ctx.on_pointer_up(canvas_node, move |_: &UiEvent| {
         drag_up.set((ChartDragTarget::None, 0.0, 0.0, 100.0));
     });
-    let drag_cancel: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
+    let drag_cancel: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(w.get_drag_state());
     ctx.on_pointer_cancel(canvas_node, move |_: &UiEvent| {
         drag_cancel.set((ChartDragTarget::None, 0.0, 0.0, 100.0));
         let _: bool = state_sig.update(|st: &mut EuvChartState| {
             st.set_hover_pos(None);
         });
     });
-    let drag_leave: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(&w.drag_state);
+    let drag_leave: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(w.get_drag_state());
     ctx.on_pointer_leave(canvas_node, move |_: &UiEvent| {
         if drag_leave.get().0 == ChartDragTarget::None {
             let _: bool = state_sig.update(|st: &mut EuvChartState| {
@@ -761,11 +770,11 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
         }
     });
     let scene_click: SceneHandle = ctx.get_scene().clone();
-    let res_click: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
-    let b_click: Rc<RefCell<Rect>> = Rc::clone(&w.last_bounds);
-    let opt_click: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
-    let click_cb: Option<EuvChartHitCallback> = w.on_point_click;
-    let legend_cb: Option<EuvChartLegendCallback> = w.on_legend_change;
+    let res_click: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(w.get_last_render());
+    let b_click: Rc<RefCell<Rect>> = Rc::clone(w.get_last_bounds());
+    let opt_click: Rc<EuvChartOption> = Rc::clone(w.get_static_opt());
+    let click_cb: Option<EuvChartHitCallback> = w.try_get_on_point_click().clone();
+    let legend_cb: Option<EuvChartLegendCallback> = w.try_get_on_legend_change().clone();
     ctx.on_click(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::Click(raw_pt) = ev.get_kind() else {
             return;
@@ -811,10 +820,10 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, w: ChartPointerWiring
             }
         }
     });
-    let opt_scroll: Rc<EuvChartOption> = Rc::clone(&w.static_opt);
-    let res_scroll: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&w.last_render);
+    let opt_scroll: Rc<EuvChartOption> = Rc::clone(w.get_static_opt());
+    let res_scroll: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(w.get_last_render());
     let scene_scroll: SceneHandle = ctx.get_scene().clone();
-    let z_cb_scroll: Option<Rc<dyn Fn(f32, f32)>> = w.on_zoom_change;
+    let z_cb_scroll: Option<Rc<dyn Fn(f32, f32)>> = w.try_get_on_zoom_change().clone();
     ctx.on_scroll(canvas_node, move |ev: &UiEvent| {
         let UiEventKind::Scroll(delta) = ev.get_kind() else {
             return;

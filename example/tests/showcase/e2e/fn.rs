@@ -3590,3 +3590,424 @@ fn test_all_platforms_unified_automation_control_protocol() {
         assert_eq!(app.fps_limit(), Some(120));
     }
 }
+
+fn maybe_dump_verify_rgba(app: &App, name: &str) {
+    let dir: &Path = Path::new("/tmp/euv_verify_frames");
+    if !dir.is_dir() {
+        return;
+    }
+    if let Some(fb) = app.get_renderer().framebuffer() {
+        let rgba_path: PathBuf = dir.join(format!("{name}.rgba"));
+        drop(fs::write(rgba_path, fb.get_pixels().as_slice()));
+        let meta_path: PathBuf = dir.join(format!("{name}.meta"));
+        drop(fs::write(
+            meta_path,
+            format!("{} {}\n", fb.get_width(), fb.get_height()),
+        ));
+    }
+}
+
+fn assert_zero_hovered_nodes(app: &App, context: &str) {
+    let (focus_hov, any_node_hov): (Option<NodeId>, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let f_hov: Option<NodeId> = tree.get_focus().hovered_node();
+            let n_hov: bool = tree
+                .get_nodes()
+                .iter()
+                .any(|n: &SceneNode| n.get_alive() && n.get_interaction().get_hovered());
+            (f_hov, n_hov)
+        },
+        (None, false),
+    );
+    assert!(
+        focus_hov.is_none() && !any_node_hov,
+        "expected zero hovered state during {context}, got focus={focus_hov:?} node_hovered={any_node_hov}"
+    );
+}
+
+#[test]
+fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_charts() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let _: bool = state.get_reduced_motion().set(true);
+    app.get_mut_renderer()
+        .get_mut_software()
+        .set_font_provider(NativeSystemFont::system());
+    let wid: WindowId = app.get_window_state().get_id();
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 2.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_THEMES.to_string());
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    maybe_dump_verify_rgba(&app, "verify_01_themes_palette");
+    for role_lbl in ["Background", "Card", "Primary"] {
+        let delta: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let NodeKind::Text(txt) = n.get_kind()
+                        && txt.as_str() == role_lbl
+                        && let Some(pid) = n.parent_id()
+                        && let Some(card_b) = tree.node_screen_bounds(pid)
+                        && (card_b.get_height() - 88.0).abs() < 4.0
+                    {
+                        let kids: Vec<NodeId> = tree.children_iter(pid).collect();
+                        if kids.len() == 2
+                            && let Some(top_b) = tree.node_screen_bounds(kids[0])
+                            && let Some(bot_b) = tree.node_screen_bounds(kids[1])
+                        {
+                            let top_gap: f32 = top_b.get_y() - card_b.get_y();
+                            let bot_gap: f32 = card_b.bottom() - bot_b.bottom();
+                            return (top_gap - bot_gap).abs();
+                        }
+                    }
+                }
+                999.0
+            },
+            999.0,
+        );
+        assert!(
+            delta <= 3.0,
+            "Semantic Palette swatch {role_lbl} must be vertically centered, gap delta={delta}"
+        );
+    }
+    let _: bool = state.get_route().set_if_changed(ROUTE_DISPLAY.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(700.0, 420.0),
+    ));
+    for _ in 0..8 {
+        let cal_pt: Point = find_text_center(&app, "Calendar Picker Surface");
+        if cal_pt.get_y() > 80.0 && cal_pt.get_y() < 460.0 {
+            break;
+        }
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 320.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    maybe_dump_verify_rgba(&app, "verify_02a_calendar_before");
+    let (day24_node, day24_pt): (NodeId, Point) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let NodeKind::Text(t) = n.get_kind()
+                    && t.as_str() == "24"
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && b.get_x() > 220.0
+                    && b.get_y() > 60.0
+                    && b.get_y() < 760.0
+                {
+                    return (
+                        nid,
+                        Point::new(
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        ),
+                    );
+                }
+            }
+            (NodeId::default(), Point::new(-1.0, -1.0))
+        },
+        (NodeId::default(), Point::new(-1.0, -1.0)),
+    );
+    assert!(day24_pt.get_x() > 0.0, "day 24 must be visible on /display");
+    let _: FrameStats = click_at(&mut app, day24_pt);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    maybe_dump_verify_rgba(&app, "verify_02b_calendar_after_24");
+    let (day24_after_txt, day24_after_b): (String, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let txt: String = tree
+                .get_node(day24_node)
+                .and_then(|n: &SceneNode| match n.get_kind() {
+                    NodeKind::Text(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let b: Rect = tree.node_screen_bounds(day24_node).unwrap_or_default();
+            (txt, b)
+        },
+        (String::new(), Rect::default()),
+    );
+    assert_eq!(day24_after_txt, "24");
+    assert!(
+        day24_after_b.get_width() >= 14.0 && day24_after_b.get_height() <= 30.0,
+        "selected day 24 must stay single-line full width, got {day24_after_b:?}"
+    );
+    let _: bool = state.get_route().set_if_changed(ROUTE_MARKDOWN.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    maybe_dump_verify_rgba(&app, "verify_03a_markdown_desktop_top");
+    let eva_light_hl: Color = CodeThemePalette::resolve(ThemeMode::Light).get_line_highlight();
+    let eva_dark_hl: Color = CodeThemePalette::resolve(ThemeMode::Dark).get_line_highlight();
+    let shaded_code_rows: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| {
+                    let bg: Option<Color> = n.style_ref().get_paint().background_color();
+                    n.get_alive() && (bg == Some(eva_light_hl) || bg == Some(eva_dark_hl))
+                })
+                .count()
+        },
+        99,
+    );
+    assert_eq!(
+        shaded_code_rows, 0,
+        "code blocks must not render fixed shaded highlight row backgrounds"
+    );
+    for step_idx in 0..5usize {
+        let rep: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        let mut errs: Vec<String> = Vec::new();
+        for f in rep.get_findings().iter() {
+            if f.get_severity() == UiAnomalySeverity::Error {
+                errs.push(format!("{:?}: {}", f.get_rule(), f.get_message()));
+            }
+        }
+        assert!(
+            errs.is_empty(),
+            "/markdown desktop step {step_idx} UiAnomalyAuditor errors: {errs:?}"
+        );
+        if step_idx == 1 {
+            maybe_dump_verify_rgba(&app, "verify_03b_markdown_desktop_scrolled");
+        }
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(700.0, 420.0),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 480.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: bool = state.get_route().set_if_changed(ROUTE_CHARTS.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    maybe_dump_verify_rgba(&app, "verify_04a_charts_desktop");
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 2.0));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    maybe_dump_verify_rgba(&app, "verify_04b_charts_mobile");
+    let _: bool = state.get_route().set_if_changed(ROUTE_MARKDOWN.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    maybe_dump_verify_rgba(&app, "verify_03c_markdown_mobile_top");
+    for step_idx in 0..4usize {
+        let rep: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        let mut errs: Vec<String> = Vec::new();
+        for f in rep.get_findings().iter() {
+            if f.get_severity() == UiAnomalySeverity::Error {
+                errs.push(format!("{:?}: {}", f.get_rule(), f.get_message()));
+            }
+        }
+        assert!(
+            errs.is_empty(),
+            "/markdown mobile step {step_idx} UiAnomalyAuditor errors: {errs:?}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::touch(1, 195.0, 620.0),
+        ));
+        for drag_step in 1..=5usize {
+            let py: f32 = 620.0 - (drag_step as f32) * 72.0;
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::touch(1, 195.0, py),
+            ));
+            let _: FrameStats = app.step_game_frame(1.0 / 120.0).unwrap();
+        }
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::touch(1, 195.0, 260.0),
+        ));
+        for fling_i in 0..12usize {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            assert_zero_hovered_nodes(&app, &format!("markdown mobile fling frame {fling_i}"));
+        }
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(195.0, 260.0),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert_zero_hovered_nodes(&app, "synthetic post-touch mouse move");
+        if step_idx == 0 {
+            maybe_dump_verify_rgba(&app, "verify_03d_markdown_mobile_scrolled");
+        }
+    }
+    let _: bool = state.get_auto_hide_chrome().set(false);
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 440, 2.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    for _ in 0..4 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let nav_btn: Point = find_a11y_center(&app, "Menu");
+    assert!(nav_btn.get_x() >= 0.0, "mobile Menu button must exist");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, nav_btn.get_x(), nav_btn.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, nav_btn.get_x(), nav_btn.get_y()),
+    ));
+    for _ in 0..6 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    maybe_dump_verify_rgba(&app, "verify_05a_mobile_drawer_open");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(3, 110.0, 340.0),
+    ));
+    for drag_step in 1..=6usize {
+        let py: f32 = 340.0 - (drag_step as f32) * 38.0;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::touch(3, 110.0, py),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 120.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(3, 110.0, 112.0),
+    ));
+    for fling_i in 0..10usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert_zero_hovered_nodes(&app, &format!("drawer fling frame {fling_i}"));
+    }
+    maybe_dump_verify_rgba(&app, "verify_05b_mobile_drawer_scrolled");
+    let max_drawer_scroll_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut best: f32 = 0.0;
+            for n in tree.get_nodes().iter() {
+                if n.get_alive() && matches!(n.get_kind(), NodeKind::ScrollView) {
+                    let b: Rect = n.get_layout_box().get_bounds();
+                    if b.get_width() > 150.0 && b.get_width() < 320.0 {
+                        best = best.max(n.get_layout_box().get_scroll_offset().get_y());
+                    }
+                }
+            }
+            best
+        },
+        0.0,
+    );
+    assert!(
+        max_drawer_scroll_y > 80.0,
+        "mobile sidebar drawer must scroll vertically when overflowing, got scroll_y={max_drawer_scroll_y}"
+    );
+    let mut sig_tree: SceneTree = SceneTree::default();
+    let sig_root: NodeId = sig_tree.get_root();
+    let mut init_txt_st: Style = Style::default();
+    init_txt_st
+        .get_mut_text()
+        .set_font_size(14.0)
+        .set_weight(FontWeight::Normal);
+    let sig_txt: NodeId = sig_tree.create_text("24".to_string(), init_txt_st);
+    sig_tree.append_child(sig_root, sig_txt);
+    let mut sig_eng: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = sig_eng.compute(&mut sig_tree, Size::new(400.0, 300.0));
+    if let Some(tn) = sig_tree.get_node_mut(sig_txt) {
+        tn.get_mut_style()
+            .get_mut_text()
+            .set_weight(FontWeight::Bold);
+    }
+    sig_tree.mark_dirty(sig_txt, DIRTY_PAINT);
+    let promoted_bits: DirtyFlags = sig_tree
+        .get_node(sig_txt)
+        .map(SceneNode::get_dirty)
+        .unwrap_or_default();
+    assert!(
+        promoted_bits.intersects(DIRTY_LAYOUT) && promoted_bits.intersects(DIRTY_TEXT),
+        "mark_dirty(DIRTY_PAINT) must auto-promote DIRTY_LAYOUT | DIRTY_TEXT on weight mutation"
+    );
+    let mut shrink_tree: SceneTree = SceneTree::default();
+    let shrink_root: NodeId = shrink_tree.get_root();
+    let mut modal_st: Style = Style::default().column();
+    modal_st
+        .get_mut_layout()
+        .set_width(Length::Px(320.0))
+        .set_max_height(Length::Px(240.0));
+    let modal_id: NodeId = shrink_tree.create_view(modal_st);
+    let mut hdr_st: Style = Style::default();
+    hdr_st
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(48.0));
+    let hdr_id: NodeId = shrink_tree.create_view(hdr_st);
+    let mut sc_st: Style = Style::default().column();
+    sc_st
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_overflow(Overflow::Scroll);
+    let sc_id: NodeId = shrink_tree.create_scroll_view(sc_st);
+    let mut tall_st: Style = Style::default();
+    tall_st
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(600.0))
+        .set_flex_shrink(0.0);
+    let tall_id: NodeId = shrink_tree.create_view(tall_st);
+    shrink_tree.append_child(sc_id, tall_id);
+    shrink_tree.append_child(modal_id, hdr_id);
+    shrink_tree.append_child(modal_id, sc_id);
+    shrink_tree.append_child(shrink_root, modal_id);
+    let _: LayoutStats = sig_eng.compute(&mut shrink_tree, Size::new(400.0, 400.0));
+    let sc_box: LayoutBox = shrink_tree
+        .get_node(sc_id)
+        .map(SceneNode::get_layout_box)
+        .unwrap_or_default();
+    assert!(
+        (sc_box.get_bounds().get_height() - 192.0).abs() <= 1.0
+            && sc_box.get_content_size().get_height() >= 599.0,
+        "max_height modal ScrollView must flex-shrink to 192px while keeping 600px scrollable content: {sc_box:?}"
+    );
+    let mut inner_sc_st: Style = Style::default().column();
+    inner_sc_st
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(120.0))
+        .set_overflow(Overflow::Scroll)
+        .set_flex_shrink(0.0);
+    let inner_sc_id: NodeId = shrink_tree.create_scroll_view(inner_sc_st);
+    let mut inner_tall_st: Style = Style::default();
+    inner_tall_st
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(300.0))
+        .set_flex_shrink(0.0);
+    let inner_tall_id: NodeId = shrink_tree.create_view(inner_tall_st);
+    shrink_tree.append_child(inner_sc_id, inner_tall_id);
+    shrink_tree.append_child(sc_id, inner_sc_id);
+    let _: LayoutStats = sig_eng.compute(&mut shrink_tree, Size::new(400.0, 400.0));
+    let dual_rep: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
+        &shrink_tree,
+        Size::new(400.0, 400.0),
+        SafeAreaInsets::default(),
+        Color::rgb(255, 255, 255),
+        &audit_cfg,
+    );
+    let mut found_dual: bool = false;
+    for f in dual_rep.get_findings().iter() {
+        if f.get_rule().code() == "dual_scroll_region" {
+            found_dual = true;
+        }
+    }
+    assert!(
+        found_dual,
+        "UiAnomalyAuditor must detect nested DualScrollRegion"
+    );
+    set_reduced_motion(false);
+}

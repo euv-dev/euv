@@ -349,6 +349,22 @@ impl EuvChartState {
         *self = Self::from_option(option);
     }
 
+    /// Returns a copy of this chart state with `hover_pos` cleared for static base-layer paint caching.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Chart state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Hover-independent chart state key.
+    #[must_use]
+    pub fn without_hover(&self) -> Self {
+        let mut copy: Self = self.clone();
+        let _: &mut Self = copy.set_hover_pos(None);
+        copy
+    }
+
     /// Returns the optional popped-out pie slice index.
     ///
     /// # Arguments

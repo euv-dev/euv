@@ -1771,11 +1771,19 @@ fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_w
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let cats: Vec<String> = (1..=18usize).map(|i: usize| format!("Cat{i}")).collect();
     let vals: Vec<f32> = (1..=18usize).map(|i: usize| (i as f32) * 14.0).collect();
+    let slider_probe_opt: EuvChartOption = EuvChartOption::new()
+        .data_zoom(EuvChartDataZoom::slider().range(10.0, 80.0))
+        .x_axis(EuvChartAxis::category(cats.clone()))
+        .y_axis(EuvChartAxis::value())
+        .add_series(EuvChartSeries::new(
+            "SeriesAlpha",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vals.clone())),
+        ));
+    assert!(compute_chart_min_content_size(&slider_probe_opt).get_width() <= 260.0);
     let opt: EuvChartOption = EuvChartOption::new()
         .title(EuvChartTitle::new("Dense Categories"))
         .toolbox(EuvChartToolbox::full())
         .data_zoom(EuvChartDataZoom::inside())
-        .data_zoom(EuvChartDataZoom::slider().range(10.0, 80.0))
         .x_axis(EuvChartAxis::category(cats))
         .y_axis(EuvChartAxis::value())
         .add_series(EuvChartSeries::new(
@@ -2649,4 +2657,142 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
         "fullscreen portal must dismiss immediately on the very first frame after exit"
     );
     reset_fullscreen_state();
+}
+
+#[test]
+fn stacked_bar_seams_background_radius_single_scroll_and_hover_split_cache() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let cats: Vec<String> = vec!["Jan".to_string(), "Feb".to_string(), "Mar".to_string()];
+    let c_rev: Color = Color::hex(0x2563EB);
+    let c_prof: Color = Color::hex(0x16A34A);
+    let opt: EuvChartOption = EuvChartOption::new()
+        .title(EuvChartTitle::new("Stacked Seam Check"))
+        .toolbox(EuvChartToolbox::full())
+        .x_axis(EuvChartAxis::category(cats))
+        .y_axis(EuvChartAxis::value())
+        .add_series(
+            EuvChartSeries::new(
+                "Revenue",
+                EuvChartSeriesData::Bar(
+                    EuvChartBarSeries::from_values(vec![120.0, 150.0, 180.0])
+                        .stack("total")
+                        .show_background(true)
+                        .bar_radius(6.0),
+                ),
+            )
+            .color(c_rev),
+        )
+        .add_series(
+            EuvChartSeries::new(
+                "Profit",
+                EuvChartSeriesData::Bar(
+                    EuvChartBarSeries::from_values(vec![40.0, 55.0, 70.0])
+                        .stack("total")
+                        .show_background(true)
+                        .bar_radius(6.0),
+                ),
+            )
+            .color(c_prof),
+        );
+    let mut dl: DisplayList = DisplayList::default();
+    let st: EuvChartState = EuvChartState::from_option(&opt);
+    let res: EuvChartRenderResult = render_echart_to_display_list(
+        &opt,
+        &st,
+        Rect::new(0.0, 0.0, 480.0, 300.0),
+        tokens,
+        &mut dl,
+    );
+    let mut rev_rects: Vec<(Rect, CornerRadius)> = Vec::new();
+    let mut prof_rects: Vec<(Rect, CornerRadius)> = Vec::new();
+    let mut bg_rects: Vec<(Rect, CornerRadius)> = Vec::new();
+    let plot: Rect = res.get_plot_rect();
+    for cmd in dl.get_commands().iter() {
+        if let DrawCommand::FillRoundedRect {
+            rect,
+            color,
+            radius,
+            ..
+        } = cmd
+            && rect.get_height() > 14.0
+            && rect.get_width() > 6.0
+            && rect.get_width() < plot.get_width() * 0.5
+        {
+            if *color == c_rev {
+                rev_rects.push((*rect, *radius));
+            } else if *color == c_prof {
+                prof_rects.push((*rect, *radius));
+            } else if (rect.get_height() - plot.get_height().round()).abs() <= 2.0 {
+                bg_rects.push((*rect, *radius));
+            }
+        }
+    }
+    assert_eq!(rev_rects.len(), 3);
+    assert_eq!(prof_rects.len(), 3);
+    assert_eq!(bg_rects.len(), 3);
+    for idx in 0..3usize {
+        let (r_box, r_rad): (Rect, CornerRadius) = rev_rects[idx];
+        let (p_box, p_rad): (Rect, CornerRadius) = prof_rects[idx];
+        let (_, bg_rad): (Rect, CornerRadius) = bg_rects[idx];
+        assert_eq!(r_rad.max_radius(), 0.0);
+        assert!(p_rad.get_top_left() > 0.5 && p_rad.get_top_right() > 0.5);
+        assert_eq!(p_rad.get_bottom_left(), 0.0);
+        assert_eq!(p_rad.get_bottom_right(), 0.0);
+        assert!((r_box.get_y() - p_box.bottom()).abs() < 0.01);
+        assert!(bg_rad.get_top_left() > 0.5 && bg_rad.get_top_right() > 0.5);
+        assert_eq!(bg_rad.get_bottom_left(), 0.0);
+        assert_eq!(bg_rad.get_bottom_right(), 0.0);
+    }
+    let chart_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chart_slot_c: Rc<Cell<NodeId>> = Rc::clone(&chart_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 360).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let ch: NodeId = EuvEChart::new(opt, tokens)
+            .style(style! {
+                width: Length::Px(440.0)
+                height: Length::Px(280.0)
+            })
+            .mount();
+        chart_slot_c.set(ch);
+        ch
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let first_anchor: Point = res.get_hits()[0].get_anchor();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(first_anchor.get_x(), first_anchor.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let dv_pt: Point = find_chart_a11y_center(&app, "Data View").expect("Data View button");
+    click_chart_point(&mut app, dv_pt);
+    let visible_scrolls: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut cnt: usize = 0;
+            let mut stack: Vec<NodeId> = vec![chart_slot.get()];
+            while let Some(id) = stack.pop() {
+                if let Some(n) = tree.get_node(id) {
+                    if n.style_ref().get_layout().get_display() == Display::None {
+                        continue;
+                    }
+                    if matches!(n.get_kind(), NodeKind::ScrollView) {
+                        cnt += 1;
+                    }
+                    for ch in tree.children_iter(id) {
+                        stack.push(ch);
+                    }
+                }
+            }
+            cnt
+        },
+        0,
+    );
+    assert_eq!(visible_scrolls, 1);
 }

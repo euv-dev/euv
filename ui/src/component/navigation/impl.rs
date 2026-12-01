@@ -865,7 +865,9 @@ impl EuvBottomNav {
                                         FontWeight::Medium
                                     })
                                     .set_color(fg);
-                                tree.mark_dirty(label_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                                let mut dirty_lbl: u16 = DIRTY_LAYOUT | DIRTY_TEXT;
+                                dirty_lbl |= DIRTY_PAINT;
+                                tree.mark_dirty(label_node, dirty_lbl);
                             }
                             tree.mark_dirty(icon_canvas, DIRTY_PAINT);
                         }

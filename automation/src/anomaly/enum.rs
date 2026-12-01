@@ -22,6 +22,8 @@ pub enum UiAnomalyRule {
     ReactiveRenderCoherency,
     /// Rendered text draw command is occluded by a later opaque fill primitive in the same display-list layer and region.
     DisplayListZOrder,
+    /// Bounded widget or scroll subtree exposes two competing scroll regions simultaneously on the same axis or view.
+    DualScrollRegion,
 }
 
 /// Severity classification assigned to each `UiAnomalyFinding`.

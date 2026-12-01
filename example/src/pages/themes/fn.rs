@@ -63,9 +63,9 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
             .column()
             .width(Length::Percent(100.0))
             .height(Length::Px(THEMES_SWATCH_HEIGHT))
-            .padding(Edges::all(SPACE_MD))
+            .padding(Edges::symmetric(0.0, SPACE_MD))
             .gap(SPACE_XS)
-            .justify(JustifyContent::End)
+            .justify(JustifyContent::Center)
             .overflow(Overflow::Hidden)
             .background(bg)
             .border(
@@ -77,20 +77,24 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
     let name_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
-        Style::default()
+        let mut st: Style = Style::default()
             .width(Length::Percent(100.0))
             .font_size(live.get_geometry().get_font_body())
             .font_weight(FontWeight::SemiBold)
-            .color(fg)
+            .color(fg);
+        st.get_mut_text().set_line_height(1.25);
+        st
     };
     let hex_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
-        Style::default()
+        let mut st: Style = Style::default()
             .width(Length::Percent(100.0))
             .font_size(live.get_geometry().get_font_body() - 1.5)
             .font_family(FontFamily::Monospace)
-            .color(fg)
+            .color(fg);
+        st.get_mut_text().set_line_height(1.25);
+        st
     };
     let hex_text = move || -> String {
         let live: ThemeTokens = use_live_tokens(tokens);

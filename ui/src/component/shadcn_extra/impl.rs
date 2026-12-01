@@ -562,7 +562,9 @@ impl EuvToggleGroup {
                                         FontWeight::Medium
                                     })
                                     .set_color(fg);
-                                tree.mark_dirty(*lbl_id, DIRTY_PAINT);
+                                let mut dirty_lbl: u16 = DIRTY_LAYOUT | DIRTY_TEXT;
+                                dirty_lbl |= DIRTY_PAINT;
+                                tree.mark_dirty(*lbl_id, dirty_lbl);
                             }
                         }
                     },
@@ -1210,6 +1212,7 @@ impl EuvCalendar {
                     text {
                         node_ref: lbl_id
                         style: {
+                            width: Length::Percent(100.0)
                             font_size: 12.0
                             font_weight: if is_sel {
                                 FontWeight::SemiBold
@@ -1218,6 +1221,7 @@ impl EuvCalendar {
                             }
                             color: fg
                             text_align: TextAlign::Center
+                            text_overflow: TextOverflow::Clip
                         }
                         { day.to_string() }
                     }
@@ -1319,7 +1323,9 @@ impl EuvCalendar {
                                         FontWeight::Medium
                                     })
                                     .set_color(fg);
-                                tree.mark_dirty(*lbl_id, DIRTY_PAINT);
+                                let mut dirty_lbl: u16 = DIRTY_LAYOUT | DIRTY_TEXT;
+                                dirty_lbl |= DIRTY_PAINT;
+                                tree.mark_dirty(*lbl_id, dirty_lbl);
                             }
                         }
                     },
