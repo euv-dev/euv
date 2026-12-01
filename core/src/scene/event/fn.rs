@@ -171,8 +171,7 @@ pub(crate) fn find_scroll_chain_target(
         cursor = node.parent_id();
     }
     if let Some(container_id) = first_scroll_box.or(start) {
-        let allow_descendant_fallback: bool = start == Some(container_id)
-            || tree.child_count(container_id) <= 1
+        let allow_descendant_fallback: bool = tree.child_count(container_id) <= 1
             || tree.get_node(container_id).is_some_and(|n: &SceneNode| {
                 matches!(
                     n.style_ref().get_layout().get_flex_direction(),

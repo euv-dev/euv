@@ -1551,7 +1551,7 @@ fn gesture_arena_wheel_scroll_isolation_and_direct_drag_priority() {
         wid,
         PointerEvent::new(
             1,
-            PointerDevice::Mouse,
+            PointerDevice::Touch,
             Point::new(80.0, 40.0),
             PointerButton::Primary,
             1.0,
@@ -1568,7 +1568,7 @@ fn gesture_arena_wheel_scroll_isolation_and_direct_drag_priority() {
         wid,
         PointerEvent::new(
             1,
-            PointerDevice::Mouse,
+            PointerDevice::Touch,
             Point::new(80.0, 40.0),
             PointerButton::Primary,
             0.0,

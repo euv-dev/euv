@@ -362,7 +362,7 @@ impl EuvButton {
             } else {
                 None
             })
-            .set_focus_ring(Some(Border::new(g.get_ring_width(), p.get_ring())));
+            .set_focus_ring(None);
         fg
     }
 

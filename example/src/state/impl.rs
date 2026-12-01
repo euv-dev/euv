@@ -3296,6 +3296,374 @@ impl ShowcaseState {
                     other => Err(format!("Unknown game control command: {other}")),
                 }
             })
+            .on_set_config({
+                let st: ShowcaseState = self.clone();
+                move |key: &str, value: &Value| {
+                    let as_bool = |v: &Value| -> Result<bool, String> {
+                        v.as_bool()
+                            .ok_or_else(|| format!("Config key '{key}' expects a boolean value"))
+                    };
+                    let as_usize = |v: &Value| -> Result<usize, String> {
+                        v.as_u64()
+                            .map(|n: u64| n as usize)
+                            .ok_or_else(|| format!("Config key '{key}' expects an unsigned integer"))
+                    };
+                    let as_f32 = |v: &Value| -> Result<f32, String> {
+                        v.as_f64()
+                            .map(|n: f64| n as f32)
+                            .ok_or_else(|| format!("Config key '{key}' expects a numeric value"))
+                    };
+                    match key {
+                        "route" => {
+                            let target: &str = value.as_str().ok_or_else(|| {
+                                "Config key 'route' expects a string path".to_string()
+                            })?;
+                            let _: bool = st.get_route().set_if_changed(target.to_string());
+                            Ok(Value::String(target.to_string()))
+                        }
+                        "theme.scheme" => {
+                            let s_name: &str = value.as_str().ok_or_else(|| {
+                                "Config key 'theme.scheme' expects a string".to_string()
+                            })?;
+                            let matched: Option<DesignScheme> = DesignScheme::all()
+                                .into_iter()
+                                .find(|ds: &DesignScheme| ds.as_str().eq_ignore_ascii_case(s_name));
+                            match matched {
+                                Some(ds) => {
+                                    st.get_theme().select_scheme(ds);
+                                    Ok(Value::String(ds.as_str().to_string()))
+                                }
+                                None => Err(format!("Unknown design scheme: {s_name}")),
+                            }
+                        }
+                        "theme.mode" => {
+                            let m_name: &str = value.as_str().ok_or_else(|| {
+                                "Config key 'theme.mode' expects 'Light' or 'Dark'".to_string()
+                            })?;
+                            let next_mode: ThemeMode = if m_name.eq_ignore_ascii_case("Dark") {
+                                ThemeMode::Dark
+                            } else if m_name.eq_ignore_ascii_case("Light") {
+                                ThemeMode::Light
+                            } else {
+                                return Err(format!("Unknown theme mode: {m_name}"));
+                            };
+                            let _: bool = st.get_theme().get_mode().set_if_changed(next_mode);
+                            Ok(Value::String(
+                                if next_mode == ThemeMode::Dark {
+                                    "Dark"
+                                } else {
+                                    "Light"
+                                }
+                                .to_string(),
+                            ))
+                        }
+                        "shell.auto_hide_chrome" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_auto_hide_chrome().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "shell.show_fps_hud" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_show_fps_hud().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "shell.swipe_routing" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_swipe_routing().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "shell.reduced_motion" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_reduced_motion().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "shell.cmd_palette_open" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_cmd_palette_open().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "render.adaptive_auto_switch" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_adaptive_auto_switch().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "render.mode_index" => {
+                            let idx: usize = if let Some(s) = value.as_str() {
+                                if s.eq_ignore_ascii_case("Software") {
+                                    1
+                                } else if s.eq_ignore_ascii_case("Hardware") {
+                                    2
+                                } else if s.eq_ignore_ascii_case("Hybrid") {
+                                    3
+                                } else {
+                                    0
+                                }
+                            } else {
+                                as_usize(value)?.min(3)
+                            };
+                            let _: bool = st.get_render_mode_index().set_if_changed(idx);
+                            Ok(Value::from(idx as u64))
+                        }
+                        "window.fullscreen" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_fullscreen().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "window.demo_fps_cap_index" => {
+                            let idx: usize = as_usize(value)?.min(6);
+                            let _: bool = st.get_demo_fps_cap_index().set_if_changed(idx);
+                            Ok(Value::from(idx as u64))
+                        }
+                        "markdown.selectable" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_markdown_selectable().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "markdown.lang_tab" => {
+                            let idx: usize = as_usize(value)?.min(3);
+                            let _: bool = st.get_markdown_lang_tab().set_if_changed(idx);
+                            Ok(Value::from(idx as u64))
+                        }
+                        "charts.category_idx" => {
+                            let idx: usize = as_usize(value)?.min(5);
+                            let _: bool = st.get_charts_category_idx().set_if_changed(idx);
+                            Ok(Value::from(idx as u64))
+                        }
+                        "lab.rtl" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_lab_rtl_mode().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "lab.block_scroll_chain" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_lab_block_scroll_chain().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "lab.stop_click_bubble" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_lab_stop_click_bubble().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "overlays.modal_open" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_modal_open().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "overlays.drawer_open" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_drawer_open().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "overlays.sheet_open" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_sheet_open().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "overlays.popover_open" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_popover_open().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "overlays.toast_visible" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_toast_visible().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "overlays.loading_active" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_loading_active().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "water.fill_pct" => {
+                            let pct: f32 = as_f32(value)?.clamp(25.0, 80.0);
+                            let _: bool = st.get_water_fill_pct().set_if_changed(pct);
+                            Ok(Value::from(pct))
+                        }
+                        "water.viscosity_idx" => {
+                            let idx: usize = as_usize(value)?.min(2);
+                            let _: bool = st.get_water_viscosity_idx().set_if_changed(idx);
+                            Ok(Value::from(idx as u64))
+                        }
+                        "water.buoyant_enabled" => {
+                            let b: bool = as_bool(value)?;
+                            let _: bool = st.get_water_buoyant_enabled().set_if_changed(b);
+                            Ok(Value::Bool(b))
+                        }
+                        "engine3d.preset_idx" => {
+                            let idx: usize = as_usize(value)?.min(4);
+                            let _: bool = st.get_engine3d_preset_idx().set_if_changed(idx);
+                            Ok(Value::from(idx as u64))
+                        }
+                        "engine3d.rt_idx" => {
+                            let idx: usize = as_usize(value)?.min(3);
+                            let _: bool = st.get_engine3d_rt_idx().set_if_changed(idx);
+                            Ok(Value::from(idx as u64))
+                        }
+                        "engine3d.res_scale" => {
+                            let scale: f32 = as_f32(value)?.clamp(40.0, 125.0);
+                            let _: bool = st.get_engine3d_res_scale().set_if_changed(scale);
+                            Ok(Value::from(scale))
+                        }
+                        "engine3d.time_of_day" => {
+                            let tod: f32 = as_f32(value)?.clamp(6.0, 23.0);
+                            let _: bool = st.get_engine3d_time_of_day().set_if_changed(tod);
+                            Ok(Value::from(tod))
+                        }
+                        "engine3d.camera_mode" => {
+                            let mode: u8 = (as_usize(value)? as u8).min(3);
+                            let _: bool = st.get_engine3d_camera_mode().set_if_changed(mode);
+                            Ok(Value::from(mode))
+                        }
+                        "reset_defaults" => {
+                            let b: bool = as_bool(value)?;
+                            if b {
+                                st.reset_preferences_to_defaults();
+                            }
+                            Ok(Value::Bool(b))
+                        }
+                        other => Err(format!("Unknown showcase config key: {other}")),
+                    }
+                }
+            })
+            .on_get_config({
+                let st: ShowcaseState = self.clone();
+                move |_keys: &[String]| {
+                    let mode_str: &str = if st.get_theme().get_mode().get_untracked()
+                        == ThemeMode::Dark
+                    {
+                        "Dark"
+                    } else {
+                        "Light"
+                    };
+                    let mut parts: Vec<String> = vec![
+                        format!("\"route\":{:?}", st.get_route().get_untracked()),
+                        format!(
+                            "\"theme.scheme\":{:?}",
+                            st.get_theme().get_scheme().get_untracked().as_str()
+                        ),
+                        format!("\"theme.mode\":{:?}", mode_str),
+                        format!(
+                            "\"shell.auto_hide_chrome\":{}",
+                            st.get_auto_hide_chrome().get_untracked()
+                        ),
+                        format!(
+                            "\"shell.show_fps_hud\":{}",
+                            st.get_show_fps_hud().get_untracked()
+                        ),
+                        format!(
+                            "\"shell.swipe_routing\":{}",
+                            st.get_swipe_routing().get_untracked()
+                        ),
+                        format!(
+                            "\"shell.reduced_motion\":{}",
+                            st.get_reduced_motion().get_untracked()
+                        ),
+                        format!(
+                            "\"shell.cmd_palette_open\":{}",
+                            st.get_cmd_palette_open().get_untracked()
+                        ),
+                        format!(
+                            "\"render.adaptive_auto_switch\":{}",
+                            st.get_adaptive_auto_switch().get_untracked()
+                        ),
+                    ];
+                    if let Some(rw) = st.get_render_window_signals().get() {
+                        parts.push(format!(
+                            "\"render.mode_index\":{}",
+                            rw.get_render_mode_index().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"window.fullscreen\":{}",
+                            rw.get_fullscreen().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"window.demo_fps_cap_index\":{}",
+                            rw.get_demo_fps_cap_index().get_untracked()
+                        ));
+                    }
+                    if let Some(md) = st.get_markdown_signals().get() {
+                        parts.push(format!(
+                            "\"markdown.selectable\":{}",
+                            md.get_markdown_selectable().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"markdown.lang_tab\":{}",
+                            md.get_markdown_lang_tab().get_untracked()
+                        ));
+                    }
+                    if let Some(ch) = st.get_charts_signals().get() {
+                        parts.push(format!(
+                            "\"charts.category_idx\":{}",
+                            ch.get_charts_category_idx().get_untracked()
+                        ));
+                    }
+                    if let Some(lab) = st.get_lab_signals().get() {
+                        parts.push(format!(
+                            "\"lab.rtl\":{}",
+                            lab.get_lab_rtl_mode().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"lab.block_scroll_chain\":{}",
+                            lab.get_lab_block_scroll_chain().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"lab.stop_click_bubble\":{}",
+                            lab.get_lab_stop_click_bubble().get_untracked()
+                        ));
+                    }
+                    if let Some(ov) = st.get_overlays_signals().get() {
+                        parts.push(format!(
+                            "\"overlays.modal_open\":{}",
+                            ov.get_modal_open().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"overlays.drawer_open\":{}",
+                            ov.get_drawer_open().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"overlays.sheet_open\":{}",
+                            ov.get_sheet_open().get_untracked()
+                        ));
+                    }
+                    if let Some(w) = st.get_water_signals().get() {
+                        parts.push(format!(
+                            "\"water.fill_pct\":{:.1}",
+                            w.get_fill_pct().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"water.viscosity_idx\":{}",
+                            w.get_viscosity_idx().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"water.buoyant_enabled\":{}",
+                            w.get_buoyant_enabled().get_untracked()
+                        ));
+                    }
+                    if let Some(e3d) = st.get_engine3d_signals().get() {
+                        parts.push(format!(
+                            "\"engine3d.preset_idx\":{}",
+                            e3d.get_engine3d_preset_idx().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"engine3d.rt_idx\":{}",
+                            e3d.get_engine3d_rt_idx().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"engine3d.res_scale\":{:.1}",
+                            e3d.get_engine3d_res_scale().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"engine3d.time_of_day\":{:.2}",
+                            e3d.get_engine3d_time_of_day().get_untracked()
+                        ));
+                        parts.push(format!(
+                            "\"engine3d.camera_mode\":{}",
+                            e3d.get_engine3d_camera_mode().get_untracked()
+                        ));
+                    }
+                    AiSchemaProtocol::parse_json_value(&format!("{{{}}}", parts.join(",")))
+                }
+            })
     }
 
     /// Returns the categorized sidebar navigation items grouped in Linear/Vercel/shadcn hierarchy.

@@ -2570,7 +2570,7 @@ fn rasterize_freetype_entry_into(
         let descent: i32 = (((-size_rec.metrics.descender) + 63) >> 6)
             .max(((size_px as f32) * 0.24).ceil() as isize) as i32;
         let out_h: u32 = ((ascent + descent).max(8) as u32) + 2;
-        let adv_px: i32 = (((slot.advance.x + 63) >> 6) as i32).max(2);
+        let adv_px: i32 = (((slot.advance.x + 32) >> 6) as i32).max(1);
         let bmp_w: i32 = slot.bitmap.width as i32;
         let bmp_h: i32 = slot.bitmap.rows as i32;
         let dst_x0: i32 = slot.bitmap_left.max(0) + 1;

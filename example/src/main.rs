@@ -9,7 +9,9 @@ use std::{
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol, DEV_AI_INSPECTOR_ADDR, DevAutomationBridge};
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA};
+use euv_example::{
+    ENV_AI_INSPECTOR_ADDR, FLAG_AI_QUERY, FLAG_AI_SCHEMA, FLAG_AI_URI, dispatch_automation_uri,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use euv_example::{FLAG_CAPTURE_DIR, capture_showcase_screenshots};
 use {
@@ -64,6 +66,18 @@ fn main() {
         }
         return;
     }
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    if let Some(pos) = args.iter().position(|arg: &String| arg == FLAG_AI_URI)
+        && let Some(uri) = args.get(pos + 1)
+    {
+        if let Ok((mut app, state)) = create_showcase_app(true, RenderMode::Software) {
+            drop(app.step_frame());
+            if let Some(out) = dispatch_automation_uri(&mut app, &state, uri) {
+                println!("{out}");
+            }
+        }
+        return;
+    }
     let headless: bool = args.iter().any(|arg: &String| arg == FLAG_HEADLESS);
     let interactive: bool = args.iter().any(|arg: &String| arg == FLAG_INTERACTIVE);
     let mode: RenderMode = if args.iter().any(|arg: &String| arg == FLAG_SOFTWARE) {
@@ -89,9 +103,13 @@ fn main() {
             Ok((mut app, state)) => {
                 if interactive {
                     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-                    let mut dev_bridge: DevAutomationBridge =
-                        DevAutomationBridge::start(DEV_AI_INSPECTOR_ADDR)
-                            .with_hooks(state.build_ai_hooks());
+                    let mut dev_bridge: DevAutomationBridge = {
+                        let bind_addr: String = env::var(ENV_AI_INSPECTOR_ADDR)
+                            .ok()
+                            .filter(|s: &String| !s.trim().is_empty())
+                            .unwrap_or_else(|| DEV_AI_INSPECTOR_ADDR.to_string());
+                        DevAutomationBridge::start(&bind_addr).with_hooks(state.build_ai_hooks())
+                    };
                     let mut last_stats: FrameStats = FrameStats::default();
                     let mut prev_tick: Instant = Instant::now();
                     let mut next_deadline: Instant = prev_tick;

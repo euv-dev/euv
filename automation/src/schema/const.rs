@@ -56,6 +56,9 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     "POST /query",
     "POST /ai/query",
     "POST /ai/action",
+    "GET /ai/config",
+    "POST /ai/config",
+    "POST /ai/batch",
     "POST /ai/script",
     "POST /ai/e2e"
   ],
@@ -64,6 +67,7 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     { "op": "Snapshot", "include_layout_tree": true },
     { "op": "SnapshotV2", "include_layout_tree": true, "include_rgba_hash": false },
     { "op": "AccessibilityTree" },
+    { "op": "GetConfig", "keys": [] },
     { "op": "QueryNodes", "selector": { "type": "ByText", "value": "Overview" } },
     { "op": "QueryNodesProjected", "selector": { "type": "ByComponentKey", "value": "OrderRow" }, "fields": ["test_id", "row_key", "screen_bounds"], "offset": 0, "limit": 20 },
     { "op": "QuerySubtree", "root_selector": { "type": "ByTestId", "value": "orders.list" }, "max_depth": 3, "fields": [] },
@@ -71,6 +75,7 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     { "op": "CheckActionable", "selector": { "type": "ByTestId", "value": "orders.editor.save" } },
     { "op": "HitTest", "x": 100.0, "y": 108.0 },
     { "op": "ExecuteAction", "action": { "kind": "Click", "selector": { "type": "ByText", "value": "Forms" } } },
+    { "op": "ExecuteBatch", "actions": [{ "kind": "ApplyConfig", "entries": { "route": "/markdown", "theme.mode": "Dark" } }], "step_after_each": false, "include_snapshot": false },
     { "op": "RunTestScript", "script": { "name": "smoke", "steps": [] } }
   ],
   "selectors": [
@@ -109,6 +114,8 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     "SetFpsLimit",
     "Navigate",
     "SetTheme",
+    "SetConfig",
+    "ApplyConfig",
     "GameControl"
   ],
   "snapshotFields": [
@@ -292,3 +299,12 @@ pub(crate) const ERR_INVALID_REQUEST_JSON: &str = "Invalid AI schema request JSO
 pub(crate) const ERR_NO_NAVIGATE_HOOK: &str = "Navigate hook is not registered on this runtime";
 pub(crate) const ERR_NO_THEME_HOOK: &str = "Theme hook is not registered on this runtime";
 pub(crate) const ERR_NO_GAME_HOOK: &str = "GameControl hook is not registered on this runtime";
+pub(crate) const ERR_NO_CONFIG_HOOK: &str = "Config hook is not registered on this runtime";
+pub(crate) const CONFIG_KEY_FPS_LIMIT: &str = "fps_limit";
+pub(crate) const CONFIG_KEY_VIEWPORT: &str = "viewport";
+pub(crate) const CONFIG_KEY_ROUTE: &str = "route";
+pub(crate) const CONFIG_KEY_THEME_SCHEME: &str = "theme.scheme";
+pub(crate) const CONFIG_KEY_THEME_MODE: &str = "theme.mode";
+pub(crate) const CONFIG_KEY_RENDER_MODE: &str = "render.active_mode";
+pub(crate) const CONFIG_KEY_RENDER_BACKEND: &str = "render.active_backend";
+pub(crate) const CONFIG_KEY_PLATFORM: &str = "runtime.platform";

@@ -409,14 +409,17 @@ pub fn render_echart_in_viewport(
             hit_test_chart(result.get_hits(), hover, tip.get_trigger());
         if !matched.is_empty() {
             if cartesian_rendered {
-                render_axis_pointer(
-                    dl,
-                    plot_rect,
-                    hover,
-                    &matched,
-                    tip.get_axis_pointer(),
-                    tokens,
-                );
+                let ptr_clip: Rect = plot_rect.intersect(vis).unwrap_or(vis);
+                if ptr_clip.get_width() > 0.5 && ptr_clip.get_height() > 0.5 {
+                    render_axis_pointer(
+                        dl,
+                        ptr_clip,
+                        hover,
+                        &matched,
+                        tip.get_axis_pointer(),
+                        tokens,
+                    );
+                }
             }
             render_tooltip_card(dl, vis, hover, &matched, tokens);
             result.set_active_tooltip_hits(matched);
@@ -1603,6 +1606,7 @@ fn render_cartesian_subplots(
         y_scales.push(scale);
     }
     let mut plot_rects: Vec<Rect> = Vec::with_capacity(grid_count);
+    let mut visible_plot_clips: Vec<Rect> = Vec::with_capacity(grid_count);
     let mut subplot_bundles: Vec<DeferredSubplotAxes> = Vec::with_capacity(grid_count);
     let band_h: f32 = area.get_height() / (grid_count as f32);
     let has_right_y: bool = y_axes.len() > 1
@@ -1654,6 +1658,8 @@ fn render_cartesian_subplots(
             .filter(|(_, a): &(usize, &EuvChartAxis)| a.get_grid_index() == g_i)
             .map(|(i, _): (usize, &EuvChartAxis)| y_scales[i].clone())
             .collect();
+        let vis_clip: Rect = compute_visible_plot_clip(pr, input.visible_viewport, &g_y_axes);
+        visible_plot_clips.push(vis_clip);
         let bundle: CartesianAxesBundle<'_> = CartesianAxesBundle {
             x_axes: &g_x_axes,
             x_scales: &g_x_scales,
@@ -1661,7 +1667,9 @@ fn render_cartesian_subplots(
             y_scales: &g_y_scales,
             show_border: g.get_show_border(),
         };
+        dl.push(DrawCommand::PushClip(vis_clip));
         render_cartesian_grid_backdrop(dl, pr, &bundle, frame.tokens);
+        dl.push(DrawCommand::PopClip);
         subplot_bundles.push(DeferredSubplotAxes {
             plot_rect: pr,
             x_axes: g_x_axes,
@@ -1708,14 +1716,17 @@ fn render_cartesian_subplots(
             .map(EuvChartAxis::get_grid_index)
             .unwrap_or(0)
             .min(plot_rects.len().saturating_sub(1));
+        let vis_clip: Rect = visible_plot_clips[g_idx];
         let ctx: CartesianRenderCtx<'_> = CartesianRenderCtx {
             plot_rect: plot_rects[g_idx],
+            visible_clip: vis_clip,
             x_scale: &x_scales[x_idx],
             y_scale: &y_scales[y_idx],
             zoom,
             frame,
             annotation_overlay: &annotation_overlay,
         };
+        dl.push(DrawCommand::PushClip(vis_clip));
         match s.get_data() {
             EuvChartSeriesData::Bar(b)
                 if b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
@@ -1765,7 +1776,10 @@ fn render_cartesian_subplots(
             }
             _ => {}
         }
+        dl.push(DrawCommand::PopClip);
     }
+    let mut overlay_dl: DisplayList = annotation_overlay.into_inner();
+    dl.get_mut_commands().append(overlay_dl.get_mut_commands());
     for sub in subplot_bundles.iter() {
         let bundle: CartesianAxesBundle<'_> = CartesianAxesBundle {
             x_axes: sub.x_axes.as_slice(),
@@ -1783,8 +1797,6 @@ fn render_cartesian_subplots(
             input.backing_bg,
         );
     }
-    let mut overlay_dl: DisplayList = annotation_overlay.into_inner();
-    dl.get_mut_commands().append(overlay_dl.get_mut_commands());
     result.set_x_scales(x_scales);
     result.set_y_scales(y_scales);
     plot_rects.first().copied().unwrap_or(area)

@@ -27,7 +27,7 @@ pub use {
 use std::time::Instant;
 use std::{
     cell::{BorrowMutError, RefCell, RefMut},
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt::{self, Formatter},
     rc::Rc,
     str::from_utf8,
@@ -51,8 +51,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(any(test, all(debug_assertions, not(target_arch = "wasm32"))))]
+use serde_json::from_value;
 #[cfg(test)]
-use serde_json::{from_value, json};
+use serde_json::json;
 use {
     euv::*,
     lombok_macros::{CustomDebug, Data, New},

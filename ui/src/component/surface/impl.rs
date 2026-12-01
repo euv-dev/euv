@@ -796,7 +796,6 @@ impl EuvToggle {
                     background: init_surface.get_bg()
                     border: (g.get_border_width().max(0.0), init_surface.get_border())
                     radius: g.get_radius_sm()
-                    focus_ring: Border::new(g.get_ring_width(), p.get_ring())
                     overflow: Overflow::Hidden
                     cursor: CursorIcon::Pointer
                 }
@@ -856,10 +855,7 @@ impl EuvToggle {
                                     live_g.get_border_width().max(0.0),
                                     surface.get_border(),
                                 ))
-                                .set_focus_ring(Some(Border::new(
-                                    live_g.get_ring_width(),
-                                    live_p.get_ring(),
-                                )));
+                                .set_focus_ring(None);
                             let mut hover_paint: PaintStyle = *paint;
                             let _: &mut PaintStyle = hover_paint
                                 .set_background(Some(hover_surface.get_bg()))

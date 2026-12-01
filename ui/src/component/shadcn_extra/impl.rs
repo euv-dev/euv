@@ -693,7 +693,6 @@ impl EuvInputOtp {
                     .set_background(Some(p.get_card()))
                     .set_border(Border::new(g.get_border_width(), p.get_border()))
                     .set_radius(CornerRadius::all(g.get_radius_md()))
-                    .set_focus_ring(Some(Border::new(g.get_ring_width(), p.get_ring())))
                     .set_cursor(CursorIcon::Pointer);
                 view! {
                     row {

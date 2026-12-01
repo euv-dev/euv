@@ -2652,7 +2652,8 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                         while let Some(cur) = stack.pop() {
                             if let Some(tn) = tree.get_node(cur) {
                                 if matches!(tn.get_kind(), NodeKind::Text(_))
-                                    && tn.style_ref().get_text().get_font_size() >= 14.5
+                                    && tn.style_ref().get_text().get_font_size() >= 13.5
+                                    && tn.style_ref().get_text().get_weight().is_bold()
                                 {
                                     title_fg = tn.style_ref().get_text().get_color();
                                 }
@@ -3488,4 +3489,104 @@ fn showcase_topbar_palette_dropdown_and_settings_scheme_dropdown_pass_auditor() 
         state.get_theme().get_scheme().get_untracked(),
         DesignScheme::AntDesign
     );
+}
+
+/// Verifies the zero-overhead unified automation control protocol (`GetConfig`, `ApplyConfig`, single-frame `ExecuteBatch`, and `euv://automation/...` URI dispatch) across every supported platform target.
+#[test]
+fn test_all_platforms_unified_automation_control_protocol() {
+    let platforms: [PlatformKind; 12] = [
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+        PlatformKind::Ios,
+        PlatformKind::IpadOs,
+        PlatformKind::Android,
+        PlatformKind::HarmonyOs,
+        PlatformKind::Web,
+        PlatformKind::MiniApp,
+        PlatformKind::QuickApp,
+        PlatformKind::Terminal,
+        PlatformKind::Headless,
+    ];
+    for platform in platforms.into_iter() {
+        reset_reactive_runtime();
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_for_platform(platform, RenderMode::Software)
+                .expect("showcase app must initialize for platform");
+        let _: FrameStats = app.step_frame().expect("initial frame must render");
+        let hooks: AiAppHooks = state.build_ai_hooks();
+        let init_cfg: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks(
+            &mut app,
+            AiSchemaRequest::GetConfig { keys: Vec::new() },
+            Some(&hooks),
+        );
+        assert!(init_cfg.get_ok(), "GetConfig failed on {platform:?}");
+        assert!(
+            state.get_markdown_signals().get().is_none(),
+            "GetConfig must preserve lazy signal allocation on {platform:?}"
+        );
+        assert!(
+            state.get_charts_signals().get().is_none(),
+            "GetConfig must preserve lazy charts allocation on {platform:?}"
+        );
+        let frame_before: u64 = app.get_renderer().get_last_stats().get_frame_index();
+        let batch_json: &str = r#"{
+            "op": "ExecuteBatch",
+            "step_after_each": false,
+            "include_snapshot": false,
+            "actions": [
+                {
+                    "kind": "ApplyConfig",
+                    "entries": {
+                        "route": "/markdown",
+                        "theme.scheme": "Linear",
+                        "theme.mode": "Dark",
+                        "shell.show_fps_hud": false,
+                        "markdown.selectable": false,
+                        "fps_limit": 60
+                    }
+                }
+            ]
+        }"#;
+        let batch_out: String =
+            AiSchemaProtocol::handle_json_with_hooks(&mut app, batch_json, Some(&hooks));
+        assert!(
+            batch_out.contains(r#""ok":true"#),
+            "ExecuteBatch failed on {platform:?}: {batch_out}"
+        );
+        assert_eq!(
+            app.get_renderer().get_last_stats().get_frame_index(),
+            frame_before + 1,
+            "Atomic ApplyConfig batch must step exactly 1 frame on {platform:?}"
+        );
+        assert_eq!(state.get_route().get_untracked(), "/markdown");
+        assert_eq!(
+            state.get_theme().get_scheme().get_untracked(),
+            DesignScheme::Linear
+        );
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Dark
+        );
+        assert!(!state.get_show_fps_hud().get_untracked());
+        assert!(!state.get_markdown_selectable().get_untracked());
+        assert_eq!(app.fps_limit(), Some(60));
+        let uri_out: String = dispatch_automation_uri(
+            &mut app,
+            &state,
+            "euv://automation/config?route=%2Fcharts&theme.mode=Light&charts.category_idx=2&fps_limit=120",
+        )
+        .expect("euv://automation URI must execute");
+        assert!(
+            uri_out.contains(r#""ok":true"#),
+            "URI dispatch failed on {platform:?}: {uri_out}"
+        );
+        assert_eq!(state.get_route().get_untracked(), "/charts");
+        assert_eq!(
+            state.get_theme().get_mode().get_untracked(),
+            ThemeMode::Light
+        );
+        assert_eq!(state.get_charts_category_idx().get_untracked(), 2);
+        assert_eq!(app.fps_limit(), Some(120));
+    }
 }

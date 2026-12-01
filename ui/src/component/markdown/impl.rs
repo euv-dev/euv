@@ -1465,7 +1465,7 @@ impl EuvMarkdownHeading {
                     .set_flex_wrap(FlexWrap::Wrap)
                     .set_align_items(AlignItems::Center)
                     .set_row_gap(4.0)
-                    .set_column_gap(4.0);
+                    .set_column_gap(0.0);
                 let wrap_id: NodeId = tree.create_view(wrap_st);
                 let mut kids: Vec<NodeId> = Vec::with_capacity(inlines.len());
                 for seg in inlines.into_iter() {
@@ -1698,7 +1698,7 @@ impl EuvMarkdownInlineCode {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_max_width(Length::Percent(100.0))
-            .set_padding(Edges::symmetric(2.0, 6.0))
+            .set_padding(Edges::symmetric(1.0, 5.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden);
@@ -2779,7 +2779,7 @@ impl EuvMarkdownParagraph {
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden)
             .set_row_gap(if is_badge_row { MD_BADGE_ROW_GAP } else { 4.0 })
-            .set_column_gap(if is_badge_row { MD_BADGE_ROW_GAP } else { 3.0 });
+            .set_column_gap(if is_badge_row { MD_BADGE_ROW_GAP } else { 0.0 });
         let has_hard_break: bool = inlines
             .iter()
             .any(|seg: &EuvMarkdownInline| matches!(seg, EuvMarkdownInline::HardBreak));

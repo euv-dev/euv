@@ -8,3 +8,9 @@ pub type AiThemeHandler = Rc<RefCell<dyn FnMut(Option<&str>, Option<&str>) -> Re
 
 /// Callback dispatching a game engine command with structured JSON parameters.
 pub type AiGameControlHandler = Rc<RefCell<dyn FnMut(&str, &Value) -> Result<Value, String>>>;
+
+/// Callback mutating any host-application runtime configuration key with a JSON value.
+pub type AiConfigHandler = Rc<RefCell<dyn FnMut(&str, &Value) -> Result<Value, String>>>;
+
+/// Callback reading host-application runtime configuration entries for requested keys (empty = all).
+pub type AiConfigReader = Rc<RefCell<dyn FnMut(&[String]) -> Value>>;

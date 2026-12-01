@@ -72,6 +72,61 @@ pub(crate) fn render_cartesian_grid_backdrop(
     }
 }
 
+/// Computes the visible plot clip rectangle intersected with `visible_viewport` and pinned left/right Y-axis margins.
+///
+/// # Arguments
+///
+/// - `Rect` - Full logical subplot rectangle.
+/// - `Rect` - Active visible scroll viewport in canvas coordinates.
+/// - `&[EuvChartAxis]` - Configured Y axes for this subplot.
+///
+/// # Returns
+///
+/// - `Rect` - Clipped visible plot rectangle keeping series points, labels, and annotations strictly inside the visible scroll window.
+#[must_use]
+pub(crate) fn compute_visible_plot_clip(
+    plot: Rect,
+    visible_viewport: Rect,
+    y_axes: &[EuvChartAxis],
+) -> Rect {
+    let x0: f32 = plot.get_x();
+    let x1: f32 = plot.right();
+    let has_left_y: bool = y_axes
+        .iter()
+        .enumerate()
+        .any(|(idx, ax): (usize, &EuvChartAxis)| {
+            ax.position_opt()
+                .map(|pos: EuvChartPosition| pos != EuvChartPosition::Right)
+                .unwrap_or(idx == 0)
+        });
+    let has_right_y: bool = y_axes
+        .iter()
+        .enumerate()
+        .any(|(idx, ax): (usize, &EuvChartAxis)| {
+            ax.position_opt()
+                .map(|pos: EuvChartPosition| pos == EuvChartPosition::Right)
+                .unwrap_or(idx > 0)
+        });
+    let vis_left: f32 = if has_left_y {
+        (visible_viewport.get_x() + 48.0).clamp(x0, x1)
+    } else {
+        visible_viewport.get_x().clamp(x0, x1)
+    };
+    let vis_right: f32 = if has_right_y {
+        (visible_viewport.right() - 46.0).clamp(vis_left, x1)
+    } else {
+        visible_viewport.right().clamp(vis_left, x1)
+    };
+    let vis_top: f32 = visible_viewport.get_y().clamp(plot.get_y(), plot.bottom());
+    let vis_bot: f32 = visible_viewport.bottom().clamp(vis_top, plot.bottom());
+    Rect::new(
+        vis_left,
+        vis_top,
+        (vis_right - vis_left).max(0.0),
+        (vis_bot - vis_top).max(0.0),
+    )
+}
+
 /// Renders foreground Cartesian axis lines, ticks, tick labels, axis names, and surface-backed pinned Y-axis strips strictly AFTER all series geometry.
 ///
 /// # Arguments
@@ -101,6 +156,9 @@ pub(crate) fn render_cartesian_axes_foreground(
     let vis_right_axis_x: f32 = (visible_viewport.right() - 46.0).clamp((x0 + 24.0).min(x1), x1);
     let left_scrolled: bool = vis_left_axis_x > x0 + 0.5;
     let right_scrolled: bool = vis_right_axis_x < x1 - 0.5;
+    let vis_plot_clip: Rect = compute_visible_plot_clip(plot, visible_viewport, bundle.y_axes);
+    let vis_x0: f32 = vis_plot_clip.get_x();
+    let vis_x1: f32 = vis_plot_clip.right();
     for (idx, (x_axis, x_scale)) in bundle.x_axes.iter().zip(bundle.x_scales.iter()).enumerate() {
         let side: EuvChartPosition = x_axis.position_opt().unwrap_or(if idx == 0 {
             EuvChartPosition::Bottom
@@ -112,10 +170,10 @@ pub(crate) fn render_cartesian_axes_foreground(
         } else {
             y1
         };
-        if x_axis.get_show_axis_line() {
+        if x_axis.get_show_axis_line() && vis_x1 > vis_x0 {
             dl.push(DrawCommand::Line {
-                from: Point::new(x0, axis_y),
-                to: Point::new(x1, axis_y),
+                from: Point::new(vis_x0, axis_y),
+                to: Point::new(vis_x1, axis_y),
                 color: axis_col,
                 width: 1.0,
             });
@@ -131,7 +189,7 @@ pub(crate) fn render_cartesian_axes_foreground(
         };
         for (t_i, &tv) in ticks.iter().enumerate() {
             let px: f32 = x_scale.map_x(tv, plot);
-            if px < x0 - 1.0 || px > x1 + 1.0 {
+            if px < vis_x0 - 1.0 || px > vis_x1 + 1.0 {
                 continue;
             }
             if x_axis.get_show_axis_tick() {
@@ -169,7 +227,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 );
             }
         }
-        if !x_axis.get_name().is_empty() {
+        if !x_axis.get_name().is_empty() && vis_x1 > vis_x0 {
             let name_y: f32 = if side == EuvChartPosition::Top {
                 axis_y - 28.0
             } else {
@@ -177,7 +235,7 @@ pub(crate) fn render_cartesian_axes_foreground(
             };
             draw_label(
                 dl,
-                Rect::new(x1 - 56.0, name_y, 56.0, 12.0),
+                Rect::new((vis_x1 - 56.0).max(vis_x0), name_y, 56.0, 12.0),
                 x_axis.get_name().clone(),
                 9.5,
                 FontWeight::SemiBold,
@@ -186,9 +244,9 @@ pub(crate) fn render_cartesian_axes_foreground(
             );
         }
     }
-    if bundle.show_border {
+    if bundle.show_border && vis_plot_clip.get_width() > 0.0 && vis_plot_clip.get_height() > 0.0 {
         dl.push(DrawCommand::FillRoundedRect {
-            rect: plot,
+            rect: vis_plot_clip,
             color: COLOR_TRANSPARENT,
             radius: CornerRadius::all(0.0),
             border: Border::new(1.0, axis_col),
@@ -210,7 +268,8 @@ pub(crate) fn render_cartesian_axes_foreground(
             x0
         };
         let strip_top: f32 = (y0 - 18.0).max(visible_viewport.get_y());
-        let strip_h: f32 = (y1 + 14.0 - strip_top).max(16.0);
+        let strip_bot: f32 = (y1 + 32.0).min(visible_viewport.bottom());
+        let strip_h: f32 = (strip_bot - strip_top).max(16.0);
         if side == EuvChartPosition::Right {
             let strip_w: f32 = (visible_viewport.right() - axis_x).max(46.0);
             dl.push(DrawCommand::FillRoundedRect {
@@ -1848,6 +1907,11 @@ pub(crate) fn render_cartesian_annotations(
         return;
     };
     let target_dl: &mut DisplayList = &mut overlay_dl;
+    let vis_clip: Rect = ctx.visible_clip;
+    if vis_clip.get_width() <= 0.5 || vis_clip.get_height() <= 0.5 {
+        return;
+    }
+    target_dl.push(DrawCommand::PushClip(vis_clip));
     for mline in ann.get_mark_lines().iter() {
         let col: Color = mline.color_opt().unwrap_or(series_color);
         match mline.get_kind() {
@@ -1923,10 +1987,10 @@ pub(crate) fn render_cartesian_annotations(
                         format!("{}: {}", mline.get_name(), format_chart_number(yv, ""))
                     };
                     let clamped_x: f32 = clamped_pill_center_x(
-                        plot.get_x() + plot.get_width(),
+                        vis_clip.right(),
                         txt.as_str(),
-                        plot.get_x(),
-                        plot.get_x() + plot.get_width(),
+                        vis_clip.get_x(),
+                        vis_clip.right(),
                     );
                     draw_pill_badge(
                         target_dl,
@@ -1990,6 +2054,7 @@ pub(crate) fn render_cartesian_annotations(
             tint,
         );
     }
+    target_dl.push(DrawCommand::PopClip);
 }
 
 /// Clamps a centered pill badge X anchor inside `[min_x, max_x]` so `MarkPoint` and `MarkLine` captions never clip past the plot edge on narrow mobile viewports.

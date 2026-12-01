@@ -574,6 +574,8 @@ pub fn euv_web_boot() {
     let Some(win): Option<Window> = window() else {
         return;
     };
+    #[cfg(debug_assertions)]
+    web_attach_dev_automation_bridge(&win);
     let Some(doc): Option<Document> = win.document() else {
         return;
     };
@@ -2833,7 +2835,53 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
     })
 }
 
-/// Executes an AI Schema v1 JSON query against the live WebAssembly showcase in dev builds only (stripped in release).
+/// Dispatches a cross-platform `euv://automation/...` protocol URI against `app` and `state` in dev/test builds.
+///
+/// # Arguments
+///
+/// - `&mut App` - Live showcase application instance.
+/// - `&ShowcaseState` - Shared reactive showcase state.
+/// - `&str` - Raw `euv://automation/...` protocol URI.
+///
+/// # Returns
+///
+/// - `Option<String>` - Serialized `AiSchemaResponse` JSON if `uri` is a valid automation URI.
+#[cfg(any(debug_assertions, test))]
+#[must_use]
+pub fn dispatch_automation_uri(app: &mut App, state: &ShowcaseState, uri: &str) -> Option<String> {
+    let hooks: AiAppHooks = state.build_ai_hooks();
+    AiSchemaProtocol::handle_uri_with_hooks(app, uri, Some(&hooks))
+}
+
+/// Attaches `window.__euv_automation(json)` and `window.__euv_automation_uri(uri)` in dev Web/WebView builds (compiled out in release).
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser or WebView window object.
+#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+fn web_attach_dev_automation_bridge(win: &Window) {
+    let on_json: Closure<dyn FnMut(String) -> String> =
+        Closure::wrap(Box::new(|req_json: String| euv_dev_ai_schema(&req_json))
+            as Box<dyn FnMut(String) -> String>);
+    let _: Result<bool, JsValue> = Reflect::set(
+        win.as_ref(),
+        &JsValue::from_str(WEB_PROP_EUV_AUTOMATION),
+        on_json.as_ref(),
+    );
+    on_json.forget();
+    let on_uri: Closure<dyn FnMut(String) -> String> =
+        Closure::wrap(
+            Box::new(|uri: String| euv_dev_ai_uri(&uri)) as Box<dyn FnMut(String) -> String>
+        );
+    let _: Result<bool, JsValue> = Reflect::set(
+        win.as_ref(),
+        &JsValue::from_str(WEB_PROP_EUV_AUTOMATION_URI),
+        on_uri.as_ref(),
+    );
+    on_uri.forget();
+}
+
+/// Executes an AI Schema v1/v2 JSON request against the live WebAssembly showcase in dev builds only (stripped in release).
 ///
 /// # Arguments
 ///
@@ -2845,7 +2893,7 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
 #[cfg(all(debug_assertions, target_arch = "wasm32"))]
 #[wasm_bindgen]
 pub fn euv_dev_ai_schema(request_json: &str) -> String {
-    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+    let out: String = WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let mut borrow: RefMut<'_, Option<(App, ShowcaseState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
             Err(_) => return String::new(),
@@ -2855,7 +2903,36 @@ pub fn euv_dev_ai_schema(request_json: &str) -> String {
         };
         let hooks: AiAppHooks = state.build_ai_hooks();
         AiSchemaProtocol::handle_json_with_hooks(app, request_json, Some(&hooks))
-    })
+    });
+    web_mark_needs_frame();
+    out
+}
+
+/// Executes a cross-platform `euv://automation/...` protocol URI against the live WebAssembly showcase in dev builds only (stripped in release).
+///
+/// # Arguments
+///
+/// - `&str` - Raw `euv://automation/...` URI string.
+///
+/// # Returns
+///
+/// - `String` - Serialized `AiSchemaResponse` JSON string (or empty string if unrecognized).
+#[cfg(all(debug_assertions, target_arch = "wasm32"))]
+#[wasm_bindgen]
+pub fn euv_dev_ai_uri(uri: &str) -> String {
+    let out: String = WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        let mut borrow: RefMut<'_, Option<(App, ShowcaseState)>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return String::new(),
+        };
+        let Some((app, state)) = borrow.as_mut() else {
+            return String::new();
+        };
+        let hooks: AiAppHooks = state.build_ai_hooks();
+        AiSchemaProtocol::handle_uri_with_hooks(app, uri, Some(&hooks)).unwrap_or_default()
+    });
+    web_mark_needs_frame();
+    out
 }
 
 /// Returns the active route string of the persistent WebAssembly showcase for telemetry.

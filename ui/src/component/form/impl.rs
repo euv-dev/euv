@@ -101,7 +101,7 @@ impl EuvInput {
                 .set_background(Some(card_surface.get_bg()))
                 .set_border(Border::new(g.get_border_width(), card_surface.get_border()))
                 .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)))
-                .set_focus_ring(Some(Border::new(g.get_ring_width(), p.get_ring())));
+                .set_focus_ring(None);
         }
         let on_input_change = move |ev: &UiEvent| {
             if let UiEventKind::Change(val) = ev.get_kind() {
@@ -157,10 +157,7 @@ impl EuvInput {
                                         live_g.get_border_width(),
                                         surf.get_border(),
                                     ))
-                                    .set_focus_ring(Some(Border::new(
-                                        live_g.get_ring_width(),
-                                        live_p.get_ring(),
-                                    )));
+                                    .set_focus_ring(None);
                             }
                             changed = true;
                         }

@@ -1336,7 +1336,11 @@ fn markdown_tip_quote_left_bar_is_inset_and_pill_rounded() {
     let _: FrameStats = app.step_frame().expect("frame");
     let bar_info: Option<(Edges, CornerRadius, CornerRadius)> = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let root_r: CornerRadius = tree.get_node(quote_root)?.style_ref().get_paint().get_radius();
+            let root_r: CornerRadius = tree
+                .get_node(quote_root)?
+                .style_ref()
+                .get_paint()
+                .get_radius();
             let first_child: NodeId = tree.children_iter(quote_root).next()?;
             let bar: &SceneNode = tree.get_node(first_child)?;
             Some((
@@ -1401,7 +1405,9 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
             let child: NodeId = tree.create_view(Style::default());
             tree.replace_children(portal_id, vec![child]);
             if let Some(n) = tree.get_node_mut(portal_id) {
-                n.get_mut_style().get_mut_layout().set_display(Display::Flex);
+                n.get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
                 n.get_mut_style().get_mut_paint().set_opacity(0.0);
             }
         },
@@ -1456,3 +1462,439 @@ fn markdown_inline_emoji_and_bold_spans_measure_cleanly() {
     );
 }
 
+#[test]
+fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let clicked: Signal<usize> = Signal::new(0);
+    let toggled: Signal<bool> = Signal::new(false);
+    let btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let tog_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_c: Rc<Cell<NodeId>> = Rc::clone(&btn_ref);
+    let tog_c: Rc<Cell<NodeId>> = Rc::clone(&tog_ref);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let b: NodeId = EuvButton::new("Save Changes".to_string(), tokens)
+            .on_click(move |_: &UiEvent| {
+                let _: bool = clicked.update(|n: &mut usize| *n += 1);
+            })
+            .mount();
+        let t: NodeId = EuvToggle::new(toggled, "Bold".to_string(), tokens).mount();
+        btn_c.set(b);
+        tog_c.set(t);
+        view! {
+            row {
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(20.0)
+                    gap: SPACE_MD
+                    align: AlignItems::Center
+                }
+                { b }
+                { t }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let btn_id: NodeId = btn_ref.get();
+    let tog_id: NodeId = tog_ref.get();
+    let snapshot = |app_ref: &App, nid: NodeId| -> (f32, f32, bool, Transform2D) {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                let n: &SceneNode = tree.get_node(nid).unwrap();
+                let p: PaintStyle = n.style_ref().get_paint();
+                (
+                    n.get_layout_box().get_bounds().get_width(),
+                    p.get_border().get_width(),
+                    p.focus_ring_border().is_some(),
+                    p.get_transform(),
+                )
+            },
+            (0.0, 0.0, false, Transform2D::default()),
+        )
+    };
+    let (btn_w0, btn_bw0, btn_ring0, btn_tf0): (f32, f32, bool, Transform2D) =
+        snapshot(&app, btn_id);
+    let (tog_w0, tog_bw0, tog_ring0, tog_tf0): (f32, f32, bool, Transform2D) =
+        snapshot(&app, tog_id);
+    assert!(!btn_ring0, "EuvButton must not set an outer focus ring");
+    assert!(!tog_ring0, "EuvToggle must not set an outer focus ring");
+    assert_eq!(btn_tf0, Transform2D::default());
+    assert_eq!(tog_tf0, Transform2D::default());
+
+    for target_id in [btn_id, tog_id] {
+        let center: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let b: Rect = tree.node_screen_bounds(target_id).unwrap();
+                Point::new(
+                    b.get_x() + b.get_width() * 0.5,
+                    b.get_y() + b.get_height() * 0.5,
+                )
+            },
+            Point::default(),
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(center.get_x(), center.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let (w_h, bw_h, ring_h, tf_h): (f32, f32, bool, Transform2D) = snapshot(&app, target_id);
+        let (exp_w, exp_bw): (f32, f32) = if target_id == btn_id {
+            (btn_w0, btn_bw0)
+        } else {
+            (tog_w0, tog_bw0)
+        };
+        assert!(
+            (w_h - exp_w).abs() < 0.01,
+            "hover must not change button width"
+        );
+        assert!(
+            (bw_h - exp_bw).abs() < 0.01,
+            "hover must not change border width"
+        );
+        assert!(!ring_h, "hover must not add focus ring");
+        assert_eq!(tf_h, Transform2D::default(), "hover must not scale button");
+
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(center.get_x(), center.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let (w_p, bw_p, ring_p, tf_p): (f32, f32, bool, Transform2D) = snapshot(&app, target_id);
+        assert!(
+            (w_p - exp_w).abs() < 0.01,
+            "press must not change button width"
+        );
+        assert!(
+            (bw_p - exp_bw).abs() < 0.01,
+            "press must not change border width"
+        );
+        assert!(!ring_p, "press must not add focus ring");
+        assert_eq!(tf_p, Transform2D::default(), "press must not scale button");
+
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(center.get_x(), center.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let (w_c, bw_c, ring_c, tf_c): (f32, f32, bool, Transform2D) = snapshot(&app, target_id);
+        assert!(
+            (w_c - exp_w).abs() < 0.01,
+            "click must not change button width"
+        );
+        assert!(
+            (bw_c - exp_bw).abs() < 0.01,
+            "click must not change border width"
+        );
+        assert!(!ring_c, "click must not add focus ring");
+        assert_eq!(tf_c, Transform2D::default(), "click must not scale button");
+    }
+    assert_eq!(clicked.get_untracked(), 1);
+    assert!(toggled.get_untracked());
+}
+
+#[test]
+fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let clicks: Signal<usize> = Signal::new(0);
+    let btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_c: Rc<Cell<NodeId>> = Rc::clone(&btn_ref);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 400).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let mut rows: Vec<NodeId> = Vec::with_capacity(24);
+        let btn: NodeId = EuvButton::new("Scroll Target".to_string(), tokens)
+            .on_click(move |_: &UiEvent| {
+                let _: bool = clicks.update(|n: &mut usize| *n += 1);
+            })
+            .mount();
+        btn_c.set(btn);
+        rows.push(btn);
+        for idx in 0..23_usize {
+            rows.push(view! {
+                row {
+                    style: {
+                        width: Length::Percent(100.0)
+                        height: Length::Px(44.0)
+                        flex_shrink: 0.0
+                    }
+                    text { { format!("Item {idx}") } }
+                }
+            });
+        }
+        view! {
+            scroll {
+                style: {
+                    Style::default().column()
+                    width: Length::Percent(100.0)
+                    height: Length::Percent(100.0)
+                    overflow: Overflow::Scroll
+                    padding: Edges::all(16.0)
+                    gap: 8.0
+                }
+                ..rows
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let btn_id: NodeId = btn_ref.get();
+    let btn_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(btn_id).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(btn_pt.get_x(), btn_pt.get_y() + 120.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 20.0)));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -20.0)));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(btn_pt.get_x(), btn_pt.get_y()),
+    ));
+    let hovered: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(btn_id)
+                .map(|n: &SceneNode| n.get_interaction().get_hovered())
+                .unwrap_or(false)
+        },
+        false,
+    );
+    assert!(
+        hovered,
+        "mouse hover must stay active immediately during wheel scrolling"
+    );
+
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(btn_pt.get_x(), btn_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 4.0)));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(btn_pt.get_x(), btn_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        clicks.get_untracked(),
+        1,
+        "mouse click must not be cancelled by concurrent wheel scroll events"
+    );
+}
+
+#[test]
+fn desktop_app_shell_sidebar_nav_rail_scrolls_overflowing_items() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/item-0".to_string());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 520).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let mut nav_items: Vec<EuvNavItem> = Vec::with_capacity(28);
+        for idx in 0..28_usize {
+            nav_items.push(
+                EuvNavItem::new(format!("/item-{idx}"), format!("Section {idx}"))
+                    .section(if idx < 14 { "Core" } else { "Extra" }),
+            );
+        }
+        let sidebar: NodeId = EuvSidebarNav::new(nav_items, route_sig, tokens).mount();
+        let body: NodeId = view! { column { text { "Main Page" } } };
+        EuvAppShell::new("Euv Studio".to_string(), sidebar, body, tokens)
+            .route(route_sig)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 200.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 180.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let scrolled_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut max_off: f32 = 0.0;
+            for node in tree.get_nodes() {
+                if node.get_alive() && matches!(node.get_kind(), NodeKind::ScrollView) {
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    if b.get_width() > 180.0 && b.get_width() < 300.0 {
+                        max_off = max_off.max(node.get_layout_box().get_scroll_offset().get_y());
+                    }
+                }
+            }
+            max_off
+        },
+        0.0,
+    );
+    assert!(
+        scrolled_y > 50.0,
+        "desktop sidebar nav_rail must scroll when items overflow (got {scrolled_y})"
+    );
+}
+
+#[test]
+fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(900, 400).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let para_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let badge_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let para_c: Rc<Cell<NodeId>> = Rc::clone(&para_ref);
+    let badge_c: Rc<Cell<NodeId>> = Rc::clone(&badge_ref);
+    let _: NodeId = app.mount(move || {
+        let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
+            ":info: Every Markdown block below compiles directly to native `euv` scene nodes.",
+        );
+        let p_node: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
+        let b_node: NodeId = EuvBadge::new("v1.0".to_string(), EuvTone::Primary, tokens).mount();
+        para_c.set(p_node);
+        badge_c.set(b_node);
+        view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    gap: SPACE_SM
+                }
+                { p_node }
+                { b_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let p_node: &SceneNode = tree.get_node(para_ref.get()).unwrap();
+            assert_eq!(
+                p_node.style_ref().get_layout().get_column_gap(),
+                0.0,
+                "rich inline paragraph must not add extra column_gap on top of text spaces"
+            );
+            let b_node: &SceneNode = tree.get_node(badge_ref.get()).unwrap();
+            assert_eq!(
+                b_node.style_ref().get_layout().get_padding(),
+                Edges::symmetric(0.0, SPACE_SM),
+                "EuvBadge padding must match SPACE_SM consistency token"
+            );
+        },
+        (),
+    );
+}
+
+#[test]
+fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let val_input: Signal<String> = Signal::new(String::new());
+    let val_area: Signal<String> = Signal::new(String::new());
+    let input_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let area_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_c: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
+    let area_c: Rc<Cell<NodeId>> = Rc::clone(&area_ref);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let inp: NodeId = EuvInput::new(val_input, "Email".to_string(), tokens).mount();
+        let area: NodeId = EuvTextarea::new(val_area, "Notes".to_string(), tokens).mount();
+        input_c.set(inp);
+        area_c.set(area);
+        view! {
+            column {
+                style: {
+                    width: Length::Percent(100.0)
+                    padding: Edges::all(16.0)
+                    gap: SPACE_MD
+                }
+                { inp }
+                { area }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    for target_id in [input_ref.get(), area_ref.get()] {
+        let (w0, bw0, ring0): (f32, f32, bool) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let n: &SceneNode = tree.get_node(target_id).unwrap();
+                let p: PaintStyle = n.style_ref().get_paint();
+                (
+                    n.get_layout_box().get_bounds().get_width(),
+                    p.get_border().get_width(),
+                    p.focus_ring_border().is_some(),
+                )
+            },
+            (0.0, 0.0, true),
+        );
+        assert!(!ring0, "input/textarea must not set an outer focus ring");
+        let center: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let b: Rect = tree.node_screen_bounds(target_id).unwrap();
+                Point::new(
+                    b.get_x() + b.get_width() * 0.5,
+                    b.get_y() + b.get_height() * 0.5,
+                )
+            },
+            Point::default(),
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(center.get_x(), center.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(center.get_x(), center.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(center.get_x(), center.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let (w1, bw1, ring1): (f32, f32, bool) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let n: &SceneNode = tree.get_node(target_id).unwrap();
+                let p: PaintStyle = n.style_ref().get_paint();
+                (
+                    n.get_layout_box().get_bounds().get_width(),
+                    p.get_border().get_width(),
+                    p.focus_ring_border().is_some(),
+                )
+            },
+            (0.0, 0.0, true),
+        );
+        assert!(
+            (w1 - w0).abs() < 0.01,
+            "focus/click must not change input width"
+        );
+        assert!(
+            (bw1 - bw0).abs() < 0.01,
+            "focus/click must not change input border width"
+        );
+        assert!(!ring1, "focus/click must not add focus ring");
+    }
+}

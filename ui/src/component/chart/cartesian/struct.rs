@@ -16,6 +16,8 @@ pub(crate) struct BarSlotLayout {
 pub(crate) struct CartesianRenderCtx<'a> {
     /// Active plot rectangle in logical pixels.
     pub(crate) plot_rect: Rect,
+    /// Visible horizontal/vertical plot clip intersected with pinned Y-axis margins during scroll.
+    pub(crate) visible_clip: Rect,
     /// Active X axis scale.
     pub(crate) x_scale: &'a EuvChartAxisScale,
     /// Active Y axis scale.
