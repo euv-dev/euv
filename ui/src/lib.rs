@@ -5,6 +5,7 @@
 //! Windows, and Linux with zero CSS runtime overhead.
 
 mod brand;
+mod chrome_policy;
 mod component;
 mod hook;
 mod overlay_stack;
@@ -16,7 +17,8 @@ mod theme;
 mod tests;
 
 pub use {
-    brand::*, component::*, euv::TextSelectMode, hook::*, overlay_stack::*, router::*, theme::*,
+    brand::*, chrome_policy::*, component::*, euv::TextSelectMode, hook::*, overlay_stack::*,
+    router::*, theme::*,
 };
 
 use std::{

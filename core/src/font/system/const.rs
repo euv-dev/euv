@@ -6,6 +6,8 @@ pub const FONT_FAMILY_APPLE_SYSTEM: &str = "SF Pro / PingFang SC";
 pub const FONT_FAMILY_WINDOWS_SYSTEM: &str = "Segoe UI / Microsoft YaHei";
 /// Display family name for Linux FreeType system UI font.
 pub const FONT_FAMILY_LINUX_SYSTEM: &str = "DejaVu Sans / Noto Sans";
+/// Display family name for HarmonyOS / OpenHarmony FreeType system UI font.
+pub const FONT_FAMILY_HARMONY_SYSTEM: &str = "HarmonyOS Sans / HarmonyOS Sans SC";
 /// Display family name for Android NDK FreeType/AFontMatcher system UI font.
 pub const FONT_FAMILY_ANDROID_SYSTEM: &str = "Roboto / Noto Sans CJK";
 /// Display family name for Web browser Canvas system font.
@@ -34,27 +36,27 @@ pub(crate) const WEB_FONT_STYLE_ITALIC: &str = "italic ";
 pub(crate) const WEB_FONT_WEIGHT_BOLD: &str = "700";
 pub(crate) const WEB_FONT_WEIGHT_NORMAL: &str = "400";
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_UI_FIXED_PITCH: u32 = 1;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_UI_SYSTEM: u32 = 2;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_UI_EMPHASIZED_SYSTEM: u32 = 3;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_TRAIT_ITALIC: u32 = 1 << 0;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_TRAIT_BOLD: u32 = 1 << 1;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_ORIENTATION_DEFAULT: u32 = 0;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_FONT_CACHE_SLOTS: usize = 32;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_FONT_INDEX_CAP: usize = 64;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_INDEX_EMPTY: u8 = u8::MAX;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_FALLBACK_SLOTS: usize = 4;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_SCRATCH_INIT_DIM: usize = 128;
 
 #[cfg(target_os = "windows")]
@@ -128,8 +130,11 @@ pub(crate) const WIN_FONT_CJK_UTF16: [u16; 16] = [
     0,
 ];
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LIB_FREETYPE_CANDIDATES: [&str; 2] = ["libfreetype.so.6", "libfreetype.so"];
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LIB_FREETYPE_CANDIDATES: [&str; 3] =
+    ["libfreetype.so", "libfreetype.so.6", "libft2.so"];
 #[cfg(target_os = "android")]
 pub(crate) const LIB_FREETYPE_CANDIDATES: [&str; 3] =
     ["libfreetype.so", "libft2.so", "libfreetype.so.6"];
@@ -155,7 +160,7 @@ pub(crate) const FT_PIXEL_MODE_MONO: u8 = 1;
 pub(crate) const FT_PIXEL_MODE_GRAY: u8 = 2;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const RTLD_LAZY_FONT: i32 = 1;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LINUX_FONT_CANDIDATES: [&str; 6] = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -164,7 +169,16 @@ pub(crate) const LINUX_FONT_CANDIDATES: [&str; 6] = [
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
 ];
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_FONT_CANDIDATES: [&str; 6] = [
+    "/system/fonts/HarmonyOS_Sans_Regular.ttf",
+    "/system/fonts/HarmonyOS_Sans.ttf",
+    "/system/fonts/HarmonyOS_Sans_Naskh_Arabic.ttf",
+    "/system/fonts/Roboto-Regular.ttf",
+    "/system/fonts/NotoSans-Regular.ttf",
+    "/system/fonts/DroidSans.ttf",
+];
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LINUX_BOLD_FONT_CANDIDATES: [&str; 6] = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
@@ -173,7 +187,16 @@ pub(crate) const LINUX_BOLD_FONT_CANDIDATES: [&str; 6] = [
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
 ];
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_BOLD_FONT_CANDIDATES: [&str; 6] = [
+    "/system/fonts/HarmonyOS_Sans_Bold.ttf",
+    "/system/fonts/HarmonyOS_Sans_Medium.ttf",
+    "/system/fonts/HarmonyOS_Sans_Regular.ttf",
+    "/system/fonts/Roboto-Bold.ttf",
+    "/system/fonts/NotoSans-Bold.ttf",
+    "/system/fonts/Roboto-Medium.ttf",
+];
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LINUX_MONO_FONT_CANDIDATES: [&str; 6] = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
@@ -182,7 +205,16 @@ pub(crate) const LINUX_MONO_FONT_CANDIDATES: [&str; 6] = [
     "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
 ];
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_MONO_FONT_CANDIDATES: [&str; 6] = [
+    "/system/fonts/HarmonyOS_Sans_Mono.ttf",
+    "/system/fonts/DroidSansMono.ttf",
+    "/system/fonts/NotoSansMono-Regular.ttf",
+    "/system/fonts/HarmonyOS_Sans_Regular.ttf",
+    "/system/fonts/Roboto-Regular.ttf",
+    "/system/fonts/DroidSans.ttf",
+];
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LINUX_MONO_BOLD_FONT_CANDIDATES: [&str; 6] = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
@@ -191,12 +223,28 @@ pub(crate) const LINUX_MONO_BOLD_FONT_CANDIDATES: [&str; 6] = [
     "/usr/share/fonts/noto/NotoSansMono-Bold.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf",
 ];
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_MONO_BOLD_FONT_CANDIDATES: [&str; 6] = [
+    "/system/fonts/HarmonyOS_Sans_Mono_Bold.ttf",
+    "/system/fonts/HarmonyOS_Sans_Mono.ttf",
+    "/system/fonts/DroidSansMono.ttf",
+    "/system/fonts/HarmonyOS_Sans_Bold.ttf",
+    "/system/fonts/Roboto-Bold.ttf",
+    "/system/fonts/DroidSans.ttf",
+];
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LINUX_CJK_FONT_CANDIDATES: [&str; 4] = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
     "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+];
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_CJK_FONT_CANDIDATES: [&str; 4] = [
+    "/system/fonts/HarmonyOS_Sans_SC_Regular.ttf",
+    "/system/fonts/HarmonyOS_Sans_SC.ttf",
+    "/system/fonts/HarmonyOS_Sans_TC_Regular.ttf",
+    "/system/fonts/NotoSansCJK-Regular.ttc",
 ];
 #[cfg(target_os = "android")]
 pub(crate) const LIB_ANDROID_SONAME: &str = "libandroid.so";
@@ -264,3 +312,5 @@ pub(crate) const WEB_FONT_WHITE: &str = "#ffffff";
 pub(crate) const WEB_FONT_WILL_READ_FREQUENTLY: &str = "willReadFrequently";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_FONT_SCRATCH_INIT_DIM: u32 = 128;
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_FONT_OFFSCREEN_FACTORY: &str = "__euvCreateOffscreenCanvas";

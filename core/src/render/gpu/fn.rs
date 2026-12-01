@@ -98,7 +98,14 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             dummy_rgba8_tex: 0,
         }
     }
-    #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "android"
+    )))]
     {
         NativeGpuProbeOutput {
             adapter: GpuAdapterInfo::new(backend, GPU_DEVICE_FALLBACK.to_string(), false, false),
@@ -955,6 +962,25 @@ fn metal_build_render_pipeline(
     (pipeline as usize, functions_ok)
 }
 
+/// Returns whether disk-backed `MTLBinaryArchive` caching is safe for the active Metal device.
+///
+/// # Arguments
+///
+/// - `&str` - Probed Metal GPU device name.
+/// - `bool` - `true` when compiled for an Apple Simulator target (`target_abi = "sim"`).
+///
+/// # Returns
+///
+/// - `bool` - `true` on real physical Apple GPUs; `false` on simulator or virtualized drivers where `serializeToURL:error:` aborts inside `MTLSimDriver`.
+#[must_use]
+pub fn metal_binary_archive_allowed(device_name: &str, is_simulator: bool) -> bool {
+    if is_simulator {
+        return false;
+    }
+    let lower: String = device_name.to_ascii_lowercase();
+    !lower.contains(MTL_SIMULATOR_TOKEN) && !lower.contains(MTL_VIRTUAL_TOKEN)
+}
+
 /// Opens or initializes a disk-backed `MTLBinaryArchive` keyed by shader source hash and GPU device name.
 ///
 /// # Arguments
@@ -970,6 +996,11 @@ fn metal_open_binary_archive(
     device: *mut c_void,
     device_name: &str,
 ) -> (*mut c_void, *mut c_void, bool) {
+    if !metal_binary_archive_allowed(device_name, cfg!(target_abi = "sim"))
+        || !mtl_responds_to_sel(device, mtl_sel_cstr(MTL_SEL_NEW_BINARY_ARCHIVE))
+    {
+        return (null_mut(), null_mut(), false);
+    }
     let arch_desc_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_BINARY_ARCHIVE_DESC);
     if arch_desc_cls.is_null() {
         return (null_mut(), null_mut(), false);
@@ -1113,7 +1144,12 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
                     mtl_send_void0(blur_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
                 }
                 if !archive.is_null() {
-                    if !archive_existed && !archive_url.is_null() && pipeline != 0 {
+                    if !archive_existed
+                        && !archive_url.is_null()
+                        && pipeline != 0
+                        && metal_binary_archive_allowed(&device_name, cfg!(target_abi = "sim"))
+                        && mtl_responds_to_sel(archive, mtl_sel_cstr(MTL_SEL_SERIALIZE_TO_URL))
+                    {
                         let mut ser_err: *mut c_void = null_mut();
                         let send_ser: unsafe extern "C" fn(
                             *mut c_void,

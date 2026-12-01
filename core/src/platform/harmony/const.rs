@@ -100,6 +100,153 @@ pub const HARMONY_MEMORY_LOW: i32 = 1;
 /// OpenHarmony `AbilityConstant.MemoryLevel.MEMORY_LEVEL_CRITICAL`.
 pub const HARMONY_MEMORY_CRITICAL: i32 = 2;
 
+/// OpenHarmony `OH_NativeXComponent` mouse press action (`OH_NATIVEXCOMPONENT_MOUSE_PRESS`).
+pub const HARMONY_MOUSE_PRESS: i32 = 1;
+
+/// OpenHarmony `OH_NativeXComponent` mouse release action (`OH_NATIVEXCOMPONENT_MOUSE_RELEASE`).
+pub const HARMONY_MOUSE_RELEASE: i32 = 2;
+
+/// OpenHarmony `OH_NativeXComponent` mouse move action (`OH_NATIVEXCOMPONENT_MOUSE_MOVE`).
+pub const HARMONY_MOUSE_MOVE: i32 = 3;
+
+/// OpenHarmony `OH_NativeXComponent` mouse cancel action (`OH_NATIVEXCOMPONENT_MOUSE_CANCEL`).
+pub const HARMONY_MOUSE_CANCEL: i32 = 4;
+
+/// OpenHarmony `OH_NativeXComponent` primary left mouse button (`OH_NATIVEXCOMPONENT_LEFT_BUTTON`).
+pub const HARMONY_MOUSE_BUTTON_LEFT: i32 = 1;
+
+/// OpenHarmony `OH_NativeXComponent` secondary right mouse button (`OH_NATIVEXCOMPONENT_RIGHT_BUTTON`).
+pub const HARMONY_MOUSE_BUTTON_RIGHT: i32 = 2;
+
+/// OpenHarmony `OH_NativeXComponent` middle scroll-wheel mouse button (`OH_NATIVEXCOMPONENT_MIDDLE_BUTTON`).
+pub const HARMONY_MOUSE_BUTTON_MIDDLE: i32 = 4;
+
+/// OpenHarmony `OH_NativeXComponent` first numeric digit key code (`KEY_0`).
+pub const HARMONY_KEYCODE_0: i32 = 2000;
+
+/// OpenHarmony `OH_NativeXComponent` last numeric digit key code (`KEY_9`).
+pub const HARMONY_KEYCODE_9: i32 = 2009;
+
+/// OpenHarmony `OH_NativeXComponent` first Latin letter key code (`KEY_A`).
+pub const HARMONY_KEYCODE_A: i32 = 2017;
+
+/// OpenHarmony `OH_NativeXComponent` last Latin letter key code (`KEY_Z`).
+pub const HARMONY_KEYCODE_Z: i32 = 2042;
+
+/// OpenHarmony `OH_NativeXComponent` left Alt key code (`KEY_ALT_LEFT`).
+pub const HARMONY_KEYCODE_ALT_LEFT: i32 = 2045;
+
+/// OpenHarmony `OH_NativeXComponent` right Alt key code (`KEY_ALT_RIGHT`).
+pub const HARMONY_KEYCODE_ALT_RIGHT: i32 = 2046;
+
+/// OpenHarmony `OH_NativeXComponent` left Shift key code (`KEY_SHIFT_LEFT`).
+pub const HARMONY_KEYCODE_SHIFT_LEFT: i32 = 2047;
+
+/// OpenHarmony `OH_NativeXComponent` right Shift key code (`KEY_SHIFT_RIGHT`).
+pub const HARMONY_KEYCODE_SHIFT_RIGHT: i32 = 2048;
+
+/// OpenHarmony `OH_NativeXComponent` Page Up key code (`KEY_PAGE_UP`).
+pub const HARMONY_KEYCODE_PAGE_UP: i32 = 2068;
+
+/// OpenHarmony `OH_NativeXComponent` Page Down key code (`KEY_PAGE_DOWN`).
+pub const HARMONY_KEYCODE_PAGE_DOWN: i32 = 2069;
+
+/// OpenHarmony `OH_NativeXComponent` left Control key code (`KEY_CTRL_LEFT`).
+pub const HARMONY_KEYCODE_CTRL_LEFT: i32 = 2072;
+
+/// OpenHarmony `OH_NativeXComponent` right Control key code (`KEY_CTRL_RIGHT`).
+pub const HARMONY_KEYCODE_CTRL_RIGHT: i32 = 2073;
+
+/// OpenHarmony `OH_NativeXComponent` left Meta/Super key code (`KEY_META_LEFT`).
+pub const HARMONY_KEYCODE_META_LEFT: i32 = 2076;
+
+/// OpenHarmony `OH_NativeXComponent` right Meta/Super key code (`KEY_META_RIGHT`).
+pub const HARMONY_KEYCODE_META_RIGHT: i32 = 2077;
+
+/// OpenHarmony `OH_NativeXComponent` Home key code (`KEY_MOVE_HOME`).
+pub const HARMONY_KEYCODE_MOVE_HOME: i32 = 2081;
+
+/// OpenHarmony `OH_NativeXComponent` End key code (`KEY_MOVE_END`).
+pub const HARMONY_KEYCODE_MOVE_END: i32 = 2082;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` default arrow pointer style ID.
+pub const HARMONY_POINTER_STYLE_DEFAULT: i32 = 0;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` hand pointing link pointer style ID.
+pub const HARMONY_POINTER_STYLE_HAND_POINTING: i32 = 6;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` text I-beam cursor style ID.
+pub const HARMONY_POINTER_STYLE_TEXT_CURSOR: i32 = 10;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` vertical resize pointer style ID.
+pub const HARMONY_POINTER_STYLE_NORTH_SOUTH: i32 = 11;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` horizontal resize pointer style ID.
+pub const HARMONY_POINTER_STYLE_WEST_EAST: i32 = 12;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` crosshair precision pointer style ID.
+pub const HARMONY_POINTER_STYLE_CROSSHAIR: i32 = 18;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` move/drag pointer style ID.
+pub const HARMONY_POINTER_STYLE_MOVE: i32 = 22;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` forbidden/not-allowed pointer style ID.
+pub const HARMONY_POINTER_STYLE_FORBIDDEN: i32 = 25;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` open-hand grab pointer style ID.
+pub const HARMONY_POINTER_STYLE_HAND_OPEN: i32 = 26;
+
+/// OpenHarmony `@ohos.multimodalInput.pointer` closed-hand grabbing pointer style ID.
+pub const HARMONY_POINTER_STYLE_HAND_GRABBING: i32 = 27;
+
+/// Alias accepted by `HarmonyDeviceType::from_str_id` for HarmonyOS PC / 2-in-1 desktops.
+pub(crate) const HARMONY_ALIAS_PC: &str = "pc";
+
+/// Alias accepted by `HarmonyDeviceType::from_str_id` for HarmonyOS PC desktop builds.
+pub(crate) const HARMONY_ALIAS_HARMONY_PC: &str = "harmony-pc";
+
+/// Alias accepted by `HarmonyDeviceType::from_str_id` for desktop form factor.
+pub(crate) const HARMONY_ALIAS_DESKTOP: &str = "desktop";
+
+/// Alias accepted by `HarmonyDeviceType::from_str_id` for smartwatch devices.
+pub(crate) const HARMONY_ALIAS_WATCH: &str = "watch";
+
+/// Alias accepted by `HarmonyDeviceType::from_str_id` for Smart TV / Vision displays.
+pub(crate) const HARMONY_ALIAS_VISION: &str = "vision";
+
+/// Alias accepted by `HarmonyDeviceType::from_str_id` for automotive cockpit targets.
+pub(crate) const HARMONY_ALIAS_AUTOMOTIVE: &str = "automotive";
+
+/// Native action key emitted when HarmonyOS PC/Tablet window title changes.
+pub(crate) const HARMONY_ACTION_WINDOW_TITLE: &str = "harmony_window_title";
+
+/// Native action key emitted when HarmonyOS PC cursor pointer style changes.
+pub(crate) const HARMONY_ACTION_CURSOR: &str = "harmony_cursor";
+
+/// Native action key emitted when HarmonyOS PC/Tablet window mode changes.
+pub(crate) const HARMONY_ACTION_WINDOW_MODE: &str = "harmony_window_mode";
+
+/// Native action key emitted when HarmonyOS PC window decorations toggle.
+pub(crate) const HARMONY_ACTION_DECORATIONS: &str = "harmony_decorations";
+
+/// Native action key emitted when HarmonyOS PC window always-on-top toggles.
+pub(crate) const HARMONY_ACTION_ALWAYS_ON_TOP: &str = "harmony_always_on_top";
+
+/// Native action key emitted when HarmonyOS IME visibility toggles.
+pub(crate) const HARMONY_ACTION_IME: &str = "ime";
+
+/// Native action argument enabling an ArkTS host feature.
+pub(crate) const HARMONY_ACTION_ARG_SHOW: &str = "show";
+
+/// Native action argument disabling an ArkTS host feature.
+pub(crate) const HARMONY_ACTION_ARG_HIDE: &str = "hide";
+
+/// Native action argument indicating boolean true state.
+pub(crate) const HARMONY_ACTION_ARG_ON: &str = "on";
+
+/// Native action argument indicating boolean false state.
+pub(crate) const HARMONY_ACTION_ARG_OFF: &str = "off";
+
 /// Default HarmonyOS phone top status bar inset in logical vp.
 pub(crate) const HARMONY_PHONE_SAFE_TOP_VP: f32 = 38.0;
 

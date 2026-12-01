@@ -19,6 +19,30 @@ impl QuickAppVendor {
         }
     }
 
+    /// Parses a QuickApp vendor identifier or OEM alliance alias into a `QuickAppVendor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Vendor identifier or alias (case-insensitive).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching `QuickAppVendor`, if recognized.
+    #[must_use]
+    pub fn from_str_id(name: &str) -> Option<Self> {
+        let lower: String = name.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            QUICKAPP_VENDOR_ALLIANCE
+            | QUICKAPP_ALIAS_ALLIANCE
+            | QUICKAPP_ALIAS_XIAOMI
+            | QUICKAPP_ALIAS_OPPO
+            | QUICKAPP_ALIAS_VIVO
+            | QUICKAPP_ALIAS_HONOR => Some(Self::Alliance),
+            QUICKAPP_VENDOR_HUAWEI | QUICKAPP_ALIAS_HUAWEI => Some(Self::Huawei),
+            _ => None,
+        }
+    }
+
     /// Returns a compact ABI tag byte stored in `RawWindowHandle::MiniAppCanvas`.
     ///
     /// # Arguments
@@ -69,6 +93,7 @@ impl QuickAppFeatureModule {
             Self::Vibrator => QUICKAPP_FEATURE_VIBRATOR,
             Self::Prompt => QUICKAPP_FEATURE_PROMPT,
             Self::Share => QUICKAPP_FEATURE_SHARE,
+            Self::Sensor => QUICKAPP_FEATURE_SENSOR,
         }
     }
 
@@ -76,9 +101,9 @@ impl QuickAppFeatureModule {
     ///
     /// # Returns
     ///
-    /// - `[Self; 8]` - All 8 core QuickApp system features.
+    /// - `[Self; 9]` - All 9 core QuickApp system features.
     #[must_use]
-    pub const fn core_features() -> [Self; 8] {
+    pub const fn core_features() -> [Self; 9] {
         [
             Self::Router,
             Self::Storage,
@@ -88,6 +113,7 @@ impl QuickAppFeatureModule {
             Self::Vibrator,
             Self::Prompt,
             Self::Share,
+            Self::Sensor,
         ]
     }
 }
@@ -298,6 +324,57 @@ impl QuickAppPlatform {
             .push(WindowEvent::TextInput(wid, text));
     }
 
+    /// Enqueues a 6-DOF `DeviceMotionSample` received from `@system.sensor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable QuickApp platform.
+    /// - `DeviceMotionSample` - Accelerometer/gyroscope motion sample.
+    pub fn handle_device_motion(&mut self, sample: DeviceMotionSample) {
+        self.get_mut_pending_events()
+            .push(WindowEvent::System(SystemEvent::DeviceMotion(sample)));
+    }
+
+    /// Updates physical screen dimensions and display density and emits `WindowEvent::Resized`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable QuickApp platform.
+    /// - `u32` - Updated physical screen width in pixels.
+    /// - `u32` - Updated physical screen height in pixels.
+    /// - `f32` - Updated screen density scale factor.
+    pub fn handle_resize(&mut self, width_px: u32, height_px: u32, density: f32) {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        let d: f32 = if density.is_finite() {
+            density.clamp(0.75, 4.5)
+        } else {
+            1.0
+        };
+        self.get_mut_device_metrics()
+            .set_screen_width_px(width_px.max(1))
+            .set_screen_height_px(height_px.max(1))
+            .set_screen_density(d);
+        let metrics: QuickAppDeviceMetrics = self.get_device_metrics();
+        let lw: u32 = metrics.logical_width();
+        let lh: u32 = metrics.logical_height();
+        for rec in self.get_mut_windows().values_mut() {
+            rec.get_mut_state()
+                .set_logical_width(lw as f32)
+                .set_logical_height(lh as f32)
+                .set_physical_width(width_px.max(1))
+                .set_physical_height(height_px.max(1))
+                .set_scale_factor(d);
+        }
+        self.get_mut_pending_events()
+            .push(WindowEvent::Resized(wid, lw, lh, d));
+        self.get_mut_pending_events()
+            .push(WindowEvent::System(SystemEvent::Resize {
+                width: lw as f32,
+                height: lh as f32,
+                scale_factor: d,
+            }));
+    }
+
     /// Translates a QuickApp `app.ux` / `page.ux` lifecycle callback into canonical EUV `SystemEvent`s.
     ///
     /// # Arguments
@@ -379,6 +456,11 @@ impl QuickAppPlatform {
                     },
                 ));
             }
+            QuickAppLifecycleHook::OnNetworkChanged(status) => {
+                emitted.push(WindowEvent::System(SystemEvent::NetworkStatusChanged(
+                    status,
+                )));
+            }
         }
         self.get_mut_pending_events().extend(emitted.clone());
         emitted
@@ -423,6 +505,14 @@ impl WindowController for QuickAppPlatform {
                 }
                 Ok(())
             }
+            WindowCommand::SetIme(id, enabled, rect) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                self.get_mut_outbound_commands()
+                    .push(QuickAppHostCommand::ShowKeyboard { enabled, rect });
+                Ok(())
+            }
             WindowCommand::SetSize(id, _, _)
             | WindowCommand::SetPosition(id, _, _)
             | WindowCommand::SetResizable(id, _)
@@ -431,7 +521,6 @@ impl WindowController for QuickAppPlatform {
             | WindowCommand::SetFullscreen(id, _)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetCursor(id, _)
-            | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _)
             | WindowCommand::SetRenderMode(id, _) => {
                 if !self.get_windows().contains_key(&id) {

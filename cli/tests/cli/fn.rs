@@ -21,7 +21,7 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
     assert!(json.contains(target_triple_for_host(TargetArg::Windows)));
     assert!(json.contains(target_triple_for_host(TargetArg::Linux)));
     let plans: Vec<BuildPlan> = resolve_build_plans(TargetArg::All, RenderArg::Hybrid, true);
-    assert_eq!(plans.len(), 27);
+    assert_eq!(plans.len(), 36);
     let check_steps: Vec<BuildStep> = resolve_check_steps(TargetArg::All, Some("euv-core"));
     assert_eq!(check_steps.len(), 9);
     let run_step: BuildStep = resolve_run_step(
@@ -41,7 +41,7 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
 #[test]
 fn cli_doctor_and_project_scaffolding_work_end_to_end() {
     let report: DoctorReport = collect_doctor_report();
-    assert_eq!(report.get_targets().len(), 27);
+    assert_eq!(report.get_targets().len(), 36);
     assert!(report.get_rustc_version().contains("rustc"));
     let formatted: String = format_doctor_report(&report);
     assert!(formatted.contains("macos"));
@@ -1347,4 +1347,43 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
     let _ = proxy_thread.join();
     server.shutdown();
     drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn cli_resolves_harmony_pc_13_miniapps_and_quickapp_targets() {
+    for target in [
+        "harmony-pc",
+        "harmony-2in1",
+        "jd",
+        "xhs",
+        "dingtalk",
+        "feishu",
+        "lark",
+        "taobao",
+        "meituan",
+        "quickapp-alliance",
+        "quickapp-huawei",
+    ] {
+        let cli: Cli =
+            Cli::try_parse_from(["euv", "build", "--target", target, "--release", "--plan"])
+                .unwrap();
+        let out: String = execute_cli(&cli).unwrap();
+        assert!(out.contains("--release"));
+    }
+    let pc_plans: Vec<BuildPlan> = resolve_build_plans(TargetArg::HarmonyPc, RenderArg::Auto, true);
+    assert_eq!(pc_plans.len(), 1);
+    assert!(
+        pc_plans[0].get_steps()[0]
+            .get_args()
+            .iter()
+            .any(|a: &String| a == "pc")
+    );
+    let qa_hw: Vec<BuildPlan> =
+        resolve_build_plans(TargetArg::QuickappHuawei, RenderArg::Auto, true);
+    assert!(
+        qa_hw[0].get_steps()[0]
+            .get_args()
+            .iter()
+            .any(|a: &String| a == "huawei")
+    );
 }

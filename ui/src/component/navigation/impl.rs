@@ -598,6 +598,13 @@ impl EuvBottomNav {
         };
         let drag_sig: Signal<f32> = ctx.get_swipe_drag_offset();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+        let init_pres: NavDockPresentation =
+            resolve_nav_dock_presentation(vp_sig.get_untracked(), safe_sig.get_untracked());
+        let init_vertical: bool = init_pres.get_orientation() == NavDockOrientation::Vertical;
+        let init_icon_only: bool = init_pres.get_icon_only();
+        let orientation_cell: Rc<Cell<NavDockOrientation>> =
+            Rc::new(Cell::new(init_pres.get_orientation()));
         let slot_h_pad: f32 = CONTROL_INSET * 0.5;
         let pill_radius: f32 = concentric_radius(init_g.get_radius_lg(), CONTROL_INSET);
         let init_primary: SurfaceColors = init_p.surface(SurfaceRole::Primary);
@@ -622,7 +629,7 @@ impl EuvBottomNav {
                     inset: (Some(0.0), None, None, Some(0.0))
                     width: Length::Percent(100.0)
                     height: Length::Percent(100.0)
-                    padding: Edges::symmetric(0.0, slot_h_pad)
+                    padding: if init_vertical { Edges::symmetric(slot_h_pad, 0.0) } else { Edges::symmetric(0.0, slot_h_pad) }
                     z_index: 0
                     pointer_events: PointerEvents::None
                 }
@@ -644,6 +651,7 @@ impl EuvBottomNav {
             row {
                 style: {
                     display: initial_display
+                    direction: if init_vertical { FlexDirection::Column } else { FlexDirection::Row }
                     position: Position::Absolute
                     inset: (Some(0.0), None, None, Some(0.0))
                     width: Length::Percent(100.0)
@@ -658,8 +666,8 @@ impl EuvBottomNav {
                     node_ref: indicator_spacer
                     style: {
                         display: initial_spacer_display
-                        width: Length::Percent(initial_spacer_pct)
-                        height: Length::Px(1.0)
+                        width: if init_vertical { Length::Px(1.0) } else { Length::Percent(initial_spacer_pct) }
+                        height: if init_vertical { Length::Percent(initial_spacer_pct) } else { Length::Px(1.0) }
                         flex_shrink: 0.0
                         pointer_events: PointerEvents::None
                     }
@@ -667,8 +675,8 @@ impl EuvBottomNav {
                 view {
                     node_ref: indicator_slot_anchor
                     style: {
-                        width: Length::Percent(slot_pct)
-                        height: Length::Percent(100.0)
+                        width: if init_vertical { Length::Percent(100.0) } else { Length::Percent(slot_pct) }
+                        height: if init_vertical { Length::Percent(slot_pct) } else { Length::Percent(100.0) }
                         flex_shrink: 0.0
                         pointer_events: PointerEvents::None
                     }
@@ -725,8 +733,10 @@ impl EuvBottomNav {
                         flex_grow: 1.0
                         flex_shrink: 1.0
                         min_width: Length::Px(0.0)
-                        height: Length::Percent(100.0)
-                        padding: Edges::symmetric(0.0, slot_h_pad)
+                        min_height: Length::Px(0.0)
+                        width: if init_vertical { Length::Percent(100.0) } else { Length::Auto }
+                        height: if init_vertical { Length::Auto } else { Length::Percent(100.0) }
+                        padding: if init_vertical { Edges::symmetric(slot_h_pad, 0.0) } else { Edges::symmetric(0.0, slot_h_pad) }
                         z_index: 1
                     }
                     column {
@@ -752,6 +762,7 @@ impl EuvBottomNav {
                         text {
                             node_ref: label_node
                             style: {
+                                display: if init_icon_only { Display::None } else { Display::Flex }
                                 font_size: 10.5
                                 font_weight: if init_under { FontWeight::Bold } else { FontWeight::Medium }
                                 color: init_fg
@@ -780,6 +791,7 @@ impl EuvBottomNav {
         let bar_node: NodeId = view! {
             row {
                 style: {
+                    direction: if init_vertical { FlexDirection::Column } else { FlexDirection::Row }
                     width: Length::Percent(100.0)
                     height: Length::Percent(100.0)
                     justify: JustifyContent::SpaceBetween
@@ -793,8 +805,8 @@ impl EuvBottomNav {
         };
         let scene_tabs: SceneHandle = ctx.get_scene().clone();
         let paths_for_pill: Rc<[String]> = Rc::clone(&route_paths);
-        let prev_tab_state: Cell<(Option<usize>, Option<usize>, ThemeKey)> =
-            Cell::new((initial_idx, None, init_tok.key()));
+        let prev_tab_state: Cell<(Option<usize>, Option<usize>, ThemeKey, bool)> =
+            Cell::new((initial_idx, None, init_tok.key(), init_icon_only));
         let (tabs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let cur_idx: Option<usize> = active_route
@@ -805,20 +817,33 @@ impl EuvBottomNav {
                     })
                     .flatten();
                 let dx: f32 = drag_sig.get();
+                let cur_vp: Size = vp_sig.get();
+                let cur_safe: SafeAreaInsets = safe_sig.get();
+                let pres: NavDockPresentation = resolve_nav_dock_presentation(cur_vp, cur_safe);
+                let is_icon_only: bool = pres.get_icon_only();
                 let next_under: Option<usize> = if dx.abs() <= 0.5 {
                     cur_idx
                 } else {
-                    let vp_w: f32 = vp_sig.get().get_width();
+                    let vp_w: f32 = cur_vp.get_width();
                     (0..item_count).find(|i: &usize| {
                         bottom_nav_tab_under_pill(*i, cur_idx, item_count, dx, vp_w)
                     })
                 };
                 let next_hover: Option<usize> = hovered_tab.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-                let (old_under, old_hover, old_key): (Option<usize>, Option<usize>, ThemeKey) =
-                    prev_tab_state.replace((next_under, next_hover, live_tok.key()));
+                let (old_under, old_hover, old_key, old_compact): (
+                    Option<usize>,
+                    Option<usize>,
+                    ThemeKey,
+                    bool,
+                ) = prev_tab_state.replace((next_under, next_hover, live_tok.key(), is_icon_only));
                 let theme_changed: bool = old_key != live_tok.key();
-                if !theme_changed && next_under == old_under && next_hover == old_hover {
+                let compact_changed: bool = old_compact != is_icon_only;
+                if !theme_changed
+                    && !compact_changed
+                    && next_under == old_under
+                    && next_hover == old_hover
+                {
                     return;
                 }
                 let live_p: ThemePalette = live_tok.get_palette();
@@ -837,6 +862,7 @@ impl EuvBottomNav {
                             let icon_canvas: NodeId = entry.icon_canvas;
                             let label_node: NodeId = entry.label_node;
                             let affected: bool = theme_changed
+                                || compact_changed
                                 || old_under == Some(tab_idx)
                                 || next_under == Some(tab_idx)
                                 || old_hover == Some(tab_idx)
@@ -857,8 +883,13 @@ impl EuvBottomNav {
                                 tree.mark_dirty(tab_col, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(label_node) {
-                                node.get_mut_style()
-                                    .get_mut_text()
+                                let st: &mut Style = node.get_mut_style();
+                                st.get_mut_layout().set_display(if is_icon_only {
+                                    Display::None
+                                } else {
+                                    Display::Flex
+                                });
+                                st.get_mut_text()
                                     .set_weight(if under {
                                         FontWeight::Bold
                                     } else {
@@ -883,6 +914,7 @@ impl EuvBottomNav {
         let last_idx_route: Rc<Cell<Option<usize>>> = Rc::clone(&last_idx);
         let last_drag_route: Rc<Cell<f32>> = Rc::clone(&last_drag_tx);
         let tab_slots_anim: Rc<[NodeId]> = Rc::clone(&tab_slots_rc);
+        let orient_route: Rc<Cell<NavDockOrientation>> = Rc::clone(&orientation_cell);
         let (route_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let mut initialized: bool = false;
             Effect::new(move || {
@@ -899,22 +931,29 @@ impl EuvBottomNav {
                     return;
                 }
                 let prev_drag: f32 = last_drag_route.replace(0.0);
+                let is_vert: bool = orient_route.get() == NavDockOrientation::Vertical;
                 let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                 let dirty_all: u16 = dirty_layout | DIRTY_PAINT;
                 ctx_anim.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         if let Some(target_i) = next_idx {
                             let bar_visible: bool = tree.is_node_visible(bar_node);
-                            let cur_visual_tx: f32 = if bar_visible {
+                            let cur_visual_t: f32 = if bar_visible {
                                 tree.get_node(indicator_node)
                                     .map(|n: &SceneNode| {
-                                        n.style_ref().get_paint().get_transform().get_translate_x()
+                                        let tr: Transform2D =
+                                            n.style_ref().get_paint().get_transform();
+                                        if is_vert {
+                                            tr.get_translate_y()
+                                        } else {
+                                            tr.get_translate_x()
+                                        }
                                     })
                                     .unwrap_or(prev_drag)
                             } else {
                                 0.0
                             };
-                            let from_x: f32 = if !bar_visible {
+                            let from_axis: f32 = if !bar_visible {
                                 0.0
                             } else if let Some(old_i) = prev_idx
                                 && old_i != target_i
@@ -930,7 +969,15 @@ impl EuvBottomNav {
                                     (Some(old_n), Some(new_n)) => {
                                         let old_b: Rect = old_n.get_layout_box().get_bounds();
                                         let new_b: Rect = new_n.get_layout_box().get_bounds();
-                                        if old_b.get_width() > 1.0 && new_b.get_width() > 1.0 {
+                                        if is_vert {
+                                            if old_b.get_height() > 1.0 && new_b.get_height() > 1.0
+                                            {
+                                                Some(old_b.get_y() - new_b.get_y())
+                                            } else {
+                                                None
+                                            }
+                                        } else if old_b.get_width() > 1.0 && new_b.get_width() > 1.0
+                                        {
                                             Some(old_b.get_x() - new_b.get_x())
                                         } else {
                                             None
@@ -939,19 +986,29 @@ impl EuvBottomNav {
                                     _ => None,
                                 };
                                 let delta_px: f32 = exact_delta.unwrap_or_else(|| {
-                                    let bar_w: f32 = tree
+                                    let bar_span: f32 = tree
                                         .get_node(bar_node)
                                         .map(|n: &SceneNode| {
-                                            n.get_layout_box().get_content_bounds().get_width()
+                                            let cb: Rect = n.get_layout_box().get_content_bounds();
+                                            if is_vert {
+                                                cb.get_height()
+                                            } else {
+                                                cb.get_width()
+                                            }
                                         })
-                                        .filter(|w: &f32| *w > 1.0)
+                                        .filter(|s: &f32| *s > 1.0)
                                         .unwrap_or(0.0);
-                                    let slot_w: f32 = bar_w / (item_count as f32);
-                                    ((old_i as f32) - (target_i as f32)) * slot_w
+                                    let slot_span: f32 = bar_span / (item_count as f32);
+                                    ((old_i as f32) - (target_i as f32)) * slot_span
                                 });
-                                delta_px + cur_visual_tx
+                                delta_px + cur_visual_t
                             } else {
-                                cur_visual_tx
+                                cur_visual_t
+                            };
+                            let start_pt: Point = if is_vert {
+                                Point::new(0.0, from_axis)
+                            } else {
+                                Point::new(from_axis, 0.0)
                             };
                             tree.cancel_subtree_transitions(indicator_node);
                             let spacer_disp: Display = if target_i > 0 {
@@ -966,16 +1023,27 @@ impl EuvBottomNav {
                                     .set_display(Display::Flex);
                             }
                             if let Some(node) = tree.get_node_mut(indicator_spacer) {
-                                node.get_mut_style()
-                                    .get_mut_layout()
-                                    .set_display(spacer_disp)
-                                    .set_width(Length::Percent(spacer_pct));
+                                let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                                lay.set_display(spacer_disp);
+                                if is_vert {
+                                    lay.set_width(Length::Px(1.0))
+                                        .set_height(Length::Percent(spacer_pct));
+                                } else {
+                                    lay.set_width(Length::Percent(spacer_pct))
+                                        .set_height(Length::Px(1.0));
+                                }
                             }
                             if let Some(node) = tree.get_node_mut(indicator_node) {
                                 let st: &mut Style = node.get_mut_style();
                                 st.get_mut_layout().set_display(Display::Flex);
-                                st.get_mut_paint().set_transform(if from_x.abs() > 0.5 {
-                                    Transform2D::new(from_x, 0.0, 1.0, 1.0, 0.0)
+                                st.get_mut_paint().set_transform(if from_axis.abs() > 0.5 {
+                                    Transform2D::new(
+                                        start_pt.get_x(),
+                                        start_pt.get_y(),
+                                        1.0,
+                                        1.0,
+                                        0.0,
+                                    )
                                 } else {
                                     Transform2D::default()
                                 });
@@ -986,12 +1054,12 @@ impl EuvBottomNav {
                             tree.mark_dirty(indicator_node, dirty_all);
                             if let Some(old_i) = prev_idx
                                 && old_i != target_i
-                                && from_x.abs() > 0.5
+                                && from_axis.abs() > 0.5
                             {
                                 tree.start_transition(
                                     NodeTransition::slide_fade(
                                         indicator_node,
-                                        Point::new(from_x, 0.0),
+                                        start_pt,
                                         Point::new(0.0, 0.0),
                                         1.0,
                                         1.0,
@@ -1000,11 +1068,11 @@ impl EuvBottomNav {
                                     )
                                     .with_easing(MOTION_EASE_ENTER),
                                 );
-                            } else if from_x.abs() > 0.5 {
+                            } else if from_axis.abs() > 0.5 {
                                 tree.start_transition(
                                     NodeTransition::slide_fade(
                                         indicator_node,
-                                        Point::new(from_x, 0.0),
+                                        start_pt,
                                         Point::new(0.0, 0.0),
                                         1.0,
                                         1.0,
@@ -1035,8 +1103,10 @@ impl EuvBottomNav {
             })
         });
         let ctx_resize: Context = ctx.clone();
-        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let last_drag_resize: Rc<Cell<f32>> = Rc::clone(&last_drag_tx);
+        let last_idx_resize: Rc<Cell<Option<usize>>> = Rc::clone(&last_idx);
+        let orient_resize: Rc<Cell<NavDockOrientation>> = Rc::clone(&orientation_cell);
+        let tab_slots_resize: Rc<[NodeId]> = Rc::clone(&tab_slots_rc);
         let (resize_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let mut prev_vp: Size = vp_sig.get_untracked();
             let mut prev_safe: SafeAreaInsets = safe_sig.get_untracked();
@@ -1049,16 +1119,77 @@ impl EuvBottomNav {
                 prev_vp = next_vp;
                 prev_safe = next_safe;
                 last_drag_resize.set(0.0);
+                let pres: NavDockPresentation = resolve_nav_dock_presentation(next_vp, next_safe);
+                let next_orient: NavDockOrientation = pres.get_orientation();
+                let is_vert: bool = next_orient == NavDockOrientation::Vertical;
+                orient_resize.set(next_orient);
+                let dir: FlexDirection = if is_vert {
+                    FlexDirection::Column
+                } else {
+                    FlexDirection::Row
+                };
+                let slot_edges: Edges = if is_vert {
+                    Edges::symmetric(slot_h_pad, 0.0)
+                } else {
+                    Edges::symmetric(0.0, slot_h_pad)
+                };
+                let cur_idx: usize = last_idx_resize.get().unwrap_or(0);
+                let spacer_pct: f32 = (cur_idx as f32) * slot_pct;
                 let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                 let dirty_all: u16 = dirty_layout | DIRTY_PAINT;
                 ctx_resize.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         tree.cancel_subtree_transitions(indicator_node);
-                        if let Some(node) = tree.get_node_mut(indicator_node) {
+                        if let Some(node) = tree.get_node_mut(bar_node) {
                             node.get_mut_style()
-                                .get_mut_paint()
-                                .set_transform(Transform2D::default());
+                                .get_mut_layout()
+                                .set_flex_direction(dir);
                         }
+                        if let Some(node) = tree.get_node_mut(indicator_track) {
+                            node.get_mut_style()
+                                .get_mut_layout()
+                                .set_flex_direction(dir);
+                        }
+                        if let Some(node) = tree.get_node_mut(indicator_spacer) {
+                            let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            if is_vert {
+                                lay.set_width(Length::Px(1.0))
+                                    .set_height(Length::Percent(spacer_pct));
+                            } else {
+                                lay.set_width(Length::Percent(spacer_pct))
+                                    .set_height(Length::Px(1.0));
+                            }
+                        }
+                        if let Some(node) = tree.get_node_mut(indicator_slot_anchor) {
+                            let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            if is_vert {
+                                lay.set_width(Length::Percent(100.0))
+                                    .set_height(Length::Percent(slot_pct));
+                            } else {
+                                lay.set_width(Length::Percent(slot_pct))
+                                    .set_height(Length::Percent(100.0));
+                            }
+                        }
+                        if let Some(node) = tree.get_node_mut(indicator_node) {
+                            let st: &mut Style = node.get_mut_style();
+                            st.get_mut_layout().set_padding(slot_edges);
+                            st.get_mut_paint().set_transform(Transform2D::default());
+                        }
+                        for &slot_id in tab_slots_resize.iter() {
+                            if let Some(node) = tree.get_node_mut(slot_id) {
+                                let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                                lay.set_padding(slot_edges);
+                                if is_vert {
+                                    lay.set_width(Length::Percent(100.0))
+                                        .set_height(Length::Auto);
+                                } else {
+                                    lay.set_width(Length::Auto)
+                                        .set_height(Length::Percent(100.0));
+                                }
+                                tree.mark_dirty(slot_id, dirty_all);
+                            }
+                        }
+                        tree.mark_dirty(bar_node, dirty_all);
                         tree.mark_dirty(indicator_spacer, dirty_all);
                         tree.mark_dirty(indicator_slot_anchor, dirty_all);
                         tree.mark_dirty(indicator_track, dirty_all);
@@ -1072,12 +1203,14 @@ impl EuvBottomNav {
         let last_idx_drag: Rc<Cell<Option<usize>>> = Rc::clone(&last_idx);
         let last_drag_live: Rc<Cell<f32>> = Rc::clone(&last_drag_tx);
         let tab_slots_drag: Rc<[NodeId]> = Rc::clone(&tab_slots_rc);
+        let orient_drag: Rc<Cell<NavDockOrientation>> = Rc::clone(&orientation_cell);
         let (drag_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let dx: f32 = drag_sig.get();
                 let Some(cur_i) = last_idx_drag.get() else {
                     return;
                 };
+                let is_vert: bool = orient_drag.get() == NavDockOrientation::Vertical;
                 let vp_w: f32 = ctx_drag
                     .get_viewport_size()
                     .get_untracked()
@@ -1094,41 +1227,63 @@ impl EuvBottomNav {
                     ctx_drag.get_scene().with_write(
                         |tree: &mut SceneTree| {
                             tree.cancel_subtree_transitions(indicator_node);
-                            let slot_w: f32 = tab_slots_drag
+                            let slot_span: f32 = tab_slots_drag
                                 .first()
                                 .and_then(|id: &NodeId| tree.get_node(*id))
-                                .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_width())
-                                .filter(|w: &f32| *w > 1.0)
+                                .map(|n: &SceneNode| {
+                                    let b: Rect = n.get_layout_box().get_bounds();
+                                    if is_vert {
+                                        b.get_height()
+                                    } else {
+                                        b.get_width()
+                                    }
+                                })
+                                .filter(|s: &f32| *s > 1.0)
                                 .unwrap_or_else(|| {
-                                    let bar_w: f32 = tree
+                                    let bar_span: f32 = tree
                                         .get_node(bar_node)
                                         .map(|n: &SceneNode| {
-                                            n.get_layout_box().get_content_bounds().get_width()
+                                            let cb: Rect = n.get_layout_box().get_content_bounds();
+                                            if is_vert {
+                                                cb.get_height()
+                                            } else {
+                                                cb.get_width()
+                                            }
                                         })
-                                        .filter(|w: &f32| *w > 1.0)
+                                        .filter(|s: &f32| *s > 1.0)
                                         .unwrap_or(0.0);
-                                    bar_w / (item_count as f32)
+                                    bar_span / (item_count as f32)
                                 });
-                            let tx: f32 = frac * slot_w;
-                            last_drag_live.set(tx);
+                            let offset: f32 = frac * slot_span;
+                            last_drag_live.set(offset);
+                            let (tx, ty): (f32, f32) = if is_vert {
+                                (0.0, offset)
+                            } else {
+                                (offset, 0.0)
+                            };
                             if let Some(node) = tree.get_node_mut(indicator_node) {
                                 node.get_mut_style()
                                     .get_mut_paint()
-                                    .set_transform(Transform2D::new(tx, 0.0, 1.0, 1.0, 0.0));
+                                    .set_transform(Transform2D::new(tx, ty, 1.0, 1.0, 0.0));
                             }
                             tree.mark_dirty(indicator_node, DIRTY_PAINT);
                         },
                         (),
                     );
                 } else {
-                    let prev_tx: f32 = last_drag_live.replace(0.0);
-                    if prev_tx.abs() > 0.5 {
+                    let prev_offset: f32 = last_drag_live.replace(0.0);
+                    if prev_offset.abs() > 0.5 {
+                        let start_pt: Point = if is_vert {
+                            Point::new(0.0, prev_offset)
+                        } else {
+                            Point::new(prev_offset, 0.0)
+                        };
                         ctx_drag.get_scene().with_write(
                             |tree: &mut SceneTree| {
                                 tree.start_transition(
                                     NodeTransition::slide_fade(
                                         indicator_node,
-                                        Point::new(prev_tx, 0.0),
+                                        start_pt,
                                         Point::new(0.0, 0.0),
                                         1.0,
                                         1.0,

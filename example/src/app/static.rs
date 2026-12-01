@@ -37,4 +37,8 @@ thread_local! {
     pub(crate) static WEB_DUAL_CANVAS_COORDINATOR: RefCell<ShowcaseWebDualCanvasCoordinator> = RefCell::new(ShowcaseWebDualCanvasCoordinator::default());
     /// DOM event timestamp in milliseconds of the latest touch contact used to ignore synthetic post-touch mouse hover events.
     pub(crate) static WEB_LAST_TOUCH_TS_MS: Cell<f64> = const { Cell::new(-10_000.0) };
+    /// Persistent zero-DOM canvas host runtime for Mini-Program, QuickApp, and WASM Wearable shells.
+    pub(crate) static HOST_CANVAS_RUNTIME: RefCell<Option<HostCanvasRuntime>> = const { RefCell::new(None) };
+    /// Outbound JSON host command queue drained by Mini-Program, QuickApp, and WASM Wearable JS bridges.
+    pub(crate) static HOST_OUTBOUND_COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }

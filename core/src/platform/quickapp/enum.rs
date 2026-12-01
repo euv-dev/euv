@@ -29,6 +29,8 @@ pub enum QuickAppFeatureModule {
     Prompt,
     /// `@system.share` OS share sheet integration.
     Share,
+    /// `@system.sensor` accelerometer and gyroscope motion streams.
+    Sensor,
 }
 
 /// Normalized QuickApp UX application and page lifecycle hooks mapped into EUV `SystemEvent`s.
@@ -63,6 +65,8 @@ pub enum QuickAppLifecycleHook {
         /// Covered keyboard height in physical pixels.
         height_px: u32,
     },
+    /// Host network reachability change (`@system.network`).
+    OnNetworkChanged(NetworkStatus),
 }
 
 /// Outbound `@system.*` host bridge command drained by the generated QuickApp UX shell.
@@ -96,4 +100,15 @@ pub enum QuickAppHostCommand {
         /// Physical canvas height in pixels.
         height: u32,
     },
+    /// Opens or closes the QuickApp soft keyboard proxy `<input>`.
+    ShowKeyboard {
+        /// Whether keyboard input is active.
+        enabled: bool,
+        /// Logical anchor rect for the focused input.
+        rect: Rect,
+    },
+    /// Shows a QuickApp `@system.prompt.showToast` message.
+    ShowToast(String),
+    /// Opens an external URI via QuickApp `@system.router.push({ uri })`.
+    OpenUrl(String),
 }

@@ -2099,25 +2099,36 @@ impl EuvAppShell {
                 if let Some(mode_sig) = layout_mode_opt {
                     let _: bool = mode_sig.set_if_changed(shell_mode);
                 }
-                let show_bottom_nav: bool = has_bottom_nav && is_mobile && !is_fullscreen;
-                let top_inset: f32 = safe.get_top();
-                let bottom_inset: f32 = safe.get_bottom();
-                let left_inset: f32 = safe.get_left();
-                let right_inset: f32 = safe.get_right();
+                let chrome_metrics: ShellViewportMetrics = ShellViewportMetrics::new(
+                    vp_w,
+                    vp_h,
+                    safe,
+                    has_bottom_nav,
+                    is_fullscreen,
+                    is_chrome_hidden,
+                    bp.is_compact(),
+                );
+                let chrome: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&chrome_metrics);
+                let show_bottom_nav: bool = chrome.get_show_dock();
+                let top_inset: f32 = safe.get_top().max(0.0);
+                let bottom_inset: f32 = safe.get_bottom().max(0.0);
+                let left_inset: f32 = safe.get_left().max(0.0);
+                let right_inset: f32 = safe.get_right().max(0.0);
+                let eff_top_inset: f32 = chrome.get_mobile_header_top_inset();
                 let safe_bar_content_h: f32 = SHELL_TOPBAR_CONTROL_HEIGHT
                     + SHELL_TOPBAR_SAFE_TOP_GAP
                     + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
-                let mobile_bar_h: f32 = if top_inset > 0.0 {
-                    top_inset + safe_bar_content_h
+                let mobile_bar_h: f32 = if eff_top_inset > 0.0 {
+                    eff_top_inset + safe_bar_content_h
                 } else {
                     MOBILE_HEADER_HEIGHT
                 };
-                let mobile_pad_top: f32 = if top_inset > 0.0 {
-                    top_inset + SHELL_TOPBAR_SAFE_TOP_GAP
+                let mobile_pad_top: f32 = if eff_top_inset > 0.0 {
+                    eff_top_inset + SHELL_TOPBAR_SAFE_TOP_GAP
                 } else {
                     0.0
                 };
-                let mobile_pad_bottom: f32 = if top_inset > 0.0 {
+                let mobile_pad_bottom: f32 = if eff_top_inset > 0.0 {
                     SHELL_TOPBAR_SAFE_BOTTOM_GAP
                 } else {
                     0.0
@@ -2128,22 +2139,14 @@ impl EuvAppShell {
                     SHELL_DESKTOP_HEADER_HEIGHT
                 };
                 let desktop_pad_top: f32 = if top_inset > 0.0 { top_inset } else { 0.0 };
-                let float_gap: f32 = if bp.is_compact() {
-                    SHELL_BOTTOM_NAV_FLOAT_COMPACT
-                } else {
-                    SHELL_BOTTOM_NAV_FLOAT_WIDE
-                };
-                let dock_bottom: f32 = float_gap + bottom_inset;
-                let usable_w: f32 = (vp_w - left_inset - right_inset).max(200.0);
-                let side_margin: f32 = if bp.is_compact() {
-                    SHELL_BOTTOM_NAV_SIDE_MARGIN
-                } else {
-                    SHELL_BOTTOM_NAV_SIDE_MARGIN_WIDE
-                };
-                let min_dock_w: f32 = 240.0_f32.min((usable_w - 16.0).max(160.0));
-                let dock_w: f32 =
-                    (usable_w - side_margin * 2.0).clamp(min_dock_w, SHELL_BOTTOM_NAV_MAX_WIDTH);
-                let dock_left: f32 = left_inset + ((usable_w - dock_w) * 0.5).max(8.0);
+                let dock_w: f32 = chrome.get_dock_width();
+                let dock_h: f32 = chrome.get_dock_height();
+                let dock_left: f32 = chrome.get_dock_left();
+                let dock_top: Option<f32> = chrome.get_dock_top();
+                let dock_bottom: Option<f32> = chrome.get_dock_bottom();
+                let dock_hide_dx: f32 = chrome.get_dock_hide_dx();
+                let dock_hide_dy: f32 = chrome.get_dock_hide_dy();
+                let route_stage_insets: Edges = chrome.get_route_stage_insets();
                 let active_top_h: f32 = if is_desktop {
                     desktop_bar_h
                 } else {
@@ -2153,9 +2156,11 @@ impl EuvAppShell {
                 let body_h: f32 = if top_reclaimed {
                     vp_h
                 } else {
-                    (vp_h - active_top_h - div_h).max(120.0)
+                    (vp_h - active_top_h - div_h).max(96.0)
                 };
-                let main_h: f32 = body_h;
+                let main_h: f32 =
+                    (body_h - route_stage_insets.get_top() - route_stage_insets.get_bottom())
+                        .max(64.0);
                 if is_desktop || is_fullscreen {
                     let _: bool = menu_open.set_if_changed(false);
                     let _: bool = drawer_expanded.set_if_changed(false);
@@ -2176,7 +2181,6 @@ impl EuvAppShell {
                 } else {
                     Display::Flex
                 };
-                let bottom_hide_dy: f32 = SHELL_BOTTOM_NAV_HEIGHT + dock_bottom + 12.0;
                 handle_layout.with_write(
                     |tree: &mut SceneTree| {
                         let target_sidebar_parent: NodeId =
@@ -2242,9 +2246,13 @@ impl EuvAppShell {
                             tree.mark_dirty(top_bar, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(top_bar_divider) {
+                            let div_l: f32 = chrome.get_top_divider_left_inset();
+                            let div_r: f32 = chrome.get_top_divider_right_inset();
                             n.get_mut_style()
                                 .get_mut_layout()
-                                .set_display(Display::Flex);
+                                .set_display(Display::Flex)
+                                .set_width(Length::Px((vp_w - div_l - div_r).max(0.0)))
+                                .set_margin(Edges::new(0.0, div_r, 0.0, div_l));
                             tree.mark_dirty(top_bar_divider, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(desktop_top_bar) {
@@ -2520,29 +2528,26 @@ impl EuvAppShell {
                         } else {
                             SPACE_MD
                         };
-                        let page_top_pad: f32 = if is_chrome_hidden && top_inset > 0.0 {
+                        let page_top_pad: f32 = if is_chrome_hidden
+                            && top_inset > 0.0
+                            && route_stage_insets.get_top() <= 0.5
+                        {
                             main_pad + top_inset
                         } else {
                             main_pad
                         };
-                        let main_left_pad: f32 = if is_desktop && !is_fullscreen {
-                            main_pad
-                        } else {
-                            main_pad + left_inset
-                        };
-                        let main_bottom_pad: f32 = if show_bottom_nav && !is_chrome_hidden {
-                            main_pad + SHELL_BOTTOM_NAV_HEIGHT + dock_bottom + 12.0
-                        } else {
-                            main_pad + bottom_inset
-                        };
-                        let page_edges: Edges = Edges::new(
-                            page_top_pad,
-                            main_pad + right_inset,
-                            main_bottom_pad,
-                            main_left_pad,
-                        );
+                        let main_bottom_pad: f32 = main_pad + chrome.get_content_extra_bottom_pad();
+                        let page_edges: Edges =
+                            Edges::new(page_top_pad, main_pad, main_bottom_pad, main_pad);
                         if let Some(pad_sig) = page_padding {
                             let _: bool = pad_sig.set_if_changed(page_edges);
+                        }
+                        if let Some(cn) = tree.get_node_mut(content_column) {
+                            cn.get_mut_style()
+                                .get_mut_layout()
+                                .set_padding(route_stage_insets)
+                                .set_overflow(Overflow::Hidden);
+                            tree.mark_dirty(content_column, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(main_area) {
                             let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
@@ -2597,11 +2602,11 @@ impl EuvAppShell {
                                     st.get_mut_layout()
                                         .set_display(Display::Flex)
                                         .set_width(Length::Px(dock_w))
-                                        .set_height(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
+                                        .set_height(Length::Px(dock_h))
                                         .set_left(Some(dock_left))
-                                        .set_bottom(Some(dock_bottom))
+                                        .set_bottom(dock_bottom)
                                         .set_right(None)
-                                        .set_top(None)
+                                        .set_top(dock_top)
                                         .set_padding(dock_host_pad);
                                     st.get_mut_paint()
                                         .set_pointer_events(PointerEvents::None)
@@ -2613,7 +2618,7 @@ impl EuvAppShell {
                                     NodeTransition::slide_fade(
                                         bottom_bar_host,
                                         Point::new(0.0, 0.0),
-                                        Point::new(0.0, bottom_hide_dy),
+                                        Point::new(dock_hide_dx, dock_hide_dy),
                                         1.0,
                                         0.0,
                                         motion_duration(MOTION_EMPHASIZED_SECS),
@@ -2628,18 +2633,18 @@ impl EuvAppShell {
                                     st.get_mut_layout()
                                         .set_display(Display::None)
                                         .set_width(Length::Px(dock_w))
-                                        .set_height(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
+                                        .set_height(Length::Px(dock_h))
                                         .set_left(Some(dock_left))
-                                        .set_bottom(Some(dock_bottom))
+                                        .set_bottom(dock_bottom)
                                         .set_right(None)
-                                        .set_top(None)
+                                        .set_top(dock_top)
                                         .set_padding(dock_host_pad);
                                     st.get_mut_paint()
                                         .set_pointer_events(PointerEvents::None)
                                         .set_opacity(0.0)
                                         .set_transform(Transform2D::new(
-                                            0.0,
-                                            bottom_hide_dy,
+                                            dock_hide_dx,
+                                            dock_hide_dy,
                                             1.0,
                                             1.0,
                                             0.0,
@@ -2654,17 +2659,17 @@ impl EuvAppShell {
                                 st.get_mut_layout()
                                     .set_display(Display::Flex)
                                     .set_width(Length::Px(dock_w))
-                                    .set_height(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
+                                    .set_height(Length::Px(dock_h))
                                     .set_left(Some(dock_left))
-                                    .set_bottom(Some(dock_bottom))
+                                    .set_bottom(dock_bottom)
                                     .set_right(None)
-                                    .set_top(None)
+                                    .set_top(dock_top)
                                     .set_padding(dock_host_pad);
                                 st.get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
                                     .set_opacity(if chrome_toggled { 0.0 } else { 1.0 })
                                     .set_transform(if chrome_toggled {
-                                        Transform2D::new(0.0, bottom_hide_dy, 1.0, 1.0, 0.0)
+                                        Transform2D::new(dock_hide_dx, dock_hide_dy, 1.0, 1.0, 0.0)
                                     } else {
                                         Transform2D::default()
                                     });
@@ -2677,7 +2682,7 @@ impl EuvAppShell {
                                 tree.start_transition(
                                     NodeTransition::slide_fade(
                                         bottom_bar_host,
-                                        Point::new(0.0, bottom_hide_dy),
+                                        Point::new(dock_hide_dx, dock_hide_dy),
                                         Point::new(0.0, 0.0),
                                         0.0,
                                         1.0,

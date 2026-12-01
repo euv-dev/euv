@@ -271,7 +271,8 @@ impl WebCssFontCache {
 }
 
 /// Construction helpers for fixed-slot CoreText cache entries.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+/// Inherent implementation of [`CoreTextFontCacheEntry`].
 impl CoreTextFontCacheEntry {
     /// Creates an empty unpopulated CoreText cache slot.
     ///
@@ -292,7 +293,8 @@ impl CoreTextFontCacheEntry {
 }
 
 /// Construction helpers for the thread-local Apple CoreText handle cache.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+/// Inherent implementation of [`CoreTextFontCache`].
 impl CoreTextFontCache {
     /// Creates an empty, zero-allocation fixed-slot Clock-LRU CoreText font handle cache.
     ///
@@ -316,7 +318,8 @@ impl CoreTextFontCache {
 }
 
 /// Automatic CoreFoundation and CoreGraphics handle release on thread exit.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+/// Implements [`Drop`] for [`CoreTextFontCache`].
 impl Drop for CoreTextFontCache {
     /// Releases the scratch `CGBitmapContextRef`, every cached `CTFontRef`, and the singleton `CGColorSpaceRef`.
     ///
@@ -340,6 +343,7 @@ impl Drop for CoreTextFontCache {
 
 /// Construction helpers for lazily resolved FreeType face slots.
 #[cfg(any(target_os = "linux", target_os = "android"))]
+/// Inherent implementation of [`FtLazyFace`].
 impl FtLazyFace {
     /// Creates an unprobed lazy face slot incurring zero filesystem or FreeType overhead until first demand.
     ///
@@ -358,6 +362,7 @@ impl FtLazyFace {
 
 /// Construction helpers for Android NDK `AFontMatcher` fallback face slots.
 #[cfg(target_os = "android")]
+/// Inherent implementation of [`FtAndroidFallbackFace`].
 impl FtAndroidFallbackFace {
     /// Creates an empty Android fallback face cache slot.
     ///
@@ -377,6 +382,7 @@ impl FtAndroidFallbackFace {
 
 /// Automatic FreeType face, library, and Android `AFontMatcher` release on thread exit.
 #[cfg(any(target_os = "linux", target_os = "android"))]
+/// Implements [`Drop`] for [`FreeTypeRuntime`].
 impl Drop for FreeTypeRuntime {
     /// Releases all lazily opened `FT_Face` handles, `FT_Library`, and Android `AFontMatcher`.
     ///
@@ -390,6 +396,7 @@ impl Drop for FreeTypeRuntime {
 
 /// Construction helpers for the thread-local Web offscreen glyph canvas scratchpad.
 #[cfg(target_arch = "wasm32")]
+/// Inherent implementation of [`WebFontScratch`].
 impl WebFontScratch {
     /// Creates an empty, zero-DOM-allocation Web font scratchpad.
     ///
@@ -418,6 +425,7 @@ impl WebFontScratch {
 
 /// Construction helpers for fixed-slot Win32 GDI cache entries.
 #[cfg(target_os = "windows")]
+/// Inherent implementation of [`Win32FontCacheEntry`].
 impl Win32FontCacheEntry {
     /// Creates an empty unpopulated Win32 GDI font cache slot.
     ///
@@ -438,6 +446,7 @@ impl Win32FontCacheEntry {
 
 /// Construction helpers for the thread-local Win32 GDI + lazy DirectWrite font handle cache.
 #[cfg(target_os = "windows")]
+/// Inherent implementation of [`Win32FontCache`].
 impl Win32FontCache {
     /// Creates an empty, zero-allocation fixed-slot Clock-LRU Win32 font handle cache.
     ///
@@ -461,6 +470,7 @@ impl Win32FontCache {
 
 /// Automatic Win32 GDI `HFONT`, memory `HDC`, and lazy COM `IDWriteFactory` release on thread exit.
 #[cfg(target_os = "windows")]
+/// Implements [`Drop`] for [`Win32FontCache`].
 impl Drop for Win32FontCache {
     /// Deletes every cached `HFONT`, the persistent memory `HDC`, and any lazily initialized `IDWriteFactory`.
     ///

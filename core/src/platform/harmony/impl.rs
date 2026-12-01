@@ -46,6 +46,33 @@ impl HarmonyDeviceType {
         }
     }
 
+    /// Parses a canonical HarmonyOS device type or alias (`"phone"`, `"tablet"`, `"2in1"`, `"pc"`, `"harmony-pc"`, `"foldable"`, `"wearable"`, `"watch"`, `"tv"`, `"car"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Case-insensitive device identifier or alias.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching `HarmonyDeviceType`, if recognized.
+    #[must_use]
+    pub fn from_str_id(name: &str) -> Option<Self> {
+        let lower: String = name.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            HARMONY_DEVICE_PHONE => Some(Self::Phone),
+            HARMONY_DEVICE_TABLET => Some(Self::Tablet),
+            HARMONY_DEVICE_PC_2IN1
+            | HARMONY_ALIAS_PC
+            | HARMONY_ALIAS_HARMONY_PC
+            | HARMONY_ALIAS_DESKTOP => Some(Self::Pc2In1),
+            HARMONY_DEVICE_FOLDABLE => Some(Self::Foldable),
+            HARMONY_DEVICE_WATCH | HARMONY_ALIAS_WATCH => Some(Self::Watch),
+            HARMONY_DEVICE_TV | HARMONY_ALIAS_VISION => Some(Self::Tv),
+            HARMONY_DEVICE_AUTOMOTIVE | HARMONY_ALIAS_AUTOMOTIVE => Some(Self::Automotive),
+            _ => None,
+        }
+    }
+
     /// Returns all 7 supported HarmonyOS / OpenHarmony device form factors.
     ///
     /// # Returns
@@ -177,9 +204,23 @@ impl HarmonyPlatform {
             profile.get_logical_height(),
             false,
         );
+        let initial_window_mode: HarmonyWindowMode = match device_type {
+            HarmonyDeviceType::Pc2In1 => HarmonyWindowMode::Floating,
+            HarmonyDeviceType::Tablet | HarmonyDeviceType::Foldable => {
+                HarmonyWindowMode::Fullscreen
+            }
+            HarmonyDeviceType::Phone
+            | HarmonyDeviceType::Watch
+            | HarmonyDeviceType::Tv
+            | HarmonyDeviceType::Automotive => HarmonyWindowMode::Fullscreen,
+        };
         Self {
             profile,
             fold_state: HarmonyFoldState::Expanded,
+            window_mode: initial_window_mode,
+            active_modifiers: Modifiers::default(),
+            last_cursor: CursorIcon::Default,
+            outbound_commands: Vec::new(),
             attached_native_window: 0,
             attached_xcomponent: 0,
             safe_area,
@@ -562,6 +603,28 @@ impl HarmonyPlatform {
                     emitted.push(WindowEvent::System(SystemEvent::DeepLink(uri)));
                 }
             }
+            HarmonyLifecycleHook::OnWindowModeChanged(mode) => {
+                self.set_window_mode(mode);
+                let fs: FullscreenMode = if mode == HarmonyWindowMode::Fullscreen {
+                    FullscreenMode::Exclusive
+                } else {
+                    FullscreenMode::Windowed
+                };
+                for rec in self.get_mut_windows().values_mut() {
+                    rec.get_mut_state().set_fullscreen(fs);
+                }
+                if mode == HarmonyWindowMode::Minimized {
+                    self.set_pump_paused(true);
+                    emitted.push(WindowEvent::System(SystemEvent::Inactive));
+                } else {
+                    self.set_pump_paused(false);
+                }
+            }
+            HarmonyLifecycleHook::OnNetworkStatusChanged(status) => {
+                emitted.push(WindowEvent::System(SystemEvent::NetworkStatusChanged(
+                    status,
+                )));
+            }
         }
         self.get_mut_pending_events().extend(emitted.clone());
         emitted
@@ -618,12 +681,66 @@ impl HarmonyPlatform {
     ///
     /// - `Option<WindowEvent>` - Translated keyboard event if recognized.
     pub fn handle_key_event(&mut self, ohos_code: i32, down: bool) -> Option<WindowEvent> {
+        let mods: Modifiers = self.get_active_modifiers();
+        self.handle_key_event_with_modifiers(ohos_code, down, mods, false)
+    }
+
+    /// Translates an OpenHarmony NDK key code with explicit modifier keys and repeat state (for HarmonyOS PC keyboards).
+    ///
+    /// Automatically maintains internal `active_modifiers` when Shift, Ctrl, Alt, or Meta keys are pressed or released.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `i32` - OpenHarmony NDK key code (`HARMONY_KEYCODE_*`).
+    /// - `bool` - `true` for key down, `false` for key up.
+    /// - `Modifiers` - Active keyboard modifier bitset.
+    /// - `bool` - Whether this key press is an auto-repeat event.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowEvent>` - Translated keyboard event if `ohos_code` maps to a non-modifier `KeyCode`.
+    pub fn handle_key_event_with_modifiers(
+        &mut self,
+        ohos_code: i32,
+        down: bool,
+        mut mods: Modifiers,
+        repeat: bool,
+    ) -> Option<WindowEvent> {
+        let mut tracked: Modifiers = self.get_active_modifiers();
+        match ohos_code {
+            HARMONY_KEYCODE_SHIFT_LEFT | HARMONY_KEYCODE_SHIFT_RIGHT => {
+                tracked.set_shift(down);
+                self.set_active_modifiers(tracked);
+                return None;
+            }
+            HARMONY_KEYCODE_CTRL_LEFT | HARMONY_KEYCODE_CTRL_RIGHT => {
+                tracked.set_ctrl(down);
+                self.set_active_modifiers(tracked);
+                return None;
+            }
+            HARMONY_KEYCODE_ALT_LEFT | HARMONY_KEYCODE_ALT_RIGHT => {
+                tracked.set_alt(down);
+                self.set_active_modifiers(tracked);
+                return None;
+            }
+            HARMONY_KEYCODE_META_LEFT | HARMONY_KEYCODE_META_RIGHT => {
+                tracked.set_meta(down);
+                self.set_active_modifiers(tracked);
+                return None;
+            }
+            _ => {}
+        }
+        mods.set_shift(mods.get_shift() || tracked.get_shift());
+        mods.set_ctrl(mods.get_ctrl() || tracked.get_ctrl());
+        mods.set_alt(mods.get_alt() || tracked.get_alt());
+        mods.set_meta(mods.get_meta() || tracked.get_meta());
         let code: KeyCode = harmony_keycode_to_euv(ohos_code);
         if code == KeyCode::Unknown {
             return None;
         }
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
-        let kev: KeyEvent = KeyEvent::new(code, Modifiers::default(), false);
+        let kev: KeyEvent = KeyEvent::new(code, mods, repeat);
         let ev: WindowEvent = if down {
             WindowEvent::KeyDown(wid, kev)
         } else {
@@ -631,6 +748,111 @@ impl HarmonyPlatform {
         };
         self.get_mut_pending_events().push(ev.clone());
         Some(ev)
+    }
+
+    /// Returns `true` when this `HarmonyPlatform` targets HarmonyOS PC / 2-in-1 desktop environments.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - HarmonyOS platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `HarmonyDeviceType::Pc2In1`.
+    #[must_use]
+    pub fn is_pc_desktop(&self) -> bool {
+        self.get_profile().get_device_type() == HarmonyDeviceType::Pc2In1
+    }
+
+    /// Drains all queued outbound ArkTS / N-API host commands for HarmonyOS PC windowing, cursor, IME, and OS bridges.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<HarmonyHostCommand>` - Ordered host commands to execute in ArkTS / N-API.
+    pub fn drain_host_commands(&mut self) -> Vec<HarmonyHostCommand> {
+        take(self.get_mut_outbound_commands())
+    }
+
+    /// Translates an OpenHarmony PC/Tablet mouse event (`OH_NativeXComponent_MouseEvent`) into normalized EUV pointer events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `i32` - Mouse action (`HARMONY_MOUSE_PRESS`..`HARMONY_MOUSE_CANCEL`).
+    /// - `i32` - Mouse button (`HARMONY_MOUSE_BUTTON_*`).
+    /// - `f32` - Component-local physical X coordinate.
+    /// - `f32` - Component-local physical Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized desktop mouse pointer events.
+    pub fn handle_mouse_event(
+        &mut self,
+        action: i32,
+        button: i32,
+        phys_x: f32,
+        phys_y: f32,
+    ) -> Vec<WindowEvent> {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        let scale: f32 = self.get_profile().get_density().max(0.75);
+        let lx: f32 = phys_x / scale;
+        let ly: f32 = phys_y / scale;
+        let btn: PointerButton = harmony_mouse_button_to_euv(button);
+        let mods: Modifiers = self.get_active_modifiers();
+        let ptr: PointerEvent =
+            PointerEvent::new(0, PointerDevice::Mouse, Point::new(lx, ly), btn, 1.0, mods);
+        let ev: WindowEvent = match action {
+            HARMONY_MOUSE_PRESS => WindowEvent::PointerDown(wid, ptr),
+            HARMONY_MOUSE_RELEASE => WindowEvent::PointerUp(wid, ptr),
+            HARMONY_MOUSE_MOVE => WindowEvent::PointerMove(wid, ptr),
+            HARMONY_MOUSE_CANCEL => WindowEvent::PointerCancel(wid, 0),
+            _ => return Vec::new(),
+        };
+        self.get_mut_pending_events().push(ev.clone());
+        vec![ev]
+    }
+
+    /// Translates a HarmonyOS PC mouse-wheel or trackpad two-finger scroll delta into `WindowEvent::Scroll`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `f32` - Horizontal scroll delta in logical vp.
+    /// - `f32` - Vertical scroll delta in logical vp.
+    ///
+    /// # Returns
+    ///
+    /// - `WindowEvent` - Normalized scroll event also enqueued for `poll_events()`.
+    pub fn handle_scroll_event(&mut self, delta_x: f32, delta_y: f32) -> WindowEvent {
+        let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
+        let dx: f32 = if delta_x.is_finite() { delta_x } else { 0.0 };
+        let dy: f32 = if delta_y.is_finite() { delta_y } else { 0.0 };
+        let ev: WindowEvent = WindowEvent::Scroll(wid, Point::new(dx, dy));
+        self.get_mut_pending_events().push(ev.clone());
+        ev
+    }
+
+    /// Translates a HarmonyOS Watch digital crown rotation delta into vertical scroll events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `f32` - Rotary crown delta in detents.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Normalized scroll event when `delta` is non-zero.
+    pub fn handle_crown_event(&mut self, delta: f32) -> Vec<WindowEvent> {
+        if !delta.is_finite() || delta.abs() < 1e-5 {
+            return Vec::new();
+        }
+        let scroll_ev: WindowEvent =
+            self.handle_scroll_event(0.0, delta * WEARABLE_CROWN_PIXELS_PER_DETENT);
+        vec![scroll_ev]
     }
 
     /// Dispatches committed HarmonyOS IME UTF-8 text into `WindowEvent::TextInput`.
@@ -670,7 +892,10 @@ impl WindowController for HarmonyPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                rec.get_mut_config().set_title(title);
+                rec.get_mut_config().set_title(title.clone());
+                self.get_mut_outbound_commands()
+                    .push(HarmonyHostCommand::SetWindowTitle(title.clone()));
+                let _: bool = dispatch_native_action(HARMONY_ACTION_WINDOW_TITLE, &title, "");
                 Ok(())
             }
             WindowCommand::SetFullscreen(id, mode) => {
@@ -680,12 +905,21 @@ impl WindowController for HarmonyPlatform {
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 rec.get_mut_config().set_fullscreen(mode);
                 rec.get_mut_state().set_fullscreen(mode);
+                let target_mode: HarmonyWindowMode = if mode == FullscreenMode::Windowed {
+                    HarmonyWindowMode::Floating
+                } else {
+                    HarmonyWindowMode::Fullscreen
+                };
+                self.set_window_mode(target_mode);
+                self.get_mut_outbound_commands()
+                    .push(HarmonyHostCommand::SetWindowMode(target_mode));
                 let arg: &str = if mode == FullscreenMode::Windowed {
                     FULLSCREEN_ACTION_OFF
                 } else {
                     FULLSCREEN_ACTION_ON
                 };
                 let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, arg, "");
+                let _: bool = dispatch_native_action(HARMONY_ACTION_WINDOW_MODE, arg, "");
                 Ok(())
             }
             WindowCommand::SetRenderMode(id, mode) => {
@@ -714,38 +948,98 @@ impl WindowController for HarmonyPlatform {
                 if self.get_mut_windows().remove(&id).is_none() {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
                 }
+                self.get_mut_outbound_commands()
+                    .push(HarmonyHostCommand::CloseWindow(id));
                 Ok(())
             }
             WindowCommand::SetSize(id, width, height) => {
+                let clamped_w: u32 = width.max(1);
+                let clamped_h: u32 = height.max(1);
                 let scale: f32 = {
                     let rec: &mut HarmonyWindowRecord = self
                         .get_mut_windows()
                         .get_mut(&id)
                         .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                     let s: f32 = rec.get_state().get_scale_factor();
-                    rec.get_mut_config().set_size(width.max(1), height.max(1));
+                    rec.get_mut_config().set_size(clamped_w, clamped_h);
                     rec.get_mut_state()
-                        .set_logical_width(width.max(1) as f32)
-                        .set_logical_height(height.max(1) as f32)
-                        .set_physical_width(((width.max(1) as f32) * s).round() as u32)
-                        .set_physical_height(((height.max(1) as f32) * s).round() as u32);
+                        .set_logical_width(clamped_w as f32)
+                        .set_logical_height(clamped_h as f32)
+                        .set_physical_width(((clamped_w as f32) * s).round() as u32)
+                        .set_physical_height(((clamped_h as f32) * s).round() as u32);
                     s
                 };
-                self.get_mut_pending_events().push(WindowEvent::Resized(
-                    id,
-                    width.max(1),
-                    height.max(1),
-                    scale,
-                ));
+                self.get_mut_outbound_commands()
+                    .push(HarmonyHostCommand::SetWindowSize {
+                        width: clamped_w,
+                        height: clamped_h,
+                    });
+                self.get_mut_pending_events()
+                    .push(WindowEvent::Resized(id, clamped_w, clamped_h, scale));
+                Ok(())
+            }
+            WindowCommand::SetDecorations(id, enabled) => {
+                let rec: &mut HarmonyWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.get_mut_config().set_decorations(enabled);
+                self.get_mut_outbound_commands()
+                    .push(HarmonyHostCommand::SetDecorations(enabled));
+                let arg: &str = if enabled {
+                    HARMONY_ACTION_ARG_ON
+                } else {
+                    HARMONY_ACTION_ARG_OFF
+                };
+                let _: bool = dispatch_native_action(HARMONY_ACTION_DECORATIONS, arg, "");
+                Ok(())
+            }
+            WindowCommand::SetAlwaysOnTop(id, enabled) => {
+                let rec: &mut HarmonyWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.get_mut_config().set_always_on_top(enabled);
+                self.get_mut_outbound_commands()
+                    .push(HarmonyHostCommand::SetAlwaysOnTop(enabled));
+                let arg: &str = if enabled {
+                    HARMONY_ACTION_ARG_ON
+                } else {
+                    HARMONY_ACTION_ARG_OFF
+                };
+                let _: bool = dispatch_native_action(HARMONY_ACTION_ALWAYS_ON_TOP, arg, "");
+                Ok(())
+            }
+            WindowCommand::SetCursor(id, cursor) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                if self.get_last_cursor() != cursor {
+                    self.set_last_cursor(cursor);
+                    self.get_mut_outbound_commands()
+                        .push(HarmonyHostCommand::SetCursor(cursor));
+                    let style_id: String = harmony_cursor_to_pointer_style(cursor).to_string();
+                    let _: bool = dispatch_native_action(HARMONY_ACTION_CURSOR, &style_id, "");
+                }
+                Ok(())
+            }
+            WindowCommand::SetIme(id, enabled, rect) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                self.get_mut_outbound_commands()
+                    .push(HarmonyHostCommand::SetIme { enabled, rect });
+                let arg: &str = if enabled {
+                    HARMONY_ACTION_ARG_SHOW
+                } else {
+                    HARMONY_ACTION_ARG_HIDE
+                };
+                let _: bool = dispatch_native_action(HARMONY_ACTION_IME, arg, "");
                 Ok(())
             }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::SetResizable(id, _)
-            | WindowCommand::SetDecorations(id, _)
-            | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetVisible(id, _)
-            | WindowCommand::SetCursor(id, _)
-            | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
@@ -810,7 +1104,17 @@ impl PlatformBackend for HarmonyPlatform {
                 caps.biometrics = false;
                 caps.rotary_input = true;
             }
-            HarmonyDeviceType::Tablet | HarmonyDeviceType::Pc2In1 | HarmonyDeviceType::Foldable => {
+            HarmonyDeviceType::Pc2In1 => {
+                caps.multi_window = true;
+                caps.hover_pointer = true;
+                caps.hardware_keyboard = true;
+                caps.touch = true;
+                caps.rotary_input = false;
+            }
+            HarmonyDeviceType::Tablet | HarmonyDeviceType::Foldable => {
+                caps.multi_window = true;
+                caps.hover_pointer = true;
+                caps.hardware_keyboard = true;
                 caps.rotary_input = false;
             }
         }
@@ -832,7 +1136,9 @@ impl PlatformBackend for HarmonyPlatform {
         self.set_next_id(self.get_next_id().wrapping_add(1));
         let profile: HarmonyDeviceProfile = self.get_profile();
         let mut oh_cfg: WindowConfig = config.clone();
-        oh_cfg.set_size(profile.get_logical_width(), profile.get_logical_height());
+        if self.primary_window_id().is_none() || !self.is_pc_desktop() {
+            oh_cfg.set_size(profile.get_logical_width(), profile.get_logical_height());
+        }
         let mut state: WindowState = WindowState::from_config(id, &oh_cfg, profile.get_density());
         state.set_safe_area(self.get_safe_area());
         state.set_system_theme(self.get_theme());
@@ -1016,6 +1322,8 @@ impl PlatformBackend for HarmonyPlatform {
     /// - `Result<(), PlatformError>` - Write status.
     fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError> {
         self.set_clipboard(Some(text.to_string()));
+        self.get_mut_outbound_commands()
+            .push(HarmonyHostCommand::SetClipboard(text.to_string()));
         let _: bool = write_system_clipboard(text);
         Ok(())
     }

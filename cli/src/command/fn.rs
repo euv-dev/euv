@@ -351,7 +351,7 @@ fn dev_target_for_run(target: TargetArg) -> DevTargetArg {
         TargetArg::Web => DevTargetArg::Web,
         TargetArg::Tui => DevTargetArg::Tui,
         TargetArg::Cli => DevTargetArg::Cli,
-        TargetArg::Harmony => DevTargetArg::Harmony,
+        TargetArg::Harmony | TargetArg::HarmonyPc => DevTargetArg::Harmony,
         TargetArg::Wearos
         | TargetArg::Watchos
         | TargetArg::HarmonyWearable
@@ -367,8 +367,16 @@ fn dev_target_for_run(target: TargetArg) -> DevTargetArg {
         | TargetArg::Baidu
         | TargetArg::Qq
         | TargetArg::Kuaishou
+        | TargetArg::Jd
+        | TargetArg::Xhs
+        | TargetArg::Dingtalk
+        | TargetArg::Feishu
+        | TargetArg::Taobao
+        | TargetArg::Meituan
         | TargetArg::HarmonyAtomic => DevTargetArg::Miniapp,
-        TargetArg::Quickapp => DevTargetArg::Quickapp,
+        TargetArg::Quickapp | TargetArg::QuickappAlliance | TargetArg::QuickappHuawei => {
+            DevTargetArg::Quickapp
+        }
         _ => DevTargetArg::Native,
     }
 }
@@ -587,6 +595,7 @@ pub fn resolve_run_step_with_form_factor(
     let spec: TargetSpec = spec_for_platform(target);
     let name: &str = spec.get_name().as_str();
     if name == NAME_HARMONY
+        || name == NAME_HARMONY_PC
         || name == NAME_WEAROS
         || name == NAME_WATCHOS
         || name == NAME_HARMONY_WEARABLE
@@ -602,8 +611,16 @@ pub fn resolve_run_step_with_form_factor(
         || name == NAME_BAIDU
         || name == NAME_QQ
         || name == NAME_KUAISHOU
+        || name == NAME_JD
+        || name == NAME_XHS
+        || name == NAME_DINGTALK
+        || name == NAME_FEISHU
+        || name == NAME_TAOBAO
+        || name == NAME_MEITUAN
         || name == NAME_HARMONY_ATOMIC
         || name == NAME_QUICKAPP
+        || name == NAME_QUICKAPP_ALLIANCE
+        || name == NAME_QUICKAPP_HUAWEI
     {
         let plans: Vec<BuildPlan> =
             resolve_build_plans_with_form_factor(target, form_factor, render, release);

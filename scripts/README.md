@@ -13,10 +13,11 @@ scripts/
 │   ├── build-web.sh               # Zero-JS WebAssembly release bundle (dist/web)
 │   ├── build-ios-sim.sh           # Release iOS Simulator .app build & launch
 │   ├── build-android-apk.sh       # Release Android & Wear OS (--wearos) native APK build & adb install
-│   ├── build-harmony.sh           # HarmonyOS / OpenHarmony Stage-Model XComponent host & native .so build
-│   ├── build-wearable.sh          # Smart wearable host generator (Wear OS, watchOS, HarmonyOS, Vela, vivo BlueOS, OPPO, Garmin, Zepp OS)
-│   ├── build-miniapp.sh           # Super-app MiniApp host generator (WeChat, Alipay, Douyin, Baidu, QQ, Kuaishou)
-│   ├── build-quickapp.sh          # QuickApp Alliance & Huawei QuickApp host generator
+│   ├── build-harmony.sh           # HarmonyOS / OpenHarmony App, 2in1 PC, Watch & Atomic Service N-API/XComponent/EGL .so build
+│   ├── build-wearable.sh          # Smart wearable host generator (Wear OS, watchOS SwiftUI/Rust, HarmonyOS, Vela, vivo BlueOS, OPPO, Garmin, Zepp OS)
+│   ├── build-miniapp.sh           # Super-app MiniApp host generator (13 ecosystems: WeChat, Alipay, Douyin, Baidu, QQ, Kuaishou, JD, XHS, DingTalk, Feishu, Taobao, Meituan, Harmony Atomic)
+│   ├── build-quickapp.sh          # QuickApp Alliance & Huawei QuickApp zero-DOM WASM host generator
+│   ├── wasm-host-common.sh        # Shared zero-DOM wasm-bindgen host build helper for MiniApp, QuickApp & WASM Wearable hosts
 │   ├── build-theme-variants.sh    # Builds all 17 theme-feature WebAssembly showcase variants
 │   └── write-release-manifest.py  # Generates deterministic SHA-256 release inventory manifests
 ├── env/

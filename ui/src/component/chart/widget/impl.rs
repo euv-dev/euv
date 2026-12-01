@@ -798,13 +798,16 @@ impl EuvEChart {
             let vp_sig: Signal<Size> = local_fs_ctx.get_viewport_size();
             let init_safe: SafeAreaInsets = safe_sig.get_untracked();
             let init_vp: Size = vp_sig.get_untracked();
+            let init_fs: FullscreenSafeLayout = resolve_fullscreen_safe_layout(init_vp, init_safe);
+            let init_head: Edges = init_fs.get_header_padding();
+            let init_body: Edges = init_fs.get_body_padding();
             let modal_base_min_w: f32 = ECHART_MODAL_MIN_WIDTH.max(modal_min_sz.get_width());
             let modal_base_min_h: f32 = ECHART_MODAL_MIN_HEIGHT.max(modal_min_sz.get_height());
             let init_canvas_w: f32 =
-                (init_vp.get_width() - init_safe.get_left() - init_safe.get_right())
+                (init_vp.get_width() - init_body.get_left() - init_body.get_right())
                     .max(modal_base_min_w);
             let init_canvas_h: f32 =
-                (init_vp.get_height() - 64.0 - init_safe.get_top() - init_safe.get_bottom())
+                (init_vp.get_height() - 56.0 - init_head.get_top() - init_body.get_bottom())
                     .max(modal_base_min_h);
             let mut modal_scroll_st: Style = Style::default();
             modal_scroll_st
@@ -834,12 +837,7 @@ impl EuvEChart {
                         style: {
                             width: Length::Percent(100.0)
                             flex_shrink: 0.0
-                            padding: Edges::new(
-                                SPACE_SM + init_safe.get_top(),
-                                SPACE_MD + init_safe.get_right(),
-                                SPACE_SM,
-                                SPACE_MD + init_safe.get_left()
-                            )
+                            padding: init_head
                             justify: JustifyContent::SpaceBetween
                             align: AlignItems::Center
                             gap: SPACE_SM
@@ -983,10 +981,10 @@ impl EuvEChart {
                             min_height: Length::Px(0.0)
                             width: Length::Percent(100.0)
                             padding: Edges::new(
-                                0.0,
-                                init_safe.get_right(),
-                                init_safe.get_bottom(),
-                                init_safe.get_left()
+                                SPACE_XS,
+                                init_body.get_right(),
+                                init_body.get_bottom(),
+                                init_body.get_left()
                             )
                             stop_scroll_propagation: true
                         }
@@ -1052,31 +1050,30 @@ impl EuvEChart {
                     if !fs_open.get_untracked() {
                         return;
                     }
-                    let next_w: f32 = (vp.get_width() - safe.get_left() - safe.get_right())
+                    let fs_lay: FullscreenSafeLayout = resolve_fullscreen_safe_layout(vp, safe);
+                    let fs_head: Edges = fs_lay.get_header_padding();
+                    let fs_body: Edges = fs_lay.get_body_padding();
+                    let next_w: f32 = (vp.get_width() - fs_body.get_left() - fs_body.get_right())
                         .max(modal_base_min_w)
                         * z;
-                    let next_h: f32 = (vp.get_height() - 56.0 - safe.get_top() - safe.get_bottom())
-                        .max(modal_base_min_h)
-                        * z;
+                    let next_h: f32 =
+                        (vp.get_height() - 56.0 - fs_head.get_top() - fs_body.get_bottom())
+                            .max(modal_base_min_h)
+                            * z;
                     let pct_label: String = format!("{}%", (z * 100.0).round() as u32);
                     handle_safe.with_write(
                         |tree: &mut SceneTree| {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             if let Some(n) = tree.get_node_mut(top_bar_node) {
-                                n.get_mut_style().get_mut_layout().set_padding(Edges::new(
-                                    SPACE_SM + safe.get_top(),
-                                    SPACE_MD + safe.get_right(),
-                                    SPACE_SM,
-                                    SPACE_MD + safe.get_left(),
-                                ));
+                                n.get_mut_style().get_mut_layout().set_padding(fs_head);
                                 tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
                             }
                             if let Some(n) = tree.get_node_mut(body_host_node) {
                                 n.get_mut_style().get_mut_layout().set_padding(Edges::new(
                                     SPACE_XS,
-                                    safe.get_right(),
-                                    safe.get_bottom(),
-                                    safe.get_left(),
+                                    fs_body.get_right(),
+                                    fs_body.get_bottom(),
+                                    fs_body.get_left(),
                                 ));
                                 tree.mark_dirty(body_host_node, dirty_l | DIRTY_PAINT);
                             }

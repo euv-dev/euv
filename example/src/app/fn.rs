@@ -163,24 +163,68 @@ pub fn create_showcase_app_for_platform(
     platform: PlatformKind,
     mode: RenderMode,
 ) -> Result<(App, ShowcaseState), PlatformError> {
+    create_showcase_app_for_platform_with_viewport(
+        platform,
+        mode,
+        SHOWCASE_WINDOW_WIDTH,
+        SHOWCASE_WINDOW_HEIGHT,
+        1.0,
+        SafeAreaInsets::default(),
+    )
+}
+
+/// Builds an `App` and reactive `ShowcaseState` reporting a specific host `PlatformKind` with explicit logical viewport, DPR, and safe-area insets.
+///
+/// Supports compact smartwatch viewports down to `120x120` logical dp without enforcing desktop/mobile 320px clamping.
+///
+/// # Arguments
+///
+/// - `PlatformKind` - Active host platform identity (`MiniApp`, `QuickApp`, `Wearable`, `HarmonyOs`, `Android`, `Ios`, etc.).
+/// - `RenderMode` - Initial rendering pipeline mode.
+/// - `u32` - Initial logical viewport width in dp.
+/// - `u32` - Initial logical viewport height in dp.
+/// - `f32` - Display pixel ratio (`>= 0.5`).
+/// - `SafeAreaInsets` - Initial host safe-area / capsule / round-dial insets.
+///
+/// # Returns
+///
+/// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
+pub fn create_showcase_app_for_platform_with_viewport(
+    platform: PlatformKind,
+    mode: RenderMode,
+    logical_width: u32,
+    logical_height: u32,
+    initial_scale: f32,
+    safe_area: SafeAreaInsets,
+) -> Result<(App, ShowcaseState), PlatformError> {
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     clear_provided_theme();
+    let init_w: u32 = logical_width.max(HOST_MIN_VIEWPORT_DIM);
+    let init_h: u32 = logical_height.max(HOST_MIN_VIEWPORT_DIM);
+    let init_scale: f32 = if initial_scale.is_finite() && initial_scale > 0.0 {
+        initial_scale.clamp(0.5, 6.0)
+    } else {
+        1.0
+    };
     let render_cfg: RenderConfig = default_showcase_render_config(mode, false);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
-        .set_size(SHOWCASE_WINDOW_WIDTH, SHOWCASE_WINDOW_HEIGHT)
+        .set_size(init_w, init_h)
         .set_render(render_cfg)
         .set_icon(Some(euv_brand_logo_image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
-    let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::emulating(
-        platform,
-        1.0,
-        SafeAreaInsets::default(),
-    ));
+    let backend: Box<dyn PlatformBackend> =
+        Box::new(HeadlessPlatform::emulating(platform, init_scale, safe_area));
     let mut app: App = App::with_platform(app_cfg, backend)?;
+    let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
+    let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
+    app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::SafeAreaChanged(safe_area)));
     let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
     app.attach_game_host(state.get_game_host().clone());
@@ -570,12 +614,18 @@ pub fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &s
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
 pub fn euv_web_boot() {
-    let _: u64 = euv_example_web_start();
+    let external_host_mode: bool =
+        Reflect::get(&global(), &JsValue::from_str(HOST_GLOBAL_MODE_KEY))
+            .ok()
+            .and_then(|val: JsValue| val.as_string())
+            .map(|s: String| !s.is_empty())
+            .unwrap_or(false);
+    if external_host_mode {
+        return;
+    }
     let Some(win): Option<Window> = window() else {
         return;
     };
-    #[cfg(debug_assertions)]
-    web_attach_dev_automation_bridge(&win);
     let Some(doc): Option<Document> = win.document() else {
         return;
     };
@@ -585,6 +635,9 @@ pub fn euv_web_boot() {
     let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>() else {
         return;
     };
+    let _: u64 = euv_example_web_start();
+    #[cfg(debug_assertions)]
+    web_attach_dev_automation_bridge(&win);
     web_attach_ime_proxy(&doc);
     register_native_action_bridge(web_native_action_bridge);
     register_frame_wakeup(web_mark_needs_frame);
@@ -2969,4 +3022,1379 @@ pub fn euv_web_current_route() -> String {
             Err(_) => String::new(),
         }
     })
+}
+
+/// Escapes `raw` for safe inclusion inside a JSON string literal.
+///
+/// # Arguments
+///
+/// - `&str` - Arbitrary UTF-8 string to escape.
+///
+/// # Returns
+///
+/// - `String` - JSON-escaped content without surrounding quotes.
+#[cfg(target_arch = "wasm32")]
+fn host_json_escape(raw: &str) -> String {
+    let mut out: String = String::with_capacity(raw.len() + 8);
+    for ch in raw.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Enqueues a raw JSON command object for the external MiniApp/QuickApp/Wearable JS host bridge.
+///
+/// # Arguments
+///
+/// - `String` - Serialized JSON object string.
+#[cfg(target_arch = "wasm32")]
+fn host_push_command_json(cmd_json: String) {
+    HOST_OUTBOUND_COMMANDS.with(|queue: &RefCell<Vec<String>>| {
+        if let Ok(mut borrow) = queue.try_borrow_mut() {
+            borrow.push(cmd_json);
+        }
+    });
+}
+
+/// Captures core `NATIVE_ACTION_*` bridge requests into the JSON host command queue for non-DOM JS runtimes.
+///
+/// # Arguments
+///
+/// - `&str` - Canonical `NATIVE_ACTION_*` kind.
+/// - `&str` - Primary action argument.
+/// - `&str` - Secondary action argument.
+///
+/// # Returns
+///
+/// - `bool` - `true` when queued for the external host bridge.
+#[cfg(target_arch = "wasm32")]
+fn host_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
+    if kind == NATIVE_ACTION_CLIPBOARD {
+        let escaped: String = host_json_escape(arg2);
+        host_push_command_json(format!(
+            "{{\"kind\":\"{HOST_CMD_SET_CLIPBOARD}\",\"value\":\"{escaped}\"}}"
+        ));
+        return true;
+    }
+    if kind == NATIVE_ACTION_IME {
+        let enabled: bool = arg1 == WEB_IME_ACTION_SHOW;
+        let rect_escaped: String = host_json_escape(arg2);
+        host_push_command_json(format!(
+            "{{\"kind\":\"{HOST_CMD_SHOW_KEYBOARD}\",\"enabled\":{enabled},\"rect\":\"{rect_escaped}\"}}"
+        ));
+        return true;
+    }
+    if kind == NATIVE_ACTION_HAPTIC {
+        host_push_command_json(format!("{{\"kind\":\"{HOST_CMD_VIBRATE_SHORT}\"}}"));
+        return true;
+    }
+    if kind == NATIVE_ACTION_OPEN_URL {
+        if !is_valid_external_url(arg1) {
+            return false;
+        }
+        let escaped: String = host_json_escape(arg1.trim());
+        host_push_command_json(format!(
+            "{{\"kind\":\"{HOST_CMD_OPEN_URL}\",\"url\":\"{escaped}\"}}"
+        ));
+        return true;
+    }
+    if kind == NATIVE_ACTION_TOAST || kind == NATIVE_ACTION_NOTIFY {
+        let msg: &str = if !arg2.is_empty() { arg2 } else { arg1 };
+        let escaped: String = host_json_escape(msg);
+        host_push_command_json(format!(
+            "{{\"kind\":\"{HOST_CMD_SHOW_TOAST}\",\"message\":\"{escaped}\"}}"
+        ));
+        return true;
+    }
+    if kind == NATIVE_ACTION_FULLSCREEN {
+        let enabled: bool = arg1 == WEB_FS_ACTION_ON;
+        host_push_command_json(format!(
+            "{{\"kind\":\"{HOST_CMD_SET_FULLSCREEN}\",\"enabled\":{enabled}}}"
+        ));
+        return true;
+    }
+    if kind == NATIVE_ACTION_EXIT {
+        host_push_command_json(format!(
+            "{{\"kind\":\"{HOST_CMD_NAVIGATE_BACK}\",\"delta\":1}}"
+        ));
+        return true;
+    }
+    let k_esc: String = host_json_escape(kind);
+    let a1_esc: String = host_json_escape(arg1);
+    let a2_esc: String = host_json_escape(arg2);
+    host_push_command_json(format!(
+        "{{\"kind\":\"{k_esc}\",\"arg1\":\"{a1_esc}\",\"arg2\":\"{a2_esc}\"}}"
+    ));
+    true
+}
+
+/// Marks the active zero-DOM canvas host runtime dirty so the next `euv_host_step` rasterizes an updated frame.
+#[cfg(target_arch = "wasm32")]
+fn host_mark_dirty() {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        if let Ok(mut borrow) = slot.try_borrow_mut()
+            && let Some(rt) = borrow.as_mut()
+        {
+            rt.set_dirty(true);
+        }
+    });
+}
+
+/// Computes and stores the tightest physical pixel bounding box from `app.last_frame_damage()` onto `rt`.
+///
+/// # Arguments
+///
+/// - `&mut HostCanvasRuntime` - Active zero-DOM host runtime.
+/// - `bool` - When `true`, forces full framebuffer damage bounds.
+#[cfg(target_arch = "wasm32")]
+fn host_sync_dirty_rect(rt: &mut HostCanvasRuntime, force_full: bool) {
+    let (phys_w, phys_h): (u32, u32) = rt
+        .get_app()
+        .get_renderer()
+        .framebuffer()
+        .map(|fb: &Framebuffer| (fb.get_width(), fb.get_height()))
+        .unwrap_or((0, 0));
+    if phys_w == 0 || phys_h == 0 {
+        rt.set_dirty_x(0)
+            .set_dirty_y(0)
+            .set_dirty_w(0)
+            .set_dirty_h(0);
+        return;
+    }
+    let damage: DamageRegion = rt.get_app().last_frame_damage();
+    if force_full || rt.get_force_full_dirty() || damage.get_full_damage() {
+        rt.set_force_full_dirty(false)
+            .set_dirty_x(0)
+            .set_dirty_y(0)
+            .set_dirty_w(phys_w)
+            .set_dirty_h(phys_h);
+        return;
+    }
+    let rects: Vec<PixelDirtyRect> = damage_region_to_pixel_dirty_rects(damage, phys_w, phys_h);
+    if rects.is_empty() {
+        rt.set_dirty_x(0)
+            .set_dirty_y(0)
+            .set_dirty_w(phys_w)
+            .set_dirty_h(phys_h);
+        return;
+    }
+    let mut min_x: u32 = phys_w;
+    let mut min_y: u32 = phys_h;
+    let mut max_x: u32 = 0;
+    let mut max_y: u32 = 0;
+    for rect in rects.iter() {
+        let rx: u32 = rect.get_x();
+        let ry: u32 = rect.get_y();
+        let rx2: u32 = rx.saturating_add(rect.get_width()).min(phys_w);
+        let ry2: u32 = ry.saturating_add(rect.get_height()).min(phys_h);
+        if rx < min_x {
+            min_x = rx;
+        }
+        if ry < min_y {
+            min_y = ry;
+        }
+        if rx2 > max_x {
+            max_x = rx2;
+        }
+        if ry2 > max_y {
+            max_y = ry2;
+        }
+    }
+    if max_x <= min_x || max_y <= min_y {
+        rt.set_dirty_x(0)
+            .set_dirty_y(0)
+            .set_dirty_w(phys_w)
+            .set_dirty_h(phys_h);
+    } else {
+        rt.set_dirty_x(min_x)
+            .set_dirty_y(min_y)
+            .set_dirty_w(max_x - min_x)
+            .set_dirty_h(max_y - min_y);
+    }
+}
+
+/// Initializes the zero-DOM WebAssembly canvas host runtime for Mini-Programs, QuickApps, and WASM Wearables.
+///
+/// # Arguments
+///
+/// - `u32` - Host platform category (`1` = `MiniApp`, `2` = `QuickApp`, `3` = `Wearable`).
+/// - `&str` - Canonical vendor identifier (e.g. `"wechat"`, `"alliance"`, `"vivo-watch"`).
+/// - `u32` - Initial logical viewport width in dp.
+/// - `u32` - Initial logical viewport height in dp.
+/// - `f32` - Active display pixel ratio (`>= 0.5`).
+/// - `f32` - Top safe-area / capsule inset in logical dp.
+/// - `f32` - Bottom safe-area inset in logical dp.
+///
+/// # Returns
+///
+/// - `u64` - Initial deterministic rendered frame hash (`0` on failure).
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_init(
+    host_kind: u32,
+    vendor: &str,
+    logical_w: u32,
+    logical_h: u32,
+    dpr: f32,
+    safe_top: f32,
+    safe_bottom: f32,
+) -> u64 {
+    let platform_kind: PlatformKind = match host_kind {
+        2 => PlatformKind::QuickApp,
+        3 => PlatformKind::Wearable,
+        _ => PlatformKind::MiniApp,
+    };
+    let clean_w: u32 = logical_w.max(HOST_MIN_VIEWPORT_DIM);
+    let clean_h: u32 = logical_h.max(HOST_MIN_VIEWPORT_DIM);
+    let clean_dpr: f32 = if dpr.is_finite() && dpr > 0.0 {
+        dpr.clamp(0.5, 4.5)
+    } else {
+        2.0
+    };
+    let safe_area: SafeAreaInsets = SafeAreaInsets::new(
+        if safe_top.is_finite() {
+            safe_top.max(0.0)
+        } else {
+            0.0
+        },
+        0.0,
+        if safe_bottom.is_finite() {
+            safe_bottom.max(0.0)
+        } else {
+            0.0
+        },
+        0.0,
+    );
+    HOST_OUTBOUND_COMMANDS.with(|queue: &RefCell<Vec<String>>| {
+        if let Ok(mut borrow) = queue.try_borrow_mut() {
+            borrow.clear();
+        }
+    });
+    register_native_action_bridge(host_native_action_bridge);
+    register_frame_wakeup(host_mark_dirty);
+    match create_showcase_app_for_platform_with_viewport(
+        platform_kind,
+        RenderMode::Software,
+        clean_w,
+        clean_h,
+        clean_dpr,
+        safe_area,
+    ) {
+        Ok((mut app, state)) => {
+            app.get_mut_renderer()
+                .get_mut_software()
+                .set_font_provider(NativeSystemFont::system());
+            let hash: u64 = app
+                .step_frame()
+                .map(|stats: FrameStats| stats.get_frame_hash())
+                .unwrap_or(0);
+            let vendor_name: String = if vendor.trim().is_empty() {
+                HOST_DEFAULT_VENDOR.to_string()
+            } else {
+                vendor.trim().to_string()
+            };
+            let mut runtime: HostCanvasRuntime = HostCanvasRuntime {
+                app,
+                state,
+                touch_tracker: TouchPointerTracker::default(),
+                vendor: vendor_name,
+                platform_kind,
+                logical_width: clean_w,
+                logical_height: clean_h,
+                dpr: clean_dpr,
+                paused: false,
+                ambient: false,
+                dirty: false,
+                force_full_dirty: true,
+                dirty_x: 0,
+                dirty_y: 0,
+                dirty_w: 0,
+                dirty_h: 0,
+                frame_count: 1,
+                last_frame_hash: hash,
+                crown_remainder: 0.0,
+            };
+            host_sync_dirty_rect(&mut runtime, true);
+            HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+                if let Ok(mut borrow) = slot.try_borrow_mut() {
+                    *borrow = Some(runtime);
+                }
+            });
+            hash
+        }
+        Err(_) => 0,
+    }
+}
+
+/// Advances animations and rasterizes a new software RGBA8 frame only when dirty, animating, or forced.
+///
+/// # Arguments
+///
+/// - `f32` - Elapsed seconds since the previous frame tick.
+/// - `bool` - When `true`, forces a full-viewport rasterization even if idle.
+///
+/// # Returns
+///
+/// - `u32` - `1` when new pixels were rasterized into linear memory; `0` when skipped for 0% idle CPU.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return 0,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return 0;
+        };
+        if rt.get_paused() && !force_render {
+            return 0;
+        }
+        let dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
+            dt_secs.clamp(0.001, 0.1)
+        } else {
+            1.0 / 60.0
+        };
+        let cur_route: String = rt.get_state().get_route().get_untracked();
+        let on_game: bool =
+            cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D || cur_route == ROUTE_WATER;
+        let animating: bool = rt.get_app().has_active_animations();
+        let active_motion: bool = on_game || animating;
+        let forced_or_dirty: bool = force_render || rt.get_dirty();
+        let needs_frame: bool = forced_or_dirty || active_motion;
+        if !needs_frame {
+            return 0;
+        }
+        let res: Result<FrameStats, PlatformError> = if on_game || animating {
+            rt.get_mut_app().step_game_frame(dt)
+        } else {
+            rt.get_mut_app().step_frame()
+        };
+        match res {
+            Ok(stats) => {
+                rt.set_dirty(false);
+                rt.set_frame_count(rt.get_frame_count().saturating_add(1));
+                rt.set_last_frame_hash(stats.get_frame_hash());
+                host_sync_dirty_rect(rt, force_render);
+                1
+            }
+            Err(_) => 0,
+        }
+    })
+}
+
+/// Returns the byte pointer to the current RGBA8 framebuffer inside WASM linear memory for zero-copy JS upload.
+///
+/// # Returns
+///
+/// - `u32` - Byte offset into `wasmMemory.buffer` (`0` when uninitialized).
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_framebuffer_ptr() -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().and_then(|rt: &HostCanvasRuntime| {
+                    rt.get_app()
+                        .get_renderer()
+                        .framebuffer()
+                        .map(|fb: &Framebuffer| fb.get_pixels().as_ptr() as usize as u32)
+                })
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// Returns the byte length of the current RGBA8 framebuffer (`width * height * 4`).
+///
+/// # Returns
+///
+/// - `u32` - Buffer size in bytes.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_framebuffer_len() -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().and_then(|rt: &HostCanvasRuntime| {
+                    rt.get_app()
+                        .get_renderer()
+                        .framebuffer()
+                        .map(|fb: &Framebuffer| fb.get_pixels().len() as u32)
+                })
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// Returns the physical pixel width of the current RGBA8 framebuffer.
+///
+/// # Returns
+///
+/// - `u32` - Physical width in pixels.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_framebuffer_width() -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().and_then(|rt: &HostCanvasRuntime| {
+                    rt.get_app()
+                        .get_renderer()
+                        .framebuffer()
+                        .map(Framebuffer::get_width)
+                })
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// Returns the physical pixel height of the current RGBA8 framebuffer.
+///
+/// # Returns
+///
+/// - `u32` - Physical height in pixels.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_framebuffer_height() -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().and_then(|rt: &HostCanvasRuntime| {
+                    rt.get_app()
+                        .get_renderer()
+                        .framebuffer()
+                        .map(Framebuffer::get_height)
+                })
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// Returns the physical pixel X origin of the latest rendered dirty rectangle.
+///
+/// # Returns
+///
+/// - `u32` - Dirty rectangle X coordinate in physical pixels.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_dirty_x() -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().map(HostCanvasRuntime::get_dirty_x)
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// Returns the physical pixel Y origin of the latest rendered dirty rectangle.
+///
+/// # Returns
+///
+/// - `u32` - Dirty rectangle Y coordinate in physical pixels.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_dirty_y() -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().map(HostCanvasRuntime::get_dirty_y)
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// Returns the physical pixel width of the latest rendered dirty rectangle.
+///
+/// # Returns
+///
+/// - `u32` - Dirty rectangle width in physical pixels.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_dirty_w() -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().map(HostCanvasRuntime::get_dirty_w)
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// Returns the physical pixel height of the latest rendered dirty rectangle.
+///
+/// # Returns
+///
+/// - `u32` - Dirty rectangle height in physical pixels.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_dirty_h() -> u32 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().map(HostCanvasRuntime::get_dirty_h)
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// Dispatches a touch event from MiniApp, QuickApp, or Wearable JS into EUV via `TouchPointerTracker`.
+///
+/// # Arguments
+///
+/// - `i32` - Touch phase (`0` = down, `1` = move, `2` = up, `3` = cancel).
+/// - `i32` - Touch contact identifier.
+/// - `f32` - Logical X coordinate in dp.
+/// - `f32` - Logical Y coordinate in dp.
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched to an active runtime.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_touch(phase: i32, pointer_id: i32, logical_x: f32, logical_y: f32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let android_action: i32 = match phase {
+            0 => ANDROID_ACTION_DOWN,
+            1 => ANDROID_ACTION_MOVE,
+            2 => ANDROID_ACTION_UP,
+            _ => ANDROID_ACTION_CANCEL,
+        };
+        let x: f32 = if logical_x.is_finite() {
+            logical_x
+        } else {
+            0.0
+        };
+        let y: f32 = if logical_y.is_finite() {
+            logical_y
+        } else {
+            0.0
+        };
+        let events: Vec<WindowEvent> = rt.get_mut_touch_tracker().handle_android_motion(
+            wid,
+            android_action,
+            0,
+            &[(pointer_id, x, y)],
+        );
+        for ev in events {
+            rt.get_mut_app().dispatch_window_event(ev);
+        }
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Dispatches a pointer-positioned scroll delta (wheel or gesture scroll) into the active host runtime.
+///
+/// # Arguments
+///
+/// - `f32` - Logical X coordinate in dp.
+/// - `f32` - Logical Y coordinate in dp.
+/// - `f32` - Horizontal scroll delta in logical dp.
+/// - `f32` - Vertical scroll delta in logical dp.
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_scroll(logical_x: f32, logical_y: f32, dx: f32, dy: f32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(logical_x, logical_y),
+            ));
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Resizes the zero-DOM canvas host viewport and triggers a full redraw on the next step.
+///
+/// # Arguments
+///
+/// - `u32` - Updated logical viewport width in dp.
+/// - `u32` - Updated logical viewport height in dp.
+/// - `f32` - Updated display pixel ratio.
+///
+/// # Returns
+///
+/// - `bool` - `true` when applied.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_resize(logical_w: u32, logical_h: u32, dpr: f32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let w: u32 = logical_w.max(HOST_MIN_VIEWPORT_DIM);
+        let h: u32 = logical_h.max(HOST_MIN_VIEWPORT_DIM);
+        let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
+            dpr.clamp(0.5, 4.5)
+        } else {
+            rt.get_dpr()
+        };
+        let phys_w: u32 = ((w as f64) * (scale as f64)).round().max(1.0) as u32;
+        let phys_h: u32 = ((h as f64) * (scale as f64)).round().max(1.0) as u32;
+        rt.set_logical_width(w)
+            .set_logical_height(h)
+            .set_dpr(scale)
+            .set_dirty(true)
+            .set_force_full_dirty(true);
+        rt.get_mut_app()
+            .set_exact_physical_viewport(phys_w, phys_h, scale);
+        true
+    })
+}
+
+/// Updates safe-area / capsule / circular watch insets on the active zero-DOM canvas host.
+///
+/// # Arguments
+///
+/// - `f32` - Top safe inset in logical dp.
+/// - `f32` - Right safe inset in logical dp.
+/// - `f32` - Bottom safe inset in logical dp.
+/// - `f32` - Left safe inset in logical dp.
+///
+/// # Returns
+///
+/// - `bool` - `true` when applied.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_safe_area(top: f32, right: f32, bottom: f32, left: f32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let safe: SafeAreaInsets =
+            SafeAreaInsets::new(top.max(0.0), right.max(0.0), bottom.max(0.0), left.max(0.0));
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe));
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::System(SystemEvent::SafeAreaChanged(safe)));
+        rt.set_dirty(true).set_force_full_dirty(true);
+        true
+    })
+}
+
+/// Translates host lifecycle transitions (`onLaunch`, `onShow`, `onHide`, `onUnload`, `onBackPress`) into EUV events.
+///
+/// # Arguments
+///
+/// - `i32` - Lifecycle tag (`1` = launch, `2` = show, `3` = hide/freeze, `4` = unload/destroy, `5` = back press).
+/// - `&str` - Optional deep-link URI or query payload.
+///
+/// # Returns
+///
+/// - `bool` - For `5` (`onBackPress`), `true` when EUV consumed back navigation; otherwise `true` when applied.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_lifecycle(tag: i32, payload: &str) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        match tag {
+            1 => {
+                rt.set_paused(false).set_dirty(true);
+                if !payload.trim().is_empty() {
+                    rt.get_mut_app().dispatch_window_event(WindowEvent::System(
+                        SystemEvent::DeepLink(payload.trim().to_string()),
+                    ));
+                }
+                true
+            }
+            2 => {
+                rt.set_paused(false)
+                    .set_dirty(true)
+                    .set_force_full_dirty(true);
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::Appear));
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
+                if !payload.trim().is_empty() {
+                    rt.get_mut_app().dispatch_window_event(WindowEvent::System(
+                        SystemEvent::DeepLink(payload.trim().to_string()),
+                    ));
+                }
+                true
+            }
+            3 => {
+                rt.set_paused(true);
+                let cancels: Vec<WindowEvent> =
+                    rt.get_mut_touch_tracker().cancel_all_on_focus_loss(wid);
+                for ev in cancels {
+                    rt.get_mut_app().dispatch_window_event(ev);
+                }
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::Disappear));
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::Background));
+                true
+            }
+            4 => {
+                rt.set_paused(true);
+                let cancels: Vec<WindowEvent> =
+                    rt.get_mut_touch_tracker().cancel_all_on_focus_loss(wid);
+                for ev in cancels {
+                    rt.get_mut_app().dispatch_window_event(ev);
+                }
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::Terminate));
+                true
+            }
+            5 => {
+                let dismissed_overlay: bool = EuvOverlayStack::dismiss_all() > 0;
+                let exited_fs: bool = if rt.get_app().is_immersive_fullscreen()
+                    || is_fullscreen_active()
+                    || EuvOverlayStack::has_fullscreen()
+                {
+                    let _: usize = sync_external_fullscreen_exit();
+                    rt.get_mut_app().set_immersive_fullscreen(false);
+                    true
+                } else {
+                    false
+                };
+                let cur_route: String = rt.get_state().get_route().get_untracked();
+                let popped_route: bool =
+                    if !dismissed_overlay && !exited_fs && cur_route != ROUTE_OVERVIEW {
+                        let _: bool = rt
+                            .get_state()
+                            .get_route()
+                            .set_if_changed(ROUTE_OVERVIEW.to_string());
+                        true
+                    } else {
+                        false
+                    };
+                rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
+                    wid,
+                    KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+                ));
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::BackPressed));
+                rt.set_dirty(true);
+                let handled_modal: bool = dismissed_overlay || exited_fs;
+                handled_modal || popped_route
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Dispatches UTF-8 IME text input (and optional Enter confirm) from a host `<input>` proxy.
+///
+/// # Arguments
+///
+/// - `&str` - Committed UTF-8 text chunk.
+/// - `bool` - When `true`, also dispatches `KeyCode::Enter`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_ime(text: &str, confirmed: bool) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        if !text.is_empty() {
+            rt.get_mut_app()
+                .dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Commit(text.to_string())));
+            rt.get_mut_app()
+                .dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
+        }
+        if confirmed {
+            rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
+                wid,
+                KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+            ));
+        }
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Dispatches a logical key press (e.g. `"Enter"`, `"Backspace"`, `"Escape"`, `"Tab"`, `"ArrowDown"`) into the host runtime.
+///
+/// # Arguments
+///
+/// - `&str` - Key identifier string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_key(key: &str) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let code: KeyCode = match key {
+            WEB_KEY_ENTER => KeyCode::Enter,
+            WEB_KEY_BACKSPACE => KeyCode::Backspace,
+            WEB_KEY_DELETE => KeyCode::Delete,
+            WEB_KEY_ESCAPE => KeyCode::Escape,
+            WEB_KEY_TAB => KeyCode::Tab,
+            WEB_KEY_SPACE => KeyCode::Space,
+            WEB_KEY_ARROW_LEFT => KeyCode::ArrowLeft,
+            WEB_KEY_ARROW_RIGHT => KeyCode::ArrowRight,
+            WEB_KEY_ARROW_UP => KeyCode::ArrowUp,
+            WEB_KEY_ARROW_DOWN => KeyCode::ArrowDown,
+            other => other
+                .chars()
+                .next()
+                .map(KeyCode::Character)
+                .unwrap_or(KeyCode::Unknown),
+        };
+        let ev: WindowEvent =
+            WindowEvent::KeyDown(wid, KeyEvent::new(code, Modifiers::default(), false));
+        rt.get_state().get_game_host().ingest_event(&ev);
+        rt.get_mut_app().dispatch_window_event(ev);
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Switches the active host runtime Light/Dark theme mode.
+///
+/// # Arguments
+///
+/// - `bool` - `true` for Dark mode, `false` for Light mode.
+///
+/// # Returns
+///
+/// - `bool` - `true` when applied.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_theme(is_dark: bool) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let theme: ThemeMode = if is_dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        let _: bool = rt.get_state().get_theme().get_mode().set_if_changed(theme);
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::ThemeChanged(wid, theme));
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::System(SystemEvent::ThemeChanged(theme)));
+        rt.set_dirty(true).set_force_full_dirty(true);
+        true
+    })
+}
+
+/// Forwards a host memory pressure level (`>= 10` critical, `> 0` warning, `0` normal) into EUV.
+///
+/// # Arguments
+///
+/// - `i32` - Vendor memory pressure level.
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_memory_warning(level: i32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let pressure: MemoryPressure = miniapp_memory_level_to_pressure(level);
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::System(SystemEvent::MemoryWarning(pressure)));
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Forwards host soft-keyboard height changes in logical dp into EUV.
+///
+/// # Arguments
+///
+/// - `f32` - Keyboard height in logical dp (`0.0` when hidden).
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_keyboard_height(height_dp: f32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let h: f32 = if height_dp.is_finite() {
+            height_dp.max(0.0)
+        } else {
+            0.0
+        };
+        rt.get_mut_app().dispatch_window_event(WindowEvent::System(
+            SystemEvent::KeyboardVisibilityChanged {
+                visible: h > 0.0,
+                height: h,
+            },
+        ));
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Forwards host network reachability updates (`"wifi"`, `"cellular"`, `"offline"`, `"none"`, etc.) into EUV.
+///
+/// # Arguments
+///
+/// - `&str` - Network status label from host runtime.
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_network(status: &str) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let lower: String = status.trim().to_ascii_lowercase();
+        let net: NetworkStatus = if lower == HOST_NET_NONE || lower == HOST_NET_OFFLINE {
+            NetworkStatus::Offline
+        } else if lower == HOST_NET_WIFI {
+            NetworkStatus::Wifi
+        } else if lower == HOST_NET_CELLULAR || lower.ends_with('g') {
+            NetworkStatus::Cellular
+        } else {
+            NetworkStatus::Unknown
+        };
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::System(SystemEvent::NetworkStatusChanged(net)));
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Dispatches rotary crown / rotating bezel detents from smartwatch hosts (BlueOS, Vela, Zepp OS).
+///
+/// # Arguments
+///
+/// - `f32` - Signed detent delta (positive scrolls down / forward).
+/// - `i32` - Crown mode (`0` = scroll, `1` = focus step, `2` = directional step).
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_crown(detents: f32, mode: i32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        if !detents.is_finite() || detents.abs() < 1e-4 {
+            return false;
+        }
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let cx: f32 = (rt.get_logical_width() as f32) * 0.5;
+        let cy: f32 = (rt.get_logical_height() as f32) * 0.5;
+        match mode {
+            1 | 2 => {
+                let total: f32 = rt.get_crown_remainder() + detents;
+                let steps: i32 = total.trunc() as i32;
+                rt.set_crown_remainder(total - (steps as f32));
+                for _ in 0..steps.unsigned_abs() {
+                    let (code, shift): (KeyCode, bool) = if mode == 1 {
+                        (KeyCode::Tab, steps < 0)
+                    } else if steps > 0 {
+                        (KeyCode::ArrowDown, false)
+                    } else {
+                        (KeyCode::ArrowUp, false)
+                    };
+                    let mods: Modifiers = Modifiers::new(shift, false, false, false);
+                    rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(code, mods, false),
+                    ));
+                }
+            }
+            _ => {
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::PointerMove(
+                        wid,
+                        PointerEvent::mouse(cx, cy),
+                    ));
+                let dy: f32 = detents * WEARABLE_CROWN_PIXELS_PER_DETENT;
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
+            }
+        }
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Switches wearable Always-On Display (1Hz ambient) mode on or off.
+///
+/// # Arguments
+///
+/// - `bool` - `true` when entering burn-in-safe 1Hz AOD ambient mode.
+///
+/// # Returns
+///
+/// - `bool` - `true` when applied.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_ambient(is_ambient: bool) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        rt.set_ambient(is_ambient).set_dirty(true);
+        rt.get_mut_app().dispatch_window_event(WindowEvent::System(
+            SystemEvent::LowPowerModeChanged(is_ambient),
+        ));
+        true
+    })
+}
+
+/// Dispatches normalized wearable wrist/button hardware gestures into EUV.
+///
+/// # Arguments
+///
+/// - `i32` - Gesture tag (`0`=WristRaise, `1`=WristLower, `2`=PalmCover, `3`=DoublePinch, `4`=SideButtonPress).
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_hardware_gesture(gesture_tag: i32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        match gesture_tag {
+            0 => {
+                rt.set_paused(false).set_ambient(false).set_dirty(true);
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
+                true
+            }
+            1 => {
+                rt.set_ambient(true).set_dirty(true);
+                rt.get_mut_app().dispatch_window_event(WindowEvent::System(
+                    SystemEvent::LowPowerModeChanged(true),
+                ));
+                true
+            }
+            2 => {
+                rt.set_paused(true).set_ambient(false);
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::Background));
+                true
+            }
+            3 => {
+                rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
+                    wid,
+                    KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+                ));
+                rt.set_dirty(true);
+                true
+            }
+            4 => {
+                rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
+                    wid,
+                    KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+                ));
+                rt.get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::BackPressed));
+                rt.set_dirty(true);
+                true
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Forwards 6-DOF accelerometer/gyroscope samples from MiniApp, QuickApp, or Wearable sensor bridges into EUV.
+///
+/// # Arguments
+///
+/// - `f32` - Acceleration X (`m/s^2`).
+/// - `f32` - Acceleration Y (`m/s^2`).
+/// - `f32` - Acceleration Z (`m/s^2`).
+/// - `f32` - Gyroscope angular rate X (`rad/s`).
+/// - `f32` - Gyroscope angular rate Y (`rad/s`).
+/// - `f32` - Gyroscope angular rate Z (`rad/s`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_device_motion(ax: f32, ay: f32, az: f32, gx: f32, gy: f32, gz: f32) -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return false;
+        };
+        let sample: DeviceMotionSample = DeviceMotionSample::from_vectors(
+            [ax, ay, az],
+            [0.0, 0.0, 0.0],
+            [gx, gy, gz],
+            [0.0, 0.0, 0.0],
+            0,
+            true,
+        );
+        rt.get_mut_app()
+            .dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(sample)));
+        rt.set_dirty(true);
+        true
+    })
+}
+
+/// Navigates the zero-DOM canvas host showcase to `route` and immediately renders an updated frame.
+///
+/// # Arguments
+///
+/// - `&str` - Target showcase route path (e.g. `"/"`, `"/forms"`, `"/charts"`, `"/water"`).
+///
+/// # Returns
+///
+/// - `u64` - Deterministic rendered frame hash.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_navigate(route: &str) -> u64 {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let mut borrow: RefMut<'_, Option<HostCanvasRuntime>> = match slot.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => return 0,
+        };
+        let Some(rt) = borrow.as_mut() else {
+            return 0;
+        };
+        let normalized: String =
+            resolve_web_hash_route(route, Some(rt.get_state().get_dynamic_hub()));
+        let _: bool = rt.get_state().get_route().set_if_changed(normalized);
+        rt.set_force_full_dirty(true);
+        match rt.get_mut_app().step_frame() {
+            Ok(stats) => {
+                rt.set_dirty(false);
+                rt.set_frame_count(rt.get_frame_count().saturating_add(1));
+                rt.set_last_frame_hash(stats.get_frame_hash());
+                host_sync_dirty_rect(rt, true);
+                stats.get_frame_hash()
+            }
+            Err(_) => 0,
+        }
+    })
+}
+
+/// Returns the active route path of the zero-DOM canvas host runtime.
+///
+/// # Returns
+///
+/// - `String` - Active route string.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_current_route() -> String {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard
+                    .as_ref()
+                    .map(|rt: &HostCanvasRuntime| rt.get_state().get_route().get_untracked())
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// Drains all queued outbound host bridge commands as a JSON array string.
+///
+/// # Returns
+///
+/// - `String` - JSON array of pending host commands (e.g. `"[]"` when empty).
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_drain_commands_json() -> String {
+    HOST_OUTBOUND_COMMANDS.with(|queue: &RefCell<Vec<String>>| {
+        let Ok(mut borrow) = queue.try_borrow_mut() else {
+            return "[]".to_string();
+        };
+        let drained: Vec<String> = take(&mut *borrow);
+        format!("[{}]", drained.join(","))
+    })
+}
+
+/// Returns structured JSON runtime telemetry for MiniApp/QuickApp/Wearable diagnostics and QA.
+///
+/// # Returns
+///
+/// - `String` - JSON object describing vendor, platform, route, dimensions, frame count, and dirty rect.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_stats_json() -> String {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        let Ok(guard) = slot.try_borrow() else {
+            return "{}".to_string();
+        };
+        let Some(rt) = guard.as_ref() else {
+            return "{}".to_string();
+        };
+        let vendor: String = host_json_escape(rt.get_vendor());
+        let route: String = host_json_escape(&rt.get_state().get_route().get_untracked());
+        let (pw, ph): (u32, u32) = rt
+            .get_app()
+            .get_renderer()
+            .framebuffer()
+            .map(|fb: &Framebuffer| (fb.get_width(), fb.get_height()))
+            .unwrap_or((0, 0));
+        format!(
+            "{{\"vendor\":\"{vendor}\",\"platform\":\"{:?}\",\"route\":\"{route}\",\"logicalWidth\":{},\"logicalHeight\":{},\"physicalWidth\":{pw},\"physicalHeight\":{ph},\"dpr\":{:.2},\"frames\":{},\"paused\":{},\"ambient\":{},\"dark\":{},\"dirty\":[{},{},{},{}],\"hash\":{}}}",
+            rt.get_platform_kind(),
+            rt.get_logical_width(),
+            rt.get_logical_height(),
+            rt.get_dpr(),
+            rt.get_frame_count(),
+            rt.get_paused(),
+            rt.get_ambient(),
+            rt.get_state().get_theme().get_mode().get_untracked() == ThemeMode::Dark,
+            rt.get_dirty_x(),
+            rt.get_dirty_y(),
+            rt.get_dirty_w(),
+            rt.get_dirty_h(),
+            rt.get_last_frame_hash(),
+        )
+    })
+}
+
+/// Returns whether the zero-DOM canvas host runtime is currently paused (background freeze / screen off).
+///
+/// # Returns
+///
+/// - `bool` - `true` when paused.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_is_paused() -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().map(HostCanvasRuntime::get_paused)
+            })
+            .unwrap_or(true)
+    })
+}
+
+/// Destroys the active zero-DOM canvas host runtime and releases its framebuffer and command queue.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_destroy() {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        if let Ok(mut borrow) = slot.try_borrow_mut() {
+            *borrow = None;
+        }
+    });
+    HOST_OUTBOUND_COMMANDS.with(|queue: &RefCell<Vec<String>>| {
+        if let Ok(mut borrow) = queue.try_borrow_mut() {
+            borrow.clear();
+        }
+    });
 }

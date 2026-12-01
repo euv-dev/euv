@@ -43,12 +43,22 @@ pub const fn target_triple_for_host(target: TargetArg) -> &'static str {
         | TargetArg::Baidu
         | TargetArg::Qq
         | TargetArg::Kuaishou
-        | TargetArg::HarmonyAtomic
-        | TargetArg::Quickapp => TRIPLE_WEB,
+        | TargetArg::Jd
+        | TargetArg::Xhs
+        | TargetArg::Dingtalk
+        | TargetArg::Feishu
+        | TargetArg::Taobao
+        | TargetArg::Meituan
+        | TargetArg::Quickapp
+        | TargetArg::QuickappAlliance
+        | TargetArg::QuickappHuawei => TRIPLE_WEB,
         TargetArg::Android | TargetArg::Wearos | TargetArg::OppoWatch => TRIPLE_ANDROID,
         TargetArg::Ios | TargetArg::Ipad => TRIPLE_IOS,
         TargetArg::Watchos => TRIPLE_WATCHOS,
-        TargetArg::Harmony | TargetArg::HarmonyWearable => TRIPLE_HARMONY,
+        TargetArg::Harmony
+        | TargetArg::HarmonyPc
+        | TargetArg::HarmonyWearable
+        | TargetArg::HarmonyAtomic => TRIPLE_HARMONY,
         TargetArg::Vela | TargetArg::Garmin | TargetArg::Wearable => TRIPLE_VELA,
         TargetArg::Macos => HOST_MACOS_TRIPLE,
         TargetArg::Windows => HOST_WINDOWS_TRIPLE,
@@ -91,14 +101,23 @@ pub fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
             spec_for_platform(TargetArg::Zeppos),
             spec_for_platform(TargetArg::Wearable),
             spec_for_platform(TargetArg::Harmony),
+            spec_for_platform(TargetArg::HarmonyPc),
             spec_for_platform(TargetArg::Wechat),
             spec_for_platform(TargetArg::Alipay),
             spec_for_platform(TargetArg::Douyin),
             spec_for_platform(TargetArg::Baidu),
             spec_for_platform(TargetArg::Qq),
             spec_for_platform(TargetArg::Kuaishou),
+            spec_for_platform(TargetArg::Jd),
+            spec_for_platform(TargetArg::Xhs),
+            spec_for_platform(TargetArg::Dingtalk),
+            spec_for_platform(TargetArg::Feishu),
+            spec_for_platform(TargetArg::Taobao),
+            spec_for_platform(TargetArg::Meituan),
             spec_for_platform(TargetArg::HarmonyAtomic),
             spec_for_platform(TargetArg::Quickapp),
+            spec_for_platform(TargetArg::QuickappAlliance),
+            spec_for_platform(TargetArg::QuickappHuawei),
         ],
         TargetArg::Native => vec![spec_for_platform(host_native_target())],
         other => vec![spec_for_platform(other)],
@@ -219,6 +238,13 @@ pub fn spec_for_platform(target: TargetArg) -> TargetSpec {
             KIND_HARMONY,
             GPU_GLES3,
         ),
+        TargetArg::HarmonyPc => (
+            NAME_HARMONY_PC,
+            API_HARMONY_PC,
+            ARTIFACT_HARMONY_PC,
+            KIND_HARMONY_PC,
+            GPU_GLES3,
+        ),
         TargetArg::Wechat => (
             NAME_WECHAT,
             API_WECHAT,
@@ -255,17 +281,61 @@ pub fn spec_for_platform(target: TargetArg) -> TargetSpec {
             KIND_MINIAPP,
             GPU_WEBGL2,
         ),
+        TargetArg::Jd => (NAME_JD, API_JD, ARTIFACT_JD, KIND_MINIAPP, GPU_WEBGL2),
+        TargetArg::Xhs => (NAME_XHS, API_XHS, ARTIFACT_XHS, KIND_MINIAPP, GPU_WEBGL2),
+        TargetArg::Dingtalk => (
+            NAME_DINGTALK,
+            API_DINGTALK,
+            ARTIFACT_DINGTALK,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::Feishu => (
+            NAME_FEISHU,
+            API_FEISHU,
+            ARTIFACT_FEISHU,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::Taobao => (
+            NAME_TAOBAO,
+            API_TAOBAO,
+            ARTIFACT_TAOBAO,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::Meituan => (
+            NAME_MEITUAN,
+            API_MEITUAN,
+            ARTIFACT_MEITUAN,
+            KIND_MINIAPP,
+            GPU_WEBGL2,
+        ),
         TargetArg::HarmonyAtomic => (
             NAME_HARMONY_ATOMIC,
             API_HARMONY_ATOMIC,
             ARTIFACT_HARMONY_ATOMIC,
             KIND_MINIAPP,
-            GPU_WEBGL2,
+            GPU_GLES3,
         ),
         TargetArg::Quickapp => (
             NAME_QUICKAPP,
             API_QUICKAPP,
             ARTIFACT_QUICKAPP,
+            KIND_QUICKAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::QuickappAlliance => (
+            NAME_QUICKAPP_ALLIANCE,
+            API_QUICKAPP_ALLIANCE,
+            ARTIFACT_QUICKAPP_ALLIANCE,
+            KIND_QUICKAPP,
+            GPU_WEBGL2,
+        ),
+        TargetArg::QuickappHuawei => (
+            NAME_QUICKAPP_HUAWEI,
+            API_QUICKAPP_HUAWEI,
+            ARTIFACT_QUICKAPP_HUAWEI,
             KIND_QUICKAPP,
             GPU_WEBGL2,
         ),
@@ -368,11 +438,16 @@ fn build_steps_for_target_spec(
             wp_args,
         )];
     }
-    if name == NAME_HARMONY {
+    if name == NAME_HARMONY || name == NAME_HARMONY_PC {
+        let ff: &str = if name == NAME_HARMONY_PC {
+            ARG_VALUE_PC
+        } else {
+            form_factor.as_str()
+        };
         let mut args: Vec<String> = vec![
             SCRIPT_BUILD_HARMONY.to_string(),
             ARG_FORM_FACTOR.to_string(),
-            form_factor.as_str().to_string(),
+            ff.to_string(),
         ];
         if release {
             args.push(ARG_RELEASE.to_string());
@@ -413,6 +488,12 @@ fn build_steps_for_target_spec(
         || name == NAME_BAIDU
         || name == NAME_QQ
         || name == NAME_KUAISHOU
+        || name == NAME_JD
+        || name == NAME_XHS
+        || name == NAME_DINGTALK
+        || name == NAME_FEISHU
+        || name == NAME_TAOBAO
+        || name == NAME_MEITUAN
         || name == NAME_HARMONY_ATOMIC
     {
         let mut args: Vec<String> = vec![
@@ -429,8 +510,15 @@ fn build_steps_for_target_spec(
             args,
         )];
     }
-    if name == NAME_QUICKAPP {
+    if name == NAME_QUICKAPP || name == NAME_QUICKAPP_ALLIANCE || name == NAME_QUICKAPP_HUAWEI {
         let mut args: Vec<String> = vec![SCRIPT_BUILD_QUICKAPP.to_string()];
+        if name == NAME_QUICKAPP_ALLIANCE {
+            args.push(ARG_VENDOR.to_string());
+            args.push(ARG_VALUE_ALLIANCE.to_string());
+        } else if name == NAME_QUICKAPP_HUAWEI {
+            args.push(ARG_VENDOR.to_string());
+            args.push(ARG_VALUE_HUAWEI.to_string());
+        }
         if release {
             args.push(ARG_RELEASE.to_string());
         }

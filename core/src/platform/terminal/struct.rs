@@ -1,6 +1,11 @@
 use super::*;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
 /// Raw Darwin/BSD POSIX `termios` structure matching `<sys/termios.h>`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
