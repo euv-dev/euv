@@ -8,6 +8,7 @@ pub(crate) const SCHEME_DROPDOWN_MAX_HEIGHT: f32 = 340.0;
 pub(crate) const SCHEME_DROPDOWN_EDGE_MARGIN: f32 = 8.0;
 pub(crate) const SCHEME_DROPDOWN_Z_INDEX: i32 = Z_INDEX_DRAWER + 50;
 pub(crate) const SCHEME_DROPDOWN_OVERLAY_NAME: &str = "ExampleSchemeDropdown";
+pub(crate) const DEEP_LINK_SCHEME_PREFIX: &str = "euv://";
 pub(crate) const SYS_EVENTS_LOG_LIMIT: usize = 8;
 pub(crate) const CMD_ITEM_TOGGLE_MODE: &str = "Toggle Dark / Light Mode";
 pub(crate) const CMD_PLACEHOLDER: &str = "Type a route or action...";

@@ -568,6 +568,165 @@ impl EuvAppShell {
         self
     }
 
+    /// Applies either frameless safe-area rail presentation (zero border, background, shadow, and host padding) or the canonical floating bottom capsule surface onto `bottom_bar_host`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Style` - Target `bottom_bar_host` mutable style.
+    /// - `bool` - When `true`, renders borderless directly on the hardware safe-area surface.
+    /// - `Edges` - Framed floating capsule host padding.
+    /// - `ThemeTokens` - Active design tokens.
+    fn apply_dock_host_surface(
+        st: &mut Style,
+        frameless: bool,
+        dock_host_pad: Edges,
+        tok: ThemeTokens,
+    ) {
+        if frameless {
+            st.get_mut_layout().set_padding(Edges::all(0.0));
+            st.get_mut_paint()
+                .set_background(None)
+                .set_border(Border::new(0.0, COLOR_TRANSPARENT))
+                .set_radius(CornerRadius::all(0.0))
+                .set_shadow(None);
+        } else {
+            let live_p: ThemePalette = tok.get_palette();
+            let live_g: ThemeGeometry = tok.get_geometry();
+            st.get_mut_layout().set_padding(dock_host_pad);
+            st.get_mut_paint()
+                .set_background(Some(
+                    live_p.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA),
+                ))
+                .set_border(Border::new(live_g.get_border_width(), live_p.get_border()))
+                .set_radius(CornerRadius::all(live_g.get_radius_lg()))
+                .set_shadow(Some(live_g.get_shadow_lg()));
+        }
+    }
+
+    /// Synchronizes a mobile or desktop top chrome bar container inside its active host (`top_chrome_inflow_slot` or `top_chrome_portal`) for smooth zero-jump slide transitions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable retained scene tree.
+    /// - `NodeId` - Top chrome container node (`top_bar_chrome` or `desktop_top_chrome`).
+    /// - `bool` - Whether this chrome container is active in the current breakpoint and fullscreen state.
+    /// - `bool` - Whether the chrome bar is currently hidden.
+    /// - `bool` - Whether `hidden` toggled during this frame and should animate smoothly.
+    /// - `f32` - Total vertical slide distance in logical pixels (`bar_h + divider_h`).
+    fn sync_top_chrome_bar(
+        tree: &mut SceneTree,
+        chrome_node: NodeId,
+        active: bool,
+        hidden: bool,
+        toggled: bool,
+        slide_h: f32,
+    ) {
+        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+        let mask_all: u16 = dirty_l | DIRTY_PAINT;
+        if !active {
+            tree.cancel_subtree_transitions(chrome_node);
+            if let Some(n) = tree.get_node_mut(chrome_node) {
+                let st: &mut Style = n.get_mut_style();
+                st.get_mut_layout()
+                    .set_display(Display::None)
+                    .set_position(Position::Relative)
+                    .set_top(None)
+                    .set_left(None)
+                    .set_right(None);
+                st.get_mut_paint()
+                    .set_pointer_events(PointerEvents::None)
+                    .set_opacity(1.0)
+                    .set_transform(Transform2D::default());
+            }
+            tree.mark_dirty(chrome_node, mask_all);
+            return;
+        }
+        if hidden {
+            if toggled {
+                tree.cancel_subtree_transitions(chrome_node);
+                if let Some(n) = tree.get_node_mut(chrome_node) {
+                    let st: &mut Style = n.get_mut_style();
+                    st.get_mut_layout()
+                        .set_display(Display::Flex)
+                        .set_position(Position::Relative)
+                        .set_top(None)
+                        .set_left(None)
+                        .set_right(None)
+                        .set_z_index(Z_INDEX_CHROME);
+                    st.get_mut_paint()
+                        .set_pointer_events(PointerEvents::None)
+                        .set_opacity(1.0)
+                        .set_transform(Transform2D::default());
+                }
+                tree.mark_dirty(chrome_node, mask_all);
+                tree.start_transition(
+                    NodeTransition::slide_fade(
+                        chrome_node,
+                        Point::new(0.0, 0.0),
+                        Point::new(0.0, -slide_h),
+                        1.0,
+                        0.0,
+                        motion_duration(MOTION_EMPHASIZED_SECS),
+                        true,
+                    )
+                    .with_easing(MOTION_EASE_EXIT),
+                );
+            } else {
+                tree.cancel_subtree_transitions(chrome_node);
+                if let Some(n) = tree.get_node_mut(chrome_node) {
+                    let st: &mut Style = n.get_mut_style();
+                    st.get_mut_layout()
+                        .set_display(Display::None)
+                        .set_position(Position::Relative)
+                        .set_top(None)
+                        .set_left(None)
+                        .set_right(None)
+                        .set_z_index(Z_INDEX_CHROME);
+                    st.get_mut_paint()
+                        .set_pointer_events(PointerEvents::None)
+                        .set_opacity(0.0)
+                        .set_transform(Transform2D::new(0.0, -slide_h, 1.0, 1.0, 0.0));
+                }
+                tree.mark_dirty(chrome_node, mask_all);
+            }
+            return;
+        }
+        tree.cancel_subtree_transitions(chrome_node);
+        if let Some(n) = tree.get_node_mut(chrome_node) {
+            let st: &mut Style = n.get_mut_style();
+            st.get_mut_layout()
+                .set_display(Display::Flex)
+                .set_position(Position::Relative)
+                .set_top(None)
+                .set_left(None)
+                .set_right(None)
+                .set_z_index(Z_INDEX_CHROME);
+            st.get_mut_paint()
+                .set_pointer_events(PointerEvents::Auto)
+                .set_opacity(if toggled { 0.0 } else { 1.0 })
+                .set_transform(if toggled {
+                    Transform2D::new(0.0, -slide_h, 1.0, 1.0, 0.0)
+                } else {
+                    Transform2D::default()
+                });
+        }
+        tree.mark_dirty(chrome_node, mask_all);
+        if toggled {
+            tree.start_transition(
+                NodeTransition::slide_fade(
+                    chrome_node,
+                    Point::new(0.0, -slide_h),
+                    Point::new(0.0, 0.0),
+                    0.0,
+                    1.0,
+                    motion_duration(MOTION_EMPHASIZED_SECS),
+                    false,
+                )
+                .with_easing(MOTION_EASE_ENTER),
+            );
+        }
+    }
+
     /// Marks every alive descendant `Canvas` node under `root_id` dirty for paint so vector icons repaint immediately after a theme change.
     ///
     /// # Arguments
@@ -997,6 +1156,22 @@ impl EuvAppShell {
         let has_bottom_nav: bool = bottom_nav.is_some();
         let dock_radius: f32 = g.get_radius_lg();
         let dock_host_pad: Edges = Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5);
+        let init_vp_size: Size = vp_sig.get_untracked();
+        let init_safe_insets: SafeAreaInsets = safe_sig.get_untracked();
+        let init_chrome: ResolvedChromeLayout =
+            EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+                init_vp_size.get_width().max(CHROME_MIN_VIEWPORT_CLAMP),
+                init_vp_size.get_height().max(CHROME_MIN_VIEWPORT_CLAMP),
+                init_safe_insets,
+                has_bottom_nav,
+                false,
+                false,
+                bp_sig.get_untracked().is_compact(),
+            ));
+        let init_frameless_dock: bool = init_chrome.get_dock_frameless();
+        let dock_frameless_cell: Rc<Cell<bool>> = Rc::new(Cell::new(init_frameless_dock));
+        let dock_frameless_layout: Rc<Cell<bool>> = Rc::clone(&dock_frameless_cell);
+        let dock_frameless_theme: Rc<Cell<bool>> = Rc::clone(&dock_frameless_cell);
         let brand_initial: String = brand
             .chars()
             .next()
@@ -1015,7 +1190,12 @@ impl EuvAppShell {
         let drawer_drag_start_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
         let drawer_drag_base_w: Rc<Cell<f32>> = Rc::new(Cell::new(248.0));
         let drawer_drag_moved: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let drawer_portal_left_cell: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+        let drawer_logo_anchor_cell: Rc<Cell<(f32, f32, f32, f32)>> =
+            Rc::new(Cell::new((SPACE_SM, SPACE_SM, 0.0, 0.0)));
         let div_h: f32 = g.get_border_width().max(1.0);
+        let mut top_chrome_inflow_slot: NodeId = NodeId::default();
+        let mut top_chrome_portal: NodeId = NodeId::default();
         let mut top_bar_chrome: NodeId = NodeId::default();
         let mut top_bar: NodeId = NodeId::default();
         let mut top_bar_divider: NodeId = NodeId::default();
@@ -1276,201 +1456,209 @@ impl EuvAppShell {
                     overflow: Overflow::Hidden
                 }
                 column {
-                    node_ref: top_bar_chrome
+                    node_ref: top_chrome_inflow_slot
                     style: {
-                        display: if init_desktop { Display::None } else { Display::Flex }
                         width: Length::Percent(100.0)
                         flex_shrink: 0.0
                         overflow: Overflow::Hidden
-                        z_index: Z_INDEX_CHROME
                     }
-                    row {
-                        node_ref: top_bar
+                    column {
+                        node_ref: top_bar_chrome
                         style: {
+                            display: if init_desktop { Display::None } else { Display::Flex }
                             width: Length::Percent(100.0)
-                            height: Length::Px(MOBILE_HEADER_HEIGHT)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_XS
-                            background: p.get_card()
+                            flex_shrink: 0.0
                             overflow: Overflow::Hidden
+                            z_index: Z_INDEX_CHROME
                         }
                         row {
-                            node_ref: top_brand_row
+                            node_ref: top_bar
                             style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
+                                width: Length::Percent(100.0)
+                                height: Length::Px(MOBILE_HEADER_HEIGHT)
+                                justify: JustifyContent::SpaceBetween
                                 align: AlignItems::Center
                                 gap: SPACE_XS
+                                background: p.get_card()
                                 overflow: Overflow::Hidden
-                                cursor: CursorIcon::Pointer
                             }
-                            on_click: on_top_brand_click
-                            if let Some(badge_node) = top_brand_badge {
-                                { badge_node }
-                            }
-                            text {
-                                node_ref: top_title_txt
+                            row {
+                                node_ref: top_brand_row
                                 style: {
                                     flex_grow: 1.0
                                     flex_shrink: 1.0
                                     min_width: Length::Px(0.0)
-                                    font_size: 14.0
-                                    font_weight: FontWeight::Bold
-                                    color: p.get_foreground()
-                                    overflow: Overflow::Hidden
-                                    text_overflow: TextOverflow::Ellipsis
-                                }
-                                { brand.clone() }
-                            }
-                        }
-                        row {
-                            style: {
-                                flex_shrink: 0.0
-                                align: AlignItems::Center
-                                gap: SPACE_XS
-                            }
-                            if let Some(fps_node) = mobile_fps_pill {
-                                { fps_node }
-                            }
-                            if let Some(mob_act) = mobile_header_actions {
-                                { mob_act }
-                            }
-                            if show_menu_btn {
-                                row {
-                                    node_ref: menu_btn_node
-                                    style: {
-                                        width: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
-                                        height: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
-                                        justify: JustifyContent::Center
-                                        align: AlignItems::Center
-                                        radius: g.get_radius_md()
-                                        background: p.get_background()
-                                        border: (g.get_border_width(), p.get_border())
-                                        overflow: Overflow::Hidden
-                                        cursor: CursorIcon::Pointer
-                                    }
-                                    role: A11yRole::Button
-                                    a11y_label: SHELL_MENU_LABEL.to_string()
-                                    on_click: on_toggle_menu_btn
-                                    canvas {
-                                        node_ref: menu_icon_node
-                                        style: {
-                                            width: Length::Px(15.0)
-                                            height: Length::Px(15.0)
-                                        }
-                                        painter: paint_menu_icon
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    view {
-                        node_ref: top_bar_divider
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(div_h)
-                            background: p.get_border()
-                        }
-                    }
-                }
-                column {
-                    node_ref: desktop_top_chrome
-                    style: {
-                        display: if init_desktop { Display::Flex } else { Display::None }
-                        width: Length::Percent(100.0)
-                        flex_shrink: 0.0
-                        overflow: Overflow::Hidden
-                        z_index: Z_INDEX_CHROME
-                    }
-                    row {
-                        node_ref: desktop_top_bar
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(SHELL_DESKTOP_HEADER_HEIGHT)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_MD
-                            padding: Edges::symmetric(0.0, SPACE_MD)
-                            background: p.get_card()
-                            overflow: Overflow::Hidden
-                        }
-                        row {
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                align: AlignItems::Center
-                                gap: SPACE_SM
-                                overflow: Overflow::Hidden
-                            }
-                            row {
-                                node_ref: desktop_brand_row
-                                style: {
-                                    flex_shrink: 0.0
                                     align: AlignItems::Center
-                                    gap: SPACE_SM
-                                    cursor: desktop_brand_cursor
+                                    gap: SPACE_XS
+                                    overflow: Overflow::Hidden
+                                    cursor: CursorIcon::Pointer
                                 }
-                                { desktop_brand_badge }
+                                on_click: on_top_brand_click
+                                if let Some(badge_node) = top_brand_badge {
+                                    { badge_node }
+                                }
                                 text {
-                                    node_ref: desktop_brand_txt
+                                    node_ref: top_title_txt
                                     style: {
-                                        font_size: 15.0
+                                        flex_grow: 1.0
+                                        flex_shrink: 1.0
+                                        min_width: Length::Px(0.0)
+                                        font_size: 14.0
                                         font_weight: FontWeight::Bold
                                         color: p.get_foreground()
+                                        overflow: Overflow::Hidden
+                                        text_overflow: TextOverflow::Ellipsis
                                     }
                                     { brand.clone() }
                                 }
                             }
-                            text {
-                                node_ref: desktop_crumb_sep
+                            row {
                                 style: {
-                                    display: Display::None
                                     flex_shrink: 0.0
-                                    font_size: 13.0
-                                    font_weight: FontWeight::Normal
-                                    color: p.get_muted_foreground()
+                                    align: AlignItems::Center
+                                    gap: SPACE_XS
                                 }
-                                { SHELL_BREADCRUMB_SEP }
-                            }
-                            text {
-                                node_ref: crumb_txt
-                                style: {
-                                    display: Display::None
-                                    flex_grow: 1.0
-                                    flex_shrink: 1.0
-                                    min_width: Length::Px(0.0)
-                                    font_size: 13.0
-                                    font_weight: FontWeight::Medium
-                                    color: p.get_muted_foreground()
-                                    overflow: Overflow::Hidden
-                                    text_overflow: TextOverflow::Ellipsis
+                                if let Some(fps_node) = mobile_fps_pill {
+                                    { fps_node }
                                 }
-                                { String::new() }
+                                if let Some(mob_act) = mobile_header_actions {
+                                    { mob_act }
+                                }
+                                if show_menu_btn {
+                                    row {
+                                        node_ref: menu_btn_node
+                                        style: {
+                                            width: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
+                                            height: Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT)
+                                            justify: JustifyContent::Center
+                                            align: AlignItems::Center
+                                            radius: g.get_radius_md()
+                                            background: p.get_background()
+                                            border: (g.get_border_width(), p.get_border())
+                                            overflow: Overflow::Hidden
+                                            cursor: CursorIcon::Pointer
+                                        }
+                                        role: A11yRole::Button
+                                        a11y_label: SHELL_MENU_LABEL.to_string()
+                                        on_click: on_toggle_menu_btn
+                                        canvas {
+                                            node_ref: menu_icon_node
+                                            style: {
+                                                width: Length::Px(15.0)
+                                                height: Length::Px(15.0)
+                                            }
+                                            painter: paint_menu_icon
+                                        }
+                                    }
+                                }
                             }
                         }
-                        row {
+                        view {
+                            node_ref: top_bar_divider
                             style: {
-                                flex_shrink: 0.0
-                                align: AlignItems::Center
-                                gap: SPACE_SM
-                            }
-                            if let Some(fps_d) = desktop_fps_pill {
-                                { fps_d }
-                            }
-                            if let Some(actions_node) = top_bar_actions {
-                                { actions_node }
+                                width: Length::Percent(100.0)
+                                height: Length::Px(div_h)
+                                background: p.get_border()
                             }
                         }
                     }
-                    view {
-                        node_ref: desktop_top_divider
+                    column {
+                        node_ref: desktop_top_chrome
                         style: {
+                            display: if init_desktop { Display::Flex } else { Display::None }
                             width: Length::Percent(100.0)
-                            height: Length::Px(div_h)
-                            background: p.get_border()
+                            flex_shrink: 0.0
+                            overflow: Overflow::Hidden
+                            z_index: Z_INDEX_CHROME
+                        }
+                        row {
+                            node_ref: desktop_top_bar
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Px(SHELL_DESKTOP_HEADER_HEIGHT)
+                                justify: JustifyContent::SpaceBetween
+                                align: AlignItems::Center
+                                gap: SPACE_MD
+                                padding: Edges::symmetric(0.0, SPACE_MD)
+                                background: p.get_card()
+                                overflow: Overflow::Hidden
+                            }
+                            row {
+                                style: {
+                                    flex_grow: 1.0
+                                    flex_shrink: 1.0
+                                    min_width: Length::Px(0.0)
+                                    align: AlignItems::Center
+                                    gap: SPACE_SM
+                                    overflow: Overflow::Hidden
+                                }
+                                row {
+                                    node_ref: desktop_brand_row
+                                    style: {
+                                        flex_shrink: 0.0
+                                        align: AlignItems::Center
+                                        gap: SPACE_SM
+                                        cursor: desktop_brand_cursor
+                                    }
+                                    { desktop_brand_badge }
+                                    text {
+                                        node_ref: desktop_brand_txt
+                                        style: {
+                                            font_size: 15.0
+                                            font_weight: FontWeight::Bold
+                                            color: p.get_foreground()
+                                        }
+                                        { brand.clone() }
+                                    }
+                                }
+                                text {
+                                    node_ref: desktop_crumb_sep
+                                    style: {
+                                        display: Display::None
+                                        flex_shrink: 0.0
+                                        font_size: 13.0
+                                        font_weight: FontWeight::Normal
+                                        color: p.get_muted_foreground()
+                                    }
+                                    { SHELL_BREADCRUMB_SEP }
+                                }
+                                text {
+                                    node_ref: crumb_txt
+                                    style: {
+                                        display: Display::None
+                                        flex_grow: 1.0
+                                        flex_shrink: 1.0
+                                        min_width: Length::Px(0.0)
+                                        font_size: 13.0
+                                        font_weight: FontWeight::Medium
+                                        color: p.get_muted_foreground()
+                                        overflow: Overflow::Hidden
+                                        text_overflow: TextOverflow::Ellipsis
+                                    }
+                                    { String::new() }
+                                }
+                            }
+                            row {
+                                style: {
+                                    flex_shrink: 0.0
+                                    align: AlignItems::Center
+                                    gap: SPACE_SM
+                                }
+                                if let Some(fps_d) = desktop_fps_pill {
+                                    { fps_d }
+                                }
+                                if let Some(actions_node) = top_bar_actions {
+                                    { actions_node }
+                                }
+                            }
+                        }
+                        view {
+                            node_ref: desktop_top_divider
+                            style: {
+                                width: Length::Percent(100.0)
+                                height: Length::Px(div_h)
+                                background: p.get_border()
+                            }
                         }
                     }
                 }
@@ -1532,6 +1720,19 @@ impl EuvAppShell {
                         }
                     }
                 }
+                portal {
+                    node_ref: top_chrome_portal
+                    style: {
+                        Style::default().column()
+                        display: Display::None
+                        position: Position::Absolute
+                        inset: (Some(0.0), Some(0.0), None, Some(0.0))
+                        width: Length::Percent(100.0)
+                        height: Length::Px(MOBILE_HEADER_HEIGHT + div_h)
+                        overflow: Overflow::Hidden
+                        z_index: Z_INDEX_CHROME - 1
+                    }
+                }
                 row {
                     node_ref: bottom_bar_host
                     style: {
@@ -1540,13 +1741,13 @@ impl EuvAppShell {
                         inset: (None, None, Some(SHELL_BOTTOM_NAV_FLOAT_COMPACT), Some(SHELL_BOTTOM_NAV_SIDE_MARGIN))
                         width: Length::Px(340.0)
                         height: Length::Px(SHELL_BOTTOM_NAV_HEIGHT)
-                        padding: dock_host_pad
+                        padding: if init_frameless_dock { Edges::all(0.0) } else { dock_host_pad }
                         justify: JustifyContent::Center
                         align: AlignItems::Center
-                        background: p.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA)
-                        border: (g.get_border_width(), p.get_border())
-                        radius: dock_radius
-                        shadow: g.get_shadow_lg()
+                        background: if init_frameless_dock { COLOR_TRANSPARENT } else { p.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA) }
+                        border: if init_frameless_dock { (0.0, COLOR_TRANSPARENT) } else { (g.get_border_width(), p.get_border()) }
+                        radius: if init_frameless_dock { 0.0 } else { dock_radius }
+                        shadow: if init_frameless_dock { Shadow::default() } else { g.get_shadow_lg() }
                         overflow: Overflow::Hidden
                         stop_scroll_propagation: true
                         z_index: Z_INDEX_CHROME
@@ -1566,6 +1767,7 @@ impl EuvAppShell {
                         height: Length::Percent(100.0)
                         justify: JustifyContent::Start
                         background: p.get_overlay()
+                        overflow: Overflow::Hidden
                         stop_scroll_propagation: true
                         z_index: Z_INDEX_DRAWER
                     }
@@ -1715,6 +1917,7 @@ impl EuvAppShell {
         let d_down_x: Rc<Cell<f32>> = drawer_drag_start_x.clone();
         let d_down_w: Rc<Cell<f32>> = drawer_drag_base_w.clone();
         let d_down_moved: Rc<Cell<bool>> = drawer_drag_moved.clone();
+        let d_down_portal_left: Rc<Cell<f32>> = drawer_portal_left_cell.clone();
         let h_down: SceneHandle = ctx.get_scene().clone();
         ctx.on_pointer_down(drawer_grabber, move |ev: &UiEvent| {
             if let UiEventKind::PointerDown(pt) = ev.get_kind() {
@@ -1725,7 +1928,10 @@ impl EuvAppShell {
                     (),
                 );
                 let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
+                let portal_w: f32 = (vp_w - d_down_portal_left.get()).max(120.0);
+                let def_w: f32 = (portal_w.max(224.0) * 0.68)
+                    .clamp(224.0, 256.0)
+                    .min(portal_w);
                 let cur_w: f32 = h_down
                     .node_screen_bounds(drawer_panel)
                     .map(|r: Rect| r.get_width())
@@ -1747,6 +1953,7 @@ impl EuvAppShell {
             let sx_move: Rc<Cell<f32>> = drawer_drag_start_x.clone();
             let bw_move: Rc<Cell<f32>> = drawer_drag_base_w.clone();
             let dm_move: Rc<Cell<bool>> = drawer_drag_moved.clone();
+            let pl_move: Rc<Cell<f32>> = drawer_portal_left_cell.clone();
             ctx.on_pointer_move(target_node, move |ev: &UiEvent| {
                 if !da_move.get() {
                     return;
@@ -1757,8 +1964,10 @@ impl EuvAppShell {
                         dm_move.set(true);
                     }
                     let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                    let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
-                    let max_w: f32 = (vp_w * 0.88).clamp(def_w + 40.0, 380.0);
+                    let portal_w: f32 = (vp_w - pl_move.get()).max(120.0);
+                    let avail_w: f32 = portal_w.max(224.0);
+                    let def_w: f32 = (avail_w * 0.68).clamp(224.0, 256.0).min(portal_w);
+                    let max_w: f32 = (avail_w * 0.88).clamp(def_w + 40.0, 380.0).min(portal_w);
                     let raw_w: f32 = bw_move.get() + dx;
                     let (next_w, tx): (f32, f32) = if raw_w >= def_w {
                         (raw_w.min(max_w), 0.0)
@@ -1783,6 +1992,7 @@ impl EuvAppShell {
             let h_up: SceneHandle = ctx.get_scene().clone();
             let da_up: Rc<Cell<bool>> = drawer_drag_active.clone();
             let sx_up: Rc<Cell<f32>> = drawer_drag_start_x.clone();
+            let pl_up: Rc<Cell<f32>> = drawer_portal_left_cell.clone();
             ctx.on_pointer_up(target_node, move |ev: &UiEvent| {
                 if !da_up.replace(false) {
                     return;
@@ -1792,8 +2002,10 @@ impl EuvAppShell {
                     _ => 0.0,
                 };
                 let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
-                let max_w: f32 = (vp_w * 0.88).clamp(def_w + 40.0, 380.0);
+                let portal_w: f32 = (vp_w - pl_up.get()).max(120.0);
+                let avail_w: f32 = portal_w.max(224.0);
+                let def_w: f32 = (avail_w * 0.68).clamp(224.0, 256.0).min(portal_w);
+                let max_w: f32 = (avail_w * 0.88).clamp(def_w + 40.0, 380.0).min(portal_w);
                 let is_exp: bool = drawer_expanded.get_untracked();
                 if dx < -52.0 {
                     if is_exp && dx > -140.0 {
@@ -2043,13 +2255,17 @@ impl EuvAppShell {
                 });
             }
             let mut scratch_children: Vec<NodeId> = Vec::new();
-            let prev_chrome_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let prev_top_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let prev_dock_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let prev_fullscreen: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let prev_vp_size: Rc<Cell<Size>> = Rc::new(Cell::new(vp_sig.get_untracked()));
             let hooked_for_layout: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
             let scroll_obs_for_layout: ChromeScrollObserver = scroll_observer.clone();
             let hide_state_for_layout: Rc<Cell<ChromeScrollAutoHideState>> =
                 Rc::clone(&scroll_hide_state);
+            let drawer_portal_left_layout: Rc<Cell<f32>> = Rc::clone(&drawer_portal_left_cell);
+            let drawer_logo_anchor_layout: Rc<Cell<(f32, f32, f32, f32)>> =
+                Rc::clone(&drawer_logo_anchor_cell);
             let _: Effect = Effect::new(move || {
                 let bp: Breakpoint = bp_sig.get();
                 let vp: Size = vp_sig.get();
@@ -2078,11 +2294,6 @@ impl EuvAppShell {
                 }
                 let is_chrome_hidden: bool =
                     auto_hide_active && !is_fullscreen && chrome_hidden.get();
-                let was_chrome_hidden: bool = prev_chrome_hidden.replace(is_chrome_hidden);
-                let chrome_toggled: bool = !vp_resized
-                    && !is_fullscreen
-                    && !exited_fullscreen
-                    && was_chrome_hidden != is_chrome_hidden;
                 if auto_hide_active && has_managed_outlet {
                     Self::attach_outlet_scroll_observers(
                         &handle_layout,
@@ -2091,8 +2302,8 @@ impl EuvAppShell {
                         &scroll_obs_for_layout,
                     );
                 }
-                let vp_w: f32 = vp.get_width().max(240.0);
-                let vp_h: f32 = vp.get_height().max(240.0);
+                let vp_w: f32 = vp.get_width().max(CHROME_MIN_VIEWPORT_CLAMP);
+                let vp_h: f32 = vp.get_height().max(CHROME_MIN_VIEWPORT_CLAMP);
                 let shell_mode: EuvShellLayoutMode = EuvShellLayoutMode::from_viewport_width(vp_w);
                 let is_desktop: bool = shell_mode.is_desktop();
                 let is_mobile: bool = shell_mode.is_mobile();
@@ -2110,35 +2321,56 @@ impl EuvAppShell {
                 );
                 let chrome: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&chrome_metrics);
                 let show_bottom_nav: bool = chrome.get_show_dock();
+                let dock_frameless: bool = chrome.get_dock_frameless();
+                dock_frameless_layout.set(dock_frameless);
+                let overlay_top_bar: bool =
+                    !is_fullscreen && auto_hide_active && chrome.get_top_bar_allow_auto_hide();
+                let top_hidden: bool = overlay_top_bar && is_chrome_hidden;
+                let dock_hidden: bool = is_chrome_hidden && chrome.get_dock_allow_auto_hide();
+                let was_top_hidden: bool = prev_top_hidden.replace(top_hidden);
+                let was_dock_hidden: bool = prev_dock_hidden.replace(dock_hidden);
+                let top_toggled: bool = !vp_resized
+                    && !is_fullscreen
+                    && !exited_fullscreen
+                    && was_top_hidden != top_hidden;
+                let dock_toggled: bool = !vp_resized
+                    && !is_fullscreen
+                    && !exited_fullscreen
+                    && was_dock_hidden != dock_hidden;
+                let live_layout_tok: ThemeTokens = live_tokens_untracked(tokens);
                 let top_inset: f32 = safe.get_top().max(0.0);
                 let bottom_inset: f32 = safe.get_bottom().max(0.0);
                 let left_inset: f32 = safe.get_left().max(0.0);
                 let right_inset: f32 = safe.get_right().max(0.0);
-                let eff_top_inset: f32 = chrome.get_mobile_header_top_inset();
-                let safe_bar_content_h: f32 = SHELL_TOPBAR_CONTROL_HEIGHT
-                    + SHELL_TOPBAR_SAFE_TOP_GAP
-                    + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
-                let mobile_bar_h: f32 = if eff_top_inset > 0.0 {
-                    eff_top_inset + safe_bar_content_h
-                } else {
-                    MOBILE_HEADER_HEIGHT
-                };
-                let mobile_pad_top: f32 = if eff_top_inset > 0.0 {
-                    eff_top_inset + SHELL_TOPBAR_SAFE_TOP_GAP
+                let mobile_bar_h: f32 = chrome.get_mobile_header_height();
+                let mobile_bar_pad: Edges = chrome.get_mobile_header_padding();
+                let desktop_corner_top: f32 = if top_inset <= 0.0 && mobile_bar_pad.get_top() > 0.0
+                {
+                    mobile_bar_pad.get_top()
                 } else {
                     0.0
                 };
-                let mobile_pad_bottom: f32 = if eff_top_inset > 0.0 {
-                    SHELL_TOPBAR_SAFE_BOTTOM_GAP
-                } else {
-                    0.0
-                };
-                let desktop_bar_h: f32 = if top_inset > 0.0 {
+                let desktop_bar_h: f32 = if chrome.get_top_bar_in_safe_area() {
+                    mobile_bar_h
+                } else if top_inset > 0.0 {
                     top_inset + SHELL_DESKTOP_HEADER_HEIGHT
                 } else {
-                    SHELL_DESKTOP_HEADER_HEIGHT
+                    desktop_corner_top + SHELL_DESKTOP_HEADER_HEIGHT
                 };
-                let desktop_pad_top: f32 = if top_inset > 0.0 { top_inset } else { 0.0 };
+                let desktop_bar_pad: Edges = if chrome.get_top_bar_in_safe_area() {
+                    mobile_bar_pad
+                } else {
+                    Edges::new(
+                        if top_inset > 0.0 {
+                            top_inset
+                        } else {
+                            desktop_corner_top
+                        },
+                        (SPACE_MD + right_inset).max(mobile_bar_pad.get_right()),
+                        0.0,
+                        (SPACE_MD + left_inset).max(mobile_bar_pad.get_left()),
+                    )
+                };
                 let dock_w: f32 = chrome.get_dock_width();
                 let dock_h: f32 = chrome.get_dock_height();
                 let dock_left: f32 = chrome.get_dock_left();
@@ -2146,14 +2378,24 @@ impl EuvAppShell {
                 let dock_bottom: Option<f32> = chrome.get_dock_bottom();
                 let dock_hide_dx: f32 = chrome.get_dock_hide_dx();
                 let dock_hide_dy: f32 = chrome.get_dock_hide_dy();
-                let route_stage_insets: Edges = chrome.get_route_stage_insets();
+                let base_stage_insets: Edges = chrome.get_route_stage_insets();
+                let stage_top: f32 = if overlay_top_bar && !chrome.get_top_bar_in_safe_area() {
+                    chrome.get_mobile_header_top_inset()
+                } else {
+                    base_stage_insets.get_top()
+                };
+                let route_stage_insets: Edges = Edges::new(
+                    stage_top,
+                    base_stage_insets.get_right(),
+                    base_stage_insets.get_bottom(),
+                    base_stage_insets.get_left(),
+                );
                 let active_top_h: f32 = if is_desktop {
                     desktop_bar_h
                 } else {
                     mobile_bar_h
                 };
-                let top_reclaimed: bool = is_fullscreen || is_chrome_hidden;
-                let body_h: f32 = if top_reclaimed {
+                let body_h: f32 = if is_fullscreen || overlay_top_bar {
                     vp_h
                 } else {
                     (vp_h - active_top_h - div_h).max(96.0)
@@ -2169,8 +2411,22 @@ impl EuvAppShell {
                 }
                 let drawer_vp_w: f32 = vp.get_width().max(320.0);
                 let drawer_vp_h: f32 = vp.get_height().max(240.0);
-                let drawer_def_w: f32 = (drawer_vp_w * 0.68).clamp(224.0, 256.0);
-                let drawer_max_w: f32 = (drawer_vp_w * 0.88).clamp(drawer_def_w + 40.0, 380.0);
+                let left_safe_rail_active: bool = show_bottom_nav
+                    && chrome.get_dock_placement() == NavDockPlacement::LeftSafeRail;
+                let drawer_portal_left: f32 = if left_safe_rail_active {
+                    left_inset
+                } else {
+                    0.0
+                };
+                let drawer_portal_w: f32 = (drawer_vp_w - drawer_portal_left).max(120.0);
+                drawer_portal_left_layout.set(drawer_portal_left);
+                let drawer_avail_w: f32 = drawer_portal_w.max(224.0);
+                let drawer_def_w: f32 = (drawer_avail_w * 0.68)
+                    .clamp(224.0, 256.0)
+                    .min(drawer_portal_w);
+                let drawer_max_w: f32 = (drawer_avail_w * 0.88)
+                    .clamp(drawer_def_w + 40.0, 380.0)
+                    .min(drawer_portal_w);
                 let drawer_target_w: f32 = if drawer_expanded.get() {
                     drawer_max_w
                 } else {
@@ -2237,12 +2493,7 @@ impl EuvAppShell {
                                 .get_mut_layout()
                                 .set_display(Display::Flex)
                                 .set_height(Length::Px(mobile_bar_h))
-                                .set_padding(Edges::new(
-                                    mobile_pad_top,
-                                    SPACE_SM + right_inset,
-                                    mobile_pad_bottom,
-                                    SPACE_SM + left_inset,
-                                ));
+                                .set_padding(mobile_bar_pad);
                             tree.mark_dirty(top_bar, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(top_bar_divider) {
@@ -2260,12 +2511,7 @@ impl EuvAppShell {
                                 .get_mut_layout()
                                 .set_display(Display::Flex)
                                 .set_height(Length::Px(desktop_bar_h))
-                                .set_padding(Edges::new(
-                                    desktop_pad_top,
-                                    SPACE_MD + right_inset,
-                                    0.0,
-                                    SPACE_MD + left_inset,
-                                ));
+                                .set_padding(desktop_bar_pad);
                             tree.mark_dirty(desktop_top_bar, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(desktop_top_divider) {
@@ -2274,214 +2520,65 @@ impl EuvAppShell {
                                 .set_display(Display::Flex);
                             tree.mark_dirty(desktop_top_divider, mask_all);
                         }
+                        let target_top_host: NodeId = if overlay_top_bar {
+                            top_chrome_portal
+                        } else {
+                            top_chrome_inflow_slot
+                        };
+                        for bar_chrome in [top_bar_chrome, desktop_top_chrome].into_iter() {
+                            let cur_top_parent: Option<NodeId> =
+                                tree.get_node(bar_chrome).and_then(SceneNode::parent_id);
+                            if cur_top_parent != Some(target_top_host) {
+                                tree.append_child(target_top_host, bar_chrome);
+                            }
+                        }
+                        if let Some(n) = tree.get_node_mut(top_chrome_inflow_slot) {
+                            n.get_mut_style().get_mut_layout().set_display(
+                                if is_fullscreen || overlay_top_bar {
+                                    Display::None
+                                } else {
+                                    Display::Flex
+                                },
+                            );
+                            tree.mark_dirty(top_chrome_inflow_slot, mask_all);
+                        }
+                        if let Some(n) = tree.get_node_mut(top_chrome_portal) {
+                            let st: &mut Style = n.get_mut_style();
+                            st.get_mut_layout()
+                                .set_display(if overlay_top_bar {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                })
+                                .set_width(Length::Px(vp_w))
+                                .set_height(Length::Px(active_top_h + div_h));
+                            st.get_mut_paint().set_pointer_events(
+                                if overlay_top_bar && !top_hidden {
+                                    PointerEvents::Auto
+                                } else {
+                                    PointerEvents::None
+                                },
+                            );
+                            tree.mark_dirty(top_chrome_portal, mask_all);
+                        }
                         let mobile_chrome_active: bool = !is_fullscreen && is_mobile;
-                        if !mobile_chrome_active {
-                            tree.cancel_subtree_transitions(top_bar_chrome);
-                            if let Some(n) = tree.get_node_mut(top_bar_chrome) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout()
-                                    .set_display(Display::None)
-                                    .set_position(Position::Relative)
-                                    .set_top(None)
-                                    .set_left(None)
-                                    .set_right(None);
-                                st.get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
-                            }
-                            tree.mark_dirty(top_bar_chrome, mask_all);
-                        } else if is_chrome_hidden {
-                            let slide_h: f32 = mobile_bar_h + div_h;
-                            if chrome_toggled {
-                                tree.cancel_subtree_transitions(top_bar_chrome);
-                                if let Some(n) = tree.get_node_mut(top_bar_chrome) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout()
-                                        .set_display(Display::Flex)
-                                        .set_position(Position::Absolute)
-                                        .set_top(Some(0.0))
-                                        .set_left(Some(0.0))
-                                        .set_right(Some(0.0))
-                                        .set_z_index(Z_INDEX_CHROME);
-                                    st.get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None)
-                                        .set_opacity(1.0)
-                                        .set_transform(Transform2D::default());
-                                }
-                                tree.mark_dirty(top_bar_chrome, mask_all);
-                                tree.start_transition(
-                                    NodeTransition::slide_fade(
-                                        top_bar_chrome,
-                                        Point::new(0.0, 0.0),
-                                        Point::new(0.0, -slide_h),
-                                        1.0,
-                                        0.0,
-                                        motion_duration(MOTION_EMPHASIZED_SECS),
-                                        true,
-                                    )
-                                    .with_easing(MOTION_EASE_EXIT),
-                                );
-                            } else {
-                                tree.cancel_subtree_transitions(top_bar_chrome);
-                                if let Some(n) = tree.get_node_mut(top_bar_chrome) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout()
-                                        .set_display(Display::None)
-                                        .set_position(Position::Absolute)
-                                        .set_top(Some(0.0))
-                                        .set_left(Some(0.0))
-                                        .set_right(Some(0.0));
-                                    st.get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None)
-                                        .set_opacity(0.0)
-                                        .set_transform(Transform2D::new(
-                                            0.0, -slide_h, 1.0, 1.0, 0.0,
-                                        ));
-                                }
-                                tree.mark_dirty(top_bar_chrome, mask_all);
-                            }
-                        } else {
-                            let slide_h: f32 = mobile_bar_h + div_h;
-                            tree.cancel_subtree_transitions(top_bar_chrome);
-                            if let Some(n) = tree.get_node_mut(top_bar_chrome) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout()
-                                    .set_display(Display::Flex)
-                                    .set_position(Position::Relative)
-                                    .set_top(None)
-                                    .set_left(None)
-                                    .set_right(None)
-                                    .set_z_index(Z_INDEX_CHROME);
-                                st.get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(if chrome_toggled { 0.0 } else { 1.0 })
-                                    .set_transform(if chrome_toggled {
-                                        Transform2D::new(0.0, -slide_h, 1.0, 1.0, 0.0)
-                                    } else {
-                                        Transform2D::default()
-                                    });
-                            }
-                            tree.mark_dirty(top_bar_chrome, mask_all);
-                            if chrome_toggled {
-                                tree.start_transition(
-                                    NodeTransition::slide_fade(
-                                        top_bar_chrome,
-                                        Point::new(0.0, -slide_h),
-                                        Point::new(0.0, 0.0),
-                                        0.0,
-                                        1.0,
-                                        motion_duration(MOTION_EMPHASIZED_SECS),
-                                        false,
-                                    )
-                                    .with_easing(MOTION_EASE_ENTER),
-                                );
-                            }
-                        }
+                        Self::sync_top_chrome_bar(
+                            tree,
+                            top_bar_chrome,
+                            mobile_chrome_active,
+                            top_hidden,
+                            top_toggled,
+                            mobile_bar_h + div_h,
+                        );
                         let desktop_chrome_active: bool = !is_fullscreen && is_desktop;
-                        if !desktop_chrome_active {
-                            tree.cancel_subtree_transitions(desktop_top_chrome);
-                            if let Some(n) = tree.get_node_mut(desktop_top_chrome) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout()
-                                    .set_display(Display::None)
-                                    .set_position(Position::Relative)
-                                    .set_top(None)
-                                    .set_left(None)
-                                    .set_right(None);
-                                st.get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
-                            }
-                            tree.mark_dirty(desktop_top_chrome, mask_all);
-                        } else if is_chrome_hidden {
-                            let slide_h: f32 = desktop_bar_h + div_h;
-                            if chrome_toggled {
-                                tree.cancel_subtree_transitions(desktop_top_chrome);
-                                if let Some(n) = tree.get_node_mut(desktop_top_chrome) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout()
-                                        .set_display(Display::Flex)
-                                        .set_position(Position::Absolute)
-                                        .set_top(Some(0.0))
-                                        .set_left(Some(0.0))
-                                        .set_right(Some(0.0))
-                                        .set_z_index(Z_INDEX_CHROME);
-                                    st.get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None)
-                                        .set_opacity(1.0)
-                                        .set_transform(Transform2D::default());
-                                }
-                                tree.mark_dirty(desktop_top_chrome, mask_all);
-                                tree.start_transition(
-                                    NodeTransition::slide_fade(
-                                        desktop_top_chrome,
-                                        Point::new(0.0, 0.0),
-                                        Point::new(0.0, -slide_h),
-                                        1.0,
-                                        0.0,
-                                        motion_duration(MOTION_EMPHASIZED_SECS),
-                                        true,
-                                    )
-                                    .with_easing(MOTION_EASE_EXIT),
-                                );
-                            } else {
-                                tree.cancel_subtree_transitions(desktop_top_chrome);
-                                if let Some(n) = tree.get_node_mut(desktop_top_chrome) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout()
-                                        .set_display(Display::None)
-                                        .set_position(Position::Absolute)
-                                        .set_top(Some(0.0))
-                                        .set_left(Some(0.0))
-                                        .set_right(Some(0.0));
-                                    st.get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None)
-                                        .set_opacity(0.0)
-                                        .set_transform(Transform2D::new(
-                                            0.0, -slide_h, 1.0, 1.0, 0.0,
-                                        ));
-                                }
-                                tree.mark_dirty(desktop_top_chrome, mask_all);
-                            }
-                        } else {
-                            let slide_h: f32 = desktop_bar_h + div_h;
-                            tree.cancel_subtree_transitions(desktop_top_chrome);
-                            if let Some(n) = tree.get_node_mut(desktop_top_chrome) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout()
-                                    .set_display(Display::Flex)
-                                    .set_position(Position::Relative)
-                                    .set_top(None)
-                                    .set_left(None)
-                                    .set_right(None)
-                                    .set_z_index(Z_INDEX_CHROME);
-                                st.get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(if chrome_toggled { 0.0 } else { 1.0 })
-                                    .set_transform(if chrome_toggled {
-                                        Transform2D::new(0.0, -slide_h, 1.0, 1.0, 0.0)
-                                    } else {
-                                        Transform2D::default()
-                                    });
-                            }
-                            tree.mark_dirty(desktop_top_chrome, mask_all);
-                            if chrome_toggled {
-                                tree.start_transition(
-                                    NodeTransition::slide_fade(
-                                        desktop_top_chrome,
-                                        Point::new(0.0, -slide_h),
-                                        Point::new(0.0, 0.0),
-                                        0.0,
-                                        1.0,
-                                        motion_duration(MOTION_EMPHASIZED_SECS),
-                                        false,
-                                    )
-                                    .with_easing(MOTION_EASE_ENTER),
-                                );
-                            }
-                        }
+                        Self::sync_top_chrome_bar(
+                            tree,
+                            desktop_top_chrome,
+                            desktop_chrome_active,
+                            top_hidden,
+                            top_toggled,
+                            desktop_bar_h + div_h,
+                        );
                         if let Some(n) = tree.get_node_mut(body_row) {
                             n.get_mut_style()
                                 .get_mut_layout()
@@ -2503,11 +2600,13 @@ impl EuvAppShell {
                             tree.mark_dirty(nav_divider, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(nav_rail) {
-                            let rail_top_pad: f32 = if is_chrome_hidden && top_inset > 0.0 {
-                                SPACE_MD + top_inset
+                            let rail_top_pad: f32 = if overlay_top_bar {
+                                SPACE_MD + desktop_bar_h + div_h
                             } else {
                                 SPACE_MD
                             };
+                            let rail_left_pad: f32 =
+                                (SPACE_SM + left_inset).max(mobile_bar_pad.get_left());
                             n.get_mut_style()
                                 .get_mut_layout()
                                 .set_display(desktop_disp)
@@ -2517,7 +2616,7 @@ impl EuvAppShell {
                                     rail_top_pad,
                                     SPACE_SM,
                                     0.0,
-                                    SPACE_SM + left_inset,
+                                    rail_left_pad,
                                 ));
                             tree.mark_dirty(nav_rail, mask_all);
                         }
@@ -2528,14 +2627,12 @@ impl EuvAppShell {
                         } else {
                             SPACE_MD
                         };
-                        let page_top_pad: f32 = if is_chrome_hidden
-                            && top_inset > 0.0
-                            && route_stage_insets.get_top() <= 0.5
-                        {
-                            main_pad + top_inset
+                        let overlay_top_pad: f32 = if overlay_top_bar {
+                            (active_top_h + div_h - route_stage_insets.get_top()).max(0.0)
                         } else {
-                            main_pad
+                            0.0
                         };
+                        let page_top_pad: f32 = main_pad + overlay_top_pad;
                         let main_bottom_pad: f32 = main_pad + chrome.get_content_extra_bottom_pad();
                         let page_edges: Edges =
                             Edges::new(page_top_pad, main_pad, main_bottom_pad, main_pad);
@@ -2594,8 +2691,8 @@ impl EuvAppShell {
                                     .set_transform(Transform2D::default());
                             }
                             tree.mark_dirty(bottom_bar_host, mask_all);
-                        } else if is_chrome_hidden {
-                            if chrome_toggled {
+                        } else if dock_hidden {
+                            if dock_toggled {
                                 tree.cancel_subtree_transitions(bottom_bar_host);
                                 if let Some(n) = tree.get_node_mut(bottom_bar_host) {
                                     let st: &mut Style = n.get_mut_style();
@@ -2606,8 +2703,13 @@ impl EuvAppShell {
                                         .set_left(Some(dock_left))
                                         .set_bottom(dock_bottom)
                                         .set_right(None)
-                                        .set_top(dock_top)
-                                        .set_padding(dock_host_pad);
+                                        .set_top(dock_top);
+                                    Self::apply_dock_host_surface(
+                                        st,
+                                        dock_frameless,
+                                        dock_host_pad,
+                                        live_layout_tok,
+                                    );
                                     st.get_mut_paint()
                                         .set_pointer_events(PointerEvents::None)
                                         .set_opacity(1.0)
@@ -2637,8 +2739,13 @@ impl EuvAppShell {
                                         .set_left(Some(dock_left))
                                         .set_bottom(dock_bottom)
                                         .set_right(None)
-                                        .set_top(dock_top)
-                                        .set_padding(dock_host_pad);
+                                        .set_top(dock_top);
+                                    Self::apply_dock_host_surface(
+                                        st,
+                                        dock_frameless,
+                                        dock_host_pad,
+                                        live_layout_tok,
+                                    );
                                     st.get_mut_paint()
                                         .set_pointer_events(PointerEvents::None)
                                         .set_opacity(0.0)
@@ -2663,12 +2770,17 @@ impl EuvAppShell {
                                     .set_left(Some(dock_left))
                                     .set_bottom(dock_bottom)
                                     .set_right(None)
-                                    .set_top(dock_top)
-                                    .set_padding(dock_host_pad);
+                                    .set_top(dock_top);
+                                Self::apply_dock_host_surface(
+                                    st,
+                                    dock_frameless,
+                                    dock_host_pad,
+                                    live_layout_tok,
+                                );
                                 st.get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(if chrome_toggled { 0.0 } else { 1.0 })
-                                    .set_transform(if chrome_toggled {
+                                    .set_opacity(if dock_toggled { 0.0 } else { 1.0 })
+                                    .set_transform(if dock_toggled {
                                         Transform2D::new(dock_hide_dx, dock_hide_dy, 1.0, 1.0, 0.0)
                                     } else {
                                         Transform2D::default()
@@ -2678,7 +2790,7 @@ impl EuvAppShell {
                             if let Some(bn_node) = bottom_nav {
                                 tree.mark_dirty(bn_node, mask_all);
                             }
-                            if chrome_toggled {
+                            if dock_toggled {
                                 tree.start_transition(
                                     NodeTransition::slide_fade(
                                         bottom_bar_host,
@@ -2715,7 +2827,11 @@ impl EuvAppShell {
                         if let Some(n) = tree.get_node_mut(drawer_portal) {
                             n.get_mut_style()
                                 .get_mut_layout()
-                                .set_height(Length::Px(drawer_vp_h));
+                                .set_left(Some(drawer_portal_left))
+                                .set_right(Some(0.0))
+                                .set_width(Length::Px(drawer_portal_w))
+                                .set_height(Length::Px(drawer_vp_h))
+                                .set_overflow(Overflow::Hidden);
                             tree.mark_dirty(drawer_portal, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(drawer_panel) {
@@ -2725,11 +2841,23 @@ impl EuvAppShell {
                             tree.mark_dirty(drawer_panel, mask_all);
                         }
                         if let Some(n) = tree.get_node_mut(drawer_scroll) {
-                            let drawer_top_pad: f32 = if top_inset > 0.0 {
-                                SPACE_SM + top_inset
-                            } else {
-                                SPACE_MD
-                            };
+                            let top_logo_x: f32 = mobile_bar_pad.get_left();
+                            let top_bar_inner_h: f32 = (mobile_bar_h
+                                - mobile_bar_pad.get_top()
+                                - mobile_bar_pad.get_bottom())
+                            .max(0.0);
+                            let top_logo_y: f32 = mobile_bar_pad.get_top()
+                                + ((top_bar_inner_h - SHELL_BRAND_BADGE_SIZE) * 0.5).max(0.0);
+                            drawer_logo_anchor_layout.set((
+                                top_logo_x,
+                                top_logo_y,
+                                drawer_portal_left,
+                                bottom_inset,
+                            ));
+                            let drawer_bw: f32 = live_layout_tok.get_geometry().get_border_width();
+                            let drawer_top_pad: f32 = (top_logo_y - drawer_bw).max(0.0);
+                            let drawer_left_pad: f32 =
+                                (top_logo_x - drawer_portal_left - drawer_bw).max(0.0);
                             n.get_mut_style()
                                 .get_mut_layout()
                                 .set_height(Length::Px(drawer_vp_h))
@@ -2737,7 +2865,7 @@ impl EuvAppShell {
                                     drawer_top_pad,
                                     SPACE_SM,
                                     SPACE_MD + bottom_inset,
-                                    SPACE_SM + left_inset,
+                                    drawer_left_pad,
                                 ));
                             tree.mark_dirty(drawer_scroll, mask_all);
                         }
@@ -2969,6 +3097,8 @@ impl EuvAppShell {
             });
             let applied_shell_tokens: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(init_tok));
             let handle_theme: SceneHandle = handle.clone();
+            let drawer_logo_anchor_theme: Rc<Cell<(f32, f32, f32, f32)>> =
+                Rc::clone(&drawer_logo_anchor_cell);
             let _: Effect = Effect::new(move || {
                 let next_tok: ThemeTokens = match theme_state_opt.as_ref() {
                     Some(ts) => ts.get_tokens().get(),
@@ -2982,7 +3112,6 @@ impl EuvAppShell {
                 let next_g: ThemeGeometry = next_tok.get_geometry();
                 let next_bw: f32 = next_g.get_border_width();
                 let next_div_h: f32 = next_bw.max(1.0);
-                let next_dock_r: f32 = next_g.get_radius_lg();
                 let next_rad_md: CornerRadius = CornerRadius::all(next_g.get_radius_md());
                 let next_topbar_fg: Color = next_p.surface(SurfaceRole::Background).get_fg();
                 let next_primary: SurfaceColors = next_p.surface(SurfaceRole::Primary);
@@ -3130,6 +3259,20 @@ impl EuvAppShell {
                                 .set_shadow(Some(next_g.get_shadow_lg()));
                             tree.mark_dirty(drawer_panel, DIRTY_PAINT);
                         }
+                        if let Some(n) = tree.get_node_mut(drawer_scroll) {
+                            let (logo_x, logo_y, portal_l, bot_in): (f32, f32, f32, f32) =
+                                drawer_logo_anchor_theme.get();
+                            let d_top: f32 = (logo_y - next_bw).max(0.0);
+                            let d_left: f32 = (logo_x - portal_l - next_bw).max(0.0);
+                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
+                                d_top,
+                                SPACE_SM,
+                                SPACE_MD + bot_in,
+                                d_left,
+                            ));
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
+                        }
                         if let Some(n) = tree.get_node_mut(drawer_brand_txt) {
                             n.get_mut_style()
                                 .get_mut_text()
@@ -3143,14 +3286,12 @@ impl EuvAppShell {
                             tree.mark_dirty(drawer_grabber_pill, DIRTY_PAINT);
                         }
                         if has_bottom_nav && let Some(bn) = tree.get_node_mut(bottom_bar_host) {
-                            bn.get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(
-                                    next_p.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA),
-                                ))
-                                .set_border(Border::new(next_bw, next_p.get_border()))
-                                .set_radius(CornerRadius::all(next_dock_r))
-                                .set_shadow(Some(next_g.get_shadow_lg()));
+                            Self::apply_dock_host_surface(
+                                bn.get_mut_style(),
+                                dock_frameless_theme.get(),
+                                dock_host_pad,
+                                next_tok,
+                            );
                             tree.mark_dirty(bottom_bar_host, DIRTY_PAINT);
                         }
                         if let Some(actions_node) = top_bar_actions {
@@ -3283,7 +3424,11 @@ impl EuvAppShell {
                 }
                 let vp_w: f32 = raw_vp_w.max(320.0);
                 let vp_h: f32 = vp_sig.get_untracked().get_height().max(240.0);
-                let def_w: f32 = (vp_w * 0.68).clamp(224.0, 256.0);
+                let portal_left: f32 = drawer_portal_left_cell.get();
+                let portal_w: f32 = (vp_w - portal_left).max(120.0);
+                let def_w: f32 = (portal_w.max(224.0) * 0.68)
+                    .clamp(224.0, 256.0)
+                    .min(portal_w);
                 if is_open {
                     let auto_hide_active: bool = auto_hide_chrome_signal
                         .map_or(auto_hide_enabled, |sig: Signal<bool>| sig.get_untracked());
@@ -3325,7 +3470,11 @@ impl EuvAppShell {
                                 let st: &mut Style = n.get_mut_style();
                                 st.get_mut_layout()
                                     .set_display(Display::Flex)
-                                    .set_height(Length::Px(vp_h));
+                                    .set_left(Some(portal_left))
+                                    .set_right(Some(0.0))
+                                    .set_width(Length::Px(portal_w))
+                                    .set_height(Length::Px(vp_h))
+                                    .set_overflow(Overflow::Hidden);
                                 st.get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
                                     .set_opacity(start_opacity)

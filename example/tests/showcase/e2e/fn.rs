@@ -2774,7 +2774,7 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     assert_eq!(tp0, PointerEvents::Auto);
     assert_eq!(bd0, Display::Flex);
     assert_eq!(bp0, PointerEvents::Auto);
-    assert!(h0 < 800.0);
+    assert!((h0 - 844.0).abs() <= 1.0);
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
         PointerEvent::mouse(195.0, 220.0),

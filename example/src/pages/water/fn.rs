@@ -901,6 +901,7 @@ fn mount_water_fullscreen_portal(
             .border(dark_g.get_border_width(), dark_p.get_border())
             .cursor(CursorIcon::Pointer)
             .pointer_events(PointerEvents::Auto)
+            .stop_event_propagation(true)
     };
     let paint_exit_icon = move |bounds: Rect, dl: &mut DisplayList| {
         let dark_tok: ThemeTokens =
@@ -944,7 +945,8 @@ fn mount_water_fullscreen_portal(
                     justify: JustifyContent::SpaceBetween
                     align: AlignItems::Center
                     padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    pointer_events: PointerEvents::None
+                    pointer_events: PointerEvents::Auto
+                    z_index: 2
                 }
                 row {
                     bind_style: hud_chip_style
@@ -980,6 +982,7 @@ fn mount_water_fullscreen_portal(
                     gap: SPACE_SM
                     padding: Edges::symmetric(SPACE_SM, SPACE_MD)
                     pointer_events: PointerEvents::Auto
+                    z_index: 2
                 }
                 { fs_rot_btn }
                 { fs_shake_btn }

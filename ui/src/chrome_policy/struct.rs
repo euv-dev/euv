@@ -18,7 +18,7 @@ pub struct ShellViewportMetrics {
     /// Whether an immersive fullscreen portal is currently active.
     #[get(type(copy))]
     pub(crate) is_fullscreen: bool,
-    /// Whether scroll-driven chrome auto-hide is currently hiding top/bottom chrome.
+    /// Whether scroll-driven chrome auto-hide is currently requesting chrome hide.
     #[get(type(copy))]
     pub(crate) is_chrome_hidden: bool,
     /// Whether the active breakpoint is compact (`< 640dp`).
@@ -40,6 +40,26 @@ pub struct NavDockPresentation {
     pub(crate) icon_only: bool,
 }
 
+/// Shared floating horizontal bottom-dock box geometry computed for standard mobile and top-safe postures.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub(crate) struct BottomFloatingDockBox {
+    /// Logical X offset of the floating bottom dock (`Position::Fixed` `left`).
+    #[get(type(copy))]
+    pub(crate) dock_left: f32,
+    /// Logical bottom offset above the viewport bottom edge (`Position::Fixed` `bottom`).
+    #[get(type(copy))]
+    pub(crate) dock_bottom: f32,
+    /// Logical dock width in dp.
+    #[get(type(copy))]
+    pub(crate) dock_width: f32,
+    /// Logical dock height in dp.
+    #[get(type(copy))]
+    pub(crate) dock_height: f32,
+    /// Additional bottom content scroll padding clearing the bottom dock.
+    #[get(type(copy))]
+    pub(crate) content_extra_bottom_pad: f32,
+}
+
 /// Complete, deterministic chrome geometry resolved by `EuvChromeLayoutPolicy` for `EuvAppShell` and `EuvRouterOutlet`.
 #[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
 pub struct ResolvedChromeLayout {
@@ -55,13 +75,25 @@ pub struct ResolvedChromeLayout {
     /// Whether the navigation dock uses icon-only compact tabs.
     #[get(type(copy))]
     pub(crate) dock_icon_only: bool,
+    /// Whether the navigation dock renders frameless (no outer card border, background fill, or drop shadow) directly inside a safe-area rail.
+    #[get(type(copy))]
+    pub(crate) dock_frameless: bool,
+    /// Whether scroll-driven auto-hide is permitted to hide the navigation dock (`false` inside dedicated hardware safe areas).
+    #[get(type(copy))]
+    pub(crate) dock_allow_auto_hide: bool,
+    /// Whether the page top bar is hosted directly inside a tall top hardware safe-area strip (avoiding top-right cutout/signal icons).
+    #[get(type(copy))]
+    pub(crate) top_bar_in_safe_area: bool,
+    /// Whether scroll-driven auto-hide is permitted to hide the page top bar (`false` when hosted inside the top safe area).
+    #[get(type(copy))]
+    pub(crate) top_bar_allow_auto_hide: bool,
     /// Whether the floating/rail navigation dock is visible in this frame.
     #[get(type(copy))]
     pub(crate) show_dock: bool,
     /// Logical X offset of the navigation dock (`Position::Fixed` `left`).
     #[get(type(copy))]
     pub(crate) dock_left: f32,
-    /// Optional logical Y offset from viewport top (`Position::Fixed` `top`) for side/top safe-area docks.
+    /// Optional logical Y offset from viewport top (`Position::Fixed` `top`) for side safe-area rails.
     #[get(type(copy))]
     pub(crate) dock_top: Option<f32>,
     /// Optional logical Y offset from viewport bottom (`Position::Fixed` `bottom`) for bottom docks.
@@ -73,22 +105,28 @@ pub struct ResolvedChromeLayout {
     /// Logical height of the navigation dock in dp.
     #[get(type(copy))]
     pub(crate) dock_height: f32,
-    /// Horizontal slide-out delta applied when auto-hiding a side vertical rail.
+    /// Horizontal slide-out delta applied when auto-hiding a side rail.
     #[get(type(copy))]
     pub(crate) dock_hide_dx: f32,
-    /// Vertical slide-out delta applied when auto-hiding a top/bottom horizontal dock.
+    /// Vertical slide-out delta applied when auto-hiding a bottom horizontal dock.
     #[get(type(copy))]
     pub(crate) dock_hide_dy: f32,
-    /// Effective top inset applied to the mobile top header bar (compact on watches, zero when top safe strip hosts navigation).
+    /// Effective top inset applied to the mobile top header bar (compact on watches, full safe strip on top-safe postures).
     #[get(type(copy))]
     pub(crate) mobile_header_top_inset: f32,
+    /// Total logical height of the mobile top bar in dp.
+    #[get(type(copy))]
+    pub(crate) mobile_header_height: f32,
+    /// Exact `(top, right, bottom, left)` padding applied inside the mobile top bar, avoiding side and top-right hardware safe areas.
+    #[get(type(copy))]
+    pub(crate) mobile_header_padding: Edges,
     /// Safe-area exclusion insets applied around `EuvAppShell`'s content stage so route transitions clip strictly inside non-safe areas and NEVER cross cutouts, signal rails, or docked navigation.
     #[get(type(copy))]
     pub(crate) route_stage_insets: Edges,
     /// Additional bottom content scroll padding inside pages so scrolling clears bottom docks cleanly.
     #[get(type(copy))]
     pub(crate) content_extra_bottom_pad: f32,
-    /// Horizontal divider inset `(left, right)` keeping topbar borders out of side signal safe-area rails.
+    /// Horizontal left divider inset keeping topbar borders out of left hardware safe areas.
     #[get(type(copy))]
     pub(crate) top_divider_left_inset: f32,
     /// Horizontal right divider inset keeping topbar borders out of right signal safe-area rails.
@@ -125,14 +163,14 @@ pub(crate) struct DesktopSidebarStrategy;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WatchCompactStrategy;
 
-/// Strategy docking navigation vertically inside right or left hardware safe-area signal strips (iPhone Duo folded/unfolded/split, landscape cutouts).
+/// Strategy docking borderless persistent vertical navigation inside an asymmetric left or right hardware safe-area strip (iPhone Duo folded/unfolded/rotated/split).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct VerticalSafeRailStrategy;
+pub(crate) struct SideSafeRailStrategy;
 
-/// Strategy docking navigation horizontally inside wide rotated top or bottom hardware safe-area strips clear of signal icons.
+/// Strategy hosting the page top bar directly inside a tall top hardware safe-area strip (avoiding the top-right signal zone) while keeping tab navigation docked at the bottom.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct EdgeSafeStripStrategy;
+pub(crate) struct TopSafeHeaderStrategy;
 
-/// Default mobile/tablet/MiniApp/QuickApp strategy preserving the canonical floating bottom dock.
+/// Default mobile/tablet/MiniApp/QuickApp/left-safe landscape strategy preserving the canonical floating bottom dock.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BottomFloatingDockStrategy;

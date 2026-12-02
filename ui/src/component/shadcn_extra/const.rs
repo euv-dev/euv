@@ -33,3 +33,6 @@ pub(crate) const CAROUSEL_ZERO_COUNTER: &str = "0 / 0";
 
 /// Diameter in logical pixels of each `EuvCarousel` pagination dot.
 pub(crate) const CAROUSEL_DOT_SIZE: f32 = 8.0;
+
+/// Maximum scrollable list height in logical pixels for `EuvCommand` palettes.
+pub(crate) const COMMAND_LIST_MAX_HEIGHT: f32 = 268.0;

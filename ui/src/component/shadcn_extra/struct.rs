@@ -86,6 +86,11 @@ pub struct EuvCommand {
     /// Reactive index of the last activated command item.
     #[get(type(copy))]
     pub(crate) selected: Signal<Option<usize>>,
+    /// Renders without an outer bordered/shadowed card container when embedded inside another surface such as `EuvModal`.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) frameless: bool,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

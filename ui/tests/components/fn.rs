@@ -6467,7 +6467,9 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
             .mount()
     });
     let _: FrameStats = app.step_frame().unwrap();
-    fn read_chrome_and_viewport(a: &App) -> (Display, PointerEvents, Display, PointerEvents, f32) {
+    fn read_chrome_and_viewport(
+        a: &App,
+    ) -> (Display, PointerEvents, Display, PointerEvents, f32, f32) {
         a.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut found_top: bool = false;
@@ -6476,6 +6478,7 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
                 let mut bot_disp: Display = Display::None;
                 let mut bot_pe: PointerEvents = PointerEvents::None;
                 let mut main_h: f32 = 0.0;
+                let mut feed_top_y: f32 = f32::NAN;
                 for (idx, n) in tree.get_nodes().iter().enumerate() {
                     if !n.get_alive() {
                         continue;
@@ -6504,8 +6507,13 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
                             main_h = h;
                         }
                     }
+                    if matches!(n.get_kind(), NodeKind::Text(t) if t == "Scrollable Feed Top")
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                    {
+                        feed_top_y = bounds.get_y();
+                    }
                 }
-                (top_disp, top_pe, bot_disp, bot_pe, main_h)
+                (top_disp, top_pe, bot_disp, bot_pe, main_h, feed_top_y)
             },
             (
                 Display::None,
@@ -6513,16 +6521,18 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
                 Display::None,
                 PointerEvents::None,
                 0.0,
+                f32::NAN,
             ),
         )
     }
-    let (td0, tp0, bd0, bp0, h0): (Display, PointerEvents, Display, PointerEvents, f32) =
+    let (td0, tp0, bd0, bp0, h0, y0): (Display, PointerEvents, Display, PointerEvents, f32, f32) =
         read_chrome_and_viewport(&app);
     assert_eq!(td0, Display::Flex);
     assert_eq!(tp0, PointerEvents::Auto);
     assert_eq!(bd0, Display::Flex);
     assert_eq!(bp0, PointerEvents::Auto);
-    assert!(h0 < 800.0);
+    assert!((h0 - 844.0).abs() <= 1.0);
+    assert!(y0 >= MOBILE_HEADER_HEIGHT + 1.0);
     assert_pill_aligned_to_tab(&app, 0, 390.0);
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
@@ -6530,59 +6540,76 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
     ));
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 10.0)));
     let _: FrameStats = app.step_frame().unwrap();
-    let (td_j, tp_j, bd_j, bp_j, _): (Display, PointerEvents, Display, PointerEvents, f32) =
-        read_chrome_and_viewport(&app);
+    let (td_j, tp_j, bd_j, bp_j, _, y_j): (
+        Display,
+        PointerEvents,
+        Display,
+        PointerEvents,
+        f32,
+        f32,
+    ) = read_chrome_and_viewport(&app);
     assert_eq!(td_j, Display::Flex);
     assert_eq!(tp_j, PointerEvents::Auto);
     assert_eq!(bd_j, Display::Flex);
     assert_eq!(bp_j, PointerEvents::Auto);
+    assert!((y_j - (y0 - 10.0)).abs() <= 0.5);
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
     let _: FrameStats = app.step_frame().unwrap();
-    let (_, tp_mid, _, bp_mid, h_expanded): (Display, PointerEvents, Display, PointerEvents, f32) =
-        read_chrome_and_viewport(&app);
+    let (_, tp_mid, _, bp_mid, h_expanded, y_mid): (
+        Display,
+        PointerEvents,
+        Display,
+        PointerEvents,
+        f32,
+        f32,
+    ) = read_chrome_and_viewport(&app);
     assert_eq!(tp_mid, PointerEvents::None);
     assert_eq!(bp_mid, PointerEvents::None);
-    assert!((h_expanded - 844.0).abs() <= 1.0);
-    assert!(h_expanded > h0 + 40.0);
+    assert!((h_expanded - h0).abs() <= 0.5);
+    assert!((y_mid - (y_j - 140.0)).abs() <= 0.5);
     for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (td_hid, tp_hid, bd_hid, bp_hid, h_hid): (
+    let (td_hid, tp_hid, bd_hid, bp_hid, h_hid, y_hid): (
         Display,
         PointerEvents,
         Display,
         PointerEvents,
+        f32,
         f32,
     ) = read_chrome_and_viewport(&app);
     assert_eq!(td_hid, Display::None);
     assert_eq!(tp_hid, PointerEvents::None);
     assert_eq!(bd_hid, Display::None);
     assert_eq!(bp_hid, PointerEvents::None);
-    assert!((h_hid - 844.0).abs() <= 1.0);
+    assert!((h_hid - h0).abs() <= 0.5);
+    assert!((y_hid - y_mid).abs() <= 0.5);
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -36.0)));
     let _: FrameStats = app.step_frame().unwrap();
     for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (td_rev, tp_rev, bd_rev, bp_rev, h_rev): (
+    let (td_rev, tp_rev, bd_rev, bp_rev, h_rev, y_rev): (
         Display,
         PointerEvents,
         Display,
         PointerEvents,
+        f32,
         f32,
     ) = read_chrome_and_viewport(&app);
     assert_eq!(td_rev, Display::Flex);
     assert_eq!(tp_rev, PointerEvents::Auto);
     assert_eq!(bd_rev, Display::Flex);
     assert_eq!(bp_rev, PointerEvents::Auto);
-    assert!((h_rev - h0).abs() <= 1.0);
+    assert!((h_rev - h0).abs() <= 0.5);
+    assert!((y_rev - (y_hid + 36.0)).abs() <= 0.5);
     assert_pill_aligned_to_tab(&app, 0, 390.0);
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
     let _: FrameStats = app.step_frame().unwrap();
     for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (td_hid2, _, bd_hid2, _, _): (Display, PointerEvents, Display, PointerEvents, f32) =
+    let (td_hid2, _, bd_hid2, _, _, _): (Display, PointerEvents, Display, PointerEvents, f32, f32) =
         read_chrome_and_viewport(&app);
     assert_eq!(td_hid2, Display::None);
     assert_eq!(bd_hid2, Display::None);
@@ -6591,8 +6618,14 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
     for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (td_rt, tp_rt, bd_rt, bp_rt, h_rt): (Display, PointerEvents, Display, PointerEvents, f32) =
-        read_chrome_and_viewport(&app);
+    let (td_rt, tp_rt, bd_rt, bp_rt, h_rt, _): (
+        Display,
+        PointerEvents,
+        Display,
+        PointerEvents,
+        f32,
+        f32,
+    ) = read_chrome_and_viewport(&app);
     assert_eq!(td_rt, Display::None);
     assert_eq!(tp_rt, PointerEvents::None);
     assert_eq!(bd_rt, Display::None);
@@ -6603,8 +6636,14 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
     for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (td_up, tp_up, bd_up, bp_up, _): (Display, PointerEvents, Display, PointerEvents, f32) =
-        read_chrome_and_viewport(&app);
+    let (td_up, tp_up, bd_up, bp_up, _, _): (
+        Display,
+        PointerEvents,
+        Display,
+        PointerEvents,
+        f32,
+        f32,
+    ) = read_chrome_and_viewport(&app);
     assert_eq!(td_up, Display::Flex);
     assert_eq!(tp_up, PointerEvents::Auto);
     assert_eq!(bd_up, Display::Flex);
@@ -7352,7 +7391,15 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
         assert!(rail.get_width() >= 220.0);
         assert!((rail.get_width() - SHELL_DESKTOP_SIDEBAR_WIDTH).abs() <= 0.5);
         assert!(rail.get_x().abs() <= 0.5);
-        assert!(rail.get_y() >= SHELL_DESKTOP_HEADER_HEIGHT - 0.5);
+        let sidebar_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.node_screen_bounds(sidebar_ref.get())
+                    .map(|r: Rect| r.get_y())
+                    .unwrap_or(0.0)
+            },
+            0.0,
+        );
+        assert!(sidebar_y >= SHELL_DESKTOP_HEADER_HEIGHT - 0.5);
         assert_eq!(bot_disp, Display::None);
         assert_eq!(bot_pe, PointerEvents::None);
         assert_eq!(drawer_disp, Display::None);
@@ -7366,6 +7413,14 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
     app.queue_window_command(WindowCommand::SetSize(wid, 1440, 900));
     app.dispatch_window_event(WindowEvent::Resized(wid, 1440, 900, 1.0));
     let _: FrameStats = app.step_frame().unwrap();
+    let sidebar_y_before: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(sidebar_ref.get())
+                .map(|r: Rect| r.get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
         PointerEvent::mouse(700.0, 400.0),
@@ -7385,6 +7440,15 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
     ) = inspect_shell_state(&app, sidebar_ref.get());
     let rail_full: Rect = rail_after_hide.expect("pc sidebar stays visible when topbar auto-hides");
     assert!((rail_full.get_height() - 900.0).abs() <= 1.0);
+    let sidebar_y_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(sidebar_ref.get())
+                .map(|r: Rect| r.get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!((sidebar_y_after - sidebar_y_before).abs() <= 0.5);
     assert_eq!(bot_after_hide, Display::None);
     app.queue_window_command(WindowCommand::SetSize(wid, 959, 800));
     app.dispatch_window_event(WindowEvent::Resized(wid, 959, 800, 1.0));
