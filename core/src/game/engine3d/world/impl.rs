@@ -2156,7 +2156,7 @@ impl World3D {
         let radius: i32 = blocks_radius.clamp(1, 5);
         let mut world: Self = Self::create_open_world_city();
         let tower_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
-            "dense_tower",
+            DENSE_TOWER_MESH_NAME,
             1.0,
             1.0,
             1.0,

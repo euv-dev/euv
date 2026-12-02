@@ -1324,6 +1324,9 @@ impl EuvAppShell {
             FlexGrow(1.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
+            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            Padding(Edges::new(0.0, SPACE_SM, 0.0, 0.0))
+            Radius(geometry.get_radius_md())
             AlignItems::Center
             Gap(SPACE_XS)
             Overflow::Hidden
@@ -1393,6 +1396,13 @@ impl EuvAppShell {
         };
         let row_eighth_style: Style = style! {
             FlexShrink(0.0)
+            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            if has_custom_brand_action {
+                Padding(Edges::symmetric(0.0, SPACE_SM))
+            } else {
+                Padding(Edges::all(0.0))
+            }
+            Radius(geometry.get_radius_md())
             AlignItems::Center
             Gap(SPACE_SM)
             desktop_brand_cursor
@@ -1522,7 +1532,8 @@ impl EuvAppShell {
             FlexShrink(0.0)
             AlignItems::Center
             Gap(SPACE_SM)
-            Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
+            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Radius(geometry.get_radius_sm())
             CursorIcon::Pointer
         };
         let text_fifth_style: Style = style! {

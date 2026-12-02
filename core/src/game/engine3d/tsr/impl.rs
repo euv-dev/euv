@@ -15,6 +15,7 @@ impl Default for TsrUpscaler {
             prev_view_projection: Mat4::identity(),
             accumulated_frames: 0,
             history_rgba: Vec::new(),
+            next_history_rgba: Vec::new(),
             history_inv_w: Vec::new(),
             next_inv_w: Vec::new(),
         }
@@ -27,43 +28,6 @@ impl TsrUpscaler {
     pub fn invalidate_history(&mut self) {
         self.set_has_history(false);
         self.set_accumulated_frames(0);
-    }
-
-    /// Converts linear-like normalized RGB `[0.0, 255.0]` into YCoCg opponent color space for tight variance clipping.
-    ///
-    /// # Arguments
-    ///
-    /// - `[f32; 3]` - Input `[r, g, b]` channel triple.
-    ///
-    /// # Returns
-    ///
-    /// - `[f32; 3]` - Opponent `[y, co, cg]` triple.
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    #[must_use]
-    fn rgb_to_ycocg(rgb: [f32; 3]) -> [f32; 3] {
-        let luma_y: f32 = 0.25 * rgb[0] + 0.50 * rgb[1] + 0.25 * rgb[2];
-        let chroma_co: f32 = 0.50 * rgb[0] - 0.50 * rgb[2];
-        let chroma_cg: f32 = -0.25 * rgb[0] + 0.50 * rgb[1] - 0.25 * rgb[2];
-        [luma_y, chroma_co, chroma_cg]
-    }
-
-    /// Converts YCoCg opponent color space back into clamped `[0.0, 255.0]` RGB channels.
-    ///
-    /// # Arguments
-    ///
-    /// - `[f32; 3]` - Opponent `[y, co, cg]` triple.
-    ///
-    /// # Returns
-    ///
-    /// - `[f32; 3]` - Clamped `[r, g, b]` channel triple.
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    #[must_use]
-    fn ycocg_to_rgb(ycocg: [f32; 3]) -> [f32; 3] {
-        let tmp: f32 = ycocg[0] - ycocg[2];
-        let red_ch: f32 = (tmp + ycocg[1]).clamp(0.0, 255.0);
-        let green_ch: f32 = (ycocg[0] + ycocg[2]).clamp(0.0, 255.0);
-        let blue_ch: f32 = (tmp - ycocg[1]).clamp(0.0, 255.0);
-        [red_ch, green_ch, blue_ch]
     }
 
     /// Samples an RGBA8 image bilinearly at fractional pixel coordinates `(fx, fy)` returning `[r, g, b]` in `[0.0, 255.0]`.
@@ -154,11 +118,13 @@ impl TsrUpscaler {
             self.set_accumulated_frames(0);
             let Self {
                 history_rgba,
+                next_history_rgba,
                 history_inv_w,
                 next_inv_w,
                 ..
             } = self;
             history_rgba.resize(dst_bytes, 0);
+            next_history_rgba.resize(dst_bytes, 0);
             history_inv_w.resize(dst_pixels, 0.0);
             next_inv_w.resize(dst_pixels, 0.0);
         }
@@ -184,9 +150,12 @@ impl TsrUpscaler {
         let src_h_max: usize = src_h.saturating_sub(1);
         let dst_w_max: usize = dst_w.saturating_sub(1);
         let dst_h_max: usize = dst_h.saturating_sub(1);
+        let ray_dx: Vec3 = cam_right_s.scale(2.0 * inv_dst_w);
+        let ndc_x0: f32 = inv_dst_w - 1.0;
         {
             let Self {
                 history_rgba,
+                next_history_rgba,
                 history_inv_w,
                 next_inv_w,
                 ..
@@ -194,191 +163,152 @@ impl TsrUpscaler {
             let hist_rgba_ref: &[u8] = history_rgba.as_slice();
             let hist_depth_ref: &[f32] = history_inv_w.as_slice();
             let out_base: usize = out_rgba.as_mut_ptr() as usize;
+            let next_hist_base: usize = next_history_rgba.as_mut_ptr() as usize;
             let next_depth_base: usize = next_inv_w.as_mut_ptr() as usize;
             parallel_for_ranges(dst_h, TSR_PARALLEL_ROW_GRAIN, |y0: usize, y1: usize| {
                 for dst_y in y0..y1 {
                     let row_out: usize = dst_y * dst_w;
                     let ndc_y: f32 = 1.0 - 2.0 * (((dst_y as f32) + 0.5) * inv_dst_h);
-                    let row_ray_base: Vec3 = cam_fwd.add(cam_up_s.scale(ndc_y));
+                    let mut ray_dir: Vec3 = cam_fwd
+                        .add(cam_up_s.scale(ndc_y))
+                        .add(cam_right_s.scale(ndc_x0));
                     let sy_f: f32 = ((dst_y as f32) + 0.5) * scale_y - 0.5 - jit_y;
                     let iy: usize = (sy_f.round().max(0.0) as usize).min(src_h_max);
                     let iy_up: usize = iy.saturating_sub(1);
                     let iy_dn: usize = (iy + 1).min(src_h_max);
+                    let mut sx_f: f32 = 0.5 * scale_x - 0.5 - jit_x;
                     for dst_x in 0..dst_w {
-                        let sx_f: f32 = ((dst_x as f32) + 0.5) * scale_x - 0.5 - jit_x;
                         let ix: usize = (sx_f.round().max(0.0) as usize).min(src_w_max);
-                        let ix_lt: usize = ix.saturating_sub(1);
-                        let ix_rt: usize = (ix + 1).min(src_w_max);
                         let cur_rgb: [f32; 3] =
                             Self::sample_rgba_bilinear(src_rgba, src_w, src_h, sx_f, sy_f);
                         let c_idx: usize = iy * src_w + ix;
                         let up_idx: usize = iy_up * src_w + ix;
                         let dn_idx: usize = iy_dn * src_w + ix;
+                        let ix_lt: usize = ix.saturating_sub(1);
+                        let ix_rt: usize = (ix + 1).min(src_w_max);
                         let lt_idx: usize = iy * src_w + ix_lt;
                         let rt_idx: usize = iy * src_w + ix_rt;
-                        let tap_indices: [usize; 5] = [c_idx, up_idx, dn_idx, lt_idx, rt_idx];
-                        let mut dilated_inv_w: f32 = 0.0;
-                        let mut sum_r: f32 = 0.0;
-                        let mut sum_g: f32 = 0.0;
-                        let mut sum_b: f32 = 0.0;
-                        let mut min_r: f32 = 255.0;
-                        let mut max_r: f32 = 0.0;
-                        let mut min_g: f32 = 255.0;
-                        let mut max_g: f32 = 0.0;
-                        let mut min_b: f32 = 255.0;
-                        let mut max_b: f32 = 0.0;
-                        for &d_idx in tap_indices.iter() {
-                            let d_val: f32 = src_depth[d_idx];
-                            if d_val > dilated_inv_w {
-                                dilated_inv_w = d_val;
-                            }
-                            let p_off: usize = d_idx * 4;
-                            let nr: f32 = src_rgba[p_off] as f32;
-                            let ng: f32 = src_rgba[p_off + 1] as f32;
-                            let nb: f32 = src_rgba[p_off + 2] as f32;
-                            sum_r += nr;
-                            sum_g += ng;
-                            sum_b += nb;
-                            min_r = min_r.min(nr);
-                            max_r = max_r.max(nr);
-                            min_g = min_g.min(ng);
-                            max_g = max_g.max(ng);
-                            min_b = min_b.min(nb);
-                            max_b = max_b.max(nb);
-                        }
+                        let dilated_inv_w: f32 = src_depth[c_idx]
+                            .max(src_depth[up_idx])
+                            .max(src_depth[dn_idx])
+                            .max(src_depth[lt_idx])
+                            .max(src_depth[rt_idx]);
                         let mut final_rgb: [f32; 3] = cur_rgb;
-                        if has_hist {
-                            let ndc_x: f32 = 2.0 * (((dst_x as f32) + 0.5) * inv_dst_w) - 1.0;
-                            let ray_dir: Vec3 = row_ray_base.add(cam_right_s.scale(ndc_x));
-                            let cur_depth: f32 = if dilated_inv_w > 1.0e-6 {
-                                1.0 / dilated_inv_w
-                            } else {
-                                380.0
-                            };
-                            let world_pt: Vec3 = cam_pos.add(ray_dir.scale(cur_depth));
-                            let prev_clip: [f32; 4] = prev_vp.mul_point4(world_pt);
-                            if prev_clip[3] > 0.15 {
-                                let prev_inv_w: f32 = 1.0 / prev_clip[3];
-                                let prev_nx: f32 = prev_clip[0] * prev_inv_w;
-                                let prev_ny: f32 = prev_clip[1] * prev_inv_w;
-                                if (-1.0..=1.0).contains(&prev_nx)
-                                    && (-1.0..=1.0).contains(&prev_ny)
-                                {
-                                    let prev_ox: f32 = (prev_nx * 0.5 + 0.5) * dst_w_f - 0.5;
-                                    let prev_oy: f32 = (0.5 - prev_ny * 0.5) * dst_h_f - 0.5;
-                                    let px_i: usize =
-                                        (prev_ox.round().max(0.0) as usize).min(dst_w_max);
-                                    let py_i: usize =
-                                        (prev_oy.round().max(0.0) as usize).min(dst_h_max);
-                                    let prev_stored_inv_w: f32 =
-                                        hist_depth_ref[py_i * dst_w + px_i];
-                                    let depth_match: bool = if dilated_inv_w <= 1.0e-6 {
-                                        prev_stored_inv_w <= 1.0e-5
-                                    } else if prev_stored_inv_w <= 1.0e-6 {
-                                        false
-                                    } else {
-                                        let rel_diff: f32 = (dilated_inv_w - prev_stored_inv_w)
-                                            .abs()
-                                            / dilated_inv_w.max(prev_stored_inv_w);
-                                        rel_diff <= TSR_DISOCCLUSION_REL_DEPTH
-                                    };
-                                    if depth_match {
-                                        let mut sum_y: f32 = 0.0;
-                                        let mut sum_co: f32 = 0.0;
-                                        let mut sum_cg: f32 = 0.0;
-                                        let mut sq_y: f32 = 0.0;
-                                        let mut sq_co: f32 = 0.0;
-                                        let mut sq_cg: f32 = 0.0;
-                                        for &d_idx in tap_indices.iter() {
-                                            let p_off: usize = d_idx * 4;
-                                            let ycc: [f32; 3] = Self::rgb_to_ycocg([
-                                                src_rgba[p_off] as f32,
-                                                src_rgba[p_off + 1] as f32,
-                                                src_rgba[p_off + 2] as f32,
-                                            ]);
-                                            sum_y += ycc[0];
-                                            sum_co += ycc[1];
-                                            sum_cg += ycc[2];
-                                            sq_y += ycc[0] * ycc[0];
-                                            sq_co += ycc[1] * ycc[1];
-                                            sq_cg += ycc[2] * ycc[2];
+                        if dilated_inv_w > 1.0e-6 {
+                            let tap_indices: [usize; 5] = [c_idx, up_idx, dn_idx, lt_idx, rt_idx];
+                            let mut sum_r: f32 = 0.0;
+                            let mut sum_g: f32 = 0.0;
+                            let mut sum_b: f32 = 0.0;
+                            let mut min_r: f32 = 255.0;
+                            let mut max_r: f32 = 0.0;
+                            let mut min_g: f32 = 255.0;
+                            let mut max_g: f32 = 0.0;
+                            let mut min_b: f32 = 255.0;
+                            let mut max_b: f32 = 0.0;
+                            for &d_idx in tap_indices.iter() {
+                                let p_off: usize = d_idx * 4;
+                                let nr: f32 = src_rgba[p_off] as f32;
+                                let ng: f32 = src_rgba[p_off + 1] as f32;
+                                let nb: f32 = src_rgba[p_off + 2] as f32;
+                                sum_r += nr;
+                                sum_g += ng;
+                                sum_b += nb;
+                                min_r = min_r.min(nr);
+                                max_r = max_r.max(nr);
+                                min_g = min_g.min(ng);
+                                max_g = max_g.max(ng);
+                                min_b = min_b.min(nb);
+                                max_b = max_b.max(nb);
+                            }
+                            if has_hist {
+                                let cur_depth: f32 = 1.0 / dilated_inv_w;
+                                let world_pt: Vec3 = cam_pos.add(ray_dir.scale(cur_depth));
+                                let prev_clip: [f32; 4] = prev_vp.mul_point4(world_pt);
+                                if prev_clip[3] > 0.15 {
+                                    let prev_inv_w: f32 = 1.0 / prev_clip[3];
+                                    let prev_nx: f32 = prev_clip[0] * prev_inv_w;
+                                    let prev_ny: f32 = prev_clip[1] * prev_inv_w;
+                                    if (-1.0..=1.0).contains(&prev_nx)
+                                        && (-1.0..=1.0).contains(&prev_ny)
+                                    {
+                                        let prev_ox: f32 = (prev_nx * 0.5 + 0.5) * dst_w_f - 0.5;
+                                        let prev_oy: f32 = (0.5 - prev_ny * 0.5) * dst_h_f - 0.5;
+                                        let px_i: usize =
+                                            (prev_ox.round().max(0.0) as usize).min(dst_w_max);
+                                        let py_i: usize =
+                                            (prev_oy.round().max(0.0) as usize).min(dst_h_max);
+                                        let prev_stored_inv_w: f32 =
+                                            hist_depth_ref[py_i * dst_w + px_i];
+                                        let depth_match: bool = prev_stored_inv_w > 1.0e-6
+                                            && ((dilated_inv_w - prev_stored_inv_w).abs()
+                                                / dilated_inv_w.max(prev_stored_inv_w))
+                                                <= TSR_DISOCCLUSION_REL_DEPTH;
+                                        if depth_match {
+                                            let hist_rgb: [f32; 3] = Self::sample_rgba_bilinear(
+                                                hist_rgba_ref,
+                                                dst_w,
+                                                dst_h,
+                                                prev_ox,
+                                                prev_oy,
+                                            );
+                                            let motion_px: f32 = (prev_ox - (dst_x as f32))
+                                                .abs()
+                                                .max((prev_oy - (dst_y as f32)).abs());
+                                            let motion_t: f32 = (motion_px * 0.12).clamp(0.0, 1.0);
+                                            let clamped_r: f32 = hist_rgb[0].clamp(min_r, max_r);
+                                            let clamped_g: f32 = hist_rgb[1].clamp(min_g, max_g);
+                                            let clamped_b: f32 = hist_rgb[2].clamp(min_b, max_b);
+                                            let hist_w: f32 = TSR_BASE_HISTORY_WEIGHT
+                                                + (TSR_MOTION_HISTORY_WEIGHT
+                                                    - TSR_BASE_HISTORY_WEIGHT)
+                                                    * motion_t;
+                                            let cur_w: f32 = 1.0 - hist_w;
+                                            final_rgb = [
+                                                cur_rgb[0] * cur_w + clamped_r * hist_w,
+                                                cur_rgb[1] * cur_w + clamped_g * hist_w,
+                                                cur_rgb[2] * cur_w + clamped_b * hist_w,
+                                            ];
                                         }
-                                        let hist_rgb: [f32; 3] = Self::sample_rgba_bilinear(
-                                            hist_rgba_ref,
-                                            dst_w,
-                                            dst_h,
-                                            prev_ox,
-                                            prev_oy,
-                                        );
-                                        let inv_five: f32 = 0.2;
-                                        let mean_y: f32 = sum_y * inv_five;
-                                        let mean_co: f32 = sum_co * inv_five;
-                                        let mean_cg: f32 = sum_cg * inv_five;
-                                        let std_y: f32 =
-                                            (sq_y * inv_five - mean_y * mean_y).max(0.0).sqrt();
-                                        let std_co: f32 =
-                                            (sq_co * inv_five - mean_co * mean_co).max(0.0).sqrt();
-                                        let std_cg: f32 =
-                                            (sq_cg * inv_five - mean_cg * mean_cg).max(0.0).sqrt();
-                                        let motion_px: f32 = (prev_ox - (dst_x as f32))
-                                            .abs()
-                                            .max((prev_oy - (dst_y as f32)).abs());
-                                        let motion_t: f32 = (motion_px * 0.12).clamp(0.0, 1.0);
-                                        let gamma: f32 = 1.25 - 0.35 * motion_t;
-                                        let hist_ycc: [f32; 3] = Self::rgb_to_ycocg(hist_rgb);
-                                        let clamped_ycc: [f32; 3] = [
-                                            hist_ycc[0].clamp(
-                                                mean_y - gamma * std_y,
-                                                mean_y + gamma * std_y,
-                                            ),
-                                            hist_ycc[1].clamp(
-                                                mean_co - gamma * std_co,
-                                                mean_co + gamma * std_co,
-                                            ),
-                                            hist_ycc[2].clamp(
-                                                mean_cg - gamma * std_cg,
-                                                mean_cg + gamma * std_cg,
-                                            ),
-                                        ];
-                                        let clamped_rgb: [f32; 3] = Self::ycocg_to_rgb(clamped_ycc);
-                                        let hist_w: f32 = TSR_BASE_HISTORY_WEIGHT
-                                            + (TSR_MOTION_HISTORY_WEIGHT - TSR_BASE_HISTORY_WEIGHT)
-                                                * motion_t;
-                                        let cur_w: f32 = 1.0 - hist_w;
-                                        final_rgb = [
-                                            cur_rgb[0] * cur_w + clamped_rgb[0] * hist_w,
-                                            cur_rgb[1] * cur_w + clamped_rgb[1] * hist_w,
-                                            cur_rgb[2] * cur_w + clamped_rgb[2] * hist_w,
-                                        ];
                                     }
                                 }
                             }
-                        }
-                        if sharpness > 0.005 {
-                            let avg_r: f32 = sum_r * 0.2;
-                            let avg_g: f32 = sum_g * 0.2;
-                            let avg_b: f32 = sum_b * 0.2;
-                            let sharp_r: f32 = (final_rgb[0] + (final_rgb[0] - avg_r) * sharpness)
-                                .clamp(min_r, max_r);
-                            let sharp_g: f32 = (final_rgb[1] + (final_rgb[1] - avg_g) * sharpness)
-                                .clamp(min_g, max_g);
-                            let sharp_b: f32 = (final_rgb[2] + (final_rgb[2] - avg_b) * sharpness)
-                                .clamp(min_b, max_b);
-                            final_rgb = [sharp_r, sharp_g, sharp_b];
+                            if sharpness > 0.005 {
+                                let avg_r: f32 = sum_r * 0.2;
+                                let avg_g: f32 = sum_g * 0.2;
+                                let avg_b: f32 = sum_b * 0.2;
+                                final_rgb = [
+                                    (final_rgb[0] + (final_rgb[0] - avg_r) * sharpness)
+                                        .clamp(min_r, max_r),
+                                    (final_rgb[1] + (final_rgb[1] - avg_g) * sharpness)
+                                        .clamp(min_g, max_g),
+                                    (final_rgb[2] + (final_rgb[2] - avg_b) * sharpness)
+                                        .clamp(min_b, max_b),
+                                ];
+                            }
                         }
                         let dst_idx: usize = row_out + dst_x;
                         let out_off: usize = dst_idx * 4;
+                        let packed: [u8; 4] = [
+                            final_rgb[0].round().clamp(0.0, 255.0) as u8,
+                            final_rgb[1].round().clamp(0.0, 255.0) as u8,
+                            final_rgb[2].round().clamp(0.0, 255.0) as u8,
+                            255,
+                        ];
                         // SAFETY: `parallel_for_ranges` partitions `0..dst_h` into strictly disjoint rows;
-                        // `out_rgba` has capacity `>= dst_bytes` and `next_inv_w` has length `dst_pixels`.
+                        // `out_rgba` and `next_history_rgba` have capacity `>= dst_bytes` and `next_inv_w` has length `dst_pixels`.
                         unsafe {
-                            (out_base as *mut u8).add(out_off).cast::<[u8; 4]>().write([
-                                final_rgb[0].round().clamp(0.0, 255.0) as u8,
-                                final_rgb[1].round().clamp(0.0, 255.0) as u8,
-                                final_rgb[2].round().clamp(0.0, 255.0) as u8,
-                                255,
-                            ]);
+                            (out_base as *mut u8)
+                                .add(out_off)
+                                .cast::<[u8; 4]>()
+                                .write(packed);
+                            (next_hist_base as *mut u8)
+                                .add(out_off)
+                                .cast::<[u8; 4]>()
+                                .write(packed);
                             *(next_depth_base as *mut f32).add(dst_idx) = dilated_inv_w;
                         }
+                        ray_dir = ray_dir.add(ray_dx);
+                        sx_f += scale_x;
                     }
                 }
             });
@@ -386,7 +316,7 @@ impl TsrUpscaler {
             unsafe {
                 out_rgba.set_len(dst_bytes);
             }
-            history_rgba.copy_from_slice(out_rgba.as_slice());
+            swap(history_rgba, next_history_rgba);
             swap(history_inv_w, next_inv_w);
         }
         self.set_prev_view_projection(params.get_view_projection());

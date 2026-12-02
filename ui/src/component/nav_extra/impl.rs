@@ -95,7 +95,7 @@ impl EuvBreadcrumb {
                 };
                 let row_ninth_style: Style = style! {
                     AlignItems::Center
-                    Padding(Edges::symmetric(2.0, 6.0))
+                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
                     Radius(geometry.get_radius_sm())
                     Background(init_bg)
                     Overflow::Hidden
@@ -405,6 +405,8 @@ impl EuvSteps {
             };
             let row_quaternary_style: Style = style! {
                 AlignItems::Center
+                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Radius(init_tok.get_geometry().get_radius_md())
                 Gap(SPACE_SM)
                 CursorIcon::Pointer
             };

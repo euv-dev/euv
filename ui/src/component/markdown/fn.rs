@@ -701,9 +701,6 @@ pub(crate) fn mount_code_split_body_in_tree(
             .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0))
             .set_row_gap(CODE_LINE_GAP)
             .set_column_gap(0.0);
-        gutter_col_st
-            .get_mut_paint()
-            .set_background(Some(eva.get_background()));
         let gutter_col: NodeId = tree.create_view(gutter_col_st);
         tree.append_children(gutter_col, &gutter_nodes);
         let mut div_st: Style = style! {

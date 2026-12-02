@@ -176,6 +176,116 @@ impl GpuPrimitiveInstance {
         ((self.get_kind_flags() >> 4) & 0xFFF) as u16
     }
 
+    /// Encodes a 10-bit per-corner rounded-clip descriptor (`bits[0..4]` = active `TL/TR/BR/BL` corner mask, `bits[4..10]` = quantized physical radius in `0.5px` units) across nested rectangular and rounded clips.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Parent active physical scissor rectangle.
+    /// - `u16` - Parent encoded 10-bit rounded-clip descriptor.
+    /// - `Rect` - Intersected child physical scissor rectangle.
+    /// - `Rect` - Newly pushed physical clip rectangle.
+    /// - `Option<CornerRadius>` - Newly pushed physical corner radii (`None` for rectangular `PushClip`).
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Encoded 10-bit rounded-clip descriptor (`0` when no rounded corner touches `next_scissor`).
+    #[must_use]
+    pub fn encode_rounded_clip_bits(
+        parent_scissor: Rect,
+        parent_bits: u16,
+        next_scissor: Rect,
+        pushed_rect: Rect,
+        pushed_radius_phys: Option<CornerRadius>,
+    ) -> u16 {
+        if next_scissor.get_width() <= 0.0 || next_scissor.get_height() <= 0.0 {
+            return 0;
+        }
+        let parent_mask: u16 = parent_bits & 0xF;
+        let parent_q_rad: u16 = (parent_bits >> 4) & 0x3F;
+        let mut mask: u16 = 0;
+        if parent_mask != 0 && parent_q_rad > 0 {
+            let same_left: bool = (next_scissor.get_x() - parent_scissor.get_x()).abs() <= 0.5;
+            let same_top: bool = (next_scissor.get_y() - parent_scissor.get_y()).abs() <= 0.5;
+            let same_right: bool = (next_scissor.right() - parent_scissor.right()).abs() <= 0.5;
+            let same_bottom: bool = (next_scissor.bottom() - parent_scissor.bottom()).abs() <= 0.5;
+            if (parent_mask & 1) != 0 && same_left && same_top {
+                mask |= 1;
+            }
+            if (parent_mask & 2) != 0 && same_right && same_top {
+                mask |= 2;
+            }
+            if (parent_mask & 4) != 0 && same_right && same_bottom {
+                mask |= 4;
+            }
+            if (parent_mask & 8) != 0 && same_left && same_bottom {
+                mask |= 8;
+            }
+        }
+        let mut q_rad: u16 = if mask != 0 { parent_q_rad } else { 0 };
+        if let Some(rad) = pushed_radius_phys {
+            let cap_r: f32 = (pushed_rect.get_width() * 0.5)
+                .min(pushed_rect.get_height() * 0.5)
+                .max(0.0);
+            let r_tl: f32 = rad.get_top_left().min(cap_r);
+            let r_tr: f32 = rad.get_top_right().min(cap_r);
+            let r_br: f32 = rad.get_bottom_right().min(cap_r);
+            let r_bl: f32 = rad.get_bottom_left().min(cap_r);
+            let max_pushed_r: f32 = r_tl.max(r_tr).max(r_br).max(r_bl);
+            let pushed_q_rad: u16 = (max_pushed_r * 2.0).round().clamp(0.0, 63.0) as u16;
+            if pushed_q_rad > 0 {
+                let touch_left: bool = (next_scissor.get_x() - pushed_rect.get_x()).abs() <= 0.5;
+                let touch_top: bool = (next_scissor.get_y() - pushed_rect.get_y()).abs() <= 0.5;
+                let touch_right: bool = (next_scissor.right() - pushed_rect.right()).abs() <= 0.5;
+                let touch_bottom: bool =
+                    (next_scissor.bottom() - pushed_rect.bottom()).abs() <= 0.5;
+                let mut pushed_mask: u16 = 0;
+                if r_tl > 0.25 && touch_left && touch_top {
+                    pushed_mask |= 1;
+                }
+                if r_tr > 0.25 && touch_right && touch_top {
+                    pushed_mask |= 2;
+                }
+                if r_br > 0.25 && touch_right && touch_bottom {
+                    pushed_mask |= 4;
+                }
+                if r_bl > 0.25 && touch_left && touch_bottom {
+                    pushed_mask |= 8;
+                }
+                if pushed_mask != 0 {
+                    mask |= pushed_mask;
+                    q_rad = q_rad.max(pushed_q_rad);
+                }
+            }
+        }
+        if mask == 0 || q_rad == 0 {
+            0
+        } else {
+            (mask & 0xF) | ((q_rad & 0x3F) << 4)
+        }
+    }
+
+    /// Attaches a 10-bit rounded-clip descriptor into `kind_flags` bits `[6..16]`, preserving `PrimKind` (`bits[0..4]`) and `VectorSubKind` (`bits[4..6]`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source primitive instance.
+    /// - `u16` - Encoded 10-bit rounded-clip descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated primitive instance.
+    #[inline(always)]
+    #[must_use]
+    pub fn with_rounded_clip_bits(mut self, rounded_clip_bits: u16) -> Self {
+        if rounded_clip_bits != 0 {
+            let current_flags: u32 = self.get_kind_flags();
+            let next_flags: u32 =
+                (current_flags & !(0x3FF_u32 << 6)) | (((rounded_clip_bits as u32) & 0x3FF) << 6);
+            let _: &mut Self = self.set_kind_flags(next_flags);
+        }
+        self
+    }
+
     /// Returns the texture slot index stored in `kind_flags` bits `[16..24]`.
     ///
     /// # Returns
@@ -759,6 +869,7 @@ impl HardwareRenderer {
         let full_entry: GpuClipEntry = GpuClipEntry {
             scissor: full_clip,
             safe_inner: full_clip,
+            rounded_clip_bits: 0,
         };
         let Self {
             driver,
@@ -811,15 +922,29 @@ impl HardwareRenderer {
                     let phys: Rect = snap_physical_rect(*rect, scale);
                     let next_scissor: Rect = active_clip.intersect(phys).unwrap_or_default();
                     let next_safe: Rect = clip_entry.safe_inner.intersect(phys).unwrap_or_default();
+                    let next_bits: u16 = GpuPrimitiveInstance::encode_rounded_clip_bits(
+                        active_clip,
+                        clip_entry.rounded_clip_bits,
+                        next_scissor,
+                        phys,
+                        None,
+                    );
                     clip_stack.push(GpuClipEntry {
                         scissor: next_scissor,
                         safe_inner: next_safe,
+                        rounded_clip_bits: next_bits,
                     });
                 }
                 DrawCommand::PushRoundedClip { rect, radius } => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
                     let next_scissor: Rect = active_clip.intersect(phys).unwrap_or_default();
-                    let max_r: f32 = (radius.max_radius() * scale).ceil();
+                    let phys_radius: CornerRadius = CornerRadius::new(
+                        radius.get_top_left() * scale,
+                        radius.get_top_right() * scale,
+                        radius.get_bottom_right() * scale,
+                        radius.get_bottom_left() * scale,
+                    );
+                    let max_r: f32 = phys_radius.max_radius().ceil();
                     let inset_w: f32 = (phys.get_width() - max_r * 2.0).max(0.0);
                     let inset_h: f32 = (phys.get_height() - max_r * 2.0).max(0.0);
                     let rounded_safe: Rect =
@@ -828,9 +953,17 @@ impl HardwareRenderer {
                         .safe_inner
                         .intersect(rounded_safe)
                         .unwrap_or_default();
+                    let next_bits: u16 = GpuPrimitiveInstance::encode_rounded_clip_bits(
+                        active_clip,
+                        clip_entry.rounded_clip_bits,
+                        next_scissor,
+                        phys,
+                        Some(phys_radius),
+                    );
                     clip_stack.push(GpuClipEntry {
                         scissor: next_scissor,
                         safe_inner: next_safe,
+                        rounded_clip_bits: next_bits,
                     });
                 }
                 DrawCommand::PopClip => {
@@ -1508,8 +1641,13 @@ impl HardwareRenderer {
         let is_blur: bool = instance.kind == GpuPrimitiveKind::BackdropBlur as u32;
         let inst_unclipped: bool =
             !is_blur && Self::quad_inside_rect(instance.rect, clip_entry.safe_inner);
-        let prim: GpuPrimitiveInstance =
+        let base_prim: GpuPrimitiveInstance =
             GpuPrimitiveInstance::from_quad_instance(&instance, 0, tail_state.layer_id);
+        let prim: GpuPrimitiveInstance = if inst_unclipped {
+            base_prim
+        } else {
+            base_prim.with_rounded_clip_bits(clip_entry.rounded_clip_bits)
+        };
         let count: usize = *active_batches;
         if count > 0 {
             let last: &mut GpuBatch = &mut batches[count - 1];

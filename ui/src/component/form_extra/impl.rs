@@ -1285,7 +1285,7 @@ impl EuvRating {
                 }
             };
             let row_tenth_style: Style = style! {
-                Padding(Edges::all(2.0))
+                Padding(Edges::all(SPACE_XS))
                 Radius(geometry.get_radius_sm())
                 CursorIcon::Pointer
             };

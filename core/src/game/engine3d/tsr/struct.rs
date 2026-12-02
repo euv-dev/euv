@@ -61,6 +61,11 @@ pub struct TsrUpscaler {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) history_rgba: Vec<u8>,
+    /// Persistent double-buffered RGBA8 scratch swapped into `history_rgba` in O(1) without single-threaded memcpy.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) next_history_rgba: Vec<u8>,
     /// Persistent full-output-resolution reverse-Z `1/w` depth history for disocclusion rejection.
     #[get(skip)]
     #[get_mut(skip)]

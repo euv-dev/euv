@@ -2832,6 +2832,17 @@ impl PaintPass {
                 }
             }
         }
+        let box_size: Size = display_list.get_viewport();
+        let show_scrollbar: bool = box_size.get_width().min(box_size.get_height()) >= 540.0;
+        let wants_scrollbar: bool = show_scrollbar
+            && layout.get_overflow() == Overflow::Scroll
+            && bounds.get_height() > 24.0;
+        let emit_clip: bool = clipped && (child_count > 0 || wants_scrollbar);
+        let has_canvas_clip: bool =
+            matches!(node.get_kind(), NodeKind::Canvas(_)) && node.canvas_callback().is_some();
+        let has_rounded_border: bool =
+            paint.get_border().get_width() > 0.0 && paint.get_radius().max_radius() > 0.0;
+        let defer_rounded_border: bool = has_rounded_border && (emit_clip || has_canvas_clip);
         if self_visible {
             let blur_r: f32 = tree.backdrop_blur_radius(node_id);
             if blur_r > 0.0 {
@@ -2858,15 +2869,20 @@ impl PaintPass {
                     radius: paint.get_radius(),
                 });
             } else if let Some(bg) = paint.background_color() {
-                let mut border: Border = paint.get_border();
-                border.set_color(border.get_color().multiply_alpha(opacity));
+                let border: Border = if defer_rounded_border {
+                    Border::default()
+                } else {
+                    let mut direct_border: Border = paint.get_border();
+                    direct_border.set_color(direct_border.get_color().multiply_alpha(opacity));
+                    direct_border
+                };
                 display_list.push(DrawCommand::FillRoundedRect {
                     rect: bounds,
                     color: bg.multiply_alpha(opacity),
                     radius: paint.get_radius(),
                     border,
                 });
-            } else if paint.get_border().get_width() > 0.0 {
+            } else if paint.get_border().get_width() > 0.0 && !defer_rounded_border {
                 let mut border: Border = paint.get_border();
                 border.set_color(border.get_color().multiply_alpha(opacity));
                 display_list.push(DrawCommand::FillRoundedRect {
@@ -3123,12 +3139,17 @@ impl PaintPass {
                         && let Ok(mut func) = callback.try_borrow_mut()
                     {
                         let canvas_bw: f32 = paint.get_border().get_width();
-                        let canvas_clip_rect: Rect = if canvas_bw > 0.0 {
+                        let canvas_inset: f32 = if canvas_bw > 0.0 {
+                            ((canvas_bw * scale).ceil().max(1.0)) * inv_scale
+                        } else {
+                            0.0
+                        };
+                        let canvas_clip_rect: Rect = if canvas_inset > 0.0 {
                             Rect::new(
-                                bounds.get_x() + canvas_bw,
-                                bounds.get_y() + canvas_bw,
-                                (bounds.get_width() - canvas_bw * 2.0).max(0.0),
-                                (bounds.get_height() - canvas_bw * 2.0).max(0.0),
+                                bounds.get_x() + canvas_inset,
+                                bounds.get_y() + canvas_inset,
+                                (bounds.get_width() - canvas_inset * 2.0).max(0.0),
+                                (bounds.get_height() - canvas_inset * 2.0).max(0.0),
                             )
                         } else {
                             bounds
@@ -3138,11 +3159,13 @@ impl PaintPass {
                             .max(0.0);
                         let canvas_raw_r: CornerRadius = paint.get_radius();
                         let canvas_inner_r: CornerRadius = CornerRadius::new(
-                            (canvas_raw_r.get_top_left().min(canvas_max_r) - canvas_bw).max(0.0),
-                            (canvas_raw_r.get_top_right().min(canvas_max_r) - canvas_bw).max(0.0),
-                            (canvas_raw_r.get_bottom_right().min(canvas_max_r) - canvas_bw)
+                            (canvas_raw_r.get_top_left().min(canvas_max_r) - canvas_inset).max(0.0),
+                            (canvas_raw_r.get_top_right().min(canvas_max_r) - canvas_inset)
                                 .max(0.0),
-                            (canvas_raw_r.get_bottom_left().min(canvas_max_r) - canvas_bw).max(0.0),
+                            (canvas_raw_r.get_bottom_right().min(canvas_max_r) - canvas_inset)
+                                .max(0.0),
+                            (canvas_raw_r.get_bottom_left().min(canvas_max_r) - canvas_inset)
+                                .max(0.0),
                         );
                         if canvas_inner_r.max_radius() > 0.25 {
                             display_list.push(DrawCommand::PushRoundedClip {
@@ -3200,22 +3223,21 @@ impl PaintPass {
                 NodeKind::View | NodeKind::ScrollView | NodeKind::Portal | NodeKind::Fragment => {}
             }
         }
-        let box_size: Size = display_list.get_viewport();
-        let show_scrollbar: bool = box_size.get_width().min(box_size.get_height()) >= 540.0;
-        let wants_scrollbar: bool = show_scrollbar
-            && layout.get_overflow() == Overflow::Scroll
-            && bounds.get_height() > 24.0;
-        let emit_clip: bool = clipped && (child_count > 0 || wants_scrollbar);
         let clip_push_idx: usize = display_list.len();
         let clip_saved_digest: (u64, u64) = display_list.snapshot_digest_state();
         if emit_clip {
             let border_width: f32 = paint.get_border().get_width();
-            let clip_rect: Rect = if border_width > 0.0 {
+            let border_inset: f32 = if border_width > 0.0 {
+                ((border_width * scale).ceil().max(1.0)) * inv_scale
+            } else {
+                0.0
+            };
+            let clip_rect: Rect = if border_inset > 0.0 {
                 Rect::new(
-                    bounds.get_x() + border_width,
-                    bounds.get_y() + border_width,
-                    (bounds.get_width() - border_width * 2.0).max(0.0),
-                    (bounds.get_height() - border_width * 2.0).max(0.0),
+                    bounds.get_x() + border_inset,
+                    bounds.get_y() + border_inset,
+                    (bounds.get_width() - border_inset * 2.0).max(0.0),
+                    (bounds.get_height() - border_inset * 2.0).max(0.0),
                 )
             } else {
                 bounds
@@ -3225,10 +3247,10 @@ impl PaintPass {
                 .max(0.0);
             let raw_r: CornerRadius = paint.get_radius();
             let inner_r: CornerRadius = CornerRadius::new(
-                (raw_r.get_top_left().min(max_r) - border_width).max(0.0),
-                (raw_r.get_top_right().min(max_r) - border_width).max(0.0),
-                (raw_r.get_bottom_right().min(max_r) - border_width).max(0.0),
-                (raw_r.get_bottom_left().min(max_r) - border_width).max(0.0),
+                (raw_r.get_top_left().min(max_r) - border_inset).max(0.0),
+                (raw_r.get_top_right().min(max_r) - border_inset).max(0.0),
+                (raw_r.get_bottom_right().min(max_r) - border_inset).max(0.0),
+                (raw_r.get_bottom_left().min(max_r) - border_inset).max(0.0),
             );
             if inner_r.max_radius() > 0.25 {
                 display_list.push(DrawCommand::PushRoundedClip {
@@ -3388,12 +3410,19 @@ impl PaintPass {
         if emit_clip {
             if display_list.len() == clip_push_idx + 1 {
                 display_list.pop_empty_clip(clip_saved_digest);
+                if self_visible && defer_rounded_border && !has_canvas_clip {
+                    let mut outer_border: Border = paint.get_border();
+                    outer_border.set_color(outer_border.get_color().multiply_alpha(opacity));
+                    display_list.push(DrawCommand::FillRoundedRect {
+                        rect: bounds,
+                        color: COLOR_TRANSPARENT,
+                        radius: paint.get_radius(),
+                        border: outer_border,
+                    });
+                }
             } else {
                 display_list.push(DrawCommand::PopClip);
-                if self_visible
-                    && paint.get_border().get_width() > 0.0
-                    && paint.get_radius().max_radius() > 0.0
-                {
+                if self_visible && has_rounded_border && !has_canvas_clip {
                     let mut outer_border: Border = paint.get_border();
                     outer_border.set_color(outer_border.get_color().multiply_alpha(opacity));
                     display_list.push(DrawCommand::FillRoundedRect {

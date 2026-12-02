@@ -2586,8 +2586,8 @@ pub fn compile_display_list_direct_gpu_batch(
     let phys_w: u32 = ((display_list.get_viewport().get_width() * scale).round() as u32).max(1);
     let phys_h: u32 = ((display_list.get_viewport().get_height() * scale).round() as u32).max(1);
     let full_clip: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
-    let mut clip_stack: Vec<Rect> = Vec::with_capacity(16);
-    clip_stack.push(full_clip);
+    let mut clip_stack: Vec<(Rect, Rect, u16)> = Vec::with_capacity(16);
+    clip_stack.push((full_clip, full_clip, 0));
     let mut primitives: Vec<GpuPrimitiveInstance> =
         Vec::with_capacity(display_list.get_commands().len().saturating_mul(2));
     let mut draw_ranges: Vec<DirectGpuBatchRange> = Vec::with_capacity(16);
@@ -2598,28 +2598,61 @@ pub fn compile_display_list_direct_gpu_batch(
     let mut clear_rgba: [f32; 4] = COLOR_WHITE.to_f32_array();
     let mut active_layer_id: u8 = 0;
     for cmd in display_list.get_commands().iter() {
-        let active_clip: Rect = clip_stack.last().copied().unwrap_or(full_clip);
+        let (active_clip, safe_inner_clip, active_rounded_bits): (Rect, Rect, u16) = clip_stack
+            .last()
+            .copied()
+            .unwrap_or((full_clip, full_clip, 0));
         let clip_arr: [f32; 4] = [
             active_clip.get_x(),
             active_clip.get_y(),
             active_clip.right(),
             active_clip.bottom(),
         ];
+        let cmd_prim_start: usize = primitives.len();
         match cmd {
             DrawCommand::Clear(char_item) => {
                 clear_rgba = char_item.to_f32_array();
             }
             DrawCommand::PushClip(rect) => {
                 let phys: Rect = snap_physical_rect(*rect, scale);
-                clip_stack.push(active_clip.intersect(phys).unwrap_or_default());
+                let next_scissor: Rect = active_clip.intersect(phys).unwrap_or_default();
+                let next_safe: Rect = safe_inner_clip.intersect(phys).unwrap_or_default();
+                let next_bits: u16 = GpuPrimitiveInstance::encode_rounded_clip_bits(
+                    active_clip,
+                    active_rounded_bits,
+                    next_scissor,
+                    phys,
+                    None,
+                );
+                clip_stack.push((next_scissor, next_safe, next_bits));
             }
-            DrawCommand::PushRoundedClip { rect, .. } => {
+            DrawCommand::PushRoundedClip { rect, radius } => {
                 let phys: Rect = snap_physical_rect(*rect, scale);
-                clip_stack.push(active_clip.intersect(phys).unwrap_or_default());
+                let next_scissor: Rect = active_clip.intersect(phys).unwrap_or_default();
+                let phys_radius: CornerRadius = CornerRadius::new(
+                    radius.get_top_left() * scale,
+                    radius.get_top_right() * scale,
+                    radius.get_bottom_right() * scale,
+                    radius.get_bottom_left() * scale,
+                );
+                let max_r: f32 = phys_radius.max_radius().ceil();
+                let inset_w: f32 = (phys.get_width() - max_r * 2.0).max(0.0);
+                let inset_h: f32 = (phys.get_height() - max_r * 2.0).max(0.0);
+                let rounded_safe: Rect =
+                    Rect::new(phys.get_x() + max_r, phys.get_y() + max_r, inset_w, inset_h);
+                let next_safe: Rect = safe_inner_clip.intersect(rounded_safe).unwrap_or_default();
+                let next_bits: u16 = GpuPrimitiveInstance::encode_rounded_clip_bits(
+                    active_clip,
+                    active_rounded_bits,
+                    next_scissor,
+                    phys,
+                    Some(phys_radius),
+                );
+                clip_stack.push((next_scissor, next_safe, next_bits));
             }
             DrawCommand::PopClip => {
                 if clip_stack.len() > 1 {
-                    let _: Option<Rect> = clip_stack.pop();
+                    let _: Option<(Rect, Rect, u16)> = clip_stack.pop();
                 }
             }
             DrawCommand::FillRoundedRect {
@@ -3277,6 +3310,21 @@ pub fn compile_display_list_direct_gpu_batch(
                     phys_w,
                     phys_h,
                 );
+            }
+        }
+        if active_rounded_bits != 0 && primitives.len() > cmd_prim_start {
+            for prim_item in primitives[cmd_prim_start..].iter_mut() {
+                let quad_rect: [f32; 4] = prim_item.get_rect();
+                let safe_non_empty: bool =
+                    safe_inner_clip.get_width() > 0.0 && safe_inner_clip.get_height() > 0.0;
+                let inside_safe: bool = safe_non_empty
+                    && quad_rect[0] >= safe_inner_clip.get_x()
+                    && quad_rect[1] >= safe_inner_clip.get_y()
+                    && (quad_rect[0] + quad_rect[2]) <= safe_inner_clip.right()
+                    && (quad_rect[1] + quad_rect[3]) <= safe_inner_clip.bottom();
+                if !inside_safe {
+                    *prim_item = prim_item.with_rounded_clip_bits(active_rounded_bits);
+                }
             }
         }
     }

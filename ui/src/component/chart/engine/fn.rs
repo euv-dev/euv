@@ -2715,11 +2715,13 @@ fn render_tooltip_card(
             hit.get_series_name().chars().count() + hit.get_detail().chars().count() + 4;
         est_chars = est_chars.max(len);
     }
-    let card_w: f32 = ((est_chars as f32) * 6.4 + 28.0)
-        .clamp(112.0, ENGINE_TOOLTIP_MAX_W)
-        .min((bounds.get_width() - 24.0).max(80.0));
-    let header_h: f32 = if header.is_empty() { 0.0 } else { 17.0 };
-    let card_h: f32 = header_h + (max_rows as f32) * 16.0 + 14.0;
+    let pad_x: f32 = SPACE_MD;
+    let pad_y: f32 = SPACE_SM;
+    let card_w: f32 = ((est_chars as f32) * 6.4 + pad_x * 2.0 + 14.0)
+        .clamp(124.0, ENGINE_TOOLTIP_MAX_W)
+        .min((bounds.get_width() - 24.0).max(96.0));
+    let header_h: f32 = if header.is_empty() { 0.0 } else { 18.0 };
+    let card_h: f32 = header_h + (max_rows as f32) * 16.0 + pad_y * 2.0;
     let tooltip_margin_x: f32 = 12.0;
     let tooltip_margin_top: f32 = 10.0;
     let tooltip_margin_bottom: f32 = 14.0;
@@ -2747,13 +2749,14 @@ fn render_tooltip_card(
         rect: card_rect,
         color: theme_palette.get_card().multiply_alpha(0.96),
         radius: rad,
-        border: Border::new(1.0, theme_palette.get_border()),
+        border: Border::new(geometry.get_border_width(), theme_palette.get_border()),
     });
-    let mut cy: f32 = card_y + 7.0;
+    let inner_w: f32 = (card_w - pad_x * 2.0).max(48.0);
+    let mut cy: f32 = card_y + pad_y;
     if !header.is_empty() {
         draw_label(
             display_list,
-            Rect::new(card_x + 9.0, cy, card_w - 18.0, 14.0),
+            Rect::new(card_x + pad_x, cy, inner_w, 14.0),
             header.to_string(),
             10.5,
             FontWeight::SemiBold,
@@ -2762,17 +2765,19 @@ fn render_tooltip_card(
         );
         cy += header_h;
     }
+    let dot_offset: f32 = 11.0;
+    let row_text_w: f32 = (inner_w - dot_offset).max(36.0);
     for hit in matched[..max_rows].iter() {
         display_list.push(DrawCommand::Circle {
-            center: Point::new(card_x + 13.0, cy + 6.5),
+            center: Point::new(card_x + pad_x + 3.5, cy + 6.5),
             radius: 3.5,
             color: hit.get_color(),
         });
-        let name_w: f32 = ((card_w - 26.0) * 0.56).max(32.0);
-        let val_w: f32 = (card_w - 26.0 - name_w).max(28.0);
+        let name_w: f32 = (row_text_w * 0.56).floor().max(20.0);
+        let val_w: f32 = (row_text_w - name_w).max(16.0);
         draw_label(
             display_list,
-            Rect::new(card_x + 21.0, cy, name_w, 14.0),
+            Rect::new(card_x + pad_x + dot_offset, cy, name_w, 14.0),
             hit.get_series_name().clone(),
             10.0,
             FontWeight::Normal,
@@ -2781,7 +2786,7 @@ fn render_tooltip_card(
         );
         draw_label(
             display_list,
-            Rect::new(card_x + 21.0 + name_w, cy, val_w, 14.0),
+            Rect::new(card_x + pad_x + dot_offset + name_w, cy, val_w, 14.0),
             hit.get_detail().clone(),
             10.0,
             FontWeight::SemiBold,

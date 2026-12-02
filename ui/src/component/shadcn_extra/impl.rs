@@ -344,6 +344,10 @@ impl EuvCollapsible {
             Width(Length::Percent(100.0))
             MinHeight(Length::Px(geometry.get_control_md()))
             Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Radius(concentric_radius(
+                geometry.get_radius_md(),
+                geometry.get_border_width(),
+            ))
             JustifyContent::SpaceBetween
             AlignItems::Center
             Gap(SPACE_SM)

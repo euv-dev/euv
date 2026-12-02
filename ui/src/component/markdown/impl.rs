@@ -779,11 +779,14 @@ impl EuvCodeBlock {
         );
         let copied_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
-        let radius_lg: CornerRadius = CornerRadius::all(geometry.get_radius_lg().max(0.0));
+        let border_w: f32 = geometry.get_border_width().max(0.0);
+        let outer_radius_px: f32 = geometry.get_radius_md().max(0.0);
+        let inner_radius_px: f32 = concentric_radius(outer_radius_px, border_w);
+        let radius_md: CornerRadius = CornerRadius::all(outer_radius_px);
         let radius_sm: CornerRadius = CornerRadius::all(geometry.get_radius_sm().max(0.0));
         let eva_bg: Color = eva.get_background();
-        let eva_border: Border = Border::new(1.0, eva.get_border());
-        let expanded_w: f32 = (natural_w + 2.0).max(240.0);
+        let eva_border: Border = Border::new(border_w, eva.get_border());
+        let expanded_w: f32 = (natural_w + border_w * 2.0).max(240.0);
         let mut root_st: Style = style! {
             TextSelectMode::None
         };
@@ -808,7 +811,7 @@ impl EuvCodeBlock {
             .get_mut_paint()
             .set_background(Some(eva_bg))
             .set_border(eva_border)
-            .set_radius(radius_lg);
+            .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
         let mut header_st: Style = style! {
             TextSelectMode::None
@@ -825,6 +828,12 @@ impl EuvCodeBlock {
             .set_overflow(Overflow::Hidden);
         header_st
             .get_mut_paint()
+            .set_radius(CornerRadius::new(
+                inner_radius_px,
+                inner_radius_px,
+                0.0,
+                0.0,
+            ))
             .set_background(Some(eva.get_header_bg()));
         let header_row: NodeId = tree.create_view(header_st);
         let mut left_st: Style = Style::default();
@@ -991,6 +1000,12 @@ impl EuvCodeBlock {
             .set_align_items(AlignItems::Stretch)
             .set_width(Length::Percent(100.0))
             .set_padding(Edges::all(0.0));
+        scroll_st.get_mut_paint().set_radius(CornerRadius::new(
+            0.0,
+            0.0,
+            inner_radius_px,
+            inner_radius_px,
+        ));
         if constrain_height {
             scroll_st
                 .get_mut_layout()
@@ -2609,9 +2624,13 @@ impl EuvMarkdownParagraph {
                     .set_flex_direction(FlexDirection::Row)
                     .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0))
+                    .set_padding(Edges::all(SPACE_XS))
                     .set_align_items(AlignItems::Center)
                     .set_overflow(Overflow::Hidden);
-                row_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
+                row_st
+                    .get_mut_paint()
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()))
+                    .set_cursor(CursorIcon::Pointer);
                 let row_id: NodeId = tree.create_view(row_st);
                 if let Some(node) = tree.get_node_mut(row_id) {
                     node.get_mut_handlers().set_on_click(Some(click_handler));
@@ -2679,7 +2698,7 @@ impl EuvMarkdownParagraph {
                     .set_flex_wrap(FlexWrap::Wrap)
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
-                    .set_padding(Edges::symmetric(1.0, 3.0));
+                    .set_padding(Edges::symmetric(2.0, SPACE_XS));
                 row_st
                     .get_mut_paint()
                     .set_radius(CornerRadius::all(geometry.get_radius_sm()))
@@ -3614,11 +3633,14 @@ impl EuvMarkdownList {
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
                     .set_width(Length::Percent(100.0))
-                    .set_padding(Edges::new(2.0, 0.0, 2.0, indent))
+                    .set_padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM + indent))
                     .set_align_items(AlignItems::Center)
                     .set_row_gap(SPACE_SM)
                     .set_column_gap(SPACE_SM);
-                item_row_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
+                item_row_st
+                    .get_mut_paint()
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()))
+                    .set_cursor(CursorIcon::Pointer);
                 let item_row: NodeId = tree.create_view(item_row_st);
                 let chk_cell: Rc<Cell<bool>> = Rc::new(Cell::new(initial_checked));
                 let cb_opt: Option<Rc<dyn Fn(usize, bool)>> = on_toggle_task.clone();

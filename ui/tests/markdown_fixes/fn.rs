@@ -1945,3 +1945,200 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
         assert!(!ring1, "focus/click must not add focus ring");
     }
 }
+
+#[test]
+fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec() {
+    for (mode, clear_bg) in [
+        (ThemeMode::Light, Color::rgb(255, 255, 255)),
+        (ThemeMode::Dark, Color::rgb(9, 9, 11)),
+    ] {
+        reset_reactive_runtime();
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
+        let expected_radius: f32 = tokens.get_geometry().get_radius_md();
+        for scale in [1.0_f32, 2.0_f32] {
+            let mut win: WindowConfig = WindowConfig::default();
+            win.set_size(420, 260).set_render(RenderConfig::software());
+            let mut config_spec: AppConfig = AppConfig::default();
+            config_spec.set_window(win);
+            let mut app: App = App::headless(config_spec).unwrap();
+            let cb_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let cb_capture: Rc<Cell<NodeId>> = Rc::clone(&cb_ref);
+            let _: NodeId = app.mount(move || {
+                let pad_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::all(20.0))
+                    Background(clear_bg)
+                };
+                let cb_node: NodeId = EuvCodeBlock::new(
+                    "fn main() {\n    let count: usize = 42;\n    println!(\"{count}\");\n}"
+                        .to_string(),
+                    tokens,
+                )
+                .language("rust")
+                .filename("src/main.rs")
+                .line_numbers(true)
+                .mount();
+                cb_capture.set(cb_node);
+                view! {
+                    column {
+                        style: pad_style
+                        { cb_node }
+                    }
+                }
+            });
+            let _: FrameStats = app.step_frame().unwrap();
+            let cb_id: NodeId = cb_ref.get();
+            let (cb_bounds, cb_radius): (Rect, CornerRadius) = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let node: &SceneNode = tree.get_node(cb_id).unwrap();
+                    (
+                        node.get_layout_box().get_bounds(),
+                        node.style_ref().get_paint().get_radius(),
+                    )
+                },
+                (Rect::default(), CornerRadius::default()),
+            );
+            assert!(
+                (cb_radius.get_top_left() - expected_radius).abs() < 0.01,
+                "EuvCodeBlock radius must align with ThemeGeometry::radius_md ({expected_radius}), got {cb_radius:?}"
+            );
+            let mut dl: DisplayList = DisplayList::default();
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    PaintPass::build(tree, Size::new(420.0, 260.0), scale, clear_bg, &mut dl);
+                },
+                (),
+            );
+            let border_cmds: usize = dl
+                .get_commands()
+                .iter()
+                .filter(|cmd: &&DrawCommand| {
+                    matches!(
+                        cmd,
+                        DrawCommand::FillRoundedRect { rect, border, .. }
+                            if (rect.get_x() - cb_bounds.get_x()).abs() < 0.6
+                                && (rect.get_y() - cb_bounds.get_y()).abs() < 0.6
+                                && (rect.get_width() - cb_bounds.get_width()).abs() < 0.6
+                                && border.get_width() > 0.0
+                    )
+                })
+                .count();
+            assert_eq!(
+                border_cmds, 1,
+                "EuvCodeBlock must emit strictly one outer border command (mode={mode:?}, scale={scale})"
+            );
+            let phys_w: u32 = (420.0 * scale).round() as u32;
+            let phys_h: u32 = (260.0 * scale).round() as u32;
+            let mut renderer: SoftwareRenderer =
+                SoftwareRenderer::with_config(phys_w, phys_h, RenderConfig::default());
+            let _: (usize, usize) = renderer.render(&dl, DamageRegion::full());
+            let fb: &Framebuffer = renderer.get_framebuffer();
+            let px0: u32 = (cb_bounds.get_x() * scale).round() as u32;
+            let py0: u32 = (cb_bounds.get_y() * scale).round() as u32;
+            let px1: u32 = ((cb_bounds.right() * scale).round() as u32).saturating_sub(1);
+            let py1: u32 = ((cb_bounds.bottom() * scale).round() as u32).saturating_sub(1);
+            for (cx, cy) in [(px0, py0), (px1, py0), (px0, py1), (px1, py1)] {
+                let sample: Color = fb.get_pixel(cx, cy).unwrap();
+                assert_eq!(
+                    sample, clear_bg,
+                    "exterior corner pixel ({cx}, {cy}) outside rounded arc must equal parent clear_bg (mode={mode:?}, scale={scale}), got {sample:?}"
+                );
+            }
+        }
+    }
+    reset_reactive_runtime();
+    let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut hover_win: WindowConfig = WindowConfig::default();
+    hover_win
+        .set_size(640, 480)
+        .set_render(RenderConfig::software());
+    let mut hover_cfg: AppConfig = AppConfig::default();
+    hover_cfg.set_window(hover_win);
+    let mut app_hover: App = App::headless(hover_cfg).unwrap();
+    let step_sig: Signal<usize> = Signal::new(0);
+    let crumb_sig: Signal<usize> = Signal::new(0);
+    let open_sig: Signal<bool> = Signal::new(true);
+    let rate_sig: Signal<usize> = Signal::new(3);
+    let ids_ref: Rc<RefCell<[NodeId; 4]>> = Rc::new(RefCell::new([NodeId::default(); 4]));
+    let ids_capture: Rc<RefCell<[NodeId; 4]>> = Rc::clone(&ids_ref);
+    let _: NodeId = app_hover.mount(move || {
+        let host_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
+        let body_txt: NodeId = view! {
+            text {
+                { "Body" }
+            }
+        };
+        let steps_node: NodeId = view! {
+            EuvSteps {
+                labels: vec!["Build".to_string(), "Verify".to_string()]
+                active: step_sig
+                tokens: tok
+            }
+        };
+        let crumb_node: NodeId = view! {
+            EuvBreadcrumb {
+                segments: vec!["Home".to_string(), "Components".to_string()]
+                active: crumb_sig
+                tokens: tok
+            }
+        };
+        let coll_node: NodeId = view! {
+            EuvCollapsible {
+                open: open_sig
+                title: "Details".to_string()
+                content: body_txt
+                tokens: tok
+            }
+        };
+        let rate_node: NodeId = view! {
+            EuvRating {
+                value: rate_sig
+                tokens: tok
+            }
+        };
+        *ids_capture.borrow_mut() = [steps_node, crumb_node, coll_node, rate_node];
+        view! {
+            column {
+                style: host_st
+                { steps_node }
+                { crumb_node }
+                { coll_node }
+                { rate_node }
+            }
+        }
+    });
+    let _: FrameStats = app_hover.step_frame().unwrap();
+    let roots: [NodeId; 4] = *ids_ref.borrow();
+    app_hover.get_scene().with_read(
+        |tree: &SceneTree| {
+            for root_check in roots {
+                let mut found_padded_pointer: bool = false;
+                for cid in tree.children_iter(root_check) {
+                    if let Some(child_node) = tree.get_node(cid) {
+                        let st: &Style = child_node.style_ref();
+                        if st.get_paint().get_cursor() == CursorIcon::Pointer {
+                            let pad: Edges = st.get_layout().get_padding();
+                            let rad: f32 = st.get_paint().get_radius().max_radius();
+                            assert!(
+                                pad.horizontal() >= SPACE_XS * 2.0
+                                    && pad.vertical() >= SPACE_XS * 2.0,
+                                "interactive hover target under {root_check:?} must have >= 4px grid padding, got {pad:?}"
+                            );
+                            assert!(
+                                rad >= tok.get_geometry().get_radius_sm() - 1.0,
+                                "interactive hover target under {root_check:?} must carry UI spec corner radius, got {rad}"
+                            );
+                            found_padded_pointer = true;
+                        }
+                    }
+                }
+                assert!(found_padded_pointer);
+            }
+        },
+        (),
+    );
+}

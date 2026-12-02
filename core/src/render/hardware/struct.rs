@@ -151,13 +151,15 @@ pub(crate) struct GpuBatchCoalesceState {
     pub(crate) layer_id: u8,
 }
 
-/// Active physical clip scope pairing the scissor rectangle with its corner-free interior safe rectangle.
+/// Active physical clip scope pairing the scissor rectangle with its corner-free interior safe rectangle and encoded per-corner rounded-clip mask.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GpuClipEntry {
     /// Intersected physical scissor rectangle.
     pub(crate) scissor: Rect,
     /// Conservative interior safe rectangle strictly clear of any active rounded-clip corners.
     pub(crate) safe_inner: Rect,
+    /// Packed 10-bit rounded-clip descriptor (`bits[0..4] = TL/TR/BR/BL active mask`, `bits[4..10] = physical radius * 2`).
+    pub(crate) rounded_clip_bits: u16,
 }
 
 /// Hardware GPU renderer compiling `DisplayList` streams into order-preserving coalesced instanced `GpuBatch` calls.

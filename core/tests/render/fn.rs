@@ -5239,3 +5239,131 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
         "GPU circle primitive must encode exact physical radius in extra_param"
     );
 }
+
+#[test]
+fn paint_pass_emits_single_border_and_gpu_encodes_per_corner_rounded_clip() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut root_style: Style = Style::default();
+    root_style
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_width(Length::Px(200.0))
+        .set_height(Length::Px(120.0))
+        .set_padding(Edges::all(16.0));
+    root_style.get_mut_paint().set_background(Some(COLOR_WHITE));
+    tree.set_style(root, root_style);
+    let mut box_style: Style = Style::default();
+    box_style
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_width(Length::Px(160.0))
+        .set_height(Length::Px(80.0))
+        .set_overflow(Overflow::Hidden);
+    box_style
+        .get_mut_paint()
+        .set_background(Some(Color::rgb(40, 44, 52)))
+        .set_border(Border::new(1.0, Color::rgb(62, 68, 81)))
+        .set_radius(CornerRadius::all(6.0));
+    let card_node: NodeId = tree.create_view(box_style);
+    let mut header_style: Style = Style::default();
+    header_style
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(28.0));
+    header_style
+        .get_mut_paint()
+        .set_background(Some(Color::rgb(33, 37, 43)));
+    let header_node: NodeId = tree.create_view(header_style);
+    let mut scroll_style: Style = Style::default();
+    scroll_style
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_flex_grow(1.0);
+    let scroll_node: NodeId = tree.create_scroll_view(scroll_style);
+    let mut body_style: Style = Style::default();
+    body_style
+        .get_mut_layout()
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Px(50.0));
+    body_style
+        .get_mut_paint()
+        .set_background(Some(Color::rgb(50, 56, 66)));
+    let body_node: NodeId = tree.create_view(body_style);
+    tree.append_child(scroll_node, body_node);
+    tree.append_children(card_node, &[header_node, scroll_node]);
+    tree.append_child(root, card_node);
+    let viewport: Size = Size::new(200.0, 120.0);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_engine.compute(&mut tree, viewport);
+    let mut display_list: DisplayList = DisplayList::default();
+    PaintPass::build(&tree, viewport, 2.0, COLOR_WHITE, &mut display_list);
+    let card_bounds: Rect = tree
+        .get_node(card_node)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let border_strokes: usize = display_list
+        .get_commands()
+        .iter()
+        .filter(|cmd: &&DrawCommand| {
+            matches!(
+                cmd,
+                DrawCommand::FillRoundedRect { rect, border, .. }
+                    if (*rect == card_bounds) && border.get_width() > 0.0
+            )
+        })
+        .count();
+    assert_eq!(
+        border_strokes, 1,
+        "clipped rounded container must emit its outer border strictly once, got {border_strokes}"
+    );
+    let direct_batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&display_list, None, None, 0);
+    let header_prims: Vec<&GpuPrimitiveInstance> = direct_batch
+        .get_primitives()
+        .iter()
+        .filter(|prim: &&GpuPrimitiveInstance| {
+            let rect: [f32; 4] = prim.get_rect();
+            (rect[1] - 34.0).abs() <= 1.0 && (rect[3] - 56.0).abs() <= 2.0
+        })
+        .collect();
+    assert!(!header_prims.is_empty());
+    let header_clip_corners: u32 = (header_prims[0].get_kind_flags() >> 6) & 0xF;
+    assert_eq!(
+        header_clip_corners, 0xF,
+        "header quad inside PushRoundedClip must receive all 4 rounded clip corner bits"
+    );
+    let body_prims: Vec<&GpuPrimitiveInstance> = direct_batch
+        .get_primitives()
+        .iter()
+        .filter(|prim: &&GpuPrimitiveInstance| {
+            let rect: [f32; 4] = prim.get_rect();
+            rect[1] >= 88.0 && (rect[1] + rect[3]) >= 188.0
+        })
+        .collect();
+    assert!(!body_prims.is_empty());
+    let body_clip_corners: u32 = (body_prims[0].get_kind_flags() >> 6) & 0xF;
+    assert_eq!(
+        body_clip_corners, 0xC,
+        "nested scroll body touching bottom corners must retain BR|BL rounded clip bits (0xC), got {body_clip_corners:#x}"
+    );
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Headless,
+        400,
+        240,
+        RenderConfig::default(),
+        false,
+    );
+    let _: (usize, usize) = hw.render(&display_list, DamageRegion::full()).unwrap();
+    let has_hw_rounded_clip: bool = hw.active_batches_slice().iter().any(|batch: &GpuBatch| {
+        batch
+            .get_primitives()
+            .iter()
+            .any(|prim: &GpuPrimitiveInstance| ((prim.get_kind_flags() >> 6) & 0xF) != 0)
+    });
+    assert!(
+        has_hw_rounded_clip,
+        "HardwareRenderer must propagate rounded_clip_bits into GpuPrimitiveInstance"
+    );
+}

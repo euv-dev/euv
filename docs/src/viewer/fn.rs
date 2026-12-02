@@ -557,16 +557,17 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 let lp: ThemePalette = tok.get_palette();
                 let lg: ThemeGeometry = tok.get_geometry();
                 let hovered: bool = card_hov.get();
-                let border_c: Color = if hovered {
-                    lp.get_primary()
+                let wrap_bg: Color = if hovered {
+                    lp.get_accent().with_alpha(96)
                 } else {
                     COLOR_TRANSPARENT
                 };
                 style! {
                     FlexDirection::Column
                     Width(Length::Percent(100.0))
-                    Radius(lg.get_radius_lg())
-                    Border::new(lg.get_border_width(), border_c)
+                    Padding(Edges::all(SPACE_XS))
+                    Radius(lg.get_radius_lg() + SPACE_XS)
+                    Background(wrap_bg)
                     Overflow::Hidden
                     CursorIcon::Pointer
                 }
@@ -1382,6 +1383,8 @@ fn mount_docs_footer_with_recorder(
             let row_fourteenth_style: Style = style! {
                 AlignItems::Center
                 JustifyContent::Center
+                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Radius(tokens.get_geometry().get_radius_sm())
                 Gap(SPACE_XS)
                 CursorIcon::Pointer
             };
@@ -1538,15 +1541,21 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 let lp: ThemePalette = tok.get_palette();
                 let lg: ThemeGeometry = tok.get_geometry();
                 let hovered: bool = has_link && card_hov.get();
+                let wrap_bg: Color = if hovered {
+                    lp.get_accent().with_alpha(96)
+                } else {
+                    COLOR_TRANSPARENT
+                };
                 style! {
                     FlexDirection::Column
                     Width(Length::Percent(100.0))
-                    Radius(lg.get_radius_lg())
-                    Border::new(lg.get_border_width(), if hovered {
-                        lp.get_primary()
-                        } else {
-                            COLOR_TRANSPARENT
-                    })
+                    if has_link {
+                        Padding(Edges::all(SPACE_XS))
+                    } else {
+                        Padding(Edges::all(0.0))
+                    }
+                    Radius(lg.get_radius_lg() + if has_link { SPACE_XS } else { 0.0 })
+                    Background(wrap_bg)
                     Overflow::Hidden
                     if has_link {
                         CursorIcon::Pointer
@@ -2406,8 +2415,10 @@ fn mount_docs_toc_tree_branch(
         Gap(1.0)
     };
     let row_tenth_style: Style = style! {
-        Width(Length::Px(18.0))
-        Height(Length::Px(18.0))
+        Width(Length::Px(20.0))
+        Height(Length::Px(20.0))
+        Padding(Edges::all(SPACE_XS))
+        Radius(tokens.get_geometry().get_radius_sm())
         FlexShrink(0.0)
         JustifyContent::Center
         AlignItems::Center
@@ -2597,6 +2608,12 @@ fn mount_docs_tree_toc(
     let mut hdr_chev: NodeId = NodeId::default();
     let row_ninth_style: Style = style! {
         Width(Length::Percent(100.0))
+        if collapsible_card {
+            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+        } else {
+            Padding(Edges::all(0.0))
+        }
+        Radius(tokens.get_geometry().get_radius_sm())
         AlignItems::Center
         JustifyContent::SpaceBetween
         Gap(SPACE_XS)
@@ -3861,8 +3878,10 @@ fn mount_docs_catalog_branch(
         Gap(2.0)
     };
     let row_seventh_style: Style = style! {
-        Width(Length::Px(16.0))
-        Height(Length::Px(16.0))
+        Width(Length::Px(20.0))
+        Height(Length::Px(20.0))
+        Padding(Edges::all(SPACE_XS))
+        Radius(tokens.get_geometry().get_radius_sm())
         FlexShrink(0.0)
         JustifyContent::Center
         AlignItems::Center
